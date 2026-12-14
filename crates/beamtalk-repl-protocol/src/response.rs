@@ -331,6 +331,24 @@ impl ReplResponse {
             None => String::new(),
         }
     }
+
+    /// The value as the REPL displays it (BT-6223, BT-6224).
+    ///
+    /// Differs from [`value_string`](Self::value_string) only for a List: the
+    /// wire carries it as a JSON array whose elements are already their
+    /// printed text, so this renders `#(72, 105)` / `#("a", "b")` — the form
+    /// that pastes back as a literal — instead of the JSON text.
+    #[must_use]
+    pub fn display_value(&self) -> String {
+        match &self.value {
+            Some(v @ serde_json::Value::Array(_)) => crate::format::format_value_typed(
+                v,
+                self.value_type.as_deref(),
+                crate::format::OutputMode::Plain,
+            ),
+            _ => self.value_string(),
+        }
+    }
 }
 
 /// `frames` is diagnostic data: an off-shape frame must not stop the primary
@@ -939,6 +957,22 @@ mod tests {
         let json = r#"{"id":"msg-006","value":"hello","status":["done"]}"#;
         let resp: ReplResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.value_string(), "hello");
+    }
+
+    #[test]
+    fn display_value_renders_a_list_as_a_literal_bt_6223_bt_6224() {
+        let json = r#"{"id":"m","value":["\"a\"","#foo",72,[105]],"value_type":"list","status":["done"]}"#;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "#(\"a\", #foo, 72, #(105))");
+        let json = r#"{"id":"m","value":[72,105],"value_type":"list","status":["done"]}"#;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "#(72, 105)");
+        let json = r#"{"id":"m","value":[],"value_type":"list","status":["done"]}"#;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "#()");
+        let json = r#"{"id":"m","value":"\"x\"","value_type":"string","status":["done"]}"#;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "\"x\"");
     }
 
     #[test]

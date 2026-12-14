@@ -15,3 +15,20 @@
 2 * 21
 // @surfaces repl, mcp
 // @expect 42
+
+// BT-6223: a List of Integers that are printable character codes is a List.
+// @input
+#(72, 105)
+// @surfaces repl, mcp
+// @expect #(72, 105)
+
+// BT-6224: Strings and Symbols keep their markers inside a List.
+// @input
+#("a", "b")
+// @surfaces repl, mcp
+// @expect #("a", "b")
+
+// @input
+#(#foo, #bar)
+// @surfaces repl, mcp
+// @expect #(#foo, #bar)

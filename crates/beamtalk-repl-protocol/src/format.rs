@@ -669,6 +669,25 @@ mod tests {
     }
 
     #[test]
+    fn value_array_of_printed_elements_plain_bt_6224() {
+        // Elements arrive as their printed text, so Strings keep their quotes
+        // and Symbols their `#`, inside Lists at any depth.
+        let v = serde_json::json!(["\"a\"", "\"b\""]);
+        assert_eq!(format_value(&v, OutputMode::Plain), "#(\"a\", \"b\")");
+        let v = serde_json::json!(["#foo", "#bar"]);
+        assert_eq!(format_value(&v, OutputMode::Plain), "#(#foo, #bar)");
+        let v = serde_json::json!([["\"a\""], []]);
+        assert_eq!(format_value(&v, OutputMode::Plain), "#(#(\"a\"), #())");
+    }
+
+    #[test]
+    fn value_array_of_small_integers_stays_a_list_bt_6223() {
+        let v = serde_json::json!([72, 105]);
+        assert_eq!(format_value(&v, OutputMode::Plain), "#(72, 105)");
+        assert_eq!(format_value(&serde_json::json!([]), OutputMode::Plain), "#()");
+    }
+
+    #[test]
     fn value_string_ansi_is_green() {
         let v = serde_json::json!("hello");
         let out = format_value(&v, OutputMode::Ansi);

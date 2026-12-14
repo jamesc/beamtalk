@@ -5667,7 +5667,6 @@ An arm that can never match is a **warning**, as it is in `erlc`. Examples: a li
 
 **Binary construction** (ADR 0143, BT-4346/4347/4348). `<<...>>` where an expression is expected builds a binary, with the same segment grammar as a binary pattern: `<<v:4, p/binary>>`, `<<s:8/unit:2>>`, `<<1.5/float>>`, `<<$A>>`, `<<"hi">>`, `<<h:16/big-unsigned-integer>>`. A leading `<<` opens a construction; `<<` is not a binary operator, so an infix `a << b` is a parse error. Every pattern example above reads as construction, so build-then-match round-trips:
 
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(255, 254)` vs `ÿþ`) -->
 ```beamtalk
 v := 4660
 <<v:16/little>> toBytes                       // => #(52, 18)

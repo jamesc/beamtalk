@@ -184,8 +184,8 @@ same result?
 <summary>Hint</summary>
 
 ```text
-"hello   world   foo" splitRegex: " +"    // => ["hello", "world", "foo"]
-"hello   world   foo" words               // => ["hello", "world", "foo"]
+"hello   world   foo" splitRegex: " +"    // => #("hello", "world", "foo")
+"hello   world   foo" words               // => #("hello", "world", "foo")
 ```
 
 Both produce the same result. `words` is a convenience method that splits on

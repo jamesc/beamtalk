@@ -110,7 +110,7 @@ impl BeamtalkMcp {
                 }
             }
         } else {
-            let value = response.value_string();
+            let value = response.display_value();
             if !value.is_empty() {
                 parts.push(ContentBlock::text(value));
             }

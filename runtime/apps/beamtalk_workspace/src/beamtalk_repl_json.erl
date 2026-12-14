@@ -208,21 +208,10 @@ render_term(Value) when is_bitstring(Value) ->
     %% fallback below, which breaks a long value across lines.
     beamtalk_runtime_api:print_string(Value);
 render_term(Value) when is_list(Value) ->
-    case Value of
-        [] ->
-            [];
-        _ ->
-            case io_lib:printable_list(Value) of
-                true ->
-                    case unicode:characters_to_binary(Value) of
-                        Bin when is_binary(Bin) -> Bin;
-                        {error, _, _} -> list_to_binary(io_lib:format("~p", [Value]));
-                        {incomplete, _, _} -> list_to_binary(io_lib:format("~p", [Value]))
-                    end;
-                false ->
-                    [element_to_json(E) || E <- Value]
-            end
-    end;
+    %% BT-6223: an Erlang list reaching here is a Beamtalk List, always. Only a
+    %% Beamtalk String (a binary) renders as text, so a List of small Integers
+    %% (`#(72, 105)`) must not be guessed to be a charlist.
+    [element_to_json(E) || E <- Value];
 render_term({beamtalk_future, Pid}) when is_pid(Pid) ->
     %% Tagged future — display based on the underlying process state.
     term_to_json_future_pid(Pid);
@@ -333,14 +322,8 @@ value_type(Value) when is_binary(Value) ->
     end;
 value_type({beamtalk_character, _}) ->
     <<"character">>;
-value_type([]) ->
-    <<"list">>;
 value_type(Value) when is_list(Value) ->
-    %% `term_to_json/1` renders a printable Erlang charlist as a string.
-    case io_lib:printable_list(Value) of
-        true -> <<"string">>;
-        false -> <<"list">>
-    end;
+    <<"list">>;
 value_type(Value) when is_function(Value) -> <<"block">>;
 value_type({beamtalk_future, Pid}) when is_pid(Pid) -> <<"future">>;
 value_type({future_timeout, _}) ->
@@ -379,33 +362,24 @@ value_type(_) ->
     undefined.
 
 -doc """
-Render an element nested inside a List (BT-4203).
+Render an element nested inside a List (BT-4203, BT-6224).
 
-Elements become JSON strings inside a JSON array, so a String element must
-not be pre-quoted by `print_string` (the JSON encoder already quotes it:
-`["a","b"]`, not `["\\"a\\""]`). Only the top-level value is quoted
-(BT-4167). Strings arrive as tagged `{beamtalk_string, Bin}` tuples
-(BT-4173) and render bare, as do UTF-8 Binaries; non-UTF-8 Binaries keep the `<<AB CD>>`
-hex form so they stay distinguishable. Nested lists recurse; everything else
-uses the normal rendering.
-
-Accepted tradeoff: a bare String element is indistinguishable from a class or
-Symbol element rendered by `print_string`, so `#(Integer, "Integer")` shows as
-`["Integer","Integer"]`. Bare elements match the pre-#4569 display and the
-learning guide, and were chosen explicitly; pinned in
-`tests/repl-protocol/cases/repl_value_display.btscript` so it is not "fixed"
-back by accident.
+An element prints as it does at top level, so the printed List pastes back as a
+literal: Strings quoted (`"a"`), Symbols `#foo`. The element is a JSON string
+holding that text (the JSON encoder adds its own quoting around it), so the
+String `"a"` travels as `"\"a\""`. Integers, Floats, Booleans and `nil` keep
+their JSON forms; nested Lists recurse; everything else uses the normal
+rendering. A non-UTF-8 Binary keeps its `<<AB CD>>` hex form.
 """.
 -spec element_to_json(term()) -> term().
 element_to_json({beamtalk_string, Bin}) when is_binary(Bin) ->
-    %% Wave 3 (BT-4173): String elements are tagged; render bare (unquoted).
     %% ensure_utf8/1 contains `asStringUnchecked`-smuggled bytes, as at top level.
-    beamtalk_primitive:ensure_utf8(Bin);
-element_to_json(Value) when is_binary(Value) ->
-    case unicode:characters_to_binary(Value, utf8, utf8) of
-        Bin when is_binary(Bin) -> Bin;
-        _ -> beamtalk_runtime_api:print_string(Value)
-    end;
+    beamtalk_runtime_api:print_string(
+        {beamtalk_string, beamtalk_primitive:ensure_utf8(Bin)}
+    );
+element_to_json(Value) when is_atom(Value), not is_boolean(Value), Value =/= nil ->
+    %% A Symbol: `#foo`, not the bare `foo` a top-level atom renders as.
+    beamtalk_runtime_api:print_string(Value);
 element_to_json(Value) ->
     term_to_json(Value).
 
