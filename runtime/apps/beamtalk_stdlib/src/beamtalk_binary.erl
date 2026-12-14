@@ -45,7 +45,9 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 """.
 
 %% Class methods
--export([serialize/1, deserialize/1, fromIolist/1, withAll/1, fromBase64/1, fromBase64Url/1, fromHex/1]).
+-export([
+    serialize/1, deserialize/1, fromIolist/1, withAll/1, fromBase64/1, fromBase64Url/1, fromHex/1
+]).
 -export([fromBytes/1, deserializeWithUsed/1]).
 
 %% Instance methods (ADR 0086 Phase 1)
