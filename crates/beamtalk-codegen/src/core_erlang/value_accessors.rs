@@ -536,13 +536,24 @@ impl CoreErlangGenerator {
 
         for field in &auto.getters {
             if let Some(slot) = class.state.iter().find(|s| s.name.name.as_str() == field) {
-                entries.push(self.build_synthetic_accessor_entry(field, slot, class));
+                entries.push(self.build_synthetic_accessor_entry(field, slot, class, false));
             }
         }
         for field in &auto.setters {
             if let Some(slot) = class.state.iter().find(|s| s.name.name.as_str() == field) {
                 let with_sel = AutoSlotMethods::with_star_selector(field);
-                entries.push(self.build_synthetic_accessor_entry(&with_sel, slot, class));
+                entries.push(self.build_synthetic_accessor_entry(&with_sel, slot, class, false));
+            }
+        }
+
+        // The class-side keyword constructor (`Point x: 1 y: 2`). It is a
+        // compiler-synthesized method like the accessors, so it needs a row too:
+        // otherwise a send of it is "defined nowhere" and
+        // `SystemNavigation unimplementedSelectors` flags it (BT-6196). It is
+        // attributed to the first slot's declaration line.
+        if let Some(kw_sel) = &auto.keyword_constructor {
+            if let Some(slot) = class.state.first() {
+                entries.push(self.build_synthetic_accessor_entry(kw_sel, slot, class, true));
             }
         }
 
@@ -560,6 +571,7 @@ impl CoreErlangGenerator {
         selector: &str,
         slot: &StateDeclaration,
         class: &ClassDefinition,
+        class_side: bool,
     ) -> Document<'static> {
         // Derived location: the 1-based line of the generating slot declaration,
         // falling back to the class-header line when the slot span cannot be
@@ -594,7 +606,9 @@ impl CoreErlangGenerator {
         };
 
         docvec![
-            "~{'class_side' => 'false', 'selector' => ",
+            "~{'class_side' => ",
+            leaf::atom(class_side.to_string()),
+            ", 'selector' => ",
             leaf::atom(selector.to_string()),
             ", 'line' => ",
             leaf::int_lit(i64::from(origin_line)),
