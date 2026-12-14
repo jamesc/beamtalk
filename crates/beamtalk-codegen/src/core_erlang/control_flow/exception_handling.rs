@@ -626,12 +626,13 @@ impl CoreErlangGenerator {
 
         // ADR 0160 §2a: the handler is checked, once bound, before the
         // protected block runs. The receiver is the block being protected,
-        // so the check keys on `Block`.
+        // so the check keys on `Block` and the error names
+        // `class_of(receiver)`.
         let catch_boundary = if Self::extract_block_literal(handler).is_none() {
             self.with_call_site_arg_checks(
                 "Block",
                 "on:do:",
-                None,
+                (Self::extract_block_literal(receiver).is_none()).then_some(block_var.as_str()),
                 &[(1, &handler_var)],
                 catch_boundary,
             )

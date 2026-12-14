@@ -150,8 +150,86 @@ fn a_literal_block_argument_is_not_checked() {
 fn the_check_runs_before_the_inlined_body() {
     crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
         let code = compile("x collect: y");
-        let test = code.find("'is_function'(_temp").expect("block test");
+        // Not pinned to a gensym. The check is a two-clause `case`: the
+        // inlined `lists:map` sits in its `true` clause and `raise_arg_type`
+        // in its `false` clause, so the map is reached only through the test.
         let body = code.find("'lists':'map'").expect("inlined map");
-        assert!(test < body, "{code}");
+        let raise = code.find("'raise_arg_type'(").expect("raise");
+        assert!(code.contains("'is_function'("), "block test:\n{code}");
+        assert!(body < raise, "{code}");
+        let (before, after) = (&code[..body], &code[body..raise]);
+        assert!(
+            before.rfind("<'true'> when 'true' ->").is_some(),
+            "map is not inside a `true` clause:\n{code}"
+        );
+        assert!(
+            after.contains("<'false'> when 'true' ->"),
+            "raise is not the `false` clause:\n{code}"
+        );
+    });
+}
+
+/// ADR 0160 decision 4: a check keyed on `Block` for a receiver that is not a
+/// literal block names `class_of(receiver)`, never the literal `'Block'`.
+#[test]
+fn a_non_literal_receiver_is_named_by_its_class_not_block() {
+    crate::core_erlang::fault::with_argument_guard_classes(&["Block"], || {
+        for (body, selector) in [
+            ("x ensure: y", "'ensure:'"),
+            ("x on: Error do: y", "'on:do:'"),
+            ("x whileTrue: y", "'whileTrue:'"),
+        ] {
+            let code = compile(body);
+            let at = code
+                .find(&format!(
+                    "'raise_arg_type'(call 'beamtalk_primitive':'class_of'(_"
+                ))
+                .unwrap_or_else(|| panic!("{body}: no class_of(receiver) raise in\n{code}"));
+            assert!(
+                code[at..].contains(selector),
+                "{body}: raise for {selector} in\n{code}"
+            );
+            assert!(
+                !code.contains(&format!("'raise_arg_type'('Block', {selector}")),
+                "{body}: names Block for a non-block receiver:\n{code}"
+            );
+        }
+        // A literal block receiver is exactly a `Block`, named directly.
+        let code = compile("[1] ensure: y");
+        assert!(
+            code.contains("'raise_arg_type'('Block', 'ensure:'"),
+            "{code}"
+        );
+    });
+}
+
+/// `Object>>perform:withArguments:` (the call site's key) and
+/// `ProtoObject>>perform:withArguments:` (what an `Erlang`/`ErlangModule`
+/// receiver dispatches to) must declare the same parameter names and types,
+/// or one bad call reads differently by path.
+#[test]
+fn perform_with_arguments_reads_alike_on_object_and_protoobject() {
+    use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
+    let hierarchy = ClassHierarchy::with_builtins();
+    for selector in ["perform:withArguments:", "perform:withArguments:timeout:"] {
+        let object = hierarchy.find_method("Object", selector);
+        let proto = hierarchy.find_method("ProtoObject", selector);
+        let (Some(object), Some(proto)) = (object, proto) else {
+            panic!("{selector} is declared on both Object and ProtoObject");
+        };
+        assert_eq!(object.param_names, proto.param_names, "{selector}");
+        assert_eq!(object.param_types, proto.param_types, "{selector}");
+        assert_eq!(
+            object.unchecked_params, proto.unchecked_params,
+            "{selector}"
+        );
+    }
+    // And the call site words the `args` check from that one name.
+    crate::core_erlang::fault::with_argument_guard_classes(&["Object", "ProtoObject"], || {
+        let code = compile("x perform: y withArguments: z");
+        assert!(
+            code.contains("'perform:withArguments:', 2, 'args', 'List', "),
+            "{code}"
+        );
     });
 }

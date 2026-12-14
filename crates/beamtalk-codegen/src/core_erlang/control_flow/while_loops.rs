@@ -240,6 +240,9 @@ impl CoreErlangGenerator {
         // independent: one that cannot (a captured-local write, a non-literal
         // block, outside a cell-mode method) keeps its per-iteration fun.
         let construct = if negate { "whileFalse:" } else { "whileTrue:" };
+        // The variable a non-literal condition (the receiver) is bound to per
+        // iteration; a check that fails names its class (ADR 0160 decision 4).
+        let mut cond_fun_var: Option<String> = None;
         let (cond_bind, cond_scrutinee) =
             if let Some(expr) = self.inlined_block_expr_doc(condition)? {
                 {
@@ -252,6 +255,9 @@ impl CoreErlangGenerator {
             } else {
                 {
                     let cond_var = self.fresh_temp_var("CondFun");
+                    if Self::extract_block_literal(condition).is_none() {
+                        cond_fun_var = Some(cond_var.clone());
+                    }
                     let cond_code = self.inlined_block_doc(condition, construct, "condition")?;
                     // BT-4366: the condition apply sits inside the loop's `letrec`,
                     // so it carries the send's line itself.
@@ -271,9 +277,16 @@ impl CoreErlangGenerator {
         // wrong body raises before the loop runs, as the callee would; any
         // other expression is evaluated per iteration, so it is checked there,
         // once bound, before it is applied.
+        //
+        // The error names the receiver's class. A literal-block condition is
+        // exactly a `Block`; any other condition is only known per iteration
+        // (bound to `CondFun`, applied before the body), so a body that is a
+        // variable is checked at loop entry only when the condition is a
+        // literal block, and per iteration, after the condition, otherwise.
         let body_is_checked = Self::extract_block_literal(body).is_none()
             && self.call_site_checks_active("Block", construct, &[0]);
-        let body_is_identifier = matches!(body, Expression::Identifier(..));
+        let body_is_identifier = matches!(body, Expression::Identifier(..))
+            && Self::extract_block_literal(condition).is_some();
         let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {
             docvec![" let _ = ", expr, " in"]
         } else {
@@ -289,7 +302,7 @@ impl CoreErlangGenerator {
                     self.with_call_site_arg_checks(
                         "Block",
                         construct,
-                        None,
+                        cond_fun_var.as_deref(),
                         &[(0, &body_var)],
                         apply,
                     )
