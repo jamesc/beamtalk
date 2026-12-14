@@ -1,0 +1,49 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6186: a cast (`!`) is a statement, not an expression. At the REPL top
+// level a bare cast works and evaluates to `nil`; any position that would use
+// its value is a compile error with the one message.
+
+Actor subclass: CastStatementCounter
+  state: n :: Integer = 0
+  increment => self.n := self.n + 1
+// => "CastStatementCounter"
+
+CastStatementCounter >> count => self.n
+// => "CastStatementCounter>>count"
+
+c := CastStatementCounter spawn
+// => Actor(CastStatementCounter, _)
+
+// A bare cast: a statement that evaluates to nil
+c increment!
+// => nil
+
+// The cast was delivered (a sync send is the ordering barrier)
+c count
+// => 1
+
+// The last statement of a block is a statement too: the block answers nil
+[c increment!] value
+// => nil
+
+c count
+// => 2
+
+// No position uses a cast's value
+x := c increment!
+// => ERROR: Cast (!) has no return value and cannot be used in an expression. Use . for a synchronous call.
+
+^c increment!
+// => ERROR: Cast (!) has no return value
+
+c increment; count!
+// => ERROR: Cast (!) has no return value
+
+// `!` terminates a send: it is not an infix operator
+c ! increment
+// => ERROR: Cast (!) has no return value
+
+c stop
+// => _

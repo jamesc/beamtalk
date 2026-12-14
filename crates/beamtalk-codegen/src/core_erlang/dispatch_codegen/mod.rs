@@ -450,7 +450,9 @@ impl CoreErlangGenerator {
     ///   extracts the actor PID and calls `beamtalk_actor:cast_send/3`. Non-actor
     ///   receivers are silently ignored.
     ///
-    /// Cast sends always evaluate to `'ok'`.
+    /// The document answers the runtime's `'ok'`; the caller
+    /// (`lower_expression_inner`) discards it and evaluates the cast to
+    /// `'nil'` (BT-6186), after annotating the call node with its line.
     pub(in crate::core_erlang) fn generate_cast_send(
         &mut self,
         receiver: &Expression,
@@ -468,7 +470,7 @@ impl CoreErlangGenerator {
     ///
     /// Fire-and-forget path: routes to the actor's message queue via
     /// `beamtalk_actor:cast_send/3`. Non-actor receivers are silently ignored.
-    /// Always returns `'ok'`.
+    /// The runtime call answers `'ok'`.
     fn generate_runtime_cast(
         &mut self,
         receiver: &Expression,

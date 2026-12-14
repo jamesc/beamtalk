@@ -73,7 +73,7 @@ runner ping
 // => pong
 
 runner explode!
-// => ok
+// => nil
 
 attempts := 0. [castRecorder reason isNil and: [attempts < 50]] whileTrue: [Timer sleep: 20. attempts := attempts + 1]. attempts < 50
 // => true

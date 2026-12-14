@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6186: a cast (`!`) is a statement, not an expression. Wherever one ends a
+// body, it evaluates to `nil`: the language reference's value of a cast, and
+// the type (`Nil`) the checker gives it. (A cast whose value would be used —
+// an assignment, an argument, a cascade, a return — is a compile error; the
+// parser tests pin each.)
+
+TestCase subclass: CastPositionTest
+  field: a = nil
+
+  setUp => self withA: CastPositionActor spawn
+
+  tearDown => self.a isNil ifFalse: [self.a stop]
+
+  testCastAsLastStatementOfMethodAnswersNil =>
+    self assert: self.a lastCastMethod equals: nil
+    self assert: self.a count equals: 1
+
+  testCastAsLastStatementOfBlockAnswersNil =>
+    self assert: self.a lastCastBlock equals: nil
+    self assert: ([self.a increment!] value) equals: nil
+    self assert: self.a count equals: 2
+
+  testCastToOtherActorAsLastStatementAnswersNil =>
+    self assert: (self.a methodOnOther: self.a) equals: nil
+    self assert: (self.a blockOnOther: self.a) equals: nil
+    self assert: self.a count equals: 2
+
+  testCastAsPlainStatementKeepsFollowingValue =>
+    self.a increment!
+    self.a increment!
+    self assert: self.a count equals: 2
+
+  testCastBlockMatchesEmptyBlock =>
+    // A block with no value answers nil; a block ending in a cast agrees.
+    self assert: ([] value) equals: nil
+    self assert: ([self.a increment!] value) equals: ([] value)

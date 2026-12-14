@@ -2238,6 +2238,14 @@ impl Parser {
         } else {
             self.parse_expression()
         };
+        // A cast is a statement, so `(foo bar!)` (and a cast as an argument,
+        // `a foo: (b bar!)`) uses a value it does not have (BT-6186).
+        if self.check(&TokenKind::Bang) {
+            let span = inner.span();
+            self.diagnostics
+                .push(Self::cast_in_expression_diagnostic(span));
+            self.advance();
+        }
         let close_gap = if self.check(&TokenKind::RightParen) {
             self.gap_before_current()
         } else {
