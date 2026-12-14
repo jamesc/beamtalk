@@ -173,7 +173,7 @@ impl BeamtalkMcp {
         check_response!(response, "Failed to list changes");
 
         let text = {
-            let v = response.value_string();
+            let v = response.display_value();
             if v.is_empty() {
                 "No changes".to_string()
             } else {
@@ -204,7 +204,7 @@ impl BeamtalkMcp {
         check_response!(response, "Failed to list dirty methods");
 
         let text = {
-            let v = response.value_string();
+            let v = response.display_value();
             if v.is_empty() {
                 "No dirty methods".to_string()
             } else {
@@ -237,7 +237,7 @@ impl BeamtalkMcp {
         check_response!(response, "Failed to recheck image");
 
         let text = {
-            let v = response.value_string();
+            let v = response.display_value();
             if v.is_empty() {
                 "Whole-image re-check: no findings".to_string()
             } else {
