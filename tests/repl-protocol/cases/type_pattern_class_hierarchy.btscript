@@ -18,7 +18,7 @@
 // => 1
 
 // Superclass of a collection
-#(1 2 3) match: [c :: Collection -> 1; _ -> 0]
+#(1, 2, 3) match: [c :: Collection -> 1; _ -> 0]
 // => 1
 
 // Non-match
