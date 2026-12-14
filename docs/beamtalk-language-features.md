@@ -9904,6 +9904,7 @@ The promise is checked when the stdlib is built (`beamtalk build-stdlib` fails o
 
 **`@unchecked(param)` (stdlib only, ADR 0160 §9).** The stdlib's typed parameters get a generated argument type check at method entry and at the call sites that bypass the callee. `@unchecked(param)` opts one parameter out of that check while its declared type stays for the compile-time checker and block inference. There is **one spelling for both body kinds**: it is a property of the method head, written after the return type (if any) and before `=>`, so a `@primitive` body and a Beamtalk body write it the same way:
 
+<!-- btskip: stdlib-only method definitions (`@unchecked`), not REPL input -->
 ```beamtalk
 // A primitive body: `5 + aMoney` reaches `Money>>plusFromNumber:` (ADR 0116)
 /// unchecked(other): the reflected `*FromNumber:` hooks accept user numeric types (ADR 0116)
@@ -9958,7 +9959,6 @@ The structural intrinsics in use: `blockValue`, `blockValue1`–`blockValue3`, `
 
 #### Creating a Table
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Create a named public table
 cache := Ets new: #myCache type: #set
@@ -9994,15 +9994,15 @@ Actor subclass: SessionStore
 #### Reading and Writing
 
 ```beamtalk
-cache at: "key" put: 42         // insert or update
+cache at: "key" put: 42         // => _  // insert or update
 cache at: "key"                 // => 42
-cache at: "missing"             // => nil (not an error)
-cache at: "missing" ifAbsent: [0]  // => 0 (evaluate block when absent)
-cache at: "key" ifPresent: [:v | v + 1]  // => 43 (evaluate block if present; nil if absent)
-cache at: "key" ifPresent: [:v | v * 10] ifAbsent: [0]  // => 420 (one lookup; a stored nil is present)
+cache at: "missing"             // => nil  // not an error
+cache at: "missing" ifAbsent: [0]  // => 0  // evaluate block when absent
+cache at: "key" ifPresent: [:v | v + 1]  // => 43  // evaluate block if present; nil if absent
+cache at: "key" ifPresent: [:v | v * 10] ifAbsent: [0]  // => 420  // one lookup; a stored nil is present
 cache includesKey: "key"        // => true
 cache includesKey: "other"      // => false
-cache includes: 42              // => true (scan values)
+cache includes: 42              // => true  // scan values
 ```
 
 #### Iteration and Snapshots
@@ -10010,19 +10010,20 @@ cache includes: 42              // => true (scan values)
 `Ets` conforms to `Enumerable(V)`, so collection messages work over a point-in-time snapshot of values:
 
 ```beamtalk
-cache do: [:v | Transcript show: v]
-cache select: [:v | v > 10]     // => List of matching values
-cache collect: [:v | v * 2]     // => List of transformed values
+cache do: [:v | Transcript show: v printString]  // => _
+(cache select: [:v | v > 10]) size  // => 1
+(cache collect: [:v | v * 2]) first  // => 84
 
 // Key/value iteration (doWithKey: is an alias of keysAndValuesDo:)
-cache keysAndValuesDo: [:k :v | Transcript show: k printString ++ " => " ++ v printString]
-cache doWithKey: [:k :v | Transcript show: k]
+cache keysAndValuesDo: [:k :v | Transcript show: k printString ++ " => " ++ v printString]  // => _
+cache doWithKey: [:k :v | Transcript show: k]  // => _
 
 // Snapshot to Dictionary
-d := cache asDictionary          // => Dictionary(K, V)
+d := cache asDictionary          // => #{"key" => 42}
 
 // Snapshot values to List
-vs := cache values               // => List(V)
+vs := cache values               // => _
+vs first                         // => 42
 ```
 
 #### Atomic Operations
@@ -10030,8 +10031,8 @@ vs := cache values               // => List(V)
 For `#set` and `#orderedSet` tables only (raises `unsupported_table_type` on bag tables):
 
 ```beamtalk
-cache at: "hits" increment: 1   // atomic add via ets:update_counter; missing key starts at 0
-cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // atomic read-modify-write (CAS loop)
+cache at: "hits" increment: 1   // => _  // atomic add via ets:update_counter; missing key starts at 0
+cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // => _  // atomic read-modify-write (CAS loop)
 ```
 
 `at:update:` runs an optimistic compare-and-swap loop: the block receives the current value (`nil` if missing) and must be side-effect-free, since it may run more than once under contention.
@@ -10039,14 +10040,14 @@ cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // atomic read-modify-write (
 #### Other Operations
 
 ```beamtalk
-cache size                      // => number of entries
-cache isEmpty                   // => true if no entries
-cache isNotEmpty                // => true if at least one entry
-cache keys                      // => List of all keys (order unspecified for #set)
-cache removeKey: "key"          // delete entry; no-op if key is absent
-cache removeKey: "key" ifAbsent: [nil]  // atomically remove and answer the value (ets:take)
-cache removeAll                 // remove all entries, keep the table
-cache delete                    // destroy the table; frees all memory
+cache size                      // => 2  // number of entries
+cache isEmpty                   // => false
+cache isNotEmpty                // => true
+cache keys size                 // => 2  // List of all keys (order unspecified for #set)
+cache removeKey: "key"          // => _  // delete entry; no-op if key is absent
+cache removeKey: "key" ifAbsent: [nil]  // => nil  // atomically remove and answer the value (ets:take)
+cache removeAll                 // => _  // remove all entries, keep the table
+cache delete                    // => _  // destroy the table; frees all memory
 ```
 
 #### Cross-Actor Sharing
