@@ -178,7 +178,7 @@ jobs:
           rust-cache: 'false'
 
       - name: Install cargo-nextest
-        if: matrix.part == 'rust'
+        if: matrix.part != 'dist'
         uses: ./.github/actions/install-nextest
 
       - name: Cache Rust dependencies
