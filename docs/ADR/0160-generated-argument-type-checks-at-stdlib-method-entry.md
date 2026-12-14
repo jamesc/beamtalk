@@ -232,7 +232,7 @@ and: aBlock :: Block(Boolean) -> Boolean @unchecked(aBlock) =>
   self ifTrue: aBlock ifFalse: [false]
 ```
 
-The compiler rejects a name that is not a parameter and emits no check for it. A `///` line saying why is required, enforced by `just lint-unchecked-params` (this is the only lint this ADR adds; there is no lint mapping Erlang helper raises to parameters, decision 6). The exact grammar is verified in the phase 1 PR against `docs/beamtalk-language-features.md` and the parser; the semantics are what is decided here. The probe report gains an "exempt" column derived from the `unchecked` set, so an exempt row cannot hide.
+The two spellings are one marker for two body kinds, not alternatives: `unchecked(param)` as a modifier on a `@primitive` body (the `no_user_code` shape, ADR 0137 §4), and a method-level `@unchecked(param)` for a Beamtalk body, which has no pragma to carry it. If phase 1 finds one spelling can serve both, it picks that one. Neither form is in `docs/beamtalk-language-features.md` yet. The compiler rejects a name that is not a parameter and emits no check for it. A `///` line saying why is required, enforced by `just lint-unchecked-params` (this is the only lint this ADR adds; there is no lint mapping Erlang helper raises to parameters, decision 6). The exact grammar is verified in the phase 1 PR against `docs/beamtalk-language-features.md` and the parser; the semantics are what is decided here. The probe report gains an "exempt" column derived from the `unchecked` set, so an exempt row cannot hide.
 
 ### 10. Migration order and per-PR measurement
 
