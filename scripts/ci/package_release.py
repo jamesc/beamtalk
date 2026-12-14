@@ -29,9 +29,9 @@ import sys
 import tomllib
 from pathlib import Path
 
-EXACT_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+EXACT_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # The name becomes a file name in the registry, so keep it a plain identifier.
-PACKAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 ZERO_SHA = "0" * 40
 
 
@@ -99,7 +99,7 @@ def read_package(manifest_text):
 
 def exact_version(package):
     version = package.get("version")
-    if not isinstance(version, str) or not EXACT_VERSION.match(version):
+    if not isinstance(version, str) or not EXACT_VERSION.fullmatch(version):
         raise ReleaseError(
             f"beamtalk.toml has no X.Y.Z [package] version (found {version!r})"
         )
@@ -108,7 +108,7 @@ def exact_version(package):
 
 def package_name(package):
     name = package.get("name")
-    if not isinstance(name, str) or not PACKAGE_NAME.match(name):
+    if not isinstance(name, str) or not PACKAGE_NAME.fullmatch(name):
         raise ReleaseError(f"beamtalk.toml [package] name is not a plain identifier (found {name!r})")
     return name
 

@@ -188,6 +188,12 @@ class CheckCommand(Scratch):
                 self.assertEqual(code, 1)
                 self.assertIn("X.Y.Z", out)
 
+    def test_trailing_newline_does_not_pass_validation(self):
+        with self.assertRaises(pr.ReleaseError):
+            pr.exact_version({"version": "1.0.0\n"})
+        with self.assertRaises(pr.ReleaseError):
+            pr.package_name({"name": "agents\n"})
+
     def test_missing_version_is_refused(self):
         man = self.tmp / "beamtalk.toml"
         man.write_text('[package]\nname = "agents"\n')
