@@ -1005,6 +1005,7 @@ lint-repo: \
     lint-eunit-timeouts \
     lint-test-hygiene \
     lint-unchecked-params \
+    lint-arg-ratchet \
     lint-nlr-tuple-matches \
     lint-old-style-catch \
     lint-path-test-modules \
@@ -1235,6 +1236,25 @@ lint-removed-facade-names:
 # the check fires. Unix-only (like its siblings); Linux CI covers it.
 lint-unchecked-params:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-unchecked-params {{py}} -I scripts/ci/lint-unchecked-params.py --self-test --and {{py}} -I scripts/ci/lint-unchecked-params.py
+
+# Guard (BT-6209, ADR 0160 decisions 6 and 10): the generated stdlib argument ratchet
+# (`stdlib/test/stdlib_arg_ratchet_*_test.bt`, run by `just test-bunit`) must be current:
+# the committed baseline must hold exactly the cases `scripts/probes/stdlib_bad_args`
+# derives from `stdlib/src`, and the two test files must equal what `ratchet.py generate`
+# writes from it. To clear a failure: `just arg-ratchet-capture` (needs a build) if a stdlib
+# signature changed, then `just gen-arg-ratchet`. Pure python, no build needed.
+lint-arg-ratchet:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-arg-ratchet {{py}} -I scripts/probes/stdlib_bad_args/ratchet.py check
+
+# Rewrite the generated ratchet tests from `ratchet-baseline.json` (no build needed).
+gen-arg-ratchet:
+    @{{py}} -I scripts/probes/stdlib_bad_args/ratchet.py generate
+
+# Re-run every ratchet case against the built `beamtalk` (`just build` first), rewrite
+# `ratchet-baseline.json` and the generated tests. Refuses to write a baseline in which a
+# `type_error` row moved away from `type_error` or a valid value stopped being accepted.
+arg-ratchet-capture: build
+    @{{py}} -I scripts/probes/stdlib_bad_args/ratchet.py capture
 
 # Guard (BT-4408): every `--skip` name in `coverage_rust_skip` must still match
 # a Rust function, so renaming a live-only `#[ignore]` test cannot silently

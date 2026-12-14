@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6209 (ADR 0160 decision 6, valid-value ratchet) fixture: a Value instance is a
+// tagged map at run time. The generated valid-value tests pass it where a
+// Dictionary is declared, so a generated check must not reject a tagged map.
+
+Value subclass: ArgRatchetRecord
+  field: key :: Integer = 1

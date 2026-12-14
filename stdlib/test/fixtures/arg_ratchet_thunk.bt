@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6209 (ADR 0160 decision 6, valid-value ratchet) fixture: a user object that
+// implements `value` but is not a Block. The generated valid-value tests pass it
+// where a Block is declared. It is the one expected-to-change case: once a class
+// is migrated, a `Block` parameter accepts only a real block (owner decision).
+
+Value subclass: ArgRatchetThunk
+
+  /// The thunk's value.
+  value => 1
+
+  /// One-argument form, for `Block(T, R)` parameters.
+  value: x => x
