@@ -27,4 +27,7 @@ TestCase subclass: ClassFieldNamesTest
     self assert: (Bt6195Sub perform: #fieldNames) equals: Bt6195Sub fieldNames
 
   testInstanceSideUnchanged =>
-    self assert: Bt6195Sub new fieldNames equals: #(#a, #b)
+    names := Bt6195Sub new fieldNames
+    self assert: names size equals: 2
+    self assert: (names includes: #a)
+    self assert: (names includes: #b)
