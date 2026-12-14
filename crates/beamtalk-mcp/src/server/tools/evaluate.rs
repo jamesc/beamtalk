@@ -331,7 +331,7 @@ impl BeamtalkMcp {
 
     /// Unload a class from the workspace.
     #[tool(
-        description = "Unload a class from the workspace. Removes the class. Does not affect running actors.",
+        description = "Unload a class from the workspace: stops its live actors, removes the class and purges its module. Refuses stdlib classes and classes with subclasses.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn unload(

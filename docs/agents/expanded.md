@@ -77,7 +77,7 @@ x
 ### Verification Before Using Syntax
 
 Before using ANY Beamtalk syntax, verify it exists in at least one of:
-1. **Language spec:** [docs/beamtalk-language-features.md](../docs/beamtalk-language-features.md)
+1. **Language spec:** [docs/beamtalk-language-features.md](../beamtalk-language-features.md)
 2. **Examples:** `examples/*.bt`
 3. **Tests:** `stdlib/bootstrap-test/*.btscript`, `tests/repl-protocol/cases/*.btscript`
 4. **Parser tests:** `crates/beamtalk-core/src/source_analysis/parser/`
@@ -158,7 +158,7 @@ All new modules should include a DDD Context header near the top of the file. Us
 - **Rust**: `//! **DDD Context:** ContextName`
 - **Erlang**: `%%% **DDD Context:** ContextName` (triple `%` — module-level doc style)
 
-See [docs/beamtalk-ddd-model.md](../docs/beamtalk-ddd-model.md) for the full domain model.
+See [docs/beamtalk-ddd-model.md](../beamtalk-ddd-model.md) for the full domain model.
 
 ### Erlang Documentation — EEP-59 Attributes
 
@@ -184,7 +184,7 @@ See [erlang-guidelines.md](../development/erlang-guidelines.md) for full details
 
 ## Development Architecture Principles
 
-The beamtalk codebase follows strict architectural principles for code organization, error handling, testing, security, and dependencies. Full details in [docs/development/architecture-principles.md](../docs/development/architecture-principles.md).
+The beamtalk codebase follows strict architectural principles for code organization, error handling, testing, security, and dependencies. Full details in [docs/development/architecture-principles.md](../development/architecture-principles.md).
 
 **Core principles:**
 1. **Layered Architecture** - Dependencies flow down only (core never depends on CLI)
@@ -209,7 +209,7 @@ The beamtalk codebase follows strict architectural principles for code organizat
 - Run `cargo audit` before releases
 - **Use structured errors at public API boundaries** - `beamtalk_error:new/3` + `with_hint`/`with_details` for all user-facing error paths
 
-See full guide: [docs/development/architecture-principles.md](../docs/development/architecture-principles.md)
+See full guide: [docs/development/architecture-principles.md](../development/architecture-principles.md)
 
 ---
 
@@ -226,8 +226,8 @@ All errors use `#beamtalk_error{}` records defined in `runtime/apps/beamtalk_run
     kind    :: atom(),              % does_not_understand | immutable_value | type_error | instantiation_error | ...
     class   :: atom(),              % 'Integer', 'Counter', 'Actor'  
     selector:: atom() | undefined,  % method that failed
-    message :: binary(),            % human-readable explanation
-    hint    :: binary() | undefined,% actionable suggestion
+    message :: {beamtalk_string, binary()},            % human-readable explanation
+    hint    :: {beamtalk_string, binary()} | undefined,% actionable suggestion
     details :: map()                % additional context
 }).
 ```
@@ -276,7 +276,7 @@ call 'erlang':'error'(Error1)
 3. **Rich context** - Details map for debugging
 4. **Future-proof** - Easy to add metadata without breaking changes
 
-See full error taxonomy: [docs/internal/design-self-as-object.md](../docs/internal/design-self-as-object.md#38-error-handling-taxonomy)
+See full error taxonomy: [docs/internal/design-self-as-object.md](../internal/design-self-as-object.md#38-error-handling-taxonomy)
 
 ---
 
@@ -286,7 +286,7 @@ See full error taxonomy: [docs/internal/design-self-as-object.md](../docs/intern
 
 **Rust CLI:** Use the `tracing` crate (`trace!`, `debug!`, `info!`, `warn!`, `error!`). Use `println!` for user-facing output, tracing for diagnostics. Enable with `RUST_LOG=beamtalk_cli=debug`.
 
-See [docs/development/erlang-guidelines.md](../docs/development/erlang-guidelines.md#logging-with-otp-logger) for full logging guidelines.
+See [docs/development/erlang-guidelines.md](../development/erlang-guidelines.md#logging-with-otp-logger) for full logging guidelines.
 
 ---
 
@@ -316,7 +316,7 @@ Before marking any feature complete, verify:
 
 ## Debugging
 
-See [docs/development/debugging.md](../docs/development/debugging.md) for step-by-step debugging guides covering compiler crashes, runtime errors, test failures, E2E failures, codegen debugging, and performance profiling.
+See [docs/development/debugging.md](../development/debugging.md) for step-by-step debugging guides covering compiler crashes, runtime errors, test failures, E2E failures, codegen debugging, and performance profiling.
 
 **If stuck for >30 minutes:** Stop and ask. Summarize what you tried, share the error, ask for direction.
 
@@ -364,7 +364,7 @@ Identifies which component of the codebase the issue affects:
 | Label | Description | Key Directories |
 |-------|-------------|----------------|
 | `class-system` | Class definition, parsing, codegen, and runtime | `crates/beamtalk-core/src/ast/mod.rs`, `crates/beamtalk-core/src/source_analysis/` |
-| `stdlib` | Standard library: collections, primitives, strings (compiled from `stdlib/src/*.bt` via pragmas — see [ADR 0007](../docs/ADR/0007-compilable-stdlib-with-primitive-injection.md)) | `stdlib/src/` |
+| `stdlib` | Standard library: collections, primitives, strings (compiled from `stdlib/src/*.bt` via pragmas — see [ADR 0007](../ADR/0007-compilable-stdlib-with-primitive-injection.md)) | `stdlib/src/` |
 | `repl` | REPL backend and CLI interaction | `runtime/apps/beamtalk_workspace/src/beamtalk_repl_eval.erl`, `crates/beamtalk-cli/src/commands/repl/` |
 | `cli` | Command-line interface and build tooling | `crates/beamtalk-cli/` |
 | `codegen` | Code generation to Core Erlang/BEAM | `crates/beamtalk-codegen/src/core_erlang/mod.rs` |
@@ -516,13 +516,13 @@ stdlib/
 │   ├── booleans.btscript
 │   └── ...
 └── test/                  # BUnit TestCase tests
-    ├── actor_test.bt        # 151 test files — run via `just test-bunit`
+    ├── actor_test.bt        # BUnit test files — run via `just test-bunit`
     ├── array_test.bt
     └── ...
 
 tests/
-└── e2e/
-    ├── cases/             # REPL integration tests (54 .btscript files)
+└── repl-protocol/
+    ├── cases/             # REPL integration tests (.btscript files)
     └── fixtures/          # Shared test fixtures
         └── counter.bt     # CANONICAL counter implementation (BT-239)
 
@@ -590,7 +590,7 @@ beamtalk_stdlib (compiled stdlib)
 - **Use this for stateful tests, complex actor interactions, multi-assertion scenarios**
 
 #### 6. REPL-Protocol Tests (REPL Integration)
-**Location:** `tests/repl-protocol/cases/*.btscript` (54 files)
+**Location:** `tests/repl-protocol/cases/*.btscript`
 - Require a running REPL daemon (started automatically by test harness)
 - Test workspace bindings, REPL commands, variable persistence, auto-await
 - Test `ERROR:` assertion patterns and `@load-error` directives
@@ -664,7 +664,7 @@ Do **not** add license headers to `.md` files. The repo `LICENSE` file covers al
 ### Beamtalk Style
 
 - **Implicit returns**: Use `^` ONLY for early returns, never on last expression
-- **No periods**: Newlines separate statements, not `.`
+- **Prefer newlines** to separate statements (`.` is accepted but not idiomatic)
 - **Comments**: Use `//` (there are no block comments), not Smalltalk's `"..."`
 
 ### Blocks Passed Into Class Methods
@@ -681,7 +681,7 @@ All Core Erlang codegen MUST use `Document` / `docvec!` API. Never use `format!(
 
 ### State-Threading Codegen — ThreadedIr + Verifier (ADR 0111)
 
-State threading — the `Bindings` scratch map (actor instance methods' locals, REPL bindings; actor *fields* live in the cell, not here), value-type `Self`, loop-local threading, and non-local-return (NLR) relay across loops, conditionals, exception handling (`on:do:`/`ensure:`), list-op accumulators, and gen_server actor-state routing — now lowers through `crates/beamtalk-codegen/src/core_erlang/threaded_ir/mod.rs`'s `ThreadedIr` type **as the emission input** (the real `Bind`/`Threaded`/`NlrCatch`/`Return` nodes built for a construct's mutation sequence are what `verify()` checks and `render()` turns into the `Document` emitted — not a side-channel fixture checked alongside a separately hand-rolled `Document`), and is checked by its `verify()` pass. General expression codegen stays AST-directed and unaffected. The `on:do:` catch boundary, `ThreadedStmt::OnDoCatch`, is a plain `try`/`catch`: `VerifyError::CatchNlrNotPassedThrough` checks that both `$bt_nlr` arms precede the non-NLR arm, `CatchWithoutStateRestore` its actor-cell restore and `CatchFilterNotClosed` its class filter. Actor fields live in the `'$bt_actor_state'` cell for the whole of a method (ADR 0156): a method stores the incoming state in the cell on entry, field reads and writes go to the cell, and the reply takes it back out, so no call that may run user code needs a store/reload bracket and there is no `State` threading for actor fields (the bracket machinery of ADR 0137 is deleted; see [actor-state-cell.md](../development/actor-state-cell.md) for the mechanism). When touching any of these constructs, build the matching `ThreadedIr` fragment and call `verify()` (via the shared `report_threaded_ir_verify_errors` helper in `control_flow/mod.rs`) rather than adding a new ad-hoc `debug_assert!` — see [docs/development/debugging.md](../development/debugging.md#threadedir-verifier-adr-0111-bt-3129-bt-3165) for the `VerifyError` variants and `just verify-threaded-ir` for the CI gate that runs `verify()` over the full stdlib/bootstrap-test corpus.
+State threading — the `Bindings` scratch map (actor instance methods' locals, REPL bindings; actor *fields* live in the cell, not here), value-type `Self`, loop-local threading, and non-local-return (NLR) relay across loops, conditionals, exception handling (`on:do:`/`ensure:`), list-op accumulators, and gen_server actor-state routing — now lowers through `crates/beamtalk-codegen/src/core_erlang/threaded_ir/mod.rs`'s `ThreadedIr` type **as the emission input** (the real `Bind`/`Threaded`/`NlrCatch`/`Return` nodes built for a construct's mutation sequence are what `verify()` checks and `render()` turns into the `Document` emitted — not a side-channel fixture checked alongside a separately hand-rolled `Document`), and is checked by its `verify()` pass. General expression codegen stays AST-directed and unaffected. The `on:do:` catch boundary, `ThreadedStmt::OnDoCatch`, is a plain `try`/`catch`: `VerifyError::CatchNlrNotPassedThrough` checks that both `$bt_nlr` arms precede the non-NLR arm, `CatchWithoutStateRestore` its actor-cell restore and `CatchFilterNotClosed` its class filter. Actor fields live in the `'$bt_actor_state'` cell for the whole of a method (ADR 0156): a method stores the incoming state in the cell on entry, field reads and writes go to the cell, and the reply takes it back out, so no call that may run user code needs a store/reload bracket and there is no `State` threading for actor fields (the bracket machinery of ADR 0137 is deleted; see [actor-state-cell.md](../development/actor-state-cell.md) for the mechanism). When touching any of these constructs, build the matching `ThreadedIr` fragment and call `verify()` (via the shared `report_threaded_ir_verify_errors` helper in `control_flow/mod.rs`) rather than adding a new ad-hoc `debug_assert!` — see [docs/development/debugging.md](../development/debugging.md#threadedir-verifier-adr-0111-bt-3129-bt-3165-bt-3164-bt-3166-bt-3170-bt-3447) for the `VerifyError` variants and `just verify-threaded-ir` for the CI gate that runs `verify()` over the full stdlib/bootstrap-test corpus.
 
 #### The typed value carrier (BT-5913)
 
@@ -705,7 +705,7 @@ An outer-local write inside a construct's block is carried out by the construct 
 - **Catch boundaries.** `Result tryDo:` with a literal `Result` receiver and a writing block lowers to `beamtalk_result:tryDo/2`, which shares `protect/1` with the arity-1 clause; a raise inside the block returns the `StateAcc` the caller passed in, so the block's local writes are discarded (the protected-region rule in `beamtalk-language-features.md`).
 - **Every arm is a frame (ADR 0133 Phase 3, BT-3911).** The arm of a conditional, an `on:do:`/`ensure:` block, and a `detect:ifNone:` handler is a registered `BranchArm` frame whether or not its construct is a producer: `generate_conditional_arm` (producer arms, with producer sites) and `generate_plain_arm` / `generate_exception_body_with_threading` (every other arm, no sites), so the frame an arm runs in always has a `RebindFrame` and a scratch map of its own. It carries the outer locals its construct threads; a local bound in the arm is a plain `let` and is never written into the scratch map (`local_has_scratch_slot`, checked by `ArmLocalPutNotCarried`). A `whileTrue:`/`whileFalse:` condition closure of a direct-params loop is a frame too (`ThreadingPlan::condition_rebind_frame`: the loop's mode, carrying nothing), so a conditional nested in it uses the closure's private scratch map (BT-3891). Never read `current_state_var()` or pick a scratch start in a frame that is not registered: take it from `conditional_scratch(frame)`. A construct whose lowering ends in a `case` must give it an explicit fallback (`case_clause_fallback`): every emitted `case` must be total, because OTP treats a non-total Core Erlang `case` as invalid code (erlang/otp#9030, closed as not a bug). Without one the back end fails, e.g. `ambiguous_catch_try_state` inside a `try` body. This is a validity requirement, not an OTP workaround.
 - **Per-body generator state is owned by the frame stack (BT-3911).** The generator fields that only mean something while one body is lowered (the `State`/`Self` version counters, `in_loop_body`, the active branch frame, the loop mode, `precompiled_subexprs`, the producer sites, the frame registry, the fold the body unpacks and the block depth) are one `BodyState` (`generator/body_state.rs`). `MethodFrame::enter` and `enter_body_scope` park the enclosing body's state and start the nested body from the default; the enclosing state is back on every exit path. A body lowered inside another one (a `ClassBuilder` `classMethods:` fun whose cascade sits in a loop body, the REPL's per-expression body) therefore inherits nothing, so a new per-body field belongs in `BodyState`, not as a free generator field.
-- **Verifier.** `ThreadedLocalDropped`, `LocalRebindModeMismatch`, `LocalRebindFrameMismatch`, `LocalReadAfterSiblingRebind`, `RebindNotVisible`, `ConstructFamilyDropped`, `ArmLocalPutNotCarried`, `HeldRebindNotIdentity` and `StaleConstructSeed` are the outer-local checks; see [debugging.md](../development/debugging.md#threadedir-verifier-adr-0111-bt-3129-bt-3165) for what trips each.
+- **Verifier.** `ThreadedLocalDropped`, `LocalRebindModeMismatch`, `LocalRebindFrameMismatch`, `LocalReadAfterSiblingRebind`, `RebindNotVisible`, `ConstructFamilyDropped`, `ArmLocalPutNotCarried`, `HeldRebindNotIdentity` and `StaleConstructSeed` are the outer-local checks; see [debugging.md](../development/debugging.md#threadedir-verifier-adr-0111-bt-3129-bt-3165-bt-3164-bt-3166-bt-3170-bt-3447) for what trips each.
 - **Known limitations (do not extend a legacy path to cover them).** The Phase 0 position diagnostic is retired (BT-3913): every statement is accepted, and the 733-shape oracle reports zero silent drops and zero `erlc` failures. A construct at an operand position no producer lowers keeps the position-check error (`UnthreadedLocalWrite`), as does a `detect:ifNone:` with a stored search block and a lookup that is not a producer; a guard or body write of a `match:` that is not a producer keeps the arm error. A block that escapes keeps the §6 error.
 
 #### A state-threading fix is general or it is not a fix
@@ -792,7 +792,7 @@ Never suppress clippy warnings without a comment explaining why. Split long func
 
 ### Beamtalk Design
 - [Design Principles](../beamtalk-principles.md) - Core philosophy guiding all decisions
-- [Language Features](../beamtalk-language-features.md) - Planned syntax and features
+- [Language Features](../beamtalk-language-features.md) - Language reference
 - [Syntax Rationale](../beamtalk-syntax-rationale.md) - Why we keep/change Smalltalk conventions
 - [Architecture](../beamtalk-architecture.md) - Compiler, runtime, and live development flow
 - [Agent-Native Development](../beamtalk-agent-native-development.md) - AI agents as developers and live actor systems
