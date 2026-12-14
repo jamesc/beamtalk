@@ -127,6 +127,10 @@ TestCase subclass: SystemNavigationUnimplementedTest
   testStockStdlibHasNoUnimplementedSelectors =>
     // The harness also loads the test classes, several of which send
     // nonexistent selectors on purpose; a stdlib class has no source file.
+    // Positive control: a stdlib class, and its metaclass, have no source file,
+    // so the filter below cannot silently drop every row.
+    self assert: Integer sourceFile isNil
+    self assert: Integer class sourceFile isNil
     stdlibRows := SystemNavigation unimplementedSelectors
       select: [:row |
         (row at: #sites) anySatisfy: [:site |

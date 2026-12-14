@@ -536,13 +536,25 @@ impl CoreErlangGenerator {
 
         for field in &auto.getters {
             if let Some(slot) = class.state.iter().find(|s| s.name.name.as_str() == field) {
-                entries.push(self.build_synthetic_accessor_entry(field, slot, class, false));
+                entries.push(self.build_synthetic_accessor_entry(
+                    field,
+                    slot,
+                    &[slot],
+                    class,
+                    false,
+                ));
             }
         }
         for field in &auto.setters {
             if let Some(slot) = class.state.iter().find(|s| s.name.name.as_str() == field) {
                 let with_sel = AutoSlotMethods::with_star_selector(field);
-                entries.push(self.build_synthetic_accessor_entry(&with_sel, slot, class, false));
+                entries.push(self.build_synthetic_accessor_entry(
+                    &with_sel,
+                    slot,
+                    &[slot],
+                    class,
+                    false,
+                ));
             }
         }
 
@@ -553,10 +565,12 @@ impl CoreErlangGenerator {
         // attributed to the first slot's declaration line.
         // A selector too long to be a Core Erlang atom (a value class with very
         // many slots) gets no row, as for the type references below.
+        let all_slots: Vec<&StateDeclaration> = class.state.iter().collect();
         if let (Some(kw_sel), Some(slot)) = (&auto.keyword_constructor, class.state.first())
             && kw_sel.len() <= MAX_ATOM_BYTES
         {
-            entries.push(self.build_synthetic_accessor_entry(kw_sel, slot, class, true));
+            entries
+                .push(self.build_synthetic_accessor_entry(kw_sel, slot, &all_slots, class, true));
         }
 
         entries
@@ -565,13 +579,16 @@ impl CoreErlangGenerator {
     /// Builds a single synthetic auto-accessor `method_xref` row
     /// (ADR 0087 Phase 6).
     ///
-    /// `selector` is the accessor selector (`field` or `withField:`), `slot` the
-    /// generating slot declaration that supplies the derived origin line and the
-    /// referenced type.
+    /// `selector` is the accessor selector (`field` or `withField:`) or the
+    /// class-side keyword constructor, `slot` the generating slot declaration
+    /// that supplies the derived origin line, and `ref_slots` the slots whose
+    /// declared types the signature mentions (just `slot` for an accessor, every
+    /// slot for the keyword constructor).
     fn build_synthetic_accessor_entry(
         &self,
         selector: &str,
         slot: &StateDeclaration,
+        ref_slots: &[&StateDeclaration],
         class: &ClassDefinition,
         class_side: bool,
     ) -> Document<'static> {
@@ -587,9 +604,13 @@ impl CoreErlangGenerator {
         // have no Beamtalk sends, but their type signature mentions the slot type
         // exactly like a hand-written `field :: Integer` accessor would.
         let mut ref_class_names: Vec<String> = Vec::new();
-        if let Some(ref ann) = slot.type_annotation {
-            collect_type_annotation_class_names(ann, &mut ref_class_names);
+        for ref_slot in ref_slots {
+            if let Some(ref ann) = ref_slot.type_annotation {
+                collect_type_annotation_class_names(ann, &mut ref_class_names);
+            }
         }
+        let mut seen = std::collections::HashSet::new();
+        ref_class_names.retain(|name| seen.insert(name.clone()));
         let refs_doc = {
             let ref_docs: Vec<Document<'static>> = ref_class_names
                 .iter()

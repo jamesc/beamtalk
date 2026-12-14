@@ -274,14 +274,13 @@ declared_protocol(_Info) ->
     atom(), beamtalk_xref:provenance(), beamtalk_xref:source_status(), boolean()
 ) -> binary().
 protocol_from_source(_Selector, _Provenance, synthetic, ClassSide) ->
-    %% Synthetic methods are compiler-generated. Today that means value-type
-    %% field accessors (ADR 0087), always instance-side, bucketed "accessing"
-    %% by construction. (The actor constructors `new`/`new:`/`spawn`/`spawn:`
-    %% are real, source-backed — hence `indexed`, not `synthetic` — class
-    %% methods on `Actor`, not synthetic entries.) The `class_side => true`
-    %% branch is kept for any future
-    %% class-side synthetic entry point (and is exercised directly by the
-    %% EUnit tests below with fabricated xref rows) — classify by
+    %% Synthetic methods are compiler-generated: value-type field accessors
+    %% (ADR 0087, instance-side, bucketed "accessing" by construction) and the
+    %% class-side keyword constructor (`Point x: 1 y: 2`, BT-6196, bucketed
+    %% "instance creation" via the `class_side => true` branch). (The actor
+    %% constructors `new`/`new:`/`spawn`/`spawn:` are real, source-backed —
+    %% hence `indexed`, not `synthetic` — class methods on `Actor`, not
+    %% synthetic entries.) Classify by
     %% `class_side`, not the selector name, so an instance-side synthetic slot
     %% that happens to be named `new`/`spawn` (e.g. `state: new :: Integer =
     %% 0`) is not misclassified as "instance creation".

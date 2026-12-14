@@ -381,7 +381,7 @@ fn test_method_xref_user_accessor_suppresses_synthetic() {
     let code = codegen_named(src, "point");
 
     // The hand-written `x` getter is an indexed row; the synthetic getter for
-    // `x` is suppressed. The `withX:` setter is still synthetic.
+    // `x` is suppressed. The `withX:` setter and the class-side `x:` constructor are still synthetic.
     //
     // Scope to the `methodXref` payload (between `'methodXref' => [` and the
     // next class-info field `'classDoc'`) so a global `'withX:'` substring in
@@ -390,28 +390,45 @@ fn test_method_xref_user_accessor_suppresses_synthetic() {
     let mx_tail = &code[mx_start..];
     let mx_seg = &mx_tail[..mx_tail.find("'classDoc'").unwrap_or(mx_tail.len())];
 
-    // Exactly one synthetic row survives.
+    // Exactly two synthetic rows survive: the `withX:` setter and the class-side
+    // keyword constructor `x:` (BT-6196). The user's `x` getter has no synthetic
+    // row.
     let synthetic_count = mx_seg.matches("'source_status' => 'synthetic'").count();
     assert_eq!(
-        synthetic_count, 1,
-        "only the `withX:` setter should be synthetic (user defined `x`). Got:\n{mx_seg}"
+        synthetic_count, 2,
+        "only the `withX:` setter and the `x:` constructor should be synthetic (user defined `x`). Got:\n{mx_seg}"
     );
 
-    // Prove that sole synthetic row is the `withX:` setter, not some other
-    // selector: isolate the row containing the synthetic marker (each row is a
-    // `~{ ... }~` map) and check its `selector`.
-    let synth_marker = mx_seg
-        .find("'source_status' => 'synthetic'")
-        .expect("synthetic marker present");
-    // Each row map opens with `~{'class_side' =>`; nested `~{...}~` reference
-    // maps do not, so anchor on the row prefix to isolate the owning row.
-    let row_start = mx_seg[..synth_marker]
-        .rfind("~{'class_side' =>")
-        .expect("synthetic row opens with ~{'class_side' =>");
-    let row = &mx_seg[row_start..synth_marker];
+    // Prove which rows are synthetic: each row is a `~{ ... }~` map that opens
+    // with `~{'class_side' =>` (nested reference maps do not), so isolate every
+    // row containing the synthetic marker and collect its `(class_side, selector)`.
+    let mut synthetic_rows: Vec<&str> = Vec::new();
+    let mut search_from = 0;
+    while let Some(rel) = mx_seg[search_from..].find("'source_status' => 'synthetic'") {
+        let marker = search_from + rel;
+        let row_start = mx_seg[..marker]
+            .rfind("~{'class_side' =>")
+            .expect("synthetic row opens with ~{'class_side' =>");
+        synthetic_rows.push(&mx_seg[row_start..marker]);
+        search_from = marker + 1;
+    }
     assert!(
-        row.contains("'selector' => 'withX:'"),
-        "the surviving synthetic row must be the `withX:` setter. Got:\n{row}"
+        synthetic_rows
+            .iter()
+            .any(|r| r.contains("'class_side' => 'false', 'selector' => 'withX:'")),
+        "the `withX:` setter must be a synthetic row. Got:\n{synthetic_rows:?}"
+    );
+    assert!(
+        synthetic_rows
+            .iter()
+            .any(|r| r.contains("'class_side' => 'true', 'selector' => 'x:'")),
+        "the class-side `x:` constructor must be a synthetic row. Got:\n{synthetic_rows:?}"
+    );
+    assert!(
+        !synthetic_rows
+            .iter()
+            .any(|r| r.contains("'class_side' => 'false', 'selector' => 'x'")),
+        "the user-defined `x` getter must not have a synthetic row. Got:\n{synthetic_rows:?}"
     );
 }
 
