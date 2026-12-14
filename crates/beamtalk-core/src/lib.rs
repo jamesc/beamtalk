@@ -34,6 +34,7 @@ pub mod ast_walker;
 pub mod build_layout;
 pub mod compilation;
 pub mod construct_descriptors;
+pub mod doc_extract;
 // Shared leaf: curated Erlang export/arity table read by the `arity_mismatch`
 // lint and by `beamtalk-language-service` `Erlang <module>` completions (BT-4371).
 pub mod ffi_exports;

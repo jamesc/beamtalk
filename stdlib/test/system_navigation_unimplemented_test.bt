@@ -120,3 +120,26 @@ TestCase subclass: SystemNavigationUnimplementedTest
 
   testRuntimeProvidedSelectorsIsEmpty =>
     self assert: (SystemNavigation runtimeProvidedSelectors) isEmpty
+
+  // BT-6196: the stock stdlib has no selector that is sent but defined
+  // nowhere. A new typo, or a new construct the analysis does not know about,
+  // fails here with the offending selectors named.
+  testStockStdlibHasNoUnimplementedSelectors =>
+    // The harness also loads the test classes, several of which send
+    // nonexistent selectors on purpose; a stdlib class has no source file.
+    // Positive control: a stdlib class, and its metaclass, have no source file,
+    // so the filter below cannot silently drop every row.
+    self assert: Integer sourceFile isNil
+    self assert: Integer class sourceFile isNil
+    stdlibRows := SystemNavigation unimplementedSelectors
+      select: [:row |
+        (row at: #sites) anySatisfy: [:site |
+          (site at: #class) sourceFile isNil
+        ]
+      ]
+    self assert: (stdlibRows collect: [:r | r at: #selector]) equals: #()
+
+  // BT-6196: a protocol's required selectors, class-side ones included, count as
+  // defined (`aClass jsonMapping` through `JsonMappable`).
+  testProtocolRequiredSelectorsIncludeClassSide =>
+    self assert: (SystemNavigation protocolRequiredSelectors includes: #jsonMapping)

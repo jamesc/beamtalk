@@ -58,28 +58,26 @@ pub(super) fn find_source_files(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
 }
 
 /// Parse a `.bt` source file and extract class documentation info.
+///
+/// Reads through [`beamtalk_core::doc_extract::extract_doc_class`], the same
+/// extraction the MCP class corpus uses (BT-6177).
 pub(super) fn parse_class_info(root: &Utf8Path, path: &Utf8Path) -> Result<Option<ClassInfo>> {
+    use beamtalk_core::doc_extract::{DocExtractError, DocMethod, extract_doc_class};
+
     let source = fs::read_to_string(path)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to read '{path}'"))?;
 
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-    let (mut module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-    // One compilation unit per class (BT-4721): a same-file extension is
-    // documented as a method of its class.
-    let _ = beamtalk_core::compilation::fold_same_file_extensions(&mut module);
-
-    let has_errors = diagnostics
-        .iter()
-        .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error);
-    if has_errors {
-        warn!("Skipping '{}': parse errors detected", path);
-        return Ok(None);
-    }
-
-    let Some(class) = module.classes.first() else {
-        debug!("No class definition in '{}'", path);
-        return Ok(None);
+    let class = match extract_doc_class(&source) {
+        Ok(class) => class,
+        Err(DocExtractError::ParseErrors) => {
+            warn!("Skipping '{}': parse errors detected", path);
+            return Ok(None);
+        }
+        Err(DocExtractError::NoClass) => {
+            debug!("No class definition in '{}'", path);
+            return Ok(None);
+        }
     };
 
     let source_file = path
@@ -88,87 +86,24 @@ pub(super) fn parse_class_info(root: &Utf8Path, path: &Utf8Path) -> Result<Optio
         .map(|p| p.as_str().to_string())
         .or_else(|| path.file_name().map(String::from));
 
-    let make_method_info = |m: &beamtalk_core::ast::MethodDefinition| {
-        let line_number = {
-            let offset = m.span.start() as usize;
-            source[..offset].lines().count()
-        };
-        MethodInfo {
-            signature: format_signature(&m.selector, &m.parameters),
-            doc_comment: m.doc_comment.clone(),
-            line_number: Some(line_number),
-            is_sealed: class.is_method_sealed(m),
-        }
+    let to_info = |m: DocMethod| MethodInfo {
+        signature: m.signature,
+        doc_comment: m.doc_comment,
+        line_number: m.line_number,
+        is_sealed: m.is_sealed,
     };
 
-    let methods = class.methods.iter().map(&make_method_info).collect();
-    let class_methods = class.class_methods.iter().map(&make_method_info).collect();
-
     Ok(Some(ClassInfo {
-        name: class.name.name.to_string(),
-        superclass: class.superclass.as_ref().map(|s| s.name.to_string()),
+        name: class.name,
+        superclass: class.superclass,
         is_sealed: class.is_sealed,
         is_abstract: class.is_abstract,
-        doc_comment: class.doc_comment.clone(),
-        methods,
-        class_methods,
+        doc_comment: class.doc_comment,
+        methods: class.methods.into_iter().map(to_info).collect(),
+        class_methods: class.class_methods.into_iter().map(to_info).collect(),
         source_file,
         source_root: Some(root.as_str().to_string()),
     }))
-}
-
-/// Format a method signature for display.
-///
-/// Names only, no types, no return arrow — `beamtalk doc`'s listing style is
-/// intentionally less detailed than hover/stub generation: it
-/// composes through the shared
-/// [`beamtalk_core::unparse::render_signature_text`] core with
-/// [`beamtalk_core::unparse::SignatureRenderOptions::NAMES_ONLY`], the same
-/// composer every other signature-text consumer in the codebase now shares.
-pub(super) fn format_signature(
-    selector: &beamtalk_core::ast::MessageSelector,
-    parameters: &[beamtalk_core::ast::ParameterDefinition],
-) -> String {
-    use beamtalk_core::ast::MessageSelector;
-    use beamtalk_core::unparse::{
-        SignatureParam, SignatureRenderOptions, SignatureSelector, render_signature_text,
-    };
-
-    match selector {
-        MessageSelector::Unary(name) => render_signature_text(
-            SignatureSelector::Unary(name),
-            None,
-            &SignatureRenderOptions::NAMES_ONLY,
-        ),
-        MessageSelector::Binary(op) => {
-            let params = [SignatureParam {
-                keyword: op,
-                name: parameters.first().map(|p| p.name.name.as_str()),
-                type_text: None,
-            }];
-            render_signature_text(
-                SignatureSelector::Params(&params),
-                None,
-                &SignatureRenderOptions::NAMES_ONLY,
-            )
-        }
-        MessageSelector::Keyword(parts) => {
-            let params: Vec<SignatureParam<'_>> = parts
-                .iter()
-                .enumerate()
-                .map(|(i, part)| SignatureParam {
-                    keyword: &part.keyword,
-                    name: parameters.get(i).map(|p| p.name.name.as_str()),
-                    type_text: None,
-                })
-                .collect();
-            render_signature_text(
-                SignatureSelector::Params(&params),
-                None,
-                &SignatureRenderOptions::NAMES_ONLY,
-            )
-        }
-    }
 }
 
 /// Collect inherited methods by walking the class hierarchy.

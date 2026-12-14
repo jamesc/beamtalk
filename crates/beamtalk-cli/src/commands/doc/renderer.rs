@@ -77,6 +77,14 @@ fn render_doc_inner(doc: &str, trusted: bool) -> String {
         strip_html_comments(raw_events)
     };
 
+    // Trusted prose gets GitHub-style heading ids so `page.md#section` links
+    // (rewritten to `page.html#section`) have an anchor to land on (BT-6179).
+    let events = if trusted {
+        add_heading_ids(&events)
+    } else {
+        events
+    };
+
     let events = events.into_iter().filter_map(|event| match event {
         Event::Start(Tag::CodeBlock(ref kind)) => {
             let lang = match kind {
@@ -113,6 +121,74 @@ fn render_doc_inner(doc: &str, trusted: bool) -> String {
 
     pulldown_cmark::html::push_html(&mut html, events);
     html
+}
+
+/// GitHub's heading slug: lowercase, keep alphanumerics, `-` and `_`, turn
+/// spaces into `-`, drop everything else.
+pub(super) fn github_slug(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                Some(c.to_lowercase().collect::<String>())
+            } else if c == ' ' {
+                Some("-".to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Give every heading without an explicit `{#id}` a GitHub-style slug id,
+/// suffixing `-1`, `-2`, … on repeats exactly as GitHub does.
+fn add_heading_ids<'a>(events: &[pulldown_cmark::Event<'a>]) -> Vec<pulldown_cmark::Event<'a>> {
+    use pulldown_cmark::{CowStr, Event, Tag, TagEnd};
+    use std::collections::HashMap;
+
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut out: Vec<Event<'_>> = Vec::with_capacity(events.len());
+    let mut i = 0;
+    while i < events.len() {
+        if let Event::Start(Tag::Heading {
+            level,
+            id,
+            classes,
+            attrs,
+        }) = &events[i]
+        {
+            let mut text = String::new();
+            let mut j = i + 1;
+            while j < events.len() && !matches!(events[j], Event::End(TagEnd::Heading(_))) {
+                if let Event::Text(t) | Event::Code(t) = &events[j] {
+                    text.push_str(t);
+                }
+                j += 1;
+            }
+            let new_id = if let Some(explicit) = id {
+                explicit.clone()
+            } else {
+                let base = github_slug(&text);
+                let n = seen.entry(base.clone()).or_insert(0);
+                let slug = if *n == 0 {
+                    base.clone()
+                } else {
+                    format!("{base}-{n}")
+                };
+                *n += 1;
+                CowStr::from(slug)
+            };
+            out.push(Event::Start(Tag::Heading {
+                level: *level,
+                id: Some(new_id),
+                classes: classes.clone(),
+                attrs: attrs.clone(),
+            }));
+        } else {
+            out.push(events[i].clone());
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Remove HTML comment blocks from a pulldown-cmark event stream.
