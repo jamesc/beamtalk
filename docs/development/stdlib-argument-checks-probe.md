@@ -31,15 +31,15 @@ Typed parameters probed: **341** (of 1082 typed parameters in `stdlib/src`).
 
 | Outcome | Count |
 |---|---:|
-| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 0 |
-| Structured error, any other wording | 228 |
-| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 145 |
-| Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 64 |
+| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 58 |
+| Structured error, any other wording | 175 |
+| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 92 |
+| Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 59 |
 | Silently accepted (a result came back) | 49 |
 | Probe crashed / hung the node | 0 |
 | Skipped (parameters) | 741 |
 
-The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 145 of the 228 structured errors; rows in it count as "other wording" until a class PR re-words them.
+The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 92 of the 233 structured errors; rows in it count as "other wording" until a class PR re-words them.
 
 ### Coverage split and exemptions
 
@@ -47,20 +47,20 @@ The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' o
 
 | Outcome | callee-reachable | call-site lowered | Exempt (of both) |
 |---|---:|---:|---:|
-| correct | 0 | 0 | 0 |
-| inconsistent | 169 | 59 | 14 |
-| raw | 35 | 29 | 1 |
-| accepted | 23 | 26 | 18 |
+| correct | 57 | 1 | 0 |
+| inconsistent | 117 | 58 | 18 |
+| raw | 30 | 29 | 1 |
+| accepted | 23 | 26 | 21 |
 | crash | 0 | 0 | 0 |
-| **all** | 227 | 114 | 33 |
+| **all** | 227 | 114 | 40 |
 
 ## Raw Erlang errors a user can reach
 
 `Exception>>reason` carries the Erlang term for each. Grouped by reason; every row is one (class, selector, parameter).
 
-### `function_clause` — 30
+### `function_clause` — 26
 
-Surfaces as: `#internal_error` “internal error (function_clause) - this is a bug in Beamtalk” ×30
+Surfaces as: `#internal_error` “internal error (function_clause) - this is a bug in Beamtalk” ×26
 
 | Class | Selector | Parameter | Declared | Passed |
 |---|---|---|---|---|
@@ -89,10 +89,6 @@ Surfaces as: `#internal_error` “internal error (function_clause) - this is a b
 | List | `allSatisfy:` | block | `Block(E, Boolean)` | Integer 42 |
 | List | `takeWhile:` | block | `Block(E, Boolean)` | Integer 42 |
 | List | `dropWhile:` | block | `Block(E, Boolean)` | Integer 42 |
-| String | `padLeft:` | width | `Integer` | String "bad" |
-| String | `padRight:` | width | `Integer` | String "bad" |
-| String | `padLeft:with:` | width | `Integer` | String "bad" |
-| String | `padRight:with:` | width | `Integer` | String "bad" |
 | Tuple | `do:` | block | `Block(Object, Object)` | Integer 42 |
 
 ### `badfun` — 12
@@ -133,9 +129,9 @@ Surfaces as: `#type_error` “bad arithmetic operation” ×12
 | Integer | `gcd:` | other | `Integer` | String "bad" |
 | Integer | `lcm:` | other | `Integer` | String "bad" |
 
-### `badarg` — 7
+### `badarg` — 6
 
-Surfaces as: `#argument_error` “invalid argument” ×7
+Surfaces as: `#argument_error` “invalid argument” ×6
 
 | Class | Selector | Parameter | Declared | Passed |
 |---|---|---|---|---|
@@ -143,7 +139,6 @@ Surfaces as: `#argument_error` “invalid argument” ×7
 | Float | `atan2:` | other | `Number` | String "bad" |
 | Object | `perform:` | selector | `Symbol` | Integer 42 |
 | Object | `perform:withArguments:` | selector | `Symbol` | Integer 42 |
-| String | `asIntegerRadix:` | radix | `Integer` | String "bad" |
 | Tuple class | `withAll:` | list | `List` | Integer 42 |
 | Tuple class | `new:` | elements | `List` | Integer 42 |
 
@@ -226,14 +221,19 @@ Structured errors, message normalised (quoted selectors → `'<sel>'`, class nam
 
 | Count | Kind | Wording | Example (class selector) | Example message |
 |---:|---|---|---|---|
-| 145 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
+| 92 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
 | 63 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
+| 29 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `do:` | Argument 1 of 'do:' on Binary expects Block, got Integer |
+| 17 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Binary `deserialize:` | Argument 1 of 'deserialize:' on Binary class expects Binary, got Integer |
+| 8 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `part:size:` | Argument 2 of 'part:size:' on Binary expects Integer, got String |
+| 3 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class>, got <Class>` | Digest `hmacSha256:key:` | Argument 2 of 'hmacSha256:key:' on Digest class expects Binary, got Integer |
 | 3 | `#immutable_value` | `<Class> call '<sel>' on <Class> (immutable value)` | Object `fieldAt:` | Cannot call 'fieldAt:' on Integer (immutable value) |
 | 2 | `#type_error` | `<Class>>><: cannot order a <Class> against <Class>` | Bag `add:withCount:` | String>><: cannot order a String against Integer |
 | 2 | `#type_error` | `<Class>>>>: cannot order a <Class> against <Class>` | Collection `parallelCollect:maxConcurrency:` | String>>>: cannot order a String against Integer |
 | 2 | `#type_error` | `<Class> limit must be a number` | Integer `to:do:` | Interval limit must be a number |
 | 2 | `#type_error` | `<Class> limit must be an <Class>` | Integer `to:` | Interval limit must be an Integer |
 | 2 | `#type_error` | `<Class>>>>=: cannot order a <Class> against <Class>` | Interval `at:` | String>>>=: cannot order a String against Integer |
+| 1 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class> \| <Class>, got <Class>` | Binary `withAll:` | Argument 1 of 'withAll:' on Binary class expects List \| Binary, got Integer |
 | 1 | `#type_error` | `<Class> step must be a number` | Integer `to:by:do:` | Interval step must be a number |
 | 1 | `#type_error` | `<Class> step must be an <Class>` | Integer `to:by:` | Interval step must be an Integer |
 | 1 | `#runtime_error` | `{bad_generator,42}` | List `++` | {bad_generator,42} |
@@ -246,41 +246,24 @@ Raw Erlang errors surface with these messages:
 
 | Count | Kind | Message |
 |---:|---|---|
-| 30 | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk |
+| 26 | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk |
 | 12 | `#runtime_error` | {badfun,42} |
 | 12 | `#type_error` | bad arithmetic operation |
-| 7 | `#argument_error` | invalid argument |
+| 6 | `#argument_error` | invalid argument |
 | 2 | `#internal_error` | internal error (case_clause) - this is a bug in Beamtalk |
 | 1 | `#type_error` | expected a Dictionary but got a non-map value |
 
-In 25 of the 145 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
+In 8 of the 92 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
 
 | Class | Called | Message says |
 |---|---|---|
 | Array | `new:` | `withAll:` |
-| Binary | `fromBytes:` | `from_bytes` |
-| Binary | `withAll:` | `fromIolist:` |
-| Binary | `deserializeWithUsed:` | `deserialize_with_used` |
-| Binary | `do:` | `do` |
-| Binary | `at:` | `at` |
-| Binary | `byteAt:` | `byte_at` |
-| Binary | `part:size:` | `part` |
-| Binary | `part:size:` | `part` |
-| Binary | `concat:` | `concat` |
 | DateTime | `<=` | `=<` |
 | DateTime | `sameInstant:` | `=:=` |
 | DateTime | `differentInstant:` | `=:=` |
 | Duration | `<=` | `=<` |
 | Set | `withAll:` | `fromList:` |
 | Set | `new:` | `fromList:` |
-| String | `++` | `string_to_binary` |
-| String | `includesSubstring:` | `includes:` |
-| String | `replaceAll:with:` | `string_to_binary` |
-| String | `replaceAll:with:` | `string_to_binary` |
-| String | `replaceFirst:with:` | `string_to_binary` |
-| String | `replaceFirst:with:` | `string_to_binary` |
-| String | `padLeft:with:` | `string_to_binary` |
-| String | `padRight:with:` | `string_to_binary` |
 | Uuid | `<=` | `=<` |
 
 ## BT-6187 reconciliation: methods versus probe rows
@@ -361,11 +344,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Object | `ifNotNil:ifNil:` | notNilBlock | `Block` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
 | Object | `perform:` | selector | `Symbol` | Integer 42 | raw | call-site lowered |  | `#argument_error` | invalid argument — reason `#badarg` |
 | Object | `perform:withArguments:` | selector | `Symbol` | Integer 42 | raw | call-site lowered |  | `#argument_error` | invalid argument — reason `#badarg` |
-| String | `asIntegerRadix:` | radix | `Integer` | String "bad" | raw | callee-reachable |  | `#argument_error` | invalid argument — reason `#badarg` |
-| String | `padLeft:` | width | `Integer` | String "bad" | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| String | `padLeft:with:` | width | `Integer` | String "bad" | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| String | `padRight:` | width | `Integer` | String "bad" | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| String | `padRight:with:` | width | `Integer` | String "bad" | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
 | Tuple | `do:` | block | `Block(Object, Object)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
 | Tuple class | `new:` | elements | `List` | Integer 42 | raw | callee-reachable |  | `#argument_error` | invalid argument — reason `#badarg` |
 | Tuple class | `withAll:` | list | `List` | Integer 42 | raw | callee-reachable |  | `#argument_error` | invalid argument — reason `#badarg` |
@@ -412,9 +390,9 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Result | `ifOk:ifError:` | errorBlock | `Block(E, R)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
 | Result | `mapError:` | block | `Block(E, F)` | Integer 42 | accepted | callee-reachable |  |  | result: Result |
 | Result | `valueOrDo:` | block | `Block(E, T)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
-| Symbol | `/=` | other | `Symbol` | Integer 42 | accepted | call-site lowered |  |  | result: True |
-| Symbol | `=/=` | other | `Symbol` | Integer 42 | accepted | call-site lowered |  |  | result: True |
-| Symbol | `=:=` | other | `Symbol` | Integer 42 | accepted | call-site lowered |  |  | result: False |
+| Symbol | `/=` | other | `Symbol` | Integer 42 | accepted | call-site lowered | unchecked |  | result: True |
+| Symbol | `=/=` | other | `Symbol` | Integer 42 | accepted | call-site lowered | unchecked |  | result: True |
+| Symbol | `=:=` | other | `Symbol` | Integer 42 | accepted | call-site lowered | unchecked |  | result: False |
 | True | `ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: True |
 | True | `ifFalse:ifTrue:` | _falseBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
 | True | `ifTrue:ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
@@ -434,21 +412,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Bag | `add:withCount:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>><: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Bag | `do:` | block | `Block(E, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Bag class | `withAll:` | list | `List(E)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'do:' |
-| Binary | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at' on Binary |
-| Binary | `byteAt:` | offset | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'byte_at' on Binary |
-| Binary | `concat:` | other | `Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'concat' on Binary |
-| Binary class | `deserialize:` | binary | `Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'deserialize:' on Binary |
-| Binary class | `deserializeWithUsed:` | binary | `Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'deserialize_with_used' on Binary |
-| Binary | `do:` | block | `Block` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'do' on Binary |
-| Binary class | `fromBase64:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromBase64:' on Binary |
-| Binary class | `fromBase64Url:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromBase64Url:' on Binary |
-| Binary class | `fromBytes:` | bytes | `List(Integer)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'from_bytes' on Binary |
-| Binary class | `fromHex:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromHex:' on Binary |
-| Binary | `includesSubstring:` | needle | `Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'includesSubstring:' on Binary |
-| Binary | `indexOf:` | needle | `Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'indexOf:' on Binary |
-| Binary | `part:size:` | offset | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'part' on Binary |
-| Binary | `part:size:` | length | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'part' on Binary |
-| Binary class | `withAll:` | elements | `List` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromIolist:' on Binary |
 | Boolean | `and:` | aBlock | `Block(Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | Boolean | `ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
 | Boolean | `ifFalse:ifTrue:` | _falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
@@ -503,13 +466,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Dictionary | `collect:` | block | `Block(V, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Dictionary | `reject:` | block | `Block(V, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Dictionary | `select:` | block | `Block(V, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Digest class | `hmacSha256:key:` | input | `String \| Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'hmacSha256:key:' on Digest |
-| Digest class | `hmacSha256:key:` | key | `String \| Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'hmacSha256:key:' on Digest |
-| Digest class | `hmacSha512:key:` | input | `String \| Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'hmacSha512:key:' on Digest |
-| Digest class | `hmacSha512:key:` | key | `String \| Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'hmacSha512:key:' on Digest |
-| Digest class | `md5:` | input | `String \| Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'md5:' on Digest |
-| Digest class | `sha256:` | input | `String \| Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'sha256:' on Digest |
-| Digest class | `sha512:` | input | `String \| Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'sha512:' on Digest |
 | Duration | `*` | scalar | `Number` | String "bad" | inconsistent | call-site lowered |  | `#type_error` | Type error in '*' on Duration |
 | Duration | `+` | other | `Duration` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '+' on Duration |
 | Duration | `-` | other | `Duration` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '-' on Duration |
@@ -557,7 +513,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer | `to:do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Interval | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>>>=: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Interval | `do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Json class | `parse:` | jsonString | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'parse:' on Json |
 | List | `++` | other | `List(E)` | Integer 42 | inconsistent | call-site lowered |  | `#runtime_error` | {bad_generator,42} — reason `{#bad_generator, 42}` |
 | List | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at:' on List |
 | List | `detect:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'detect:' on List |
@@ -589,9 +544,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Object | `fieldAt:` | name | `Symbol` | Integer 42 | inconsistent | call-site lowered |  | `#immutable_value` | Cannot call 'fieldAt:' on Integer (immutable value) |
 | Object | `fieldAt:put:` | name | `Symbol` | Integer 42 | inconsistent | callee-reachable |  | `#immutable_value` | Cannot call 'fieldAt:put:' on Integer (immutable value) |
 | Object | `perform:withArguments:` | args | `List` | Integer 42 | inconsistent | call-site lowered |  | `#does_not_understand` | Integer does not understand 'a' |
-| Regex class | `from:` | pattern | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'from:' on Regex |
-| Regex class | `from:options:` | pattern | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'from:options:' on Regex |
-| Regex class | `from:options:` | opts | `List(RegexOption)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'from:options:' on Regex |
 | Result | `andThen:` | block | `Block(T, Result(R, E))` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Result class | `fromTuple:` | tuple | `Tuple` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | fromTuple: expected an {ok, Value} or {error, Reason} tuple, got: 42 |
 | Result | `ifOk:ifError:` | okBlock | `Block(T, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
@@ -605,37 +557,10 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Set class | `new:` | elements | `List(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromList:' on Set |
 | Set | `union:` | other | `Set(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'union:' on Set |
 | Set class | `withAll:` | list | `List(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromList:' on Set |
-| String | `++` | other | `String` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'string_to_binary' on String |
-| String | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at:' on String |
-| String | `collect:` | block | `Block(String, String)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'collect:' on String |
-| String | `do:` | block | `Block(String, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'do:' on String |
-| String | `drop:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'drop:' on String |
-| String | `endsWith:` | suffix | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'endsWith:' on String |
-| String class | `fromCodePoint:` | codePoint | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromCodePoint:' on String |
-| String class | `fromCodePoints:` | list | `List` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromCodePoints:' on String |
-| String | `includesSubstring:` | substring | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'includes:' on String |
-| String | `indexOf:` | substring | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'indexOf:' on String |
-| String | `matchesRegex:options:` | pattern | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'matchesRegex:options:' on String |
-| String | `matchesRegex:options:` | opts | `List(RegexOption)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'matchesRegex:options:' on String |
-| String | `padLeft:with:` | char | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'string_to_binary' on String |
-| String | `padRight:with:` | char | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'string_to_binary' on String |
-| String | `reject:` | block | `Block(String, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'reject:' on String |
-| String | `repeat:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'repeat:' on String |
-| String | `replaceAll:with:` | old | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'string_to_binary' on String |
-| String | `replaceAll:with:` | new | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'string_to_binary' on String |
-| String | `replaceAllRegex:with:` | replacement | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'replaceAllRegex:with:' on String |
-| String | `replaceFirst:with:` | old | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'string_to_binary' on String |
-| String | `replaceFirst:with:` | new | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'string_to_binary' on String |
-| String | `replaceRegex:with:` | replacement | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'replaceRegex:with:' on String |
-| String | `select:` | block | `Block(String, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'select:' on String |
-| String | `split:` | separator | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'split:' on String |
-| String | `splitOn:` | pattern | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'splitOn:' on String |
-| String | `take:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'take:' on String |
-| String class | `withAll:` | list | `List` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'withAll:' on String |
-| Symbol | `<` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Symbol>><: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| Symbol | `<=` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Symbol>><=: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| Symbol | `>` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Symbol>>>: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| Symbol | `>=` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Symbol>>>=: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
+| Symbol | `<` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>><: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
+| Symbol | `<=` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>><=: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
+| Symbol | `>` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>>>: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
+| Symbol | `>=` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>>>=: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Time class | `monotonic:` | unit | `TimeUnit` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'monotonic:' on Time |
 | Time class | `systemTime:` | unit | `TimeUnit` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'systemTime:' on Time |
 | True | `ifFalse:ifTrue:` | trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
@@ -649,6 +574,64 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Uuid | `>=` | other | `Uuid` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '>=' on Uuid |
 | Uuid class | `fromString:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromString:' on Uuid |
 | Uuid class | `isValid:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'isValid:' on Uuid |
+| Binary | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on Binary expects Integer, got String |
+| Binary | `byteAt:` | offset | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'byteAt:' on Binary expects Integer, got String |
+| Binary | `concat:` | other | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'concat:' on Binary expects Binary, got Integer |
+| Binary class | `deserialize:` | binary | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'deserialize:' on Binary class expects Binary, got Inte… |
+| Binary class | `deserializeWithUsed:` | binary | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'deserializeWithUsed:' on Binary class expects Binary, … |
+| Binary | `do:` | block | `Block` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:' on Binary expects Block, got Integer |
+| Binary class | `fromBase64:` | str | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromBase64:' on Binary class expects String, got Integ… |
+| Binary class | `fromBase64Url:` | str | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromBase64Url:' on Binary class expects String, got In… |
+| Binary class | `fromBytes:` | bytes | `List(Integer)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromBytes:' on Binary class expects List, got Integer |
+| Binary class | `fromHex:` | str | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromHex:' on Binary class expects String, got Integer |
+| Binary | `includesSubstring:` | needle | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'includesSubstring:' on Binary expects Binary, got Inte… |
+| Binary | `indexOf:` | needle | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'indexOf:' on Binary expects Binary, got Integer |
+| Binary | `part:size:` | offset | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'part:size:' on Binary expects Integer, got String |
+| Binary | `part:size:` | length | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'part:size:' on Binary expects Integer, got String |
+| Binary class | `withAll:` | elements | `List \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on Binary class expects List \| Binary, got … |
+| Digest class | `hmacSha256:key:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'hmacSha256:key:' on Digest class expects Binary, got I… |
+| Digest class | `hmacSha256:key:` | key | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'hmacSha256:key:' on Digest class expects Binary, got I… |
+| Digest class | `hmacSha512:key:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'hmacSha512:key:' on Digest class expects Binary, got I… |
+| Digest class | `hmacSha512:key:` | key | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'hmacSha512:key:' on Digest class expects Binary, got I… |
+| Digest class | `md5:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'md5:' on Digest class expects Binary, got Integer |
+| Digest class | `sha256:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'sha256:' on Digest class expects Binary, got Integer |
+| Digest class | `sha512:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'sha512:' on Digest class expects Binary, got Integer |
+| Json class | `parse:` | jsonString | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parse:' on Json class expects Binary, got Integer |
+| Regex class | `from:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'from:' on Regex class expects Binary, got Integer |
+| Regex class | `from:options:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'from:options:' on Regex class expects Binary, got Inte… |
+| Regex class | `from:options:` | opts | `List(RegexOption)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'from:options:' on Regex class expects List, got Integer |
+| String | `++` | other | `String` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '++' on String expects String, got Integer |
+| String | `asIntegerRadix:` | radix | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'asIntegerRadix:' on String expects Integer, got String |
+| String | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on String expects Integer, got String |
+| String | `collect:` | block | `Block(String, String)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'collect:' on String expects Block, got Integer |
+| String | `do:` | block | `Block(String, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:' on String expects Block, got Integer |
+| String | `drop:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'drop:' on String expects Integer, got String |
+| String | `endsWith:` | suffix | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'endsWith:' on String expects Binary, got Integer |
+| String class | `fromCodePoint:` | codePoint | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromCodePoint:' on String class expects Integer, got S… |
+| String class | `fromCodePoints:` | list | `List` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromCodePoints:' on String class expects List, got Int… |
+| String | `includesSubstring:` | substring | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'includesSubstring:' on String expects Binary, got Inte… |
+| String | `indexOf:` | substring | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'indexOf:' on String expects Binary, got Integer |
+| String | `matchesRegex:options:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'matchesRegex:options:' on String expects Binary, got I… |
+| String | `matchesRegex:options:` | opts | `List(RegexOption)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'matchesRegex:options:' on String expects List, got Int… |
+| String | `padLeft:` | width | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'padLeft:' on String expects Integer, got String |
+| String | `padLeft:with:` | width | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'padLeft:with:' on String expects Integer, got String |
+| String | `padLeft:with:` | char | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'padLeft:with:' on String expects String, got Integer |
+| String | `padRight:` | width | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'padRight:' on String expects Integer, got String |
+| String | `padRight:with:` | width | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'padRight:with:' on String expects Integer, got String |
+| String | `padRight:with:` | char | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'padRight:with:' on String expects String, got Integer |
+| String | `reject:` | block | `Block(String, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'reject:' on String expects Block, got Integer |
+| String | `repeat:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'repeat:' on String expects Integer, got String |
+| String | `replaceAll:with:` | old | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'replaceAll:with:' on String expects String, got Integer |
+| String | `replaceAll:with:` | new | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'replaceAll:with:' on String expects String, got Integer |
+| String | `replaceAllRegex:with:` | replacement | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'replaceAllRegex:with:' on String expects String, got I… |
+| String | `replaceFirst:with:` | old | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'replaceFirst:with:' on String expects String, got Inte… |
+| String | `replaceFirst:with:` | new | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'replaceFirst:with:' on String expects String, got Inte… |
+| String | `replaceRegex:with:` | replacement | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'replaceRegex:with:' on String expects String, got Inte… |
+| String | `select:` | block | `Block(String, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'select:' on String expects Block, got Integer |
+| String | `split:` | separator | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'split:' on String expects Binary, got Integer |
+| String | `splitOn:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'splitOn:' on String expects Binary, got Integer |
+| String | `take:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'take:' on String expects Integer, got String |
+| String class | `withAll:` | list | `List` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on String class expects List, got Integer |
 
 ## Skipped
 
