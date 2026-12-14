@@ -1388,9 +1388,8 @@ Clients subscribe automatically on connection.
 The pre-0.5.0 legacy format (`type`-field requests such as
 `{"type": "eval", "expression": "1 + 2"}` with `type`-keyed responses) was
 removed in BT-2789. Requests without an `op` field are rejected with an
-`invalid_request` error. A raw non-JSON line is still accepted as an eval
-expression for convenience (e.g. netcat); its response uses the standard
-op-protocol shape.
+`invalid_request` error, and so is a line that is not JSON (a raw expression is
+not evaluated).
 
 > Legacy `load` and `modules` types previously mapped to the `load-file` and
 > `modules` ops, both of which were removed in protocol 2.0 (BT-2091).

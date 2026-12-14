@@ -57,7 +57,7 @@ receive_shape_reload_findings_announcement() ->
     ),
     Event.
 
-state0() -> beamtalk_repl_state:new(undefined, 0).
+state0() -> beamtalk_repl_state:new().
 
 %% BT-4272: `handle_load/2` returns before the shape store has captured the
 %% just-installed generation. `activate_module/4` only *casts* the capture
@@ -123,7 +123,7 @@ removing_a_state_slot_flags_the_real_dependent_test_() ->
                 %% class this session — the shape store has nothing to
                 %% diff against yet, so this must NOT publish anything.
                 ok = file:write_file(Path, counter_source_gen1()),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
 
                 %% Register the dependent AFTER generation 1 installs (so
@@ -233,7 +233,7 @@ adding_an_unrelated_field_with_no_stale_dependents_still_announces_test_() ->
                 %% Generation 1: first-ever install this session — no_op,
                 %% nothing published (same reasoning as the sibling test).
                 ok = file:write_file(Path, clean_counter_source_gen1()),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
 
                 ok = beamtalk_xref:register_class(
@@ -331,7 +331,7 @@ skipped_candidate_shape_change_marks_existing_finding_stale_test_() ->
                 %% Generation 1: first-ever install this session — no_op,
                 %% nothing to diff against yet.
                 ok = file:write_file(Path, skipped_counter_source_gen1()),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
 
                 %% Register the dependent via xref only — no

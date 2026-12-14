@@ -141,7 +141,7 @@ run_seed(#{proj_dir := ProjDir}, Seed) ->
     Dir = filename:join(ProjDir, "seed" ++ integer_to_list(Seed)),
     ok = filelib:ensure_path(Dir),
     Paths = write_initial_files(Dir, Names),
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     lists:foreach(
         fun(Key) ->
             {ok, _, _} = beamtalk_repl_loader:handle_load(maps:get(Key, Paths), State)

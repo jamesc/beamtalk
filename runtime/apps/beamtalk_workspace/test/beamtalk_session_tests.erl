@@ -118,13 +118,25 @@ independent_bindings(_SupPid) ->
     ].
 
 clear_bindings(_SupPid) ->
-    %% Start session
+    %% A queued `clear` mutation (what `Session current clear` enqueues) empties
+    %% the locals when the running eval is interrupted.
     {ok, SessionPid} = beamtalk_session_sup:start_session(<<"session_1">>),
-
-    %% Clear bindings (should succeed even if empty)
-    ok = beamtalk_repl_shell:clear_bindings(SessionPid),
-
-    %% Get bindings (should still be empty)
+    FakeWorker = spawn(fun() ->
+        receive
+            _ -> ok
+        end
+    end),
+    beamtalk_test_repl:inject_shell_worker(
+        SessionPid,
+        FakeWorker,
+        fun(_) -> make_ref() end,
+        {async, self()},
+        fun(State) ->
+            State1 = beamtalk_repl_state:set_bindings(#{existing => 5}, State),
+            beamtalk_repl_state:add_pending_mutation({clear, undefined, undefined}, State1)
+        end
+    ),
+    ok = beamtalk_repl_shell:interrupt(SessionPid),
     {ok, Bindings} = beamtalk_repl_shell:get_bindings(SessionPid),
     [?_assertEqual(#{}, Bindings)].
 
