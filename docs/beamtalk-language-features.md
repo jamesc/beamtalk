@@ -9907,6 +9907,7 @@ The promise is checked when the stdlib is built (`beamtalk build-stdlib` fails o
 
 **`@unchecked(param)` (stdlib only, ADR 0160 §9).** The stdlib's typed parameters get a generated argument type check at method entry and at the call sites that bypass the callee. `@unchecked(param)` opts one parameter out of that check while its declared type stays for the compile-time checker and block inference. There is **one spelling for both body kinds**: it is a property of the method head, written after the return type (if any) and before `=>`, so a `@primitive` body and a Beamtalk body write it the same way:
 
+<!-- btskip: stdlib method-signature sketch (pragmas and a primitive body), not evaluable source -->
 ```beamtalk
 // A primitive body: `5 + aMoney` reaches `Money>>plusFromNumber:` (ADR 0116)
 /// unchecked(other): the reflected `*FromNumber:` hooks accept user numeric types (ADR 0116)
