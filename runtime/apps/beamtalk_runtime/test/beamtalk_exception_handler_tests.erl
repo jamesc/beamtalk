@@ -514,7 +514,7 @@ dispatch_signal_raises_test() ->
 dispatch_signal_colon_raises_test() ->
     Ex = make_test_exception(),
     ?assertBtErrorMessage(
-        signal,
+        does_not_understand,
         'RuntimeError',
         _,
         {beamtalk_string, <<"custom msg">>},
