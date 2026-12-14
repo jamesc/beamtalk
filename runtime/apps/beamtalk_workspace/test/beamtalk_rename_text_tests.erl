@@ -20,7 +20,6 @@ The shared cases both rename implementations must agree on live in
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
--include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 user_source() ->
     <<
@@ -117,11 +116,12 @@ rename_widget() ->
 
 %% The refusal's message, or `renamed` when the rename went through.
 rename_refusal() ->
-    try rename_widget() of
-        _ -> renamed
-    catch
-        error:#{error := #beamtalk_error{kind = runtime_error, selector = 'renameTo:'} = Err} ->
-            {beamtalk_string, Text} = Err#beamtalk_error.message,
+    case beamtalk_test_assert:raised_error(fun rename_widget/0) of
+        no_error ->
+            renamed;
+        #beamtalk_error{
+            kind = runtime_error, selector = 'renameTo:', message = {beamtalk_string, Text}
+        } ->
             Text
     end.
 

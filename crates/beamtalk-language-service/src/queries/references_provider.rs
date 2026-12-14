@@ -115,19 +115,23 @@ pub fn find_class_references<'a>(
 /// bare name) to the name itself; the LSP rename and
 /// [`find_class_reference_spans`] both use it.
 pub(crate) fn whole_word_offset(text: &str, name: &str) -> Option<usize> {
+    let mut offsets = whole_word_offsets(text, name);
+    let found = offsets.next()?;
+    offsets.next().is_none().then_some(found)
+}
+
+/// Every byte offset of `name` in `text` where it is a whole word. The one
+/// word-boundary rule behind [`whole_word_offset`] and the parse-error check
+/// in [`find_class_reference_spans`].
+fn whole_word_offsets<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut found = None;
-    for (idx, _) in text.match_indices(name) {
-        let before_ok = !text[..idx].chars().next_back().is_some_and(is_word);
-        let after_ok = !text[idx + name.len()..].chars().next().is_some_and(is_word);
-        if before_ok && after_ok {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(idx);
-        }
-    }
-    found
+    text.match_indices(name)
+        .map(|(idx, _)| idx)
+        .filter(move |&idx| {
+            let before_ok = !text[..idx].chars().next_back().is_some_and(is_word);
+            let after_ok = !text[idx + name.len()..].chars().next().is_some_and(is_word);
+            before_ok && after_ok
+        })
 }
 
 /// A method's source text that did not parse, so its class references cannot
@@ -163,15 +167,23 @@ impl std::error::Error for MethodSourceParseError {}
 ///
 /// # Errors
 ///
-/// [`MethodSourceParseError`] when the method text does not parse (BT-6248):
-/// the tree is then missing parts of the method, and "no references" would be
-/// a guess a rewrite must not act on.
+/// [`MethodSourceParseError`] when the method text does not parse AND mentions
+/// `class_name` as a whole word (BT-6248): the tree is then missing parts of
+/// the method, and "no references" would be a guess a rewrite must not act on.
+/// A method that does not parse but never mentions the name has no reference
+/// for the error to hide, so it is not refused: the wrapper itself can fail a
+/// valid method (a selector that is also a class-header clause, such as
+/// `native:`), and that must not block a rename the method has no part in.
 pub fn find_class_reference_spans(
     method_source: &str,
     class_name: &str,
 ) -> Result<Vec<Span>, MethodSourceParseError> {
     let parsed = ParsedMethodSource::parse(method_source);
-    if let Some(message) = parsed.first_error() {
+    if let Some(message) = parsed.first_error()
+        && whole_word_offsets(method_source, class_name)
+            .next()
+            .is_some()
+    {
         return Err(MethodSourceParseError {
             message: message.to_string(),
         });
@@ -722,6 +734,16 @@ mod tests {
             .expect_err("an unparseable method is not an empty result");
         assert!(!err.message.is_empty());
         assert!(err.to_string().contains("does not parse"));
+    }
+
+    #[test]
+    fn class_reference_spans_ignore_a_parse_error_that_hides_no_reference() {
+        assert_eq!(
+            find_class_reference_spans("foo => 1 +", "Foo").expect("no mention, no refusal"),
+            vec![]
+        );
+        // A longer name that merely contains the class name is no mention.
+        assert!(find_class_reference_spans("foo => FooBar new: (1 +", "Foo").is_ok());
     }
 
     #[test]
