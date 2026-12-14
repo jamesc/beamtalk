@@ -24,7 +24,7 @@ The grep that produced the list: `grep -rn "whereis_class(" runtime/apps/*/src`,
 
 ## Sites that assume a pid: how each recovers
 
-- `beamtalk_supervisor_class_call.erl:47` (`make_init_class_self/2`). It builds a class object from `whereis_class(Name)` with no check. It can recover: call the resolver from point 2, which restarts through the budgeted lazy path. This runs from the supervisor's class-side call, not from inside a class process, so there is no deadlock. Needs a test: kill the class, call the supervisor class method.
+- `beamtalk_supervisor_class_call.erl:47` (`make_init_class_self/2`). It builds a class object from `whereis_class(Name)` with no check. It can recover: call the resolver from point 2, which restarts through the budgeted lazy path. It runs during supervisor init (`beamtalk_supervisor.erl:2290`), and the code comment says the class gen_server "may be blocked" there: the class that is starting the supervisor can be the caller. So a restart here is not shown to be deadlock-free (same constraint as the X sites). The class object is used only as a value object, so the safer fix is to take the pid from the metadata-based resolver without restarting, and keep the lazy restart for the first real send. Needs a test: kill the class, then start a supervisor from it.
 - `beamtalk_class_builder.erl:269`. After `update_class/2` succeeds it returns `{ok, whereis_class(Name)}`. The window is a death between two calls, so the result is `{ok, undefined}` against a `pid()` spec. It can recover by retrying `start_or_update` once, or by taking the pid from `update_class`'s own reply. `start_or_update` already starts a dead class, which is why a redefine (d in the Phase 2 tests) works today.
 
 No site assumes a pid and cannot recover.
