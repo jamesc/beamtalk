@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6186: an actor whose methods and blocks end in a cast (`!`).
+
+Actor subclass: CastPositionActor
+  state: n :: Integer = 0
+
+  increment => self.n := self.n + 1
+  count => self.n
+  lastCastMethod => self increment!
+  lastCastBlock => [self increment!] value
+  blockOnOther: other => [other increment!] value
+  methodOnOther: other => other increment!
