@@ -544,6 +544,11 @@ fn handle_help_topic(args: &str, client: &mut ReplClient) {
         }
         Err(e) => eprintln!("Error: {e}"),
     }
+    // The help text is pushed through the Transcript and ends where the doc
+    // ends, usually without a line break. Finish the line, or the prompt is
+    // drawn after the last doc line and a terminal driver that looks for the
+    // prompt at a line start never sees it (BT-6220).
+    client.end_transcript_line();
 }
 
 /// Handle `:help Erlang <module>` and `:help Erlang <module> <function>`.
