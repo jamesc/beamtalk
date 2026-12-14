@@ -66,19 +66,31 @@ pub fn is_process_alive(pid: u32) -> bool {
     }
 }
 
-/// Whether `pid` is a zombie or dead task (`/proc/<pid>/stat` state `Z` or
-/// `X`). Always `false` off Linux, or when the state cannot be read.
+/// Whether a `/proc/<pid>/stat` line describes a process that is dead or
+/// past the point of running user code: state `Z` (zombie) or `X` (dead), or
+/// a virtual size of 0 (field 23).
+///
+/// The size check closes the window after `kill -9`: `do_exit` releases the
+/// address space before the file table, so by the time a killed node's
+/// listening socket is closed its `vsize` is already 0, yet the task is not a
+/// zombie until a moment later. A `list` run in that window saw a closed port
+/// and a process that still looked alive, so it reported `unresponsive` with
+/// the dead pid (BT-6202). Every user process has a non-zero `vsize` while it
+/// runs; only kernel threads have 0, and no recorded node is one.
+#[cfg(unix)]
+fn stat_is_dead(stat: &str) -> bool {
+    use beamtalk_process::proc_stat::field;
+    matches!(field(stat, 3), Some("Z" | "X")) || field(stat, 23) == Some("0")
+}
+
+/// Whether `pid` is a zombie, dead or exiting task, per
+/// [`stat_is_dead`]. Always `false` off Linux, or when the state cannot be
+/// read.
 #[cfg(unix)]
 fn is_zombie(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .ok()
-            .and_then(|stat| {
-                let state = beamtalk_process::proc_stat::field(&stat, 3)?;
-                Some(state == "Z" || state == "X")
-            })
-            .unwrap_or(false)
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| stat_is_dead(&stat))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -411,6 +423,29 @@ mod tests {
         }
         assert!(!is_process_alive(pid), "a zombie must not count as alive");
         child.wait().unwrap();
+    }
+
+    /// BT-6202: a killed node whose address space is gone but which is not yet
+    /// a zombie is dead. The fixture is a `/proc/<pid>/stat` line from a
+    /// killed `beam.smp` in that window (state `R`, `vsize` 0).
+    #[cfg(unix)]
+    #[test]
+    fn stat_of_an_exiting_process_is_dead() {
+        let exiting = "31048 (beam.smp) R 1 31048 31048 0 -1 4194560 100 0 0 0 5 2 0 0 20 0 30 0 \
+                       84813 0 0 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 1 0 0 0 0 0";
+        assert!(
+            stat_is_dead(exiting),
+            "vsize 0 means the process is exiting"
+        );
+        let zombie = exiting.replace(") R ", ") Z ");
+        assert!(stat_is_dead(&zombie));
+        let running = "31048 (beam.smp) S 1 31048 31048 0 -1 4194560 100 0 0 0 5 2 0 0 20 0 30 0 \
+                       84813 5368709120 4096 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 1 0 0 0 0 0";
+        assert!(
+            !stat_is_dead(running),
+            "a live process has a non-zero vsize"
+        );
+        assert!(!stat_is_dead("garbage"));
     }
 
     #[test]

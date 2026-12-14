@@ -176,8 +176,9 @@ pub struct MethodDefinition {
     pub body: Vec<ExpressionStatement>,
     /// Optional return type annotation.
     pub return_type: Option<TypeAnnotation>,
-    /// Parameters named by the method-level `@unchecked(p, ...)` marker
-    /// (ADR 0160 §9), in source order: the stdlib opts these out of the
+    /// Parameters named by the method-level `@unchecked(p)` markers, one
+    /// parameter per marker, repeated for several (ADR 0160 §9), in source
+    /// order: the stdlib opts these out of the
     /// generated argument type check while keeping their declared types for
     /// the compile-time checker. Empty when the marker is absent. Valid on any
     /// body kind (`@primitive` or Beamtalk).

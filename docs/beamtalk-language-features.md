@@ -467,6 +467,7 @@ reversing them (`handleScope: #process native: pb`) silently drops the
 
 The compiler enforces keyword/class-kind rules with clear error messages:
 
+<!-- retired-syntax: shows compile errors for invalid class bodies on purpose -->
 <!-- btskip: does not run as written: Use 'field:' for Value subclass 'BadValue' data declarations, not 'sta -->
 ```beamtalk
 // state: on a Value — compile error
@@ -5185,12 +5186,12 @@ w    := pool startChild unwrap
 <!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 (WebApp supervise)
-  ifOk:    [:sup | Logger info: "app started with " , sup count asString , " children"]
+  ifOk:    [:sup | Logger info: "app started with " ++ sup count asString ++ " children"]
   ifError: [:e   | Logger error: e message]
 
 pool startChild
   ifOk:    [:worker | worker process: job]
-  ifError: [:e      | Logger warn: "worker start failed: " , e message]
+  ifError: [:e      | Logger warn: "worker start failed: " ++ e message]
 ```
 
 **Idempotent terminate.** `terminate:` / `terminateChild:` naturally express "make sure this child is gone" — no special-casing required.
@@ -6622,8 +6623,7 @@ only trace.
 A **removed** selector is a `does_not_understand` waiting to happen, reported
 at `Hint` severity (ADR 0100 Rule 1 — a single closed-complete receiver):
 
-<!-- btskip: syntax sketch, not a complete evaluable program -->
-```beamtalk
+```text
 ℹ reload check: Counter>>reset was removed; 1 caller re-checked, 1 stale
    AdminPanel>>onClick (line 9): Counter does not understand 'reset'
    (Hint severity per ADR 0100 Rule 1 — single closed receiver)
@@ -9907,6 +9907,7 @@ The promise is checked when the stdlib is built (`beamtalk build-stdlib` fails o
 
 **`@unchecked(param)` (stdlib only, ADR 0160 §9).** The stdlib's typed parameters get a generated argument type check at method entry and at the call sites that bypass the callee. `@unchecked(param)` opts one parameter out of that check while its declared type stays for the compile-time checker and block inference. There is **one spelling for both body kinds**: it is a property of the method head, written after the return type (if any) and before `=>`, so a `@primitive` body and a Beamtalk body write it the same way:
 
+<!-- btskip: stdlib method-signature sketch (pragmas and a primitive body), not evaluable source -->
 ```beamtalk
 // A primitive body: `5 + aMoney` reaches `Money>>plusFromNumber:` (ADR 0116)
 /// unchecked(other): the reflected `*FromNumber:` hooks accept user numeric types (ADR 0116)

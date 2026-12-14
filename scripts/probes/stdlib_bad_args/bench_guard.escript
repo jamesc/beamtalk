@@ -13,12 +13,31 @@
 %%   at_bare       lists:nth(N, L)
 %%   at_guard      is_integer(N) andalso N >= 1 check, then lists:nth
 %%   at_call       guard in a separate non-inlined function
+%%
+%% The variants above loop over constant arguments in module-local functions,
+%% so the BEAM type pass can prove the argument's type and delete the inline
+%% guard (ADR 0160, "Caveat found in review"): their inline figures are a lower
+%% bound. BT-6207 adds the opaque variants, whose argument is read out of a
+%% tuple at a run-time index (the compiler cannot know its type) and whose loop
+%% functions are exported (no specialisation on the caller):
+%%   plus_bare_o / plus_guard_o / at_bare_o / at_guard_o
+%% Both sides of each pair pay for the same `element/2`, so the difference is
+%% the guard alone.
+%%
+%% `escript bench_guard.escript generated OffDir OnDir [Ebin ...]` instead times
+%% a real generated function: the `bt@stdlib@guard_probe` module compiled with
+%% and without the ADR 0160 prologue (see
+%% `core_erlang::argument_guard::tests::bench_modules`), called directly and
+%% through `dispatch/3` with an opaque argument. The `Ebin` paths put the
+%% runtime on the code path (the module's `on_load` registers its class).
 -mode(compile).
--export([main/1]).
+-export([main/1, plus_bare_o/4, plus_guard_o/4, at_bare_o/4, at_guard_o/4]).
 
 -define(N, 20000000).
 -define(RUNS, 7).
 
+main(["generated", OffDir, OnDir | Ebins]) ->
+    generated(OffDir, OnDir, Ebins);
 main(_) ->
     L = lists:seq(1, 10),
     Results = [
@@ -27,13 +46,18 @@ main(_) ->
         {plus_call, best(fun() -> plus_call(?N, 3, 4, 0) end)},
         {at_bare, best(fun() -> at_bare(?N, L, 5, 0) end)},
         {at_guard, best(fun() -> at_guard(?N, L, 5, 0) end)},
-        {at_call, best(fun() -> at_call(?N, L, 5, 0) end)}
+        {at_call, best(fun() -> at_call(?N, L, 5, 0) end)},
+        {plus_bare_o, best(fun() -> plus_bare_o(?N, 3, {4, 5, 6, 7}, 0) end)},
+        {plus_guard_o, best(fun() -> plus_guard_o(?N, 3, {4, 5, 6, 7}, 0) end)},
+        {at_bare_o, best(fun() -> at_bare_o(?N, L, {2, 3, 4, 5}, 0) end)},
+        {at_guard_o, best(fun() -> at_guard_o(?N, L, {2, 3, 4, 5}, 0) end)}
     ],
     [io:format("~-12s ~8.2f ns/op~n", [K, V * 1000 / ?N]) || {K, V} <- Results],
     Base = fun(K) -> proplists:get_value(K, Results) end,
     io:format("~nExtra cost per call vs bare (ns):~n"),
     [io:format("  ~-12s ~6.2f~n", [K, (Base(K) - Base(B)) * 1000 / ?N])
-     || {K, B} <- [{plus_guard, plus_bare}, {plus_call, plus_bare}, {at_guard, at_bare}, {at_call, at_bare}]].
+     || {K, B} <- [{plus_guard, plus_bare}, {plus_call, plus_bare}, {at_guard, at_bare}, {at_call, at_bare},
+                   {plus_guard_o, plus_bare_o}, {at_guard_o, at_bare_o}]].
 
 %% best-of-RUNS wall time in microseconds
 best(F) ->
@@ -70,3 +94,62 @@ check_number(B) when is_number(B) -> ok;
 check_number(_) -> error(type_error).
 check_index(N) when is_integer(N), N >= 1 -> ok;
 check_index(_) -> error(type_error).
+
+%% Opaque variants: the argument is `element(_, T)` of a tuple the caller
+%% supplies, so its type is unknown to the compiler.
+plus_bare_o(0, _, _, Acc) -> Acc;
+plus_bare_o(I, A, T, Acc) ->
+    B = element((I band 3) + 1, T),
+    plus_bare_o(I - 1, A, T, Acc bxor (A + B)).
+
+plus_guard_o(0, _, _, Acc) -> Acc;
+plus_guard_o(I, A, T, Acc) ->
+    B = element((I band 3) + 1, T),
+    case is_number(B) of
+        true -> plus_guard_o(I - 1, A, T, Acc bxor (A + B));
+        false -> error(type_error)
+    end.
+
+at_bare_o(0, _, _, Acc) -> Acc;
+at_bare_o(I, L, T, Acc) ->
+    N = element((I band 3) + 1, T),
+    at_bare_o(I - 1, L, T, Acc bxor lists:nth(N, L)).
+
+at_guard_o(0, _, _, Acc) -> Acc;
+at_guard_o(I, L, T, Acc) ->
+    N = element((I band 3) + 1, T),
+    case is_integer(N) of
+        true -> at_guard_o(I - 1, L, T, Acc bxor lists:nth(N, L));
+        false -> error(type_error)
+    end.
+
+%% ── A real generated function ────────────────────────────────────────────────
+-define(GM, 'bt@stdlib@guard_probe').
+
+generated(OffDir, OnDir, Ebins) ->
+    [code:add_pathz(E) || E <- Ebins],
+    Off = measure_generated(OffDir),
+    On = measure_generated(OnDir),
+    io:format("generated `GuardProbe at: index :: Integer` (best of ~p, ~p calls, opaque argument)~n", [?RUNS, ?N]),
+    [io:format("  ~-22s off ~7.2f ns   on ~7.2f ns   extra ~6.2f ns~n",
+               [K, O, N1, N1 - O])
+     || {K, O, N1} <- lists:zipwith(fun({K, O}, {_, N1}) -> {K, O, N1} end, Off, On)].
+
+measure_generated(Dir) ->
+    code:purge(?GM),
+    code:delete(?GM),
+    code:purge(?GM),
+    {module, ?GM} = code:load_abs(filename:join(Dir, "bt@stdlib@guard_probe")),
+    T = {2, 3, 4, 5},
+    [{"direct at:/2", ns(best(fun() -> direct(?N, T, 0) end))},
+     {"dispatch/3", ns(best(fun() -> via_dispatch(?N, T, 0) end))}].
+
+ns(Micros) -> Micros * 1000 / ?N.
+
+direct(0, _, Acc) -> Acc;
+direct(I, T, Acc) ->
+    direct(I - 1, T, Acc bxor ?GM:'at:'(self_placeholder, element((I band 3) + 1, T))).
+
+via_dispatch(0, _, Acc) -> Acc;
+via_dispatch(I, T, Acc) ->
+    via_dispatch(I - 1, T, Acc bxor ?GM:dispatch('at:', [element((I band 3) + 1, T)], self_placeholder)).

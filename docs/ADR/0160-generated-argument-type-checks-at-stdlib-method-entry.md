@@ -49,6 +49,8 @@ Three defects are visible in those numbers:
 | Inline guard clause (`is_number(B)`) | about 0.15 ns | about 0 ns |
 | Out-of-line check helper | about 1 ns | about 10 ns |
 
+**Phase 1b re-measurement (BT-6207).** `bench_guard.escript` now has opaque variants (the argument is read out of a tuple at a run-time index, the loop functions are exported) and a `generated` mode that times a real generated function, `bt@stdlib@guard_probe:'at:'/2` compiled with and without the prologue, called directly and through `dispatch/3` with an opaque argument. On the 4-core shared sandbox the run-to-run noise is about ±0.5 ns, as large as the effect: the opaque inline guard on `Integer +` measured 0.35 and 0.55 ns over two runs (against about 0.15 ns above); the generated prologue measured between -0.7 and +0.3 ns, that is no measurable difference over a method that costs about 12 ns. The synthetic figure is above the cited one, so it is reported rather than rounded away; the per-PR measurement of decision 10 is what the class PRs are held to.
+
 **Caveat found in review.** The benchmark's loop functions are module-local with constant arguments, so the BEAM type pass can prove the argument's type and delete the inline guard (the `erlc -S` output of `plus_bare` and `plus_guard` is reported identical). The "inline ≈ 0" figures are therefore a lower bound that may measure nothing, and the helper figures measure a non-inlined call. Phase 1 re-measures with exported functions and an opaque argument, ideally on a generated `bt@stdlib@*` function reached through `dispatch/3`, before any per-PR threshold in decision 10 is applied. The owner's decision 2 (inline, no helper) stands on the structural argument that a guard is a single type test on a path that already tests the receiver; the numbers above are not its only support.
 
 ## Decision
@@ -403,7 +405,7 @@ Phases, each a separate PR set under the BT-6065 epic:
 
 **Where the prologue goes.** In a method with a Beamtalk body or `@primitive`: at the top of the function body. For the 379 `=> self delegate` methods: in the facade function, before the delegate call. For compiled actor methods: before any state access. For `native:` actors (`Subprocess`, `ReactiveSubprocess`), a dynamic send is `gen_server:call(Pid, {Sel, Args})` straight into the hand-written module (`beamtalk_primitive.erl`), which skips the facade: those classes are out of v1 (not on the allowlist). Class-side methods use the same prologue and say "on List class".
 
-**Dialyzer specs.** `spec_codegen.rs:190` maps `String` to `binary()`, which is **disjoint** from the guard (it accepts only `{beamtalk_string, _}`), and `Symbol` to `atom()` and `Dictionary`/`Set` to `map()`, which are wider than the guards. v1 does not narrow generated `-spec`s; phase 1 audits them against the guards and `just dialyzer` must stay green. The `String`/`binary()` mismatch is an existing inconsistency recorded here, not fixed here.
+**Dialyzer specs.** `spec_codegen.rs:190` maps `String` to `binary()`, which is **disjoint** from the guard (it accepts only `{beamtalk_string, _}`), and `Symbol` to `atom()` and `Dictionary`/`Set` to `map()`, which are wider than the guards. v1 does not narrow generated `-spec`s; phase 1 audits them against the guards and `just dialyzer` must stay green. The `String`/`binary()` mismatch is an existing inconsistency recorded here, not fixed here. The audit is pinned by `spec_codegen::tests::guarded_parameter_specs_are_audited_against_the_guards` (BT-6207): of the guarded types only `String` has a spec the guard contradicts; `Integer`, `Float`, `Number`, `Boolean`, `List`, `Block`, `True`, `False` and `Nil` agree with it, and `Symbol`, `Tuple`, `Dictionary`, `Binary`, `Bitstring`, `Pid`, `Port` and `Reference` have a spec wider than the guard, which Dialyzer accepts. A newly guarded type fails that test until it is audited.
 
 Affected components: codegen (`routing/`, `patterns/type_tests.rs`, method-head emission), runtime (`beamtalk_error`), stdlib sources (declaration fixes and helper re-wording), `docs/development/stdlib-argument-checks-probe.md` and the probe scripts, and the three docs below. No parser change beyond the `unchecked` pragma; no REPL display change.
 
@@ -419,6 +421,7 @@ Affected components: codegen (`routing/`, `patterns/type_tests.rs`, method-head 
 |---|---|---|
 | 1a. `raise_arg_type/6`, the type→guard table, the `unchecked` marker | BT-6206 | Done (#6452) |
 | 1d. Wrong-value and valid-value ratchets, probe report columns, ADR 0025 amendment, BT-6187 reconciliation, surface-parity row | BT-6209 | In review |
+| 1b. Callee prologue emitter (`argument_guard.rs`) and the class allowlist (`argument_guard_classes.txt`, ships empty) | BT-6207 | In progress |
 
 ## Migration Path
 

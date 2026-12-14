@@ -140,6 +140,9 @@ fn types_with_no_guard_are_listed_with_their_reason() {
         (simple("K"), NoArgumentCheck::AnyValue),
         (DeclaredType::SelfType, NoArgumentCheck::AnyValue),
         (simple("Class"), NoArgumentCheck::TaggedClass),
+        (simple("Metaclass"), NoArgumentCheck::TaggedClass),
+        (simple("Supervisor"), NoArgumentCheck::TaggedClass),
+        (simple("DynamicSupervisor"), NoArgumentCheck::TaggedClass),
         (simple("Actor"), NoArgumentCheck::TaggedClass),
         (simple("Array"), NoArgumentCheck::SealedTaggedValue),
         (simple("Set"), NoArgumentCheck::SealedTaggedValue),
@@ -155,12 +158,14 @@ fn types_with_no_guard_are_listed_with_their_reason() {
 fn the_unguarded_list_never_shadows_a_guarded_row_or_number() {
     for (name, _) in UNGUARDED_TYPES {
         assert_ne!(*name, "Number");
-        if let Some(row) = rows().iter().find(|row| row.class == *name) {
-            assert!(
-                row.guard.is_none(),
-                "{name} has a guard, so it must not be in UNGUARDED_TYPES"
-            );
-        }
+        // A routing row, guarded or not, answers through `RoutingRow::argument_check`
+        // (one entry per class); listing it here would state the reason twice.
+        assert!(
+            !rows()
+                .iter()
+                .any(|row| row.class == *name || row.aliases.contains(name)),
+            "{name} is a routing row, so RoutingRow::argument_check answers for it, not UNGUARDED_TYPES"
+        );
     }
     let mut names: Vec<_> = UNGUARDED_TYPES.iter().map(|(n, _)| *n).collect();
     names.sort_unstable();

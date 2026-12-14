@@ -89,6 +89,7 @@ recipes = [
   "lint-beamtalk-stdlib",
   "lint-elixir",
   "lint-docs-refs",
+  "lint-retired-syntax",
   "lint-env-docs",
   "lint-path-test-modules",
   "fmt-check-beamtalk",

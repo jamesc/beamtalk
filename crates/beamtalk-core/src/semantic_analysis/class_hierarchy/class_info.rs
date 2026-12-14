@@ -49,8 +49,14 @@ pub struct MethodInfo {
     /// Rule 2). `raise_arg_type/6` takes the parameter name, and the
     /// `unchecked` marker and Rule A (`_` prefix) are per-parameter facts, so
     /// the callee prologue and every call-site emitter read the names here.
-    /// Empty only for a method whose parameter names are not known
-    /// (a registry-synthesized method).
+    /// Empty only for a method whose parameter names are not known: a
+    /// registry-synthesized method, and a method rebuilt from reloaded
+    /// class metadata ([`MethodInfo::synthesized`]), which also has an empty
+    /// [`Self::unchecked_params`] set. Neither carries the facts the
+    /// argument-check emitters need, so a call-site emitter must read an empty
+    /// `param_names` as "no per-parameter facts, emit no check" and never guess
+    /// names. The callee prologue (ADR 0160, BT-6207) is unaffected: it reads
+    /// the method's own AST at compile time, not this record.
     #[cfg_attr(feature = "serde", serde(default))]
     pub param_names: Vec<EcoString>,
     /// Parameters the method names in `@unchecked(param)` (ADR 0160 §9): no

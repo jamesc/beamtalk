@@ -1275,6 +1275,72 @@ mod tests {
         );
     }
 
+    /// BT-6202: a node killed with `kill -9` that its parent has not reaped is
+    /// a zombie. `list --format json` and `status` must say `stale` with no
+    /// pid and no port, never `unresponsive` with the dead pid.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn killed_unreaped_workspace_node_is_stale_with_no_pid() {
+        use super::super::lifecycle::{WorkspaceStatus, list_workspaces, workspace_status};
+        use super::super::storage::{NodeInfo, save_node_info};
+
+        let env = &beamtalk_cli::env::Env::from_process();
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let home_paths = BeamtalkPaths::for_root(tmp.path());
+        let paths = &home_paths;
+        let name = format!("zombie-killed-{}", std::process::id());
+        run_create(env, paths, &name).expect("seed workspace");
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn stand-in node");
+        let pid = child.id();
+        save_node_info(
+            paths,
+            &name,
+            &NodeInfo {
+                node_name: format!("{name}@localhost"),
+                port: crate::commands::test_support::closed_port(),
+                pid,
+                start_time: beamtalk_workspace::pid_liveness::proc_start_time(pid),
+                nonce: None,
+                bind_addr: None,
+            },
+        )
+        .expect("seed node.info");
+        assert_eq!(
+            workspace_status(paths, Some(&name)).unwrap().status,
+            WorkspaceStatus::Unresponsive,
+            "alive but silent before the kill"
+        );
+
+        // SIGKILL and do NOT wait: the child stays a zombie until reaped.
+        // SAFETY: kill(2) on a child this test spawned.
+        assert_eq!(unsafe { libc::kill(pid.cast_signed(), libc::SIGKILL) }, 0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|s| !s.contains(") Z "))
+        {
+            assert!(std::time::Instant::now() < deadline, "child never died");
+            std::thread::yield_now();
+        }
+
+        let row = list_workspaces(paths)
+            .unwrap()
+            .workspaces
+            .into_iter()
+            .find(|w| w.workspace_id == name)
+            .expect("listed");
+        assert_eq!(row.status, WorkspaceStatus::Stale);
+        assert_eq!(row.pid, None, "a killed node has no pid");
+        assert_eq!(row.port, None);
+        let detail = workspace_status(paths, Some(&name)).unwrap();
+        assert_eq!(detail.status, WorkspaceStatus::Stale);
+        assert_eq!(detail.pid, None);
+        child.wait().expect("reap");
+    }
+
     /// BT-5401 review: a node whose process is alive but whose port does not
     /// answer is `unresponsive`, not `stale`. Prune spares it (its directory
     /// is in use), plain `stop` explains, and `stop --force` kills it.
