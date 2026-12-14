@@ -80,7 +80,7 @@ fn render_doc_inner(doc: &str, trusted: bool) -> String {
     // Trusted prose gets GitHub-style heading ids so `page.md#section` links
     // (rewritten to `page.html#section`) have an anchor to land on (BT-6179).
     let events = if trusted {
-        add_heading_ids(events)
+        add_heading_ids(&events)
     } else {
         events
     };
@@ -141,7 +141,7 @@ pub(super) fn github_slug(text: &str) -> String {
 
 /// Give every heading without an explicit `{#id}` a GitHub-style slug id,
 /// suffixing `-1`, `-2`, … on repeats exactly as GitHub does.
-fn add_heading_ids(events: Vec<pulldown_cmark::Event<'_>>) -> Vec<pulldown_cmark::Event<'_>> {
+fn add_heading_ids<'a>(events: &[pulldown_cmark::Event<'a>]) -> Vec<pulldown_cmark::Event<'a>> {
     use pulldown_cmark::{CowStr, Event, Tag, TagEnd};
     use std::collections::HashMap;
 

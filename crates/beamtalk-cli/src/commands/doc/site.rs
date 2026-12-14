@@ -324,8 +324,8 @@ fn rewrite_repo_links(
         site_dir,
         links,
     };
-    let mut lines = markdown.split('\n').peekable();
-    while let Some(line) = lines.next() {
+    let mut md_lines = markdown.split('\n').peekable();
+    while let Some(line) = md_lines.next() {
         if line.trim_start().starts_with("```") {
             in_fence = !in_fence;
             out.push_str(line);
@@ -334,7 +334,7 @@ fn rewrite_repo_links(
         } else {
             rewrite_repo_links_in_line(line, &ctx, &mut out, &mut problems);
         }
-        if lines.peek().is_some() {
+        if md_lines.peek().is_some() {
             out.push('\n');
         }
     }
@@ -385,7 +385,7 @@ fn rewrite_one_href(href: &str, ctx: &LinkCtx<'_>, problems: &mut Vec<String>) -
         || path.contains("://")
         || path.starts_with("mailto:")
         || path.contains(' ')
-        || path.ends_with(".html")
+        || Utf8Path::new(path).extension() == Some("html")
         || path.starts_with('/')
     {
         return href.to_string();
@@ -441,6 +441,12 @@ fn rewrite_one_href(href: &str, ctx: &LinkCtx<'_>, problems: &mut Vec<String>) -
 /// Replace `source` with `dest` in `text`, skipping fenced code blocks and
 /// existing markdown link brackets `[...]` (to avoid creating nested links).
 fn rewrite_outside_code_fences(text: &str, source: &str, dest: &str) -> String {
+    // Fast path: callers apply hundreds of (source, dest) pairs to every page
+    // (one per ADR), and almost none match. Without this the site build is
+    // quadratic in the ADR count (~100 s in a debug build).
+    if !text.contains(source) {
+        return text.to_string();
+    }
     let mut out = String::with_capacity(text.len());
     let mut in_fence = false;
     let mut lines = text.split('\n').peekable();
@@ -1728,8 +1734,8 @@ mod tests {
         .unwrap();
         fs::write(
             learning_dir.join("README.md"),
-            "# Learn Beamtalk\n\nSee ../beamtalk-language-features.md and \
-             ../beamtalk-syntax-rationale.md and 01-getting-started.md.\n",
+            "# Learn Beamtalk\n\nSee [features](../beamtalk-language-features.md) and \
+             [rationale](../beamtalk-syntax-rationale.md) and 01-getting-started.md.\n",
         )
         .unwrap();
 

@@ -623,7 +623,7 @@ mod tests {
             "license text should not appear in output"
         );
         assert!(
-            html.contains("<h1 id=\"title\">Title</h1>"),
+            html.contains("<h1>Title</h1>"),
             "content after comment should render"
         );
 
