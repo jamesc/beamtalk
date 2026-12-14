@@ -67,7 +67,7 @@ const EMITTERS: &[(&str, &str)] = &[
     ("x perform: y", "'perform:', 1, 'selector', 'Symbol', "),
     (
         "x perform: y withArguments: z",
-        "'perform:withArguments:', 2, 'arguments', 'List', ",
+        "'perform:withArguments:', 2, 'args', 'List', ",
     ),
     (
         "x valueWithArguments: y",

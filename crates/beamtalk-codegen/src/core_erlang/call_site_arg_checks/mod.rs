@@ -11,7 +11,11 @@
 //! emitter wraps the branch that has **proven** the receiver's class in the
 //! same type test, from the same table ([`argument_check_for_param`]), and
 //! raises through the same `beamtalk_error:raise_arg_type/6` as the callee
-//! prologue. Rule 3 (one wording) is therefore a property of construction:
+//! prologue. (`ensure:`, `on:do:` and `whileTrue:` are lowered for any
+//! receiver expression, with no class test: the class they key on is the one
+//! the construct declares, `Block`, so a non-block receiver given a bad
+//! argument now reports the argument error.) Rule 3 (one wording) is
+//! therefore a property of construction:
 //! both paths take their facts (parameter type, name, `unchecked`) from the
 //! one `MethodInfo`, and the one function here builds the raise.
 //!

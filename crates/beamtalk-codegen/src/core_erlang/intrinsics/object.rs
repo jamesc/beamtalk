@@ -153,8 +153,9 @@ impl CoreErlangGenerator {
             Some(WellKnownSelector::PerformWithArgs) => {
                 debug_assert_eq!(arguments.len(), 2);
                 // Hoist open-scope receiver + args (e.g. class method self-sends).
-                // ADR 0160 §2a: `perform:withArguments:` is a `ProtoObject`
-                // method; a symbol literal selector is statically a `Symbol`.
+                // ADR 0160 §2a: `perform:withArguments:` is declared on `Object`
+                // (a sealed override of `ProtoObject`'s, with its own parameter
+                // names, which every non-`ProtoObject` receiver reaches); a symbol literal selector is statically a `Symbol`.
                 let checked: Vec<usize> = [0, 1]
                     .into_iter()
                     .filter(|&i| i != 0 || !is_symbol_literal(&arguments[0]))
@@ -162,7 +163,7 @@ impl CoreErlangGenerator {
                 self.sequenced_checked_runtime_send(
                     &[receiver, &arguments[0], &arguments[1]],
                     "Perf",
-                    ("ProtoObject", "perform:withArguments:", &checked),
+                    ("Object", "perform:withArguments:", &checked),
                     |operands| operands,
                 )
                 .map(Some)
