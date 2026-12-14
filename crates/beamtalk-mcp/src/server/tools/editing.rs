@@ -254,12 +254,11 @@ impl BeamtalkMcp {
     /// Sends the `remove-method` operation (BT-5728). With `if_absent`, which
     /// is Beamtalk code, a `selector_not_found` reply evaluates that code and
     /// answers its value, as `removeSelector:ifAbsent:` would (BT-5802).
-    /// Removal re-exposes
-    /// any inherited implementation (or an extension-shadowed local method)
+    /// Removal re-exposes any inherited implementation
     /// immediately, no restart needed, and installs unconditionally including
     /// on stdlib classes — flushability, not refusal, same as `save_method`.
     #[tool(
-        description = "Remove a method from a Beamtalk class. Runs 'aClass removeSelector: #selector' (the remove-method operation), which raises a selector_not_found error if the selector is not defined locally (check first with includesSelector:, or supply 'if_absent'). Removing a locally-defined override re-exposes the inherited implementation immediately, no restart needed; removing an extension that shadows a same-named local method re-exposes that local method. Installs unconditionally, including on stdlib classes — whether the resulting change is flushable to disk (not whether it takes effect in memory) depends on whether the class is backed by an in-project .bt file. 'if_absent', if supplied, is a Beamtalk expression (not a string value) evaluated as a fallback instead of raising. (ADR 0112 Phase 4, BT-3188.)",
+        description = "Remove a method from a Beamtalk class. Runs 'aClass removeSelector: #selector' (the remove-method operation), which raises a selector_not_found error if the selector is not defined locally (check first with includesSelector:, or supply 'if_absent'). Removing a locally-defined override re-exposes the inherited implementation immediately, no restart needed. Installs unconditionally, including on stdlib classes — whether the resulting change is flushable to disk (not whether it takes effect in memory) depends on whether the class is backed by an in-project .bt file. 'if_absent', if supplied, is a Beamtalk expression (not a string value) evaluated as a fallback instead of raising. (ADR 0112 Phase 4, BT-3188.)",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn remove_method(
@@ -377,7 +376,7 @@ impl BeamtalkMcp {
     /// 0114 "Flush" reuses ADR 0113's tier verbatim, extended to genuinely
     /// multi-file staging).
     #[tool(
-        description = "Rename a class in the running Beamtalk system. Runs 'aClass renameTo: #NewName' (the rename-class operation), which rewrites every in-project cross-file reference the cross-reference index can find (constructor/message sends, type annotations, superclass declarations, extension declarations) and re-registers the class under the new name immediately — but does NOT touch disk. Refuses a stdlib/dependency class (the xref index only covers in-project source) or a collision with an already-loaded class name, raising a structured error. Appends a durable 'rename-class' ChangeLog entry. Nothing is written to disk until a separate, later 'flush' tool call with 'confirm_destructive: true' (or 'Workspace flushIncludingDestructive'); until then the pending rename shows as 'skipped: destructive' from 'flush'/'list_changes'. Replies with a one-line summary, followed by any warning that the ChangeLog entry could not be recorded. (ADR 0114 Phase 5, BT-3276.)",
+        description = "Rename a class in the running Beamtalk system. Runs 'aClass renameTo: #NewName' (the rename-class operation), which rewrites every in-project cross-file reference the cross-reference index can find (constructor/message sends, type annotations, superclass declarations) and re-registers the class under the new name immediately — but does NOT touch disk. Refuses a stdlib/dependency class (the xref index only covers in-project source) or a collision with an already-loaded class name, raising a structured error. Appends a durable 'rename-class' ChangeLog entry. Nothing is written to disk until a separate, later 'flush' tool call with 'confirm_destructive: true' (or 'Workspace flushIncludingDestructive'); until then the pending rename shows as 'skipped: destructive' from 'flush'/'list_changes'. Replies with a one-line summary, followed by any warning that the ChangeLog entry could not be recorded. (ADR 0114 Phase 5, BT-3276.)",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn rename_class(

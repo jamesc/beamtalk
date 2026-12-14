@@ -499,7 +499,7 @@ impl BeamtalkMcp {
 
     /// List all loaded Beamtalk packages with metadata.
     #[tool(
-        description = "List all loaded Beamtalk packages with their versions, class counts, and dependencies. Returns package metadata from the runtime.",
+        description = "List the loaded Beamtalk packages by name.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_packages(&self) -> Result<CallToolResult, rmcp::ErrorData> {

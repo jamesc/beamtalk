@@ -411,7 +411,7 @@ impl ServerHandler for BeamtalkMcp {
                  'diagnostic_summary' for aggregated diagnostic counts and type-coverage stats (works offline, no REPL needed), \
                  'search_classes' to discover Beamtalk classes by keyword or concept (works offline, no REPL needed), \
                  'search_examples' to find Beamtalk code examples by keyword (works offline, no REPL needed), \
-                 'show_codegen' to inspect generated Core Erlang (use class+selector for loaded classes), 'info' for symbol details, \
+                 'show_codegen' to inspect generated Core Erlang (use class+selector for loaded classes), \
                  'list_packages' to see loaded packages with metadata, \
                  'package_classes' to list classes in a package, \
                  'save_method' / 'try_method' to durably or ephemerally patch a class method (ADR 0082), \
@@ -419,7 +419,7 @@ impl ServerHandler for BeamtalkMcp {
                  'save_class' to create a new class file pending flush, \
                  'list_changes' / 'dirty_methods' to inspect pending workspace changes, \
                  'flush' to write durable ChangeLog entries to disk, \
-                 'describe' for capability discovery, 'clear' to reset bindings, \
+                 'describe' for capability discovery, \
                  'unload' to remove a class, and 'interrupt' to cancel evaluations. \
                  'describe', 'flush', 'remove_class' and 'rename_class' name the attached \
                  workspace in their output.",
