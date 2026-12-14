@@ -31,15 +31,15 @@ Typed parameters probed: **341** (of 1082 typed parameters in `stdlib/src`).
 
 | Outcome | Count |
 |---|---:|
-| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 21 |
-| Structured error, any other wording | 220 |
-| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 141 |
+| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 19 |
+| Structured error, any other wording | 222 |
+| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 143 |
 | Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 51 |
 | Silently accepted (a result came back) | 49 |
 | Probe crashed / hung the node | 0 |
 | Skipped (parameters) | 741 |
 
-The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 141 of the 241 structured errors; rows in it count as "other wording" until a class PR re-words them.
+The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 143 of the 241 structured errors; rows in it count as "other wording" until a class PR re-words them.
 
 ### Coverage split and exemptions
 
@@ -47,8 +47,8 @@ The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' o
 
 | Outcome | callee-reachable | call-site lowered | Exempt (of both) |
 |---|---:|---:|---:|
-| correct | 18 | 3 | 2 |
-| inconsistent | 163 | 57 | 36 |
+| correct | 18 | 1 | 0 |
+| inconsistent | 163 | 59 | 38 |
 | raw | 23 | 28 | 1 |
 | accepted | 23 | 26 | 24 |
 | crash | 0 | 0 | 0 |
@@ -206,9 +206,9 @@ Structured errors, message normalised (quoted selectors → `'<sel>'`, class nam
 
 | Count | Kind | Wording | Example (class selector) | Example message |
 |---:|---|---|---|---|
-| 141 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
+| 143 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
 | 59 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
-| 16 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Float `**` | Argument 1 of '**' on Float expects Number, got String |
+| 14 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Float `roundTo:` | Argument 1 of 'roundTo:' on Float expects Number, got String |
 | 3 | `#immutable_value` | `<Class> call '<sel>' on <Class> (immutable value)` | Object `fieldAt:` | Cannot call 'fieldAt:' on Integer (immutable value) |
 | 2 | `#type_error` | `<Class>>><: cannot order a <Class> against <Class>` | Bag `add:withCount:` | String>><: cannot order a String against Integer |
 | 2 | `#type_error` | `<Class>>>>: cannot order a <Class> against <Class>` | Collection `parallelCollect:maxConcurrency:` | String>>>: cannot order a String against Integer |
@@ -237,7 +237,7 @@ Raw Erlang errors surface with these messages:
 | 2 | `#internal_error` | internal error (case_clause) - this is a bug in Beamtalk |
 | 1 | `#type_error` | expected a Dictionary but got a non-map value |
 
-In 25 of the 141 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
+In 25 of the 143 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
 
 | Class | Called | Message says |
 |---|---|---|
@@ -498,6 +498,7 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | False | `ifFalse:ifTrue:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | False | `ifTrue:ifFalse:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | Float | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'timesFromNumber:' |
+| Float | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#type_error` | Type error in '**' on Number |
 | Float | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'plusFromNumber:' |
 | Float | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'minusFromNumber:' |
 | Float | `/` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'divFromNumber:' |
@@ -506,6 +507,7 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Float | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
 | Float | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
 | Integer | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'timesFromNumber:' |
+| Integer | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#type_error` | Type error in '**' on Number |
 | Integer | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'plusFromNumber:' |
 | Integer | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'minusFromNumber:' |
 | Integer | `/` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'divFromNumber:' |
@@ -612,12 +614,10 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Uuid | `>=` | other | `Uuid` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '>=' on Uuid |
 | Uuid class | `fromString:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromString:' on Uuid |
 | Uuid class | `isValid:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'isValid:' on Uuid |
-| Float | `**` | other | `Number` | String "bad" | correct | call-site lowered | unchecked | `#type_error` | Argument 1 of '**' on Float expects Number, got String |
 | Float | `atan2:` | other | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'atan2:' on Float expects Number, got String |
 | Float | `roundTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'roundTo:' on Float expects Number, got String |
 | Float | `truncateTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'truncateTo:' on Float expects Number, got String |
 | Integer | `%` | other | `Number` | String "bad" | correct | call-site lowered |  | `#type_error` | Argument 1 of '%' on Integer expects Number, got String |
-| Integer | `**` | other | `Number` | String "bad" | correct | call-site lowered | unchecked | `#type_error` | Argument 1 of '**' on Integer expects Number, got String |
 | Integer | `bitAnd:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitAnd:' on Integer expects Integer, got String |
 | Integer | `bitOr:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitOr:' on Integer expects Integer, got String |
 | Integer | `bitShift:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitShift:' on Integer expects Integer, got String |
