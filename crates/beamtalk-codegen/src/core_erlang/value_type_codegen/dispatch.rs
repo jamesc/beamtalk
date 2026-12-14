@@ -342,16 +342,15 @@ impl CoreErlangGenerator {
         if Self::own_field_names_method(class) {
             return FieldNamesSource::Own;
         }
+        // `find_method` walks the superclass chain, so this sees an ancestor's
+        // declaration (`info.methods` holds a class's own methods only).
         let inherited = self
             .class_hierarchy
             .as_ref()
-            .and_then(|h| h.get_class(class_name))
-            .is_some_and(|info| {
-                info.methods.iter().any(|m| {
-                    m.selector == "fieldNames"
-                        && m.defined_in != class_name
-                        && !matches!(m.defined_in.as_str(), "Object" | "ProtoObject")
-                })
+            .and_then(|h| h.find_method(class_name, "fieldNames"))
+            .is_some_and(|m| {
+                m.defined_in != class_name
+                    && !matches!(m.defined_in.as_str(), "Object" | "ProtoObject")
             });
         if inherited {
             FieldNamesSource::Inherited
