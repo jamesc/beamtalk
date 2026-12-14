@@ -663,7 +663,7 @@ show_codegen_class_method(ClassBin, SelectorBin) ->
         {error, badarg} ->
             {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)};
         {ok, ClassAtom} ->
-            case beamtalk_runtime_api:whereis_class(ClassAtom) of
+            case beamtalk_runtime_api:ensure_class(ClassAtom) of
                 undefined ->
                     {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)};
                 ClassPid ->
@@ -1085,7 +1085,7 @@ list_class_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
         {error, badarg} ->
             [];
         {ok, ClassName} ->
-            case beamtalk_runtime_api:whereis_class(ClassName) of
+            case beamtalk_runtime_api:ensure_class(ClassName) of
                 undefined ->
                     [];
                 Pid ->
@@ -1126,7 +1126,7 @@ list_inherited_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
         {error, badarg} ->
             [];
         {ok, ClassName} ->
-            case beamtalk_runtime_api:whereis_class(ClassName) of
+            case beamtalk_runtime_api:ensure_class(ClassName) of
                 undefined ->
                     [];
                 Pid ->
@@ -1162,7 +1162,7 @@ inherited_ws_entries(ClassName, ClassSide, Flattened) ->
                 ClassName ->
                     Acc;
                 _ ->
-                    case beamtalk_runtime_api:whereis_class(DefiningClass) of
+                    case beamtalk_runtime_api:ensure_class(DefiningClass) of
                         undefined ->
                             Acc;
                         DefiningPid ->
@@ -1228,7 +1228,7 @@ list_state_vars_for_ws(ClassBin) when is_binary(ClassBin) ->
         {error, badarg} ->
             [];
         {ok, ClassName} ->
-            case beamtalk_runtime_api:whereis_class(ClassName) of
+            case beamtalk_runtime_api:ensure_class(ClassName) of
                 undefined ->
                     [];
                 Pid ->

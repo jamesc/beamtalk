@@ -122,7 +122,7 @@ register(BuilderState) when is_map(BuilderState) ->
                     SuperclassName = resolve_superclass_name(SuperclassRef),
                     %% The baseline for the check under the lock (BT-5850); a
                     %% change before this lookup is not detected.
-                    SuperclassPid = beamtalk_class_registry:whereis_class(SuperclassName),
+                    SuperclassPid = beamtalk_class_registry:ensure_class(SuperclassName),
                     ClassInfo = build_class_info(
                         ClassName,
                         SuperclassName,
@@ -212,7 +212,7 @@ register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
 superclass_moved(_ClassInfo, undefined) ->
     false;
 superclass_moved(#{superclass := SuperclassName}, _SuperclassPid) ->
-    case beamtalk_class_registry:whereis_class(SuperclassName) of
+    case beamtalk_class_registry:ensure_class(SuperclassName) of
         undefined -> {true, SuperclassName};
         _Registered -> false
     end.
@@ -266,7 +266,7 @@ start_or_update(ClassName, ClassInfo) ->
             {ok, Pid};
         {error, {already_started, _}} ->
             case beamtalk_object_class:update_class(ClassName, ClassInfo) of
-                {ok, _IVars} -> {ok, beamtalk_class_registry:whereis_class(ClassName)};
+                {ok, _IVars} -> {ok, beamtalk_class_registry:ensure_class(ClassName)};
                 {error, Reason} -> {error, update_class, Reason}
             end;
         {error, Reason} ->
@@ -336,7 +336,7 @@ pass StdlibMode = true and skip this check entirely.
 validate_superclass_not_sealed(SuperclassRef) ->
     SuperclassPid =
         case SuperclassRef of
-            Name when is_atom(Name) -> beamtalk_class_registry:whereis_class(Name);
+            Name when is_atom(Name) -> beamtalk_class_registry:ensure_class(Name);
             Pid when is_pid(Pid) -> Pid;
             {?BT_CLASS_OBJECT_TAG, _Name, Pid} -> Pid;
             {?BT_METACLASS_OBJECT_TAG, _Name, Pid} -> Pid

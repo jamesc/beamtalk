@@ -273,23 +273,11 @@ dispatch(allClasses, [], _Receiver) ->
     ];
 dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
     %% Look up a class by name, return wrapped class object or nil.
-    %% If the class is not registered but has a module table entry,
-    %% the class process crashed — attempt auto-restart.
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
-            case beamtalk_class_metadata:lookup_module(ClassName) of
-                {ok, _Module} ->
-                    case beamtalk_class_registry:restart_class(ClassName) of
-                        {ok, NewPid} ->
-                            beamtalk_class_object:new(ClassName, NewPid);
-                        {error, _} ->
-                            nil
-                    end;
-                not_found ->
-                    nil
-            end;
-        Pid ->
-            beamtalk_class_object:new(ClassName, Pid)
+    %% A class whose process crashed is restarted (BT-6250: one recovering
+    %% resolver, under the shared restart limit).
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        undefined -> nil;
+        Pid -> beamtalk_class_object:new(ClassName, Pid)
     end;
 dispatch(version, [], _Receiver) ->
     %% Return Beamtalk version from OTP application metadata

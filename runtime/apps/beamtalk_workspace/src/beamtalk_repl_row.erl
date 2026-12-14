@@ -36,7 +36,7 @@ class is unknown or has no source.
 """.
 -spec class_source_file(atom()) -> binary() | null.
 class_source_file(ClassName) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             null;
         ClassPid ->
@@ -49,7 +49,7 @@ unknown class reads as `project`.
 """.
 -spec source_origin_of(atom()) -> binary().
 source_origin_of(ClassName) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             <<"project">>;
         ClassPid ->

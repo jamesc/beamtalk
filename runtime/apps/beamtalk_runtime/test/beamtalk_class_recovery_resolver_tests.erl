@@ -1,0 +1,360 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_class_recovery_resolver_tests).
+
+%%% **DDD Context:** Runtime Context
+
+-moduledoc """
+BT-6250: a class whose process has crashed and is not yet restarted still
+exists, so a lookup by name, a send through a held reference, reflection and a
+class-side call all recover it. One restart limit, in
+`beamtalk_class_registry:restart_class/1`, bounds a class whose `init/1`
+always crashes, on the eager and on the lazy path.
+
+Every test drops the class from the eager monitor first (`unwatch/1`) and then
+kills it, so the class is down when the lookup runs: the monitor cannot restart
+it first.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
+-include("beamtalk.hrl").
+
+-define(MOD, beamtalk_class_recovery_resolver_test_mod).
+-define(NAME(N), list_to_atom("BT6250" ++ atom_to_list(N))).
+
+%%====================================================================
+%% Fixture
+%%====================================================================
+
+setup() ->
+    beamtalk_test_boot:registry(),
+    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    {Kind, Mon} = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
+    ok = beamtalk_test_module:load(?MOD, module_source()),
+    #{monitor => {Kind, Mon}}.
+
+teardown(#{monitor := Monitor}) ->
+    %% Not every test mocks it: unloading a module that is not mocked raises.
+    try
+        meck:unload(beamtalk_object_class)
+    catch
+        error:{not_mocked, _} -> ok
+    end,
+    application:unset_env(beamtalk_runtime, class_restart_limit),
+    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    ok = beamtalk_test_module:unload(?MOD),
+    case Monitor of
+        {started, _} -> beamtalk_test_boot:stop_server(Monitor);
+        {running, _} -> ok
+    end.
+
+module_source() ->
+    "-module(" ++ atom_to_list(?MOD) ++
+        ").\n"
+        "-export(['__beamtalk_meta'/0, class_testSuccess/1]).\n"
+        "'__beamtalk_meta'() ->\n"
+        "    #{module_abi => 5,\n"
+        "      class_method_info => #{testSuccess => #{arity => 0, return_type => none}}}.\n"
+        "class_testSuccess(_ClassSelf) -> recovered.\n".
+
+class_info() ->
+    #{module => ?MOD, superclass => 'Object', instance_methods => #{}, class_methods => #{}}.
+
+%% Start `Name`, take it off the monitor and kill it: the class is down, its
+%% metadata row survives, and nobody will restart it but the code under test.
+crashed_class(Name) ->
+    {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+    ok = beamtalk_class_monitor:unwatch(Name),
+    beamtalk_test_proc:kill_and_wait(Pid),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module(Name)),
+    Pid.
+
+%%====================================================================
+%% (a) by name, (b) held reference, (c) reflection, (d) class-side call
+%%====================================================================
+
+recovery_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {"(a) a lookup by name restarts the crashed class", fun() ->
+            Name = ?NAME('ByName'),
+            Old = crashed_class(Name),
+            Pid = beamtalk_class_registry:ensure_class(Name),
+            ?assert(is_pid(Pid)),
+            ?assertNotEqual(Old, Pid),
+            ?assertEqual(Pid, beamtalk_class_registry:whereis_class(Name))
+        end},
+        {"(a) Beamtalk classNamed: answers the class, not nil", fun() ->
+            Name = ?NAME('ClassNamed'),
+            _ = crashed_class(Name),
+            ?assertMatch(
+                {_, Name, Pid} when is_pid(Pid),
+                beamtalk_stdlib:dispatch('classNamed:', [Name], undefined)
+            )
+        end},
+        {"(a) resolve_class_object answers a live class object", fun() ->
+            Name = ?NAME('Resolve'),
+            _ = crashed_class(Name),
+            {_, Name, Pid} = beamtalk_class_registry:resolve_class_object(Name),
+            ?assert(is_process_alive(Pid))
+        end},
+        {"(b) a send through a held pid recovers and succeeds", fun() ->
+            Name = ?NAME('Held'),
+            Old = crashed_class(Name),
+            ?assertEqual(recovered, beamtalk_class_dispatch:class_send(Old, testSuccess, [])),
+            ?assert(is_pid(beamtalk_class_registry:whereis_class(Name)))
+        end},
+        {"(c) reflection reaches the class and answers its facts", fun() ->
+            Name = ?NAME('Reflect'),
+            _ = crashed_class(Name),
+            Pid = beamtalk_runtime_api:ensure_class(Name),
+            ?assert(is_pid(Pid)),
+            ?assertEqual(Name, beamtalk_object_class:class_name(Pid)),
+            ?assertEqual('Object', beamtalk_object_class:superclass(Pid)),
+            ?assertEqual(?MOD, beamtalk_object_class:module_name(Pid))
+        end},
+        {"(c) the superclass walk of a crashed class does not stop at it", fun() ->
+            Name = ?NAME('Walk'),
+            _ = crashed_class(Name),
+            ?assertEqual(true, beamtalk_class_registry:inherits_from(Name, 'Object'))
+        end},
+        {"(d) a class-side method of a crashed class runs", fun() ->
+            Name = ?NAME('Static'),
+            _ = crashed_class(Name),
+            Pid = beamtalk_class_registry:ensure_class(Name),
+            ?assertEqual(recovered, beamtalk_class_dispatch:class_send(Pid, testSuccess, []))
+        end},
+        {"an unknown class is still unknown", fun() ->
+            ?assertEqual(undefined, beamtalk_class_registry:ensure_class('BT6250NoSuchClass')),
+            ?assertEqual(
+                {error, not_registered}, beamtalk_class_registry:recover_class('BT6250NoSuchClass')
+            )
+        end},
+        {"a removed class is not resurrected", fun() ->
+            Name = ?NAME('Removed'),
+            {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            ok = gen_server:stop(Pid),
+            ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name))
+        end},
+        {"a live class that is briefly unregistered is not restarted", fun() ->
+            Name = ?NAME('Unregistered'),
+            {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            RegName = beamtalk_class_registry:registry_name(Name),
+            true = unregister(RegName),
+            try
+                ?assertEqual(
+                    {error, unregistered_alive}, beamtalk_class_registry:recover_class(Name)
+                ),
+                ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name))
+            after
+                true = register(RegName, Pid)
+            end,
+            ?assertEqual(Pid, beamtalk_class_registry:ensure_class(Name))
+        end},
+        {"a supervisor running a class-method factory recovers like any caller", fun() ->
+            Name = ?NAME('Factory'),
+            _ = crashed_class(Name),
+            Parent = self(),
+            _ = spawn_link(fun() ->
+                %% What `beamtalk_supervisor:start_child_via_class_method/4` sets: the
+                %% class's name and module, but no class gen_server state.
+                put(beamtalk_class_name, Name),
+                put(beamtalk_class_module, ?MOD),
+                put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
+                Parent ! {factory, beamtalk_class_registry:ensure_class(Name)}
+            end),
+            receive
+                {factory, Pid} -> ?assert(is_pid(Pid))
+            after 5000 -> error(timeout)
+            end
+        end},
+        {"removing a class clears its restart history", fun() ->
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
+            ),
+            Name = ?NAME('Forget'),
+            {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            ok = beamtalk_class_restart_limit:record(Name),
+            ?assertMatch(
+                {error, {restart_limit, _, _, _}}, beamtalk_class_restart_limit:check(Name)
+            ),
+            %% A real deliberate stop: terminate/2 runs the removal teardown.
+            ok = gen_server:stop(Pid),
+            ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
+        end},
+        {"the shared limit defaults to the monitor's own budget", fun() ->
+            %% White-box: the monitor's default budget is private to its state record.
+            %% `init/1` monitors every live class from its caller, so run it in a
+            %% throwaway process and keep those monitors out of this test's mailbox.
+            Parent = self(),
+            {Pid, Ref} = spawn_monitor(fun() ->
+                {ok, {state, Max, Window, _, _, _}} = beamtalk_class_monitor:init(#{}),
+                Parent ! {budget, self(), {Max, Window}}
+            end),
+            Budget =
+                receive
+                    {budget, Pid, B} -> B;
+                    {'DOWN', Ref, process, Pid, Reason} -> error({init_failed, Reason})
+                after 5000 -> error(timeout)
+                end,
+            ?assertEqual(Budget, beamtalk_class_restart_limit:limit())
+        end},
+        {"a class process never restarts a class from inside itself", fun() ->
+            Name = ?NAME('Inside'),
+            _ = crashed_class(Name),
+            Parent = self(),
+            Inside = spawn_link(fun() ->
+                put(beamtalk_class_instance_methods, #{}),
+                Parent ! {inside, beamtalk_class_registry:recover_class(Name)}
+            end),
+            receive
+                {inside, Result} -> ?assertEqual({error, in_class_process}, Result)
+            after 5000 -> error({timeout, Inside})
+            end,
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name))
+        end}
+    ]}.
+
+%%====================================================================
+%% The restart limit
+%%====================================================================
+
+%% `init/1` always crashing, as `restart_class/1` sees it: every start fails.
+mock_init_always_crashes() ->
+    ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_object_class, start, fun(_Name, _Info) ->
+        {error, {init_crashed, always}}
+    end).
+
+start_calls() ->
+    meck:num_calls(beamtalk_object_class, start, '_').
+
+restart_limit_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {"lazy path: a class whose init always crashes stops at the limit with a clear error",
+            fun() ->
+                ok = application:set_env(
+                    beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
+                ),
+                Name = ?NAME('LazyLoop'),
+                Old = crashed_class(Name),
+                mock_init_always_crashes(),
+                Send = fun() -> beamtalk_class_dispatch:class_send(Old, testSuccess, []) end,
+                ?assertBtError(class_not_found, Send()),
+                ?assertBtError(class_not_found, Send()),
+                ?assertEqual(2, start_calls()),
+                %% Past the limit: no start is attempted and the error names the limit.
+                ?assertBtErrorMessageContains(
+                    class_not_found, Name, testSuccess, <<"restart limit">>, Send()
+                ),
+                ?assertBtError(class_not_found, Send()),
+                ?assertEqual(2, start_calls())
+            end},
+        {"restart_class/1 answers restart_limit once the limit is spent", fun() ->
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
+            ),
+            Name = ?NAME('Direct'),
+            _ = crashed_class(Name),
+            mock_init_always_crashes(),
+            ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
+            ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
+            ?assertEqual(
+                {error, {restart_limit, Name, 2, 600000}},
+                beamtalk_class_registry:restart_class(Name)
+            ),
+            ?assertEqual(
+                undefined, beamtalk_class_registry:ensure_class(Name)
+            ),
+            ?assertEqual(2, start_calls())
+        end},
+        {"the window slides: an attempt is allowed again once it has passed", fun() ->
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 50}
+            ),
+            Name = ?NAME('Window'),
+            _ = crashed_class(Name),
+            mock_init_always_crashes(),
+            ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
+            ?assertMatch(
+                {error, {restart_limit, _, _, _}}, beamtalk_class_registry:restart_class(Name)
+            ),
+            %% sleep: the 50 ms limit window has to pass; there is no event to wait on
+            timer:sleep(80),
+            ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
+            ?assertEqual(2, start_calls())
+        end},
+        {"eager path: a class that crashes again each time stops at the limit", fun() ->
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
+            ),
+            Name = ?NAME('EagerLoop'),
+            Capture = beamtalk_test_log:start_capture(error),
+            try
+                {ok, P0} = beamtalk_object_class:start(Name, class_info()),
+                ok = beamtalk_test_wait:monitored_by(P0, beamtalk_class_monitor),
+                %% Two crashes are restarted eagerly (the monitor's own budget is 3).
+                P1 = kill_and_await_restart(Name, P0),
+                P2 = kill_and_await_restart(Name, P1),
+                %% The third is refused by the shared limit, not the monitor's budget.
+                beamtalk_test_proc:kill_and_wait(P2),
+                Refused = fun
+                    (#{level := error, msg := {Fmt, Args}}) when is_list(Fmt) ->
+                        string:find(lists:flatten(io_lib:format(Fmt, Args)), "restart_limit") =/=
+                            nomatch;
+                    (_) ->
+                        false
+                end,
+                ?assertMatch({ok, _}, beamtalk_test_log:await(Refused, 3000)),
+                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+                %% The lazy path shares the limit: it refuses too, with a clear error.
+                ?assertBtErrorMessageContains(
+                    class_not_found,
+                    Name,
+                    testSuccess,
+                    <<"restart limit">>,
+                    beamtalk_class_dispatch:class_send(P2, testSuccess, [])
+                )
+            after
+                beamtalk_test_log:stop_capture(Capture)
+            end
+        end},
+        {"concurrent recoveries of one crash restart the class once", fun() ->
+            Name = ?NAME('Race'),
+            _ = crashed_class(Name),
+            Parent = self(),
+            Callers = [
+                spawn_link(fun() ->
+                    Parent ! {self(), beamtalk_class_registry:ensure_class(Name)}
+                end)
+             || _ <- lists:seq(1, 8)
+            ],
+            Pids = [
+                receive
+                    {C, P} -> P
+                after 10000 -> error(timeout)
+                end
+             || C <- Callers
+            ],
+            ?assertEqual(1, length(lists:usort(Pids))),
+            ?assert(is_pid(hd(Pids)))
+        end}
+    ]}.
+
+%% Kill `Pid` (watched by the monitor) and wait for the monitor's restart.
+kill_and_await_restart(Name, Pid) ->
+    beamtalk_test_proc:kill_and_wait(Pid),
+    ok = beamtalk_test_wait:until(fun() ->
+        case beamtalk_class_registry:whereis_class(Name) of
+            New when is_pid(New), New =/= Pid -> true;
+            _ -> false
+        end
+    end),
+    New = beamtalk_class_registry:whereis_class(Name),
+    ok = beamtalk_test_wait:monitored_by(New, beamtalk_class_monitor),
+    New.

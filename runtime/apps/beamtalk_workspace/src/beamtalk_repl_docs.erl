@@ -57,7 +57,7 @@ Returns `{ok, FormattedBinary}` or `{error, Reason}`.
 format_class_docs('Metaclass') ->
     {ok, format_metaclass_docs()};
 format_class_docs(ClassName) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             {error, {class_not_found, ClassName}};
         ClassPid ->
@@ -150,7 +150,7 @@ Returns `{ok, FormattedBinary}` or `{error, Reason}`.
 format_method_doc('Metaclass', SelectorBin) ->
     format_metaclass_method_doc(SelectorBin);
 format_method_doc(ClassName, SelectorBin) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             {error, {class_not_found, ClassName}};
         ClassPid ->
@@ -185,7 +185,7 @@ Returns `{ok, FormattedBinary}` or `{error, Reason}`.
 format_method_doc_class_side('Metaclass', SelectorBin) ->
     format_metaclass_method_doc(SelectorBin);
 format_method_doc_class_side(ClassName, SelectorBin) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             {error, {class_not_found, ClassName}};
         ClassPid ->
@@ -224,7 +224,7 @@ Returns `{ok, FormattedBinary}` or `{error, Reason}`.
 format_class_docs_class_side('Metaclass') ->
     {ok, format_metaclass_docs()};
 format_class_docs_class_side(ClassName) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             {error, {class_not_found, ClassName}};
         ClassPid ->

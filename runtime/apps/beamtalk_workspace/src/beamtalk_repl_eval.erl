@@ -456,7 +456,7 @@ resolve_entry(ClassNameBin, SelectorBin, Context) ->
 resolve_entry_receiver(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, Name} ->
-            case beamtalk_runtime_api:whereis_class(Name) of
+            case beamtalk_runtime_api:ensure_class(Name) of
                 undefined -> error;
                 ClassPid -> {ok, {class, ClassPid}}
             end;

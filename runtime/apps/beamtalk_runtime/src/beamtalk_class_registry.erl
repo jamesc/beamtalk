@@ -54,6 +54,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     get_method_return_type/2,
     get_class_method_return_type/2,
     restart_class/1,
+    ensure_class/1,
+    recover_class/1,
     is_deliberate_stop/1,
     ensure_pid_table/0,
     ensure_pending_errors_table/0,
@@ -103,6 +105,83 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 whereis_class(ClassName) ->
     RegName = registry_name(ClassName),
     erlang:whereis(RegName).
+
+-doc """
+Look up a class by name, recovering it when its process has crashed (BT-6250).
+
+`whereis_class/1` answers `undefined` for a class whose process crashed and has
+not been restarted yet, though the class still exists (its metadata row
+survives). A caller that treats `undefined` as "no such class" then misreports
+the class. This answers the pid: the live process, or the one `restart_class/1`
+starts (or finds already started by the monitor's eager restart). `undefined`
+means no such class, or a class that cannot be recovered; `recover_class/1`
+says which.
+
+Use `whereis_class/1` where `undefined` must stay `undefined`: a liveness probe,
+a teardown, a wait for registration.
+
+A read-only caller (REPL completion, browse, docs) restarts a crashed class too,
+and spends a slot of the restart limit the first time it does; a class whose
+`init/1` always crashes stops being tried once the limit is spent.
+""".
+-spec ensure_class(class_name()) -> pid() | undefined.
+ensure_class(ClassName) ->
+    case recover_class(ClassName) of
+        {ok, Pid} -> Pid;
+        {error, _} -> undefined
+    end.
+
+-doc """
+`ensure_class/1` with the reason.
+
+Returns `{ok, Pid}` for a live or restarted class; `{error, not_registered}` when
+there is no class of that name (no metadata row); `{error, in_class_process}`
+when the caller is itself a class process and the class is down (a class process
+must not start a class: `beamtalk_class_sup:start_child/2` blocks the supervisor
+for the whole of the new class's `init/1`, which can call back); 
+`{error, unregistered_alive}` when a live process still owns the class's row but
+holds no registered name (a rename or reload in flight, not a crash); or the
+`{error, _}` of `restart_class/1`, including `{restart_limit, ...}`.
+""".
+-spec recover_class(class_name()) -> {ok, pid()} | {error, term()}.
+recover_class(ClassName) ->
+    case whereis_class(ClassName) of
+        Pid when is_pid(Pid) ->
+            {ok, Pid};
+        undefined ->
+            case beamtalk_class_metadata:lookup_module(ClassName) of
+                not_found ->
+                    {error, not_registered};
+                {ok, _Module} ->
+                    case in_class_process() of
+                        true ->
+                            {error, in_class_process};
+                        false ->
+                            case owner_alive(ClassName) of
+                                true -> {error, unregistered_alive};
+                                false -> restart_class(ClassName)
+                            end
+                    end
+            end
+    end.
+
+%% A live process wrote the class's row but holds no registered name: it is on
+%% its way out, or renamed, or reloading. It is not a crashed class, and a restart
+%% would start a second process under the name.
+-spec owner_alive(class_name()) -> boolean().
+owner_alive(ClassName) ->
+    case beamtalk_class_metadata:lookup_owner(ClassName) of
+        {ok, Owner} -> is_process_alive(Owner);
+        not_found -> false
+    end.
+
+%% Only a class gen_server seeds `beamtalk_class_instance_methods` (in `init/1`).
+%% A supervisor running a `withClassMethod:` factory sets `beamtalk_class_name`
+%% and `beamtalk_class_module` for legacy lookups, but it is not a class process
+%% and may restart a class like any caller.
+-spec in_class_process() -> boolean().
+in_class_process() ->
+    get(beamtalk_class_instance_methods) =/= undefined.
 
 -doc """
 Get all class processes on this node.
@@ -253,7 +332,7 @@ of the same name here, never a reference into the sending node.
 """.
 -spec resolve_class_object(class_name()) -> beamtalk_class_object:class_object() | undefined.
 resolve_class_object(ClassName) when is_atom(ClassName) ->
-    case whereis_class(ClassName) of
+    case ensure_class(ClassName) of
         undefined ->
             undefined;
         ClassPid ->
@@ -267,7 +346,7 @@ name into the module a `#beamtalk_object{}` for an actor needs.
 """.
 -spec backing_module(class_name()) -> module() | undefined.
 backing_module(ClassName) ->
-    try whereis_class(ClassName) of
+    try ensure_class(ClassName) of
         undefined -> undefined;
         ClassPid -> beamtalk_object_class:module_name_safe(ClassPid)
     catch
@@ -1323,8 +1402,23 @@ restart_compiled_class(ClassName, Module, Superclass, Meta) ->
     %% (`prune_dead_class_pids/1`), and a removal's `terminate/2`
     %% reclaims the rest (`forget_class_pids/2`).
     prune_dead_class_pids(ClassName),
+    %% BT-6250: one limit for every caller. A class already restarted by a
+    %% concurrent caller is returned and spends no slot (`start_restarted_class/3`).
+    case whereis_class(ClassName) of
+        Pid when is_pid(Pid) ->
+            {ok, Pid};
+        undefined ->
+            case beamtalk_class_restart_limit:check(ClassName) of
+                ok -> start_restarted_class(ClassName, Module, ClassInfo);
+                {error, _} = LimitErr -> LimitErr
+            end
+    end.
+
+-spec start_restarted_class(class_name(), module(), map()) -> {ok, pid()} | {error, term()}.
+start_restarted_class(ClassName, Module, ClassInfo) ->
     case beamtalk_object_class:start(ClassName, ClassInfo) of
         {ok, NewPid} ->
+            ok = beamtalk_class_restart_limit:record(ClassName),
             ?LOG_WARNING(
                 "Class process for '~p' crashed and was auto-restarted "
                 "(hot-patched methods were lost)",
@@ -1339,9 +1433,11 @@ restart_compiled_class(ClassName, Module, Superclass, Meta) ->
             {ok, NewPid};
         {error, {already_started, ExistingPid}} ->
             %% Another caller already restarted this class (concurrent race).
-            %% Return the existing process — no need to log an error.
+            %% Return the existing process — no need to log an error. Nothing
+            %% was started, so no slot of the restart limit is spent.
             {ok, ExistingPid};
         {error, Reason} = Err ->
+            ok = beamtalk_class_restart_limit:record(ClassName),
             ?LOG_ERROR(
                 "Failed to restart crashed class process for '~p': ~p",
                 [ClassName, Reason],

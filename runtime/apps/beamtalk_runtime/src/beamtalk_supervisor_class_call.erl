@@ -44,7 +44,7 @@ used only as a value object — pure class methods do not send messages to self)
 """.
 -spec make_init_class_self(atom(), module()) -> beamtalk_class_object:class_object().
 make_init_class_self(ClassName, _Module) ->
-    ClassPid = beamtalk_class_registry:whereis_class(ClassName),
+    ClassPid = beamtalk_class_registry:ensure_class(ClassName),
     beamtalk_class_object:new(ClassName, ClassPid).
 
 -doc """

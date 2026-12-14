@@ -739,7 +739,7 @@ Raises a structured error if the class is not registered.
 """.
 -spec discover_methods_via_registry(atom()) -> {[atom()], map(), atom()}.
 discover_methods_via_registry(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             Msg = beamtalk_error:chars_to_binary(
                 io_lib:format("Class '~ts' not found in class registry", [ClassName])

@@ -460,7 +460,7 @@ take_protocol(Row) ->
 %% on-disk class source (`current_disk_source/2`).
 -spec browse_method_source(atom(), boolean(), atom()) -> beamtalk_repl_ops:op_result().
 browse_method_source(ClassName, ClassSide, Selector) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-method-source">>, ClassName);
         ClassPid ->
@@ -573,7 +573,7 @@ method_field(MethodObj, Key) ->
 %% `origin = runtime` (not the definition) is what flags no disk source.
 -spec browse_class_definition(atom()) -> beamtalk_repl_ops:op_result().
 browse_class_definition(ClassName) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(
                 <<"browse-class-definition">>, ClassName
@@ -826,7 +826,7 @@ default_suffix(Default) -> [<<" = ">>, Default].
 %% surfaces never disagree about whether a class "has dividers".
 -spec browse_categories(atom()) -> beamtalk_repl_ops:op_result().
 browse_categories(ClassName) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-categories">>, ClassName);
         _ClassPid ->
@@ -1091,7 +1091,7 @@ resolve_class(Cls) ->
         )
     of
         {ok, Name} ->
-            case beamtalk_runtime_api:whereis_class(Name) of
+            case beamtalk_runtime_api:ensure_class(Name) of
                 undefined -> {error, beamtalk_repl_errors:class_not_found_message(Cls)};
                 _Pid -> {ok, Name}
             end;
@@ -1105,14 +1105,14 @@ resolve_class(Cls) ->
 
 -spec source_file_for_class(atom()) -> binary() | null.
 source_file_for_class(ClassName) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined -> null;
         Pid -> beamtalk_repl_row:source_file_of(beamtalk_runtime_api:module_name(Pid))
     end.
 
 -spec mod_name_for_class(atom()) -> atom().
 mod_name_for_class(ClassName) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined -> undefined;
         Pid -> beamtalk_runtime_api:module_name(Pid)
     end.

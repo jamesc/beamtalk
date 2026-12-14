@@ -127,7 +127,7 @@ superclass_level(ClassPid) ->
         none ->
             none;
         SuperName ->
-            case beamtalk_class_registry:whereis_class(SuperName) of
+            case beamtalk_class_registry:ensure_class(SuperName) of
                 undefined -> none;
                 SuperPid -> {SuperPid, SuperName}
             end

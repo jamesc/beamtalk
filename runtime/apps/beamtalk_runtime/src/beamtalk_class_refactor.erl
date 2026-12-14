@@ -663,7 +663,7 @@ is_class_name_char(_) -> false.
 -spec ensure_rename_collision_free(atom(), atom()) -> ok.
 ensure_rename_collision_free(OldName, NewName) ->
     beamtalk_refactor_support:raise_if_colliding(
-        beamtalk_class_registry:whereis_class(NewName) =/= undefined,
+        beamtalk_class_registry:ensure_class(NewName) =/= undefined,
         fun() -> beamtalk_refactor_support:rename_collision_error(class, OldName, NewName) end
     ).
 
