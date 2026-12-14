@@ -2134,7 +2134,17 @@ class_chain_skip_test_() ->
         {"BT-5270: a subclass inherits the class-side doesNotUnderstand:args:",
             fun test_class_side_dnu_override_inherited/0},
         {"BT-5270: the instance-side ProtoObject default is not a class-side override",
-            fun test_class_side_dnu_default_is_not_override/0}
+            fun test_class_side_dnu_default_is_not_override/0},
+        {"BT-6237: a Class-protocol send walks the class side once, then answers from the memo",
+            fun test_class_protocol_send_walks_once/0},
+        {"BT-6237: a selector no class defines takes the Class chain in the caller",
+            fun test_class_chain_send_without_gen_call_unknown_selector/0},
+        {"BT-6237: a class and a metaclass send answer every method outcome the same",
+            fun test_class_and_metaclass_replies_agree/0},
+        {"BT-6237: a runtime fun and a compiled export raise the same outcomes",
+            fun test_runtime_fun_and_compiled_outcomes_agree/0},
+        {"BT-6237: class and self-send share the does-not-understand override rule",
+            fun test_dnu_override_rule_is_shared/0}
     ]}.
 
 test_class_chain_send_makes_no_gen_call() ->
@@ -2310,3 +2320,205 @@ class_object_understands_non_class_values_test_() ->
             )
         )
     ].
+
+%%% ============================================================================
+%%% 20. One class-side walk, one reply path, one DNU rule (BT-6237)
+%%% ============================================================================
+
+%% Count calls to `find_class_side_method/3` (the one class-side walk) made by
+%% this process while `Fun` runs.
+count_class_side_walks(Fun) ->
+    MFA = {beamtalk_class_dispatch, find_class_side_method, 3},
+    1 = erlang:trace_pattern(MFA, true, [local]),
+    1 = erlang:trace(self(), true, [call]),
+    try
+        Result = Fun(),
+        erlang:trace(self(), false, [call]),
+        {Result, drain_walk_calls(0)}
+    after
+        _ = erlang:trace(self(), false, [call]),
+        _ = erlang:trace_pattern(MFA, false, [local])
+    end.
+
+drain_walk_calls(N) ->
+    receive
+        {trace, _, call, {beamtalk_class_dispatch, find_class_side_method, _}} ->
+            drain_walk_calls(N + 1)
+    after 0 ->
+        N
+    end.
+
+%% `Foo superclass` / `Foo name` are answered by the `Class` chain, not by a
+%% class method. The send used to walk the class side once for the in-caller
+%% verdict and again, uncached, to learn nothing defines it. It now walks once
+%% (the verdict), and the next send reads the memo.
+test_class_protocol_send_walks_once() ->
+    Pid = start_bt4073_class('BT6237Walk', none, #{}),
+    try
+        {Name1, First} = count_class_side_walks(fun() ->
+            beamtalk_class_dispatch:class_send(Pid, name, [])
+        end),
+        {Name2, Second} = count_class_side_walks(fun() ->
+            beamtalk_class_dispatch:class_send(Pid, name, [])
+        end),
+        ?assertEqual(Name1, Name2),
+        ?assertEqual(1, First),
+        ?assertEqual(0, Second),
+        %% And the class process is never asked.
+        {_, GenCalls} = with_gen_calls_traced([Pid], fun() ->
+            beamtalk_class_dispatch:class_send(Pid, name, [])
+        end),
+        ?assertEqual([], GenCalls)
+    after
+        stop_quietly(Pid)
+    end.
+
+%% Nothing defines the selector anywhere: the Class chain is asked in the
+%% caller and raises the structured error without the class process.
+test_class_chain_send_without_gen_call_unknown_selector() ->
+    Pid = start_bt4073_class('BT6237Unknown', none, #{}),
+    try
+        {_, GenCalls} = with_gen_calls_traced([Pid], fun() ->
+            ?assertBtError(
+                does_not_understand,
+                'BT6237Unknown',
+                bt6237Nope,
+                beamtalk_class_dispatch:class_send(Pid, bt6237Nope, [])
+            )
+        end),
+        ?assertEqual([], GenCalls)
+    after
+        stop_quietly(Pid)
+    end.
+
+%% What a send did, comparable across the two tags: the value, a throw, or the
+%% kind of the error raised.
+send_outcome(Fun) ->
+    try
+        {ok, Fun()}
+    catch
+        throw:Thrown -> {throw, Thrown};
+        error:#{error := #beamtalk_error{kind = Kind}} -> {error, Kind};
+        error:#beamtalk_error{kind = Kind} -> {error, Kind}
+    end.
+
+%% `Target sel` (`class_method_call`) and `Target class sel`
+%% (`metaclass_method_call`) reach the same handler and now the same reply
+%% interpretation: a value, a connected `Program exit:`, a `^` unwinding out of
+%% the method and each failure give the same outcome on either route.
+test_class_and_metaclass_replies_agree() ->
+    ClassName = 'BT6237Replies',
+    {ok, Pid} = beamtalk_object_class:start_link(ClassName, #{
+        superclass => none,
+        module => beamtalk_class_dispatch_test_helper,
+        class_methods => #{
+            testSuccess => <<>>,
+            testScriptExit => <<>>,
+            testNlrThrow => <<>>,
+            testRaise => <<>>,
+            testSignal => <<>>,
+            testDnu => <<>>,
+            testInternalUndef => <<>>
+        }
+    }),
+    Meta = beamtalk_class_object:new_meta(ClassName, Pid),
+    beamtalk_test_class:with_class(Pid, fun() ->
+        lists:foreach(
+            fun(Selector) ->
+                Via = send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, Selector, []) end),
+                ViaMeta = send_outcome(fun() ->
+                    beamtalk_class_dispatch:metaclass_send(Pid, Selector, [], Meta)
+                end),
+                ?assertEqual({Selector, Via}, {Selector, ViaMeta})
+            end,
+            [
+                testSuccess,
+                testScriptExit,
+                testNlrThrow,
+                testRaise,
+                testSignal,
+                testDnu,
+                testInternalUndef
+            ]
+        ),
+        %% The shapes themselves, so agreement is not agreement on a failure.
+        ?assertEqual(
+            {ok, test_success_result},
+            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, testSuccess, []) end)
+        ),
+        ?assertEqual(
+            {throw, {beamtalk_script_exit, 7}},
+            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, testScriptExit, []) end)
+        ),
+        ?assertMatch(
+            {throw, {'$bt_nlr', bt3036_token, nlr_value, nlr_state}},
+            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, testNlrThrow, []) end)
+        )
+    end).
+
+%% One `try` applies a runtime fun and a compiled export; the clauses are the
+%% same, only the `undef` rule and the log text differ.
+test_runtime_fun_and_compiled_outcomes_agree() ->
+    ClassName = 'BT6237Bodies',
+    {ok, Pid} = beamtalk_object_class:start_link(ClassName, #{
+        superclass => none,
+        module => beamtalk_class_dispatch_test_helper,
+        class_methods => #{testScriptExit => <<>>, testNlrThrow => <<>>, testRaise => <<>>}
+    }),
+    beamtalk_test_class:with_class(Pid, fun() ->
+        Compiled = [
+            {Sel, send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, Sel, []) end)}
+         || Sel <- [bt6237FunValue, bt6237FunExit, bt6237FunNlr, bt6237FunRaise]
+        ],
+        ?assertMatch([{_, {error, does_not_understand}} | _], Compiled),
+        ok = beamtalk_object_class:put_class_method(Pid, bt6237FunValue, fun(_) -> fun_value end),
+        ok = beamtalk_object_class:put_class_method(Pid, bt6237FunExit, fun(_) ->
+            throw({beamtalk_script_exit, 7})
+        end),
+        ok = beamtalk_object_class:put_class_method(Pid, bt6237FunNlr, fun(_) ->
+            throw({'$bt_nlr', bt3036_token, nlr_value, nlr_state})
+        end),
+        ok = beamtalk_object_class:put_class_method(Pid, bt6237FunRaise, fun(_) ->
+            error(test_deliberate_error)
+        end),
+        Run = fun(Sel) ->
+            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, Sel, []) end)
+        end,
+        ?assertEqual({ok, fun_value}, Run(bt6237FunValue)),
+        ?assertEqual({throw, {beamtalk_script_exit, 7}}, Run(bt6237FunExit)),
+        ?assertMatch({throw, {'$bt_nlr', bt3036_token, nlr_value, nlr_state}}, Run(bt6237FunNlr)),
+        %% The compiled export raises the same kinds for the same bodies.
+        ?assertEqual(
+            Run(bt6237FunExit),
+            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, testScriptExit, []) end)
+        ),
+        ?assertEqual(
+            Run(bt6237FunRaise),
+            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, testRaise, []) end)
+        )
+    end).
+
+%% The external send and the class-side self-send forward an unknown selector
+%% to the same `doesNotUnderstand:args:` override, and neither forwards the
+%% override's own selector.
+test_dnu_override_rule_is_shared() ->
+    Pid = start_bt4073_class('BT6237Dnu', none, #{}),
+    try
+        ?assertEqual(none, beamtalk_class_dispatch:dnu_forward_owner('BT6237Dnu', bt6237Nope)),
+        ok = beamtalk_object_class:put_class_method(
+            Pid, 'doesNotUnderstand:args:', fun(_Self, Selector, Args) -> {got, Selector, Args} end
+        ),
+        ?assertMatch(
+            {ok, 'BT6237Dnu', _},
+            beamtalk_class_dispatch:dnu_forward_owner('BT6237Dnu', bt6237Nope)
+        ),
+        ?assertEqual(
+            none, beamtalk_class_dispatch:dnu_forward_owner('BT6237Dnu', 'doesNotUnderstand:args:')
+        ),
+        ?assert(beamtalk_class_dispatch:class_dnu_override('BT6237Dnu')),
+        ?assertEqual(
+            {got, bt6237Nope, []}, beamtalk_class_dispatch:class_send(Pid, bt6237Nope, [])
+        )
+    after
+        stop_quietly(Pid)
+    end.

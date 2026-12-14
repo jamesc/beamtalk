@@ -784,47 +784,12 @@ init({ClassName, ClassInfo}) ->
     Superclass = maps:get(superclass, ClassInfo, none),
     Module = maps:get(module, ClassInfo, ClassName),
     Meta = class_meta(Module, ClassInfo),
-    IsAbstract = maps:get(is_abstract, Meta, maps:get(is_abstract, ClassInfo, false)),
-    {InstanceMethods, MethodReturnTypes} = meta_to_methods(
-        maps:get(method_info, Meta, undefined),
-        maps:get(instance_methods, ClassInfo, #{})
-    ),
-    {ClassMethods, ClassMethodReturnTypes} = meta_to_methods(
-        maps:get(class_method_info, Meta, undefined),
-        maps:get(class_methods, ClassInfo, #{})
-    ),
-    FieldDefaults = maps:get(field_defaults, ClassInfo, #{}),
     %% ADR 0032 Phase 1: No flattened method tables — dispatch walks the chain directly.
-    State = #class_state{
-        name = ClassName,
-        module = Module,
-        superclass = Superclass,
-        is_sealed = maps:get(is_sealed, Meta, maps:get(is_sealed, ClassInfo, false)),
-        is_typed = maps:get(is_typed, Meta, maps:get(is_typed, ClassInfo, false)),
-        is_abstract = IsAbstract,
-        instance_methods = InstanceMethods,
-        class_methods = ClassMethods,
-        fields = maps:get(fields, Meta, maps:get(fields, ClassInfo, [])),
-        field_defaults = FieldDefaults,
-        method_source = maps:get(method_source, ClassInfo, #{}),
-        class_method_source = maps:get(class_method_source, ClassInfo, #{}),
-        method_signatures = maps:get(method_signatures, ClassInfo, #{}),
-        class_method_signatures = maps:get(class_method_signatures, ClassInfo, #{}),
-        %% Merge: ClassInfo explicit values (from old format) are lower priority than meta.
-        method_return_types = maps:merge(
-            maps:get(method_return_types, ClassInfo, #{}),
-            MethodReturnTypes
-        ),
-        class_method_return_types = maps:merge(
-            maps:get(class_method_return_types, ClassInfo, #{}),
-            ClassMethodReturnTypes
-        ),
-        doc = maps:get(doc, ClassInfo, none),
-        method_docs = maps:get(method_docs, ClassInfo, #{}),
-        class_method_docs = maps:get(class_method_docs, ClassInfo, #{}),
-        is_internal = init_is_internal(Meta, ClassInfo),
-        shape_version = maps:get(shape_version, Meta, maps:get(shape_version, ClassInfo, 1))
-    },
+    State = project_class_info(
+        #class_state{name = ClassName, module = Module}, ClassInfo, Meta, Superclass
+    ),
+    IsAbstract = State#class_state.is_abstract,
+    InstanceMethods = State#class_state.instance_methods,
     %% BT-5908: the class's whole metadata row lands in one insert, *before* the
     %% class joins the registry's name indexes, so nothing that finds the class
     %% by pid, pg group or loaded-class index can see it without a row. (The
@@ -869,13 +834,77 @@ class_meta(Module, ClassInfo) ->
         M when is_map(M) -> M
     end.
 
+%% The one projection of a class's facts onto `#class_state{}`, shared by init/1
+%% (`Prev` is a fresh record) and a reload (`Prev` is the running state): each
+%% field is the compiled `Meta`'s value, else `ClassInfo`'s, else `Prev`'s.
+%% `Superclass` is the one thing the two callers decide differently: init takes
+%% `ClassInfo`'s, a reload takes the corrected one from `Meta`
+%% (`reload_superclass/2`). Leaves `name`, `module` and `shadowed_class_methods`
+%% as `Prev` has them.
+-spec project_class_info(#class_state{}, map(), map(), class_name() | none) -> #class_state{}.
+project_class_info(Prev, ClassInfo, Meta, Superclass) ->
+    {InstanceMethods, MethodReturnTypes} = meta_to_methods(
+        maps:get(method_info, Meta, undefined),
+        maps:get(instance_methods, ClassInfo, Prev#class_state.instance_methods)
+    ),
+    {ClassMethods, ClassMethodReturnTypes} = meta_to_methods(
+        maps:get(class_method_info, Meta, undefined),
+        maps:get(class_methods, ClassInfo, Prev#class_state.class_methods)
+    ),
+    Prev#class_state{
+        superclass = Superclass,
+        is_sealed = from_meta(is_sealed, Meta, ClassInfo, Prev#class_state.is_sealed),
+        is_typed = from_meta(is_typed, Meta, ClassInfo, Prev#class_state.is_typed),
+        is_abstract = from_meta(is_abstract, Meta, ClassInfo, Prev#class_state.is_abstract),
+        instance_methods = InstanceMethods,
+        class_methods = ClassMethods,
+        fields = from_meta(fields, Meta, ClassInfo, Prev#class_state.fields),
+        %% Disk wins (ADR 0082): a compiled reload supplies no field_defaults
+        %% (they are baked into the module's new/0), so they clear; a builder
+        %% re-register supplies them.
+        field_defaults = maps:get(field_defaults, ClassInfo, #{}),
+        method_source = maps:get(method_source, ClassInfo, Prev#class_state.method_source),
+        class_method_source = maps:get(
+            class_method_source, ClassInfo, Prev#class_state.class_method_source
+        ),
+        method_signatures = maps:get(
+            method_signatures, ClassInfo, Prev#class_state.method_signatures
+        ),
+        class_method_signatures = maps:get(
+            class_method_signatures, ClassInfo, Prev#class_state.class_method_signatures
+        ),
+        %% Merge: ClassInfo explicit values (from old format) are lower priority than meta.
+        method_return_types = maps:merge(
+            maps:get(method_return_types, ClassInfo, Prev#class_state.method_return_types),
+            MethodReturnTypes
+        ),
+        class_method_return_types = maps:merge(
+            maps:get(
+                class_method_return_types, ClassInfo, Prev#class_state.class_method_return_types
+            ),
+            ClassMethodReturnTypes
+        ),
+        doc = maps:get(doc, ClassInfo, Prev#class_state.doc),
+        method_docs = maps:get(method_docs, ClassInfo, Prev#class_state.method_docs),
+        class_method_docs = maps:get(
+            class_method_docs, ClassInfo, Prev#class_state.class_method_docs
+        ),
+        is_internal = is_internal_from(Meta, ClassInfo, Prev#class_state.is_internal),
+        shape_version = from_meta(shape_version, Meta, ClassInfo, Prev#class_state.shape_version)
+    }.
+
+%% `Meta`'s value for `Key`, else `ClassInfo`'s, else `Default`.
+-spec from_meta(atom(), map(), map(), term()) -> term().
+from_meta(Key, Meta, ClassInfo, Default) ->
+    maps:get(Key, Meta, maps:get(Key, ClassInfo, Default)).
+
 %% ADR 0071 Phase 5: Read visibility from meta (the codegen emits 'visibility' => public|internal).
 %% Also support 'is_internal' boolean for direct ClassInfo usage.
--spec init_is_internal(map(), map()) -> boolean().
-init_is_internal(Meta, ClassInfo) ->
+-spec is_internal_from(map(), map(), boolean()) -> boolean().
+is_internal_from(Meta, ClassInfo, Default) ->
     case maps:get(visibility, Meta, maps:get(visibility, ClassInfo, public)) of
         internal -> true;
-        _ -> maps:get(is_internal, Meta, maps:get(is_internal, ClassInfo, false))
+        _ -> from_meta(is_internal, Meta, ClassInfo, Default)
     end.
 
 %% Cache the class's identity and self-dispatch state in the process dictionary,
@@ -1873,41 +1902,6 @@ apply_class_info(State, ClassInfo) ->
     %% erlang:function_exported/3 returns false during on_load, so read_meta/1 returns #{}).
     %% Falls back to read_meta for explicit hot-reload calls made outside on_load.
     Meta = class_meta(NewModule, ClassInfo),
-    NewIsAbstract = maps:get(
-        is_abstract,
-        Meta,
-        maps:get(is_abstract, ClassInfo, State#class_state.is_abstract)
-    ),
-
-    %% Reconcile field defaults on reload (ADR 0082 "disk wins").
-    %% A compiled reload supplies no field_defaults (defaults are baked into the
-    %% module's new/0), so we clear them; a builder re-register supplies them
-    %% and they are re-cached. Keep the process-dict cache in sync for self new.
-    NewFieldDefaults = maps:get(field_defaults, ClassInfo, #{}),
-    put(beamtalk_class_field_defaults, NewFieldDefaults),
-
-    %% ADR 0071 Phase 5: Recompute is_internal on reload/redefinition.
-    %% Same logic as init/1 — keeps visibility in sync after hot-reload.
-    NewIsInternal =
-        case maps:get(visibility, Meta, maps:get(visibility, ClassInfo, public)) of
-            internal ->
-                true;
-            _ ->
-                maps:get(
-                    is_internal,
-                    Meta,
-                    maps:get(is_internal, ClassInfo, State#class_state.is_internal)
-                )
-        end,
-
-    {NewInstanceMethods, NewMethodReturnTypes} = meta_to_methods(
-        maps:get(method_info, Meta, undefined),
-        maps:get(instance_methods, ClassInfo, State#class_state.instance_methods)
-    ),
-    {NewClassMethods, NewClassMethodReturnTypes} = meta_to_methods(
-        maps:get(class_method_info, Meta, undefined),
-        maps:get(class_methods, ClassInfo, State#class_state.class_methods)
-    ),
 
     %% ADR 0057: Fix stale superclass left by bootstrap stubs. Bootstrap stubs register
     %% abstract stdlib classes with placeholder superclasses (e.g. 'Class' → 'Object').
@@ -1925,66 +1919,28 @@ apply_class_info(State, ClassInfo) ->
             %% corrected value from compiled module
             {ok, S} -> S
         end,
+    Projected = project_class_info(
+        State#class_state{module = NewModule}, ClassInfo, Meta, NewSuperclass
+    ),
+    NewIsAbstract = Projected#class_state.is_abstract,
+    NewInstanceMethods = Projected#class_state.instance_methods,
+    NewClassMethods = Projected#class_state.class_methods,
+
+    %% Reconcile field defaults on reload (ADR 0082 "disk wins").
+    %% A compiled reload supplies no field_defaults (defaults are baked into the
+    %% module's new/0), so we clear them; a builder re-register supplies them
+    %% and they are re-cached. Keep the process-dict cache in sync for self new.
+    put(beamtalk_class_field_defaults, Projected#class_state.field_defaults),
     %% Reconcile the self-dispatch instance-method cache on reload,
     %% mirroring the field-defaults handling above so fun-backed instance
     %% dispatch from inside the class process resolves against the current
     %% method set. The module/superclass/is_abstract PD caches follow.
     put(beamtalk_class_instance_methods, NewInstanceMethods),
     beamtalk_class_publish:cache_identity(NewModule, NewSuperclass, NewIsAbstract),
-    NewState = State#class_state{
-        module = NewModule,
-        superclass = NewSuperclass,
-        instance_methods = NewInstanceMethods,
-        class_methods = NewClassMethods,
-        %% BT-4438: disk wins -- a fun the reload replaced takes its stash
-        %% with it; a put fun the reload carried over keeps it.
-        shadowed_class_methods = carried_over_shadowed(State, NewClassMethods),
-        fields = maps:get(
-            fields,
-            Meta,
-            maps:get(fields, ClassInfo, State#class_state.fields)
-        ),
-        field_defaults = NewFieldDefaults,
-        is_abstract = NewIsAbstract,
-        is_sealed = maps:get(
-            is_sealed,
-            Meta,
-            maps:get(is_sealed, ClassInfo, State#class_state.is_sealed)
-        ),
-        is_typed = maps:get(
-            is_typed,
-            Meta,
-            maps:get(is_typed, ClassInfo, State#class_state.is_typed)
-        ),
-        method_source = maps:get(method_source, ClassInfo, State#class_state.method_source),
-        class_method_source = maps:get(
-            class_method_source, ClassInfo, State#class_state.class_method_source
-        ),
-        method_signatures = maps:get(
-            method_signatures, ClassInfo, State#class_state.method_signatures
-        ),
-        class_method_signatures = maps:get(
-            class_method_signatures, ClassInfo, State#class_state.class_method_signatures
-        ),
-        method_return_types = maps:merge(
-            maps:get(method_return_types, ClassInfo, State#class_state.method_return_types),
-            NewMethodReturnTypes
-        ),
-        class_method_return_types = maps:merge(
-            maps:get(
-                class_method_return_types, ClassInfo, State#class_state.class_method_return_types
-            ),
-            NewClassMethodReturnTypes
-        ),
-        doc = maps:get(doc, ClassInfo, State#class_state.doc),
-        method_docs = maps:get(method_docs, ClassInfo, State#class_state.method_docs),
-        class_method_docs = maps:get(
-            class_method_docs, ClassInfo, State#class_state.class_method_docs
-        ),
-        is_internal = NewIsInternal,
-        shape_version = maps:get(
-            shape_version, Meta, maps:get(shape_version, ClassInfo, State#class_state.shape_version)
-        )
+    %% BT-4438: disk wins -- a fun the reload replaced takes its stash
+    %% with it; a put fun the reload carried over keeps it.
+    NewState = Projected#class_state{
+        shadowed_class_methods = carried_over_shadowed(State, NewClassMethods)
     },
     %% ADR 0084: reload is memory-vs-disk reconciliation (ADR 0082) — disk
     %% wins. The one publish below writes the reloaded identity, selectors,
