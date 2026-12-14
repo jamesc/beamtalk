@@ -169,6 +169,9 @@ pub enum TokenKind {
     AtIntrinsic,
     /// The `@expect` directive for suppressing specific diagnostic categories
     AtExpect,
+    /// `@unchecked` — per-parameter opt-out of a generated argument type check
+    /// (ADR 0160 §9), written between a method's return type and `=>`.
+    AtUnchecked,
 
     /// Package qualifier `@` in infix position (between two identifiers).
     ///
@@ -323,6 +326,7 @@ impl TokenKind {
             | Self::AtPrimitive
             | Self::AtIntrinsic
             | Self::AtExpect
+            | Self::AtUnchecked
             | Self::At
             | Self::LtLt
             | Self::GtGt
@@ -374,6 +378,7 @@ impl std::fmt::Display for TokenKind {
             Self::AtPrimitive => write!(f, "@primitive"),
             Self::AtIntrinsic => write!(f, "@intrinsic"),
             Self::AtExpect => write!(f, "@expect"),
+            Self::AtUnchecked => write!(f, "@unchecked"),
             Self::At => write!(f, "@"),
             Self::LtLt => write!(f, "<<"),
             Self::GtGt => write!(f, ">>"),

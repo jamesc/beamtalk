@@ -178,6 +178,10 @@ pub(super) struct MethodMeta {
     pub(super) return_type: Option<DeclaredType>,
     /// Parameter type annotations, one per parameter. `None` means untyped.
     pub(super) param_types: Vec<Option<DeclaredType>>,
+    /// Parameter names, one per parameter (`MethodInfo::param_names`, ADR 0160).
+    pub(super) param_names: Vec<String>,
+    /// Parameters named by `@unchecked(...)`, sorted (`MethodInfo::unchecked_params`).
+    pub(super) unchecked_params: Vec<String>,
     /// Doc comment extracted from the source (`///` lines before the method).
     pub(super) doc: Option<String>,
     /// Quoted `@primitive "<name>"` when that is the whole body (BT-4115,
@@ -210,6 +214,20 @@ fn method_def_to_meta(
             .iter()
             .map(|p| p.type_annotation.as_ref().map(DeclaredType::from))
             .collect(),
+        param_names: m
+            .parameters
+            .iter()
+            .map(|p| p.name.name.to_string())
+            .collect(),
+        unchecked_params: {
+            let mut names: Vec<String> = m
+                .unchecked_params
+                .iter()
+                .map(|p| p.name.to_string())
+                .collect();
+            names.sort();
+            names
+        },
         doc: m.doc_comment.clone(),
         primitive: m.quoted_primitive_name().map(ToString::to_string),
         constant_value: MethodInfo::recorded_constant(m, class_side),
@@ -253,6 +271,10 @@ pub(super) fn synthesize_value_auto_methods(
         spawns_block: false,
         return_type: m.return_type,
         param_types: m.param_types,
+        // A synthesized accessor/constructor has no `@unchecked` marker and no
+        // generated argument check (ADR 0160 §8: only declared stdlib sources).
+        param_names: Vec::new(),
+        unchecked_params: Vec::new(),
         doc: Some(m.doc),
         primitive: None,
         constant_value: None,

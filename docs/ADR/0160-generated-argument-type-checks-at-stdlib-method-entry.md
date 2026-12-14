@@ -244,13 +244,13 @@ The probe's 50 "silently accepted" rows fall into groups. Review found most need
 **The one opt-out mechanism: a per-parameter `unchecked` marker that keeps the declared type.** For the 8 remaining parameters and any equality parameter that a call-site emitter would otherwise guard, the method names the parameter in the pragma it already has or in a method-level form, and the declared type stays for the compile-time checker and block inference:
 
 ```beamtalk
-=:= other :: Number -> Boolean => @primitive unchecked(other)
+=:= other :: Number -> Boolean @unchecked(other) => @primitive
 
 and: aBlock :: Block(Boolean) -> Boolean @unchecked(aBlock) =>
   self ifTrue: aBlock ifFalse: [false]
 ```
 
-The two spellings are one marker for two body kinds, not alternatives: `unchecked(param)` as a modifier on a `@primitive` body (the `no_user_code` shape, ADR 0137 §4), and a method-level `@unchecked(param)` for a Beamtalk body, which has no pragma to carry it. If phase 1 finds one spelling can serve both, it picks that one. Neither form is in `docs/beamtalk-language-features.md` yet. The compiler rejects a name that is not a parameter and emits no check for it. A `///` line saying why is required, enforced by `just lint-unchecked-params` (this is the only lint this ADR adds; there is no lint mapping Erlang helper raises to parameters, decision 6). The exact grammar is verified in the phase 1 PR against `docs/beamtalk-language-features.md` and the parser; the semantics are what is decided here. **Forwarding methods name the user's selector.** `and: aBlock => self ifTrue: aBlock ifFalse: [false]` (`boolean.bt:94`) with an `unchecked` `aBlock` would, for `true and: 42`, reach the inner `ifTrue:ifFalse:` guard and raise "Argument 1 of 'ifTrue:ifFalse:' on True", a selector the user never wrote. The rule: an error raised for an argument the user passed must name the selector the user called. For the eight `unchecked` forwarding methods the class PR rewrites the body so the unchecked parameter does not flow into a guarded parameter of another method, and the conformance test calls each with a wrong value and asserts the message names the user's selector. Stdlib-internal sends whose arguments were already checked at entry compile with the check suppressed, which also removes the repeated check on forwarding hops.
+**One spelling serves both body kinds (settled in phase 1a, BT-6206):** the method-level `@unchecked(param)`, written after the return type and before `=>`. It is a property of the method head, so the `@primitive unchecked(param)` modifier is not needed and does not exist. Each marker names one parameter; several are written as repeated markers (`@unchecked(i) @unchecked(v)`), because Beamtalk has no list comma. The grammar is in `docs/beamtalk-language-features.md` (Pragma Annotations). The compiler rejects a name that is not a parameter and emits no check for it. A `///` line saying why is required, enforced by `just lint-unchecked-params` (this is the only lint this ADR adds; there is no lint mapping Erlang helper raises to parameters, decision 6). The exact grammar is verified in the phase 1 PR against `docs/beamtalk-language-features.md` and the parser; the semantics are what is decided here. **Forwarding methods name the user's selector.** `and: aBlock => self ifTrue: aBlock ifFalse: [false]` (`boolean.bt:94`) with an `unchecked` `aBlock` would, for `true and: 42`, reach the inner `ifTrue:ifFalse:` guard and raise "Argument 1 of 'ifTrue:ifFalse:' on True", a selector the user never wrote. The rule: an error raised for an argument the user passed must name the selector the user called. For the eight `unchecked` forwarding methods the class PR rewrites the body so the unchecked parameter does not flow into a guarded parameter of another method, and the conformance test calls each with a wrong value and asserts the message names the user's selector. Stdlib-internal sends whose arguments were already checked at entry compile with the check suppressed, which also removes the repeated check on forwarding hops.
 
 The probe report gains an "exempt" column derived from the `unchecked` set, so an exempt row cannot hide.
 
@@ -408,6 +408,16 @@ Phases, each a separate PR set under the BT-6065 epic:
 Affected components: codegen (`routing/`, `patterns/type_tests.rs`, method-head emission), runtime (`beamtalk_error`), stdlib sources (declaration fixes and helper re-wording), `docs/development/stdlib-argument-checks-probe.md` and the probe scripts, and the three docs below. No parser change beyond the `unchecked` pragma; no REPL display change.
 
 **Surface parity (`docs/development/surface-parity.md`).** The error is the existing `#beamtalk_error{}` rendered by `beamtalk_error:format/1`, so CLI, REPL, MCP and LSP show the same text. Phase 1 adds a row stating that a stdlib argument type error is identical on every surface.
+
+## Implementation Tracking
+
+**Epic:** BT-6205
+**Issues:** BT-6206, BT-6207, BT-6208, BT-6209, BT-6187, BT-6188, BT-6189, BT-6200, BT-6210, BT-6211, BT-6212
+**Status:** In progress
+
+| Phase | Issue | Status |
+|---|---|---|
+| 1a. `raise_arg_type/6`, the type→guard table, the `unchecked` marker | BT-6206 | In progress |
 
 ## Migration Path
 

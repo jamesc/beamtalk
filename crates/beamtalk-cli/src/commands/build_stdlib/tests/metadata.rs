@@ -356,6 +356,8 @@ fn method_meta(selector: &str) -> MethodMeta {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        param_names: vec![],
+        unchecked_params: vec![],
     }
 }
 

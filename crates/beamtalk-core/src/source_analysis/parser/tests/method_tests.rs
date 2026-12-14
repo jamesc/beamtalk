@@ -1359,3 +1359,138 @@ fn statement_level_expect_inside_body_still_works() {
         Expression::ExpectDirective { .. }
     ));
 }
+
+// ========================================================================
+// `@unchecked(param)` marker (ADR 0160 section 9, BT-6206)
+// ========================================================================
+
+use crate::ast::{Expression, MethodDefinition, Module};
+use crate::source_analysis::Severity;
+use crate::test_helpers::test_support::parse_with_diagnostics;
+
+fn first_method(module: &Module) -> &MethodDefinition {
+    &module.classes[0].methods[0]
+}
+
+fn unchecked_names(method: &MethodDefinition) -> Vec<&str> {
+    method
+        .unchecked_params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect()
+}
+
+#[test]
+fn unchecked_marker_on_a_primitive_body() {
+    let module = parse_ok(
+        "Object subclass: Num\n  + other :: Number -> Number @unchecked(other) => @primitive\n",
+    );
+    let method = first_method(&module);
+    assert_eq!(unchecked_names(method), ["other"]);
+    assert_eq!(method.selector.name().as_str(), "+");
+    assert!(method.return_type.is_some(), "the declared type is kept");
+    assert!(
+        method.parameters[0].type_annotation.is_some(),
+        "the declared parameter type stays for the checker"
+    );
+    assert!(matches!(
+        method.body[0].expression,
+        Expression::Primitive { .. }
+    ));
+}
+
+#[test]
+fn unchecked_marker_on_a_beamtalk_body() {
+    let module = parse_ok(
+        "Object subclass: Flag\n  and: aBlock :: Block -> Boolean @unchecked(aBlock) =>\n    aBlock value\n",
+    );
+    let method = first_method(&module);
+    assert_eq!(unchecked_names(method), ["aBlock"]);
+    assert!(!matches!(
+        method.body[0].expression,
+        Expression::Primitive { .. }
+    ));
+}
+
+#[test]
+fn unchecked_marker_without_a_return_type() {
+    let module =
+        parse_ok("Object subclass: Flag\n  run: aBlock @unchecked(aBlock) => aBlock value\n");
+    assert_eq!(unchecked_names(first_method(&module)), ["aBlock"]);
+}
+
+#[test]
+fn unchecked_marker_repeats_for_several_parameters() {
+    let module = parse_ok(
+        "Object subclass: Flag\n  at: i put: v -> Object @unchecked(i) @unchecked(v) => v\n",
+    );
+    assert_eq!(unchecked_names(first_method(&module)), ["i", "v"]);
+}
+
+#[test]
+fn a_method_without_the_marker_has_no_unchecked_parameters() {
+    let module = parse_ok("Object subclass: Flag\n  at: i -> Object => i\n");
+    assert!(first_method(&module).unchecked_params.is_empty());
+}
+
+#[test]
+fn unchecked_marker_naming_no_parameter_is_a_compile_error() {
+    let (module, diagnostics) = parse_with_diagnostics(
+        "Object subclass: Flag\n  and: aBlock -> Boolean @unchecked(other) => aBlock value\n",
+    );
+    let errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{diagnostics:?}");
+    assert!(
+        errors[0]
+            .message
+            .contains("'@unchecked(other)' names no parameter of this method"),
+        "{}",
+        errors[0].message
+    );
+    // The method still parses, with the bad name dropped.
+    assert!(first_method(&module).unchecked_params.is_empty());
+}
+
+#[test]
+fn unchecked_marker_on_a_unary_method_is_a_compile_error() {
+    let (_, diagnostics) =
+        parse_with_diagnostics("Object subclass: Flag\n  size @unchecked(x) => 1\n");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error && d.message.contains("names no parameter")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn unchecked_marker_listing_a_parameter_twice_is_a_compile_error() {
+    let (module, diagnostics) = parse_with_diagnostics(
+        "Object subclass: Flag\n  run: a @unchecked(a) @unchecked(a) => a\n",
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error && d.message.contains("listed twice")),
+        "{diagnostics:?}"
+    );
+    assert_eq!(unchecked_names(first_method(&module)), ["a"]);
+}
+
+#[test]
+fn a_malformed_unchecked_marker_is_a_compile_error() {
+    for source in [
+        "Object subclass: Flag\n  run: a @unchecked => a\n",
+        "Object subclass: Flag\n  run: a @unchecked() => a\n",
+        "Object subclass: Flag\n  run: a @unchecked(a => a\n",
+    ] {
+        let (_, diagnostics) = parse_with_diagnostics(source);
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{source:?} must be rejected: {diagnostics:?}"
+        );
+    }
+}

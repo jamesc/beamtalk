@@ -3,7 +3,7 @@
 
 // Fixture for docs/learning/12-error-handling.md
 
-Object subclass: Validator
+Value subclass: Validator
   validate: x =>
     x isNil ifTrue: [self error: "value must not be nil"]
     x < 0   ifTrue: [self error: "value must not be negative"]

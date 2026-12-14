@@ -1128,8 +1128,10 @@ impl Parser {
         match self.peek_at(offset) {
             // Unary method: `identifier =>` or `identifier -> Type =>`
             Some(TokenKind::Identifier(_)) => {
-                matches!(self.peek_at(offset + 1), Some(TokenKind::FatArrow))
-                    || self.is_return_type_then_fat_arrow(offset + 1)
+                matches!(
+                    self.peek_at(offset + 1),
+                    Some(TokenKind::FatArrow | TokenKind::AtUnchecked)
+                ) || self.is_return_type_then_fat_arrow(offset + 1)
             }
             // Binary method: `+ other =>` or `+ other -> Type =>` or `+ other :: Type =>`
             // Arrow (`->`) is also a valid binary method selector (ADR 0047).

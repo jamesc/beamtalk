@@ -44,6 +44,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     raise_type_error/3,
     raise_type_error/4,
     raise_type_error_message/3,
+    raise_arg_type/6,
     generate_message/3,
     format_reason/2,
     is_does_not_understand/1,
@@ -454,6 +455,41 @@ For call sites that author the full message text rather than a hint.
 -spec raise_type_error_message(atom(), atom(), term()) -> no_return().
 raise_type_error_message(Class, Selector, Message) ->
     raise(with_message(new(type_error, Class, Selector), Message)).
+
+-doc """
+Raise the one `type_error` for a wrong-typed stdlib argument (ADR 0160
+decisions 4 and 5): `Argument N of 'sel' on Class expects X, got Y`.
+
+`Class` is the receiver's class (`'List class'` on the class side), `Selector`
+is the selector the user called, `N` the 1-based argument position, `ParamName`
+the declared parameter name and `Expected` the declared type's head, without
+generic arguments. `got Y` is the class name of `Value`
+(`beamtalk_primitive:class_of/1`), never `~p` of the term.
+
+The message is in `message` (built with `with_message_fmt/3`, so there is no
+hint) and `details` holds class names only: the raw argument value is not
+stored. Both the generated callee prologue and the call-site emitters call
+this function, so the wording cannot differ by path. The wording is pinned
+against the compile-time formatter by
+`test/fixtures/arg_type_error_conformance.json`.
+""".
+-spec raise_arg_type(atom(), atom(), pos_integer(), atom(), atom(), term()) -> no_return().
+raise_arg_type(Class, Selector, N, ParamName, Expected, Value) ->
+    Actual = beamtalk_primitive:class_of(Value),
+    Error0 = new(type_error, Class, Selector),
+    Error1 = with_message_fmt(
+        Error0,
+        "Argument ~B of '~ts' on ~ts expects ~ts, got ~ts",
+        [N, Selector, Class, Expected, Actual]
+    ),
+    raise(
+        with_details(Error1, #{
+            argument => N,
+            parameter => ParamName,
+            expected => Expected,
+            actual => Actual
+        })
+    ).
 
 -doc "Like `raise_type_error/3`, additionally attaching a details map.".
 -spec raise_type_error(atom(), atom(), term(), map()) -> no_return().

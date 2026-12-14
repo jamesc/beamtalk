@@ -120,7 +120,7 @@ A static supervisor reads exactly as before, without `class`:
 ```beamtalk
 Supervisor subclass: WebApp
   strategy => #oneForAll
-  childSpecs => #(DatabasePool HTTPRouter)
+  childSpecs => #(DatabasePool, HTTPRouter)
 ```
 
 The Catalina tree:

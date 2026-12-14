@@ -31,6 +31,8 @@ fn add_generic_collection_hierarchy(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("size"),
@@ -47,6 +49,8 @@ fn add_generic_collection_hierarchy(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("select:"),
@@ -63,6 +67,8 @@ fn add_generic_collection_hierarchy(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         type_params: vec![eco_string("E")],
@@ -86,6 +92,8 @@ fn add_generic_collection_hierarchy(hierarchy: &mut ClassHierarchy) {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         type_params: vec![eco_string("E")],
         type_param_bounds: vec![None],
@@ -488,6 +496,8 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         class_methods: vec![MethodInfo {
             selector: eco_string("wrap:"),
@@ -504,6 +514,8 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         type_params: vec![eco_string("T")],
         type_param_bounds: vec![None],
@@ -534,6 +546,8 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("value:"),
@@ -550,6 +564,8 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         type_params: vec![eco_string("T")],
@@ -584,6 +600,8 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("setActor:"),
@@ -600,6 +618,8 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         ..ClassInfo::test("BoxConsumer", Some("Object"))
@@ -988,6 +1008,8 @@ fn make_hierarchy_with_internal_method() -> ClassHierarchy {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: "buildHeaders:".into(),
@@ -1004,6 +1026,8 @@ fn make_hierarchy_with_internal_method() -> ClassHierarchy {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         class_methods: vec![MethodInfo {
@@ -1021,6 +1045,8 @@ fn make_hierarchy_with_internal_method() -> ClassHierarchy {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("HttpClient", Some("Object"))
     }]);

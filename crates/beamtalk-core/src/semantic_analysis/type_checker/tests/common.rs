@@ -691,6 +691,8 @@ pub(super) fn method_info(
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        param_names: vec![],
+        unchecked_params: std::collections::BTreeSet::new(),
     }
 }
 
@@ -745,6 +747,8 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("error"),
@@ -761,6 +765,8 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("map:"),
@@ -777,6 +783,8 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("isOk"),
@@ -793,6 +801,8 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         class_methods: vec![
@@ -811,6 +821,8 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("error:"),
@@ -827,6 +839,8 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         type_params: vec![eco_string("T"), eco_string("E")],

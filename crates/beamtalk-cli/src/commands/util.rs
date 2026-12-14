@@ -1509,6 +1509,8 @@ pub(crate) mod tests {
             spawns_block: _,
             return_type: _,
             param_types: _,
+            param_names: _,
+            unchecked_params: _,
             doc: _,
             origin: _,
             primitive: _,
@@ -1529,6 +1531,11 @@ pub(crate) mod tests {
                 m.return_type = Some(DeclaredType::simple("Object"));
             }),
             ("param_types", Signature, |m| m.param_types.push(None)),
+            // ADR 0160: call-site emitters in other files read both.
+            ("param_names", Signature, |m| m.param_names.push("p".into())),
+            ("unchecked_params", Signature, |m| {
+                m.unchecked_params.insert("p".into());
+            }),
             (
                 "doc",
                 NonSignature("doc comments cannot change a dependent's diagnostics"),

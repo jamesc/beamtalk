@@ -219,16 +219,17 @@ greeting := "Hello, {name}!"  // => "Hello, Alice!"
 - `/=` tests loose inequality (negation of `==`)
 - `=/=` tests strict inequality (negation of `=:=`)
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Primitives with type coercion
-1.0 == 1           // => true (coercion allowed)
-1.0 =:= 1          // => false (strict, no coercion)
+1.0 == 1           // => true  // coercion allowed
+1.0 =:= 1          // => false  // strict, no coercion
 
 // Value types (compare map contents)
 // Point is a user-defined `Value subclass: Point` with `field: x` and `field: y`
 p1 := Point new: #{#x => 3, #y => 4}
 p2 := Point new: #{#x => 3, #y => 4}
-p1 == p2           // => true (same field values)
+p1 == p2           // => true  // same field values
 
 // Actors (compare pids - effectively identity)
 c1 := Counter spawn
@@ -343,6 +344,7 @@ The design is: **syntax for ergonomics, dynamic semantics for liveness.** The pa
 
 **The question:** how should `type RestartStrategy = #temporary | #transient | #permanent` (ADR 0108, naming a reusable type annotation) be spelled? Two forms were seriously considered:
 
+<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 // Chosen — dedicated declaration form
 type RestartStrategy = #temporary | #transient | #permanent
@@ -398,6 +400,7 @@ type WebSocketOptions = #{#enabled => Boolean, ?#maxFrameSize => Integer, ...}
 
 **Beamtalk:** `recv m1 |> m2 |> m3` sends each stage to the previous stage's result. It is exactly `((recv m1) m2) m3` ([ADR 0145](ADR/0145-cascade-pipeline-semantics.md)):
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 // Smalltalk
 self store: ((((st withWebsock: websock)

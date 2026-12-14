@@ -38,6 +38,24 @@ struct ArgSite<'a> {
     env: Option<&'a super::super::TypeEnv>,
 }
 
+/// The one compile-time wording of a wrong-typed argument (ADR 0160 decision
+/// 4): `Argument N of 'sel' on Class expects X, got Y`.
+///
+/// The run-time `beamtalk_error:raise_arg_type/6` raises the same sentence. The
+/// two sides are pinned to each other by the conformance fixture
+/// `runtime/apps/beamtalk_runtime/test/fixtures/arg_type_error_conformance.json`,
+/// read by `tests::arg_type_message_matches_conformance_fixture` here and by
+/// `beamtalk_error_tests` in the runtime.
+pub(crate) fn argument_type_message(
+    position: usize,
+    selector: &impl std::fmt::Display,
+    class_name: &impl std::fmt::Display,
+    expected: &impl std::fmt::Display,
+    actual: &impl std::fmt::Display,
+) -> String {
+    format!("Argument {position} of '{selector}' on {class_name} expects {expected}, got {actual}")
+}
+
 impl TypeChecker {
     /// ADR 0103 (Phase 1): warn when a process-bound handle
     /// (`HandleScoped(#process)`) appears as a value in a `spawnWith:`
@@ -854,14 +872,16 @@ impl TypeChecker {
             .display_for_diagnostic()
             .unwrap_or_else(|| EcoString::from("Dynamic"));
         let diag = Diagnostic::warning(
-            format!(
-                "Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {actual_display}"
+            argument_type_message(
+                param_pos,
+                &selector,
+                &class_name,
+                &expected_display,
+                &actual_display,
             ),
             span,
         )
-        .with_hint(format!(
-            "Expected {expected_display}, got {actual_display}"
-        ));
+        .with_hint(format!("Expected {expected_display}, got {actual_display}"));
         let diag = Self::with_arg_origin_note(diag, site);
         self.diagnostics
             .push(diag.with_category(DiagnosticCategory::Type));
@@ -923,8 +943,12 @@ impl TypeChecker {
                 .display_for_diagnostic()
                 .unwrap_or_else(|| EcoString::from("Dynamic"));
             let mut diag = Self::shape_mismatch_diagnostic(
-                format!(
-                    "Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {actual_display}"
+                argument_type_message(
+                    param_pos,
+                    &selector,
+                    &class_name,
+                    &expected_display,
+                    &actual_display,
                 ),
                 &mismatch,
                 expected_resolved,
@@ -1012,9 +1036,7 @@ impl TypeChecker {
             let expected_display = expected_display.clone();
             let mut diag = if is_generic {
                 Diagnostic::hint(
-                                format!(
-                                    "Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {actual_display}"
-                                ),
+                                argument_type_message(param_pos, &selector, &class_name, &expected_display, &actual_display),
                                 span,
                             )
                             .with_hint(format!(
@@ -1023,12 +1045,18 @@ impl TypeChecker {
                             ))
             } else {
                 Diagnostic::warning(
-                                format!(
-                                    "Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {actual_display}"
-                                ),
-                                span,
-                            )
-                            .with_hint(format!("Expected {expected_display} (or a subclass), got {actual_display}"))
+                    argument_type_message(
+                        param_pos,
+                        &selector,
+                        &class_name,
+                        &expected_display,
+                        &actual_display,
+                    ),
+                    span,
+                )
+                .with_hint(format!(
+                    "Expected {expected_display} (or a subclass), got {actual_display}"
+                ))
             };
             // Attach origin note if available
             diag = Self::with_arg_origin_note(diag, site);
@@ -1081,8 +1109,12 @@ impl TypeChecker {
                 expected_structural,
                 hierarchy,
                 self.protocol_registry.as_deref(),
-                format!(
-                    "Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {class_object}"
+                argument_type_message(
+                    param_pos,
+                    &selector,
+                    &class_name,
+                    &expected_display,
+                    &class_object,
                 ),
                 format!("Expected {expected_display} (or a subclass), got {class_object}"),
                 span,
@@ -1114,25 +1146,27 @@ impl TypeChecker {
         // rule, as a bare class object is above.
         let param_pos = i + 1;
         if let Some(diag) = self.union_class_object_diagnostic(
-                        members,
-                        expected_structural,
-                        hierarchy,
-                        Self::is_type_compatible,
-                        span,
-                        |class_object| {
-                            (
-                                format!(
-                                    "Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {class_object}"
-                                ),
-                                format!(
-                                    "Expected {expected_display} (or a subclass), got {class_object}"
-                                ),
-                            )
-                        },
-                    ) {
-                        self.diagnostics.push(diag);
-                        return;
-                    }
+            members,
+            expected_structural,
+            hierarchy,
+            Self::is_type_compatible,
+            span,
+            |class_object| {
+                (
+                    argument_type_message(
+                        param_pos,
+                        &selector,
+                        &class_name,
+                        &expected_display,
+                        &class_object,
+                    ),
+                    format!("Expected {expected_display} (or a subclass), got {class_object}"),
+                )
+            },
+        ) {
+            self.diagnostics.push(diag);
+            return;
+        }
         // Check every other union member against the
         // expected type via the shared classification.
         let instance_members = Self::non_class_object_members(members);
@@ -1156,10 +1190,18 @@ impl TypeChecker {
         let expected_display = expected_display.clone();
         let mut diag = if compat == 0 {
             Diagnostic::warning(
-                            format!("Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {union_display}"),
-                            span,
-                        )
-                        .with_hint(format!("No member of {union_display} is compatible with {expected_display}"))
+                argument_type_message(
+                    param_pos,
+                    &selector,
+                    &class_name,
+                    &expected_display,
+                    &union_display,
+                ),
+                span,
+            )
+            .with_hint(format!(
+                "No member of {union_display} is compatible with {expected_display}"
+            ))
         } else {
             let list = incompatible
                 .iter()
@@ -1167,10 +1209,18 @@ impl TypeChecker {
                 .collect::<Vec<_>>()
                 .join(", ");
             Diagnostic::hint(
-                            format!("Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {union_display}"),
-                            span,
-                        )
-                        .with_hint(format!("Some members of the union are not compatible with {expected_display}: {list}"))
+                argument_type_message(
+                    param_pos,
+                    &selector,
+                    &class_name,
+                    &expected_display,
+                    &union_display,
+                ),
+                span,
+            )
+            .with_hint(format!(
+                "Some members of the union are not compatible with {expected_display}: {list}"
+            ))
         };
         diag = Self::with_arg_origin_note(diag, site);
         self.diagnostics
@@ -1764,4 +1814,57 @@ pub(in super::super) struct ListLiteralElements<'a> {
     tail: Option<&'a Expression>,
     /// The declared element type `E` of the parameter's `List(E)`.
     element: InferredType,
+}
+
+#[cfg(test)]
+mod arg_type_message_fixture_tests {
+    use super::argument_type_message;
+
+    /// The conformance fixture the runtime's `raise_arg_type/6` is pinned to
+    /// (`beamtalk_error_tests`). Reading the same file on both sides is what
+    /// stops the compile-time and run-time wordings drifting (ADR 0160
+    /// decision 4).
+    const FIXTURE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../runtime/apps/beamtalk_runtime/test/fixtures/arg_type_error_conformance.json"
+    ));
+
+    #[test]
+    fn arg_type_message_matches_conformance_fixture() {
+        let rows: serde_json::Value = serde_json::from_str(FIXTURE).expect("fixture is JSON");
+        let rows = rows.as_array().expect("fixture is a list");
+        assert!(rows.len() >= 6, "the fixture lost rows");
+        for row in rows {
+            let text = |key: &str| {
+                row[key]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{key} in {row}"))
+            };
+            let position = usize::try_from(row["argument"].as_u64().expect("argument"))
+                .expect("argument fits usize");
+            assert_eq!(
+                argument_type_message(
+                    position,
+                    &text("selector"),
+                    &text("class"),
+                    &text("expected"),
+                    &text("actual"),
+                ),
+                text("message"),
+                "{row}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_fixture_covers_class_side_wording() {
+        let rows: serde_json::Value = serde_json::from_str(FIXTURE).expect("fixture is JSON");
+        assert!(
+            rows.as_array()
+                .expect("list")
+                .iter()
+                .any(|row| row["class"].as_str().is_some_and(|c| c.ends_with(" class"))),
+            "a class-side method reads `on List class` (ADR 0160 decision 4)"
+        );
+    }
 }

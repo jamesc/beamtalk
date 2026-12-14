@@ -984,7 +984,7 @@ lint-elixir: fmt-check-elixir
     @{{py}} -I scripts/ci/just_recipes.py stamp elixir
 
 # Run all linting and formatting checks
-lint: lint-rust lint-erlang lint-js lint-elixir lint-beamtalk lint-repo lint-docs-refs lint-env-docs
+lint: lint-rust lint-erlang lint-js lint-elixir lint-beamtalk lint-repo lint-docs-refs lint-retired-syntax lint-env-docs
 
 # The repo-wide lint-* recipes and script tests that need only the toolchain CI's
 # lint job has. `lint` runs this group and ci.yml's lint job runs it by name, so
@@ -1004,6 +1004,7 @@ lint-repo: \
     lint-duplicate-erlang-modules \
     lint-eunit-timeouts \
     lint-test-hygiene \
+    lint-unchecked-params \
     lint-nlr-tuple-matches \
     lint-old-style-catch \
     lint-path-test-modules \
@@ -1040,6 +1041,15 @@ lint-repo: \
 lint-docs-refs:
     @python3 scripts/ci/check_docs_refs.py
     @python3 scripts/ci/check_adr_status.py
+
+# Lint (BT-6178): fenced `beamtalk` blocks in docs/**/*.md, README.md, examples/*/AGENTS.md and the
+# CLI templates, and `///` doc comments in stdlib/src/*.bt, show no retired syntax (comma-less
+# `#(1 2 3)`, `'text'`, `"a" , "b"`, `#{x => 1}`, `printNl`, `classState:`, ...). Each rule's message
+# names the current form; add a form as one RULES entry in scripts/ci/lint_retired_syntax.py.
+# ADRs that record old syntax on purpose: scripts/ci/retired-syntax-allowlist.txt, or a
+# `<!-- retired-syntax: reason -->` line before one block. Its tests run in `test-ci-ok`.
+lint-retired-syntax:
+    @python3 scripts/ci/lint_retired_syntax.py
 
 # Lint (BT-5089): every environment variable the code reads has a row in
 # docs/development/environment-variables.md, and every row is still read.
@@ -1094,7 +1104,7 @@ test-cache-keys:
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
     @python3 scripts/ci/bt-ci ci-table check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest test_package_deps_bump test_package_release
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status test_lint_retired_syntax ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest test_package_deps_bump test_package_release
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1218,6 +1228,13 @@ lint-binary-literal-encoding:
 # so the Windows variant is a no-op.
 lint-removed-facade-names:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-removed-facade-names bash scripts/ci/lint-removed-facade-names.sh
+
+# Guard (BT-6206, ADR 0160 section 9): every `@unchecked(param)` in stdlib/src has
+# a `/// unchecked(param): <reason>` line in the doc comment above the method, so an
+# opt-out from the generated argument check cannot go unexplained. --self-test proves
+# the check fires. Unix-only (like its siblings); Linux CI covers it.
+lint-unchecked-params:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-unchecked-params {{py}} -I scripts/ci/lint-unchecked-params.py --self-test --and {{py}} -I scripts/ci/lint-unchecked-params.py
 
 # Guard (BT-4408): every `--skip` name in `coverage_rust_skip` must still match
 # a Rust function, so renaming a live-only `#[ignore]` test cannot silently
@@ -2326,8 +2343,8 @@ core-diff-relocation OUT_DIR="target/core-diff-relocation":
         exit 1
     fi
 
-# Run learning guide doctests (docs/learning/ — separate from stdlib tests)
-# Extracts ```beamtalk blocks from Markdown chapters and runs them via test-docs
+# Run the learning guide and reference page doctests (BT-6175): docs/learning/ plus the published pages in just_recipes.py DOC_PAGES
+# Runs every unmarked ```beamtalk block in one REPL session per page via test-docs
 test-learn: build-stdlib build-bins run-test-learn
 
 # Run-only form of `test-learn`: the plain `beamtalk` from `bins`, no cargo.

@@ -152,6 +152,8 @@ fn test_hierarchy_with_class_literal_arg(
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             }],
             ..ClassInfo::test("ClassChecker", Some("Object"))
         },
@@ -553,6 +555,8 @@ fn union_protocol_mixed_conformance_hints() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("SortableInt", Some("Integer"))
     }]);
@@ -737,6 +741,8 @@ fn union_type_param_bounds_mixed_conformance_hints() {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             }],
             ..ClassInfo::test("SortableInt", Some("Integer"))
         },
@@ -1450,6 +1456,8 @@ fn union_arg_parameterized_member_mismatch_warns() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Sink", Some("Object"))
     }]);
@@ -1511,6 +1519,8 @@ fn union_arg_parameterized_members_all_match_no_warning() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Sink", Some("Object"))
     }]);

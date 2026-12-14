@@ -210,6 +210,12 @@ impl ReplClient {
         }
     }
 
+    /// Finish the transcript line a command left open, so the next prompt
+    /// starts its own line (BT-6220).
+    pub(crate) fn end_transcript_line(&self) {
+        self.inner.end_transcript_line();
+    }
+
     /// Returns the session ID assigned by the server, if known.
     pub(crate) fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()

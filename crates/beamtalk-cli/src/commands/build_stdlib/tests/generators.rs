@@ -363,6 +363,8 @@ fn test_generate_method_list_emits_return_type() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        param_names: vec![],
+        unchecked_params: vec![],
     }];
     let mut code = String::new();
     generate_method_list(&mut code, "methods", &methods, "Counter");
@@ -390,6 +392,8 @@ fn test_generate_method_list_emits_none_return_type() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        param_names: vec![],
+        unchecked_params: vec![],
     }];
     let mut code = String::new();
     generate_method_list(&mut code, "methods", &methods, "Counter");
@@ -417,6 +421,8 @@ fn test_generate_method_list_emits_spawns_block_true() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        param_names: vec![],
+        unchecked_params: vec![],
     }];
     let mut code = String::new();
     generate_method_list(&mut code, "class_methods", &methods, "Timer");
@@ -443,6 +449,8 @@ fn test_generate_method_list_emits_is_internal_true() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        param_names: vec![],
+        unchecked_params: vec![],
     }];
     let mut code = String::new();
     generate_method_list(&mut code, "methods", &methods, "SystemNavigation");
@@ -625,6 +633,8 @@ fn test_generate_method_list_escapes_doc_special_characters() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        param_names: vec![],
+        unchecked_params: vec![],
     }];
     let mut code = String::new();
     generate_method_list(&mut code, "methods", &methods, "Help");

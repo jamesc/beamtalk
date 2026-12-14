@@ -2032,6 +2032,8 @@ mod tests {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             }],
             ..ClassInfo::test("Parent", Some("Object"))
         }]);
@@ -2075,6 +2077,8 @@ mod tests {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             }],
             ..ClassInfo::test("Parent", Some("Object"))
         }]);

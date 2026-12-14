@@ -31,9 +31,19 @@
 //! `ROUTING_TABLE_BLESS=1 cargo test -p beamtalk-codegen --lib routing_table`;
 //! `routing_table_is_generated_from_fixture` fails until the two agree.
 
+mod argument_check;
 mod table;
 
 pub(in crate::core_erlang) use table::EXCEPTION_ROOT_CLASS;
+
+// ADR 0160 phase 1a (BT-6206): the table the callee prologue (BT-6207) and
+// the call-site emitters (BT-6208) read. Nothing in codegen reads it yet, so
+// no `.core` output changes with it.
+#[allow(unused_imports)] // read by BT-6207/BT-6208
+pub(in crate::core_erlang) use argument_check::{
+    ArgumentCheck, NoArgumentCheck, argument_check_for_class, argument_check_for_param,
+    argument_check_for_type,
+};
 
 /// How a class's instances are represented, which decides the dynamic path
 /// that reaches them (the fixture's `representation`).

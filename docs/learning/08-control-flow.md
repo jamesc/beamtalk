@@ -9,22 +9,22 @@ Smalltalk heritage — and it's more powerful than it first appears.
 Send `ifTrue:` to a boolean with a block. The block runs if the boolean is true.
 
 ```beamtalk
-true ifTrue: ["yes"]   // => yes
+true ifTrue: ["yes"]   // => "yes"
 false ifTrue: ["yes"]  // => false
 ```
 
 `ifFalse:` — runs the block when false:
 
 ```beamtalk
-false ifFalse: ["no"]  // => no
+false ifFalse: ["no"]  // => "no"
 true ifFalse: ["no"]   // => true
 ```
 
 `ifTrue:ifFalse:` — like if/else:
 
 ```beamtalk
-true ifTrue: ["yes"] ifFalse: ["no"]   // => yes
-false ifTrue: ["yes"] ifFalse: ["no"]  // => no
+true ifTrue: ["yes"] ifFalse: ["no"]   // => "yes"
+false ifTrue: ["yes"] ifFalse: ["no"]  // => "no"
 ```
 
 The result of `ifTrue:ifFalse:` is the value of whichever block ran:
@@ -32,15 +32,15 @@ The result of `ifTrue:ifFalse:` is the value of whichever block ran:
 ```beamtalk
 score := 85  // => _
 grade := (score >= 90) ifTrue: ["A"] ifFalse: [(score >= 80) ifTrue: ["B"] ifFalse: ["C"]]  // => _
-grade  // => B
+grade  // => "B"
 ```
 
 ## Nil-aware conditionals
 
 ```beamtalk
-nil ifNil: ["nothing here"]                                   // => nothing here
-nil ifNil: ["nothing"] ifNotNil: [:v | "got {v}"]            // => nothing
-42 ifNil: ["nothing"] ifNotNil: [:v | "got {v}"]             // => got 42
+nil ifNil: ["nothing here"]                                   // => "nothing here"
+nil ifNil: ["nothing"] ifNotNil: [:v | "got {v}"]            // => "nothing"
+42 ifNil: ["nothing"] ifNotNil: [:v | "got {v}"]             // => "got 42"
 42 ifNotNil: [:v | v * 2]                                    // => 84
 nil ifNotNil: [:v | v * 2]                                   // => nil
 ```
@@ -113,7 +113,7 @@ countdown                                         // => 15
 
 ```beamtalk
 squares := (1 to: 5) collect: [:n | n * n]  // => _
-squares                                      // => [1,4,9,16,25]
+squares                                      // => #(1, 4, 9, 16, 25)
 ```
 
 ## and: / or: — short-circuit boolean logic
@@ -142,8 +142,8 @@ A `_` wildcard arm acts as the default/otherwise case.
 
 ```beamtalk
 day := #monday  // => _
-(day match: [#monday -> "Start of work week"; #friday -> "End of work week"; #saturday -> "Weekend!"; #sunday -> "Weekend!"; _ -> "Midweek"])  // => Start of work week
-(#wednesday match: [#monday -> "Monday"; #friday -> "Friday"; _ -> "Other day"])  // => Other day
+(day match: [#monday -> "Start of work week"; #friday -> "End of work week"; #saturday -> "Weekend!"; #sunday -> "Weekend!"; _ -> "Midweek"])  // => "Start of work week"
+(#wednesday match: [#monday -> "Monday"; #friday -> "Friday"; _ -> "Other day"])  // => "Other day"
 ```
 
 ## Early exit with `^`

@@ -1,0 +1,23 @@
+# Not-run budget for `just test-learn` (BT-6175): one line per page, `<path><TAB><count>`.
+# <count> is the number of ```beamtalk blocks preceded by `<!-- btskip: reason -->` on that page.
+# `beamtalk test-docs --skip-budget` fails a page whose count differs from its line here, so a
+# new marker needs a line change in the same PR and a removed one lowers it. A page not listed
+# has a budget of 0. Prefer making the example run over raising a number.
+
+docs/learning/10-value-classes.md	6
+docs/learning/11-actors.md	1
+docs/learning/13-testing.md	2
+docs/learning/14-pattern-matching.md	6
+docs/learning/15-type-annotations.md	1
+docs/learning/17-otp-supervisors.md	1
+docs/learning/22-workspace-bindings.md	4
+docs/learning/23-streams.md	1
+docs/learning/25-http.md	9
+docs/beamtalk-language-features.md	233
+docs/beamtalk-tooling.md	29
+docs/beamtalk-agent-native-development.md	15
+docs/beamtalk-native-erlang.md	12
+docs/beamtalk-syntax-rationale.md	3
+docs/known-limitations.md	3
+docs/beamtalk-packages.md	2
+README.md	3

@@ -25,6 +25,7 @@ Beamtalk is a Smalltalk/Newspeak-inspired language compiling to BEAM via Rust. T
 - **Erlang logging:** OTP logger macros (`?LOG_ERROR`, …), never `io:format` or `logger:error()`. Set `domain` metadata in `init/1` via `logger:set_process_metadata(#{domain => [beamtalk, runtime]})` (`[beamtalk, stdlib]` for stdlib) so all calls inherit it.
 - **License headers:** All source **code** files (`.rs`, `.erl`, `.bt`, `.hrl`) need `Copyright 2026 James Casey` / `SPDX-License-Identifier: Apache-2.0`. Not on `.md` files.
 - **Test assertions:** Every expression in test files needs a `// =>` assertion (even `// => _`) — no assertion means no execution.
+- **Doc examples are run:** `just test-learn` runs every ` ```beamtalk ` block of `docs/learning/` and of `docs/beamtalk-language-features.md`, `beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`, `beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md` and `README.md`, in one REPL session per page. `// =>` is the REPL's display (`"abc"`, `#(1, 2, 3)`), `// => ERROR: text` asserts a failure, `_` is a wildcard, a second `//` annotates. A block is excluded only by `<!-- btskip: reason -->` on the line before its fence; the count is a ratchet in `scripts/ci/doc-skip-budget.txt` that must match exactly. Fix an example rather than marking it; never weaken it to pass. See `docs/development/testing-strategy.md` § Documentation Examples.
 - **Cross-platform temp paths:** Never hardcode `/tmp/`. Use `File tempDirectory` (BT) / `beamtalk_file:'tempDirectory'()` (Erlang) and concatenate, or prefer relative temp filenames in runtime EUnit tests. See `docs/development/testing-strategy.md`.
 - **Generated files:** Before editing `.app.src` or other generated artifacts, check if a build step owns them — `build_stdlib.rs` generates `beamtalk_stdlib.app.src`, so edit the generator.
 - **REPL output:** Confirm with the user before changing any REPL display value, prompt format, or output behaviour — it's usually intentional and covered by e2e tests.
@@ -44,6 +45,7 @@ just test-rust-shard 1  # one `slice:i/N` shard of the Rust fast tier, as CI's `
 just test-isolation groups # EUnit as N fresh nodes at once (N = cores; shadow only, `test-runtime` still runs `rebar3 eunit`); `just test-isolation-groups-shadow` also checks it ran the same cases as `rebar3 eunit` (BT-6078)
 just test-corpus # Rust slow tier: state-threading agreement/corpus proofs (~10 min); run when touching compiler crates (CI: a push to `main`, or a PR with `ci:corpus`; the merge queue is not on yet)
 just test-stdlib # Compiled language feature tests (~14s)
+just test-learn  # Run every unmarked ```beamtalk block of the learning guide and published reference pages (~75s)
 just test-bunit  # BUnit TestCase tests
 just verify-threaded-ir  # ThreadedIr verify() over full stdlib + bootstrap-test corpus
 just test-repl-protocol  # REPL TCP-protocol tests (~50s); CI runs the integration suites as test-integration-a (REPL protocol, learning guide) and test-integration-b (MCP, workspace integration, parity), both required via ci-ok

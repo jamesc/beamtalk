@@ -19,9 +19,9 @@ Most operations accept either a pattern string or a compiled `Regex` object.
 `firstMatch:` returns the first match, or `nil` if none:
 
 ```beamtalk
-"hello world" firstMatch: "[aeiou]"       // => e
+"hello world" firstMatch: "[aeiou]"       // => "e"
 "hello world" firstMatch: "[0-9]+"        // => nil
-"abc 123 def 456" firstMatch: "[0-9]+"    // => 123
+"abc 123 def 456" firstMatch: "[0-9]+"    // => "123"
 ```
 
 `allMatches:` returns all matches as a list:
@@ -46,13 +46,13 @@ noMatch size                          // => 0
 `replaceRegex:with:` replaces the **first** match:
 
 ```beamtalk
-"hello world" replaceRegex: "[aeiou]" with: "*"  // => h*llo world
+"hello world" replaceRegex: "[aeiou]" with: "*"  // => "h*llo world"
 ```
 
 `replaceAllRegex:with:` replaces **all** matches:
 
 ```beamtalk
-"hello world" replaceAllRegex: "[aeiou]" with: "*"  // => h*ll* w*rld
+"hello world" replaceAllRegex: "[aeiou]" with: "*"  // => "h*ll* w*rld"
 ```
 
 ## Splitting
@@ -75,7 +75,7 @@ For repeated use, compile a pattern once with `Regex from:`:
 
 ```beamtalk
 r := (Regex from: "[0-9]+") unwrap  // => _
-"abc 123 def" firstMatch: r         // => 123
+"abc 123 def" firstMatch: r         // => "123"
 "no digits" matchesRegex: r         // => false
 "99 bottles" matchesRegex: r        // => true
 ```
@@ -84,7 +84,7 @@ Access the original pattern:
 
 ```beamtalk
 r := (Regex from: "[a-z]+") unwrap  // => _
-r source                            // => [a-z]+
+r source                            // => "[a-z]+"
 ```
 
 ## Case-insensitive matching
@@ -101,7 +101,7 @@ Compiled with options:
 ```beamtalk
 r := (Regex from: "hello" options: #(#caseless)) unwrap  // => _
 "HELLO WORLD" matchesRegex: r                            // => true
-"HELLO WORLD" firstMatch: r                              // => HELLO
+"HELLO WORLD" firstMatch: r                              // => "HELLO"
 ```
 
 ## Error handling

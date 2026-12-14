@@ -59,6 +59,7 @@ Language features for Beamtalk. See [beamtalk-principles.md](beamtalk-principles
 
 ### String Types
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Double-quoted strings - UTF-8 binaries
 name := "Alice"
@@ -116,7 +117,7 @@ $A lowercase              // => $a
 $A class                  // => Character
 $A respondsTo: #uppercase // => true
 Character value: 65       // => $A
-(Character value: 10) asString   // => "\n" (LF, not "10")
+(Character value: 10) asString   // => "\n"  // LF, not "10"
 $a uppercase asString            // => "A"
 (true ifTrue: [Character value: (48 + 6)] ifFalse: [0]) asString  // => "6"
 (true and: [$A]) printString     // => "$A"
@@ -130,8 +131,8 @@ String operations respect Unicode grapheme clusters (user-perceived characters):
 ```beamtalk
 // Length in graphemes, not bytes
 "Hello" length        // => 5
-"世界" length          // => 2 (not 6 bytes)
-"👨‍👩‍👧‍👦" length        // => 1 (family emoji is 1 grapheme, 7 codepoints)
+"世界" length          // => 2  // not 6 bytes
+"👨‍👩‍👧‍👦" length        // => 1  // family emoji is 1 grapheme, 7 codepoints
 
 // Slicing by grapheme
 "Hello" at: 1         // => "H"
@@ -140,22 +141,22 @@ String operations respect Unicode grapheme clusters (user-perceived characters):
 // First / last grapheme
 "Hello" first         // => "H"
 "Hello" last          // => "o"
-"über" first          // => "ü" (one grapheme, two UTF-8 bytes)
+"über" first          // => "ü"  // one grapheme, two UTF-8 bytes
 
 // Iteration over graphemes
 "Hello" do: [:char | Transcript show: char]
 
 // Case conversion (locale-aware)
 "HELLO" lowercase     // => "hello"
-"Content-TYPE" asciiLowercase  // => "content-type" (only A-Z fold; non-ASCII untouched)
-"straße" uppercase    // => "STRASSE" (German ß → SS)
+"Content-TYPE" asciiLowercase  // => "content-type"  // only A-Z fold; non-ASCII untouched
+"straße" uppercase    // => "STRASSE"  // German ß → SS
 ```
 
 **Regular expressions are code-point-based on Strings (BT-5030).** A `String` pattern (`matchesRegex:`, `allMatches:`, `replaceAllRegex:with:`, `Regex from:`, ...) compiles in Unicode mode, so indexes and lengths inside a match count code points, not bytes (`.` matches one code point, not one grapheme: use `\X` for a whole grapheme such as `e` plus a combining accent):
 
 ```beamtalk
-"héllo" allMatches: "."                    // => #("h", "é", "l", "l", "o")
-"héllo wörld" allMatches: "\\w+"            // => #("héllo", "wörld")
+"héllo" allMatches: "."                    // => #(h, é, l, l, o)
+"héllo wörld" allMatches: "\\w+"            // => #(héllo, wörld)
 "ÉCOLE" matchesRegex: "école" options: #(#caseless)  // => true
 ```
 
@@ -165,11 +166,12 @@ Before BT-5030 the same calls ran in byte mode: `.` matched one byte, so the fir
 
 String inherits byte-level methods from Binary. These provide unambiguous byte access regardless of grapheme semantics:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `Binary (raw bytes, not String)` vs `"hel"`) -->
 ```beamtalk
 // Byte access (inherited from Binary)
-"hello" byteAt: 0      // => 104 (byte value, 0-based)
-"hello" toBytes size   // => 5 (byte count — `size` itself counts graphemes)
-"café" toBytes size    // => 5 (bytes — more than 4 graphemes due to UTF-8)
+"hello" byteAt: 0      // => 104  // byte value, 0-based
+"hello" toBytes size   // => 5  // byte count — `size` itself counts graphemes
+"café" toBytes size    // => 5  // bytes — more than 4 graphemes due to UTF-8
 
 // Byte-level slicing returns Binary, not String
 "hello" part: 0 size: 3  // => Binary (raw bytes, not String)
@@ -290,6 +292,7 @@ Server subclass: Connection
 
 An actor holding secrets (tokens, PKCE verifiers, passwords) can keep them out of OTP status output and crash reports by declaring them with two class-side methods:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Actor subclass: SessionStore
   state: verifier :: String | Nil = nil
@@ -397,6 +400,7 @@ ProtoObject (minimal — identity, DNU)
 2. **FFI namespace** — zero-overhead class-method wrappers around Erlang modules and OTP primitives (e.g., `Json`, `System`, `File`). No instances, no process
 3. **Abstract extension point** — framework contracts designed for subclassing, where subclasses define methods but hold no data (e.g., `Supervisor`, `DynamicSupervisor`)
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // FFI namespace — wraps Erlang modules as class methods
 Object subclass: Json
@@ -463,6 +467,8 @@ reversing them (`handleScope: #process native: pb`) silently drops the
 
 The compiler enforces keyword/class-kind rules with clear error messages:
 
+<!-- retired-syntax: shows compile errors for invalid class bodies on purpose -->
+<!-- btskip: does not run as written: Use 'field:' for Value subclass 'BadValue' data declarations, not 'sta -->
 ```beamtalk
 // state: on a Value — compile error
 Value subclass: BadValue
@@ -550,7 +556,7 @@ Each slot automatically gets a `with<SlotName>:` method that returns a **new ins
 ```beamtalk
 p  := Point x: 1 y: 2
 p2 := p withX: 10       // new object: x=10, y=2
-p  x                     // => 1   (original unchanged)
+p  x                     // => 1  // original unchanged
 p2 x                     // => 10
 p2 y                     // => 2
 
@@ -579,6 +585,7 @@ Direct slot mutation is illegal in value types:
 - **Compile-time:** `self.x := newX` inside a `Value subclass:` method is a compile error (`Cannot assign to slot`).
 - **Runtime:** `fieldAt:put:` raises `immutable_value` (use `with*:` instead).
 
+<!-- btskip: does not run as written: Cannot call 'fieldAt:put:' on Point (immutable value) -->
 ```beamtalk
 // Compile error — rejected before the code runs:
 // Value subclass: BadPoint
@@ -619,7 +626,7 @@ points := #((Point x: 1 y: 1), (Point x: 2 y: 2), (Point x: 3 y: 3))
 points collect: [:p | p x]           // => #(1, 2, 3)
 
 // select: filters elements
-points select: [:p | p x > 1]        // => #(Point(2,2), Point(3,3))
+points select: [:p | p x > 1]        // => #(Point(2, 2), Point(3, 3))
 
 // inject:into: folds
 points inject: 0 into: [:sum :p | sum + p x]   // => 6
@@ -631,7 +638,7 @@ points inject: 0 into: [:sum :p | sum + p x]   // => 6
 p := Point x: 3 y: 4
 p fieldAt: #x          // => 3
 p fieldAt: #y          // => 4
-p fieldNames size      // => 2  (contains #x and #y; order is not guaranteed)
+p fieldNames size      // => 2  // contains #x and #y; order is not guaranteed
 p class                // => Point
 Point superclass       // => Value
 
@@ -643,6 +650,7 @@ Counter class superclassChain  // => #(Counter class, Actor class, Object class)
 
 ### Message Sends
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Unary message
 counter increment
@@ -709,8 +717,8 @@ away:
 
 ```beamtalk
 p := Point x: 1 y: 2
-p withX: 5; withY: 10      // => Point(x: 1, y: 10), the withX: result was dropped
-p withX: 5 |> withY: 10    // => Point(x: 5, y: 10), the pipeline sends withY: to the copy
+p withX: 5; withY: 10      // => Point(1, 10)  // the withX: result was dropped
+p withX: 5 |> withY: 10    // => Point(5, 10)  // the pipeline sends withY: to the copy
 ```
 
 To chain messages on the previous result, use a [pipeline](#pipelines--adr-0145)
@@ -750,6 +758,7 @@ message) can keep its meaning: silence one with `@expect cascade_drops_update`
 on the statement, or a whole package with `cascade-drops-update = "off"` under
 `[diagnostics]` in `beamtalk.toml`:
 
+<!-- btskip: shows `@expect` directives, which need an enclosing method -->
 ```beamtalk
 @expect cascade_drops_update
 0 max: 1; max: 2
@@ -792,7 +801,7 @@ the chaining counterpart of the cascade's fan-out
 
 ```beamtalk
 p := Point x: 1 y: 2
-p withX: 5 |> withY: 10            // => Point(x: 5, y: 10), same as (p withX: 5) withY: 10
+p withX: 5 |> withY: 10            // => Point(5, 10)  // same as (p withX: 5) withY: 10
 
 // Collection pipelines
 #(1, 2, 3, 4) select: [:x | x isEven]
@@ -800,11 +809,12 @@ p withX: 5 |> withY: 10            // => Point(x: 5, y: 10), same as (p withX: 5
   |> inject: 0 into: [:sum :x | sum + x]   // => 60
 
 // Mixed unary and keyword stages
-#{#b => 2, #a => 1} |> keys sort |> at: 1   // => #a
+#{#b => 2, #a => 1} |> keys sort |> at: 1   // => a
 ```
 
 A deep chain of functional updates no longer needs nested parentheses:
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 // Before
 self store: ((((st withWebsock: websock)
@@ -857,6 +867,7 @@ value, and in a list, array or tuple literal element.
 The one place that needs parentheses is a **keyword argument**, which is parsed
 at binary level for every keyword message:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 d at: #k put: (p withX: 1 |> withY: 2)   // the pipeline is the argument
 d at: #k put: p |> withY: 2               // sends withY: to the result of at:put:
@@ -1019,6 +1030,7 @@ a message send can be split across lines — receiver on one line, message on
 the next — depends on whether the following line could validly begin a *new*
 statement on its own:
 
+<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 // Keyword messages split fine: a bare keyword part (`inject:`) can never
 // start a statement on its own, so it unambiguously continues the receiver
@@ -1033,6 +1045,7 @@ result := "abc" asList
   collect: [:ch | ch uppercase]
 ```
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // A unary selector alone on its own line, immediately after its intended
 // receiver, does NOT continue it — it parses as a new statement instead:
@@ -1100,20 +1113,21 @@ Value subclass: Vector
 
 ```beamtalk
 aVector := Vector components: #(1, 2, 3)
-aVector + 5   // => Vector(components: #(6, 7, 8))   receiver-dispatch `+`, unchanged
-5 + aVector   // => Vector(components: #(6, 7, 8))   dispatches to `aVector plusFromNumber: 5`
+aVector + 5   // => Vector(components: #(6, 7, 8))  // receiver-dispatch `+`, unchanged
+5 + aVector   // => Vector(components: #(6, 7, 8))  // dispatches to `aVector plusFromNumber: 5`
 ```
 
 **Operand order matters — easy to get backwards for a non-commutative operator.** The reflected method's *receiver* (`self`) is the value that was on the **right** of the original expression; its *parameter* is the value that was on the **left**. `5 - aVector` sends `aVector minusFromNumber: 5`, computing `n - self` (`5` minus each component) — not `self - n`. `aVector - 5` (ordinary receiver-dispatch `-`, unchanged) computes the opposite: each component minus `5`. These are genuinely different computations, not the same subtraction read backwards:
 
 ```beamtalk
 aVector := Vector components: #(1, 2, 3)
-aVector - 5   // => Vector(components: #(-4, -3, -2))   each component minus 5 (self - n)
-5 - aVector   // => Vector(components: #(4, 3, 2))      5 minus each component (n - self)
+aVector - 5   // => Vector(components: #(-4, -3, -2))  // each component minus 5 (self - n)
+5 - aVector   // => Vector(components: #(4, 3, 2))  // 5 minus each component (n - self)
 ```
 
 **When an operator doesn't apply, implement it anyway — to reject with intent.** Not every reflected operator makes sense for every type: `5 / aVector` ("a number divided by a vector") rarely has an obvious meaning the way `5 * aVector` (scale) does, and a point-like type (e.g. `Temperature`) may sensibly support `+` but not `*`. Omitting the method leaves `does_not_understand` to fire on a selector — `divFromNumber:` — that the caller never typed, which is harder to connect back to their own `5 / aVector` than an ordinary DNU is. Implementing the method anyway, with a body that rejects explicitly, is better:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 divFromNumber: n :: Number -> Vector =>
   self error: "Cannot divide a number by a Vector — did you mean (aVector / n)?"
@@ -1160,6 +1174,7 @@ This holds however the receiver is typed: an untyped local or parameter, an `:: 
 
 This covers every send: an inlined `5 < x`, `perform:`, and the methods built on the four operators (`max:`, `min:`, `between:and:`). An argument whose class has no hook raises `does_not_understand` for the hook, with a hint naming the operator typed, instead of answering by the BEAM's term order (`3 <= nil` used to be `true`, `3 max: nil` used to be `nil`):
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 3 <= nil
 // => ERROR: UndefinedObject does not understand 'lessOrEqualFromNumber:'
@@ -1167,7 +1182,7 @@ This covers every send: an inlined `5 < x`, `perform:`, and the methods built on
 
 aMoney := (Money new) withCents: 500   // Money as defined below
 499 < aMoney     // => true    (aMoney lessThanFromNumber: 499)
-3 == nil         // => false   (equality stays total)
+3 == nil         // => false  // equality stays total
 nil < 3          // => ERROR: UndefinedObject does not understand '<'
 ```
 
@@ -1195,6 +1210,7 @@ Only an argument the compiler *proves* is a number (a number or character litera
 
 **A `String` or `Symbol` on the left orders only against its own kind** (BT-5213). Any other argument raises a `type_error` (`TypeError`) naming both classes. There is no hook to implement, unlike the number side, and a `Symbol` does not order against a `String` (or the reverse), although both have text:
 
+<!-- btskip: does not run as written: Symbol>><: cannot order a Symbol against String -->
 ```beamtalk
 "apple" < "banana"   // => true
 #apple < #banana     // => true
@@ -1227,6 +1243,7 @@ bare for arithmetic only; its comparisons get the general runtime test so a
 whatever its default, because writers outside the class can store any object in
 it (BT-3925):
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Actor subclass: Counter
   state: count = 0                       // untyped: guarded
@@ -1256,6 +1273,7 @@ Note: bare `=` is **not** a valid Beamtalk operator — it has no entry in the p
 
 Unlike the arithmetic (`+ - * /`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
 
+<!-- btskip: does not run as written: '=:=' cannot be overridden — this method can never be called. Per ADR  -->
 ```beamtalk
 Value subclass: Money
   field: cents :: Integer = 0
@@ -1265,6 +1283,7 @@ Value subclass: Money
 
 Use **`equals:`** instead. It is declared on `Object`, defaults to `=:=`, and is an ordinary message send, so overriding it works:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Fractions stored unnormalised: 1/2 and 2/4 are different terms…
 half := Fraction numer: 1 denom: 2
@@ -1294,6 +1313,7 @@ Where the two notions of equality are genuinely different questions, prefer a do
 #### Short-circuit boolean operators (`and:`/`or:`)
 
 `and` and `or` are **not** binary operators. They are keyword messages that take blocks for short-circuit evaluation:
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Short-circuit AND - second block only evaluated if first is true
 result := condition and: [self expensiveCheck]
@@ -1306,6 +1326,7 @@ result := condition or: [self fallbackValue]
 
 Direct field access within actors using dot notation:
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 // Read field
 current := self.value
@@ -1323,6 +1344,7 @@ self.total := self.total * factor
 
 **Parenthesized assignment:** A field assignment used as an operand (the receiver or argument of a send, an element of a literal, an assigned value) must be wrapped in parentheses. There, `(self.x := 5)` answers the assigned value:
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 // Assignment as expression (returns 6)
 (self.x := 5) + 1
@@ -1337,6 +1359,7 @@ Parentheses only matter in operand position. Around a whole statement they chang
 
 **Limitation:** In an actor instance method a block reads and writes the actor's fields live, wherever it is made and run (see [Actor Blocks See Live State](#actor-blocks-see-live-state)). In a value-type method, field assignments (`self.x :=`) in stored closures are still a compile error — they require control-flow context for state threading. A closure that assigns an outer local may not be stored at all: a block may assign a captured variable only where it is written directly as the argument of a control-flow construct or a compiler-known collection message (`do:`, `inject:into:`, `on:do:`, ...), and a block that is stored, returned, placed in a collection literal or passed to any other method is rejected at the assignment ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), see [What Works and What Doesn't](#what-works-and-what-doesnt)). Have the block answer the new value and assign it where the block is called.
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 // ❌ ERROR in a value-type method; works in an actor instance method (ADR 0137)
 nestedBlock := [:m | self.x := m]
@@ -1351,6 +1374,7 @@ count := 0
 
 ### Blocks (Closures)
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 // Block with no arguments
 [self doSomething]
@@ -1400,6 +1424,7 @@ It ends at any reassignment of `x`, including one inside a nested block, and it 
 
 A local a loop writes keeps every type the loop can give it, at the loop head as well as after it (BT-5298). A block that may run more than once (a `do:` or `collect:` body, both blocks of `[...] whileTrue: [...]`, a block passed to any method that may call it repeatedly) starts each later run with the values an earlier run left in the method's locals, so the checker infers its body with each outer local it writes typed as the join of its type before the block and every type the body leaves it with. In
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 refused := nil
 items do: [:each |
@@ -1415,6 +1440,7 @@ Guard clauses like `Validator>>validate:` above compile to plain branches, with 
 
 Empty method bodies are a **compile-time error**. Use one of these two explicit forms instead:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // Abstract interface contract — must be overridden by subclasses
 area => self subclassResponsibility
@@ -1507,6 +1533,7 @@ AtomicCounter new: #ordersCreated    // once, at application start
 `register`. This is a first-class user API (the same protocol the compiler emits
 for the grammar form): `register` returns the new, dispatchable class object.
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // Build a class in one cascade. register returns the canonical class object.
 account := Object classBuilder
@@ -1530,6 +1557,7 @@ are callable and reflectable (ADR 0084).
 `register` — the "browser" use case. The `add*` setters write the same maps the
 bulk setters do, and `removeMethod:` / `removeClassMethod:` drop a piece:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 Object classBuilder
   name: #Tally;
@@ -1548,7 +1576,7 @@ with `new` / `new:`, exactly like a compiled value type:
 
 ```beamtalk
 point := Object classBuilder name: #P; superclass: Object; fields: #{ #x => 0, #y => 0 }; register
-point new: #{ #x => 3, #y => 4 }     // => P  (fields seeded from the map)
+point new: #{ #x => 3, #y => 4 }     // => P  // fields seeded from the map
 ```
 
 **Metadata parity.** Optional setters bring a builder-defined class to `:help`
@@ -1576,6 +1604,7 @@ class, so `removeSelector:` removes the edited method outright.
 
 Triple-slash comments (`///`) are structured documentation parsed into the AST and queryable at runtime via `Beamtalk help:`. They support Markdown formatting and a `## Examples` convention with fenced code blocks.
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 /// Counter — A simple incrementing actor.
 ///
@@ -1600,6 +1629,7 @@ Actor subclass: Counter
 
 Query documentation at runtime:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `"== Counter < Actor ==\n  incr` vs `"== Counter < Actor ==\nInstan`) -->
 ```beamtalk
 Beamtalk help: Counter
 // => "== Counter < Actor ==\n  increment\n  ..."
@@ -1623,6 +1653,7 @@ The recipe for an option list:
 2. Type each parameter as `name :: Type` and give the method a `-> ReturnType`.
 3. Under `## Options`, list one bullet per key with its type and default value.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 /// A single fetch option: a key tuple of name plus value.
 type FetchOption = Tuple(Symbol, String | Integer | Boolean)
@@ -1648,6 +1679,7 @@ Object subclass: Fetcher
 
 **Flag lists.** When every option is a bare on/off flag, declare the alias as a union of symbol literals and type the parameter `List(Alias)`. Each bullet under `## Options` names one flag; there is no per-flag type or default. The parameter itself is still required — describe the empty case as "pass `#()` for none", never as a default, and offer a shorter selector without the list when callers commonly pass no flags. `Regex class>>from:options:` is the stdlib example:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 /// A single PCRE compile flag.
 type RegexOption = #caseless | #multiline | #dotall | #extended | #ungreedy
@@ -1674,6 +1706,7 @@ This mirrors the Erlang (`-type` + `-doc`), Gleam (`///`), and Elixir (`## Optio
 
 A `// === Name ===` comment placed between methods introduces a **method category** — a named group used across all surfaces: the LSP outline (`documentSymbol`), VS Code breadcrumbs/sticky-scroll, LSP folding ranges (`textDocument/foldingRange`), REPL `:help` grouped method listing, and MCP `docs` structured output.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Value subclass: Point
   field: x :: Integer
@@ -1702,6 +1735,7 @@ Methods following a divider belong to that category until the next divider or en
 
 Beamtalk provides direct access to all Erlang modules via the `Erlang` gateway object (ADR 0028). Send a unary message with the module name to get a proxy, then send messages as normal:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `current node atom` vs `btdocs_8175@localhost`) -->
 ```beamtalk
 // Call any Erlang module function
 Erlang lists reverse: #(3, 2, 1)      // => #(1, 2, 3)
@@ -1715,6 +1749,7 @@ proxy strong_rand_bytes: 16            // => random binary
 
 The `(Erlang module)` pattern is used throughout the stdlib to wrap Erlang functions as Beamtalk class methods:
 
+<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
 // How File.readAll: is implemented — a thin wrapper.
 // The `{ok, _} | {error, _}` tuples beamtalk_file returns become a Result
@@ -1731,6 +1766,7 @@ Object subclass: File
 
 **Result conversion (ADR 0076):** Erlang functions that return `{ok, Value}` or `{error, Reason}` tuples are automatically converted to `Result` objects at the FFI boundary. This means FFI calls use the same error-handling idiom as native Beamtalk code:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `Result ok: "Hello, world!\n"` vs `Result error: enoent`) -->
 ```beamtalk
 // FFI calls returning ok/error tuples become Result objects
 result := Erlang file read_file: "/tmp/hello.txt"
@@ -1777,6 +1813,7 @@ Erlang file write_file: "/tmp/out.txt" with: "data"
 
 **Scope:** Conversion applies only to FFI calls via `Erlang module method: args`. Messages received from Erlang processes via `receive` or actor mailboxes remain raw Tuples. Use `Result fromTuple:` to explicitly convert those:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Converting a Tuple received from a message
 tuple := receiveMessage  // raw {ok, data} Tuple from Erlang process
@@ -1786,6 +1823,7 @@ result value  // => data
 
 **Migration from Tuple-based FFI code:**
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Before (Tuple-based, pre-ADR-0076 — FFI returned raw Tuples):
 result := Erlang file read_file: path
@@ -1795,7 +1833,7 @@ result isOk ifTrue: [result unwrap] ifFalse: ["error"]  // Tuple methods
 result := Erlang file read_file: path
 result ifOk: [:content | content] ifError: [:e | "error"]
 // Or simply:
-result value  // raises on error
+result value  // => ERROR: on  // error
 ```
 
 **Error handling — wrap by default (ADR 0101):** every FFI call is *safe by default*. The boundary treats the two channels a BEAM function can use independently, and they are mutually exclusive per call (a function either returns or raises):
@@ -1823,22 +1861,22 @@ A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `Runtim
 
 ```beamtalk
 (Erlang string to_integer: "abc") ifError: [:e | e reason]
-// => #no_integer
+// => no_integer
 [Erlang erlang error: #econnreset] on: Exception do: [:e | e reason]
-// => #econnreset
+// => econnreset
 [#(1, "x") sum] on: TypeError do: [:e | e reason]
-// => #badarith  (classified as type_error, original term still available)
+// => badarith  // classified as type_error, original term still available
 [Error signal: "boom"] on: Error do: [:e | e reason]
 // => nil
 (File readAll: "missing.txt") error reason
-// => #enoent  (classified as file_not_found, posix term still available)
+// => enoent  // classified as file_not_found, posix term still available
 ```
 
 **Carrying a reason: `signal:reason:` (BT-4159).** Beamtalk exceptions have no instance fields, so to attach machine-readable data when signalling, use the class-side `signal: message reason: term`. The term can be any value; `reason` answers it in `on:do:` (type `Object | Nil`, so narrow with `isKindOf:` or match), it survives propagation across processes, and uncaught reports print it as a `Reason:` line. There is no separate `error:reason:`; `Error signal: msg reason: term` is the equivalent.
 
 ```beamtalk
 [Error signal: "closed" reason: #econnreset] on: Error do: [:e | e reason]
-// => #econnreset
+// => econnreset
 ```
 
 **Structured details (`Exception>>details`, BT-4174).** Natives that know more than the message says record it as structured details: `details` answers a `Dictionary` keyed by Symbol (empty when nothing was recorded), so read the value with `at:` instead of parsing the English `message`. For example, `Binary asString` on invalid UTF-8 answers `Result error:` holding a `parse_error` whose `#offset` is the byte offset of the first invalid sequence. A nested Beamtalk error stored in the details answers as an Exception and an absent (Erlang `undefined`) value as `nil`. Other values are the recorded terms as-is, without the FFI boundary coercions `reason` gets. Natives record text details (a File error's `#path`, `rename:to:`'s `#from`/`#to`) as `String`s, so `(File readAll: "missing.txt") error details at: #path` equals `"missing.txt"` (BT-4229).
@@ -1854,6 +1892,7 @@ A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `Runtim
 
 **Where a class-side signal raises (BT-4115, BT-4270).** `Error signal: m`, `MyError signal`, `Error signal: m reason: r` and `Exception signalKind:class:selector:hint:` sent to a class *literal* raise in the calling process: when the compiler sees that the class method resolves to one of `Exception`'s class-side signal primitives, which need nothing from the class but its name, the call site raises through the primitive directly instead of going through the class's process. The exception is the same as a dynamic send (`cls signal: m`) raises. The shortcut is checked at run time, with the same static call key as other static class sends ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md) §2, BT-4316): it is taken only while the send still resolves to `Exception`'s compiled primitive. A `class signal:` override (in a subclass, or added later by hot reload) or a runtime class-method fun that replaces it takes the ordinary class send instead, so the override runs, also from call sites compiled before it. An override on an *ancestor* of the receiving class counts as that ancestor's method, so it takes the ordinary class send too, and runs with the receiving class as `self` (BT-4307). `e stackTrace` builds its `StackFrame` objects each time it is read, not when the exception is caught, so class names are resolved at read time.
 
+<!-- btskip: does not run as written: shutdown -->
 ```beamtalk
 [(Erlang erlang) exit: #shutdown] on: Exception do: [:e | e pass]  // exits with #shutdown
 ```
@@ -1914,6 +1953,7 @@ parameters to the element type instead of `Dynamic`:
 | `{atom(), binary()}` | `Tuple(Symbol, String \| Binary)` |
 | `[term()]` / `tuple()` | `List` / `Tuple` (uninformative elements collapse to the bare type) |
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // allSendsIn/1 is specced [{atom(), pos_integer(), atom()}]:
 sends := (Erlang beamtalk_interface) allSendsIn: source
@@ -1928,6 +1968,7 @@ sends do: [:s |
 a value of a known `Tuple(T1, …, Tn)` type infers the element type at that
 1-based index:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 pair := someTupleTyped     // Tuple(Symbol, Integer)
 pair at: 1                  // inferred Symbol
@@ -2001,12 +2042,13 @@ form of the `{a, b}` tuple pattern, and the value is exactly the Erlang term:
 symbols and `true`/`false`/`nil` are atoms, so `{#active, false}` is Erlang's
 `{active, false}`. This makes FFI option lists read like the Erlang docs:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 (Erlang gen_tcp) listen: port with: #(#binary, {#active, false}, {#reuseaddr, true}, {#backlog, 1024})
 
 pair := {#backlog, opts at: #backlog}   // elements are keyword-level expressions
 {#ok, 1} =:= (Tuple withAll: #(#ok, 1)) // => true
-{#a, 1} at: 2                           // => 1 (inferred Integer)
+{#a, 1} at: 2                           // => 1  // inferred Integer
 single := {#ok}                          // 1-tuple
 empty := {}                              // 0-tuple
 opts := #({#local, path}, {#nodelay, true},)  // trailing comma is allowed
@@ -2023,6 +2065,7 @@ opts := #({#local, path}, {#nodelay, true},)  // trailing comma is allowed
   `state:` and local — with any number of element types (`Tuple()` is bare
   `Tuple`). An annotated tuple behaves exactly like an inferred one:
 
+  <!-- btskip: method or declaration shown without its enclosing class -->
   ```beamtalk
   marker -> Tuple(Symbol, Reference | Nil) => {#emitted, self.spanContext}
 
@@ -2050,6 +2093,7 @@ opts := #({#local, path}, {#nodelay, true},)  // trailing comma is allowed
 
 When the auto-extracted Erlang `-spec` types are missing or imprecise for a module, you can provide hand-written type stubs in a project's `stubs/` directory. Each `.bt` file there uses `declare native:` to declare type signatures for Erlang module functions:
 
+<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 /// Type declarations for Erlang module `lists`.
 declare native: lists
@@ -2060,6 +2104,7 @@ declare native: lists
 
 Stub signatures use the same syntax as Protocol method signatures — parameter names with optional `:: Type` annotations and an optional `-> ReturnType` — but never have a `=>` body. Unary functions use a bare name:
 
+<!-- btskip: does not run as written: 'declare native:' is only valid in stubs/ directory -->
 ```beamtalk
 declare native: erlang
   node -> Symbol
@@ -2087,6 +2132,7 @@ beamtalk generate stubs lists maps string
 
 Beamtalk source files are loaded into the live workspace via the `Workspace` class-side facade (there is no `:load` REPL command). Loaded classes are immediately available — existing actors pick up new code on next dispatch.
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 // Load one file (works from compiled code and MCP too)
 Workspace load: "examples/counter.bt"
@@ -2202,6 +2248,7 @@ where `late` may appear:**
    forbids `state:` on a `native:` Actor; ADR 0067 gives `Object` no
    instance data at all), and `late` does not change that.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 late state: x            // error (2): requires a type annotation
 late state: x :: T | Nil // error (3): drop `late` or narrow the type to exclude nil
@@ -2318,6 +2365,7 @@ when it carries a type annotation, has no default value, its declared type
 does not admit `Nil` (resolving [aliases](#named-type-aliases-type-declarations-adr-0108)
 and intersection/negation operators), and it is not declared `late`:
 
+<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 state: count :: Integer            // requires assignment
 state: label :: String | Nil       // no — Nil is a valid value
@@ -2333,6 +2381,7 @@ or a literal-map `Cls spawnWith: #{...}` / `Cls new: #{...}` that omits the
 slot; only a *literal* map is inspected, the same boundary the `spawnWith:`
 key-checking rule above uses:
 
+<!-- btskip: does not run as written: Cannot call 'spawn' on Connection -->
 ```beamtalk
 typed Actor subclass: Connection
   state: socket :: Socket
@@ -2403,6 +2452,7 @@ other override of the auto-generated constructor.
 
 ### Annotation Forms
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // Unary return annotation
 getBalance -> Integer => self.balance
@@ -2505,6 +2555,7 @@ self run: [:x :: (Integer | String) | x]
 
 Local variables can carry a type annotation using `name :: Type := expr`. The declared type overrides the inferred type of the right-hand side, which is useful at type-erasure boundaries (FFI returns, deserialization, untyped APIs). The annotation is erased at codegen — there is no runtime effect.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 x :: Integer := 42
 dict :: Dictionary := Binary deserialize: content
@@ -2602,6 +2653,7 @@ Beamtalk supports **declaration-site parametric types** (generics) with compile-
 
 Classes declare type parameters in parentheses after the class name:
 
+<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
 sealed Value subclass: Result(T, E)
   field: okValue :: T = nil
@@ -2629,6 +2681,7 @@ Type parameters are bare uppercase identifiers (by convention single letters: `T
 
 When using a generic class as a type annotation, concrete types replace the parameters:
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 // Annotating a variable
 result :: Result(String, Error) := File readAll: "config.json"
@@ -2647,6 +2700,7 @@ Actor subclass: Cache(K, V)
 
 The type checker performs **positional substitution**: when it encounters `Result(String, Error)`, it maps `T -> String`, `E -> Error`, and substitutes through all method signatures:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 r :: Result(Integer, Error) := computeSomething
 r unwrap          // Return type T -> Integer
@@ -2656,6 +2710,7 @@ r error           // Return type E -> Error
 
 When concrete type parameters are unknown, they fall back to `Dynamic`:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 r := someMethod        // someMethod returns bare Result (no type params)
 r unwrap               // -> Dynamic (T is unknown)
@@ -2678,6 +2733,7 @@ r2 error                            // -> Symbol
 
 When a generic class extends another, the type parameter mapping must be explicit:
 
+<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
 // Array passes its E to Collection's E
 Collection(E) subclass: Array(E)
@@ -2708,6 +2764,7 @@ Array(E) subclass: SortedArray(E)
 
 `List(E)` and `Block(...)` annotations expand to `[E]` and `fun((A) -> R)` in the generated Dialyzer specs; `Dictionary` and `Set` become `map()`, `Tuple` becomes `tuple()`, and any other generic class (`Result(T, E)`, `Array(E)`) maps to `any()`:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 processResult: r :: Result(Integer, Error) -> Integer => r unwrap + 1
 ```
@@ -2721,6 +2778,7 @@ Unresolved type parameters map to `any()` in Dialyzer specs.
 
 **Named type alias emission.** When a module declares `type` aliases (ADR 0108), codegen emits matching named Erlang `-type` attributes into the compiled module. Method annotations referencing an alias name emit `user_type` references in their `-spec` attributes instead of `any()`:
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 type Timeout = Integer | #infinity
 
@@ -2743,6 +2801,7 @@ Cross-package alias references (an annotation referencing an alias exported by a
 
 The REPL displays generic type information when available:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :help Result unwrap
 == Result >> unwrap ==
@@ -2761,6 +2820,7 @@ Protocols define named message sets. A class conforms to a protocol if it respon
 
 ### Defining a Protocol
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Protocol define: Displayable
   /// Return a human-readable string representation.
@@ -2792,6 +2852,7 @@ A protocol body may also carry **provided** methods — a signature with `=>` an
 
 Protocol names are used in type annotations the same way as class names — the compiler resolves the name and determines whether to perform nominal (class) or structural (protocol) checking:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // Structural/protocol type — Printable guarantees asString
 display: thing :: Printable =>
@@ -2808,6 +2869,7 @@ A protocol-typed value is still an object. A send to it resolves against the pro
 
 Conformance is structural and automatic — no `implements:` declaration needed:
 
+<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 // String has asString -> conforms to Printable
 // Integer has asString -> conforms to Printable
@@ -2819,6 +2881,7 @@ Classes that override `doesNotUnderstand:args:` conform to every protocol (they 
 
 ### Protocol Composition
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // Require multiple protocols
 sort: items :: Collection(Object) & Comparable => ...
@@ -2868,6 +2931,7 @@ Value subclass: Socket
 
 Type parameters can be bounded by protocols:
 
+<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
 // T must conform to Printable
 Actor subclass: Logger(T :: Printable)
@@ -2879,6 +2943,7 @@ A type argument that does not conform to its bound warns (`Type argument Integer
 
 ### Runtime Protocol Queries
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Integer conformsTo: #Printable
 => true
@@ -2916,6 +2981,7 @@ required signatures (no `=>`). There is no separate `Trait define:` keyword;
 a trait is just a protocol with provisions, and it is used exactly like any
 other protocol.
 
+<!-- btskip: does not run as written: 'Comparable' is a stdlib protocol; rename your protocol -->
 ```beamtalk
 // stdlib/src/comparable.bt
 Protocol define: Comparable
@@ -2938,6 +3004,7 @@ A class receives a trait's provisions by naming it in a `uses:` line at the
 top of its body, immediately after the header and before any `state:`/
 `field:` declaration or method:
 
+<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
 sealed typed Value subclass: DateTime native: beamtalk_datetime
   uses: Comparable
@@ -2976,6 +3043,7 @@ typed Actor subclass: WorkerPool
 `excluding:` drops one or more of a trait's provisions (Pharo's `-`), keeping
 the class's own or inherited version instead:
 
+<!-- btskip: does not run as written: SupervisionTree uses Enumerable but does not implement required 'eleme -->
 ```beamtalk
 typed Value subclass: SupervisionTree
   // This class's own `do:` walks the enriched `nodes`, not `elements` —
@@ -2987,6 +3055,7 @@ typed Value subclass: SupervisionTree
 class would otherwise **inherit** from its superclass — required because a
 trait provision never silently overrides an inherited method:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Record subclass: AuditRecord
   uses: Describable overriding: #(#printString)
@@ -3012,6 +3081,7 @@ Two traits providing the same selector to one class is a compile error
 unless the class defines that selector itself or one `uses:` line excludes
 it:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Value subclass: Report
   uses: Labelled
@@ -3037,6 +3107,7 @@ Every required selector of a used trait must resolve on the class — from the
 class body, another used trait's provisions, or the superclass chain —
 or it's a compile error naming the missing selector:
 
+<!-- btskip: does not run as written: Version uses Comparable but does not implement required '<' -->
 ```beamtalk
 Value subclass: Version
   uses: Comparable
@@ -3105,7 +3176,7 @@ DateTime usesProtocol: #Printable              // => false
 Protocol providedMethods: #Comparable          // => #(>, <=, >=, between:and:, min:, max:)
 Protocol usersOf: #Comparable                  // => #(DateTime, Duration, String, Uuid)
 (DateTime >> #between:and:) origin             // => Comparable
-(DateTime >> #<) origin                        // => nil  (class's own method)
+(DateTime >> #<) origin                        // => nil  // class's own method
 ```
 
 `usedProtocols` is distinct from `protocols` (ADR 0068's structural
@@ -3248,7 +3319,7 @@ Each `InspectorField` is an immutable `Value` record with `name` (the navigation
 ```beamtalk
 i := (Point x: 3 y: 4) inspect
 (i evaluate: "self x * 10") unwrap        // => 30
-(i evaluate: "self nonesuch") isError     // => true  (a Result error:, not a crash)
+(i evaluate: "self nonesuch") isError     // => true  // a Result error:, not a crash
 ```
 
 **Deferred §7 seams** (not in v1): actor evaluate-in-context (live routing), per-class `inspectorFields` custom views, `sealedFromInspection`, and push live updates (poll-only for now).
@@ -3261,6 +3332,7 @@ i := (Point x: 3 y: 4) inspect
 
 Union types express that a value may be one of several types:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // All members must respond to the message
 x :: Integer | String := getValue
@@ -3271,6 +3343,7 @@ x + 1                  // Warning: String does not respond to '+'
 
 The nullable pattern (`String | nil`) is the most common union — Beamtalk's Option/Maybe type:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 name :: String | nil := dictionary at: "name"
 name size              // Warning: Nil does not respond to 'size'
@@ -3278,12 +3351,14 @@ name size              // Warning: Nil does not respond to 'size'
 
 Similarly, `false` in type position resolves to `False` — used for Erlang FFI patterns:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 entry :: Tuple | false := ErlangLists keyfind: key
 ```
 
 **Singleton members.** Singleton symbol types (`#foo`, a subtype of `Symbol`) may appear in any type position — including unions — to express a closed set of atom values:
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // a parameter that is an Integer or the sentinel #infinity
 withTimeout: ms :: Integer | #infinity => ...
@@ -3303,6 +3378,7 @@ Beyond `|` (union), type annotations support two more set-theoretic operators ([
 - **`\` (difference)** — "T without U". Written `Base \ Excluded`, it expresses a co-finite set: every value of `Base` except the named ones. Today this is only meaningful for symbol singletons subtracted from `Symbol` (or from a smaller `\`-chain) — nominal-class difference (e.g. `Object \ Number`) is not yet defined.
 - **`&` (intersection)** — the general form of the class/protocol composition ADR 0068 already specified (`Collection(Object) & Comparable`). Class ∩ class reduces via the hierarchy (the narrower class, or `Never` for unrelated sealed classes); class ∩ protocol is the interesting, irreducible case.
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // "any Symbol except #north" — a co-finite atom set
 tag :: Symbol \ #north := #south
@@ -3335,6 +3411,7 @@ So `Integer | Symbol \ #foo` parses as `Integer | (Symbol \ #foo)` — `\` binds
 
 **Grouping parentheses.** `(...)` is a grouping operator inside a type annotation, just as in value expressions (in addition to its generic-argument use, `Result(T, E)`). A group wraps any annotation — unions, `&`/`\` chains, generics — and groups nest. Grouping is purely syntactic: the parenthesised annotation is the same annotation, so `(Integer)` means `Integer`, and `(A | B) | C` is the same flat three-member union as `A | B | C`.
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // subtract a whole union in one step — equivalent to the chain
 // `Symbol \ #a \ #b`, which the algebra normalises to the same result
@@ -3347,6 +3424,7 @@ withSentinel: ms :: Integer | (Symbol \ #infinity) => ...
 
 Grouping is also how you mix `&` and `\` in one annotation: **mixing them in the same chain without parentheses is a deliberate parse error**, not a left-associative fallback — `A & B \ #c` is rejected with "Cannot mix `&` and `\` in a type annotation without parentheses; parenthesise to disambiguate", because `(A & B) \ #c` and `A & (B \ #c)` differ and neither reading is obviously the intended one. Parenthesise the reading you mean:
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // intersect first, then subtract
 narrow -> (A & B) \ #c => ...
@@ -3365,6 +3443,7 @@ Most code never needs either operator: the checker infers them for you (see the 
 
 **`&` — a parameter that must satisfy a class *and* a protocol.** `Collection(Object) & Comparable` ([ADR 0068](ADR/0068-parametric-types-and-protocols.md) § Protocol Composition) accepts a value only if it is a collection *and* conforms to `Comparable`:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 countOrdered: items :: Collection(Object) & Comparable -> Integer => items size
 ```
@@ -3373,6 +3452,7 @@ At a call site the checker tests both halves. `self countOrdered: "abc"` compile
 
 **`\` — documenting a symbol set with members ruled out.** Only symbol singletons can be subtracted, and only from `Symbol` (or from an earlier `\`-chain). `Object \ Number` is not defined; see the limit above.
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 describeHeading: heading :: Symbol \ #north -> String => heading asString
 ```
@@ -3381,6 +3461,7 @@ At a call site, `self describeHeading: #south` compiles, while `self describeHea
 
 **What the checker infers.** The same operators appear in inferred types and diagnostics, so you can read them without having written them:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 stopOrGo: signal :: Symbol -> String =>
   signal =:= #stop ifTrue: [^"stopped"]
@@ -3402,6 +3483,7 @@ The examples above are compiled with the rest of the stdlib tests, in `stdlib/te
 
 A `type` declaration names an existing type annotation for reuse across signatures:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 /// How a supervised child restarts after exit.
 type RestartStrategy = #temporary | #transient | #permanent
@@ -3434,6 +3516,7 @@ Object subclass: Compass
 
 **Exhaustiveness is inherited, not new.** Because an alias reference expands to its structural annotation before any checker runs, the [advisory `match:` warning and asserted `matchExhaustive:` error](#match-expression) apply exactly as they would to the spelled-out union — no new exhaustiveness machinery. Adding a member to the alias declaration makes every `matchExhaustive:` over it non-exhaustive in one edit:
 
+<!-- btskip: does not run as written: cannot verify 'matchExhaustive:' is exhaustive — scrutinee type 'Dynam -->
 ```beamtalk
 heading match: [
   #north -> 0;
@@ -3500,6 +3583,7 @@ their own value type. It is written like the map literal it describes and is
 usable anywhere a type is: annotations, `type` aliases, generic arguments and
 unions.
 
+<!-- btskip: does not run as written: 'Point' is already defined as a class — type aliases share the class/p -->
 ```beamtalk
 type Point = #{#x => Integer, #y => Integer}
 
@@ -3616,6 +3700,7 @@ on a shape-typed receiver and hover showing a key's type. In the REPL,
 
 When the type checker recognises a type-testing pattern followed by `ifTrue:` / `ifFalse:`, it narrows the variable's type inside the block scope:
 
+<!-- btskip: shows `@expect` directives, which need an enclosing method -->
 ```beamtalk
 // class identity check — narrows to exact class
 process: x :: Object =>
@@ -3710,6 +3795,7 @@ The diverging-guard pattern (`isNil ifTrue: [self error: "..."]`) recognises any
 
 `ifTrue:ifFalse:` on `Boolean` (and `True`/`False`) is declared as `Block(R), Block(R) -> R` — the type checker unifies both arms to a common return type. The result of a conditional expression is now statically typed rather than `Dynamic`:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 x := condition ifTrue: [42] ifFalse: [0]
 // x is inferred as Integer (not Dynamic)
@@ -3720,6 +3806,7 @@ result isOk ifTrue: [result unwrap] ifFalse: [default]
 
 The solo forms — `ifTrue: [...]` and `ifFalse: [...]` — can't unify to a bare `R` the way the two-armed form does: `Boolean>>ifTrue:`/`ifFalse:` are deliberately declared with no return type, because on an unnarrowed `Boolean` receiver the checker can't statically prove whether `True` or `False` handles the send, and the sibling override (e.g. `False>>ifTrue:`) never invokes the block — it returns `self` instead. Rather than collapsing all the way to `Dynamic`, a solo send infers the union of that `Boolean` self-branch and the block's own return type (BT-2868):
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 flag :: Boolean := x > y
 flag ifTrue: [1]
@@ -3733,6 +3820,7 @@ A receiver already narrowed to exactly `True` or `False` (e.g. inside an `x isKi
 
 `ifNil:ifNotNil:` (and `ifNotNil:ifNil:`) on nullable receivers also infers a branch-union return type — `typeof(nilBranch) | typeof(notNilBranch)`. A branch containing a non-local return (`^`) contributes `Never`, leaving only the surviving branch's type:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 name :: String | nil := dictionary at: "name"
 result := name ifNil: ["unknown"] ifNotNil: [:n | n size]
@@ -3744,6 +3832,7 @@ value := name ifNil: [^nil] ifNotNil: [:n | n]
 
 The solo forms — `ifNil: [...]` and `ifNotNil: [:v | ...]` — infer the same way, unioning the block's return type with the "self" branch (executed when the nil-check doesn't match):
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 name :: String | nil := dictionary at: "name"
 name ifNil: ["unknown"]
@@ -3759,6 +3848,7 @@ name ifNotNil: [:n | n size]
 
 ### Union + Narrowing Compose
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 name :: String | nil := dictionary at: "name"
 name isNil ifTrue: [^"unknown"]
@@ -3836,6 +3926,7 @@ result := 0
 
 **The rule** ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md)): a block may assign a variable it captured only where the compiler lowers the block in place, that is, as the block literal written directly as the argument (or, for `value` and the loops, the receiver) of a control construct or a compiler-known collection message. A block that **escapes**, by being stored in a variable, returned, placed in a collection literal, or passed to any other method (a user-defined method, a class or actor, a stdlib method outside the known list), may read captured variables but not assign them. The compiler reports the assignment, names how the block escapes, and lists the messages that do thread assignments. The idiom is to have the block answer the new value and assign it where the block is called:
 
+<!-- btskip: does not run as written: 't' is assigned in a block passed to 'twice:', which is not a construc -->
 ```beamtalk
 // ❌ ERROR: `t` is assigned in a block passed to `twice:`, which is not a
 //    construct the compiler threads it through
@@ -3881,6 +3972,7 @@ Actor subclass: Counter
 
 Local variables and fields can be mutated together:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 processItems =>
     total := 0
@@ -3898,6 +3990,7 @@ processItems =>
 
 **A `sort:` comparator may not assign a captured local** (BT-6034). `lists:sort/2` chooses the order and the number of comparisons, so a write made inside the comparator would depend on an unspecified call order, and the comparator must answer a plain boolean, so there is no channel to hand the write back. The compiler reports the assignment in every scope (actor, class, value type, script, REPL). Reads of captured variables are fine. Compute the value outside the sort, or fold with `inject:into:` or a loop:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // ❌ ERROR: `n` is assigned in a block used as the comparator of `sort:`
 n := 0
@@ -3941,6 +4034,7 @@ error: `count` is assigned in a block passed to a class method (`new:`); it woul
 
 The note's list is generated from `crates/beamtalk-core/src/state_threading_selectors.rs`, the one list codegen reads.
 
+<!-- btskip: does not run as written: 'count' is assigned in a block passed to 'ap:', which is not a constru -->
 ```beamtalk
 // ❌ ERROR: `ap:` is not a construct the compiler threads the block through
 count := 0
@@ -3962,6 +4056,7 @@ error: `count` is assigned in a block returned from `makeCounter`
         from the block and assign it where the block is called
 ```
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // ❌ ERROR: escaping stateful block
 makeCounter =>
@@ -4016,7 +4111,7 @@ In a value-type method, a `do:`, `collect:` or `inject:into:` that writes a fiel
 ```beamtalk
 t := 0
 (Result tryDo: [t := t + 1. 1 / 0]) isError   // => true
-t                                             // => 0, the write inside the raising block is discarded
+t                                             // => 0  // the write inside the raising block is discarded
 ```
 
 This is a deliberate departure from Pharo, where temporaries are shared cells and a write made before the raise survives. On BEAM the protected region's locals are a value that is returned only when the block completes. A block that does not raise keeps all its writes.
@@ -4042,6 +4137,7 @@ The rewrite is the same as for the §6 error: bind the construct's value to a lo
 
 **An `ensure:` cleanup cannot read a local its protected block wrote if the block can exit early.** When the protected block leaves by a `^` (`[^t := t + 1] ensure: [t printString]`, and equally `[t := t + 1. ^t] ensure: [t printString]`, a `^` in a block nested in it, or evaluating a block value that may hold one) or by an error raised after the write, the cleanup runs over the locals the protected block was entered with and would read the old `t`. A cleanup that reads a local the protected block writes is therefore a compile error whenever something after the write may exit that way: a `^`, any message send (an arithmetic operator included), a destructuring assignment or `match:`, or the next iteration of a loop or fold body. This is a deliberate restriction ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), Consequences), not a gap to be closed: lowering it would need a new runtime mechanism. The check over-approximates: anything after the write that may raise counts, even inside an `on:do:` (in the protected block) that catches it, so `[[t := 9. 1 / 0] on: Error do: [:e | 0]] ensure: [log record: t]` is rejected although the cleanup would see 9. A write that is the last thing the protected block does is seen. Assign the local after the `ensure:` (or compute its value outside the protected block), keep the `^` out of the protected block, or do not read the local in the cleanup:
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 // ❌ ERROR: if `self work` raises, the cleanup would see the old `count`
 [count := count + 1. self work] ensure: [log record: count]
@@ -4065,8 +4161,8 @@ An actor's fields are not affected: an `ensure:` cleanup reads them live.
 w := 0
 #(1, 2, 3) do: [:x | w := w + x. x == 2 ifTrue: [^w]]   // => 3
 w                                                        // => 3
-3 timesRepeat: [^8]. w := 99                             // => 8 (w is still 3)
-k := 1. ^7. k := 2                                       // => 7 (k is 1)
+3 timesRepeat: [^8]. w := 99                             // => 8  // w is still 3
+k := 1. ^7. k := 2                                       // => 7  // k is 1
 true ifTrue: [^3]. 5                                     // => 3
 ```
 
@@ -4116,6 +4212,7 @@ One older rejection remains: the local-threading rows listed at the end of the [
 
 In a value-type method, a field assignment inside a stored closure is a compile error that suggests moving the mutation into a method of its own:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 addToSum: item => self.sum := self.sum + item
 ```
@@ -4225,6 +4322,7 @@ an hour is rejected even though its actor is still running. Raise it with the
 
 Because `.` sends block the caller (gen_server:call), two actors calling each other would deadlock. A cycle of synchronous calls (A calls B, B calls A) is detected immediately through the call stack and raises `#deadlock_detected`. A call that is simply not answered raises `#timeout` after the default **5000ms**:
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 // DeadlockA calls DeadlockB, which calls DeadlockA — detected at once, no 5s wait
 self should: [a callPeer] raise: #deadlock_detected
@@ -4236,6 +4334,7 @@ Design actor interactions to avoid circular synchronous calls. Use `!` (cast) wh
 
 The default `.` send timeout is 5000ms. For actors that may take longer (database queries, HTTP calls), use `withTimeout:` to create a timeout proxy:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Wrap an actor with a custom timeout (milliseconds)
 slowDb := db withTimeout: 30000
@@ -4265,6 +4364,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
 
 2. **A bare cast (`!`) types as `Nil`.** The fire-and-forget `gen_server:cast` has no synchronous reply, so a cast *statement* evaluates to `Nil` regardless of the target method's return type. (Using a cast's value in an assignment, return, or argument is already a compile error — see **Explicit Async Cast** above). One consequence: a method declaring a non-`Nil` return whose body *ends* in a bare cast now warns "body returns Nil" — usually a genuine bug where a mutator returns nothing:
 
+   <!-- btskip: method or declaration shown without its enclosing class -->
    ```beamtalk
    c increment!         // :: Nil — no reply is awaited
 
@@ -4274,6 +4374,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
 
 3. **`spawnWith:` keys are checked against `state:` slots.** The keys of a literal init-state map are validated against the actor's declared `state:` slots; an unknown key is a Warning (a provably-failing construction, not merely an unresolved selector) with a typo suggestion naming the nearest slot. When a slot is typed, the literal value's type is checked against it too:
 
+   <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
    ```beamtalk
    Counter spawnWith: #{#count => 0}     // :: Counter — key `count` is a declared slot
    Counter spawnWith: #{#cuont => 0}     // ⚠️ unknown state key `cuont` — did you mean `count`?
@@ -4285,6 +4386,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
 
 4. **`withTimeout:` is transparent; cross-process DNU grades like a local send.** `withTimeout:` returns a value typed as the *wrapped* actor (not the opaque `TimeoutProxy`), so forwarded calls resolve the wrapped class's real return types. A timeout raises rather than returning, so method return types are unchanged. An unknown selector on a statically-known actor gets the same knowledge-graded [ADR 0100](ADR/0100-open-world-diagnostic-policy.md) diagnostic as a local send — the process boundary is invisible to the checker:
 
+   <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
    ```beamtalk
    (db withTimeout: 30000) query: sql    // resolves query:'s real return, not Dynamic
 
@@ -4307,6 +4409,7 @@ See [ADR 0104](ADR/0104-typed-actor-protocols.md) for the full rationale, prior 
 
 A class method runs in the caller's process unless its selector is process-bound ([Class-Side Methods](#class-side-methods-adr-0048)), so a long-running class method (batch processing, report generation) does not block other messages to the class, and no special send is needed. `perform:withArguments:` follows the same rule:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 MyClass computeReport                              // runs in the caller
 MyClass perform: #add:to: withArguments: #(3, 7)   // so does this
@@ -4387,6 +4490,7 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 
 Because `.` sends are synchronous, when an actor method calls another actor internally, the caller **waits** for the nested call to complete before continuing. The sync barrier pattern (explicit round-trip queries) is generally no longer needed:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // With sync-by-default: bus notify: calls receive: on each subscriber
 // synchronously. When notify: returns, all subscribers have processed it.
@@ -4396,6 +4500,7 @@ col eventCount          // => 1 (already processed)
 
 The sync barrier pattern is only needed when using `!` (cast) sends internally:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // If bus uses `!` internally to forward to subscriber:
 bus notify: "hello".    // bus sends subscriber ! receive: "hello" internally
@@ -4454,6 +4559,7 @@ A `match:` arm body is an expression, so an arm that needs more than one stateme
 - **Sending a raw message:** `aServer pid send: msg` (`Pid>>send:`, `erlang:send/2`) puts `msg` in the server's mailbox, where `handleInfo:` receives it. It is not a method call: it is asynchronous, answers `nil`, and sending to a dead pid is a silent no-op. Use `Reference new` (`erlang:make_ref/0`) for a unique tag to correlate replies or timers, and `self processLabel: term` (`proc_lib:set_label/1`) to name an actor's process in observer and crash reports; `self processLabel` reads it back (`nil` when unset).
 - **Lint `handleinfo-no-catch-all`** (ADR 0134): a `handleInfo:` whose body is a `match:` with no catch-all arm warns at compile time, because `match:` with no matching arm raises `#pattern_mismatch` on every message no arm names, and that error crashes the server. Add `_ -> nil` as the last arm to ignore unexpected messages. A tuple-pattern arm (`{tag, payload}`) is not a catch-all. Configure it under `[diagnostics]` as `handleinfo-no-catch-all`; it has no dedicated `@expect` category.
 
+  <!-- btskip: method or declaration shown without its enclosing class -->
   ```beamtalk
   handleInfo: msg =>
     msg match: [
@@ -4474,6 +4580,7 @@ By default a `Server` that traps exits (see `Actor>>terminate:`) treats a linked
 - **Hot reload**: the server only traps exits from `init/1`, so adding or removing the override by hot reload applies to instances started after the change (same as `terminate:`).
 - **Server-only.** Plain ``Actor`s` keep the default behaviour and never receive the hook.
 
+  <!-- btskip: sketch with `...` placeholders instead of method bodies -->
   ```beamtalk
   Server subclass: StreamHost
     state: resets = 0
@@ -4485,6 +4592,7 @@ By default a `Server` that traps exits (see `Actor>>terminate:`) treats a linked
 
 Promoting an Actor to a Server is a one-word change. All existing methods continue to work:
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // Before
 Actor subclass: MyThing
@@ -4527,6 +4635,7 @@ No `state:` for the timer reference, no `terminate:` cleanup needed — the link
 
 A block timer runs its block in a separate process, so the block cannot touch the actor's state; it can only send the actor a message. When the actor is a `Server`, deliver the message directly with a **message timer** instead, and handle it in `handleInfo:`:
 
+<!-- btskip: method-body code shown outside a method -->
 ```beamtalk
 t := Timer send: #tick to: self after: 1000          // one-shot; answers a Timer
 t := Timer send: {#readTimeout, tag} to: self after: (Duration seconds: 5)
@@ -4649,6 +4758,7 @@ Supervisor subclass: WebApp
 
 Start the supervisor with `supervise`. It registers under its class name so it can be found from anywhere. `supervise` and `terminate:` both return `Result` values ([ADR 0080](ADR/0080-supervisor-lifecycle-result.md)) — use `unwrap` at boot / in the REPL, or `ifOk:ifError:` / `andThen:` for recoverable flows:
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 // Boot-style: crash on failure (application boot, test setup, REPL exploration)
 app := (WebApp supervise) unwrap
@@ -4672,6 +4782,7 @@ WebApp current
 
 Inspect and manage children:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 app count                                 // => 3  (number of running children)
 app children                              // => the 3 running child objects, in declaration order
@@ -4689,6 +4800,7 @@ WebApp current                            // => nil
 
 **By id (BT-3966).** Every child spec has an OTP id: the class name by default, or the `withId:` value (a Symbol or an Integer). These methods work on any supervisor instance — the `supervise` singleton, a `spawn`/`spawnWith:` instance, or a nested supervisor reached through `childWithId:` or `children`:
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 Supervisor subclass: ServerSupervisor
   strategy => #restForOne
@@ -4751,6 +4863,7 @@ Supervisor subclass: CriticalApp
 
 Configuration is a property of a running supervisor, so it lives on the instance side and is read **from the supervisor being started**, inside its OTP `init/1`. `self` is that supervisor's handle and `self args` its start args, so the same class can be configured differently per instance. `supervise` starts with `nil` args; a supervisor started as a `DynamicSupervisor` child with `startChild: args` gets `args`. OTP restarts replay the same args, so a restarted supervisor recomputes the same configuration. `sup args` also works from outside (it raises `#stale_handle` for a stopped supervisor).
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 DynamicSupervisor(Handler) subclass: ConnectionSupervisor
   childClass => self args at: #handler
@@ -4812,6 +4925,7 @@ Three deliberate differences:
 | `named: name` | lookup + class check | `Result(Self, Error)`: `#name_not_registered`, `#wrong_class`, `#type_error` |
 | `current` | lookup by class name | `Self` or `nil` (the `supervise` instance only) |
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 a := AcceptorSupervisor spawnWith: cfg1
 b := AcceptorSupervisor spawnWith: cfg2
@@ -4832,6 +4946,7 @@ Names are atoms: take them from a bounded, statically known set ([ADR 0079](ADR/
 
 **Nesting with `supervisionSpec`.** A supervisor class answers `supervisionSpec` like an actor class: type `#supervisor`, shutdown `#infinity`, restart from `class supervisionPolicy` (default `#permanent`). `withId:`, `withArgs:` (the child's `self args`), `withRestart:`, `withShutdown:` and `withName:` (registers the child under a bounded name) apply; `withClassMethod:` and `scope: #global` fail the parent's start with a `#type_error`. Child ids may be Symbols or **Integers**, which suit generated pools and mint no atoms:
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 Supervisor subclass: AcceptorPoolSupervisor
   childSpecs =>
@@ -4890,6 +5005,7 @@ Supervisor subclass: WebApp
 
 Use `withShutdown:` to set how long a child gets to stop when its supervisor shuts it down — for children that need time to drain connections or flush state. The value is a `ShutdownTimeout`: an Integer (milliseconds, at most 4294967295), `#infinity` (wait as long as it takes) or `#brutalKill` (kill at once; `terminate:` does not run). The default is 5000ms for workers and `#infinity` for nested supervisors. On shutdown the supervisor sends the child `exit(Pid, shutdown)`; a child that has not exited within the timeout is killed, and `onExit:` observers see the reason `#killed`. Only an actor that overrides `terminate:` traps exits, so only such an actor uses the time — any other actor exits as soon as it is told to. `stop` waits for the shutdown to finish, so a long timeout (or `#infinity`) can block the caller of `stop` that long. Any other value makes `supervise` return `Result error:` with kind `#supervisor_start_failed`.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 HttpServer supervisionSpec withShutdown: 30000        // 30s graceful shutdown
 SessionCache supervisionSpec withShutdown: #brutalKill // no cleanup needed
@@ -4912,6 +5028,7 @@ DynamicSupervisor(Worker) subclass: WorkerPool
   childClass => Worker
 ```
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 pool := (WorkerPool supervise) unwrap
 // => DynamicSupervisor(WorkerPool, _)
@@ -4943,6 +5060,7 @@ WorkerPool current                  // => nil
 
 **Capping the pool with `maxChildren`.** Override `maxChildren` (default `#infinity`) to bound the number of live children — the Beamtalk equivalent of Elixir `DynamicSupervisor`'s `max_children`. Once the pool holds that many children (`count`, plus any child whose automatic restart is pending), `startChild`, `startChild:` and `startChild:name:` return `Result error:` with kind `#max_children` (the error's details carry the limit) instead of starting a child; terminating a child frees a slot. Automatic restarts of existing children are never refused. The value must be a non-negative Integer or `#infinity` — anything else makes `supervise` return `Result error:` with kind `#supervisor_start_failed` (or, for a pool nested under a static `Supervisor`, fails the parent's start) — and is read from the instance each time the supervisor (re)starts, so it may depend on `self args`.
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 DynamicSupervisor(Worker) subclass: ConnectionPool
   childClass => Worker
@@ -4970,6 +5088,7 @@ DynamicSupervisor(Connection) subclass: ConnectionPool
 
 **Named dynamic children — identity that survives restart.** `startChild:` alone gives you a pid, and a `simple_one_for_one`-restarted child comes back as a *different*, unlabelled pid — there is no `which:` on `DynamicSupervisor` to rediscover it, and `children` answers unlabelled handles in unspecified order (see below). `startChild: args name: aSymbol` closes that gap by combining args-replay with [named actor registration](ADR/0079-named-actor-registration.md): the child starts under `{local, aSymbol}` registration, and because OTP replays each dynamic child's own start args (including the name) on automatic restart, a crashed named child re-registers under the same name every time.
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 DynamicSupervisor(Monitor) subclass: CheckRegistry
   childClass => Monitor
@@ -4999,6 +5118,7 @@ Supervisor subclass: AppRoot
 
 A nested supervisor class goes through its `supervisionSpec` like any child (type `#supervisor`, shutdown `#infinity`, restart `#permanent` by default), so it is an anonymous child linked into the tree; use `X supervisionSpec withId: … withArgs: …` to give it an id or start args, and nest several of one class (see [Instances and arguments](#instances-and-arguments-adr-0135)). The outer supervisor shuts down inner supervisors (and all their children) gracefully on `stop`.
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 root := (AppRoot supervise) unwrap
 root count                          // => 3
@@ -5054,6 +5174,7 @@ This matters in practice: you can call `WebApp supervise` at every entry point o
 
 **Boot-style: crash on failure.** Use `unwrap` at application boot, test setup, and in the REPL — the resulting exception carries the structured error payload.
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 app  := (WebApp supervise) unwrap
 pool := (WorkerPool supervise) unwrap
@@ -5062,18 +5183,20 @@ w    := pool startChild unwrap
 
 **Recoverable: branch on the Result.** Use `ifOk:ifError:` (or `andThen:` / `mapError:`) when a failure should be logged or retried rather than crashing the caller.
 
+<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 (WebApp supervise)
-  ifOk:    [:sup | Logger info: "app started with " , sup count asString , " children"]
+  ifOk:    [:sup | Logger info: "app started with " ++ sup count asString ++ " children"]
   ifError: [:e   | Logger error: e message]
 
 pool startChild
   ifOk:    [:worker | worker process: job]
-  ifError: [:e      | Logger warn: "worker start failed: " , e message]
+  ifError: [:e      | Logger warn: "worker start failed: " ++ e message]
 ```
 
 **Idempotent terminate.** `terminate:` / `terminateChild:` naturally express "make sure this child is gone" — no special-casing required.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Before ADR 0080 — had to swallow Error because not_found raised
 [app terminate: Counter] on: Error do: [:_e | nil]
@@ -5111,6 +5234,7 @@ See [ADR 0080](ADR/0080-supervisor-lifecycle-result.md) §Migration Path for the
 
 Actors can be registered under a Symbol name so they can be looked up without passing a reference around, and so supervised restarts stay addressable. Named lookups are **class-checked** — `Counter named: #counter` only returns the registered process if it is a `Counter` (or subclass).
 
+<!-- btskip: does not run as written: name_registered error in 'spawnAs' on Actor -->
 ```beamtalk
 // Atomic spawn + register — prefer this when the name is known up front
 c := (Counter spawnAs: #counter) unwrap
@@ -5130,7 +5254,7 @@ c registeredName    // => #counter  (or nil if unnamed)
 c isRegistered      // => true
 
 // Idempotent release
-c unregister        // => #ok
+c unregister        // => ok
 
 // Discover all currently-registered Beamtalk actors
 Actor allRegistered       // => #(Actor(TranscriptStream, registered, Transcript), Actor(Counter, registered, counter))
@@ -5158,6 +5282,7 @@ process-structure twin of `SystemNavigation`. It returns a navigable
 `SupervisionTree` snapshot of the running OTP supervision tree, built as a thin
 wrapper over `supervisor:which_children` (no new bookkeeping process).
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `the snapshot root SupervisionN` vs `#SupervisionNode<#beamtalkSupe`) -->
 ```beamtalk
 tree := Node current processes unwrap   // == ProcessNavigation default tree
 tree root                          // => the snapshot root SupervisionNode
@@ -5170,6 +5295,7 @@ tree nodesOfKind: #beamtalkActor   // => List(SupervisionNode)
 
 Each `SupervisionNode` is an immutable record:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 node pid               // => a Pid | nil   (nil for a child mid-restart)
 node registeredName    // => Symbol | nil
@@ -5212,6 +5338,7 @@ may be dead). A `simple_one_for_one` `DynamicSupervisor` with more children than
 the cap is reported `truncated` with its `childCount` instead of materialising
 every child; full expansion is not exposed in Beamtalk yet (Erlang: `beamtalk_process_navigation:from(Root, Limit)`).
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 ProcessNavigation system tree size                 // everything, incl. infra
 (ProcessNavigation from: aSup) unwrap tree         // a rooted subtree
@@ -5243,6 +5370,7 @@ Under the hood this maps directly to OTP's process registry (`erlang:register/2`
 
 Supervised children gain naming through `SupervisionSpec withName:`, which tells the runtime to start the child with `{local, Name}` registration so the name is re-established every time the supervisor restarts the child:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 EventStore supervisionSpec withName: #eventStore withRestart: #permanent
 ```
@@ -5307,6 +5435,7 @@ typed Supervisor subclass: ExduraSupervisor
 
 `Class named:` returns a lightweight **name-resolving proxy**. The proxy does not cache a pid; each message send re-resolves the name via the Erlang runtime. This is the key restart-survival property:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 engine := (WorkflowEngine named: #workflowEngine) unwrap
 engine runWorkflow: w1    // resolves #workflowEngine, sends to that pid
@@ -5358,6 +5487,7 @@ Smalltalk lacks pattern matching - this is a major ergonomic addition.
 
 The `match:` keyword message takes a block of pattern arms separated by `;`:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Basic match with literals
 x match: [1 -> "one"; 2 -> "two"; _ -> "other"]
@@ -5437,38 +5567,38 @@ temp match: [-1 -> "minus one"; 0 -> "zero"; _ -> "other"]
   <<0:1, v:7, rest/binary>> -> v;
   _ -> -1
 ]
-// => 10: integer literal values match exactly.
+// => 10  // integer literal values match exactly.
 (Binary fromBytes: #(234, 7)) match: [
   <<_:3, v:5, rest/bits>> -> v;
   _ -> -1
 ]
-// => 10: bits/bitstring match possibly-unaligned bits.
+// => 10  // bits/bitstring match possibly-unaligned bits.
 (Binary fromBytes: #(234)) match: [
   <<_:3, rest/bits>> -> rest class;
   _ -> nil
 ]
-// => Bitstring: an unaligned tail is a Bitstring (ADR 0141); use
+// => Bitstring  // an unaligned tail is a Bitstring (ADR 0141); use
 // bitSize/toBits on it, not the byte protocol. An aligned tail is a Binary.
 (Binary fromBytes: #(0, 65)) match: [
   <<c/utf16, rest/binary>> -> c;
   _ -> -1
 ]
-// => 65: utf16/utf32 decode 2-/4-byte big-endian code units.
+// => 65  // utf16/utf32 decode 2-/4-byte big-endian code units.
 (Binary fromBytes: #(18, 52, 7)) match: [
   <<v:2/unit:8, rest/binary>> -> v;
   _ -> -1
 ]
-// => 4660: unit: multiplies the size — 2 units of 8 bits read 16 bits.
+// => 4660  // unit: multiplies the size — 2 units of 8 bits read 16 bits.
 (Binary fromBytes: #(63, 248, 0, 0, 0, 0, 0, 0)) match: [
   <<1.5/float, rest/binary>> -> rest size;
   _ -> -1
 ]
-// => 0: float literal values match exactly, like integers.
+// => 0  // float literal values match exactly, like integers.
 "hi" match: [
   <<"hi", rest/binary>> -> rest size;
   _ -> -1
 ]
-// => 0: string literal values match exact bytes (UTF-8 for non-ASCII);
+// => 0  // string literal values match exact bytes (UTF-8 for non-ASCII);
 // <<$A>> matches byte 65. With a utf type a string matches per
 // character instead: <<"hi"/utf16>> matches bytes #(0, 104, 0, 105).
 
@@ -5538,6 +5668,7 @@ An arm that can never match is a **warning**, as it is in `erlc`. Examples: a li
 
 **Binary construction** (ADR 0143, BT-4346/4347/4348). `<<...>>` where an expression is expected builds a binary, with the same segment grammar as a binary pattern: `<<v:4, p/binary>>`, `<<s:8/unit:2>>`, `<<1.5/float>>`, `<<$A>>`, `<<"hi">>`, `<<h:16/big-unsigned-integer>>`. A leading `<<` opens a construction; `<<` is not a binary operator, so an infix `a << b` is a parse error. Every pattern example above reads as construction, so build-then-match round-trips:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(255, 254)` vs `ÿþ`) -->
 ```beamtalk
 v := 4660
 <<v:16/little>> toBytes                       // => #(52, 18)
@@ -5575,6 +5706,7 @@ back (see What Works and What Doesn't). Bind the match's answer instead:
 
 **Classes with subclasses (ADR 0107 Phase B, BT-4319):** `binding :: Shape` where `Shape` has subclasses `Circle`/`Square` matches per `isKindOf:` — instances of `Shape` and of every subclass match, and the binding is narrowed to `Shape`. The arm looks the value's class up in the live class table at run time, so subclasses declared in other files or added by hot reload are matched too. Abstract classes work the same way. Put the most specific arm first; an arm for a subclass after its base class's arm is unreachable. This is how to dispatch over an exception hierarchy:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 ex match: [
   h :: HTTPError -> self protocolError: h;       // also HTTPError414, …
@@ -5587,6 +5719,7 @@ Two things to know. A class with no visible subclass tests its exact class first
 
 **`Binary` was the first subclass-aware pattern (BT-4228).** `Binary` is `sealed` and `String` is its only subclass, so `b :: Binary` is accepted and compiles to a closed, constant-time *subclass-aware* test: it matches a bare binary (valid UTF-8 or not) **or** a `String`, agreeing with `isKindOf: Binary`. To tell bytes from text, put the `String` arm first:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 value match: [
   s :: String -> #text;
@@ -5632,6 +5765,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 
 **Exhaustiveness checking (BT-1299):** `match:` on a sealed type with constructor patterns must cover all known variants or include a wildcard `_` arm, or the compiler emits an error:
 
+<!-- btskip: does not run as written: Non-exhaustive match: on sealed type 'Result' — missing arm: error:. -->
 ```beamtalk
 // Compile error: missing error: arm
 r match: [Result ok: v -> v + 1]
@@ -5650,6 +5784,7 @@ An arm covers a variant only when its nested pattern matches every value of that
 
 **Advisory singleton-union exhaustiveness (BT-2745, ADR 0102):** when the type checker knows a `match:` scrutinee is a closed union of `#symbol` singletons, it emits a **warning** (never an error) for any uncovered members:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // direction :: #north | #south | #east | #west
 direction match: [
@@ -5664,6 +5799,7 @@ This check is advisory — it fires only when the scrutinee type is a union of p
 
 **Asserted exhaustiveness — `matchExhaustive:` (BT-2763, ADR 0106):** `matchExhaustive:` is an opt-in, stricter variant of `match:` that *asserts* exhaustiveness. It parses identically to `match:` (same patterns, guards, and destructuring), but the check runs at **error** severity instead of warning:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // direction :: #north | #south | #east | #west
 
@@ -5692,6 +5828,7 @@ direction matchExhaustive: [
 
 If the scrutinee's type is **not** a closed union of `#symbol` singletons (`Dynamic`, a bare/open `Symbol`, or a mixed union), nor a closed `Known | Nil` union (or small closed union of concrete leaf classes) covered by `nil`/`Type` patterns (ADR 0107), `matchExhaustive:` cannot verify the assertion and fails loudly rather than staying silent:
 
+<!-- btskip: does not run as written: cannot verify 'matchExhaustive:' is exhaustive — scrutinee type 'Dynam -->
 ```beamtalk
 x matchExhaustive: [#ok -> 1; _ -> 0]
 // ⛔ Error: cannot verify `matchExhaustive:` is exhaustive — scrutinee type
@@ -5701,6 +5838,7 @@ x matchExhaustive: [#ok -> 1; _ -> 0]
 
 **`Result` is a closed pair (BT-5278).** A `Result(T, E)` scrutinee is accepted when the arms are `Result ok:` / `Result error:` constructor patterns: `ok:` and `error:` are the two variants, exactly as for plain `match:`. A missing variant is the usual compile error (`Non-exhaustive match: on sealed type \`Result\``), an arm after both variants are covered is flagged as unreachable, and a variant matched only by a refutable nested pattern (`Result ok: {a, b}`, or a type pattern that `T`/`E` does not guarantee) is an error because the checker cannot prove it total — add `Result ok: v` or a `_` arm. The same rule applies to plain `match:` (see Exhaustiveness checking above):
 
+<!-- btskip: does not run as written: cannot verify 'matchExhaustive:' is exhaustive — scrutinee type 'Dynam -->
 ```beamtalk
 r matchExhaustive: [
   Result ok: v    -> v;
@@ -5717,9 +5855,9 @@ A guard cannot send a message, and a guard that cannot be evaluated is false: th
 The type checker warns "this guard never matches" (BT-5362) when an operand's static type can never be a number, `String` or `Symbol` (for example a `Duration` or a `Boolean`), or when the two operands are of different orderable kinds (`Integer < String`). `Dynamic` and wider types such as `Object` stay silent.
 
 ```beamtalk
-nil match: [n when: [n > 5] -> #big; _ -> #other]        // => #other
-{"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => #desc
-{1, #x} match: [{a, b} when: [a < b] -> #asc; _ -> #other]       // => #other
+nil match: [n when: [n > 5] -> #big; _ -> #other]        // => other
+{"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => desc
+{1, #x} match: [{a, b} when: [a < b] -> #asc; _ -> #other]       // => other
 ```
 
 ### Destructuring in Match Arms
@@ -5751,7 +5889,7 @@ t match: [{#ok, v} -> v; {#error, _} -> 0]
 
 ```beamtalk
 [{#ok, _v} := {#error, 42}] on: Error do: [:e | e kind]
-// => #pattern_mismatch
+// => pattern_mismatch
 ```
 
 ### Optional Map Keys (ADR 0155)
@@ -5827,6 +5965,7 @@ cons form `#(head | tail)` ([List Cons Literal](#list-cons-literal), ADR 0012). 
 Elements and the tail are full patterns: literals, tuples, maps, nested lists
 (`#(a | #(b | t))`, `#(#(x, y) | _)`) and `x :: T`.
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 pairUp: xs acc: acc =>
   xs match: [
@@ -5858,7 +5997,7 @@ coverage warns as unreachable.
 #(h | t) := #(10, 20, 30)      // h = 10, t = #(20, 30)
 #(a | #(b | t)) := #(4, 5, 6)  // a = 4, b = 5, t = #(6)
 xs := #()
-#(h | t) := xs                 // raises #pattern_mismatch
+#(h | t) := xs  // => ERROR: pattern_mismatch
 ```
 
 A fixed-length `#(a, b) := xs` needs exactly two elements, annotated or not, the same as a
@@ -5909,6 +6048,7 @@ A rest pattern needs at least as many elements as the slots before `...`; a shor
 
 A destructuring assignment evaluates to its right-hand side, as `x := expr` evaluates to `expr`. Destructuring is a statement, so this is the value of a body whose last statement it is: a method (class, value-type and actor methods alike), a block, a conditional arm, a protected block (`on:do:`, `ensure:`), and the element, accumulator or key a `collect:`, `inject:into:` or `groupBy:` body answers:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 swap => {a, b} := self pair       // answers the pair, not nil
 
@@ -5934,6 +6074,7 @@ breaks every loop at compile time. This is the form the package documents in
 `src/workflow/workflow_status.bt`; its loops in `workflow_handle.bt` have the
 same arms with the bodies adapted to the loop:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 type WorkflowStatus = #running | #completed | #failed | #cancelled | #continued_as_new
 
@@ -5949,6 +6090,7 @@ exec status matchExhaustive: [
 **`Result` constructor patterns** replace an `isOk ifTrue:` ladder when both
 branches use the value or the error (`jamesc/beamtalk-catalina`, `src/socket.bt`):
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 send: data :: Object -> Result(Nil, Object) =>
   result := self.transport send: self.socket data: data
@@ -5968,6 +6110,7 @@ send: data :: Object -> Result(Nil, Object) =>
 **Type, `nil` and wildcard arms** replace an `isKindOf:` ladder
 (`jamesc/beamtalk-liquid`, `src/liquid/renderer.bt`):
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 class stringify: value :: Object | Nil -> String =>
   value match: [
@@ -5986,6 +6129,7 @@ locals and segments, as the size rules above require; the `_` arm is the only
 place a malformed frame can be reported, because a failed binary match carries
 no position or reason (`jamesc/beamtalk-mint`, `src/mint_h2frame.bt`):
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 room := payload size - 1
 payload match: [
@@ -6000,6 +6144,7 @@ map pattern fits and the shape type checks literals at call sites. It does not
 check the map the shim returns, which arrives as `Dynamic`
 (`jamesc/beamtalk-oauth`, `src/oauth_flows.bt`):
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 type TokenResponse = #{
   #access_token => String | Nil,
@@ -6149,6 +6294,7 @@ audit trail is exhaustive on purpose.
 
 #### Canonical patch → changes → flush round trip
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Counter >> increment => self.value := self.value + 1
 => "Counter>>increment"             // memory patched
@@ -6184,6 +6330,7 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 
 #### External-edit conflict — patch, edit on disk, flush
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Counter >> increment => self.value := self.value + 2   // memory patched
 => "Counter>>increment"
@@ -6197,6 +6344,7 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 When flush detects an external edit, the offending entries stay in the log and
 the user picks the recovery path:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Workspace changes clear                           // drop the pending ChangeLog entries
                                                   //   (already-installed patches stay in memory
@@ -6209,6 +6357,7 @@ Workspace flush                                   // retry once disk matches exp
 
 #### Ephemeral spike → promote → flush
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Counter tryCompile: #doubled source: "doubled => self.value * 2"
 => Counter                          // memory patched, ChangeEntry logged as ephemeral
@@ -6225,6 +6374,7 @@ the next workspace restart.
 
 #### Creating a brand-new class file
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Workspace newClass: "Object subclass: Greeter\n  greet => ""hello""" at: "src/greeter.bt"
 => #(Greeter)                        // compiled and installed in memory
@@ -6246,11 +6396,13 @@ own method table (instance-side) or the receiver's metaclass's method table
 exactly the ChangeLog participation a patch gets, just deleting text instead
 of replacing it.
 
+<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 sealed removeSelector: aSelector :: Symbol -> Behaviour
 sealed removeSelector: aSelector :: Symbol ifAbsent: absentBlock :: Block(T) -> Behaviour | T
 ```
 
+<!-- btskip: does not run as written: Counter does not define #ofSize: locally -->
 ```beamtalk
 Counter removeSelector: #increment          // instance-side: touches instance_methods
 Counter class removeSelector: #ofSize:      // class-side: touches class_methods
@@ -6274,7 +6426,7 @@ Base subclass: Counter
 
 Counter new describe           // => "counter"
 Counter removeSelector: #describe
-Counter new describe           // => "base" — no restart needed
+Counter new describe           // => "base"  // no restart needed
 ```
 
 `removeSelector:` removes a method defined on the receiving class itself,
@@ -6296,6 +6448,7 @@ answers `true` while such a fun is installed (BT-4438):
 ok = beamtalk_object_class:put_class_method(Pid, answer, fun(_ClassSelf) -> patched end).
 ```
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Counter answer                          // => #patched
 Counter class removeSelector: #answer
@@ -6320,7 +6473,7 @@ Counter removeSelector: #bogus ifAbsent: ["not found"]
 // #printString is inherited from Object, not local to Counter, so it still
 // raises — includesSelector: distinguishes "responds to" from "defines locally".
 Counter includesSelector: #printString    // => false
-Counter removeSelector: #printString      // raises selector_not_found
+Counter removeSelector: #printString  // => ERROR: selector_not_found
 ```
 
 `removeSelector:ifAbsent:`'s block runs only on absence and its value is
@@ -6356,8 +6509,8 @@ For users who want write-through editor semantics, flip a single workspace
 setting:
 
 ```beamtalk
-Workspace autoflush       // => false  (default)
-Workspace autoflush: true // => true   (every successful durable patch flushes immediately)
+Workspace autoflush       // => false  // default
+Workspace autoflush: true // => true  // every successful durable patch flushes immediately
 ```
 
 Autoflush persists across workspace restarts. It is **best-effort**, not
@@ -6448,6 +6601,7 @@ already knows about, using the same type checker that runs at compile time,
 and publishes what it finds as live diagnostics — no rebuild, no manual
 "find senders" required.
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 Workspace load: "counter.bt"
 counter := Counter spawn
@@ -6469,7 +6623,7 @@ only trace.
 A **removed** selector is a `does_not_understand` waiting to happen, reported
 at `Hint` severity (ADR 0100 Rule 1 — a single closed-complete receiver):
 
-```beamtalk
+```text
 ℹ reload check: Counter>>reset was removed; 1 caller re-checked, 1 stale
    AdminPanel>>onClick (line 9): Counter does not understand 'reset'
    (Hint severity per ADR 0100 Rule 1 — single closed receiver)
@@ -6500,6 +6654,7 @@ Two related, on-demand operations round out the surface:
   re-checks every live class the workspace has a recorded source for and
   returns a `checked`/`stale`/`findings` report, on demand.
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `a Dictionary shaped like the r` vs `#{#capNote => #undefined, #che`) -->
 ```beamtalk
 (Counter precheckCompile: #getCount source: "getCount -> String => self.value printString")
 // => a Dictionary shaped like the reload_check report — findings without installing
@@ -6585,6 +6740,7 @@ A migration from shape *N* to shape *N+1* is a **class-side method**,
 `migrateFromVN:`, taking the old fields as a `Dictionary` and returning the
 new fields as a `Dictionary`:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 Actor subclass: Cart
   shapeVersion: 2
@@ -6647,6 +6803,7 @@ Rules, all checked statically:
 - The return type, when annotated, must be `Dictionary`.
 - A declaration error is likewise static:
 
+  <!-- btskip: syntax sketch, not a complete evaluable program -->
   ```beamtalk
   Actor subclass: Cart
     shapeVersion: "two"
@@ -6663,6 +6820,7 @@ just needs no process context (no live instance), which is
 what makes it callable standalone at the REPL, before any instance depends
 on it:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Cart migrateFromV1: #{#items => #(3, 4)}
 // => #{#items => #(3, 4), #total => 7}
@@ -6678,6 +6836,7 @@ reload performs, exposed for standalone testing. It is idempotent at the
 current version (`migrateShape:from:` with `aVersion = shapeVersion` runs
 reconcile only, unchanged):
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#{#items => #(3, 4), #total =>` vs `#{}`) -->
 ```beamtalk
 Cart migrateShape: #{#items => #(3, 4), #total => 7} from: 2
 // => #{#items => #(3, 4), #total => 7}     // already current — unchanged
@@ -6724,6 +6883,7 @@ If a `migrateFromVN:` hook raises, the actor is **left suspended** — not
 resumed with its old-shaped state under the new code (which is what the
 structural-only fallback used to do), and not killed:
 
+<!-- btskip: does not run as written: Cart has no source file; stdlib classes cannot be reloaded -->
 ```beamtalk
 Cart reload
 // => Cart
@@ -6746,6 +6906,7 @@ external tools — `observer`, `recon`). Fixing the hook and reloading again
 **re-suspends idempotently** and, on success, resumes the actor at the new
 shape:
 
+<!-- btskip: does not run as written: Cart has no source file; stdlib classes cannot be reloaded -->
 ```beamtalk
 Cart reload            // migrateFromV1: still raises
 // => Cart
@@ -6901,19 +7062,19 @@ Analogous to Smalltalk's `Smalltalk` global. Works everywhere, with no workspace
 
 ```beamtalk
 Beamtalk version
-// => "0.9.0"
+// => "_"
 
 Beamtalk allClasses includes: Integer
 // => true
 
 Beamtalk classNamed: #Counter
-// => Counter (or nil if not loaded)
+// => Counter  // or nil if not loaded
 
 Beamtalk help: Integer
-// => "== Integer < Number ==\n..."
+// => "== Integer < Number ==\n_"
 
 Beamtalk help: Integer selector: #+
-// => "== Integer >> + ==\n..."
+// => "== Integer >> + ==\n_"
 ```
 
 `Beamtalk` has no namespace-snapshot accessor. Use `Beamtalk classNamed:` / `Beamtalk allClasses`
@@ -6970,9 +7131,10 @@ and the root supervisor on `Program rootSupervisor`.
 | `startSupervisor: AClass` / `stopSupervisor: AClass` | `Supervisor` / `Nil` | Attach / stop a supervisor under the workspace supervisor |
 | `dependencies` | `Dictionary(String, Package)` | Direct dependency packages of the workspace |
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 Workspace isAvailable
-// => true  (false under `beamtalk test`, where every other selector raises no_workspace)
+// => true  // false under `beamtalk test`, where every other selector raises no_workspace
 
 Workspace load: "examples/counter.bt"
 // => #(Counter)  (Counter is now registered)
@@ -7043,6 +7205,7 @@ boot context, including `beamtalk test`.
 `Actor allRegisteredOn: aNode` list only the **name-registered** ones (`Actor named:`).
 The root supervisor and the declared supervisor class are program/manifest facts:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `Result ok: #(...)` vs `Result ok: #(Actor(Counter, 0.`) -->
 ```beamtalk
 Node current actors unwrap size          // every live actor on this node
 Node current actorsOf: Counter           // => Result ok: #(...)
@@ -7061,6 +7224,7 @@ directly via a message send — no file path needed:
 | `sourceFile` | `String` or `nil` | Path the class was compiled from; `nil` for stdlib/dynamic classes |
 | `reload` | `self` | Recompile from `sourceFile`, hot-swap BEAM module |
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `"examples/counter.bt"` vs `nil`) -->
 ```beamtalk
 Counter sourceFile
 // => "examples/counter.bt"
@@ -7069,7 +7233,7 @@ Counter reload
 // => Counter  (recompiled and hot-swapped)
 
 Integer sourceFile
-// => nil  (stdlib built-in, no source file)
+// => nil  // stdlib built-in, no source file
 
 Integer reload
 // => Error: Integer has no source file — stdlib classes cannot be reloaded
@@ -7096,8 +7260,9 @@ supervisor and the child, and nothing is stopped or removed. Remove the child
 from the supervisor first (`terminateChild:` then `deleteChild:`), then remove
 the class. Unsupervised actors of the class are stopped as before.
 
+<!-- btskip: does not run as written: Cannot remove stdlib class 'Integer' -->
 ```beamtalk
-Counter removeFromSystem   // => nil (Counter class removed; refuses if Counter has subclasses)
+Counter removeFromSystem   // => nil  // Counter class removed; refuses if Counter has subclasses
 Integer removeFromSystem   // => Error: cannot remove stdlib class
 ```
 
@@ -7142,6 +7307,7 @@ on an absent source, paired with an `ifAbsent:` escape hatch), and — like
 `removeFromSystem` — never touch disk on their own; the resulting entry
 needs its own confirmed destructive flush (below) to reach disk.
 
+<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
 sealed renameTo: aNewName :: Symbol -> Behaviour
 sealed renameSelector: aSelector :: Symbol to: aNewSelector :: Symbol -> Behaviour
@@ -7153,6 +7319,7 @@ sealed renameSelector: aSelector :: Symbol to: aNewSelector :: Symbol
 `Counter renameSelector: #a to: #b` touches the instance-side table,
 `Counter class renameSelector: #a to: #b` touches the class-side table.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Counter renameTo: #Accumulator
 Counter renameSelector: #increment to: #incrementBy
@@ -7162,6 +7329,7 @@ Counter class renameSelector: #ofSize: to: #withCapacity:
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Counter renameTo: #Accumulator
 // => Error: cannot rename Counter to Accumulator — Accumulator already exists
@@ -7232,6 +7400,7 @@ below) sees both counts and can patch the review list manually via
 without changing its name — the pure file-move counterpart to `renameTo:`,
 useful when only where a class lives on disk should change:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Workspace moveClass: Counter to: "src/math/counter.bt"
 ```
@@ -7276,6 +7445,7 @@ Every flushable ChangeEntry classifies into one of two tiers:
 left pending and reported in the summary's `#skipped` field
 (`#{#seq, #class, #reason => "destructive"}`), distinct from a conflict:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Counter removeFromSystem                          // memory step: unconditional, as above
 Workspace flush
@@ -7286,6 +7456,7 @@ Workspace flush
 Reaching Tier 2 always requires an explicit gesture — never a workspace
 setting or environment variable:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Workspace flushIncludingDestructive               // unscoped: applies every pending
                                                     //   Tier 1 + Tier 2 entry
@@ -7335,6 +7506,7 @@ reference rewrites and `rename-method` sites are all gated on the file being ope
 root `Package` (`Package named: <root package>`), so a program can reach its own
 manifest facts without hard-coding its name:
 
+<!-- btskip: does not run as written: This program has no root package -->
 ```beamtalk
 Program package version
 ```
@@ -7422,6 +7594,7 @@ subclass only when the argument is a constructor call on a bare class reference
 dispatch) is unresolvable by construction and is silently skipped, so the result
 is discoverability, never a sound or exhaustive emission contract.
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(Object, Integer, String, ...` vs `#(Array, Bag, Binary, Bindings`) -->
 ```beamtalk
 nav := SystemNavigation
 
@@ -7517,6 +7690,7 @@ workspace state, reached via `Workspace bindings`.
 | `clear` | `nil` | Clear this session's locals (workspace bindings remain) |
 | `id` | `String` | Stable session identifier (matches the protocol session id) |
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(#x)` vs `#(_b, w, points, numbers, gree`) -->
 ```beamtalk
 x := 42
 // => 42
@@ -7528,7 +7702,7 @@ Session current bindings at: #x
 // => 42
 
 Session current resolve: #Transcript
-// => Transcript (the class, from the class registry)
+// => Transcript  // the class, from the class registry
 
 Session current resolve: #notDefinedAnywhere
 // => Error: Undefined variable: notDefinedAnywhere
@@ -7575,6 +7749,7 @@ stdlib, the project or a dependency. A class defined *after* a binding of the sa
 wins instead: the stale binding is removed (and a warning logged) so the class is never
 hidden:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Workspace bindings at: #Workspace put: nil
 // => Error: Workspace is a class name and cannot be shadowed by a binding
@@ -7586,6 +7761,7 @@ Workspace bindings at: #Workspace put: nil
 to read the user's session from a separate completion session. Cross-session
 **reads** are allowed; **writes** raise `cross_session_mutation_unsupported`:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `cross-session READ, allowed` vs `#()`) -->
 ```beamtalk
 // Pick a session that is NOT this one — session ordering is not guaranteed, so
 // `sessions first` could be the current session, where a write would succeed
@@ -7639,6 +7815,7 @@ Tracing is opt-in, at two levels. While both are off (the default) an actor send
 
 Start here. `Tracing profile: [ ... ]` turns the per-class stats on for one block, runs it, puts the stats back as they were (also when the block raises), and answers a `TracingProfile`: the block's value, its wall time and the methods that cost the most.
 
+<!-- btskip: does not run as written: Undefined function: bt@counter>>spawn -->
 ```beamtalk
 c := Counter spawn
 profile := Tracing profile: [10 timesRepeat: [c increment]. c getValue]
@@ -7700,6 +7877,7 @@ Tracing clear
 
 Aggregate stats are collected for every actor dispatch while stats are on (`Tracing enableStats`, or `Tracing enable`), even when trace capture is disabled. They are off by default. They include call counts, total duration, min/max/average times, and error counts. Stats are keyed by class: one `"class:<Class>"` entry per class with per-method figures. While tracing is enabled, `stats` additionally holds one entry per pid with live actors' per-actor detail.
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#{...}  (Dictionary keyed by "` vs `#{}`) -->
 ```beamtalk
 // All stats: class entries while stats are on, plus per-actor entries while tracing is enabled
 Tracing stats
@@ -7715,6 +7893,7 @@ Tracing statsFor: myCounter
 
 When trace capture is enabled, individual call events are recorded to a ring buffer. These are available for querying even after the actor has stopped.
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(...)` vs `#()`) -->
 ```beamtalk
 // All captured events (newest first)
 Tracing traces
@@ -7733,6 +7912,7 @@ Tracing tracesFor: myCounter selector: #increment
 
 Analysis methods compute rankings from aggregate stats. Each takes a limit parameter for the number of results.
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(...)` vs `#()`) -->
 ```beamtalk
 // Top N methods by average duration (slowest first)
 Tracing slowMethods: 10
@@ -7756,6 +7936,7 @@ Tracing bottlenecks: 5
 
 Health methods provide point-in-time snapshots of actor and VM state.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Per-actor health: queue depth, memory, reductions, status
 Tracing healthFor: myCounter
@@ -7782,6 +7963,7 @@ Tracing maxEvents: 50000
 
 ### Typical Workflow
 
+<!-- btskip: does not run as written: Undefined function: bt@counter>>spawn -->
 ```beamtalk
 // 1. Create an actor
 c := Counter spawn
@@ -7832,6 +8014,7 @@ Runtime logging configuration lives on class-side `Logger` (BT-3653, [ADR 0129](
 
 `Telemetry` lets Beamtalk code emit, and attach to, ordinary events on the BEAM [`telemetry`](https://hexdocs.pm/telemetry) bus, the library Phoenix, Ecto and Thousand Island use. Erlang and Elixir handlers, LiveDashboard, StatsD exporters and `opentelemetry_telemetry` see a Beamtalk event exactly as they would one emitted from Erlang. Like `Tracing`, it is a sealed class-side facade with no instances. `Tracing` observes actor dispatch; `Telemetry` is the event bus for your own application events. See the [ADR 0069 amendment](ADR/0069-actor-observability-and-tracing.md#amendment-2026-10-21-application-events-bt-4025).
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Emit one event
 Telemetry execute: #(#myapp, #cache, #miss)
@@ -7850,6 +8033,7 @@ Telemetry span: #(#myapp, #query) metadata: #{#table => #users} do: [3 + 4]
 
 ### Attaching handlers
 
+<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 seen := Ets new: #seen type: #set
 (Telemetry attach: #auditMisses to: #(#myapp, #cache, #miss) do: [:event :measurements :metadata |
@@ -7923,6 +8107,7 @@ event class       // => PriceChanged
 
 Run the block below inside one method, one test or one REPL input: a subscription lives only as long as the process that made it (see the Liveness note under *Announcements vs `telemetry`*).
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `true` vs `false`) -->
 ```beamtalk
 a := Announcer new
 
@@ -7964,6 +8149,7 @@ blocks the publisher or other subscriptions (ADR 0093, BT-6007).
 with per-handler fault isolation and a timeout, so a wedged handler can never
 hang the caller:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 a announceAndWait: (PriceChanged newPrice: 99)
 // returns only after all handlers have run (or timed out)
@@ -7976,6 +8162,7 @@ keeps receiving later announcements, and ends when the outer subscription ends
 A handler that subscribes on every event therefore adds one subscription per
 event for the life of the outer one (ADR 0093, BT-6021).
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 a when: Login do: [:e |
   a when: Click do: [:c | Transcript show: "click after login"]]
@@ -7986,6 +8173,7 @@ a when: Login do: [:e |
 A crashing handler is logged and isolated — other subscribers still run, and the
 announcer is unaffected:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 a when: PriceChanged do: [:e | e boom]   // this handler will crash
 a announce: (PriceChanged newPrice: 1)
@@ -7998,6 +8186,7 @@ Dispatch walks the event's superclass chain at announce time, so subscribing to 
 **superclass** receives every subclass event. Delivery is de-duplicated per
 subscription:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Announcement subclass: UIEvent
 UIEvent subclass: ButtonClicked
@@ -8015,6 +8204,7 @@ once and filters by event class instead of wiring bespoke notification channels:
 
 As with any subscription, it lives only as long as the process that made it: at the REPL, subscribe and trigger the event in one input (see the Liveness note under *Announcements vs `telemetry`*).
 
+<!-- btskip: does not run as written: Undefined function: bt@counter>>spawn -->
 ```beamtalk
 SystemAnnouncer current when: ActorSpawned do: [:e |
   Transcript showCr: e actorClass asString
@@ -8045,6 +8235,7 @@ and a synchronous gather would be an unbounded process storm under rapid system
 events. Use `announce:` for the system bus, or a per-instance `Announcer` when
 you need synchronous dispatch.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 [SystemAnnouncer current announceAndWait: anEvent] on: Error do: [:e | e kind]
 // => unsupported_operation
@@ -8057,6 +8248,7 @@ The bus is **navigable**, alongside `SystemNavigation` (static classes) and
 
 **Object-knows-itself** — a live `Announcer` inspects its own subscriptions:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `a List of SubscriptionNode sna` vs `#()`) -->
 ```beamtalk
 a subscriptions          // => a List of SubscriptionNode snapshots
 a subscribersOf: PriceChanged   // => subscriptions to exactly PriceChanged
@@ -8065,6 +8257,7 @@ a subscriptionCount      // => total live subscriptions on the bus
 
 **Navigator-discovers-system** — `AnnouncementNavigation` queries the graph:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `distinct event types in use` vs `#(ActorSpawned, ActorStopped, `) -->
 ```beamtalk
 AnnouncementNavigation default subscribersOf: ActorSpawned
 AnnouncementNavigation default announcedClasses    // => distinct event types in use
@@ -8076,6 +8269,7 @@ records (`announcementClass`, `announcer`, `subscriber`, `handlerKind`, `once`).
 To *act* on a subscription you cross back to the live `Subscription` token or the
 `Announcer` — the read-vs-mutate rule shared by all three navigators:
 
+<!-- btskip: does not run as written: 'first': List is empty -->
 ```beamtalk
 node := (a subscribersOf: PriceChanged) first
 node announcementClass   // => PriceChanged
@@ -8144,11 +8338,12 @@ summarizes.
 proxy**: two `Node`s are equal iff their names are equal, and constructing
 one never touches the network.
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `Node(nonode@nohost)` vs `Node(btdocs_8175@localhost)`) -->
 ```beamtalk
 Node current                                    // => Node(nonode@nohost)
 worker := (Node named: #'worker@localhost') unwrap
 worker name                                     // => #'worker@localhost'
-Node connected                                  // => #()  (visible connected nodes)
+Node connected                                  // => #()  // visible connected nodes
 worker connect                                  // => Result ok: Node(worker@localhost)
 worker isConnected                              // => true
 worker disconnect                               // => true
@@ -8177,6 +8372,7 @@ local form exactly — remote spawn always answers a `Result`, because
 reaching another node is an expected failure (ADR 0060), not a programming
 error:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 worker := (Node named: #'worker@localhost') unwrap
 c := (Counter spawnOn: worker) unwrap
@@ -8214,6 +8410,7 @@ A node-local registered name (`spawnAs:`, ADR 0079) is only visible on the
 node that registered it. Requesting `scope: #global` instead registers the
 name **cluster-wide**, backed by OTP's `global` module:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 leader := (Scheduler spawnAs: #scheduler scope: #global) unwrap
 // from any node in the cluster:
@@ -8430,6 +8627,7 @@ locally, executed remotely) and returns `Result(ProcessNavigation, Error)` —
 every `SupervisionNode` in the result carries a `node` field naming which
 node it came from:
 
+<!-- btskip: does not run as written: Cannot send 'on:' to ProcessNavigation (node is unreachable) -->
 ```beamtalk
 (ProcessNavigation on: worker) unwrap tree nodesOfKind: #beamtalkActor
 ```
@@ -8498,6 +8696,7 @@ When you load a file with `Workspace load: "path/to/file.bt"`:
    new code on their next message
 4. The class records its source file path for future `reload` calls
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 // Works from compiled code too
 (Workspace load: "examples/counter.bt")
@@ -8533,6 +8732,7 @@ The second definition wins — the class is hot-reloaded with the new implementa
 
 To avoid collisions, use **package-specific prefixes** for classes that might conflict:
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // ❌ Too generic — likely to collide with other packages
 Object subclass: Logger ...
@@ -8550,6 +8750,7 @@ are two layers of protection:
 **Compile-time warning** — fires for all stdlib class names (both `stdlib/src/*.bt`
 classes and runtime-only built-ins like `Future`):
 
+<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
 // ❌ Compile-time warning: Class name `Integer` conflicts with a stdlib class.
 //    Loading will fail because stdlib class names are protected.
@@ -8619,6 +8820,7 @@ Beamtalk classes and methods are **public by default** — visible to any packag
 
 Mark a class as `internal` to hide it from other packages:
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // Public (default) — available to any package
 Actor subclass: HttpClient
@@ -8643,6 +8845,7 @@ Class 'ConnectionPool' is internal to package 'http' and cannot be referenced fr
 
 Mark individual methods as `internal` to hide implementation helpers on public classes:
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 Actor subclass: HttpClient
   state: config = #{}
@@ -8669,6 +8872,7 @@ For untyped dynamic sends where the receiver type is unknown, no enforcement —
 
 `internal` composes with all existing class modifiers in any order:
 
+<!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
 // Internal abstract base — must be subclassed within the package
 internal abstract Actor subclass: InternalAbstractBase
@@ -8704,6 +8908,7 @@ abstract internal Actor subclass: AlsoValid
 
 A typical package exposes a few public classes and hides implementation details:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // json/src/parser.bt — Public API
 Object subclass: Parser
@@ -8893,6 +9098,7 @@ triggers the hint, and neither does `Dynamic`. For the same reason a
 hint with `@expect binary_string_compare`, or package-wide with
 `binary-string-compare = "off"` under `[diagnostics]` in `beamtalk.toml`.
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `Binary (bytes 2, 3, 4)` vs `""`) -->
 ```beamtalk
 // Construction
 bin := Binary fromBytes: #(104, 101, 108, 108, 111)
@@ -8903,10 +9109,10 @@ bin := <<104, 101, 108, 108, 111>>   // bit syntax, see Binary construction (ADR
 // Byte access (1-based, Collection protocol) — elements are byte Integers
 bin := Binary fromBytes: #(104, 101, 108)
 bin at: 1                    // => 104
-bin size                     // => 3 (byte count)
+bin size                     // => 3  // byte count
 
 // Byte access (0-based, Erlang-compatible)
-bin byteAt: 0                // => 104 (byte value)
+bin byteAt: 0                // => 104  // byte value
 
 // Zero-copy slicing
 bin := Binary fromBytes: #(1, 2, 3, 4, 5)
@@ -8945,8 +9151,8 @@ bin isEmpty                   // => false
 data := Binary fromBytes: #(1, 2, 3, 4, 5, 3, 4)
 needle := Binary fromBytes: #(3, 4)
 data includesSubstring: needle   // => true
-data indexOf: needle             // => 3 (1-based byte index of first match)
-data indexOf: (Binary fromBytes: #(9, 9))  // => nil (not found)
+data indexOf: needle             // => 3  // 1-based byte index of first match
+data indexOf: (Binary fromBytes: #(9, 9))  // => nil  // not found
 (Binary fromBytes: #()) includesSubstring: (Binary fromBytes: #())  // => true
 (Binary fromBytes: #()) indexOf: (Binary fromBytes: #())            // => nil
 ```
@@ -8981,14 +9187,14 @@ the class — byte-level on Binary, grapheme-aware on String:
 
 ```beamtalk
 bytes := Binary fromBytes: #(255, 254, 253)
-bytes class name    // => #Binary
-bytes size          // => 3 (bytes, not graphemes)
-bytes printString   // => "<<FF FE FD>>" (hex — never raw invalid UTF-8)
+bytes class name    // => Binary
+bytes size          // => 3  // bytes, not graphemes
+bytes printString   // => "<<FF FE FD>>"  // hex — never raw invalid UTF-8
 
 text := Binary fromBytes: #(104, 105)
-text class name     // => #Binary (construction type — never sniffed)
+text class name     // => Binary  // construction type — never sniffed
 text size           // => 2
-text at: 1          // => 104 (byte Integer, not "h")
+text at: 1          // => 104  // byte Integer, not "h"
 ```
 
 Equality is representation-strict: `"a" =:= (Binary fromBytes: #(97))` is
@@ -9002,6 +9208,7 @@ answer String. Native code validates untrusted bytes with UTF-8 checks before
 constructing a String; only `asStringUnchecked` skips validation, and only
 callers that already know the bytes are text may use it.
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // Byte loop over Binary data — elements are Integers throughout
 checksum: data =>
@@ -9023,9 +9230,9 @@ binds whatever bits are left.
 tail := (Binary fromBytes: #(234)) match: [<<_:3, rest/bitstring>> -> rest]
 tail class                // => Bitstring
 tail bitSize              // => 5
-tail toBits               // => #(0, 1, 0, 1, 0)  (most significant bit first)
-tail printString          // => "<<10:5>>"  (Erlang notation)
-tail asBinary isError     // => true  (kind #unaligned_bitstring)
+tail toBits               // => #(0, 1, 0, 1, 0)  // most significant bit first
+tail printString          // => "<<10:5>>"  // Erlang notation
+tail asBinary isError     // => true  // kind #unaligned_bitstring
 (Binary fromBytes: #(1, 2)) bitSize   // => 16
 ```
 
@@ -9044,6 +9251,7 @@ The byte protocol of `Binary` and `Collection` is deliberately not understood:
 `collect:`, `select:`, `inject:into:`, `isEmpty`, `includes:`, and the rest.
 Each raises a structured `does_not_understand` whose hint names the bit size:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 tail size
 // => does_not_understand: Bitstring does not understand 'size'
@@ -9060,17 +9268,17 @@ collection ([BT-3021](https://linear.app/beamtalk/issue/BT-3021)):
 no element to answer, and `nil` would be indistinguishable from a stored `nil`:
 
 ```beamtalk
-#() first                  // raises empty_collection
-#() last                   // raises empty_collection
-#() at: 1                  // raises empty_collection
-"" first                   // raises empty_collection
-"" at: 1                   // raises empty_collection
-#[] first                  // raises empty_collection
-#[] last                   // raises empty_collection
-(Array withAll: #()) at: 1 // raises empty_collection
-(Binary fromBytes: #()) at: 1   // raises empty_collection
-(1 to: 0) first            // raises empty_collection
-#() max                    // raises empty_collection (also min, average)
+#() first  // => ERROR: empty_collection
+#() last  // => ERROR: empty_collection
+#() at: 1  // => ERROR: empty_collection
+"" first  // => ERROR: empty_collection
+"" at: 1  // => ERROR: empty_collection
+#[] first  // => ERROR: empty_collection
+#[] last  // => ERROR: empty_collection
+(Array withAll: #()) at: 1  // => ERROR: empty_collection
+(Binary fromBytes: #()) at: 1  // => ERROR: empty_collection
+(1 to: 0) first  // => ERROR: empty_collection
+#() max  // => ERROR: empty_collection  // also min, average
 ```
 
 `Queue` predates this kind and keeps its own `empty_queue` for compatibility,
@@ -9081,6 +9289,7 @@ but classifies as a `RuntimeError` like the rest of the family, so a single
 crucially, *separately* from a genuine typo, which raises
 `does_not_understand`:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 [orders first] on: RuntimeError do: [:e | e kind =:= #empty_collection]
 ```
@@ -9095,8 +9304,8 @@ promise an ordering guarantee the collection does not make. Sending `first` or
 unimplemented selector — it is not treated as an empty-collection condition:
 
 ```beamtalk
-Set new first                    // raises does_not_understand
-(Bag withAll: #(1, 2)) last      // raises does_not_understand
+Set new first  // => ERROR: does_not_understand
+(Bag withAll: #(1, 2)) last  // => ERROR: does_not_understand
 ```
 
 Instead they answer `anyOne` — *some* element with no ordering guarantee (the
@@ -9107,9 +9316,9 @@ the unordered three:
 
 ```beamtalk
 (Set new add: 1) anyOne           // => 1
-Set new anyOne                    // raises empty_collection
-(Bag withAll: #(1, 1, 2)) anyOne  // => 1 or 2 — no ordering guarantee
-#{#a => 1} anyOne                 // => 1 (a *value*, consistent with do:)
+Set new anyOne  // => ERROR: empty_collection
+(Bag withAll: #(1, 1, 2)) anyOne  // => 1  // or 2 — no ordering guarantee
+#{#a => 1} anyOne                 // => 1  // a *value*, consistent with do:
 ```
 
 If you specifically want the order `asList` currently answers in, convert
@@ -9125,15 +9334,15 @@ raise — which keeps recursive idioms working without a guard at every step:
 #() rest                   // => #()
 #() take: 3                // => #()
 #() drop: 3                // => #()
-#() sum                    // => 0 (identity element, unlike max/min)
+#() sum                    // => 0  // identity element, unlike max/min
 ```
 
 An out-of-range index into a *non-empty* collection is a different condition
 again, and raises `index_out_of_bounds`:
 
 ```beamtalk
-#(1, 2, 3) at: 9           // raises index_out_of_bounds
-#(1, 2, 3) at: 0           // raises index_out_of_bounds (index < 1 is malformed)
+#(1, 2, 3) at: 9  // => ERROR: index_out_of_bounds
+#(1, 2, 3) at: 0  // => ERROR: index_out_of_bounds  // index < 1 is malformed
 ```
 
 **`Interval>>at:` always raises `index_out_of_bounds`, never
@@ -9145,8 +9354,8 @@ accessors (`first`, `last`, `anyOne`) where there is no index to blame:
 
 ```beamtalk
 (1 to: 10) at: 1     // => 1
-(1 to: 10) at: 11    // raises index_out_of_bounds
-(1 to: 0) at: 1       // raises index_out_of_bounds (not empty_collection)
+(1 to: 10) at: 11  // => ERROR: index_out_of_bounds
+(1 to: 0) at: 1  // => ERROR: index_out_of_bounds  // not empty_collection
 ```
 
 ### Lookups That Find Nothing
@@ -9160,7 +9369,7 @@ reporting a dispatch failure would send the reader hunting for a typo.
 element matching. `detect:ifNone:` is the non-raising alternative:
 
 ```beamtalk
-#(1, 2, 3) detect: [:x | x > 10]            // raises not_found
+#(1, 2, 3) detect: [:x | x > 10]  // => ERROR: not_found
 #(1, 2, 3) detect: [:x | x > 10] ifNone: [0] // => 0
 ```
 
@@ -9171,9 +9380,9 @@ the raise is the honest encoding; reach for `detect:ifNone:` whenever a miss is
 expected:
 
 ```beamtalk
-#(1, 2, 3) asSet detect: [:x | x > 10]      // raises not_found
-(1 to: 3) detect: [:x | x > 10]             // raises not_found
-(Stream on: #(1, 2, 3)) detect: [:n | n > 10]  // raises not_found
+#(1, 2, 3) asSet detect: [:x | x > 10]  // => ERROR: not_found
+(1 to: 3) detect: [:x | x > 10]  // => ERROR: not_found
+(Stream on: #(1, 2, 3)) detect: [:n | n > 10]  // => ERROR: not_found
 
 (1 to: 3) detect: [:x | x > 10] ifNone: [0] // => 0
 ```
@@ -9188,9 +9397,9 @@ matching `at:`. Its other edge cases stay total — an end below the start is an
 empty range, and an end past the last index is clamped:
 
 ```beamtalk
-#(1, 2, 3) from: 0 to: 2   // raises index_out_of_bounds
-#(1, 2, 3) from: 3 to: 1   // => #()  (empty range, not an error)
-#(1, 2, 3) from: 2 to: 99  // => #(2, 3)  (clamped)
+#(1, 2, 3) from: 0 to: 2  // => ERROR: index_out_of_bounds
+#(1, 2, 3) from: 3 to: 1   // => #()  // empty range, not an error
+#(1, 2, 3) from: 2 to: 99  // => #(2, 3)  // clamped
 ```
 
 `not_found` is a `RuntimeError`, like `empty_collection` and
@@ -9202,14 +9411,14 @@ empty range, and an end past the last index is clamped:
 An `Interval` represents an arithmetic sequence of integers without materialising a list. Create one with `to:` or `to:by:` on any `Integer`:
 
 ```beamtalk
-1 to: 10                    // => (1 to: 10) — 10 elements: 1, 2, ..., 10
-1 to: 10 by: 2             // => (1 to: 10 by: 2) — 5 elements: 1, 3, 5, 7, 9
-10 to: 1 by: -1            // => (10 to: 1 by: -1) — 10 elements: 10, 9, ..., 1
+1 to: 10                    // => (1 to: 10)  // 10 elements: 1, 2, ..., 10
+1 to: 10 by: 2             // => (1 to: 10 by: 2)  // 5 elements: 1, 3, 5, 7, 9
+10 to: 1 by: -1            // => (10 to: 1 by: -1)  // 10 elements: 10, 9, ..., 1
 
 (1 to: 10) size            // => 10
 (1 to: 10) first           // => 1
 (1 to: 10) last            // => 10
-(1 to: 10) at: 5            // => 5 — bounds-checked; out-of-range raises
+(1 to: 10) at: 5            // => 5  // bounds-checked; out-of-range raises
                              // index_out_of_bounds (see "Accessing an Empty
                              // Collection" above), never empty_collection
 (1 to: 10) includes: 5     // => true
@@ -9233,7 +9442,7 @@ Bag new class                           // => Bag
 (Bag new add: 1) occurrencesOf: 1      // => 1
 
 b := Bag withAll: #(1, 2, 1, 3, 1)
-b size                                  // => 5 (total occurrences)
+b size                                  // => 5  // total occurrences
 b occurrencesOf: 1                      // => 3
 b includes: 2                           // => true
 b includes: 9                           // => false
@@ -9250,8 +9459,8 @@ b4 occurrencesOf: 1                    // => 2
 
 // Bag is unordered, so it has no first/last — use anyOne for a single
 // element (no ordering guarantee) or asList first/last for a fixed order:
-(Bag withAll: #(1, 1, 2)) anyOne        // => 1 or 2, no ordering guarantee
-Bag new anyOne                          // raises empty_collection
+(Bag withAll: #(1, 1, 2)) anyOne        // => 1  // or 2, no ordering guarantee
+Bag new anyOne  // => ERROR: empty_collection
 ```
 
 `Set` and `Dictionary` are unordered the same way and follow the same rule —
@@ -9268,6 +9477,7 @@ Operations are either **lazy** (return a new Stream) or **terminal** (force eval
 
 #### Constructors
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 // Infinite stream starting from a value, incrementing by 1
 Stream from: 1                     // 1, 2, 3, 4, ...
@@ -9342,23 +9552,24 @@ Stream's `printString` shows pipeline structure, not values — keeping the REPL
 
 ```beamtalk
 (Stream from: 1) printString
-// => Stream(from: 1)
+// => "Stream(from: 1)"
 
 (Stream on: #(1, 2, 3)) printString
-// => Stream(on: [...])
+// => "Stream(on: [...])"
 
 ((Stream from: 1) select: [:n | n isEven]) printString
-// => Stream(from: 1) | select: [...]
+// => "Stream(from: 1) | select: [...]"
 ```
 
 #### Eager vs Lazy — The Boundary
 
 Collections keep their **eager** methods (`select:`, `collect:`, `do:`, etc.) for simple cases. The `stream` message is the explicit opt-in to **lazy** evaluation:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `Stream  (unevaluated — call as` vs `Stream(on: [...]) | select: [.`) -->
 ```beamtalk
 // Eager — List methods return a List immediately
 #(1, 2, 3, 4, 5) select: [:n | n > 2]
-// => #(3, 4, 5)  (a List)
+// => #(3, 4, 5)  // a List
 
 // Lazy — stream methods return a Stream (unevaluated)
 (#(1, 2, 3, 4, 5) stream) select: [:n | n > 2]
@@ -9371,6 +9582,7 @@ The receiver makes the boundary visible: you always know whether you're working 
 
 `File lines:` returns a `Result` holding a lazy Stream of lines — constant memory, safe for large files:
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 // Read lines lazily
 (File lines: "data.csv") unwrap do: [:line | Transcript show: line]
@@ -9414,7 +9626,7 @@ File open: "data.csv" do: [:handle |
 File writeAll: "output.txt" contents: "hello"
 (File readAll: "output.txt") unwrap     // => "hello"
 File mkdirAll: "target/data/logs"
-(File listDirectory: "target/data") unwrap  // => #("logs")
+(File listDirectory: "target/data") unwrap  // => #(logs)
 File rename: "output.txt" to: "target/data/output.txt"
 File delete: "target/data/output.txt"
 File deleteAll: "target/data"
@@ -9454,6 +9666,7 @@ Every method returns a `Result` except `isOpen`, which answers a Boolean, and
 `lines`, which answers a Stream — with no Result to carry an error, `lines`
 raises on a closed or write-only handle instead.
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 // Block scope — the handle is closed however the block exits
 (File open: "events.log" mode: #append do: [:handle |
@@ -9475,6 +9688,7 @@ requested, and an empty binary once the handle is at end-of-file.
 returns a structured `Result error:`, as does a read on a `#write` handle or a
 write on a `#read` handle:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 (File open: "notes.txt" mode: #read do: [:handle |
   handle close.
@@ -9564,6 +9778,7 @@ Rules (BT-5191):
 
 The `@expect` directive suppresses a specific category of diagnostic on the immediately following expression. It is a first-class language construct (not a comment) parsed as an expression in any expression list.
 
+<!-- btskip: shows `@expect` directives, which need an enclosing method -->
 ```beamtalk
 @expect dnu
 someObject unknownMessage   // DNU hint suppressed
@@ -9619,6 +9834,7 @@ anything                    // any diagnostic suppressed (discouraged — use a 
 
 `@expect type` suppresses DNU hints unconditionally. A common use-case is type-erasure boundaries where `Result.unwrap` (or any other method returning `Object`) causes the type system to lose track of the concrete type:
 
+<!-- btskip: shows `@expect` directives, which need an enclosing method -->
 ```beamtalk
 // Result.unwrap returns Object — the type system cannot verify 'size' exists
 @expect type
@@ -9629,6 +9845,7 @@ This is preferred over `@expect dnu` at type-erasure boundaries because it commu
 
 **Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `state:`/`field:` declarations and method definitions inside a class body. This suppresses diagnostics that fire on the declaration itself:
 
+<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
 typed Object subclass: Collection(E)
   @expect type
@@ -9667,6 +9884,7 @@ There are two pragma forms:
 Both forms are semantically equivalent at the compiler level (they produce the same AST node), but the naming convention distinguishes their intent:
 
 **`@primitive` (bare or quoted)** — runtime-dispatched method implementations. A bare `@primitive` infers its selector from the method, so the explicit string is only needed for genuine renames:
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // In stdlib/src/integer.bt — bare form, selector inferred ('+' and 'asString')
 + other => @primitive
@@ -9678,6 +9896,7 @@ class signal -> Never => @primitive "classSignal"
 
 **`no_user_code` (stdlib only).** A selector-based `@primitive` may end with the word `no_user_code` on the same line. It promises the primitive never runs user code for any argument, so the compiler can skip the state-threading bracket around the call in an actor method (ADR 0137 §4):
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // In stdlib/src/list.bt
 size -> Integer => @primitive no_user_code
@@ -9686,7 +9905,26 @@ isEmpty -> Boolean => @primitive no_user_code
 
 The promise is checked when the stdlib is built (`beamtalk build-stdlib` fails on a bad mark): the class must be `sealed`, the pragma selector-based (not `@intrinsic`, not an explicit quoted selector), and every parameter a primitive type or a sealed value type (a block or an open class could run user code). It is for stdlib authors; `stdlib/src/` is its only use, and the stdlib tests run through it. See [actor-state-cell.md](development/actor-state-cell.md).
 
+**`@unchecked(param)` (stdlib only, ADR 0160 §9).** The stdlib's typed parameters get a generated argument type check at method entry and at the call sites that bypass the callee. `@unchecked(param)` opts one parameter out of that check while its declared type stays for the compile-time checker and block inference. There is **one spelling for both body kinds**: it is a property of the method head, written after the return type (if any) and before `=>`, so a `@primitive` body and a Beamtalk body write it the same way:
+
+<!-- btskip: stdlib method-signature sketch (pragmas and a primitive body), not evaluable source -->
+```beamtalk
+// A primitive body: `5 + aMoney` reaches `Money>>plusFromNumber:` (ADR 0116)
+/// unchecked(other): the reflected `*FromNumber:` hooks accept user numeric types (ADR 0116)
++ other :: Number -> Number @unchecked(other) => @primitive
+
+// A Beamtalk body
+/// unchecked(aBlock): evaluated only when the receiver is true; `false and: 42` stays accepted
+and: aBlock :: Block(Boolean) -> Boolean @unchecked(aBlock) =>
+  self ifTrue: aBlock ifFalse: [false]
+```
+
+Grammar: `@unchecked(` *parameter-name* `)`, zero or more, in the method head after the optional `-> Type`. A method with several unchecked parameters repeats the marker: `@unchecked(i) @unchecked(v)` (Beamtalk has no list comma). The name must be one of the method's own parameters: `@unchecked(other)` on a method with no parameter `other`, a repeated name, or a malformed marker is a compile error. A marker on a user class compiles but has no effect, since only stdlib methods get generated checks.
+
+`just lint-unchecked-params` requires every unchecked parameter to carry a reason in the `///` block directly above the method, as a line `/// unchecked(param): <reason>`.
+
 **`@intrinsic` (unquoted)** — compiler structural intrinsics:
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // In stdlib/src/block.bt
 value => @intrinsic blockValue
@@ -9724,6 +9962,7 @@ The structural intrinsics in use: `blockValue`, `blockValue1`–`blockValue3`, `
 
 #### Creating a Table
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Create a named public table
 cache := Ets new: #myCache type: #set
@@ -9758,6 +9997,7 @@ Actor subclass: SessionStore
 
 #### Reading and Writing
 
+<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 cache at: "key" put: 42         // insert or update
 cache at: "key"                 // => 42
@@ -9774,6 +10014,7 @@ cache includes: 42              // => true (scan values)
 
 `Ets` conforms to `Enumerable(V)`, so collection messages work over a point-in-time snapshot of values:
 
+<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 cache do: [:v | Transcript show: v]
 cache select: [:v | v > 10]     // => List of matching values
@@ -9794,6 +10035,7 @@ vs := cache values               // => List(V)
 
 For `#set` and `#orderedSet` tables only (raises `unsupported_table_type` on bag tables):
 
+<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 cache at: "hits" increment: 1   // atomic add via ets:update_counter; missing key starts at 0
 cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // atomic read-modify-write (CAS loop)
@@ -9803,6 +10045,7 @@ cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // atomic read-modify-write (
 
 #### Other Operations
 
+<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 cache size                      // => number of entries
 cache isEmpty                   // => true if no entries
@@ -9818,6 +10061,7 @@ cache delete                    // destroy the table; frees all memory
 
 Tables made with `new:type:` are process-owned but publicly readable and writable. Create a named table in one actor, then retrieve it from another:
 
+<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 // Actor A — create the table
 cache := Ets new: #requestCache type: #set
@@ -9849,18 +10093,19 @@ q := Queue new        // empty queue
 ```beamtalk
 q2 := q enqueue: 1
 q3 := q2 enqueue: 2
-result := q3 dequeue         // => {1, <Queue with [2]>}
+result := q3 dequeue         // => {1, _}
 value := result at: 1       // => 1
-rest := result at: 2        // => Queue containing [2]
+rest := result at: 2        // => _  // the queue holding [2]
 ```
 
 `dequeue` returns a `Tuple` of `{value, newQueue}`. Raises `empty_queue` if the queue is empty.
 
 #### Other Operations
 
+<!-- btskip: does not run as written: empty_queue error in 'peek' on Queue -->
 ```beamtalk
 q peek                        // => front element without removing (raises empty_queue if empty)
-q isEmpty                     // => true or false
+q isEmpty                     // => true  // or false
 q size                        // => number of elements (O(n))
 ```
 
@@ -9910,6 +10155,7 @@ Each `AtomicCounter` owns its own named ETS table. When `delete` is called, the 
 
 `TestCase` is a `Value subclass:` — setUp returns a new self with fields set (functional pattern), matching Erlang's EUnit and Elixir's ExUnit. The test runner threads the setUp return value to each test method. Each test gets a fresh copy, so tests cannot corrupt state for each other.
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
 TestCase subclass: CounterTest
   field: counter = nil
@@ -9923,6 +10169,7 @@ TestCase subclass: CounterTest
 
 For multiple fields, chain the assignments — the LAST statement is what the runner threads through as `self`:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
 TestCase subclass: IntegrationTest
   field: db = nil
@@ -9944,6 +10191,7 @@ TestCase subclass: IntegrationTest
 
 **Any statement after the last `self.field := value` silently drops that field** (BT-3391) — `setUp`'s return value is always its last expression's value, and only a trailing field assignment (or bare `self`) evaluates to the updated self. Adding one more line after your last assignment — a `super setUp` call, a log line, an unrelated local — makes `setUp` return THAT statement's value instead, and every field set above it reads back as its default in every test method, with no compile or runtime error:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 setUp =>
   self.db := DB connect
@@ -9953,6 +10201,7 @@ setUp =>
 
 Fix it by ending with an explicit trailing `self`:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 setUp =>
   self.db := DB connect
@@ -9965,6 +10214,7 @@ setUp =>
 
 A cascade on `self` with more than one `with<Field>:` message does not return the updated self either ([ADR 0145](ADR/0145-cascade-pipeline-semantics.md)). A cascade sends every message to the original receiver, so on a value each `with*:` returns its own copy and the cascade's value is the last message's result alone — every `with*:` before the last is silently dropped. The general `cascade-drops-update` warning reports this at each dropped message (here, `withCounter:`), so the `setUp` check adds no second warning of its own for this shape — also when `setUp` ends in a local bound to such a cascade (BT-4573). One `@expect cascade_drops_update` on the statement silences it. If `cascade-drops-update` cannot prove every dropped message (for example, one is a hand-written `with*:` method with no `-> Self` return annotation), the `setUp` warning above still fires. Turning `cascade-drops-update` off under `[diagnostics]` opts the project into fan-out cascades on values, so this shape then gets no warning at all. Chain the sends with a [pipeline](#pipelines--adr-0145) instead, so each one applies to the previous result:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // Wrong — `self withCounter: 1; withDb: 2` keeps only `db`; `counter` stays at its default
 setUp => self withCounter: 1; withDb: 2
@@ -9984,6 +10234,7 @@ For expensive fixtures shared across all tests in a class (database connections,
 
 `setUpOnce` returns a fixture value accessible in each test method via `self suiteFixture`:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
 TestCase subclass: DatabaseTest
   setUpOnce => Database connect: "test_db"

@@ -36,6 +36,8 @@ fn sealed_parser(package: Option<&str>) -> ClassInfo {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Parser", Some("Object"))
     }

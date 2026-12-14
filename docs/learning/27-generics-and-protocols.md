@@ -280,10 +280,10 @@ In CI, `--warnings-as-errors` enforces that warnings are fixed before merging.
 Generic type information survives in `__beamtalk_meta/0` for tooling. Protocols are named by Symbol:
 
 ```beamtalk
-(Integer conformsTo: #Printable) printString // => true
-(Integer conformsTo: #NoSuchProtocol) printString // => false
-Integer protocols printString // => #(#Comparable, #Printable)
-Printable requiredMethods printString // => #(#asString, #printString)
+(Integer conformsTo: #Printable) printString // => "true"
+(Integer conformsTo: #NoSuchProtocol) printString // => "false"
+Integer protocols printString // => "#(#Comparable, #Printable)"
+Printable requiredMethods printString // => "#(#asString, #printString)"
 ```
 
 In the REPL, `:help Result unwrap` shows the generic signature (`unwrap -> T`) and its documentation.

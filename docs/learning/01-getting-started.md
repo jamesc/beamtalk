@@ -69,8 +69,8 @@ true class   // => True
 `printString` is a message that asks an object for its string representation:
 
 ```beamtalk
-42 printString    // => 42
-true printString  // => true
+42 printString    // => "42"
+true printString  // => "true"
 ```
 
 ## Comments

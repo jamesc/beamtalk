@@ -45,6 +45,19 @@ pub struct MethodInfo {
     /// Parameter type annotations (e.g., `vec![Some("Number")]` for `+ other: Number`).
     /// Empty for unary methods. `None` elements mean the parameter type is unknown.
     pub param_types: Vec<Option<DeclaredType>>,
+    /// Parameter names, one per parameter, in declaration order (ADR 0160
+    /// Rule 2). `raise_arg_type/6` takes the parameter name, and the
+    /// `unchecked` marker and Rule A (`_` prefix) are per-parameter facts, so
+    /// the callee prologue and every call-site emitter read the names here.
+    /// Empty only for a method whose parameter names are not known
+    /// (a registry-synthesized method).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub param_names: Vec<EcoString>,
+    /// Parameters the method names in `@unchecked(param)` (ADR 0160 §9): no
+    /// generated argument check is emitted for them, on either path, while
+    /// their declared types stay for the compile-time checker.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub unchecked_params: BTreeSet<EcoString>,
     /// Documentation string for this method.
     /// Populated for compiler-synthesized methods and stdlib methods with `///` doc comments;
     /// `None` for user-written methods without doc comments.
@@ -121,6 +134,8 @@ impl MethodInfo {
                 .iter()
                 .map(|p| p.type_annotation.as_ref().map(DeclaredType::from))
                 .collect(),
+            param_names: m.parameters.iter().map(|p| p.name.name.clone()).collect(),
+            unchecked_params: m.unchecked_params.iter().map(|p| p.name.clone()).collect(),
             doc: m.doc_comment.clone().map(Into::into),
             origin: None,
             primitive: m.quoted_primitive_name().cloned(),
@@ -156,6 +171,8 @@ impl MethodInfo {
             spawns_block: false,
             return_type,
             param_types,
+            param_names: Vec::new(),
+            unchecked_params: BTreeSet::new(),
             doc,
             origin: None,
             primitive: None,

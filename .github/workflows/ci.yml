@@ -9,7 +9,10 @@ name: CI
 # test-learn step (BT-3927), so a learning-guide-only change must still run
 # CI. docs/beamtalk-language-features.md is put back too: its code blocks also
 # feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
-# test enforces both. docs/repl-protocol.md (its generated op-table block is
+# test enforces both. The other published pages with Beamtalk blocks (README.md,
+# docs/beamtalk-tooling.md, -agent-native-development.md, -native-erlang.md,
+# -syntax-rationale.md, -packages.md, docs/known-limitations.md) are put back
+# because `just test-learn` runs their blocks too (BT-6175). docs/repl-protocol.md (its generated op-table block is
 # checked by beamtalk-repl-protocol's op_table_doc test) and
 # docs/development/surface-parity.md (read by `just check-surface-drift`) are
 # put back for the same reason (BT-5032): both checks live only in this
@@ -33,6 +36,13 @@ on:
       - '!docs/**'
       - 'docs/learning/**'
       - 'docs/beamtalk-language-features.md'
+      - 'docs/beamtalk-tooling.md'
+      - 'docs/beamtalk-agent-native-development.md'
+      - 'docs/beamtalk-native-erlang.md'
+      - 'docs/beamtalk-syntax-rationale.md'
+      - 'docs/known-limitations.md'
+      - 'docs/beamtalk-packages.md'
+      - 'README.md'
       - 'docs/repl-protocol.md'
       - 'docs/development/surface-parity.md'
       - '!LICENSE'
@@ -115,8 +125,8 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
       # The core-diff snapshot pipelines changed: core-diff-modes has work.
       core_diff_modes: ${{ steps.filter.outputs.core_diff_modes }}
-      # docs/learning/ or the doctest pipeline changed: test-integration-a
-      # runs its test-learn step.
+      # docs/learning/, a published reference page or the doctest pipeline
+      # changed: test-integration-a runs its test-learn step.
       learn: ${{ steps.filter.outputs.learn }}
       # runtime/ changed: test-dialyzer runs the (slow) `just dialyzer` step.
       runtime: ${{ steps.filter.outputs.runtime }}
@@ -316,7 +326,7 @@ jobs:
           rust-cache: 'false'
 
       - name: Docs reference and environment-variable checks
-        run: just lint-docs-refs lint-env-docs
+        run: just lint-docs-refs lint-retired-syntax lint-env-docs
 
   lint:
     needs: changes
@@ -915,8 +925,10 @@ jobs:
   # Every suite runs even when an earlier one failed (`!cancelled()`), so one red suite
   # never hides another's verdict. Both jobs carry the same gate and the same failure dump.
   #
-  # Learning-guide doctests (BT-3927): `just test-learn` compiles every
-  # docs/learning/ fixture and runs the chapters' ```beamtalk blocks. On a
+  # Learning-guide and reference doctests (BT-3927, BT-6175): `just test-learn`
+  # compiles every docs/learning/ fixture and runs every ```beamtalk block of the
+  # chapters and of the published reference pages (the language reference,
+  # tooling, packages, ...) not marked `btskip`. On a
   # PR it runs only when the diff touches docs/learning/, this workflow, the
   # Justfile, or anything the doctests execute: crates/, runtime/, stdlib/
   # (the `learn` path gate, BT-4931); on a
@@ -946,7 +958,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: just run-test-repl-protocol
 
-      - name: Test learning guide (docs/learning/)
+      - name: Test learning guide and reference pages (docs/)
         if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
         run: just run-test-learn
 

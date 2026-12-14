@@ -1,0 +1,47 @@
+# Files that show retired Beamtalk syntax on purpose (BT-6178): `<path or glob> | <reason>`.
+# lint_retired_syntax.py skips every hit in a listed file; an entry that suppresses nothing fails,
+# so fixing an ADR's examples means deleting its line. Prefer a per-block marker
+# (`<!-- retired-syntax: <reason> -->` before the fence) when only one block is old.
+# An ADR is a dated record: its examples show the syntax of the time (or the syntax it removes).
+
+docs/ADR/0002-use-erlang-comparison-operators.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0007-compilable-stdlib-with-primitive-injection.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0008-doc-comments-and-api-documentation.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0010-global-objects-and-singleton-dispatch.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0013-class-variables-class-methods-instantiation.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0014-beamtalk-test-framework.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0015-repl-error-objects-and-exception-hierarchy.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0019-singleton-class-variables.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0021-streams-and-io-design.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0023-string-interpolation-and-binaries.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0026-package-definition-and-project-manifest.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0028-beam-interop-strategy.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0032-early-class-protocol.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0035-field-based-reflection-api.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0036-full-metaclass-tower.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0038-subclass-classbuilder-protocol.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0040-workspace-native-repl-commands.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0048-class-side-method-syntax.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0056-native-erlang-backed-actors.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0059-supervision-tree-syntax.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0064-runtime-logging-control-and-observability-api.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0066-open-class-extension-methods.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0067-separate-state-field-keywords-by-class-kind.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0068-parametric-types-and-protocols.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0070-package-namespaces-and-dependencies.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0075-erlang-ffi-type-definitions.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0082-method-level-edit-save-and-changelog.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0104-typed-actor-protocols.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0110-class-var-shadow-write-through-for-nlr-relay.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0111-lowered-ir-verifier-for-state-threading.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0112-method-level-removal-language-primitive.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0122-threaded-ir-storage-family-generalization-scope.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0123-versioned-state-migration.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0124-slots-late-assignment-definite-assignment.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0130-class-variables-live-in-the-class-process.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0132-callee-side-threaded-entry-points-for-higher-order-methods.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0137-actor-closures-see-live-state.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0138-string-literal-escape-sequences.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0139-beam-abstraction-boundaries.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0142-class-process-owns-only-class-state.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
+docs/ADR/0153-remove-class-variables.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR

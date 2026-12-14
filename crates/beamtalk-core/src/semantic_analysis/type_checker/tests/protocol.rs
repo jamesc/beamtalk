@@ -364,6 +364,8 @@ fn setup_json_class_side_fixture(
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("JsonEncoder", Some("Object"))
     };
@@ -806,6 +808,8 @@ fn setup_intersection_param_fixture_with(
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: "store:".into(),
@@ -822,6 +826,8 @@ fn setup_intersection_param_fixture_with(
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: "describe:".into(),
@@ -838,6 +844,8 @@ fn setup_intersection_param_fixture_with(
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         ..ClassInfo::test("Zzyzx", Some("Object"))
@@ -1001,6 +1009,8 @@ fn test_intersection_param_conforms_to_both_no_warning() {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: "serialize".into(),
@@ -1017,6 +1027,8 @@ fn test_intersection_param_conforms_to_both_no_warning() {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         ..ClassInfo::test("Report", Some("Object"))
@@ -1090,6 +1102,8 @@ fn add_widget_class(hierarchy: &mut ClassHierarchy, class_side_selectors: &[&str
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         })
         .collect();
 

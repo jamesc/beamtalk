@@ -415,6 +415,21 @@ impl ProtocolClient {
         true
     }
 
+    /// End the transcript's last line when it was left unfinished (BT-6220).
+    ///
+    /// Transcript text is pushed as the author wrote it, so `Transcript show:`
+    /// without a `cr` leaves the cursor mid-line, and the next prompt would be
+    /// drawn after it. A caller that knows it is done printing transcript text
+    /// (`:help <Class>`) calls this so the prompt starts a line of its own.
+    pub fn end_transcript_line(&self) {
+        use std::io::Write;
+        if !self.transcript_bol.get() && self.print_transcript.get() {
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out).and_then(|()| out.flush());
+            self.transcript_bol.set(true);
+        }
+    }
+
     /// Send a JSON request without reading the response.
     pub fn send_only(&self, request: &serde_json::Value) -> Result<()> {
         serialize_request(request)?;

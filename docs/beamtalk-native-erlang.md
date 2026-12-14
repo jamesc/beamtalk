@@ -77,6 +77,7 @@ version() -> 1.
 
 **Instance methods** pass `self` explicitly when delegating to Erlang:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 sealed retryWith: opts :: Dictionary -> HTTPResponse =>
   (Erlang beamtalk_http) retry: self options: opts
@@ -105,9 +106,9 @@ A Beamtalk `String` is a tagged term, `{beamtalk_string, <<"…">>}` (BT-4173), 
 If a nested `String` makes the callee raise `badarg`, the call is retried once with every nested `String` unwrapped and binaries converted to charlists. Code that pattern-matches on binaries raises `function_clause` instead (`Erlang erlang apply: #'Elixir.String' with: #upcase with: #("hello")` hands `String.upcase/1` a list holding a tagged `String`), so a `function_clause` gets the same retry when an argument holds a nested `String`: once, with every nested `String` unwrapped, and without the charlist conversion. The retry re-runs the callee, so anything it did before the failing match (an `ets:insert`, a message send, a file write) happens twice, for a `function_clause` raised below the called function as for `badarg`. The unwrap also rewrites `String` fields of Beamtalk objects held in an argument, so a value object with a `String` field triggers the retry too. Neither retry runs for a Beamtalk-owned module, or when a direct argument is a block. A `function_clause` that is still raised after that is reported by where it came from, never as `arity_mismatch` (a wrong arity is a missing function, reported as `arity_mismatch` before the call runs): `type_error` ("No clause of `m:f/N` matched the arguments") when the called function's own head matched no clause, `runtime_error` when the callee raised it further down. A callee that **compares** a top-level argument against nested elements doesn't raise. It just answers as if nothing matched, because a raw binary never equals a tagged `String`:
 
 ```beamtalk
-Erlang lists member: "a" with: #("a")                  // => false (raw <<"a">> vs a tagged "a")
+Erlang lists member: "a" with: #("a")                  // => false  // raw <<"a">> vs a tagged "a"
 Erlang lists keyfind: "a" with: 1 with: #({"a", 1})    // => false
-Erlang maps get: "k" with: #{"k" => 1}                 // raises RuntimeError: key not found: <<"k">>
+Erlang maps get: "k" with: #{"k" => 1}                 // => ERROR: key not found
 ```
 
 For lookups like these, use the Beamtalk-side operations (`includes:`, `detect:`, `at:`), which compare `String`s by value. If an Erlang API must see raw binaries throughout, convert them in a native module you write.
@@ -158,6 +159,7 @@ The key guarantee: **a user never sees a raw Erlang error tuple at the REPL.** A
 
 The return channel (`Result`) and the exception channel (`#beamtalk_error{}`) are orthogonal and mutually exclusive *per call* — a function either returns or raises — so the **same** function can use both:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `Result error: File 'readAll:':` vs `Result error: File 'readAll:':`) -->
 ```beamtalk
 // File readAll: -> Result(String, Error)
 
@@ -174,6 +176,7 @@ The split is principled: **`Result` for expected/recoverable outcomes the API mo
 
 A wrapped `native:` error carries the Beamtalk `Class` and selector, so it reads `Stream` / `take:` rather than the backing `beamtalk_stream:take`:
 
+<!-- btskip: does not run as written: Type error in 'take:' on Stream -->
 ```beamtalk
 (Stream from: 1) take: -1          // raises Type error in 'take:' on Stream
 ```
@@ -184,6 +187,7 @@ Inline `(Erlang …)` FFI has a documented limitation: the proxy knows the Erlan
 
 `native:` is not limited to actors. A stateless `Object` that delegates wholesale to a single Erlang module declares the module on `subclass:` and uses `=> self delegate` bodies — **identical surface** to a native Actor, but the lowering is an in-process synchronous call rather than a gen_server round-trip (the class kind selects the lowering). `Stream` is the worked example:
 
+<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
 sealed typed Object subclass: Stream(E) native: beamtalk_stream
 
@@ -245,6 +249,7 @@ A `native:` class keeps its instances in whatever shape its backing module defin
 
 So `new`/`new:` on a `native:` class with no declared fields is a **compile error**, and the compiled `new/0` raises `instantiation_error` for the dynamic paths (REPL, `perform:`) where no static receiver class is known. Both messages name the class's actual constructors:
 
+<!-- btskip: does not run as written: 'native:' class 'DateTime' cannot be instantiated with 'new' — its ins -->
 ```beamtalk
 DateTime new
 // error: `native:` class `DateTime` cannot be instantiated with `new` — its
@@ -280,6 +285,7 @@ The two sides of a native actor follow different rules:
 
 - **Instance methods must be `=> self delegate`.** The facade forwards every instance message to the backing gen_server, so a Beamtalk body would never run. Declaring one is a compile error:
 
+  <!-- btskip: sketch with `...` placeholders instead of method bodies -->
   ```beamtalk
   doubled => self count * 2
   // error: Instance method `doubled` of native actor `DatabasePool` must be `self delegate`
@@ -292,6 +298,7 @@ Every start path reaches the backing module's `start_link/1`. That covers `spawn
 
 The result is that callers interact with `DatabasePool` using standard Beamtalk message sends — they never see the Erlang gen_server behind it:
 
+<!-- btskip: does not run as written: Cannot call 'spawnWith:' on DatabasePool -->
 ```beamtalk
 pool := DatabasePool connect: #{"host" => "localhost", "port" => 5432}
 rows := pool query: "SELECT * FROM users"
@@ -352,6 +359,7 @@ terminate(_Reason, #{conn := Conn}) ->
 
 **No `state:` declarations.** Native actors cannot declare `state:` fields — all instance state lives in the gen_server. A class has no state of its own either (ADR 0153): keep a singleton reference in a named Actor, not in the class.
 
+<!-- btskip: does not run as written: Native actor 'Broken' cannot declare state fields — state is owned by  -->
 ```beamtalk
 // This is a compile error:
 Actor subclass: Broken native: some_module
@@ -360,6 +368,7 @@ Actor subclass: Broken native: some_module
 
 **Type annotations are recommended.** Since `self delegate` method bodies are opaque, the type annotation is the only type information available to the compiler and LSP:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 query: sql :: String -> List => self delegate
 ```
@@ -407,6 +416,7 @@ Selectors are atoms spelled as in Beamtalk (`size`, `'at:put:'`, `'request:url:o
 
 Pass the class from Beamtalk rather than looking it up by name. The Beamtalk side then decides exactly which class the native code uses, and a test can hand in a stub:
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 Object subclass: OAuthClient
 
@@ -704,6 +714,7 @@ This walkthrough creates a key-value store backed by an ETS table. ETS tables re
 
 Create `src/key_value_store.bt`:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
@@ -826,6 +837,7 @@ basic_test() ->
 
 Create `test/key_value_store_test.bt` for BUnit tests of the Beamtalk API:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
