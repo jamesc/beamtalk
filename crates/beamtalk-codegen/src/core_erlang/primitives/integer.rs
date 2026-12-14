@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
-use super::{binary_bif, generate_ordering_comparison_bif, param, power_bif, wrap_string_result};
+use super::{binary_bif, generate_ordering_comparison_bif, param, wrap_string_result};
 use crate::core_erlang::operators::OrderingKind;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -21,7 +21,6 @@ pub(crate) fn generate_integer_bif(selector: &str, params: &[String]) -> Option<
         "/" => binary_bif("/", params),
         "div:" => binary_bif("div", params),
         "%" => binary_bif("rem", params),
-        "**" => power_bif(params),
         // Comparison (ADR 0002: Erlang operators)
         "=:=" | "/=" | "=/=" | "<" | ">" | "<=" | ">=" => {
             generate_ordering_comparison_bif(OrderingKind::Number, selector, params)
@@ -96,7 +95,9 @@ pub(crate) fn generate_integer_bif(selector: &str, params: &[String]) -> Option<
         "exp" => Some(Document::Str(
             "call 'math':'exp'(call 'erlang':'float'(Self))",
         )),
-        "raisedTo:" => {
+        // BT-6181: `**` is `raisedTo:` — Integer for a non-negative Integer
+        // exponent, Float otherwise (never rounded to an Integer).
+        "raisedTo:" | "**" => {
             let p0 = params.first()?;
             // Return Integer when exponent is a non-negative integer, Float otherwise.
             Some(docvec![
@@ -179,8 +180,17 @@ mod tests {
                     "test_power",
                     "**",
                     &["Other"],
-                    "call 'erlang':'round'(call 'math':'pow'(\
-                 call 'erlang':'float'(Self), call 'erlang':'float'(Other)))",
+                    "case call 'erlang':'is_integer'(Other) of \
+                 'true' when 'true' -> \
+                   case call 'erlang':'>='(Other, 0) of \
+                     'true' when 'true' -> \
+                       call 'erlang':'round'(call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other))) \
+                     'false' when 'true' -> \
+                       call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other)) \
+                   end \
+                 'false' when 'true' -> \
+                   call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other)) \
+               end",
                 ),
                 // Comparisons
                 (

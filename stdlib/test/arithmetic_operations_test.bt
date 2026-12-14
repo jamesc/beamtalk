@@ -29,6 +29,30 @@ TestCase subclass: ArithmeticOperationsTest
     // Negative base
     self assert: (-2 ** 2) equals: 4
 
+  // BT-6181: `Float ** Number` answers a Float; it was truncated to an Integer.
+  testFloatExponentiation =>
+    self assert: (2.5 ** 2) equals: 6.25
+    self assert: (2.5 ** 0.5) equals: 2.5 sqrt
+    self assert: (6.25 ** 0.5) equals: 2.5
+    self assert: (0.0 ** 0) equals: 1.0
+    self assert: (2.0 ** -1) equals: 0.5
+    self assert: (-2.0 ** 3) equals: -8.0
+    self assert: (2.5 ** 2) class equals: Float
+
+  // Integer ** Float and Integer ** negative Integer answer a Float, not a rounded Integer.
+  testIntegerExponentiationMixed =>
+    self assert: (4 ** 0.5) equals: 2.0
+    self assert: (2 ** 0.5) equals: 2 sqrt
+    self assert: (2 ** -1) equals: 0.5
+    self assert: (2 ** -2) equals: 0.25
+    self assert: (2 ** 10) class equals: Integer
+    self assert: (2 ** 0.5) class equals: Float
+
+  testExponentiationAgreesWithRaisedTo =>
+    self assert: (2.5 ** 2) equals: (2.5 raisedTo: 2)
+    self assert: (2 ** 0.5) equals: (2 raisedTo: 0.5)
+    self assert: (2 ** -1) equals: (2 raisedTo: -1)
+
   testGreaterThan =>
     self assert: (5 > 3)
     self deny: (3 > 5)

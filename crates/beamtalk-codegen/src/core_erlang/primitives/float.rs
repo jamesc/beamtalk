@@ -56,7 +56,8 @@ pub(crate) fn generate_float_bif(selector: &str, params: &[String]) -> Option<Do
         "log2" => Some(Document::Str("call 'math':'log2'(Self)")),
         "log10" => Some(Document::Str("call 'math':'log10'(Self)")),
         "exp" => Some(Document::Str("call 'math':'exp'(Self)")),
-        "raisedTo:" => {
+        // BT-6181: `**` is `raisedTo:` — always a Float, never truncated.
+        "raisedTo:" | "**" => {
             let p0 = params.first()?;
             Some(docvec![
                 "call 'math':'pow'(Self, call 'erlang':'float'(",

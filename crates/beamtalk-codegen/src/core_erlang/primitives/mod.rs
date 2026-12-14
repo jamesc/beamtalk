@@ -325,17 +325,6 @@ pub(crate) fn call_p0_self(
     ]
 }
 
-/// Returns power implementation: `call 'math':'pow'(Self, Param0)`
-pub(crate) fn power_bif(params: &[String]) -> Option<Document<'static>> {
-    let p0 = params.first()?;
-    Some(docvec![
-        "call 'erlang':'round'(call 'math':'pow'(\
-         call 'erlang':'float'(Self), call 'erlang':'float'(",
-        leaf::var(p0.clone()),
-        ")))",
-    ])
-}
-
 /// Converts an `Option<Document>` to an `Option<String>` for test assertions.
 #[cfg(test)]
 pub(crate) fn doc_to_string(doc: Option<Document<'_>>) -> Option<String> {
@@ -1755,8 +1744,17 @@ mod tests {
                 "Integer",
                 "**",
                 &["Other"],
-                "call 'erlang':'round'(call 'math':'pow'(\
-                 call 'erlang':'float'(Self), call 'erlang':'float'(Other)))",
+                "case call 'erlang':'is_integer'(Other) of \
+                 'true' when 'true' -> \
+                   case call 'erlang':'>='(Other, 0) of \
+                     'true' when 'true' -> \
+                       call 'erlang':'round'(call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other))) \
+                     'false' when 'true' -> \
+                       call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other)) \
+                   end \
+                 'false' when 'true' -> \
+                   call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other)) \
+               end",
             ),
             // Integer comparisons — all 7 operators
             (
@@ -1951,7 +1949,7 @@ mod tests {
             ),
             // binary_bif returns None when params is empty (uses `?` on params.first())
             ("test_integer_binary_op_missing_param", "Integer", "+", &[]),
-            // power_bif returns None when params is empty
+            // `**` shares the `raisedTo:` lowering; None when params is empty
             ("test_integer_power_missing_param", "Integer", "**", &[]),
             // bitShift: returns None when params is empty
             (

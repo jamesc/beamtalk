@@ -82,6 +82,17 @@ sealed typed Number subclass: Float
   /// ```
   / other :: Number -> Float => @primitive
 
+  /// Raise the receiver to a power. Same as `raisedTo:`; always answers a
+  /// Float, never a truncated value. A negative base with a fractional
+  /// exponent raises a structured error.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// 2.5 ** 2      // => 6.25
+  /// 6.25 ** 0.5   // => 2.5
+  /// ```
+  ** other :: Number -> Float => @primitive
+
   // === Comparison ===
 
   /// Test strict equality with another number.
