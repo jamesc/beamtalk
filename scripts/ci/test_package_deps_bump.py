@@ -119,20 +119,20 @@ class Plan(unittest.TestCase):
     dep = {"name": "yaml", "pinned": "0.2.0", "latest": "0.10.0"}
 
     def test_opens_when_nothing_is_open(self):
-        self.assertEqual(bump.plan(self.dep, []), ("open", []))
+        self.assertEqual(bump.plan(self.dep, []), ("open", None, []))
 
     def test_skips_when_a_bump_for_that_version_or_a_newer_one_is_open(self):
         for branch in ["deps/yaml-0.10.0", "deps/yaml-0.11.0"]:
-            action, _ = bump.plan(self.dep, [{"number": 7, "branch": branch}])
+            action, _, _ = bump.plan(self.dep, [{"number": 7, "branch": branch}])
             self.assertEqual(action, "skip", branch)
 
     def test_older_bump_is_superseded_numerically_not_lexically(self):
         old = {"number": 7, "branch": "deps/yaml-0.9.1"}  # "0.9.1" > "0.10.0" lexically
-        self.assertEqual(bump.plan(self.dep, [old]), ("open", [old]))
+        self.assertEqual(bump.plan(self.dep, [old]), ("open", None, [old]))
 
     def test_other_dependencies_and_branches_are_ignored(self):
         prs = [{"number": 1, "branch": "deps/json-9.0.0"}, {"number": 2, "branch": "feature/yaml-0.10.0"}]
-        self.assertEqual(bump.plan(self.dep, prs), ("open", []))
+        self.assertEqual(bump.plan(self.dep, prs), ("open", None, []))
 
 
 class Run(Fixture):
@@ -194,6 +194,20 @@ class Run(Fixture):
         verbs = [(c[3], c[4]) for c in runner.calls if c[:3] == ["gh", "api", "-X"]]
         opened = verbs.index(("POST", "repos/acme/app/pulls"))
         self.assertLess(opened, verbs.index(("PATCH", "repos/acme/app/pulls/5")))
+
+    def test_skip_path_still_closes_an_older_pr_so_a_failed_cleanup_heals(self):
+        # The previous run opened #6 (0.3.0) but died before closing #5 (0.2.5).
+        runner = FakeRunner(self.project, open_prs=[pr(5, "deps/yaml-0.2.5"), pr(6, "deps/yaml-0.3.0")])
+        self.assertEqual(self.go([outdated_row("yaml", "0.2.0", "0.3.0")], runner), 0)
+        self.assertEqual(runner.commands(["gh", "api", "-X", "POST", "repos/acme/app/pulls"]), [])
+        self.assertEqual([c[4] for c in runner.commands(["gh", "api", "-X", "PATCH"])], ["repos/acme/app/pulls/5"])
+        comment = runner.commands(["gh", "api", "-X", "POST", "repos/acme/app/issues/5/comments"])
+        self.assertIn("PR #6", comment[0][-1])
+
+    def test_dry_run_skip_path_closes_nothing(self):
+        runner = FakeRunner(self.project, open_prs=[pr(5, "deps/yaml-0.2.5"), pr(6, "deps/yaml-0.3.0")])
+        self.go([outdated_row("yaml", "0.2.0", "0.3.0")], runner, dry_run=True)
+        self.assertEqual(runner.commands(["gh", "api", "-X"]), [])
 
     def test_a_pr_from_a_fork_is_not_a_bump_pr(self):
         runner = FakeRunner(self.project, open_prs=[pr(5, "deps/yaml-0.3.0", repo="stranger/app")])

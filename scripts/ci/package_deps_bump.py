@@ -74,17 +74,21 @@ def plan(dep, open_prs):
     """Decide what to do for one outdated dependency.
 
     `open_prs` are `{"number", "branch"}` for the open PRs. Returns
-    `("skip", reason)` or `("open", [PRs to close once the new one is open])`.
+    `(action, detail, stale)`: `action` is `"skip"` (a bump PR for this version or a
+    newer one is open; `detail` says which) or `"open"`; `stale` are the open PRs for
+    older versions, to close. They are returned on the skip path too, so a run that
+    failed after opening the new PR but before closing the old one heals next time.
     """
     same_dep = []
     for pr in open_prs:
         parsed = parse_bump_branch(pr["branch"])
         if parsed and parsed[0] == dep["name"]:
             same_dep.append((parsed[1], pr))
-    for version, pr in same_dep:
-        if version_key(version) >= version_key(dep["latest"]):
-            return "skip", f"PR #{pr['number']} ({pr['branch']}) is already open"
-    return "open", [pr for _, pr in same_dep]
+    current = [pr for v, pr in same_dep if version_key(v) >= version_key(dep["latest"])]
+    stale = [pr for v, pr in same_dep if version_key(v) < version_key(dep["latest"])]
+    if current:
+        return "skip", f"PR #{current[0]['number']} ({current[0]['branch']}) is already open", stale
+    return "open", None, stale
 
 
 def edit_manifest(text, name, new_version):
@@ -139,11 +143,25 @@ def list_open_bump_prs(runner, repo):
     return prs
 
 
+def supersede(runner, repo, name, new, stale, current):
+    """Close the older bump PRs for `name`, each with a comment pointing at `current`."""
+    for old in stale:
+        runner.run(
+            ["gh", "api", "-X", "POST", f"repos/{repo}/issues/{old['number']}/comments",
+             "-f", f"body=Superseded by {current} (`{name}` {new})."]
+        )
+        runner.run(["gh", "api", "-X", "PATCH", f"repos/{repo}/pulls/{old['number']}", "-f", "state=closed"])
+        # Best effort: the PR is already closed, a missing branch is not an error.
+        runner.run(["gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{old['branch']}"], check=False)
+
+
 def bump(runner, repo, base, project, dep, open_prs, dry_run=False):
     """Open the bump PR for `dep` and close the superseded ones; returns a log line."""
-    action, detail = plan(dep, open_prs)
+    action, detail, stale = plan(dep, open_prs)
     name, new = dep["name"], dep["latest"]
     if action == "skip":
+        if stale and not dry_run:
+            supersede(runner, repo, name, new, stale, current=detail)
         return f"skip {name} {new}: {detail}"
     if dry_run:
         return f"would open {branch_for(name, new)} ({dep['pinned']} -> {new})"
@@ -175,14 +193,7 @@ def bump(runner, repo, base, project, dep, open_prs, dry_run=False):
             ]
         )
     )
-    for old in detail:
-        runner.run(
-            ["gh", "api", "-X", "POST", f"repos/{repo}/issues/{old['number']}/comments",
-             "-f", f"body=Superseded by #{created['number']} (`{name}` {new})."]
-        )
-        runner.run(["gh", "api", "-X", "PATCH", f"repos/{repo}/pulls/{old['number']}", "-f", "state=closed"])
-        # Best effort: the PR is already closed, a missing branch is not an error.
-        runner.run(["gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{old['branch']}"], check=False)
+    supersede(runner, repo, name, new, stale, current=f"#{created['number']}")
     return f"opened #{created['number']} for {name} {dep['pinned']} -> {new}"
 
 
