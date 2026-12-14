@@ -40,3 +40,17 @@ slow-timeout = { period = "60s", terminate-after = 2, on-timeout = "fail" }
 # above included, is inherited from `default`.
 [profile.platform.junit]
 path = "junit.xml"
+
+# BT-6161: `just run-test-hermetic-home` (the CLI tests with HOME at an empty directory) ran its
+# binaries with no deadline, and a run stalled in CI until the job's own 32-minute limit with
+# nothing in the log naming the test. It now runs through nextest under this profile: a test
+# still running is reported by name every 30 s, and one still running after 10 x 30 s = 300 s
+# is terminated as a failure that names it. The override is on this profile because an override
+# of the default profile (above) wins over a profile-level `slow-timeout`. The slowest test
+# there takes about 10 s on an idle machine, about 60 s with 8 busy loops on 4 cores, and three
+# build tests passed 120 s when `just fmt` also ran on top of that load. 300 s is 30 times the
+# idle slowest: a ceiling for a noisy runner, not a budget, and still 4 times shorter than the
+# 22 minutes the hang used.
+[[profile.hermetic-home.overrides]]
+filter = 'all()'
+slow-timeout = { period = "30s", terminate-after = 10, on-timeout = "fail" }

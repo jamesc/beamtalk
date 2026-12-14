@@ -631,16 +631,41 @@ def keep_nextest_reports(archive_args):
 
 
 def archived_suites(archive_args):
-    """{binary id: {path, cwd, package}} of the test binaries in the nextest archive (from `extracted`)."""
+    """{binary id: {path, cwd, package}} of the test binaries in the nextest archive (from `extracted`).
+
+    Read from the archive's metadata (`--list-type binaries-only`), never by running the
+    binaries: a full `nextest list` executes every test binary with `--list` and has no
+    deadline, so one stuck binary used up a whole job without a name (BT-6161). The package
+    name and directory come from the cargo metadata the archive carries.
+    """
     proc = subprocess.run(
-        resolve(["cargo", "nextest", "list", *archive_args, "--message-format", "json"]),
+        resolve(["cargo", "nextest", "list", *archive_args, "--list-type", "binaries-only",
+                 "--message-format", "json"]),
         stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         sys.exit(proc.returncode)
-    return {
-        bid: {"path": s["binary-path"], "cwd": s["cwd"], "package": s["package-name"]}
-        for bid, s in json.loads(proc.stdout).get("rust-suites", {}).items()
-    }
+    meta = json.loads(Path(archive_args[archive_args.index("--cargo-metadata") + 1]).read_text(encoding="utf-8"))
+    root = Path(meta["workspace_root"])
+    # `binaries-only` leaves binary-path where the archive was built; the binaries are in the
+    # extraction (`--target-dir-remap`), which a full list used to resolve.
+    built_target = Path(meta["target_directory"])
+    extracted_target = Path(archive_args[archive_args.index("--target-dir-remap") + 1])
+    packages = {p["id"]: p for p in meta["packages"]}
+    suites = {}
+    for bid, b in json.loads(proc.stdout).get("rust-binaries", {}).items():
+        pkg = packages[b["package-id"]]
+        manifest_dir = Path(pkg["manifest_path"]).parent
+        try:  # the archive may have been built at another path; the workspace is at ROOT here
+            manifest_dir = ROOT / manifest_dir.relative_to(root)
+        except ValueError:
+            pass
+        path = Path(b["binary-path"])
+        try:
+            path = extracted_target / path.relative_to(built_target)
+        except ValueError:
+            pass
+        suites[bid] = {"path": str(path), "cwd": str(manifest_dir), "package": pkg["name"]}
+    return suites
 
 
 def run_archived_binary(suite, libtest_args, summary, env=None):
@@ -707,23 +732,28 @@ def cmd_run_hermetic_home(args):
     """`run-test-hermetic-home` (BT-5035): the beamtalk-cli lib and bin tests, from the archive,
     with HOME at an empty directory; fails if anything was written under it.
 
-    The archived binaries are run directly, as `cargo test -p beamtalk-cli --lib --bins` ran
-    them, so nothing but the tests runs with the fake HOME (nextest and cargo read the real one
-    beforehand).
+    Run by nextest under the `hermetic-home` profile (`.config/nextest.toml`), so a test that
+    stalls is terminated and named instead of silently using up the job (BT-6161). nextest
+    itself runs with the fake HOME too; it reads and writes nothing there (the check below
+    would fail the run if it did).
     """
     if not (require_build("run-test-hermetic-home") and require_archive("run-test-hermetic-home", args.archive)):
         return 1
+    if not have("cargo-nextest"):
+        out("❌ run-test-hermetic-home: needs cargo-nextest")
+        return 1
     with extracted(args.archive) as archive_args:
         suites = archived_suites(archive_args)
-        return hermetic_home(suites)
+        return hermetic_home(suites, archive_args)
 
 
-def hermetic_home(suites):
+def hermetic_home(suites, archive_args):
     ids = [i for i, v in suites.items()
            if v["package"] == "beamtalk-cli" and (i == "beamtalk-cli" or i.startswith("beamtalk-cli::bin/"))]
     if not ids:
         out("❌ run-test-hermetic-home: the archive has no beamtalk-cli lib or bin test binary")
         return 1
+    filterset = " | ".join(f"binary_id(={i})" for i in sorted(ids))
     # The real `erl`, not mise's shim (which needs a version set for the fake HOME): what the
     # recipe did with `mise which erl`.
     rc, found = capture(["mise", "which", "erl"]) if have("mise") else (1, "")
@@ -733,10 +763,10 @@ def hermetic_home(suites):
         env = {**os.environ, "HOME": fake_home, "USERPROFILE": fake_home, "PATH": path,
                "CARGO_HOME": os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo"),
                "RUSTUP_HOME": os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup")}
-        for bid in sorted(ids):
-            rc = run_archived_binary(suites[bid], ["--quiet"], False, env)
-            if rc != 0:
-                return rc
+        rc = run(["cargo", "nextest", "run", *archive_args, "--profile", "hermetic-home", *NEXTEST_RUN,
+                  "-E", filterset], env=env)
+        if rc != 0:
+            return rc
         left = [n for n in os.listdir(fake_home) if n in (".beamtalk", ".config")]
         if left:
             out("❌ tests wrote under the fake HOME:")

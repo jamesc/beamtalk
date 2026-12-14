@@ -1336,7 +1336,7 @@ run-only form, since the plain recipe would build what the job downloaded):
 |---|---|
 | `run-test-rust-shard N`, `run-test-rust` | the fast tier from the archive, `slice:N/M` or whole. No doctests |
 | `run-test-corpus`, `run-test-cli-slow`, `run-test-fixture-readers`, `run-check-slow-cli-tier`, `run-check-rust-linux-partition` | the same archive with the other filtersets (or a listing) |
-| `run-test-hermetic-home` | the archived `beamtalk-cli` lib and bin test binaries, run directly with `HOME` at an empty directory; no recompile |
+| `run-test-hermetic-home` | the archived `beamtalk-cli` lib and bin tests, run by nextest (profile `hermetic-home`: a stalled test is named and terminated after 300 s) with `HOME` at an empty directory; no recompile |
 | `run-test-repl-protocol`, `-parity`, `-integration`, `-mcp` | the archived test binary run directly with the libtest flags `cargo test` used (`--ignored`, plus `--test-threads=1` for parity, integration and MCP); one process, so one pooled workspace for parity |
 | `run-test-stdlib`, `-bunit`, `-metamorphic`, `-learn`, `-examples`, `run-build-examples` | the `beamtalk` in `target/debug` |
 | `run-test-runtime` | `rebar3 eunit`; sets `BEAMTALK_RUN_ONLY=1`, which makes the pre-hook skip its `cargo build`. The test profile is still compiled |
@@ -1414,6 +1414,8 @@ factor of two between runs of one commit); read them as a ceiling, not a budget.
 | Rust (nextest, Linux) | 120 s: a warning at 60 s, terminate after two periods. A hit is a named `TIMEOUT` failure. One value for every Rust test. | `.config/nextest.toml` (macOS and Windows keep their own 10-minute limit; `bt_5648` keeps its own) |
 | Erlang (EUnit) | 5 s per test by default. A raise, `{timeout, N, Fun}`, must be on the allowlist. | `scripts/ci/eunit-timeout-allowlist.txt`, checked by `just lint-eunit-timeouts` |
 | BUnit (`TestCase`) | 30 s per test by default (BT-6080). A test past it is stopped and fails with a `test_timeout` message naming the class, the selector and the limit; the rest of the class still runs. A raise is declared in the test class: `class testTimeouts -> Dictionary => #{#testSlow => 60000}` (milliseconds, keyed by selector). | `beamtalk_test_case:run_test_method/5`; `TestCase class testTimeouts` in `stdlib/src/test_case.bt` |
+
+`run-test-hermetic-home` and the other run-only recipes read the archive's metadata and never run a test binary to list it (BT-6161: a full `nextest list` executes every binary with `--list` and has no deadline, and one such run sat for 22 minutes until the job's own limit). `run-test-hermetic-home` runs its tests through nextest under the `hermetic-home` profile (`.config/nextest.toml`), so a stalled test is a named `TIMEOUT` failure after 300 s; its slowest test takes about 10 s on an idle machine and about 60 s with every core busy (300 s is 30 times the idle slowest).
 
 The slowest BUnit tests were 6.0 s, 5.2 s and 5.0 s when the BUnit timeout landed (measured on a full
 local `just test-bunit` run); every other test of the 10,882 took 1.0 s or less. 30 s is five
