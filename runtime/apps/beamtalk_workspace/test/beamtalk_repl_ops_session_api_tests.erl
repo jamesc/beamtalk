@@ -143,6 +143,7 @@ attach_reports_ok_gone_and_timeout(_) ->
             Owner ! stop
         end}}.
 
+%% White-box: reads the shell's gen_server state to pin that the worker slot is `undefined` after an interrupt; the slot has no public reader.
 interrupt_frees_a_busy_session(_) ->
     {"interrupt through the op layer stops the running eval and frees the shell", fun() ->
         {ok, Session} = beamtalk_repl_ops:start_session(<<"api-busy">>, #{}),

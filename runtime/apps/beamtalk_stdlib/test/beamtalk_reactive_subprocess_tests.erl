@@ -289,6 +289,7 @@ writeLine_writes_and_returns_nil_test() ->
     ?assert(lists:member({beamtalk_string, <<"ping">>}, Lines)).
 
 %%% BT-5259: a write to a dead exec port answers an error; the server stays up.
+%% White-box: reads the subprocess server's gen_server state for its port, to kill the port under the server; the port is private.
 writeLine_to_dead_port_returns_error_and_keeps_server_up_test() ->
     {CatExe, CatArgs} = cat_cmd(),
     {Notify, Collector} = make_collector(),

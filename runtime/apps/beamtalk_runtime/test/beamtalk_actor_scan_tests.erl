@@ -25,6 +25,7 @@ spawn not guaranteed); a cost guard bounds the time per process.
 pids(Entries) -> lists:sort([P || {P, _, _} <- Entries]).
 
 %% Marker-carrying process, like a generated `init/1` leaves behind.
+%% White-box: plants the `'$beamtalk_actor_started_at'` process-dictionary key, which a generated `init/1` leaves behind and the actor scan reads.
 marked(Class, StartedAt) ->
     Parent = self(),
     Pid = spawn(fun() ->
@@ -102,6 +103,7 @@ native_loop() ->
             native_loop()
     end.
 
+%% White-box: reads the native actor's process dictionary for its `'$initial_call'`, which the scan recognises; no public reader.
 native_actor_found_test() ->
     beamtalk_class_registry:ensure_backing_module_index_table(),
     Class = 'Bt4944NativeClass',

@@ -1313,6 +1313,7 @@ subscribe_logs_all_levels_test() ->
 
 %% BT-5018: an unknown level used to become `debug`, the most verbose stream.
 %% It is now an error and leaves the subscription exactly as it was.
+%% White-box: reads the log-subscriber table to check a refused level leaves no row; the handler has no public reader.
 subscribe_logs_unknown_level_is_an_error_test() ->
     beamtalk_ws_log_handler:unsubscribe(),
     lists:foreach(
@@ -1329,6 +1330,7 @@ subscribe_logs_unknown_level_is_an_error_test() ->
     ).
 
 %% An unknown level on an existing subscription keeps the old level.
+%% White-box: reads the log-subscriber table to check the existing subscription keeps its level; the handler has no public reader.
 subscribe_logs_unknown_level_keeps_existing_subscription_test() ->
     Ok = op_json(<<"subscribe-logs">>, #{<<"level">> => <<"error">>}),
     {_, S1} = beamtalk_ws_handler:websocket_handle({text, Ok}, authed_state()),

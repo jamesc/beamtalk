@@ -18,6 +18,7 @@ times say (BT-5729: they come from different hosts' clocks).
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %% A process that carries `StartedAt` (or no key at all when `undefined`).
+%% White-box: plants the `'$beamtalk_actor_started_at'` process-dictionary key a generated `init/1` leaves behind and the registry reads.
 start_proc(StartedAt) ->
     Parent = self(),
     Pid = spawn(fun() ->
@@ -30,6 +31,7 @@ start_proc(StartedAt) ->
     ?awaitMessage({ready, Pid}, 10000),
     Pid.
 
+%% White-box: plants the `'$beamtalk_actor_started_at'` process-dictionary key a generated `init/1` leaves behind and the registry reads.
 proc_loop(Parent) ->
     receive
         {set_started_at, T} ->

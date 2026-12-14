@@ -26,6 +26,7 @@ would not see it.
 
 %% A marker-carrying process, like a generated `init/1` leaves behind, that is
 %% registered anywhere.
+%% White-box: plants the `'$beamtalk_actor_started_at'` process-dictionary key, which a generated `init/1` leaves behind and the actor scan reads.
 marked(Class) ->
     Parent = self(),
     Pid = spawn(fun() ->
@@ -174,6 +175,7 @@ init(_) ->
 %% runs it too. `allInstances` (listing) sees all of them; the readers that kill
 %% or migrate (`removeFromSystem`, hot reload) see none of them, and
 %% `A removeFromSystem` leaves B's instance and the bare process alive.
+%% White-box: reads the native actor's process dictionary for its `'$initial_call'`, which the scan recognises; no public reader.
 native_fallback_is_listing_only_test() ->
     beamtalk_class_registry:ensure_backing_module_index_table(),
     ModAtom = bt4947_removable_mod,

@@ -209,6 +209,7 @@ backing_module_index_reflects_real_stdlib_native_classes_test() ->
 %%     `register_class/0` (native_facade.rs) bakes method_xref like the
 %%     standard path.
 %% Asserts each appears in the `xref_class_gen` index after a normal stdlib load.
+%% White-box: reads the `xref_class_gen` index table; the test is that each method-bearing class appears there, and no public reader answers that.
 method_bearing_classes_indexed_test() ->
     Indexed = fun(Class) -> ets:lookup(xref_class_gen, Class) =/= [] end,
     ?assert(Indexed('Printable')),

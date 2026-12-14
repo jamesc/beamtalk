@@ -256,6 +256,7 @@ concurrent_callers_never_overlap() ->
 %% Spawn a caller of `with_lock(Key, ..., Fun)` that parks after taking its
 %% sequence number until sent `go`. Returns once it is parked. It reports
 %% `{early_done, Pid, Result}` when `with_lock/3` returns.
+%% White-box: plants the `beamtalk_fifo_lock_after_seq` process-dictionary hook that `with_lock/3` calls after taking its sequence number, to park a caller deterministically.
 park_after_seq(Key, Fun) ->
     Test = self(),
     Pid = spawn_link(fun() ->

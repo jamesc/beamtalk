@@ -250,6 +250,7 @@ recv_within(Who, Ms) ->
     after Ms -> timeout
     end.
 
+%% White-box: reads the shell's `beamtalk_session_eval_queue` process-dictionary entry; the queue is private to the shell.
 queue_len(S) ->
     %% The queue lives in the shell's process dictionary.
     {dictionary, Dict} = erlang:process_info(S, dictionary),

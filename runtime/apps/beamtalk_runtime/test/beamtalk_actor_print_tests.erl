@@ -38,6 +38,7 @@ wedged_actor_shows_label_within_budget_test() ->
     ?assert(Elapsed < 1000),
     Pid ! stop.
 
+%% White-box: reads the `'$beamtalk_actor_print_deadline'` process-dictionary key to check the print budget is cleared after the call.
 wedged_actors_in_a_list_share_one_budget_test() ->
     {Pids, Objs} = lists:unzip([wedged() || _ <- lists:seq(1, 40)]),
     Start = erlang:monotonic_time(millisecond),

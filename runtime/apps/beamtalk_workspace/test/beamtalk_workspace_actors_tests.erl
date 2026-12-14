@@ -27,6 +27,7 @@ native_loop() ->
     end.
 
 %% A marker-carrying process, like a generated `init/1` leaves behind.
+%% White-box: plants the `'$beamtalk_actor_started_at'` process-dictionary key a generated `init/1` leaves behind and the workspace actor list reads.
 marked(Class) ->
     Parent = self(),
     Pid = spawn(fun() ->

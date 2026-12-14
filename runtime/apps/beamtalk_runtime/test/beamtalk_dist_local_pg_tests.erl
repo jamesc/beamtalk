@@ -325,6 +325,7 @@ Stop `pg`'s default scope if it runs, start it with `ensure_default_started/0`
 from a process that then exits, and report its owner.
 """.
 -spec default_scope_is_owned() -> {owned, atom()} | {not_owned, term()}.
+%% White-box: reads the `pg` process's dictionary (`$ancestors`) to tell who started it; no public reader.
 default_scope_is_owned() ->
     case whereis(pg) of
         undefined ->
@@ -362,6 +363,7 @@ liveness(Pid, Dead) when is_pid(Pid), Pid =/= Dead ->
 liveness(Other, _Dead) ->
     Other.
 
+%% White-box: reads the process dictionary (`$ancestors`) that proc_lib records to find who started it; no public reader.
 owner(Pid) ->
     {dictionary, D} = process_info(Pid, dictionary),
     %% proc_lib records a registered parent by name.

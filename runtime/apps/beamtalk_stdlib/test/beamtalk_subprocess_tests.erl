@@ -178,6 +178,7 @@ writeLine_raises_for_the_line_the_port_drops_test_() ->
 %%% BT-5259: a write to an exec port that has already died must answer a
 %%% structured error and leave the gen_server running (it used to crash on
 %%% the badarg raised by port_command).
+%% White-box: reads the subprocess server's gen_server state for its port, to kill the port under the server; the port is private.
 writeLine_to_dead_port_returns_error_and_keeps_server_up_test() ->
     {CatExe, CatArgs} = cat_cmd(),
     {ok, Pid} = beamtalk_subprocess:start(#{executable => CatExe, args => CatArgs}),
@@ -197,6 +198,7 @@ writeLine_to_dead_port_returns_error_and_keeps_server_up_test() ->
     gen_server:stop(Pid).
 
 %% BT-5259: a reader parked on the dead port is answered (EOF), not left to hang.
+%% White-box: reads the subprocess server's gen_server state for its port, to kill the port under the server; the port is private.
 writeLine_to_dead_port_releases_parked_reader_test() ->
     {CatExe, CatArgs} = cat_cmd(),
     {ok, Pid} = beamtalk_subprocess:start(#{executable => CatExe, args => CatArgs}),
