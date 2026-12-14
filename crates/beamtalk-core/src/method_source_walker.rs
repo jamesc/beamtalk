@@ -26,9 +26,10 @@
 //!
 //! `CompiledMethod source` returns a bare method definition (signature + body,
 //! no class header), which the parser does not accept at the top level. The
-//! input is wrapped in a synthetic class definition before lexing/parsing, and
-//! line numbers are translated back to the input's coordinate space by
-//! subtracting the prefix line count. Callers treat parse errors as empty
+//! input is wrapped in a synthetic class definition before lexing/parsing
+//! ([`ParsedMethodSource`], the one wrapper every per-method source query
+//! shares), and line numbers are translated back to the input's coordinate
+//! space by subtracting the prefix line count. These walkers treat parse errors as empty
 //! results — any sub-trees that parsed successfully still contribute results.
 
 use crate::ast::{
@@ -36,6 +37,7 @@ use crate::ast::{
     Pattern, StringSegment, TypeAnnotation,
 };
 use crate::ast_walker::walk_expression;
+use crate::method_source_parse::{METHOD_SCOPE_PREFIX_LINES, ParsedMethodSource};
 use crate::source_analysis::{
     MethodSide, Span, SpanResolveError, lex_with_eof, parse, validate_selector_input,
 };
@@ -70,9 +72,6 @@ pub fn selector_span(selector: &MessageSelector) -> Option<Span> {
 // ---------------------------------------------------------------------------
 // Send extraction
 // ---------------------------------------------------------------------------
-
-const SENDS_PREFIX_LINES: u32 = 1;
-const SENDS_SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticAllSendsScope\n";
 
 /// The syntactic kind of receiver a message send was directed at.
 ///
@@ -138,9 +137,11 @@ pub struct SendHit {
 /// at all.
 #[must_use]
 pub fn find_all_sends_in_source(method_source: &str) -> Vec<SendHit> {
-    let wrapped = format!("{SENDS_SYNTHETIC_PREFIX}{method_source}");
-    let tokens = lex_with_eof(&wrapped);
-    let (mut module, _diags) = parse(tokens);
+    let ParsedMethodSource {
+        wrapped,
+        mut module,
+        ..
+    } = ParsedMethodSource::parse(method_source);
     crate::ast::normalize::peel_operand_parens(&mut module);
     crate::ast::normalize::restore_unary_loops_in_module(&mut module);
 
@@ -153,7 +154,7 @@ pub fn find_all_sends_in_source(method_source: &str) -> Vec<SendHit> {
     });
 
     for hit in &mut hits {
-        hit.line = hit.line.saturating_sub(SENDS_PREFIX_LINES).max(1);
+        hit.line = ParsedMethodSource::input_line(hit.line);
     }
     hits
 }
@@ -611,19 +612,15 @@ pub fn first_token_span_after(source: &str, pos: u32) -> Option<Span> {
 /// [`SpanResolveError::InvalidSelector`] when `new_selector` is not a
 /// selector ([`validate_rename_selector`]): it becomes replacement text
 /// spliced into source, so anything else could add code (BT-5728).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the synthetic prefix is a short fixed constant, never near u32::MAX"
-)]
 pub fn find_selector_send_spans(
     method_source: &str,
     old_selector: &str,
     new_selector: &str,
 ) -> Result<Vec<Vec<SelectorSendSpan>>, SpanResolveError> {
     check_new_selector(new_selector)?;
-    let wrapped = format!("{SENDS_SYNTHETIC_PREFIX}{method_source}");
-    let tokens = lex_with_eof(&wrapped);
-    let (module, _diags) = parse(tokens);
+    let ParsedMethodSource {
+        wrapped, module, ..
+    } = ParsedMethodSource::parse(method_source);
 
     let mut occurrences: Vec<Vec<SelectorSendSpan>> = Vec::new();
 
@@ -639,14 +636,13 @@ pub fn find_selector_send_spans(
         }
     });
 
-    let prefix_len = SENDS_SYNTHETIC_PREFIX.len() as u32;
     Ok(occurrences
         .into_iter()
         .map(|spans| {
             spans
                 .into_iter()
                 .map(|hit| SelectorSendSpan {
-                    span: Span::new(hit.span.start() - prefix_len, hit.span.end() - prefix_len),
+                    span: ParsedMethodSource::input_span(hit.span),
                     new_text: hit.new_text,
                 })
                 .collect()
@@ -1169,9 +1165,6 @@ impl SendVisitor for SelfSendVisitor<'_> {
 // Class-reference extraction
 // ---------------------------------------------------------------------------
 
-const REFS_PREFIX_LINES: u32 = 1;
-const REFS_SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticReferencesScope\n";
-
 /// A single class reference discovered while walking a method's AST.
 ///
 /// Used by the xref codegen (ADR 0087 Phase 2) to bake per-method
@@ -1202,9 +1195,9 @@ pub struct ReferenceHit {
 /// parsed at all.
 #[must_use]
 pub fn find_all_references_in_source(method_source: &str) -> Vec<ReferenceHit> {
-    let wrapped = format!("{REFS_SYNTHETIC_PREFIX}{method_source}");
-    let tokens = lex_with_eof(&wrapped);
-    let (module, _diags) = parse(tokens);
+    let ParsedMethodSource {
+        wrapped, module, ..
+    } = ParsedMethodSource::parse(method_source);
 
     let mut hits: Vec<(String, u32)> = Vec::new();
 
@@ -1236,10 +1229,10 @@ pub fn find_all_references_in_source(method_source: &str) -> Vec<ReferenceHit> {
     }
 
     hits.into_iter()
-        .filter(|&(_, line)| line > REFS_PREFIX_LINES)
+        .filter(|&(_, line)| line > METHOD_SCOPE_PREFIX_LINES)
         .map(|(class, line)| ReferenceHit {
             class,
-            line: line - REFS_PREFIX_LINES,
+            line: line - METHOD_SCOPE_PREFIX_LINES,
         })
         .collect()
 }

@@ -47,7 +47,7 @@
 //! Reuses the synthetic-class-header trick from
 //! [`crate::queries::senders_query`]: a bare method definition is not a valid
 //! top-level form, so the input is wrapped in
-//! `Object subclass: __SyntheticFfiScope\n` before lexing/parsing. Line numbers
+//! `Object subclass: __SyntheticMethodScope\n` before lexing/parsing. Line numbers
 //! are translated back to input-source space by subtracting the prefix line
 //! count.
 //!
@@ -60,17 +60,9 @@
 use super::selector_span;
 use beamtalk_core::ast::MessageSelector;
 use beamtalk_core::ast_walker::walk_sends;
+use beamtalk_core::method_source_parse::ParsedMethodSource;
 use beamtalk_core::semantic_analysis::validators::{erlang_arity, erlang_function_name};
-use beamtalk_core::source_analysis::{Span, lex_with_eof, parse};
-
-/// Number of newlines in the synthetic class header that wraps the input.
-/// Used to translate line numbers from wrapped-source to input-source space.
-const PREFIX_LINES: u32 = 1;
-
-/// The synthetic class header used to make a bare method definition parseable.
-/// The single newline at the end is counted by [`PREFIX_LINES`]. The class
-/// name uses a leading underscore so it cannot collide with a real class.
-const SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticFfiScope\n";
+use beamtalk_core::source_analysis::Span;
 
 /// Find the 1-based line numbers within `method_source` where the Erlang FFI
 /// function `module`:`function` is invoked.
@@ -92,9 +84,11 @@ pub fn find_ffi_sites_in_source(
     function: &str,
     arity: Option<usize>,
 ) -> Vec<u32> {
-    let wrapped = format!("{SYNTHETIC_PREFIX}{method_source}");
-    let tokens = lex_with_eof(&wrapped);
-    let (mut parsed, _diags) = parse(tokens);
+    let ParsedMethodSource {
+        wrapped,
+        module: mut parsed,
+        ..
+    } = ParsedMethodSource::parse(method_source);
     // Redundant operand parentheses are transparent, as they are to the
     // compiler and `find_all_sends_in_source` (BT-4059, BT-4238): the FFI
     // receiver recognizer matches canonical operands.
@@ -134,7 +128,7 @@ pub fn find_ffi_sites_in_source(
     // Translate from wrapped-source line numbers back to input-source space.
     wrapped_lines
         .into_iter()
-        .map(|line| line.saturating_sub(PREFIX_LINES).max(1))
+        .map(ParsedMethodSource::input_line)
         .collect()
 }
 

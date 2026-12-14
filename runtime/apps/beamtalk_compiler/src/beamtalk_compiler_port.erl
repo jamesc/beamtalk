@@ -1291,6 +1291,7 @@ reply_atoms() ->
         merged_class_source,
         message,
         method_definition,
+        method_parse_error,
         method_source,
         methods,
         module_name,

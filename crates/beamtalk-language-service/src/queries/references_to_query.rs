@@ -17,10 +17,10 @@
 //! Reuses the synthetic-class-header trick from
 //! [`crate::queries::senders_query`]: a bare method definition is not a valid
 //! top-level form, so the input is wrapped in
-//! `Object subclass: __SyntheticReferencesScope\n` before lexing/parsing.
+//! `Object subclass: __SyntheticMethodScope\n` before lexing/parsing.
 //! Line numbers are translated back to input-source space by subtracting the
 //! prefix line count. The synthetic header references
-//! `__SyntheticReferencesScope` — a name that cannot collide with a user or
+//! `__SyntheticMethodScope` — a name that cannot collide with a user or
 //! stdlib class — so the wrapper itself never contributes a false-positive
 //! reference, regardless of which class the caller is asking about.
 //!
@@ -42,10 +42,7 @@ pub use beamtalk_core::method_source_walker::{ReferenceHit, find_all_references_
 
 use beamtalk_core::ast::{Expression, Pattern, TypeAnnotation};
 use beamtalk_core::ast_walker::{WalkNode, walk_expression_and_patterns};
-use beamtalk_core::source_analysis::{lex_with_eof, parse};
-
-const PREFIX_LINES: u32 = 1;
-const SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticReferencesScope\n";
+use beamtalk_core::method_source_parse::{METHOD_SCOPE_PREFIX_LINES, ParsedMethodSource};
 
 /// Find the 1-based line numbers within `method_source` where a class
 /// reference with name `class_name` appears.
@@ -63,9 +60,9 @@ const SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticReferencesScope\n";
 /// parsed at all.
 #[must_use]
 pub fn find_references_to_in_source(method_source: &str, class_name: &str) -> Vec<u32> {
-    let wrapped = format!("{SYNTHETIC_PREFIX}{method_source}");
-    let tokens = lex_with_eof(&wrapped);
-    let (module, _diags) = parse(tokens);
+    let ParsedMethodSource {
+        wrapped, module, ..
+    } = ParsedMethodSource::parse(method_source);
 
     let mut wrapped_lines = Vec::new();
 
@@ -108,8 +105,8 @@ pub fn find_references_to_in_source(method_source: &str, class_name: &str) -> Ve
     wrapped_lines.sort_unstable();
     wrapped_lines
         .into_iter()
-        .filter(|&line| line > PREFIX_LINES)
-        .map(|line| line - PREFIX_LINES)
+        .filter(|&line| line > METHOD_SCOPE_PREFIX_LINES)
+        .map(|line| line - METHOD_SCOPE_PREFIX_LINES)
         .collect()
 }
 
@@ -200,6 +197,7 @@ fn collect_type_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamtalk_core::method_source_parse::METHOD_SCOPE_CLASS;
 
     // BT-4908: one table for the `find_references_to_in_source` cases.
     // Rows are `(name, source, class, expected lines)`.
@@ -294,7 +292,7 @@ mod tests {
         (
             "does_not_match_synthetic_wrapper_class",
             "noop => self",
-            "__SyntheticReferencesScope",
+            METHOD_SCOPE_CLASS,
             &[],
         ),
         (
@@ -524,7 +522,7 @@ mod tests {
 
     #[test]
     fn all_refs_does_not_leak_synthetic_wrapper() {
-        // The wrapper header `Object subclass: __SyntheticReferencesScope` must
+        // The wrapper header `Object subclass: __SyntheticMethodScope` must
         // never appear in the all-references output.
         let hits = find_all_references_in_source("noop => self");
         let names: Vec<&str> = hits.iter().map(|h| h.class.as_str()).collect();
@@ -533,7 +531,7 @@ mod tests {
             "wrapper Object leaked: {hits:?}"
         );
         assert!(
-            !names.contains(&"__SyntheticReferencesScope"),
+            !names.contains(&METHOD_SCOPE_CLASS),
             "wrapper class leaked: {hits:?}"
         );
     }

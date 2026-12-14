@@ -38,7 +38,8 @@ use beamtalk_core::ast::{
 use beamtalk_core::ast_walker::{
     WalkNode, for_each_root_expr, walk_expression_and_patterns, walk_sends,
 };
-use beamtalk_core::source_analysis::{Span, lex_with_eof, parse};
+use beamtalk_core::method_source_parse::ParsedMethodSource;
+use beamtalk_core::source_analysis::Span;
 use camino::Utf8PathBuf;
 
 /// Find all references to a class or protocol name across files.
@@ -129,9 +130,22 @@ pub(crate) fn whole_word_offset(text: &str, name: &str) -> Option<usize> {
     found
 }
 
-/// The scope a method's source text is parsed inside, so a bare method
-/// parses as a class member.
-const CLASS_REFS_SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticClassRefsScope\n";
+/// A method's source text that did not parse, so its class references cannot
+/// be listed. A rename that read this as "no references" would leave the old
+/// name in the method.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MethodSourceParseError {
+    /// The parser's first error message.
+    pub message: String,
+}
+
+impl std::fmt::Display for MethodSourceParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the method does not parse: {}", self.message)
+    }
+}
+
+impl std::error::Error for MethodSourceParseError {}
 
 /// Every reference to class `class_name` inside one method's source text, as
 /// byte spans of the bare name relative to `method_source`, in source order.
@@ -145,14 +159,27 @@ const CLASS_REFS_SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticClassRefs
 /// because the symbol may name anything.
 ///
 /// A reference that cannot be narrowed to the bare name is skipped rather
-/// than guessed at. Returns an empty vector for text that does not parse.
-#[must_use]
-pub fn find_class_reference_spans(method_source: &str, class_name: &str) -> Vec<Span> {
-    let wrapped = format!("{CLASS_REFS_SYNTHETIC_PREFIX}{method_source}");
-    let (module, _diagnostics) = parse(lex_with_eof(&wrapped));
-    let prefix_len = u32::try_from(CLASS_REFS_SYNTHETIC_PREFIX.len()).unwrap_or(u32::MAX);
+/// than guessed at.
+///
+/// # Errors
+///
+/// [`MethodSourceParseError`] when the method text does not parse (BT-6248):
+/// the tree is then missing parts of the method, and "no references" would be
+/// a guess a rewrite must not act on.
+pub fn find_class_reference_spans(
+    method_source: &str,
+    class_name: &str,
+) -> Result<Vec<Span>, MethodSourceParseError> {
+    let parsed = ParsedMethodSource::parse(method_source);
+    if let Some(message) = parsed.first_error() {
+        return Err(MethodSourceParseError {
+            message: message.to_string(),
+        });
+    }
     let path = Utf8PathBuf::from("<method>");
-    let mut spans: Vec<Span> = find_class_references(class_name, [(&path, &module)])
+    let prefix_len = ParsedMethodSource::prefix_len();
+    let wrapped = &parsed.wrapped;
+    let mut spans: Vec<Span> = find_class_references(class_name, [(&path, &parsed.module)])
         .into_iter()
         .filter(|loc| loc.span.start() >= prefix_len)
         .filter_map(|loc| {
@@ -167,7 +194,7 @@ pub fn find_class_reference_spans(method_source: &str, class_name: &str) -> Vec<
         .collect();
     spans.sort_by_key(|span| (span.start(), span.end()));
     spans.dedup();
-    spans
+    Ok(spans)
 }
 
 /// Emit class-definition references (definition name, superclass, type-parameter
@@ -687,6 +714,26 @@ fn selector_reference_span(selector: &beamtalk_core::ast::MessageSelector) -> Op
 mod tests {
     use super::*;
     use crate::queries::parse_source;
+
+    // BT-6248: a method that does not parse is an error, never "no references".
+    #[test]
+    fn class_reference_spans_reject_a_method_that_does_not_parse() {
+        let err = find_class_reference_spans("foo => Foo new: (1 +", "Foo")
+            .expect_err("an unparseable method is not an empty result");
+        assert!(!err.message.is_empty());
+        assert!(err.to_string().contains("does not parse"));
+    }
+
+    #[test]
+    fn class_reference_spans_accept_a_method_that_parses() {
+        let spans = find_class_reference_spans("foo => Foo new", "Foo").expect("parses");
+        assert_eq!(spans.len(), 1);
+        assert!(
+            find_class_reference_spans("foo => 1", "Foo")
+                .expect("parses")
+                .is_empty()
+        );
+    }
 
     #[test]
     fn find_class_references_in_expressions() {

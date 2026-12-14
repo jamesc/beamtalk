@@ -216,7 +216,9 @@ pub(crate) fn handle_find_selector_send_spans(request: &Map) -> Term {
 /// - `class_name` (binary): the class being renamed
 ///
 /// Response: `#{status => ok, spans => [#{start => S, end => E}, ...]}`, in
-/// source order, empty when the method has no reference or does not parse.
+/// source order, empty when the method has no reference. A method that does
+/// not parse is `#{status => error, reason => method_parse_error, message =>
+/// <<...>>}` (BT-6248).
 pub(crate) fn handle_find_class_reference_spans(request: &Map) -> Term {
     let Some(method_source) = map_get(request, "method_source").and_then(term_to_string) else {
         return error_response(&["Missing or invalid 'method_source' field".to_string()]);
@@ -225,10 +227,23 @@ pub(crate) fn handle_find_class_reference_spans(request: &Map) -> Term {
         return error_response(&["Missing or invalid 'class_name' field".to_string()]);
     };
 
-    let spans = beamtalk_language_service::queries::references_provider::find_class_reference_spans(
-        &method_source,
-        &class_name,
-    );
+    // A method that does not parse is an error, not "no references": the
+    // caller rewrites source from these spans and would leave the old name
+    // behind (BT-6248).
+    let spans =
+        match beamtalk_language_service::queries::references_provider::find_class_reference_spans(
+            &method_source,
+            &class_name,
+        ) {
+            Ok(spans) => spans,
+            Err(err) => {
+                return Term::from(Map::from([
+                    (atom("status"), atom("error")),
+                    (atom("reason"), atom("method_parse_error")),
+                    (atom("message"), binary(&err.to_string())),
+                ]));
+            }
+        };
     let span_terms: Vec<Term> = spans
         .iter()
         .map(|span| {

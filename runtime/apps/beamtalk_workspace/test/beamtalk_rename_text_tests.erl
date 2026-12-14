@@ -19,6 +19,8 @@ The shared cases both rename implementations must agree on live in
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 user_source() ->
     <<
@@ -99,3 +101,64 @@ class_rename_leaves_text_alone(_Fixture) ->
             Source
         )
     ].
+
+%% BT-6248: a rename never silently leaves the old name. Both cases refuse
+%% with a structured error that names the method and the reason, and change
+%% nothing.
+
+user_source_text() ->
+    unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(<<"Bt6233User">>)).
+
+rename_widget() ->
+    ClassObject = beamtalk_class_registry:class_object_from_pid(
+        beamtalk_class_registry:whereis_class('Bt6233Widget')
+    ),
+    beamtalk_class_refactor:classRenameTo(ClassObject, 'Bt6233Gadget').
+
+%% The refusal's message, or `renamed` when the rename went through.
+rename_refusal() ->
+    try rename_widget() of
+        _ -> renamed
+    catch
+        error:#{error := #beamtalk_error{kind = runtime_error, selector = 'renameTo:'} = Err} ->
+            {beamtalk_string, Text} = Err#beamtalk_error.message,
+            Text
+    end.
+
+refused_and_unchanged(Before, Reason) ->
+    Message = rename_refusal(),
+    [
+        ?_assertNotEqual(renamed, Message),
+        ?_assertNotEqual(nomatch, binary:match(Message, <<"Bt6233User>>make">>)),
+        ?_assertNotEqual(nomatch, binary:match(Message, Reason)),
+        ?_assertEqual(Before, user_source_text()),
+        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt6233Widget')),
+        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6233Gadget'))
+    ].
+
+class_rename_refuses_when_the_compiler_is_down_test_() ->
+    {setup, fun setup/0,
+        fun(Fixture) ->
+            ok = beamtalk_test_boot:compiler(),
+            teardown(Fixture)
+        end,
+        fun(_) ->
+            Before = user_source_text(),
+            %% The compiler app is supervised: stopping only its server would
+            %% see it restarted, so stop the application.
+            ok = application:stop(beamtalk_compiler),
+            refused_and_unchanged(Before, <<"noproc">>)
+        end}.
+
+class_rename_refuses_a_method_that_does_not_parse_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(_) ->
+        %% The tracked source of `make` no longer parses; the index still
+        %% says it mentions the class.
+        Broken = binary:replace(
+            user_source_text(), <<"Bt6233Widget new">>, <<"Bt6233Widget new: (1 +">>
+        ),
+        ok = beamtalk_workspace_meta:set_class_source(
+            <<"Bt6233User">>, unicode:characters_to_list(Broken)
+        ),
+        refused_and_unchanged(Broken, <<"method_parse_error">>)
+    end}.
