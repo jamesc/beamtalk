@@ -29,7 +29,7 @@
 //! reverse. `check_state_defaults` needs an inferred type for each state
 //! field's default-value expression but does not call `infer_expr` itself —
 //! it reads the result `inference/mod.rs::check_module` already cached in
-mod arguments;
+pub(super) mod arguments;
 mod compat;
 mod construction;
 mod emit;

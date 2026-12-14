@@ -89,7 +89,7 @@ Float-specific messages:
 Strings are UTF-8 encoded and fully Unicode-aware. Use double quotes.
 
 ```beamtalk
-"Hello, World!"  // => Hello, World!
+"Hello, World!"  // => "Hello, World!"
 ```
 
 String length counts grapheme clusters (user-visible characters), not bytes:
@@ -102,27 +102,27 @@ String length counts grapheme clusters (user-visible characters), not bytes:
 Concatenation with `++`:
 
 ```beamtalk
-"Hello" ++ ", " ++ "World!"  // => Hello, World!
+"Hello" ++ ", " ++ "World!"  // => "Hello, World!"
 ```
 
 String interpolation with `{expression}`:
 
 ```beamtalk
 name := "Alice"   // => _
-"Hello, {name}!"  // => Hello, Alice!
+"Hello, {name}!"  // => "Hello, Alice!"
 ```
 
 Case conversion:
 
 ```beamtalk
-"hello" uppercase  // => HELLO
-"HELLO" lowercase  // => hello
+"hello" uppercase  // => "HELLO"
+"HELLO" lowercase  // => "hello"
 ```
 
 Trimming whitespace:
 
 ```beamtalk
-"  hello  " trim  // => hello
+"  hello  " trim  // => "hello"
 ```
 
 Checking contents:
@@ -136,13 +136,13 @@ Checking contents:
 Splitting and joining:
 
 ```beamtalk
-"a,b,c" split: ","  // => ["a","b","c"]
+"a,b,c" split: ","  // => #(a, b, c)
 ```
 
 Converting to/from other types:
 
 ```beamtalk
-42 printString    // => 42
+42 printString    // => "42"
 "42" asInteger    // => 42
 "3.14" asFloat    // => 3.14
 ```
@@ -206,8 +206,8 @@ nil notNil    // => false
 `ifNil:` and `ifNotNil:` are common patterns for handling optional values:
 
 ```beamtalk
-nil ifNil: ["was nil"] ifNotNil: [:v | "had value: {v}"]  // => was nil
-42 ifNil: ["was nil"] ifNotNil: [:v | "had value: {v}"]   // => had value: 42
+nil ifNil: ["was nil"] ifNotNil: [:v | "had value: {v}"]  // => "was nil"
+42 ifNil: ["was nil"] ifNotNil: [:v | "had value: {v}"]   // => "had value: 42"
 ```
 
 ## Symbols
@@ -232,13 +232,13 @@ Symbols are often used as dictionary keys:
 
 ```beamtalk
 d := #{#name => "Alice", #age => 30}  // => _
-d at: #name                            // => Alice
+d at: #name                            // => "Alice"
 ```
 
 Converting to strings:
 
 ```beamtalk
-#hello asString   // => hello
+#hello asString   // => "hello"
 ```
 
 ## Characters
@@ -249,7 +249,7 @@ is statically a `Character`, so it answers `Character` to `class` and
 dispatches through the Character methods.
 
 ```beamtalk
-$A        // => 65
+$A        // => $A
 $a class  // => Character
 ```
 
@@ -268,7 +268,7 @@ Every object responds to `class`, `isNil`, `notNil`, `printString`, and `respond
 
 ```beamtalk
 42 class                      // => Integer
-42 printString                // => 42
+42 printString                // => "42"
 42 respondsTo: #isZero        // => true
 42 respondsTo: #unknownMessage  // => false
 ```

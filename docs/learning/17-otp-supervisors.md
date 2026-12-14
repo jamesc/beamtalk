@@ -239,6 +239,7 @@ By default, workers get 5000ms to shut down and nested supervisors get
 unlimited time. Use `withShutdown:` to override the timeout (in milliseconds)
 for children that need time to drain connections or flush state:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 HttpServer supervisionSpec withShutdown: 30000   // 30s graceful shutdown
 ```

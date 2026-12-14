@@ -8,6 +8,7 @@
 //! (`build_layout`, `manifest`, `lint_pipeline`, `pid_liveness`, …) are
 //! imported from their owning crate directly — there is no re-export layer.
 //!
+//! - [`assertion_pattern`] — `// =>` wildcard matching shared by the REPL-protocol harness and `test-docs`
 //! - [`erlc`] — builder for `erlc` command invocations
 //! - [`repl_startup`] — canonical BEAM node startup configuration
 //! - [`compiler_port`] — `beamtalk-compiler-port` binary lookup (BT-4674)
@@ -17,6 +18,7 @@
 //! - [`repl_meta_commands`] — REPL meta-command argument parsing (the ops they send),
 //!   shared with `tests/repl_protocol.rs`
 
+pub mod assertion_pattern;
 pub mod compiler_port;
 pub mod env;
 pub mod erlc;

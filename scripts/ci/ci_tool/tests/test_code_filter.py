@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[4]
 CI_YML = ROOT / ".github/workflows/ci.yml"
 
 # The workflow-level `pull_request: paths:` list ci.yml had before it ran on every
-# PR (BT-5086), frozen here. A file that list started CI for must still count as
+# PR (BT-5086), frozen here, plus the reference pages `just test-learn` runs (BT-6175). A file that list started CI for must still count as
 # `code`, and a file it skipped must still be docs-only.
 FORMER_PULL_REQUEST_PATHS = [
     "**",
@@ -22,6 +22,13 @@ FORMER_PULL_REQUEST_PATHS = [
     "!docs/**",
     "docs/learning/**",
     "docs/beamtalk-language-features.md",
+    "docs/beamtalk-tooling.md",
+    "docs/beamtalk-agent-native-development.md",
+    "docs/beamtalk-native-erlang.md",
+    "docs/beamtalk-syntax-rationale.md",
+    "docs/known-limitations.md",
+    "docs/beamtalk-packages.md",
+    "README.md",
     "docs/repl-protocol.md",
     "docs/development/surface-parity.md",
     "!LICENSE",
@@ -59,7 +66,7 @@ class CodeFilter(unittest.TestCase):
 
     def test_docs_only_change_is_not_code(self):
         p = f.code_patterns(CI_YML)
-        self.assertFalse(f.has_code(p, ["docs/a.md", "README.md", "LICENSE", ".devcontainer/x"]))
+        self.assertFalse(f.has_code(p, ["docs/a.md", "CHANGELOG.md", "LICENSE", ".devcontainer/x"]))
         self.assertFalse(f.has_code(p, []))
         self.assertFalse(f.has_code(p, [""]))
 

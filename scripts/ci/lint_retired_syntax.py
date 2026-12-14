@@ -15,8 +15,8 @@ Exceptions, each with a reason:
 * a file that records old syntax on purpose (an ADR): a line in
   scripts/ci/retired-syntax-allowlist.txt, `<path or glob> | <reason>`. An entry that
   suppresses nothing fails, so the list only shrinks.
-* a single block: put `<!-- retired-syntax: <reason> -->` on the line before the
-  opening fence (in a `.bt` doc comment: `/// <!-- retired-syntax: <reason> -->`).
+* a single block: put `<!-- retired-syntax: <reason> -->` among the comment lines
+  directly above the opening fence (next to a `<!-- btskip: ... -->`) (in a `.bt` doc comment: `/// <!-- retired-syntax: <reason> -->`).
 
 Usage: lint_retired_syntax.py [--count]   (--count prints hits per rule, never fails)
 """
@@ -192,7 +192,11 @@ def blocks_of(lines):
             i += 1
             continue
         fence, lang = m.group(2), m.group(3)
-        marked = i > 0 and MARKER.search(lines[i - 1]) is not None
+        k = i - 1  # a marker may sit anywhere in the run of comment/blank lines above the fence
+        marked = False
+        while k >= 0 and (not lines[k].strip() or re.match(r"\s*(?:///\s*)?<!--.*-->\s*$", lines[k])):
+            marked = marked or MARKER.search(lines[k]) is not None
+            k -= 1
         j = i + 1
         while j < n and not re.match(r"^\s*`{" + str(len(fence)) + r",}\s*$", lines[j]):
             j += 1

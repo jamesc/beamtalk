@@ -4,8 +4,8 @@
 //! Method definition, selector/parameter and method-body parsing (split from `declarations.rs`).
 
 use crate::ast::{
-    ExpressionStatement, KeywordPart, MessageSelector, MethodDefinition, MethodModifiers,
-    ParameterDefinition, StandaloneMethodDefinition, TypeAnnotation,
+    ExpressionStatement, Identifier, KeywordPart, MessageSelector, MethodDefinition,
+    MethodModifiers, ParameterDefinition, StandaloneMethodDefinition, TypeAnnotation,
 };
 use crate::source_analysis::TokenKind;
 
@@ -66,6 +66,9 @@ impl Parser {
         // Parse optional return type: `-> Type` before `=>`
         let return_type = self.parse_optional_return_type();
 
+        // Parse optional `@unchecked(param, ...)` marker (ADR 0160 §9)
+        let unchecked_params = self.parse_unchecked_marker(&parameters);
+
         // Expect fat arrow
         if !self.match_token(&TokenKind::FatArrow) {
             self.error("Expected '=>' after method selector");
@@ -114,11 +117,55 @@ impl Parser {
             },
             span,
         );
+        method.unchecked_params = unchecked_params;
         method.doc_comment = doc_comment;
         method.comments = comments;
         method.pipeline_sends = pipeline_sends;
         method.literal_comments = literal_comments;
         Some(method)
+    }
+
+    /// Parses the optional method-level `@unchecked(param)` markers that sit
+    /// between the return type and `=>` (ADR 0160 §9).
+    ///
+    /// One spelling serves both body kinds: it is a property of the method
+    /// head, so a `@primitive` body and a Beamtalk body write it the same way.
+    /// Each marker names exactly one parameter (Beamtalk has no list comma);
+    /// a method with several unchecked parameters repeats the marker. A name
+    /// that is not a parameter of this method, or a repeated name, is a parse
+    /// error and is dropped so the method still parses.
+    fn parse_unchecked_marker(&mut self, parameters: &[ParameterDefinition]) -> Vec<Identifier> {
+        let mut names: Vec<Identifier> = Vec::new();
+        while matches!(self.current_kind(), TokenKind::AtUnchecked) {
+            self.advance();
+            if !self.match_token(&TokenKind::LeftParen) {
+                self.error("Expected '(' after '@unchecked': write `@unchecked(param)`");
+                continue;
+            }
+            let TokenKind::Identifier(name) = self.current_kind().clone() else {
+                self.error("Expected a parameter name in '@unchecked(...)'");
+                self.match_token(&TokenKind::RightParen);
+                continue;
+            };
+            let span = self.advance().span();
+            if parameters.iter().all(|p| p.name.name != name) {
+                self.diagnostics.push(Diagnostic::error(
+                    format!("'@unchecked({name})' names no parameter of this method"),
+                    span,
+                ));
+            } else if names.iter().any(|n| n.name == name) {
+                self.diagnostics.push(Diagnostic::error(
+                    format!("'{name}' is listed twice in '@unchecked(...)'"),
+                    span,
+                ));
+            } else {
+                names.push(Identifier::new(name, span));
+            }
+            if !self.match_token(&TokenKind::RightParen) {
+                self.error("Expected ')' to close '@unchecked(...)'");
+            }
+        }
+        names
     }
 
     /// Parses a method selector and its parameters.

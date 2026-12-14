@@ -15,7 +15,8 @@ use rmcp::{
 };
 
 use crate::server::params::{
-    DocsParams, ListClassesParams, PackageClassesParams, SearchClassesParams, SearchExamplesParams,
+    DocsParams, ListClassesParams, ListPackagesParams, PackageClassesParams, SearchClassesParams,
+    SearchExamplesParams,
 };
 use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, pretty_json,
@@ -507,10 +508,13 @@ impl BeamtalkMcp {
 
     /// List all loaded Beamtalk packages with metadata.
     #[tool(
-        description = "List all loaded Beamtalk packages with their versions, class counts, and dependencies, one package per line. If the detail query fails, the reply is the bare list of package names and says so.",
+        description = "List the loaded Beamtalk packages as a JSON array of package names. Pass detail=true for one text line per package with its version, class count and dependencies (if the detail query fails, the reply is the bare list of names and says so).",
         annotations(read_only_hint = true)
     )]
-    pub(crate) async fn list_packages(&self) -> Result<CallToolResult, rmcp::ErrorData> {
+    pub(crate) async fn list_packages(
+        &self,
+        Parameters(params): Parameters<ListPackagesParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start("list_packages");
 
         // Get list of package names via Package all
@@ -525,6 +529,11 @@ impl BeamtalkMcp {
         let value = names_response.value_string();
         if value.is_empty() || value == "nil" {
             return timer.ok_text("No packages loaded");
+        }
+
+        if !params.detail {
+            // The default reply is the JSON array `Package all` evaluates to.
+            return timer.ok_text(value);
         }
 
         let detail_response = self

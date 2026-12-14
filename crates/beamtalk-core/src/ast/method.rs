@@ -176,6 +176,12 @@ pub struct MethodDefinition {
     pub body: Vec<ExpressionStatement>,
     /// Optional return type annotation.
     pub return_type: Option<TypeAnnotation>,
+    /// Parameters named by the method-level `@unchecked(p, ...)` marker
+    /// (ADR 0160 §9), in source order: the stdlib opts these out of the
+    /// generated argument type check while keeping their declared types for
+    /// the compile-time checker. Empty when the marker is absent. Valid on any
+    /// body kind (`@primitive` or Beamtalk).
+    pub unchecked_params: Vec<Identifier>,
     /// Whether this method is sealed (cannot be overridden).
     pub is_sealed: bool,
     /// Whether this method is internal (package-scoped visibility, ADR 0071).
@@ -402,6 +408,7 @@ impl MethodDefinition {
             parameters,
             body,
             return_type: None,
+            unchecked_params: Vec::new(),
             is_sealed: false,
             is_internal: false,
             is_class_method: false,
@@ -428,6 +435,7 @@ impl MethodDefinition {
             parameters,
             body,
             return_type: Some(return_type),
+            unchecked_params: Vec::new(),
             is_sealed: false,
             is_internal: false,
             is_class_method: false,
@@ -455,6 +463,7 @@ impl MethodDefinition {
             parameters,
             body,
             return_type,
+            unchecked_params: Vec::new(),
             is_sealed: modifiers.is_sealed,
             is_internal: modifiers.is_internal,
             is_class_method: modifiers.is_class_method,

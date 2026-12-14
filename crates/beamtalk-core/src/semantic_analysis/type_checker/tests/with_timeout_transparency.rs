@@ -49,6 +49,8 @@ fn add_slow_db_actor(hierarchy: &mut ClassHierarchy) {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("SlowDb", Some("Actor"))
     };
@@ -78,6 +80,8 @@ fn add_fake_proxy_object(hierarchy: &mut ClassHierarchy) {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("FakeProxy", Some("Object"))
     };
@@ -244,6 +248,8 @@ fn logger_class(
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test(name, Some(superclass))
     }

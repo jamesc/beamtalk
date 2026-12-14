@@ -781,14 +781,30 @@ def split_extra(text):
     return shlex.split(text)
 
 
+# `just test-learn`'s pages: the learning guide, then the published reference pages (BT-6175).
+DOC_PAGES = [
+    "docs/learning/",
+    "docs/beamtalk-language-features.md",
+    "docs/beamtalk-tooling.md",
+    "docs/beamtalk-agent-native-development.md",
+    "docs/beamtalk-native-erlang.md",
+    "docs/beamtalk-syntax-rationale.md",
+    "docs/known-limitations.md",
+    "docs/beamtalk-packages.md",
+    "README.md",
+]
+
 LANG = {
     # name: (subcommand, working directory, trailing fixed args, start, done)
     "stdlib": ("test-stdlib", "stdlib", [], "🧪 Running stdlib tests...", "✅ Stdlib tests complete"),
     "bunit": ("test", "stdlib", [], "🧪 Running BUnit tests...", "✅ BUnit tests complete"),
     "metamorphic": ("test-metamorphic", "stdlib", [], "🧬 Running metamorphic tests...",
                     "✅ Metamorphic tests complete"),
-    "learn": ("test-docs", ".", ["docs/learning/"], "📚 Running learning guide doctests...",
-              "✅ Learning guide tests complete"),
+    # BT-6175: the learning guide plus every published page with Beamtalk blocks; an unmarked
+    # block is run, a `<!-- btskip: reason -->` one is counted against the skip budget.
+    "learn": ("test-docs", ".", [*DOC_PAGES, "--skip-budget", "scripts/ci/doc-skip-budget.txt"],
+              "📚 Running learning guide and reference page doctests...",
+              "✅ Learning guide and reference page tests complete"),
 }
 
 

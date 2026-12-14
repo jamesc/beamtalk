@@ -143,6 +143,7 @@ typed Actor subclass: Ch15TypedCounter
   current -> Integer => self.value
 ```
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testTypedActor =>
     c := Ch15TypedCounter spawn

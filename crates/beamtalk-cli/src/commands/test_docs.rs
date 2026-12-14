@@ -1,14 +1,22 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Markdown doctest runner: extract ` ```beamtalk ` code blocks and run them as btscript tests.
+//! Markdown doctest runner: run the ` ```beamtalk ` blocks of documentation pages.
 //!
 //! **DDD Context:** CLI / Test System
 //!
-//! Finds `.md` files, extracts all ` ```beamtalk ` fenced code blocks (concatenated in order so
-//! variable state is preserved across blocks), normalises inline `// =>` assertions to
-//! next-line form, then hands the resulting btscript content to the same `EUnit` pipeline
-//! used by `test_stdlib`.
+//! Every ` ```beamtalk ` block of a page is run, in document order, in one REPL
+//! session per page (so variables and classes carry from block to block), and
+//! each `// =>` is compared with what the REPL prints. A block is excluded only
+//! by a `<!-- btskip: reason -->` marker on the line before its fence. The
+//! block rules (marker, units, assertions) live in [`super::doc_blocks`], the
+//! session in [`super::doc_repl`]; BT-6176 reuses the former for stdlib `///`
+//! examples.
+//!
+//! The number of not-run blocks is printed per page and in total. With
+//! `--skip-budget FILE` it is also a ratchet: a page whose count differs from
+//! its budget line fails the run, so the count can only go down by editing the
+//! file in the same change.
 //!
 //! ## Fixture support
 //!
@@ -18,20 +26,22 @@
 //! <!-- btfixture: fixtures/point.bt -->
 //! ```
 //!
-//! The runner resolves the path relative to the markdown file, injects a `// @load` directive
-//! into the generated btscript, and compiles the fixture before running assertions.
-//! Fixture files that contain `TestCase subclass:` are also run as `BUnit` test suites.
+//! The runner resolves the path relative to the markdown file and loads the
+//! fixture into the page's session. Fixture files that contain `TestCase subclass:`
+//! are also run as `BUnit` test suites.
 //!
 //! ## Chapter-embedded test classes
 //!
 //! A ` ```beamtalk ` block in the chapter that defines a `TestCase subclass:` is itself
 //! compiled and run (BT-3932): each top-level class is staged to `<ClassName>.bt` and
-//! loaded, so the chapter text is the single source of truth. Precede the fence with
-//! `<!-- btskip -->` to exclude an illustrative, non-compilable block.
+//! loaded, so the chapter text is the single source of truth. Mark an illustrative,
+//! non-compilable one with `<!-- btskip: reason -->`.
 
+use super::doc_blocks::{self, DocBlock};
+use super::doc_repl;
 use super::test_stdlib::{
-    CompiledTestFile, TestRunOptions, compile_btscript_test_file, compile_erl_files, erlang_atom,
-    report_results, run_all_eunit_tests,
+    CompiledTestFile, TestRunOptions, compile_erl_files, erlang_atom, report_results,
+    run_all_eunit_tests,
 };
 use crate::beam_compiler::escape_erlang_string;
 use crate::commands::fixture::FixtureCompiler;
@@ -39,57 +49,15 @@ use crate::commands::util;
 use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
-use std::fmt::Write;
+use std::collections::BTreeMap;
 use std::fs;
-use tracing::{info, instrument, warn};
+use tracing::{info, instrument};
 
 // ──────────────────────────────────────────────────────────────────────────
 // Markdown extraction
 // ──────────────────────────────────────────────────────────────────────────
 
-/// Return `true` if the markdown content contains at least one ` ```beamtalk ` fence.
-pub(crate) fn has_beamtalk_blocks(content: &str) -> bool {
-    content.lines().any(|l| {
-        let t = l.trim();
-        t == "```beamtalk" || t == "``` beamtalk"
-    })
-}
-
-/// Extract ` ```beamtalk ` code blocks that contain `// =>` assertions.
-///
-/// Only blocks that contain at least one `// =>` marker are included — blocks
-/// without assertions (class definition examples) are silently
-/// skipped. Qualifying blocks are concatenated in document order, separated by
-/// a blank line so the parser treats them as independent top-level expressions
-/// while still sharing variable scope.
-pub(crate) fn extract_btscript_from_markdown(content: &str) -> String {
-    let mut result = String::new();
-    let mut in_block = false;
-    let mut current_block = String::new();
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if !in_block && (trimmed == "```beamtalk" || trimmed == "``` beamtalk") {
-            in_block = true;
-            current_block.clear();
-        } else if in_block && trimmed.starts_with("```") {
-            in_block = false;
-            // Only keep blocks that contain at least one assertion.
-            if current_block.contains("// =>") && !is_testcase_block(&current_block) {
-                result.push_str(&current_block);
-                result.push('\n'); // blank line between blocks
-            }
-            current_block.clear();
-        } else if in_block {
-            current_block.push_str(line);
-            current_block.push('\n');
-        }
-    }
-
-    result
-}
-
-/// Return `true` if a code block defines a `BUnit` test class (`TestCase subclass:` at line start).
+/// Return `true` if a block defines a `BUnit` test class (`TestCase subclass:` at line start).
 fn is_testcase_block(block: &str) -> bool {
     block.lines().any(|l| l.starts_with("TestCase subclass:"))
 }
@@ -123,91 +91,55 @@ fn split_top_level_classes(block: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Marker placed on the line before a fence to exclude an illustrative (non-compilable)
-/// `TestCase subclass:` block from the chapter-embedded test run.
-const SKIP_MARKER: &str = "<!-- btskip -->";
-
 /// Extract the chapter-embedded ` ```beamtalk ` blocks that define a `TestCase subclass:`.
 ///
 /// The chapter text is the single source of truth for its test classes: each block is
 /// returned as `(class_name, source)` so the runner can compile and run it directly
 /// (BT-3932) instead of keeping a hand-maintained fixture copy that drifts.
-pub(crate) fn extract_testcase_blocks(content: &str) -> Vec<(String, String)> {
-    let mut blocks = Vec::new();
-    let mut in_block = false;
-    let mut skip_block = false;
-    let mut prev_line = "";
-    let mut current = String::new();
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if !in_block && (trimmed == "```beamtalk" || trimmed == "``` beamtalk") {
-            in_block = true;
-            skip_block = prev_line == SKIP_MARKER;
-            current.clear();
-        } else if in_block && trimmed.starts_with("```") {
-            in_block = false;
-            if !skip_block && is_testcase_block(&current) {
-                blocks.extend(split_top_level_classes(&current));
-            }
-            current.clear();
-        } else if in_block {
-            current.push_str(line);
-            current.push('\n');
-        }
-        if !trimmed.is_empty() {
-            prev_line = trimmed;
-        }
-    }
+pub(crate) fn extract_testcase_blocks(blocks: &[DocBlock]) -> Vec<(String, String)> {
     blocks
+        .iter()
+        .filter(|b| b.skip.is_none() && is_testcase_block(&b.text))
+        .flat_map(|b| split_top_level_classes(&b.text))
+        .collect()
 }
 
-/// Pre-process btscript content so that inline `// =>` assertions become next-line assertions.
-///
-/// The parser in `test_stdlib` only understands the next-line form:
-/// ```text
-/// expr
-/// // => value
-/// ```
-///
-/// Markdown code blocks often use the inline form for readability:
-/// ```text
-/// expr  // => value
-/// ```
-///
-/// This function converts inline assertions by splitting such lines into two:
-/// ```text
-/// expr
-/// // => value
-/// ```
-///
-/// Lines that are already standalone `// => …` markers (or comments without `=>`) are left
-/// unchanged.
-pub(crate) fn normalize_inline_assertions(content: &str) -> String {
-    let mut out = String::with_capacity(content.len() + 64);
+/// What a page's blocks come to: the units to run, and the not-run blocks.
+#[derive(Debug, Default)]
+struct PagePlan {
+    /// Units of every run block, in document order.
+    units: Vec<doc_blocks::Unit>,
+    /// `(line, reason)` of every block excluded by a marker.
+    not_run: Vec<(usize, String)>,
+    /// Blocks run through the `BUnit` path instead (counted as run).
+    testcase_blocks: usize,
+    /// Run blocks, including `BUnit` ones.
+    run_blocks: usize,
+}
 
-    for line in content.lines() {
-        // Detect an inline assertion: the line must contain `// =>` outside
-        // string literals and must NOT start with `//` (standalone comment).
-        let trimmed = line.trim();
-        if !trimmed.starts_with("//")
-            && let Some(pos) = util::find_assertion_marker_pos(line)
-        {
-            // Split into expression part and assertion part.
-            let expr_part = line[..pos].trim_end();
-            let assertion_part = line[pos..].trim_start(); // "// => value"
-            if !expr_part.is_empty() {
-                out.push_str(expr_part);
-                out.push('\n');
-                out.push_str(assertion_part);
-                out.push('\n');
-                continue;
+/// Sort a page's blocks into run and not-run. A marker without a reason is an error.
+fn plan_page(blocks: &[DocBlock], page: &Utf8Path) -> Result<PagePlan> {
+    let mut plan = PagePlan::default();
+    for block in blocks {
+        if let Some(marker) = &block.skip {
+            if marker.reason.is_empty() {
+                miette::bail!(
+                    "{page}:{}: `<!-- btskip -->` needs a reason: write `<!-- btskip: why this \
+                     block is not run -->`",
+                    block.first_line.saturating_sub(2).max(1)
+                );
             }
+            plan.not_run.push((block.first_line, marker.reason.clone()));
+            continue;
         }
-        out.push_str(line);
-        out.push('\n');
+        plan.run_blocks += 1;
+        if is_testcase_block(&block.text) {
+            plan.testcase_blocks += 1;
+        } else {
+            plan.units.extend(doc_blocks::parse_units(block));
+        }
     }
-
-    out
+    Ok(plan)
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -259,43 +191,33 @@ struct BunitFixture {
     fixture_path: Utf8PathBuf,
 }
 
-/// Results of extracting btscript files from markdown.
-struct ExtractionResult {
-    /// `(md_path, btscript_path)` for files that had runnable inline assertions.
-    pairs: Vec<(Utf8PathBuf, Utf8PathBuf)>,
-    /// Count of files that had beamtalk fences but all lacked `// =>` markers.
-    skipped_with_blocks: usize,
-    /// `BUnit` fixture modules that should be added to the `EUnit` test run
-    /// in addition to the inline-assertion modules.
-    bunit_fixtures: Vec<BunitFixture>,
+/// One Markdown page, ready to run.
+struct Page {
+    md: Utf8PathBuf,
+    plan: PagePlan,
+    /// Absolute `.bt` files to load into the page's session before its units.
+    loads: Vec<Utf8PathBuf>,
 }
 
-/// Extract beamtalk code blocks from `.md` files and write synthetic `.btscript` files.
-///
-/// Fixture declarations (`<!-- btfixture: path.bt -->`) are resolved relative to each
-/// markdown file and injected as `// @load` directives in the generated btscript.
-/// Fixture files containing `TestCase subclass:` are tracked as `BUnit` test modules
-/// so the caller can include them in the `EUnit` run.
-fn extract_to_btscript_files(
+/// Plan every page: read it, sort its blocks, resolve and stage its fixtures.
+fn plan_pages(
     md_files: &[Utf8PathBuf],
-    btscript_dir: &Utf8Path,
-) -> Result<ExtractionResult> {
-    let mut pairs: Vec<(Utf8PathBuf, Utf8PathBuf)> = Vec::new();
-    let mut skipped_with_blocks = 0usize;
+    stage_dir: &Utf8Path,
+) -> Result<(Vec<Page>, Vec<BunitFixture>)> {
+    let mut pages = Vec::new();
     let mut bunit_fixtures: Vec<BunitFixture> = Vec::new();
 
     for md_file in md_files {
         let content = fs::read_to_string(md_file)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to read '{md_file}'"))?;
-
-        // Resolve fixture declarations to absolute `// @load` directives.
-        let fixture_rel_paths = extract_fixture_paths(&content);
+        let blocks = doc_blocks::extract_blocks(&content, doc_blocks::Source::Markdown);
+        let plan = plan_page(&blocks, md_file)?;
         let md_dir = md_file.parent().unwrap_or(Utf8Path::new("."));
 
-        let mut load_preamble = String::new();
-        for rel_path in &fixture_rel_paths {
-            let fixture_path = md_dir.join(rel_path);
+        let mut loads: Vec<Utf8PathBuf> = Vec::new();
+        for rel_path in extract_fixture_paths(&content) {
+            let fixture_path = md_dir.join(&rel_path);
             if !fixture_path.exists() {
                 miette::bail!(
                     "btfixture '{rel_path}' declared in '{md_file}' not found \
@@ -308,10 +230,6 @@ fn extract_to_btscript_files(
                 .wrap_err_with(|| {
                     format!("Failed to canonicalise fixture path '{fixture_path}'")
                 })?;
-            let _ = writeln!(load_preamble, "// @load {abs_path}");
-
-            // If the fixture contains BUnit tests, record the module name so it
-            // gets added to the EUnit run (not just loaded).
             let fixture_src = fs::read_to_string(&abs_path)
                 .into_diagnostic()
                 .wrap_err_with(|| format!("Failed to read fixture '{abs_path}'"))?;
@@ -321,83 +239,39 @@ fn extract_to_btscript_files(
                     fixture_path: abs_path.clone(),
                 });
             }
+            loads.push(abs_path);
         }
 
         // Chapter-embedded `TestCase subclass:` blocks are compiled and run directly.
-        let fixture_stage = btscript_dir.join("chapter_fixtures");
-        for (class_name, source) in extract_testcase_blocks(&content) {
-            fs::create_dir_all(fixture_stage.as_std_path())
+        let chapter_stage = stage_dir.join(format!("chapter_fixtures_{}", pages.len()));
+        for (class_name, source) in extract_testcase_blocks(&blocks) {
+            fs::create_dir_all(chapter_stage.as_std_path())
                 .into_diagnostic()
                 .wrap_err("Failed to create chapter fixture staging directory")?;
-            let path = fixture_stage.join(format!("{class_name}.bt"));
+            let path = chapter_stage.join(format!("{class_name}.bt"));
             let header =
                 "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n";
             fs::write(&path, format!("{header}{source}"))
                 .into_diagnostic()
                 .wrap_err_with(|| format!("Failed to write chapter test class '{class_name}'"))?;
-            let _ = writeln!(load_preamble, "// @load {path}");
             if has_bunit_tests(&source) {
                 bunit_fixtures.push(BunitFixture {
                     source_md: md_file.clone(),
-                    fixture_path: path,
+                    fixture_path: path.clone(),
                 });
             }
+            loads.push(path);
         }
-
-        let extracted = extract_btscript_from_markdown(&content);
-
-        // Combine load preamble with extracted inline assertions.
-        let combined = if load_preamble.is_empty() {
-            extracted
-        } else {
-            format!("{load_preamble}\n{extracted}")
-        };
-
-        if combined.trim().is_empty() {
-            if has_beamtalk_blocks(&content) {
-                warn!(
-                    "'{md_file}' has beamtalk code blocks but none contain `// =>` assertions — skipped"
-                );
-                skipped_with_blocks += 1;
-            }
-            continue;
-        }
-        let normalised = normalize_inline_assertions(&combined);
-        let stem = md_file
-            .file_stem()
-            .ok_or_else(|| miette::miette!("Markdown file has no stem: {md_file}"))?;
-        // Sanitise stem for use as an Erlang module fragment.
-        let safe_stem: String = stem
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        // Prefix with a zero-padded index to prevent collisions when two distinct
-        // filenames sanitise to the same safe_stem (e.g. "01-foo.md" and "01_foo.md"
-        // both become "01_foo"). The `doc` prefix ensures the stem (and thus the
-        // derived Erlang module name) always starts with a letter, which is required
-        // by the Erlang parser.
-        let unique_stem = format!("doc{:03}_{safe_stem}", pairs.len());
-        let btscript_path = btscript_dir.join(format!("{unique_stem}.btscript"));
-        fs::write(&btscript_path, &normalised)
-            .into_diagnostic()
-            .wrap_err_with(|| format!("Failed to write btscript for '{md_file}'"))?;
-        pairs.push((md_file.clone(), btscript_path));
+        pages.push(Page {
+            md: md_file.clone(),
+            plan,
+            loads,
+        });
     }
 
     bunit_fixtures.sort_by(|a, b| a.fixture_path.cmp(&b.fixture_path));
     bunit_fixtures.dedup_by(|a, b| a.fixture_path == b.fixture_path);
-
-    Ok(ExtractionResult {
-        pairs,
-        skipped_with_blocks,
-        bunit_fixtures,
-    })
+    Ok((pages, bunit_fixtures))
 }
 
 /// Erlang source of the `EUnit` wrapper that runs one `BUnit` fixture class.
@@ -467,157 +341,312 @@ fn generate_bunit_wrappers(
     Ok(())
 }
 
+/// The not-run budget: `path<TAB>count` per line, `#` comments.
+///
+/// A page missing from the file has a budget of 0.
+fn read_skip_budget(file: &str) -> Result<BTreeMap<String, usize>> {
+    let text = fs::read_to_string(file)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to read skip budget '{file}'"))?;
+    let mut budget = BTreeMap::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (path, count) = line
+            .rsplit_once(char::is_whitespace)
+            .and_then(|(p, c)| Some((p.trim(), c.trim().parse::<usize>().ok()?)))
+            .ok_or_else(|| {
+                miette::miette!("{file}:{}: expected `<page path><TAB><count>`", i + 1)
+            })?;
+        budget.insert(path.to_string(), count);
+    }
+    Ok(budget)
+}
+
+/// Compare each page's not-run count with its budget line; both directions fail,
+/// so the budget file can only shrink in the change that removes a marker.
+fn check_skip_budget(pages: &[Page], budget: &BTreeMap<String, usize>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for page in pages {
+        let have = page.plan.not_run.len();
+        let allowed = budget.get(page.md.as_str()).copied().unwrap_or(0);
+        if have > allowed {
+            problems.push(format!(
+                "{}: {have} blocks are marked `btskip` but the budget allows {allowed}. Make the \
+                 example run, or raise the budget in the skip-budget file in this change and say \
+                 why in review.",
+                page.md
+            ));
+        } else if have < allowed {
+            problems.push(format!(
+                "{}: only {have} blocks are marked `btskip` but the budget says {allowed}: lower \
+                 the budget to {have}.",
+                page.md
+            ));
+        }
+    }
+    problems
+}
+
 /// Run doctests extracted from Markdown files.
 ///
-/// For each `.md` file found in `path`:
-/// 1. Extract all ` ```beamtalk ` code blocks (concatenated, preserving state).
-/// 2. Normalise inline `// =>` assertions to next-line form.
-/// 3. Write the result to a temporary `.btscript` file.
-/// 4. Compile and run through the same `EUnit` pipeline as `test_stdlib`.
+/// For each `.md` file found in each of `paths`:
+/// 1. Extract every ` ```beamtalk ` block; those preceded by `<!-- btskip: reason -->` are
+///    not run and are counted.
+/// 2. Evaluate the rest, in order, in one REPL session per page, comparing `// =>` with
+///    the REPL's display.
+/// 3. Run `BUnit` test classes embedded in or declared by the page through `EUnit`.
 ///
 /// Files with no ` ```beamtalk ` blocks are skipped silently.
 #[instrument(skip_all)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one linear doctest pipeline; the Env argument pushed it over the limit (BT-6056)"
-)]
-pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
+pub fn run_tests(
+    env: &Env,
+    paths: &[String],
+    skip_budget: Option<&str>,
+    opts: &TestRunOptions,
+) -> Result<()> {
     info!("Starting doctest run");
 
-    let test_path = Utf8PathBuf::from(path);
-    if !test_path.exists() {
-        miette::bail!("Path '{}' not found", test_path);
+    let mut md_files: Vec<Utf8PathBuf> = Vec::new();
+    for path in paths {
+        let test_path = Utf8PathBuf::from(path);
+        if !test_path.exists() {
+            miette::bail!("Path '{}' not found", test_path);
+        }
+        for md in find_md_files(&test_path)? {
+            if !md_files.contains(&md) {
+                md_files.push(md);
+            }
+        }
     }
-
-    let md_files = find_md_files(&test_path)?;
     if md_files.is_empty() {
-        println!("No .md files found in '{test_path}'");
+        println!("No .md files found in '{}'", paths.join("', '"));
         return Ok(());
     }
 
-    // Create temporary build directory
+    // Temporary build directory for BUnit fixtures and staged chapter classes.
     let temp_dir = tempfile::tempdir()
         .into_diagnostic()
         .wrap_err("Failed to create temporary directory")?;
     let build_dir = Utf8PathBuf::from_path_buf(temp_dir.path().to_path_buf())
         .map_err(|_| miette::miette!("Non-UTF-8 temp directory path"))?;
-
-    // Separate temp dir for synthetic .btscript files (so they have clean names)
-    let btscript_dir = build_dir.join("btscript");
-    fs::create_dir_all(btscript_dir.as_std_path())
+    let stage_dir = build_dir.join("stage");
+    fs::create_dir_all(stage_dir.as_std_path())
         .into_diagnostic()
-        .wrap_err("Failed to create btscript staging directory")?;
+        .wrap_err("Failed to create staging directory")?;
 
-    let extraction = extract_to_btscript_files(&md_files, &btscript_dir)?;
-    let btscript_files = extraction.pairs;
-    let skipped_with_blocks = extraction.skipped_with_blocks;
-    let bunit_fixtures = extraction.bunit_fixtures;
+    let (pages, bunit_fixtures) = plan_pages(&md_files, &stage_dir)?;
+    let pages: Vec<Page> = pages
+        .into_iter()
+        .filter(|p| p.plan.run_blocks + p.plan.not_run.len() > 0)
+        .collect();
 
-    if btscript_files.is_empty() && bunit_fixtures.is_empty() {
-        if skipped_with_blocks > 0 {
-            miette::bail!(
-                "No runnable doctests found in '{test_path}': {skipped_with_blocks} file(s) had \
-                 beamtalk code blocks but none contained `// =>` assertions. \
-                 Add `// => value` to expression lines or use `beamtalk test` for BUnit tests."
-            );
-        }
-        println!("No ```beamtalk code blocks found in '{test_path}'");
-        return Ok(());
-    }
+    let mut problems: Vec<String> = Vec::new();
+    let mut failed_units = 0usize;
+    let mut passed_units = 0usize;
 
-    if !opts.quiet {
+    // Phase 1: evaluate every run block of a page on a node of its own, so a class one
+    // page defines (a `Counter` of its own shape) never leaks into another page.
+    let runnable: Vec<&Page> = pages.iter().filter(|p| !p.plan.units.is_empty()).collect();
+    if !runnable.is_empty() && !opts.quiet {
         println!(
-            "Compiling doctests from {} file(s)...",
-            btscript_files.len()
+            "Running the documentation examples of {} page(s) on workspace nodes...",
+            runnable.len()
         );
     }
-
-    // BT-3563: see `test_stdlib::run_tests`'s equivalent comment — a
-    // doctest btfixture field typed with a sibling `src/` alias needs the
-    // same pre-loading.
-    let pre_loaded_aliases = crate::commands::build::collect_sibling_src_alias_infos(&test_path);
-
-    // Phase 1: Compile all synthetic .btscript files
-    let mut compiled_files: Vec<CompiledTestFile> = Vec::new();
-    let mut all_core_files: Vec<Utf8PathBuf> = Vec::new();
-    let mut all_erl_files: Vec<Utf8PathBuf> = Vec::new();
-    let mut all_fixture_modules: Vec<String> = Vec::new();
-
-    for (md_path, btscript_path) in &btscript_files {
-        let result = compile_btscript_test_file(
-            btscript_path,
-            &FixtureCompiler::bootstrap(
-                &build_dir,
-                opts.no_warnings,
-                opts.warnings_as_errors,
-                &pre_loaded_aliases,
-                // BT-3617 only wired FFI typing into `test-stdlib` proper;
-                // markdown doctests run over `docs/*.md`, not the stdlib tree,
-                // so there is no `extract_stdlib_type_specs()` fallback here.
-                None,
-            ),
-        )
-        .wrap_err_with(|| format!("Failed to compile doctests from '{md_path}'"))?;
-
-        all_core_files.extend(result.core_files);
-        all_erl_files.push(result.erl_file);
-        all_fixture_modules.extend(result.fixture_modules);
-        compiled_files.push(CompiledTestFile {
-            source_file: md_path.clone(),
-            module_name: result.test_module_name,
-            assertion_count: result.test_count,
-        });
+    for outcome in run_pages_in_parallel(env, &runnable) {
+        match outcome {
+            PageOutcome::Ran(results) => {
+                passed_units += results.passed;
+                failed_units += results.failures.len();
+                problems.extend(results.failures);
+            }
+            PageOutcome::Broken(problem) => problems.push(problem),
+        }
     }
 
-    all_fixture_modules.sort();
-    all_fixture_modules.dedup();
+    // Phase 2: the BUnit fixtures of every page, through EUnit.
+    let bunit_summary = match run_bunit_fixtures(env, &pages, &bunit_fixtures, &build_dir, opts) {
+        Ok(summary) => summary,
+        Err(e) => {
+            problems.push(format!("BUnit test classes: {e}"));
+            String::new()
+        }
+    };
 
-    // Phase 1b: Generate EUnit wrappers for BUnit fixture files.
+    // Not-run report and ratchet.
+    let total_not_run: usize = pages.iter().map(|p| p.plan.not_run.len()).sum();
+    let total_run: usize = pages.iter().map(|p| p.plan.run_blocks).sum();
+    if !opts.quiet {
+        for page in &pages {
+            for (line, reason) in &page.plan.not_run {
+                println!("  not run: {}:{line}: {reason}", page.md);
+            }
+        }
+    }
+    if let Some(file) = skip_budget {
+        let budget = read_skip_budget(file)?;
+        problems.extend(check_skip_budget(&pages, &budget));
+    }
+
+    println!(
+        "Doc blocks: {total_run} run ({passed_units} checked expressions passed{bunit_summary}), \
+         {total_not_run} not run (marked `btskip`) in {} page(s)",
+        pages.len()
+    );
+    println!("not-run blocks: {total_not_run}");
+
+    if problems.is_empty() {
+        return Ok(());
+    }
+    for problem in &problems {
+        eprintln!("FAIL {problem}");
+    }
+    miette::bail!(
+        "{} documentation problem(s) ({failed_units} failing expression(s))",
+        problems.len()
+    )
+}
+
+/// What running one page's units came to.
+enum PageOutcome {
+    /// The units ran; some may have failed.
+    Ran(doc_repl::UnitResults),
+    /// The node, session or a fixture load failed before the units could run.
+    Broken(String),
+}
+
+/// Run one page on a fresh node: start it, load the page's fixtures, evaluate its units.
+fn run_page(env: &Env, page: &Page) -> PageOutcome {
+    let attempt = || -> Result<doc_repl::UnitResults> {
+        let node = doc_repl::DocNode::start(env)?;
+        let mut client = node.session()?;
+        for load in &page.loads {
+            doc_repl::load_file(&mut client, load.as_str())
+                .wrap_err_with(|| format!("{}", page.md))?;
+        }
+        Ok(doc_repl::run_units(
+            &mut client,
+            page.md.as_str(),
+            &page.plan.units,
+        ))
+    };
+    match attempt() {
+        Ok(results) => PageOutcome::Ran(results),
+        Err(e) => PageOutcome::Broken(format!("{}: {e:#}", page.md)),
+    }
+}
+
+/// Run `pages` on up to four threads at once, answering outcomes in page order.
+fn run_pages_in_parallel(env: &Env, pages: &[&Page]) -> Vec<PageOutcome> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: Vec<std::sync::Mutex<Option<PageOutcome>>> =
+        pages.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(4)
+        .min(pages.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(page) = pages.get(i) else { break };
+                    let outcome = run_page(env, page);
+                    if let Ok(mut slot) = slots[i].lock() {
+                        *slot = Some(outcome);
+                    }
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .zip(pages)
+        .map(|(slot, page)| {
+            slot.into_inner().ok().flatten().unwrap_or_else(|| {
+                PageOutcome::Broken(format!("{}: page worker panicked", page.md))
+            })
+        })
+        .collect()
+}
+
+/// Compile and run the `BUnit` classes declared by the pages; returns a note for the summary line.
+fn run_bunit_fixtures(
+    env: &Env,
+    pages: &[Page],
+    bunit_fixtures: &[BunitFixture],
+    build_dir: &Utf8Path,
+    opts: &TestRunOptions,
+) -> Result<String> {
+    if bunit_fixtures.is_empty() {
+        return Ok(String::new());
+    }
+    // A sibling `src/` alias a doctest btfixture field is typed with needs the same
+    // pre-loading as `test_stdlib::run_tests` (BT-3563).
+    let pre_loaded_aliases = pages
+        .iter()
+        .filter_map(|p| p.md.parent())
+        .map(crate::commands::build::collect_sibling_src_alias_infos)
+        .next()
+        .unwrap_or_default();
+    let fixtures = FixtureCompiler::bootstrap(
+        build_dir,
+        opts.no_warnings,
+        opts.warnings_as_errors,
+        &pre_loaded_aliases,
+        None,
+    );
+
+    // Every fixture the pages load must be compiled: a BUnit class may use a helper class.
+    let mut fixture_modules: Vec<String> = Vec::new();
+    for page in pages {
+        if !bunit_fixtures.iter().any(|f| f.source_md == page.md) {
+            continue;
+        }
+        for load in &page.loads {
+            fixture_modules.push(
+                fixtures
+                    .compile_fixture(load)
+                    .wrap_err_with(|| format!("Failed to compile fixture for '{}'", page.md))?,
+            );
+        }
+    }
+    fixture_modules.sort();
+    fixture_modules.dedup();
+
+    let mut compiled_files: Vec<CompiledTestFile> = Vec::new();
+    let mut all_erl_files: Vec<Utf8PathBuf> = Vec::new();
     generate_bunit_wrappers(
-        &bunit_fixtures,
-        &build_dir,
+        bunit_fixtures,
+        build_dir,
         &mut all_erl_files,
         &mut compiled_files,
     )?;
+    compile_erl_files(&all_erl_files, build_dir)?;
 
-    // Phase 2: Batch compile all .core → .beam
-    if !all_core_files.is_empty() {
-        let compiler = crate::beam_compiler::BeamCompiler::new(build_dir.clone());
-        compiler
-            .compile_batch(&all_core_files)
-            .wrap_err("Failed to batch-compile doctest expression modules to BEAM")?;
-    }
-
-    // Phase 3: Batch compile all EUnit .erl → .beam
-    compile_erl_files(&all_erl_files, &build_dir)?;
-
-    // Phase 4: Run all EUnit test modules in a single BEAM process
-    // Include both inline-assertion modules and BUnit fixture modules.
-    // BUnit fixtures are already in compiled_files, so just collect all module names.
     let test_module_names: Vec<&str> = compiled_files
         .iter()
         .map(|f| f.module_name.as_str())
         .collect();
-
     let total_tests: usize = compiled_files.iter().map(|f| f.assertion_count).sum();
-
     let eunit_result = run_all_eunit_tests(
         env,
         &test_module_names,
-        &all_fixture_modules,
-        &build_dir,
+        &fixture_modules,
+        build_dir,
         opts.verbose,
     )?;
-
-    // Phase 5: Report results
-    let file_count = btscript_files.len() + bunit_fixtures.len();
     report_results(
         &compiled_files,
         &eunit_result,
-        file_count,
+        bunit_fixtures.len(),
         total_tests,
         opts.quiet,
-    )
+    )?;
+    Ok(format!(", {total_tests} BUnit tests passed"))
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -646,143 +675,73 @@ mod tests {
         ));
     }
 
-    // ── extract_btscript_from_markdown ─────────────────────────────────────
+    // ── plan_page ──────────────────────────────────────────────────────────
+
+    fn plan(md: &str) -> Result<PagePlan> {
+        plan_page(
+            &doc_blocks::extract_blocks(md, doc_blocks::Source::Markdown),
+            Utf8Path::new("t.md"),
+        )
+    }
 
     #[test]
     fn test_extract_testcase_blocks_splits_classes_and_honours_skip() {
-        let md = "```beamtalk\nValue subclass: Money\n  field: a = 0\n\nTestCase subclass: MoneyTest\n  testA => 1\n```\n\n<!-- btskip -->\n```beamtalk\nTestCase subclass: Sketch\n  testB => ...\n```\n\n```beamtalk\n1 + 1  // => 2\n```\n";
-        let blocks = extract_testcase_blocks(md);
-        let names: Vec<&str> = blocks.iter().map(|(n, _)| n.as_str()).collect();
+        let md = "```beamtalk\nValue subclass: Money\n  field: a = 0\n\nTestCase subclass: MoneyTest\n  testA => 1\n```\n\n<!-- btskip: sketch -->\n```beamtalk\nTestCase subclass: Sketch\n  testB => ...\n```\n\n```beamtalk\n1 + 1  // => 2\n```\n";
+        let blocks = doc_blocks::extract_blocks(md, doc_blocks::Source::Markdown);
+        let found = extract_testcase_blocks(&blocks);
+        let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["Money", "MoneyTest"]);
-        assert!(blocks[1].1.starts_with("TestCase subclass: MoneyTest"));
-        assert!(!blocks[0].1.contains("TestCase"));
+        assert!(found[1].1.starts_with("TestCase subclass: MoneyTest"));
+        assert!(!found[0].1.contains("TestCase"));
     }
 
     #[test]
-    fn test_extract_btscript_skips_testcase_blocks() {
-        let md = "```beamtalk\nTestCase subclass: T\n  testA => 1 // => 1\n```\n";
-        assert!(extract_btscript_from_markdown(md).is_empty());
+    fn test_plan_runs_unmarked_blocks_and_counts_marked_ones() {
+        let md = "```beamtalk\n1 + 1  // => 2\n```\n\n<!-- btskip: needs a second node -->\n```beamtalk\nNode connect\n```\n\n```beamtalk\nx := 3\n```\n";
+        let p = plan(md).unwrap();
+        assert_eq!(p.run_blocks, 2);
+        assert_eq!(p.units.len(), 2, "a block without `// =>` is still run");
+        assert_eq!(p.not_run.len(), 1);
+        assert_eq!(p.not_run[0].1, "needs a second node");
     }
 
     #[test]
-    fn test_extract_empty_markdown() {
-        assert_eq!(extract_btscript_from_markdown(""), "");
+    fn test_plan_rejects_marker_without_reason() {
+        let err = plan("<!-- btskip -->\n```beamtalk\n1\n```\n").unwrap_err();
+        assert!(err.to_string().contains("needs a reason"), "{err}");
     }
 
     #[test]
-    fn test_extract_no_beamtalk_blocks() {
-        let md = "# Hello\n\n```rust\nlet x = 1;\n```\n";
-        assert_eq!(extract_btscript_from_markdown(md), "");
+    fn test_plan_testcase_blocks_are_run_by_bunit_not_as_units() {
+        let p = plan("```beamtalk\nTestCase subclass: T\n  testA => 1\n```\n").unwrap();
+        assert_eq!(p.run_blocks, 1);
+        assert_eq!(p.testcase_blocks, 1);
+        assert!(p.units.is_empty());
+    }
+
+    // ── skip budget ────────────────────────────────────────────────────────
+
+    fn page_with_not_run(n: usize) -> Page {
+        Page {
+            md: Utf8PathBuf::from("docs/x.md"),
+            plan: PagePlan {
+                not_run: (0..n).map(|i| (i, "r".to_string())).collect(),
+                ..PagePlan::default()
+            },
+            loads: Vec::new(),
+        }
     }
 
     #[test]
-    fn test_extract_single_block() {
-        let md = "Some text.\n\n```beamtalk\n1 + 2\n// => 3\n```\n\nMore text.\n";
-        let expected = "1 + 2\n// => 3\n\n";
-        assert_eq!(extract_btscript_from_markdown(md), expected);
-    }
-
-    #[test]
-    fn test_extract_multiple_blocks_concatenated() {
-        let md = "```beamtalk\nx := 10\n// => 10\n```\n\n```beamtalk\nx + 1\n// => 11\n```\n";
-        let result = extract_btscript_from_markdown(md);
-        // Both blocks should appear with a blank line separator
-        assert!(result.contains("x := 10"));
-        assert!(result.contains("x + 1"));
-        // Blank line between blocks
-        assert!(result.contains("\n\n"));
-    }
-
-    #[test]
-    fn test_extract_block_with_space_variant() {
-        let md = "``` beamtalk\n3 + 4\n// => 7\n```\n";
-        let result = extract_btscript_from_markdown(md);
-        assert!(result.contains("3 + 4"));
-    }
-
-    #[test]
-    fn test_extract_ignores_other_fenced_blocks() {
-        let md = "```erlang\n-module(foo).\n```\n\n```beamtalk\n1 + 1\n// => 2\n```\n";
-        let result = extract_btscript_from_markdown(md);
-        assert!(!result.contains("-module(foo)"));
-        assert!(result.contains("1 + 1"));
-    }
-
-    #[test]
-    fn test_extract_skips_blocks_without_assertions() {
-        // BUnit-style blocks (no // =>) are silently skipped
-        let md = "```beamtalk\nTestCase subclass: Foo\n  testBar => self assert: 1 equals: 1\n```\n\n```beamtalk\n3 + 4  // => 7\n```\n";
-        let result = extract_btscript_from_markdown(md);
-        assert!(
-            !result.contains("TestCase subclass"),
-            "BUnit block should be skipped"
+    fn test_budget_fails_when_count_goes_up_or_is_stale() {
+        let budget: BTreeMap<String, usize> = [("docs/x.md".to_string(), 2)].into();
+        assert!(check_skip_budget(&[page_with_not_run(2)], &budget).is_empty());
+        assert_eq!(check_skip_budget(&[page_with_not_run(3)], &budget).len(), 1);
+        assert_eq!(check_skip_budget(&[page_with_not_run(1)], &budget).len(), 1);
+        assert_eq!(
+            check_skip_budget(&[page_with_not_run(1)], &BTreeMap::new()).len(),
+            1,
+            "a page missing from the file has a budget of 0"
         );
-        assert!(result.contains("3 + 4"), "doctest block should be kept");
-    }
-
-    // ── normalize_inline_assertions ────────────────────────────────────────
-
-    #[test]
-    fn test_normalize_no_inline_assertions() {
-        let content = "1 + 2\n// => 3\n";
-        assert_eq!(normalize_inline_assertions(content), content);
-    }
-
-    #[test]
-    fn test_normalize_inline_assertion() {
-        let content = "3 + 4  // => 7\n";
-        let result = normalize_inline_assertions(content);
-        assert_eq!(result, "3 + 4\n// => 7\n");
-    }
-
-    #[test]
-    fn test_normalize_multiple_inline_assertions() {
-        let content = "1 + 1  // => 2\n2 + 2  // => 4\n";
-        let result = normalize_inline_assertions(content);
-        assert_eq!(result, "1 + 1\n// => 2\n2 + 2\n// => 4\n");
-    }
-
-    #[test]
-    fn test_normalize_standalone_comment_untouched() {
-        let content = "// This is a comment\n1 + 2\n// => 3\n";
-        assert_eq!(normalize_inline_assertions(content), content);
-    }
-
-    #[test]
-    fn test_normalize_does_not_split_standalone_assertion_line() {
-        // A line that already IS `// => value` (no expression before it)
-        let content = "// => 42\n";
-        assert_eq!(normalize_inline_assertions(content), content);
-    }
-
-    #[test]
-    fn test_normalize_mixed_content() {
-        let content = "x := 5  // => 5\n// A comment\nx + 1\n// => 6\n";
-        let result = normalize_inline_assertions(content);
-        assert_eq!(result, "x := 5\n// => 5\n// A comment\nx + 1\n// => 6\n");
-    }
-
-    #[test]
-    fn test_normalize_does_not_split_marker_inside_string_literal() {
-        // "// =>" inside a double-quoted string is NOT an assertion marker.
-        let content = "Transcript show: \"literal // => text\"\n";
-        assert_eq!(normalize_inline_assertions(content), content);
-    }
-
-    #[test]
-    fn test_normalize_splits_real_assertion_after_string_literal() {
-        // A real assertion after a string expression is still split correctly.
-        let content = "\"hello\" size  // => 5\n";
-        let result = normalize_inline_assertions(content);
-        assert_eq!(result, "\"hello\" size\n// => 5\n");
-    }
-
-    #[test]
-    fn test_normalize_marker_in_string_with_real_assertion() {
-        // String literal contains "// =>" AND there's a real assertion after.
-        // The string content should win — only the outside marker splits.
-        let content = "x greet: \"hi // => bye\"  // => ok\n";
-        let result = normalize_inline_assertions(content);
-        assert_eq!(result, "x greet: \"hi // => bye\"\n// => ok\n");
     }
 }

@@ -28,8 +28,8 @@ A unary message has no arguments. It's just a word sent to an object.
 42 isZero     // => false
 -5 abs        // => 5
 "hello" size  // => 5
-"hello" reverse  // => olleh
-"hello" uppercase  // => HELLO
+"hello" reverse  // => "olleh"
+"hello" uppercase  // => "HELLO"
 true not      // => false
 ```
 
@@ -49,7 +49,7 @@ A binary message has exactly one argument and uses a symbolic name:
 ```beamtalk
 3 + 4         // => 7
 10 - 3        // => 7
-"Hello" ++ " World"  // => Hello World
+"Hello" ++ " World"  // => "Hello World"
 3 < 5         // => true
 ```
 
@@ -115,7 +115,7 @@ More examples:
 
 ```beamtalk
 #[1, 2, 3, 4, 5] inject: 0 into: [:sum :each | sum + each]  // => 15
-"a,b,c" split: ","                                           // => ["a","b","c"]
+"a,b,c" split: ","                                           // => #(a, b, c)
 ```
 
 ## Message precedence: the full picture
@@ -146,13 +146,13 @@ This sends `at: (3 + 4)`, not `(d at: 3) + 4`:
 
 ```beamtalk
 d2 := #{3 => "three", 7 => "seven"}  // => _
-d2 at: 3 + 4                          // => seven
+d2 at: 3 + 4                          // => "seven"
 ```
 
 If you want binary to happen after keyword, use parentheses:
 
 ```beamtalk
-(d2 at: 3) ++ " and more"  // => three and more
+(d2 at: 3) ++ " and more"  // => "three and more"
 ```
 
 ## Cascades

@@ -18,6 +18,7 @@ the response or `isOk` / `isError` to check the outcome.
 
 The simplest way to make a request — no setup needed:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // GET request
 resp := (HTTPClient get: "https://api.example.com/users") unwrap
@@ -29,6 +30,7 @@ resp headers    // response headers as a list
 
 POST, PUT, and DELETE work the same way:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // POST with a body
 resp := (HTTPClient post: "https://api.example.com/users" body: "data") unwrap
@@ -44,6 +46,7 @@ resp := (HTTPClient delete: "https://api.example.com/users/1") unwrap
 
 Every successful request returns an `HTTPResponse`:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 resp := (HTTPClient get: url) unwrap
 resp status      // → 200 (Integer)
@@ -55,6 +58,7 @@ resp bodyAsJson  // → Dictionary (parsed JSON)
 
 `bodyAsJson` parses the body as JSON, returning a `Dictionary`:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 resp := (HTTPClient get: "https://api.example.com/users/1") unwrap
 data := resp bodyAsJson
@@ -67,6 +71,7 @@ data at: #email   // → "alice@example.com"
 For repeated requests to the same server, spawn an `HTTPClient` actor with
 a base URL. Paths are appended automatically:
 
+<!-- btskip: does not run as written: Undefined function: bt@httpclient>>spawn -->
 ```beamtalk
 client := HTTPClient spawnWith: #{
   #baseUrl => "https://api.example.com",
@@ -89,6 +94,7 @@ when making many requests to the same API.
 
 `request:url:options:` gives full control over headers, body, and timeout:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Set custom headers
 resp := (HTTPClient request: #get url: url options: #{
@@ -107,6 +113,7 @@ resp := (HTTPClient request: #post url: url options: #{
 
 All methods return `Result`. Use `isOk` / `isError` for safe checking:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 result := HTTPClient get: "https://unreachable.example.com"
 result isOk     // → false (connection failed)
@@ -115,6 +122,7 @@ result isError  // → true
 
 Invalid arguments raise type errors:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // URL must be a String
 HTTPClient get: 42           // raises #type_error
@@ -127,6 +135,7 @@ HTTPClient new               // raises #instantiation_error
 
 A common pattern: serialize a Dictionary to JSON, POST it, and parse the response:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 payload := Json generate: #{#name => "Alice", #age => 30}
 

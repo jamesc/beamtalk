@@ -1004,6 +1004,7 @@ lint-repo: \
     lint-duplicate-erlang-modules \
     lint-eunit-timeouts \
     lint-test-hygiene \
+    lint-unchecked-params \
     lint-nlr-tuple-matches \
     lint-old-style-catch \
     lint-path-test-modules \
@@ -1227,6 +1228,13 @@ lint-binary-literal-encoding:
 # so the Windows variant is a no-op.
 lint-removed-facade-names:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-removed-facade-names bash scripts/ci/lint-removed-facade-names.sh
+
+# Guard (BT-6206, ADR 0160 section 9): every `@unchecked(param)` in stdlib/src has
+# a `/// unchecked(param): <reason>` line in the doc comment above the method, so an
+# opt-out from the generated argument check cannot go unexplained. --self-test proves
+# the check fires. Unix-only (like its siblings); Linux CI covers it.
+lint-unchecked-params:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-unchecked-params {{py}} -I scripts/ci/lint-unchecked-params.py --self-test --and {{py}} -I scripts/ci/lint-unchecked-params.py
 
 # Guard (BT-4408): every `--skip` name in `coverage_rust_skip` must still match
 # a Rust function, so renaming a live-only `#[ignore]` test cannot silently
@@ -2335,8 +2343,8 @@ core-diff-relocation OUT_DIR="target/core-diff-relocation":
         exit 1
     fi
 
-# Run learning guide doctests (docs/learning/ — separate from stdlib tests)
-# Extracts ```beamtalk blocks from Markdown chapters and runs them via test-docs
+# Run the learning guide and reference page doctests (BT-6175): docs/learning/ plus the published pages in just_recipes.py DOC_PAGES
+# Runs every unmarked ```beamtalk block in one REPL session per page via test-docs
 test-learn: build-stdlib build-bins run-test-learn
 
 # Run-only form of `test-learn`: the plain `beamtalk` from `bins`, no cargo.

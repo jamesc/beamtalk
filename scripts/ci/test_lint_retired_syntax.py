@@ -116,6 +116,14 @@ class Exemptions(unittest.TestCase):
         h = lint.scan_markdown("a.md", text)
         self.assertEqual([x.line for x in h], [6])
 
+    def test_marker_beside_a_btskip_marker_still_exempts(self):
+        text = "<!-- retired-syntax: old -->\n<!-- btskip: not run -->\n" + fenced("s := 'x'")
+        self.assertEqual(lint.scan_markdown("a.md", text), [])
+
+    def test_prose_between_marker_and_fence_ends_the_run(self):
+        text = "<!-- retired-syntax: old -->\nprose\n" + fenced("s := 'x'")
+        self.assertEqual(len(lint.scan_markdown("a.md", text)), 1)
+
     def test_allowlist_skips_listed_file_and_reports_stale(self):
         hits = lint.scan_markdown("docs/ADR/0001-x.md", fenced("s := 'x'"))
         rest, stale = lint.apply_allowlist(hits, [("docs/ADR/0001-*.md", "old"), ("docs/ADR/0002-*.md", "old")])

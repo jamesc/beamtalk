@@ -324,6 +324,17 @@ pub struct ExportTracesParams {
     pub limit: Option<u32>,
 }
 
+/// Parameters for the `list_packages` MCP tool.
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
+pub struct ListPackagesParams {
+    /// Return one human-readable line per package instead of the JSON name list.
+    #[schemars(
+        description = "When true, reply with one text line per package (version, class count, dependencies) instead of the default JSON array of package names"
+    )]
+    #[serde(default)]
+    pub detail: bool,
+}
+
 /// Parameters for the `package_classes` MCP tool (ADR 0070 Phase 5).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct PackageClassesParams {

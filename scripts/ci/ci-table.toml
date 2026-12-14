@@ -229,11 +229,22 @@ patterns = [
 ]
 
 # The chapters' doctests run against the compiler, the runtime and the stdlib (BT-4931),
-# so any change to those runs them, not just changes to the guide itself.
+# so any change to those runs them, not just changes to the guide itself. Since BT-6175
+# they also run every ```beamtalk block of the published reference pages (listed below),
+# so a change to one of those pages runs them too.
 [gate.learn]
 scope = "ci"
 patterns = [
   "docs/learning/*",
+  "docs/beamtalk-language-features.md",
+  "docs/beamtalk-tooling.md",
+  "docs/beamtalk-agent-native-development.md",
+  "docs/beamtalk-native-erlang.md",
+  "docs/beamtalk-syntax-rationale.md",
+  "docs/known-limitations.md",
+  "docs/beamtalk-packages.md",
+  "README.md",
+  "scripts/ci/doc-skip-budget.txt",
   ".github/workflows/ci.yml",
   ".github/actions/*",
   "Justfile",

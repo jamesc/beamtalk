@@ -73,6 +73,7 @@ TestCase subclass: Ch10ValueClasses
 Each slot gets an auto-generated `withSlotName:` method.
 It returns a NEW object with that one slot changed; the original is untouched.
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testWithSetter =>
     p := Point x: 1 y: 2
@@ -90,6 +91,7 @@ It returns a NEW object with that one slot changed; the original is untouched.
 
 ## Immutability
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testImmutableByDefault =>
     // Direct slot mutation is a compile-time error inside Value subclass: methods.
@@ -104,6 +106,7 @@ It returns a NEW object with that one slot changed; the original is untouched.
 
 Two value objects with the same class and slot values are equal (`=:=`).
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testValueEquality =>
     p1 := Point x: 3 y: 4
@@ -122,6 +125,7 @@ Two value objects with the same class and slot values are equal (`=:=`).
 
 ## Using methods
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testDistanceSquared =>
     p := Point x: 3 y: 4
@@ -141,6 +145,7 @@ Two value objects with the same class and slot values are equal (`=:=`).
 
 ## Value objects in collections
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testValueObjectsInArray =>
     points := #[Point x: 1 y: 1, Point x: 2 y: 2, Point x: 3 y: 3]
@@ -160,6 +165,7 @@ Two value objects with the same class and slot values are equal (`=:=`).
 
 ## Reflection
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testFieldAccess =>
     p := Point x: 3 y: 4

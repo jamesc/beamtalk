@@ -37,6 +37,7 @@
 #[path = "cli_common/mod.rs"]
 mod cli_common;
 
+use beamtalk_cli::assertion_pattern::{has_wildcard_underscore, matches_pattern};
 use beamtalk_cli::repl_startup;
 use beamtalk_core::source_analysis::{entry_line, is_input_complete, leaves_string_open};
 use beamtalk_core::unparse::escape_string_literal;
@@ -1575,98 +1576,6 @@ impl ReplClient {
         }
         Err(format!("No actor of class {class_name} found"))
     }
-}
-
-/// Pattern matcher for test assertions.
-///
-/// Supports glob-style matching where `_` acts as a wildcard segment:
-/// - Bare `_` → matches any result (full wildcard)
-/// - `_` within a pattern → matches any substring at that position
-/// - `#Actor<Counter,_>` matches `#Actor<Counter,0.173.0>`
-/// - `{\: Set, elements: _}` matches the full Set output
-/// - `Alice` still exact-matches `Alice`
-///
-/// A `_` is only treated as a wildcard if it is NOT flanked on both sides by
-/// alphanumeric characters. This preserves literal underscores in identifiers
-/// like `does_not_understand` or `beamtalk_class`.
-fn matches_pattern(pattern: &str, actual: &str) -> bool {
-    if pattern == "_" {
-        return true;
-    }
-    if !has_wildcard_underscore(pattern) {
-        return actual == pattern;
-    }
-
-    // Split pattern on wildcard `_` characters only
-    let segments = split_on_wildcard_underscores(pattern);
-    let mut pos = 0;
-
-    for (i, segment) in segments.iter().enumerate() {
-        if segment.is_empty() {
-            // Leading, trailing, or consecutive `_` — skip (matches any chars)
-            continue;
-        }
-        if let Some(found) = actual[pos..].find(segment) {
-            // First segment must match at the start
-            if i == 0 && found != 0 {
-                return false;
-            }
-            pos += found + segment.len();
-        } else {
-            return false;
-        }
-    }
-
-    // Last segment must match at the end (unless pattern ends with `_`)
-    if let Some(last) = segments.last()
-        && !last.is_empty()
-    {
-        return actual.ends_with(last);
-    }
-
-    true
-}
-
-/// Check if a string contains `_` that should be treated as a wildcard.
-///
-/// A `_` is a wildcard if it is NOT flanked on both sides by alphanumeric
-/// characters. Examples:
-/// - `Counter,_>` → wildcard (`,` before, `>` after)
-/// - `does_not` → literal (`s` before, `n` after)
-fn has_wildcard_underscore(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'_' {
-            let before_alnum = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
-            let after_alnum = i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphanumeric();
-            if !before_alnum || !after_alnum {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Split a pattern on wildcard `_` characters only, preserving literal
-/// underscores in identifiers.
-fn split_on_wildcard_underscores(pattern: &str) -> Vec<&str> {
-    let bytes = pattern.as_bytes();
-    let mut segments = Vec::new();
-    let mut start = 0;
-
-    for i in 0..bytes.len() {
-        if bytes[i] == b'_' {
-            let before_alnum = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
-            let after_alnum = i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphanumeric();
-            if !before_alnum || !after_alnum {
-                segments.push(&pattern[start..i]);
-                start = i + 1;
-            }
-        }
-    }
-
-    segments.push(&pattern[start..]);
-    segments
 }
 
 /// Run a single test file.

@@ -69,6 +69,8 @@ pub(super) fn sample_class_meta() -> ClassMeta {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: vec![],
             },
             MethodMeta {
                 selector: "add:".to_string(),
@@ -82,6 +84,8 @@ pub(super) fn sample_class_meta() -> ClassMeta {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: vec![],
             },
         ],
         class_methods: vec![MethodMeta {
@@ -96,6 +100,8 @@ pub(super) fn sample_class_meta() -> ClassMeta {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: vec![],
         }],
         ..ClassMeta::test("bt@stdlib@counter", "Counter", "Actor")
     }

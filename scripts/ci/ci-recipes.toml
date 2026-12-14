@@ -50,6 +50,7 @@ recipes = [
   "lint-old-style-catch",
   "lint-removed-facade-names",
   "lint-test-hygiene",
+  "lint-unchecked-params",
   "lint-workaround-comments",
   "test-check-stdlib-class-beams",
   "test-determine-version",

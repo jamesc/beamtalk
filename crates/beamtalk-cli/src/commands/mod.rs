@@ -132,6 +132,8 @@ pub(crate) mod cookie_env;
 pub mod deps;
 pub(crate) mod dir_lock;
 pub mod doc;
+pub(crate) mod doc_blocks;
+pub(crate) mod doc_repl;
 pub(crate) mod doc_tests;
 pub mod doctor;
 pub(crate) mod erlang_eval;

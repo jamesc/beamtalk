@@ -866,8 +866,19 @@ fn unparse_method_signature(method: &MethodDefinition) -> Document<'static> {
         internal,
         sealed,
         unparse_method_display_signature_doc(method),
+        unparse_unchecked_markers(method),
         " =>"
     ]
+}
+
+/// ` @unchecked(p)` for each unchecked parameter (ADR 0160 §9), in source order.
+fn unparse_unchecked_markers(method: &MethodDefinition) -> Document<'static> {
+    let markers: Vec<Document<'static>> = method
+        .unchecked_params
+        .iter()
+        .map(|param| docvec![" @unchecked(", leaf::ident(&param.name), ")"])
+        .collect();
+    concat(markers)
 }
 
 pub(super) fn unparse_keyword_part(part: &KeywordPart) -> Document<'static> {
