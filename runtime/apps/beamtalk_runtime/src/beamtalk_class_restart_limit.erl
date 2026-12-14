@@ -45,8 +45,7 @@ its start has actually run.
 check(ClassName) ->
     ensure_table(),
     {Max, Window} = limit(),
-    Now = erlang:monotonic_time(millisecond),
-    case length([T || T <- history(ClassName), Now - T < Window]) >= Max of
+    case recent(ClassName, Window) >= Max of
         true -> {error, {restart_limit, ClassName, Max, Window}};
         false -> ok
     end.
@@ -56,14 +55,14 @@ Record one restart attempt that started (or tried to start) a class process,
 whether or not it then succeeded. A caller that found the class already
 restarted by a concurrent caller started nothing and records nothing, so one
 crash spends one slot however many callers race to recover it.
+
+One row per attempt (a `duplicate_bag`), so concurrent recorders never replace
+each other's write.
 """.
 -spec record(atom()) -> ok.
 record(ClassName) ->
     ensure_table(),
-    {_Max, Window} = limit(),
-    Now = erlang:monotonic_time(millisecond),
-    Recent = [T || T <- history(ClassName), Now - T < Window],
-    true = ets:insert(?TABLE, {ClassName, [Now | Recent]}),
+    true = ets:insert(?TABLE, {ClassName, erlang:monotonic_time(millisecond)}),
     ok.
 
 -doc "Drop `ClassName`'s history: the class was removed, so its crashes no longer count.".
@@ -97,18 +96,19 @@ describe({restart_limit, ClassName, Max, WindowMs}) ->
         )
     ).
 
--spec history(atom()) -> [integer()].
-history(ClassName) ->
-    case ets:lookup(?TABLE, ClassName) of
-        [{_, Ts}] -> Ts;
-        [] -> []
-    end.
+%% The attempts of `ClassName` inside the window. Older rows are dropped here, so
+%% a crash-looping class's rows stay bounded by the limit and the window.
+-spec recent(atom(), pos_integer()) -> non_neg_integer().
+recent(ClassName, Window) ->
+    Cutoff = erlang:monotonic_time(millisecond) - Window,
+    _ = ets:select_delete(?TABLE, [{{ClassName, '$1'}, [{'=<', '$1', Cutoff}], [true]}]),
+    length(ets:lookup(?TABLE, ClassName)).
 
 -spec ensure_table() -> ok.
 ensure_table() ->
     case ets:whereis(?TABLE) of
         undefined ->
-            beamtalk_ets_heir:ensure_shared_table(?TABLE, [set, public, named_table]);
+            beamtalk_ets_heir:ensure_shared_table(?TABLE, [duplicate_bag, public, named_table]);
         _ ->
             ok
     end.

@@ -297,7 +297,7 @@ restart_limit_test_() ->
                     (_) ->
                         false
                 end,
-                ?assertMatch({ok, _}, beamtalk_test_log:await(Refused, 10000)),
+                ?assertMatch({ok, _}, beamtalk_test_log:await(Refused, 3000)),
                 ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
                 %% The lazy path shares the limit: it refuses too, with a clear error.
                 ?assertBtErrorMessageContains(

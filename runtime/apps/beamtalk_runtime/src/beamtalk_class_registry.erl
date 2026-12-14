@@ -119,6 +119,10 @@ says which.
 
 Use `whereis_class/1` where `undefined` must stay `undefined`: a liveness probe,
 a teardown, a wait for registration.
+
+A read-only caller (REPL completion, browse, docs) restarts a crashed class too,
+and spends a slot of the restart limit the first time it does; a class whose
+`init/1` always crashes stops being tried once the limit is spent.
 """.
 -spec ensure_class(class_name()) -> pid() | undefined.
 ensure_class(ClassName) ->
