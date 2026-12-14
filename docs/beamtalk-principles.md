@@ -95,7 +95,7 @@ to `Beamtalk`, `Workspace`, `Transcript` and the stdlib's singleton patterns.
 Source code lives in the **filesystem**, not in a binary image.
 
 - `.bt` files are plain text, one file per actor/class (like Pharo's Tonel format)
-- Standard directory structure: `src/`, `test/`, `lib/`
+- Standard directory structure: `src/`, `test/` (plus optional `native/` for Erlang sources)
 - Git-friendly: meaningful diffs, branches, pull requests work naturally
 - Tool-friendly: editors, grep, sed, AI agents can read/write code
 - No opaque binary blobs — the filesystem IS the source of truth
@@ -147,8 +147,8 @@ Inter-actor `.` message sends are **synchronous** (gen_server:call) — they blo
 
 **Full runtime introspection** is a language feature, not a library.
 
-- `Beamtalk` singleton: class registry, documentation, globals
-- `Workspace` singleton: live actors, file loading, testing, namespace binding
+- `Beamtalk` (class-side facade): class registry, documentation, version
+- `Workspace` (class-side facade): file loading, testing, bindings, ChangeLog flush; `Node current actors` lists live actors
 - `CompiledMethod`: inspect source, selector, argument count at runtime
 - Full metaclass tower (ADR 0036): `Counter class`, `Counter methods`, `Counter superclass`
 - `///` doc comments flow to runtime — `Beamtalk help: Counter` returns formatted docs
@@ -168,7 +168,7 @@ Interop is not an afterthought — it's essential for adoption. The BEAM ecosyst
 - **Call any BEAM module** — Erlang, Elixir, Gleam, LFE libraries work directly
 - **Be callable by any BEAM language** — Beamtalk actors are standard `gen_server` modules
 - **Share supervision trees** — Mix Beamtalk actors with Erlang/Elixir processes under one supervisor
-- **Use Hex.pm** — Standard package manager, no separate ecosystem
+- **Use Hex.pm packages** — Hex packages are usable as native dependencies; Beamtalk packages are published to the Beamtalk registry (`beamtalk publish`)
 - **OTP-native** — Actors implement OTP behaviors; appear in Observer
 
 **Why this matters:**
@@ -185,7 +185,7 @@ Interop is not an afterthought — it's essential for adoption. The BEAM ecosyst
 
 Embrace BEAM's "let it crash" philosophy — actors crash independently, the supervisor restarts them.
 
-- Actors are automatically supervised by OTP on spawn
+- A plain `spawn` starts an unlinked, unsupervised process; put actors under a `Supervisor subclass:` to have them restarted
 - No defensive programming — let the runtime handle failures
 - Declarative supervision trees: `Supervisor subclass:` and `DynamicSupervisor subclass:` ([ADR 0059](ADR/0059-supervision-tree-syntax.md))
 - `childSpecs`, `strategy` (instance-side, read from the supervisor being started) and `class supervisionPolicy` configure restart behaviour

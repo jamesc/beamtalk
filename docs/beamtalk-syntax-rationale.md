@@ -194,7 +194,7 @@ self getValue       // unary message
 
 **Why:** Direct field access is clearer for state manipulation. `self.value` is less noisy than `self getValue` for simple reads.
 
-**Compilation:** `self.value` compiles to `maps:get('value', State)` — it's a direct lookup, not a message send.
+**Compilation:** `self.value` compiles to a direct `maps:get/2` on the actor's state map (held in the actor's state cell, [ADR 0156](ADR/0156-single-home-for-actor-state-in-compiled-methods.md)) — it's not a message send.
 
 ### String Interpolation: Add It
 
@@ -225,8 +225,9 @@ greeting := "Hello, {name}!"  // => "Hello, Alice!"
 1.0 =:= 1          // => false (strict, no coercion)
 
 // Value types (compare map contents)
-p1 := Point new: #{x => 3, y => 4}
-p2 := Point new: #{x => 3, y => 4}
+// Point is a user-defined `Value subclass: Point` with `field: x` and `field: y`
+p1 := Point new: #{#x => 3, #y => 4}
+p2 := Point new: #{#x => 3, #y => 4}
 p1 == p2           // => true (same field values)
 
 // Actors (compare pids - effectively identity)
@@ -260,7 +261,7 @@ c1 == c2           // => false (different processes)
 
 **BEAM constraint:** Smalltalk-80 blocks capture variables by reference (shared mutable cells), so `whileTrue:` with mutations works naturally in Pharo and Squeak. But BEAM enforces single-assignment variables — there are no heap-allocated mutable cells. Without compiler support, mutations inside blocks would not propagate to the outer scope.
 
-**Beamtalk solution:** The compiler detects literal blocks in control-flow positions and generates tail-recursive loops with explicit state threading, restoring the Smalltalk mutation semantics that developers expect:
+**Beamtalk solution:** The compiler detects literal blocks in control-flow positions and generates tail-recursive loops that thread outer local variables through each iteration, restoring the Smalltalk mutation semantics that developers expect:
 
 ```
 // ✅ Works!
@@ -268,40 +269,38 @@ count := 0.
 [count < 10] whileTrue: [count := count + 1].
 // count is now 10
 
-// ✅ Field mutations work too
+// ✅ Field mutations work too (in an actor method)
 [self.value < 10] whileTrue: [
     self.value := self.value + 1
 ].
 ```
 
+Outer locals are threaded through the loop. Actor fields are not threaded: compiled methods read and write them in place in the actor's state cell ([ADR 0156](ADR/0156-single-home-for-actor-state-in-compiled-methods.md)).
+
 **Why change:**
 
 1. **Smalltalk idioms require it** — `whileTrue:`, `timesRepeat:`, `do:` are central to Smalltalk style
 2. **BEAM enables it** — We compile to tail-recursive loops with state threading
-3. **Universal composability** — User-defined higher-order methods work with mutating blocks, not just stdlib control flow
-4. **Better than alternatives:**
+3. **Better than alternatives:**
    - **C-style loops** (`for`, `while`) lose message-passing elegance
    - **Immutable-only** makes simple counters painful
    - **Mutable-everywhere** loses reasoning guarantees
 
-**How it works ([ADR 0041](ADR/0041-universal-state-threading-block-protocol.md)):**
+**How it works ([ADR 0041](ADR/0041-universal-state-threading-block-protocol.md), narrowed by [ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md)):**
 
-The compiler uses a two-tier optimization:
+Assignments to an outer local work in a block written directly as the argument of a control-flow or collection message (`whileTrue:`, `timesRepeat:`, `to:do:`, `ifTrue:`, `do:`, `collect:`, `inject:into:`, `on:do:`, `ensure:`, ...). The compiler lowers these in place as tail-recursive loops with versioned variables.
 
-- **Tier 1 (stdlib control flow):** `whileTrue:`, `do:`, `collect:`, `timesRepeat:`, etc. — the compiler generates inlined tail-recursive loops with versioned state variables. Zero overhead.
-- **Tier 2 (user-defined HOMs):** All other methods that accept blocks — the compiler uses a universal `{Result, StateAcc}` protocol. Blocks that actually mutate pay ~65ns overhead per invocation; pure blocks (no mutations) compile to plain funs with no overhead.
+A block that assigns an outer local and is stored, returned or passed to any other method is a compile error (ADR 0133). Return the value from the block instead. Field writes (`self.x :=`) in an actor method work in every block.
 
 ```
-// ✅ Stdlib control flow (Tier 1 — zero overhead)
+// ✅ Control flow the compiler lowers in place
 [count < 10] whileTrue: [count := count + 1]
 
-// ✅ User-defined higher-order methods also work (Tier 2)
-items myCustomLoop: [:x | count := count + x]  // mutations propagate
+// ❌ Compile error: count is assigned in a block passed to a method the compiler does not lower in place
+self myCustomLoop: [:x | count := count + x]
 ```
 
-This gives us Smalltalk's elegant control flow WITH mutations that actually work — universally, not just for a hardcoded set of selectors.
-
-See [beamtalk-language-features.md](beamtalk-language-features.md#control-flow-and-mutations-bt-90) for full specification.
+See [beamtalk-language-features.md](beamtalk-language-features.md#control-flow-and-mutations) for full specification.
 
 ### Class Definition: Message Send → Syntax
 
@@ -317,12 +316,12 @@ In Smalltalk, `Object subclass: #Counter` is a **real message send** to the `Obj
 
 **After (Beamtalk):**
 ```
-Object subclass: Counter
+Actor subclass: Counter
   state: value = 0
   increment => self.value := self.value + 1
 ```
 
-In Beamtalk, `Object subclass: Counter` is **parsed as syntax**, not a message send. The parser recognizes this pattern and produces a `ClassDefinition` AST node. The class is compiled to a BEAM module.
+In Beamtalk, `Actor subclass: Counter` is **parsed as syntax**, not a message send. The parser recognizes this pattern and produces a `ClassDefinition` AST node. The class is compiled to a BEAM module.
 
 **Why syntax, not a message send:**
 - Compile-time class definitions enable static analysis, better error messages, and IDE support

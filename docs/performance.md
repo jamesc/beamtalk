@@ -20,12 +20,12 @@ Baseline numbers measured on a development machine (codespaces, 2-core). Your nu
 |-----------|--------|------|-------|
 | Raw message roundtrip | <1 µs | <1 µs | Erlang baseline (send + receive) |
 | Future create + resolve + await | ~3 µs | ~5 µs | Full future lifecycle |
-| Actor sync call (gen_server:call) | ~1-3 µs | ~2-4 µs | Direct call/reply |
-| Actor async call (cast + future) | ~5-6 µs | ~6-8 µs | Full beamtalk actor call |
+| Beamtalk actor send (gen_server:call) | ~1-3 µs | ~2-4 µs | Direct call/reply: what `counter increment` compiles to |
+| Legacy cast + future path (FFI only) | ~5-6 µs | ~6-8 µs | Hand-written `gen_server:cast` with a future; the compiler no longer emits it |
 
 ### Future Overhead
 
-The async call path (cast + future + await) adds ~4-5x overhead compared to a direct `gen_server:call`. This comes from:
+The legacy cast + future + await path (FFI only; generated code never uses it) adds ~4-5x overhead compared to a direct `gen_server:call`. This comes from:
 
 1. **Future process spawn** — creating a lightweight BEAM process (~2 KB)
 2. **Extra message hops** — caller → actor → future, future → caller
@@ -45,7 +45,7 @@ The performance tests include sanity checks (not strict thresholds) to catch sev
 - Raw message roundtrip: < 100 µs
 - Future lifecycle: < 500 µs
 - Sync actor call: < 200 µs
-- Async actor call: < 500 µs
+- Legacy cast + future actor call: < 500 µs
 - Serial throughput: > 10,000 calls/sec
 - Concurrent throughput: > 10,000 calls/sec
 These thresholds are intentionally generous to avoid CI flakiness across different hardware.
@@ -55,9 +55,8 @@ These thresholds are intentionally generous to avoid CI flakiness across differe
 Potential areas for future optimization:
 
 1. **Pooled future processes** — reuse processes instead of spawning per-call
-2. **Sync call mode** — bypass futures for latency-sensitive paths
-3. **Batched message dispatch** — amortize overhead across multiple calls
-4. **Inline small methods** — avoid gen_server overhead for trivial operations
+2. **Batched message dispatch** — amortize overhead across multiple calls
+3. **Inline small methods** — avoid gen_server overhead for trivial operations
 
 ## Parseable Output Format
 
