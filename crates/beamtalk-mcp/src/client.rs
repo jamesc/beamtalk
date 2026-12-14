@@ -1576,7 +1576,12 @@ mod tests {
         );
 
         let mcp = BeamtalkMcp::new(Arc::clone(&client), PathPolicy::Unconfined);
-        let result = mcp.list_packages().await.map_err(|e| e.message)?;
+        let result = mcp
+            .list_packages(rmcp::handler::server::wrapper::Parameters(
+                crate::server::ListPackagesParams { detail: true },
+            ))
+            .await
+            .map_err(|e| e.message)?;
         let text = result
             .content
             .iter()

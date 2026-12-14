@@ -1167,7 +1167,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `reload_class` | Hot-reload a class, migrating running actors to the new code |
 | `unload` | Unload a class from the workspace (running actors are unaffected) |
 | `list_classes` | List loaded Beamtalk classes (optional `superclass` filter, optional `scope`: `stdlib` or `user`) |
-| `list_packages` | List loaded packages with versions, class counts and dependencies |
+| `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies) |
 | `package_classes` | List the classes belonging to a named package |
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector) |
 | `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error. `profile: true` adds a `profile` (`wall_ms` and the top methods by total time) for "why are my tests slow?" (BT-6061) |
