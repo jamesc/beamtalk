@@ -84,7 +84,7 @@ superclasses_losing_leaf_status_dedupes_test_() ->
                     ])
                 ),
                 ok = file:write_file(ShapePath, <<"Object subclass: LeafHelperShape\n">>),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, _State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
 
                 %% Two classes declaring the SAME superclass in one
@@ -119,7 +119,7 @@ superclasses_losing_leaf_status_accepts_binary_superclass_test_() ->
                 ok = file:write_file(
                     ShapePath, <<"Object subclass: LeafHelperBinaryShape\n">>
                 ),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, _State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
 
                 Classes = [
@@ -186,7 +186,7 @@ gaining_a_first_subclass_does_not_flag_a_plain_type_pattern_dependent_test_() ->
                     ])
                 ),
                 ok = file:write_file(ShapePath, shape_source()),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
 
                 %% `LeafRecheckUser` — the dependent, compiles clean while
@@ -243,7 +243,7 @@ reloading_the_same_subclass_again_does_not_refire_test_() ->
                     ])
                 ),
                 ok = file:write_file(ShapePath, <<"Object subclass: LeafRecheckShape2\n">>),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
 
                 CirclePath = filename:join(
@@ -304,7 +304,7 @@ clean_leaf_change_recheck_does_not_announce_test_() ->
                 ok = file:write_file(
                     ShapePath, <<"Object subclass: LeafRecheckCleanShape\n">>
                 ),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
 
                 CirclePath = filename:join(
@@ -438,7 +438,7 @@ gaining_a_first_subclass_invalidates_a_matchexhaustive_proof_test_() ->
                     ])
                 ),
                 ok = file:write_file(ShapePath, exhaustive_source()),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
 
                 %% Sanity: the dependent's `matchExhaustive:` compiles

@@ -1138,7 +1138,7 @@ do_compile_method(ClassNameBin, SelectorBin, Source, Intent, Author, AuthorKind,
     %% formatting round-trip exactly and the patched class keeps its
     %% package-qualified module name + on-disk source attribution (flushable +
     %% revertable).
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     IsClassMethod = (Side =:= class),
     case
         beamtalk_repl_loader_methods:install_method(

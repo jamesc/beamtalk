@@ -35,7 +35,7 @@ teardown(S) ->
     _ = S,
     beamtalk_test_recheck_fixtures:teardown(fixture_opts()).
 
-state0() -> beamtalk_repl_state:new(undefined, 0).
+state0() -> beamtalk_repl_state:new().
 
 write(Dir, Name, Src) ->
     Path = filename:join(Dir, Name),

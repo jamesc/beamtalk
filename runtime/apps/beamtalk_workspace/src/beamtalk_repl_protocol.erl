@@ -14,9 +14,8 @@ Implements the nREPL-inspired message protocol for REPL communication
   Request:  {"op": "eval", "id": "msg-001", "session": "s1", "code": "1 + 2"}
   Response: {"id": "msg-001", "session": "s1", "value": "3", "status": ["done"]}
 
-A raw non-JSON line is accepted as an eval expression for robustness
-(manual testing via netcat and similar tools); the response uses the
-standard protocol shape. The pre-0.5.0 legacy format ("type" field
+A line that is not JSON is an `invalid_request` (BT-6235: the raw-line-as-eval
+fallback had no client). The pre-0.5.0 legacy format ("type" field
 requests, "type"-keyed responses) has been removed.
 """.
 
@@ -25,29 +24,24 @@ requests, "type"-keyed responses) has been removed.
 -export([
     decode/1,
     decode_map/1,
-    encode_result/3, encode_result/4, encode_result/5, encode_result/6,
+    encode_result/3, encode_result/6,
     encode_script_exit/4,
-    encode_error/3, encode_error/4, encode_error/5, encode_error/6,
+    encode_error/6,
     frames_metadata/1,
     encode_status/3,
     encode_out/3,
     encode_need_input/2,
-    encode_loaded/3, encode_loaded/4,
-    encode_actors/3,
-    encode_sessions/3,
-    encode_inspect/2, encode_inspect/3,
-    encode_docs/2,
-    encode_describe/3,
+    %% The one body behind every `{<<"key">> => Value, status done}` reply
+    %% (BT-6235): `beamtalk_repl_ops:encode/2` maps each op_result tag to its
+    %% key(s) and calls this.
+    encode_keyed/3,
+    encode_loaded/3,
+    encode_actors/2,
+    encode_sessions/2,
+    encode_inspect/3,
     encode_test_results/2,
     encode_trace_result/5,
-    encode_completions/2,
     encode_diagnostics/2,
-    encode_codegen/3,
-    encode_methods/3,
-    encode_inherited_methods/2,
-    encode_class_list/2,
-    encode_health/3,
-    encode_load_project/5,
     %% Per-finding encoder for the `reload-findings` op response,
     %% shared with `beamtalk_ws_handler`'s `reload_check` push frame so the
     %% two wire shapes can never drift apart.
@@ -94,8 +88,8 @@ requests, "type"-keyed responses) has been removed.
 
 -doc """
 Decode a raw binary message into a protocol message.
-Requests must carry an `op` field; a raw non-JSON line is accepted as an
-eval expression.
+Requests must carry an `op` field; a line that is not JSON is an
+`invalid_request`.
 """.
 -spec decode(binary()) -> {ok, protocol_msg()} | {error, term()}.
 decode(Data) when is_binary(Data) ->
@@ -106,17 +100,9 @@ decode(Data) when is_binary(Data) ->
         {ok, _NonMap} ->
             {error, {invalid_request, non_object_json}};
         {error, _} ->
-            %% Not JSON - treat as raw eval expression
             case Trimmed of
-                <<>> ->
-                    {error, empty_expression};
-                _ ->
-                    {ok, #protocol_msg{
-                        op = <<"eval">>,
-                        id = undefined,
-                        session = undefined,
-                        params = #{<<"code">> => Trimmed}
-                    }}
+                <<>> -> {error, empty_expression};
+                _ -> {error, {invalid_request, not_json}}
             end
     end.
 
@@ -141,18 +127,7 @@ get_params(#protocol_msg{params = Params}) -> Params.
 -doc "Encode a successful result response.".
 -spec encode_result(term(), protocol_msg(), fun((term()) -> term())) -> binary().
 encode_result(Value, Msg, TermToJson) ->
-    encode_result(Value, Msg, TermToJson, <<>>, []).
-
--doc "Encode a successful result response with captured stdout.".
--spec encode_result(term(), protocol_msg(), fun((term()) -> term()), binary()) -> binary().
-encode_result(Value, Msg, TermToJson, Output) ->
-    encode_result(Value, Msg, TermToJson, Output, []).
-
--doc "Encode a successful result response with captured stdout and warnings.".
--spec encode_result(term(), protocol_msg(), fun((term()) -> term()), binary(), [warning()]) ->
-    binary().
-encode_result(Value, Msg, TermToJson, Output, Warnings) ->
-    encode_result(Value, Msg, TermToJson, Output, Warnings, fun(_) -> undefined end).
+    encode_result(Value, Msg, TermToJson, <<>>, [], fun(_) -> undefined end).
 
 -doc """
 Encode a successful result response carrying the optional top-level
@@ -206,22 +181,6 @@ encode_script_exit(Code, Msg, Output, Warnings) ->
     iolist_to_binary(
         json:encode(maybe_add_warnings(maybe_add_output(Full, Output), Warnings))
     ).
-
--doc "Encode an error response.".
--spec encode_error(term(), protocol_msg(), fun((term()) -> binary())) -> binary().
-encode_error(Reason, Msg, FormatError) ->
-    encode_error(Reason, Msg, FormatError, <<>>, []).
-
--doc "Encode an error response with captured stdout.".
--spec encode_error(term(), protocol_msg(), fun((term()) -> binary()), binary()) -> binary().
-encode_error(Reason, Msg, FormatError, Output) ->
-    encode_error(Reason, Msg, FormatError, Output, []).
-
--doc "Encode an error response with captured stdout and warnings.".
--spec encode_error(term(), protocol_msg(), fun((term()) -> binary()), binary(), [warning()]) ->
-    binary().
-encode_error(Reason, Msg, FormatError, Output, Warnings) ->
-    encode_error(Reason, Msg, FormatError, Output, Warnings, #{}).
 
 -doc """
 Encode an error response with captured stdout, warnings, and extra metadata fields.
@@ -292,26 +251,21 @@ encode_need_input(Prompt, Msg) ->
         json:encode(Base#{<<"status">> => [<<"need-input">>], <<"prompt">> => Prompt})
     ).
 
--doc "Encode a loaded file response.".
--spec encode_loaded([map()], protocol_msg(), fun((term()) -> term())) -> binary().
-encode_loaded(Classes, Msg, TermToJson) ->
-    encode_loaded(Classes, Msg, TermToJson, []).
-
 -doc """
 Encode a loaded file response with warnings.
 Warnings are class collision warnings from loading classes that
 shadow classes already registered from a different module.
 """.
--spec encode_loaded([map()], protocol_msg(), fun((term()) -> term()), [warning()]) -> binary().
-encode_loaded(Classes, Msg, _TermToJson, Warnings) ->
+-spec encode_loaded([map()], protocol_msg(), [warning()]) -> binary().
+encode_loaded(Classes, Msg, Warnings) ->
     ClassNames = [list_to_binary(maps:get(name, C, "")) || C <- Classes],
     Base = base_response(Msg),
     Full = Base#{<<"classes">> => ClassNames, <<"status">> => [<<"done">>]},
     iolist_to_binary(json:encode(maybe_add_warnings(Full, Warnings))).
 
 -doc "Encode an actors list response.".
--spec encode_actors([map()], protocol_msg(), fun((term()) -> term())) -> binary().
-encode_actors(Actors, Msg, _TermToJson) ->
+-spec encode_actors([map()], protocol_msg()) -> binary().
+encode_actors(Actors, Msg) ->
     JsonActors = [
         add_system_flag(
             #{
@@ -336,8 +290,8 @@ add_system_flag(Json, #{system := true}) -> Json#{<<"system">> => true};
 add_system_flag(Json, _Actor) -> Json.
 
 -doc "Encode a sessions list response.".
--spec encode_sessions([map()], protocol_msg(), fun((term()) -> term())) -> binary().
-encode_sessions(Sessions, Msg, _TermToJson) ->
+-spec encode_sessions([map()], protocol_msg()) -> binary().
+encode_sessions(Sessions, Msg) ->
     JsonSessions = [
         case S of
             #{connections := N} -> #{<<"id">> => maps:get(id, S), <<"connections">> => N};
@@ -348,14 +302,6 @@ encode_sessions(Sessions, Msg, _TermToJson) ->
     Base = base_response(Msg),
     iolist_to_binary(
         json:encode(Base#{<<"sessions">> => JsonSessions, <<"status">> => [<<"done">>]})
-    ).
-
--doc "Encode an actor inspect response with a pre-formatted string.".
--spec encode_inspect(binary(), protocol_msg()) -> binary().
-encode_inspect(InspectStr, Msg) ->
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{<<"state">> => InspectStr, <<"status">> => [<<"done">>]})
     ).
 
 -doc "Encode an actor inspect response.".
@@ -371,28 +317,6 @@ encode_inspect(ActorState, Msg, TermToJson) ->
     Base = base_response(Msg),
     iolist_to_binary(
         json:encode(Base#{<<"state">> => JsonState, <<"status">> => [<<"done">>]})
-    ).
-
--doc "Encode a documentation response.".
--spec encode_docs(binary(), protocol_msg()) -> binary().
-encode_docs(DocText, Msg) ->
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{<<"docs">> => DocText, <<"status">> => [<<"done">>]})
-    ).
-
--doc "Encode a describe response with ops, versions, and capabilities.".
--spec encode_describe(map(), map(), protocol_msg()) -> binary().
-encode_describe(Ops, Versions, Msg) ->
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{
-            <<"ops">> => Ops,
-            <<"versions">> => Versions,
-            %% BT-5933 (W8): what this server offers an `auth` message to opt in to.
-            <<"capabilities">> => #{<<"request_jobs">> => true},
-            <<"status">> => [<<"done">>]
-        })
     ).
 
 -doc """
@@ -515,21 +439,6 @@ encode_trace_result(Steps, Msg, TermToJson, Output, Warnings) ->
     ).
 
 -doc """
-Encode a completions response.
-
-The base response with a `completions` array and a `done` status. Used by
-the `complete` and `erlang-complete` ops.
-""".
--spec encode_completions([binary()], protocol_msg()) -> binary().
-encode_completions(Completions, Msg) ->
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{
-            <<"completions">> => Completions, <<"status">> => [<<"done">>]
-        })
-    ).
-
--doc """
 Encode a diagnostics response.
 
 Carries the parse-only diagnostics for an editor buffer: a list of maps, each
@@ -537,7 +446,7 @@ with `message`, `severity`, `start`, and `end` (byte offsets into the buffer).
 `diagnostics` is consumed by the cockpit CodeMirror editors. The cockpit
 consumes the `{diagnostics, _}`
 TERM directly over distribution (`dispatch/4`); this JSON encoder exists only
-for the browser WebSocket transport edge, mirroring `encode_completions/2`.
+for the browser WebSocket transport edge, mirroring the keyed completions reply.
 """.
 -spec encode_diagnostics([map()], protocol_msg()) -> binary().
 encode_diagnostics(Diagnostics, Msg) ->
@@ -599,96 +508,13 @@ undefined_to_null(undefined) -> null;
 undefined_to_null(Value) -> Value.
 
 -doc """
-Encode a show-codegen response.
-
-Carries the generated Core Erlang source and any compiler warnings for the
-`show-codegen` op.
+Encode a reply whose body is `Fields` plus `status: [done]` and, when any,
+`Warnings`. Every op_result that is just "these keys, done" goes through here.
 """.
--spec encode_codegen(binary(), [warning()], protocol_msg()) -> binary().
-encode_codegen(CoreErlang, Warnings, Msg) ->
-    Base = base_response(Msg),
-    Result = Base#{<<"core_erlang">> => CoreErlang, <<"status">> => [<<"done">>]},
-    iolist_to_binary(json:encode(maybe_add_warnings(Result, Warnings))).
-
--doc """
-Encode a methods response.
-
-`Methods` and `StateVars` are both lists of descriptor maps for the `methods`
-op — `StateVars` entries carry `name` and `line` (`line` is `null`
-when the class predates line tracking or was built via `ClassBuilder`).
-""".
--spec encode_methods([map()], [map()], protocol_msg()) -> binary().
-encode_methods(Methods, StateVars, Msg) ->
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{
-            <<"methods">> => Methods,
-            <<"state_vars">> => StateVars,
-            <<"status">> => [<<"done">>]
-        })
-    ).
-
--doc """
-Encode an inherited-methods response.
-
-`Methods` is the list of inherited method descriptors (each carrying a
-`defining_class`) for the sidebar's lazily-fetched "Inherited" tree groups.
-""".
--spec encode_inherited_methods([map()], protocol_msg()) -> binary().
-encode_inherited_methods(Methods, Msg) ->
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{
-            <<"methods">> => Methods,
-            <<"status">> => [<<"done">>]
-        })
-    ).
-
--doc """
-Encode a list-classes response.
-
-`ClassList` is the sorted list of class-info maps for the `list-classes` op.
-""".
--spec encode_class_list([map()], protocol_msg()) -> binary().
-encode_class_list(ClassList, Msg) ->
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{<<"class_list">> => ClassList, <<"status">> => [<<"done">>]})
-    ).
-
--doc """
-Encode a health response.
-
-Carries the workspace identifier and the connection nonce for the `health` op.
-""".
--spec encode_health(binary(), binary(), protocol_msg()) -> binary().
-encode_health(WorkspaceId, Nonce, Msg) ->
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{
-            <<"workspace_id">> => WorkspaceId,
-            <<"nonce">> => Nonce,
-            <<"status">> => [<<"done">>]
-        })
-    ).
-
--doc """
-Encode a load-project response.
-
-`Classes` is the list of loaded class-name binaries, `Errors` the combined
-per-file and dependency-activation error maps, `Summary` the human-readable
-reload summary, and `Warnings` any class-collision warnings.
-""".
--spec encode_load_project([binary()], [map()], binary(), [warning()], protocol_msg()) -> binary().
-encode_load_project(Classes, Errors, Summary, Warnings, Msg) ->
-    Base = base_response(Msg),
-    Response = Base#{
-        <<"status">> => [<<"done">>],
-        <<"classes">> => Classes,
-        <<"errors">> => Errors,
-        <<"summary">> => Summary
-    },
-    iolist_to_binary(json:encode(maybe_add_warnings(Response, Warnings))).
+-spec encode_keyed(protocol_msg(), map(), [warning()]) -> binary().
+encode_keyed(Msg, Fields, Warnings) ->
+    Full = maps:merge(base_response(Msg), Fields#{<<"status">> => [<<"done">>]}),
+    iolist_to_binary(json:encode(maybe_add_warnings(Full, Warnings))).
 
 %%% Utilities
 

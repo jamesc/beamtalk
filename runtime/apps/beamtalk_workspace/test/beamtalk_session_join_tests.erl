@@ -615,8 +615,7 @@ program_exit_on_joined_session_ends_it_for_every_shell(_) ->
                 S, Worker, fun(_) -> make_ref() end, {async, Sub}
             ),
             S !
-                {eval_result, Worker,
-                    {script_exit, 3, <<>>, [], beamtalk_repl_state:new(undefined, 0)}},
+                {eval_result, Worker, {script_exit, 3, <<>>, [], beamtalk_repl_state:new()}},
             ?assertEqual({exit, 3}, recv_exit()),
             lists:foreach(
                 fun(Mon) ->

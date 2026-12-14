@@ -24,35 +24,27 @@ bindings while sharing access to actors and loaded modules.
 
 %% Public API
 -export([
-    start_link/1,
     start_link/2,
-    stop/1,
     eval/2,
     eval_async/4,
     dispatch_async/5,
     dispatch_async/6,
     eval_trace/2,
-    interrupt/1,
     interrupt/2,
     interrupted_error/1,
     get_bindings/1,
     get_alias_table/1,
-    get_session_id/1,
     get_session_id/2,
-    get_session_meta/1,
     get_session_meta/2,
     attach/2,
     join/2,
     leave/2,
-    connections/1,
     connections/2,
-    lifecycle_state/1,
     lifecycle_state/2,
     session_idle_seconds/0,
     eval_max_heap_mb/0,
     eval_max_output_mb/0,
     enqueue_mutation/2,
-    load_file/2,
     load_file/3,
     load_source/2,
     show_codegen/2
@@ -68,9 +60,16 @@ bindings while sharing access to actors and loaded modules.
     code_change/3
 ]).
 -ifdef(TEST).
+%% Conveniences with no production caller (the arity-2 forms below take the
+%% explicit timeout / metadata production passes), and white-box hooks.
 -export([
-    clear_bindings/1,
-    unload_module/2,
+    start_link/1,
+    stop/1,
+    interrupt/1,
+    get_session_id/1,
+    get_session_meta/1,
+    connections/1,
+    lifecycle_state/1,
     spawn_eval_worker/1,
     worker_down_error/2
 ]).
@@ -100,11 +99,6 @@ bindings while sharing access to actors and loaded modules.
 
 %%% Public API
 
--doc "Start a REPL shell session (origin metadata defaults to `kind => unknown`).".
--spec start_link(binary()) -> {ok, pid()} | {error, term()}.
-start_link(SessionId) ->
-    start_link(SessionId, #{}).
-
 -doc """
 Start a REPL shell session carrying session origin/debug metadata.
 
@@ -114,11 +108,6 @@ to include a `kind` key) and surfaced by `Workspace sessions` / `Session info`.
 -spec start_link(binary(), map()) -> {ok, pid()} | {error, term()}.
 start_link(SessionId, Meta) when is_map(Meta) ->
     gen_server:start_link(?MODULE, {SessionId, Meta}, []).
-
--doc "Stop a REPL shell session.".
--spec stop(pid()) -> ok.
-stop(SessionPid) ->
-    gen_server:stop(SessionPid, normal, 5000).
 
 -doc """
 Evaluate an expression in this session.
@@ -210,14 +199,6 @@ show_codegen(SessionPid, Expression) ->
     gen_server:call(SessionPid, {show_codegen, Expression}, 30000).
 
 -doc """
-Interrupt a running evaluation in this session.
-If no evaluation is in progress, returns ok immediately.
-""".
--spec interrupt(pid()) -> ok.
-interrupt(SessionPid) ->
-    gen_server:call(SessionPid, interrupt, control_timeout()).
-
--doc """
 Interrupt the streaming eval whose protocol message id is `TargetId` (BT-5768).
 
 On a session other shells have joined, an interrupt names the eval it is for, so
@@ -259,17 +240,11 @@ Phase 7).
 Used by `beamtalk_session_primitives:liveSessions/0` to mint a `Session` value
 per live shell with the same id `withId/1` would resolve.  Like `get_bindings/1`
 it is answered in any worker state, so enumeration does not block on a
-mid-eval shell.
-
-`get_session_id/2` takes an explicit `Timeout` so a callers enumerating many
-shells can bound the wait per shell (a `gen_server:call` timeout raises `exit`,
-which the enumeration catches to skip an unresponsive shell rather than stalling
-the whole list on the default 5s).
+mid-eval shell. `Timeout` lets a caller enumerating many shells bound the wait
+per shell (a `gen_server:call` timeout raises `exit`, which the enumeration
+catches to skip an unresponsive shell rather than stalling the whole list on
+the default 5s).
 """.
--spec get_session_id(pid()) -> {ok, binary()}.
-get_session_id(SessionPid) ->
-    gen_server:call(SessionPid, get_session_id).
-
 -spec get_session_id(pid(), timeout()) -> {ok, binary()}.
 get_session_id(SessionPid, Timeout) ->
     gen_server:call(SessionPid, get_session_id, Timeout).
@@ -280,17 +255,13 @@ map, which always includes `kind`).
 
 Used by `beamtalk_session_primitives` when minting `Session` values so the kind
 and other debug fields travel with the id without a second round-trip. Like
-`get_session_id/1` it is answered in any worker state. `get_session_meta/2`
-takes an explicit `Timeout` so enumeration can bound the per-shell wait.
+`get_session_id/2` it is answered in any worker state. `Timeout` lets
+enumeration bound the per-shell wait.
 
 The `{error, unknown_request}` arm covers hot-code overlap: an older shell whose
 code predates this call falls through to the catch-all `handle_call/3` clause,
 so callers must degrade gracefully rather than assume `{ok, _, _}`.
 """.
--spec get_session_meta(pid()) -> {ok, binary(), map()} | {error, term()}.
-get_session_meta(SessionPid) ->
-    gen_server:call(SessionPid, get_session_meta).
-
 -spec get_session_meta(pid(), timeout()) -> {ok, binary(), map()} | {error, term()}.
 get_session_meta(SessionPid, Timeout) ->
     gen_server:call(SessionPid, get_session_meta, Timeout).
@@ -371,10 +342,6 @@ leave(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
 The number of shells currently connected to this session (BT-5768). Answered in
 any worker state, so listing sessions never blocks on a mid-eval shell.
 """.
--spec connections(pid()) -> {ok, non_neg_integer()} | {error, term()}.
-connections(SessionPid) ->
-    connections(SessionPid, 5000).
-
 -spec connections(pid(), timeout()) -> {ok, non_neg_integer()} | {error, term()}.
 connections(SessionPid, Timeout) ->
     try
@@ -393,12 +360,8 @@ How the idle monitor should see this session (BT-5012):
 - `detached`   — a client was attached and has gone; only this state lets the
   workspace be considered idle.
 
-Answered in any worker state, like `get_session_id/1`.
+Answered in any worker state, like `get_session_id/2`.
 """.
--spec lifecycle_state(pid()) -> attached | unattached | busy | detached.
-lifecycle_state(SessionPid) ->
-    lifecycle_state(SessionPid, 5000).
-
 -spec lifecycle_state(pid(), timeout()) -> attached | unattached | busy | detached.
 lifecycle_state(SessionPid, Timeout) ->
     gen_server:call(SessionPid, lifecycle_state, Timeout).
@@ -519,13 +482,6 @@ limit_env(Key, Default) ->
         _ -> Default
     end.
 
--ifdef(TEST).
--doc "Clear all variable bindings for this session.".
--spec clear_bindings(pid()) -> ok.
-clear_bindings(SessionPid) ->
-    gen_server:call(SessionPid, clear_bindings).
--endif.
-
 -doc """
 Enqueue a deferred session-local mutation (ADR 0081 Phase 2).
 
@@ -539,51 +495,62 @@ enqueue_mutation(SessionPid, Mutation) ->
     gen_server:call(SessionPid, {enqueue_mutation, Mutation}).
 
 -doc """
-Load a Beamtalk source file in this session. `Warnings` are the load's
-user-visible warnings, such as a protocol recheck that left its classes on the
-old provisions (BT-5776).
+Load a Beamtalk source file in this session with pre-built class indexes.
+`Warnings` are the load's user-visible warnings, such as a protocol recheck that
+left its classes on the old provisions (BT-5776).
 """.
--spec load_file(pid(), string()) -> {ok, [map()], [binary()]} | {error, term()}.
-load_file(SessionPid, Path) ->
-    gen_server:call(SessionPid, {load_file, Path}, 30000).
-
--doc "Load a Beamtalk source file with pre-built class indexes; replies as `load_file/2`.".
 -spec load_file(pid(), string(), map()) -> {ok, [map()], [binary()]} | {error, term()}.
 load_file(SessionPid, Path, PrebuiltIndexes) ->
     gen_server:call(SessionPid, {load_file, Path, PrebuiltIndexes}, 30000).
 
--doc "Load Beamtalk source from an inline binary string; replies as `load_file/2`.".
+-doc "Load Beamtalk source from an inline binary string; replies as `load_file/3`.".
 -spec load_source(pid(), binary()) -> {ok, [map()], [binary()]} | {error, term()}.
 load_source(SessionPid, Source) ->
     gen_server:call(SessionPid, {load_source, Source}, 30000).
 
 -ifdef(TEST).
--doc """
-Unload a module from this session, purging its code.
-""".
--spec unload_module(pid(), atom()) -> ok | {error, #beamtalk_error{}}.
-unload_module(SessionPid, Module) ->
-    gen_server:call(SessionPid, {unload_module, Module}, 5000).
+-doc "Start a REPL shell session (origin metadata defaults to `kind => unknown`).".
+-spec start_link(binary()) -> {ok, pid()} | {error, term()}.
+start_link(SessionId) ->
+    start_link(SessionId, #{}).
+
+-doc "Stop a REPL shell session.".
+-spec stop(pid()) -> ok.
+stop(SessionPid) ->
+    gen_server:stop(SessionPid, normal, 5000).
+
+-doc "Interrupt whatever is running in this session; `ok` at once when nothing is.".
+-spec interrupt(pid()) -> ok.
+interrupt(SessionPid) ->
+    gen_server:call(SessionPid, interrupt, control_timeout()).
+
+-spec get_session_id(pid()) -> {ok, binary()}.
+get_session_id(SessionPid) ->
+    get_session_id(SessionPid, 5000).
+
+-spec get_session_meta(pid()) -> {ok, binary(), map()} | {error, term()}.
+get_session_meta(SessionPid) ->
+    get_session_meta(SessionPid, 5000).
+
+-spec connections(pid()) -> {ok, non_neg_integer()} | {error, term()}.
+connections(SessionPid) ->
+    connections(SessionPid, 5000).
+
+-spec lifecycle_state(pid()) -> attached | unattached | busy | detached.
+lifecycle_state(SessionPid) ->
+    lifecycle_state(SessionPid, 5000).
 -endif.
 
 %%% gen_server callbacks
 
-init(SessionId) when is_binary(SessionId) ->
-    %% Backward-compatible init for the bare-id arg shape: an in-flight start
-    %% across a hot-code reload (old `start_link/1` MFA reaching new code) lands
-    %% here. Mirrors the 2-tuple compat clause in `beamtalk_class_session:seed_session_context_from/1`
-    %% — default to empty origin metadata (→ `kind => unknown`).
-    init({SessionId, #{}});
 init({SessionId, Meta}) when is_map(Meta) ->
     beamtalk_logging_config:set_domain(runtime),
     %% Create session-specific REPL state
-    %% We use undefined for listen_socket and port since session doesn't own TCP connection
-    %%
     %% ADR 0081 Phase 1: the session binding map starts EMPTY — it holds
     %% only session locals. Workspace bindings (singletons + bind:as: names) are no
     %% longer eagerly injected here; a free identifier that misses the locals map is
     %% resolved lazily at eval time via beamtalk_workspace:resolve_name/2.
-    State0c = beamtalk_repl_state:new(undefined, 0, #{client_meta => Meta}),
+    State0c = beamtalk_repl_state:new(#{client_meta => Meta}),
 
     %% Join class-removed notification group so this session is notified
     %% when a class is removed via Beamtalk code (ClassName removeFromSystem).
@@ -600,40 +567,20 @@ init({SessionId, Meta}) when is_map(Meta) ->
     {ok, {SessionId, State0c, undefined}}.
 
 handle_call({eval, Expression}, From, {SessionId, State, undefined}) ->
-    put(?RUNNING_ID_KEY, undefined),
-    %% Spawn eval in a monitored worker process so it can be interrupted
-    Self = self(),
-    SessionMeta = beamtalk_repl_state:get_client_meta(State),
-    touch_unattached(),
-    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
-        %% ADR 0081: seed the worker process context so primitives that
-        %% read it (Session current / Workspace currentSession) see this session.
-        seed_session_context(Self, SessionId, SessionMeta),
-        Result = beamtalk_repl_eval:do_eval(Expression, State),
-        Self ! {eval_result, self(), Result}
-    end),
-    {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
+    start_eval(fun spawn_eval_worker/1, undefined, SessionId, State, From, fun() ->
+        beamtalk_repl_eval:do_eval(Expression, State)
+    end);
 handle_call({eval_trace, Expression}, From, {SessionId, State, undefined}) ->
-    put(?RUNNING_ID_KEY, undefined),
-    Self = self(),
-    SessionMeta = beamtalk_repl_state:get_client_meta(State),
-    touch_unattached(),
-    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
-        %% ADR 0081: seed worker process context (same as the eval path).
-        seed_session_context(Self, SessionId, SessionMeta),
-        Result = beamtalk_repl_eval:do_eval_trace(Expression, State),
-        Self ! {eval_result, self(), Result}
-    end),
-    {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
-handle_call({eval_trace, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
-    Err = beamtalk_repl_errors:eval_busy(),
-    {reply, {error, Err, <<>>, []}, FullState};
-handle_call({eval, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
+    start_eval(fun spawn_eval_worker/1, undefined, SessionId, State, From, fun() ->
+        beamtalk_repl_eval:do_eval_trace(Expression, State)
+    end);
+handle_call({Kind, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) when
+    Kind =:= eval; Kind =:= eval_trace
+->
     %% Already evaluating — reject concurrent eval. Only the streaming path
     %% queues on a joined session (BT-5768): a synchronous caller's 30 s timeout
     %% would otherwise have to cover every eval ahead of it.
-    Err = beamtalk_repl_errors:eval_busy(),
-    {reply, {error, Err, <<>>, []}, FullState};
+    refuse_busy(sync, FullState);
 handle_call({interrupt, undefined}, From, {_SessionId, _State, Worker} = FullState) ->
     %% Refuse only when it is ambiguous whose eval this would cancel: several shells
     %% are connected and the running eval belongs to one that can name it. One
@@ -740,20 +687,6 @@ handle_call(get_session_meta, _From, {SessionId, State, Worker}) ->
     {reply, {ok, SessionId, Meta}, {SessionId, State, Worker}};
 handle_call(lifecycle_state, _From, {SessionId, State, Worker}) ->
     {reply, current_lifecycle_state(Worker), {SessionId, State, Worker}};
-handle_call(clear_bindings, _From, {SessionId, State, Worker}) ->
-    %% ADR 0081 Phase 1: clear only the session locals. Workspace bindings
-    %% (singletons + bind:as: names) are no longer copied into the session map, so
-    %% there is nothing to re-inject — they remain available via lazy resolution.
-    ClearedKeys = maps:keys(beamtalk_repl_state:get_bindings(State)),
-    NewState = beamtalk_repl_state:clear_bindings(State),
-    %% The retired `beamtalk_bindings_events` channel pushed a refresh on
-    %% clear; restore it as a typed, session-scoped `BindingChanged` per cleared
-    %% local so the live bindings pane refreshes (each event is well-formed and the
-    %% LiveView's session filter routes it to the right pane).
-    announce_bindings_cleared(SessionId, ClearedKeys),
-    {reply, ok, {SessionId, NewState, Worker}};
-handle_call({load_file, Path}, _From, {SessionId, State, Worker}) ->
-    load_reply(fun() -> beamtalk_repl_loader:handle_load(Path, State) end, SessionId, Worker);
 handle_call({load_file, Path, PrebuiltIndexes}, _From, {SessionId, State, Worker}) ->
     load_reply(
         fun() -> beamtalk_repl_loader:handle_load(Path, State, PrebuiltIndexes) end,
@@ -766,35 +699,8 @@ handle_call({load_source, Source}, _From, {SessionId, State, Worker}) ->
         SessionId,
         Worker
     );
-handle_call({unload_module, Module}, _From, {SessionId, State, Worker}) ->
-    case code:is_loaded(Module) of
-        {file, _} ->
-            case code:soft_purge(Module) of
-                true ->
-                    _ = beamtalk_class_derived_cache:delete_module_code(Module),
-                    {reply, ok, {SessionId, State, Worker}};
-                false ->
-                    Err0 = beamtalk_error:new(module_in_use, 'Module'),
-                    Err1 = beamtalk_error:with_selector(Err0, Module),
-                    Err = beamtalk_error:with_hint(
-                        Err1,
-                        <<"Stop actors using this module first.">>
-                    ),
-                    {reply, {error, Err}, {SessionId, State, Worker}}
-            end;
-        false ->
-            Err0 = beamtalk_error:new(module_not_loaded, 'Module'),
-            Err1 = beamtalk_error:with_selector(Err0, Module),
-            Err = beamtalk_error:with_hint(
-                Err1,
-                <<"Use :load <path> to load it first.">>
-            ),
-            {reply, {error, Err}, {SessionId, State, Worker}}
-    end;
 handle_call({show_codegen, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
-    %% Reject if eval is in progress
-    Err = beamtalk_repl_errors:eval_busy(<<"Wait for the current evaluation to complete.">>),
-    {reply, {error, Err, []}, FullState};
+    refuse_busy(codegen, FullState);
 handle_call({show_codegen, Expression}, _From, {SessionId, State, undefined}) ->
     case beamtalk_repl_eval:do_show_codegen(Expression, State) of
         {ok, CoreErlang, Warnings, NewState} ->
@@ -807,78 +713,45 @@ handle_call(_Request, _From, State) ->
 
 -doc "Async eval with streaming subscriber".
 handle_cast({eval_async, Expression, Subscriber, Opts}, {SessionId, State, undefined}) ->
-    put(?RUNNING_ID_KEY, maps:get(msg_id, Opts, undefined)),
-    Self = self(),
-    SessionMeta = beamtalk_repl_state:get_client_meta(State),
     Trace = maps:get(trace, Opts, false) =:= true,
-    touch_unattached(),
-    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
-        %% ADR 0081: seed worker process context on the streaming path too
-        %% so Session current behaves identically to the synchronous eval path.
-        seed_session_context(Self, SessionId, SessionMeta),
-        Result =
-            case Trace of
-                true -> beamtalk_repl_eval:do_eval_trace(Expression, State, Subscriber);
-                false -> beamtalk_repl_eval:do_eval(Expression, State, Subscriber)
-            end,
-        Self ! {eval_result, self(), Result}
-    end),
-    From =
+    %% ADR 0081: the worker context is seeded on the streaming path too, so
+    %% `Session current` behaves identically to the synchronous eval path.
+    start_eval(
+        fun spawn_eval_worker/1,
+        maps:get(msg_id, Opts, undefined),
+        SessionId,
+        State,
         case Trace of
             true -> {async_trace, Subscriber};
             false -> {async, Subscriber}
         end,
-    {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
-handle_cast(
-    {eval_async, _Expression, Subscriber, _Opts} = Req,
-    {_SessionId, _State, {_Pid, _Ref, _}} = FullState
-) ->
-    %% Already evaluating — a joined session queues it (BT-5768), else reject.
-    case enqueue_if_joined({cast, Req}) of
-        queued ->
-            ok;
-        refused ->
-            Err = beamtalk_repl_errors:eval_busy(),
-            Subscriber ! {eval_error, Err, <<>>, []}
-    end,
-    {noreply, FullState};
+        fun() ->
+            case Trace of
+                true -> beamtalk_repl_eval:do_eval_trace(Expression, State, Subscriber);
+                false -> beamtalk_repl_eval:do_eval(Expression, State, Subscriber)
+            end
+        end
+    );
 handle_cast(
     {dispatch_async, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId},
     {SessionId, State, undefined}
 ) ->
-    %% Connected-mode `beamtalk run` entry dispatch. Spawns a worker
-    %% exactly like {eval_async, …} but runs `do_dispatch/5` (class entry) instead
-    %% of compiling an expression, returning the same `eval_result()` shape so the
-    %% existing {eval_result, …} handling (including the connected `Program exit:`
-    %% / {script_exit, …} branch) applies unchanged.
-    put(?RUNNING_ID_KEY, MsgId),
-    Self = self(),
-    SessionMeta = beamtalk_repl_state:get_client_meta(State),
-    touch_unattached(),
-    {WorkerPid, MonRef} = spawn_monitor(fun() ->
-        %% BT-5418: not under the evaluation limits. A connected `run` is a
-        %% program, not an evaluation: its entry runs in its class process
-        %% and may write output for as long as it runs.
-        seed_session_context(Self, SessionId, SessionMeta),
-        Result = beamtalk_repl_eval:do_dispatch(
-            ClassNameBin, SelectorBin, Argv, Subscriber, State
-        ),
-        Self ! {eval_result, self(), Result}
-    end),
-    {noreply, {SessionId, State, {WorkerPid, MonRef, {async, Subscriber}}}};
+    %% Connected-mode `beamtalk run` entry dispatch. Runs a worker exactly like
+    %% {eval_async, …} but `do_dispatch/5` (class entry) instead of compiling an
+    %% expression, returning the same `eval_result()` shape so the existing
+    %% {eval_result, …} handling (including the connected `Program exit:` /
+    %% {script_exit, …} branch) applies unchanged. BT-5418: not under the
+    %% evaluation limits. A connected `run` is a program, not an evaluation: its
+    %% entry runs in its class process and may write output for as long as it runs.
+    start_eval(fun erlang:spawn_monitor/1, MsgId, SessionId, State, {async, Subscriber}, fun() ->
+        beamtalk_repl_eval:do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State)
+    end);
+handle_cast({eval_async, _, _, _} = Req, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
+    refuse_busy({async, Req}, FullState);
 handle_cast(
-    {dispatch_async, _ClassNameBin, _SelectorBin, _Argv, Subscriber, _MsgId} = Req,
-    {_SessionId, _State, {_Pid, _Ref, _}} = FullState
+    {dispatch_async, _, _, _, _, _} = Req, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
 ) ->
-    %% Already evaluating — queue on a joined session, else reject (parity with eval_async)
-    case enqueue_if_joined({cast, Req}) of
-        queued ->
-            ok;
-        refused ->
-            Err = beamtalk_repl_errors:eval_busy(),
-            Subscriber ! {eval_error, Err, <<>>, []}
-    end,
-    {noreply, FullState};
+    refuse_busy({async, Req}, FullState);
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -990,6 +863,55 @@ code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
 
 %%% Internal functions
+
+%% Start an evaluation on a worker: record the id an `interrupt` can name, run
+%% `Run` in a monitored worker (`Spawn`) whose process context is seeded with this
+%% session (ADR 0081: primitives that read it, `Session current` /
+%% `Workspace currentSession`, see this session), and take the worker slot. The
+%% worker sends `{eval_result, self(), Result}` back to the shell. `Reply` is who
+%% the result is for (a `gen_server` caller or `{async, Subscriber}`).
+-spec start_eval(
+    fun((fun(() -> term())) -> {pid(), reference()}),
+    binary() | number() | undefined,
+    binary(),
+    beamtalk_repl_state:state(),
+    term(),
+    fun(() -> term())
+) -> {noreply, {binary(), beamtalk_repl_state:state(), {pid(), reference(), term()}}}.
+start_eval(Spawn, RunningId, SessionId, State, Reply, Run) ->
+    put(?RUNNING_ID_KEY, RunningId),
+    Self = self(),
+    SessionMeta = beamtalk_repl_state:get_client_meta(State),
+    touch_unattached(),
+    {WorkerPid, MonRef} = Spawn(fun() ->
+        seed_session_context(Self, SessionId, SessionMeta),
+        Result = Run(),
+        Self ! {eval_result, self(), Result}
+    end),
+    {noreply, {SessionId, State, {WorkerPid, MonRef, Reply}}}.
+
+%% Refuse a request that arrived while an eval is running, in the shape its
+%% caller expects: `sync` (eval / eval_trace) and `codegen` are `gen_server` calls
+%% answered `eval_busy`; an `{async, Req}` streaming request is queued on a joined
+%% session (BT-5768) and otherwise answered `eval_busy` on its subscriber.
+-spec refuse_busy(sync | codegen | {async, tuple()}, FullState) ->
+    {reply, term(), FullState} | {noreply, FullState}
+when
+    FullState :: {binary(), beamtalk_repl_state:state(), term()}.
+refuse_busy(sync, FullState) ->
+    {reply, {error, beamtalk_repl_errors:eval_busy(), <<>>, []}, FullState};
+refuse_busy(codegen, FullState) ->
+    Err = beamtalk_repl_errors:eval_busy(<<"Wait for the current evaluation to complete.">>),
+    {reply, {error, Err, []}, FullState};
+refuse_busy({async, Req}, FullState) ->
+    case enqueue_if_joined(Req) of
+        queued ->
+            ok;
+        refused ->
+            {Subscriber, _MsgId} = request_parts(Req),
+            Subscriber ! {eval_error, beamtalk_repl_errors:eval_busy(), <<>>, []}
+    end,
+    {noreply, FullState}.
 
 %% Run a `beamtalk_repl_loader` load in this shell and build the
 %% `load_file`/`load_source` reply, with the warnings the load queued in this
@@ -1112,16 +1034,27 @@ connection_count() ->
 %%% Joined-session eval queue (BT-5768)
 
 %% Queue a request that arrived mid-eval, but only on a joined session; any other
-%% session keeps refusing it as `eval_busy`.
--spec enqueue_if_joined(term()) -> queued | refused.
+%% session keeps refusing it as `eval_busy`. A queued entry is `{Subscriber, MsgId,
+%% Req}`: who to answer, the protocol message id an `interrupt` names it by, and
+%% the cast to replay when its turn comes.
+-spec enqueue_if_joined(tuple()) -> queued | refused.
 enqueue_if_joined(Req) ->
     case lifecycle() of
         #{joined := true} ->
-            put(?QUEUE_KEY, queue:in(Req, queue_get())),
+            {Subscriber, MsgId} = request_parts(Req),
+            put(?QUEUE_KEY, queue:in({Subscriber, MsgId, Req}, queue_get())),
             queued;
         _ ->
             refused
     end.
+
+%% The subscriber and protocol message id of a streaming request: the only place
+%% the two cast shapes are told apart.
+-spec request_parts(tuple()) -> {pid(), binary() | number() | undefined}.
+request_parts({eval_async, _Expr, Subscriber, Opts}) ->
+    {Subscriber, maps:get(msg_id, Opts, undefined)};
+request_parts({dispatch_async, _C, _S, _A, Subscriber, MsgId}) ->
+    {Subscriber, MsgId}.
 
 -spec queue_get() -> queue:queue().
 queue_get() ->
@@ -1136,9 +1069,10 @@ drain_queue({_SessionId, _State, undefined} = FullState) ->
     case queue:out(queue_get()) of
         {empty, _} ->
             FullState;
-        {{value, Req}, Rest} ->
+        {{value, {Subscriber, _MsgId, Req}}, Rest} ->
             put(?QUEUE_KEY, Rest),
-            case caller_alive(Req) of
+            %% A queued eval whose shell has since disconnected has nobody to answer: skip it.
+            case is_process_alive(Subscriber) of
                 false ->
                     drain_queue(FullState);
                 true ->
@@ -1149,13 +1083,9 @@ drain_queue({_SessionId, _State, undefined} = FullState) ->
             end
     end.
 
-run_queued({cast, Msg}, FullState) ->
-    {noreply, FS} = handle_cast(Msg, FullState),
+run_queued(Req, FullState) ->
+    {noreply, FS} = handle_cast(Req, FullState),
     FS.
-
-%% A queued eval whose shell has since disconnected has nobody to answer: skip it.
-caller_alive({cast, {eval_async, _Expr, Subscriber, _Opts}}) -> is_process_alive(Subscriber);
-caller_alive({cast, {dispatch_async, _C, _S, _A, Subscriber, _Id}}) -> is_process_alive(Subscriber).
 
 %% How many evals (the running one, when `Running`, plus queued ones) carry message
 %% id `TargetId`. More than one means two shells picked the same id.
@@ -1163,7 +1093,7 @@ caller_alive({cast, {dispatch_async, _C, _S, _A, Subscriber, _Id}}) -> is_proces
 matching_evals(TargetId, Running) ->
     Queued = length([
         x
-     || Req <- queue:to_list(queue_get()), queued_msg_id(Req) =:= TargetId
+     || {_Sub, MsgId, _Req} <- queue:to_list(queue_get()), MsgId =:= TargetId
     ]),
     Queued +
         case Running of
@@ -1171,34 +1101,16 @@ matching_evals(TargetId, Running) ->
             false -> 0
         end.
 
-queued_msg_id({cast, {eval_async, _E, _Sub, Opts}}) -> maps:get(msg_id, Opts, undefined);
-queued_msg_id({cast, {dispatch_async, _C, _S, _A, _Sub, MsgId}}) -> MsgId;
-queued_msg_id(_) -> undefined.
-
 %% Drop the queued streaming eval with protocol message id `TargetId` and answer it
 %% `interrupted`; a no-op when it is not queued (it already ran, or never was).
 -spec drop_queued(binary()) -> ok.
 drop_queued(TargetId) ->
     {Hit, Keep} = lists:partition(
-        fun
-            ({cast, {eval_async, _E, _Sub, Opts}}) ->
-                maps:get(msg_id, Opts, undefined) =:= TargetId;
-            ({cast, {dispatch_async, _C, _S, _A, _Sub, MsgId}}) ->
-                MsgId =:= TargetId;
-            (_) ->
-                false
-        end,
-        queue:to_list(queue_get())
+        fun({_Sub, MsgId, _Req}) -> MsgId =:= TargetId end, queue:to_list(queue_get())
     ),
     put(?QUEUE_KEY, queue:from_list(Keep)),
-    Err = beamtalk_error:with_message(beamtalk_error:new(interrupted, 'REPL'), <<"Interrupted">>),
-    lists:foreach(
-        fun
-            ({cast, {eval_async, _E, Sub, _O}}) -> Sub ! {eval_error, Err, <<>>, []};
-            ({cast, {dispatch_async, _C, _S, _A, Sub, _Id}}) -> Sub ! {eval_error, Err, <<>>, []}
-        end,
-        Hit
-    ).
+    Err = interrupted_error(false),
+    lists:foreach(fun({Sub, _MsgId, _Req}) -> Sub ! {eval_error, Err, <<>>, []} end, Hit).
 
 %% The session is ending with requests still queued: tell each caller instead of
 %% leaving it waiting for a reply that cannot come.
@@ -1206,10 +1118,7 @@ drop_queued(TargetId) ->
 fail_queue() ->
     Err = beamtalk_repl_errors:session_down(<<"The session ended; reconnect.">>),
     lists:foreach(
-        fun
-            ({cast, {eval_async, _E, Sub, _O}}) -> Sub ! {eval_error, Err, <<>>, []};
-            ({cast, {dispatch_async, _C, _S, _A, Sub, _Id}}) -> Sub ! {eval_error, Err, <<>>, []}
-        end,
+        fun({Sub, _MsgId, _Req}) -> Sub ! {eval_error, Err, <<>>, []} end,
         queue:to_list(queue_get())
     ),
     erase(?QUEUE_KEY),

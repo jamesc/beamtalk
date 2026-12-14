@@ -116,7 +116,7 @@ setup() ->
         mode => run
     }),
     beamtalk_compiler_server:clear_classes(),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _CounterClasses, _State1} = beamtalk_repl_loader:handle_load(CounterPath, State0),
     {ok, _SubCounterClasses, _State2} = beamtalk_repl_loader:handle_load(SubCounterPath, State0),
     #{proj_dir => ProjDir, counter_path => CounterPath, sub_counter_path => SubCounterPath}.
@@ -252,13 +252,13 @@ rewrite_sites_success(#{counter_path := CounterPath, sub_counter_path := SubCoun
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Counter new incrementBy", beamtalk_repl_state:new(undefined, 0)
+                "Counter new incrementBy", beamtalk_repl_state:new()
             )
         ),
         ?_assertMatch(
             {error, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Counter new increment", beamtalk_repl_state:new(undefined, 0)
+                "Counter new increment", beamtalk_repl_state:new()
             )
         )
     ].
@@ -283,7 +283,7 @@ rewrite_sites_cross_file_protocol_uses(#{proj_dir := ProjDir}) ->
         UserPath,
         "Value subclass: RwGreeterUser\n  uses: RwGreeter\n  ping -> Integer => 1\n"
     ),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
     {ok, _, _State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
     UserSource = unicode:characters_to_binary(
@@ -547,12 +547,12 @@ rewrite_sites_validation_failure(#{counter_path := CounterPath, sub_counter_path
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Counter new increment", beamtalk_repl_state:new(undefined, 0)
+                "Counter new increment", beamtalk_repl_state:new()
             )
         ),
         ?_assertMatch(
             {ok, _, _, _, _},
-            beamtalk_repl_eval:do_eval("SubCounter new bump", beamtalk_repl_state:new(undefined, 0))
+            beamtalk_repl_eval:do_eval("SubCounter new bump", beamtalk_repl_state:new())
         )
     ].
 
@@ -623,7 +623,7 @@ validate_sites_success(#{counter_path := CounterPath, sub_counter_path := SubCou
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Counter new increment", beamtalk_repl_state:new(undefined, 0)
+                "Counter new increment", beamtalk_repl_state:new()
             )
         )
     ].
@@ -683,7 +683,7 @@ validate_sites_validation_failure(#{counter_path := CounterPath, sub_counter_pat
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Counter new increment", beamtalk_repl_state:new(undefined, 0)
+                "Counter new increment", beamtalk_repl_state:new()
             )
         )
     ].
@@ -784,7 +784,7 @@ rewrite_sites_partial_install_failure(Fixture) ->
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Counter new incrementBy", beamtalk_repl_state:new(undefined, 0)
+                "Counter new incrementBy", beamtalk_repl_state:new()
             )
         ),
         %% SubCounter's own group never installed — its tracked source is
@@ -796,7 +796,7 @@ rewrite_sites_partial_install_failure(Fixture) ->
         %% not a silently-swallowed error.
         ?_assertMatch(
             {error, _, _, _, _},
-            beamtalk_repl_eval:do_eval("SubCounter new bump", beamtalk_repl_state:new(undefined, 0))
+            beamtalk_repl_eval:do_eval("SubCounter new bump", beamtalk_repl_state:new())
         )
     ].
 

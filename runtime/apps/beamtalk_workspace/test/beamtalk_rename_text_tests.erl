@@ -54,7 +54,7 @@ setup() ->
         mode => run
     }),
     beamtalk_compiler_server:clear_classes(),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _, _} = beamtalk_repl_loader:handle_load(WidgetPath, State0),
     {ok, _, _} = beamtalk_repl_loader:handle_load(UserPath, State0),
     #{proj_dir => ProjDir}.

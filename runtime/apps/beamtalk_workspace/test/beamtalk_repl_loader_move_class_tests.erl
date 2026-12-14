@@ -64,7 +64,7 @@ setup() ->
         mode => run
     }),
     beamtalk_compiler_server:clear_classes(),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _GadgetClasses, _State1} = beamtalk_repl_loader:handle_load(GadgetPath, State0),
     #{proj_dir => ProjDir, gadget_path => GadgetPath}.
 
@@ -288,7 +288,7 @@ setup_dependency() ->
         mode => run
     }),
     beamtalk_compiler_server:clear_classes(),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _Classes, _State1} = beamtalk_repl_loader:handle_load(GadgetPath, State0),
     #{proj_dir => ProjDir, gadget_path => GadgetPath}.
 
@@ -353,7 +353,7 @@ move_class_revert_round_trip(#{proj_dir := ProjDir}) ->
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Bt3272Gadget new greet", beamtalk_repl_state:new(undefined, 0)
+                "Bt3272Gadget new greet", beamtalk_repl_state:new()
             )
         )
     ].

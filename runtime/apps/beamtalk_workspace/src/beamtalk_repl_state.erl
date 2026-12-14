@@ -13,8 +13,8 @@ for manipulating state during REPL sessions.
 """.
 
 -export([
-    new/2,
-    new/3,
+    new/0,
+    new/1,
     get_bindings/1,
     set_bindings/2,
     clear_bindings/1,
@@ -33,17 +33,13 @@ for manipulating state during REPL sessions.
 ]).
 -ifdef(TEST).
 -export([
-    get_client_kind/1,
-    get_listen_socket/1,
-    get_port/1
+    get_client_kind/1
 ]).
 -endif.
 
 -export_type([state/0, mutation/0, alias_entry/0]).
 
 -record(state, {
-    listen_socket :: gen_tcp:socket() | undefined,
-    port :: inet:port_number(),
     %% Origin/debug metadata for this session, set once at creation (immutable for
     %% its lifetime) and surfaced by `Workspace sessions` / `Session kind` /
     %% `Session info`. An extensible map so new debug fields are just new keys:
@@ -111,9 +107,9 @@ or a `::` annotation to resolve it.
 -opaque state() :: #state{}.
 
 -doc "Create a new REPL state.".
--spec new(gen_tcp:socket() | undefined, inet:port_number()) -> state().
-new(ListenSocket, Port) ->
-    new(ListenSocket, Port, #{}).
+-spec new() -> state().
+new() ->
+    new(#{}).
 
 -doc """
 Create a new REPL state with options.
@@ -126,14 +122,12 @@ actually known (matching the documented "where known" contract — e.g. a
 WebSocket peer that could not be formatted is omitted, not shown as
 `undefined`).
 """.
--spec new(gen_tcp:socket() | undefined, inet:port_number(), map()) -> state().
-new(ListenSocket, Port, Options) ->
+-spec new(map()) -> state().
+new(Options) ->
     Meta0 = maps:get(client_meta, Options, #{}),
     Known = maps:filter(fun(_K, V) -> V =/= undefined end, Meta0),
     Meta = maps:merge(#{kind => <<"unknown">>}, Known),
     #state{
-        listen_socket = ListenSocket,
-        port = Port,
         client_meta = Meta,
         bindings = #{},
         eval_counter = 0,
@@ -182,20 +176,6 @@ get_client_meta(#state{client_meta = Meta}) ->
 -spec get_client_kind(state()) -> binary().
 get_client_kind(#state{client_meta = Meta}) ->
     maps:get(kind, Meta, <<"unknown">>).
--endif.
-
--ifdef(TEST).
--doc "Get listen socket.".
--spec get_listen_socket(state()) -> gen_tcp:socket() | undefined.
-get_listen_socket(#state{listen_socket = Socket}) ->
-    Socket.
--endif.
-
--ifdef(TEST).
--doc "Get port number.".
--spec get_port(state()) -> inet:port_number().
-get_port(#state{port = Port}) ->
-    Port.
 -endif.
 
 -doc """
