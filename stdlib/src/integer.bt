@@ -50,7 +50,8 @@ sealed typed Number subclass: Integer
   /// 3 + 4         // => 7
   /// -1 + 1        // => 0
   /// ```
-  + other :: Number -> Integer => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 + aMoney`), so `Number` is not narrowed to a primitive number.
+  + other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Subtract an integer from the receiver.
   ///
@@ -59,7 +60,8 @@ sealed typed Number subclass: Integer
   /// 10 - 3        // => 7
   /// 0 - 5         // => -5
   /// ```
-  - other :: Number -> Integer => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 - aMoney`), so `Number` is not narrowed to a primitive number.
+  - other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Multiply the receiver by an integer.
   ///
@@ -68,7 +70,8 @@ sealed typed Number subclass: Integer
   /// 6 * 7         // => 42
   /// -3 * 4        // => -12
   /// ```
-  * other :: Number -> Integer => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 * aMoney`), so `Number` is not narrowed to a primitive number.
+  * other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Divide the receiver by a number (float division).
   ///
@@ -80,7 +83,8 @@ sealed typed Number subclass: Integer
   /// 10 / 3        // => 3.3333333333333335
   /// 42 / 7        // => 6.0
   /// ```
-  / other :: Number -> Float => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 / aMoney`), so `Number` is not narrowed to a primitive number.
+  / other :: Number -> Float @unchecked(other) => @primitive
 
   /// Integer (truncating) division of the receiver by another integer.
   ///
@@ -117,7 +121,8 @@ sealed typed Number subclass: Integer
   /// 2 ** -1       // => 0.5
   /// 4 ** 0.5      // => 2.0
   /// ```
-  ** other :: Number -> Number => @primitive
+  /// unchecked(other): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  ** other :: Number -> Number @unchecked(other) => @primitive
 
   // === Comparison ===
 
@@ -128,7 +133,8 @@ sealed typed Number subclass: Integer
   /// 42 =:= 42       // => true
   /// 1 =:= 2         // => false
   /// ```
-  =:= other :: Number -> Boolean => @primitive
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  =:= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test strict inequality with another integer.
   ///
@@ -137,7 +143,8 @@ sealed typed Number subclass: Integer
   /// 1 =/= 2         // => true
   /// 42 =/= 42       // => false
   /// ```
-  =/= other :: Number -> Boolean => @primitive
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  =/= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test inequality with another integer.
   ///
@@ -146,7 +153,8 @@ sealed typed Number subclass: Integer
   /// 1 /= 2        // => true
   /// 42 /= 42      // => false
   /// ```
-  /= other :: Number -> Boolean => @primitive
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  /= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than another integer.
   ///
@@ -155,7 +163,8 @@ sealed typed Number subclass: Integer
   /// 1 < 2         // => true
   /// 5 < 3         // => false
   /// ```
-  < other :: Number -> Boolean => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 < aMoney`), so `Number` is not narrowed to a primitive number.
+  < other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is greater than another integer.
   ///
@@ -164,7 +173,8 @@ sealed typed Number subclass: Integer
   /// 5 > 3         // => true
   /// 1 > 2         // => false
   /// ```
-  > other :: Number -> Boolean => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 > aMoney`), so `Number` is not narrowed to a primitive number.
+  > other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than or equal to another integer.
   ///
@@ -173,7 +183,8 @@ sealed typed Number subclass: Integer
   /// 1 <= 2        // => true
   /// 3 <= 3        // => true
   /// ```
-  <= other :: Number -> Boolean => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 <= aMoney`), so `Number` is not narrowed to a primitive number.
+  <= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is greater than or equal to another integer.
   ///
@@ -182,7 +193,8 @@ sealed typed Number subclass: Integer
   /// 5 >= 3        // => true
   /// 3 >= 3        // => true
   /// ```
-  >= other :: Number -> Boolean => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 >= aMoney`), so `Number` is not narrowed to a primitive number.
+  >= other :: Number -> Boolean @unchecked(other) => @primitive
 
   // === Sign and magnitude ===
 
@@ -337,7 +349,9 @@ sealed typed Number subclass: Integer
   /// The start (the receiver) must be an Integer: only `Integer` defines
   /// `to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both
   /// the pure and the inlined counted-loop path (BT-5235, BT-5215).
-  to: end :: Integer do: block :: Block(Integer, Object) -> Nil =>
+  /// unchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  /// unchecked(block): its hand-written behaviour is kept until the Integer/Float wording pass (BT-6212): Interval `do:` forwards its block here, and the error must name the selector the caller sent.
+  to: end :: Integer do: block :: Block(Integer, Object) -> Nil @unchecked(end) @unchecked(block) =>
     (end isKindOf: Number) ifFalse: [
       ^TypeError signal: "Interval limit must be a number"
     ]
@@ -345,7 +359,9 @@ sealed typed Number subclass: Integer
 
   /// The recursive loop of `to:do:`. The limit is validated once by `to:do:`
   /// (BT-5175).
-  internal runTo: end :: Number do: block :: Block(Integer, Object) -> Nil =>
+  /// unchecked(end): `to:do:` already validated the limit, and its own check keeps its wording until BT-6212.
+  /// unchecked(block): `to:do:` forwards its (unchecked) block here, so a guard here would name `runTo:do:`, a selector the caller never sent (ADR 0160 decision 9); kept until BT-6212.
+  internal runTo: end :: Number do: block :: Block(Integer, Object) -> Nil @unchecked(end) @unchecked(block) =>
     self <= end
       ifTrue: [
         block value: self
@@ -373,7 +389,10 @@ sealed typed Number subclass: Integer
   /// The start (the receiver) must be an Integer: only `Integer` defines
   /// `to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`
   /// on both the pure and the inlined counted-loop path (BT-5235, BT-5215).
-  to: end :: Integer by: step :: Number do: block :: Block(Number, Object) -> Nil =>
+  /// unchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  /// unchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  /// unchecked(block): its hand-written behaviour is kept until the Integer/Float wording pass (BT-6212): Interval `do:` forwards its block here, and the error must name the selector the caller sent.
+  to: end :: Integer by: step :: Number do: block :: Block(Number, Object) -> Nil @unchecked(end) @unchecked(step) @unchecked(block) =>
     (step isKindOf: Number) ifFalse: [
       ^TypeError signal: "Interval step must be a number"
     ]
@@ -398,7 +417,8 @@ sealed typed Number subclass: Integer
   /// ```beamtalk
   /// 1 to: 10   // => (1 to: 10)
   /// ```
-  to: stop :: Integer -> Interval =>
+  /// unchecked(stop): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  to: stop :: Integer -> Interval @unchecked(stop) =>
     (stop isKindOf: Integer) ifFalse: [
       ^TypeError signal: "Interval limit must be an Integer"
     ]
@@ -416,7 +436,9 @@ sealed typed Number subclass: Integer
   /// ```beamtalk
   /// 1 to: 10 by: 2   // => (1 to: 10 by: 2)
   /// ```
-  to: stop :: Integer by: step :: Integer -> Interval =>
+  /// unchecked(stop): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  /// unchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  to: stop :: Integer by: step :: Integer -> Interval @unchecked(stop) @unchecked(step) =>
     (step isKindOf: Integer) ifFalse: [
       ^TypeError signal: "Interval step must be an Integer"
     ]
@@ -641,4 +663,5 @@ sealed typed Number subclass: Integer
   /// 2 raisedTo: 10    // => 1024
   /// 2 raisedTo: -1    // => 0.5
   /// ```
-  raisedTo: exponent :: Number -> Number => @primitive
+  /// unchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  raisedTo: exponent :: Number -> Number @unchecked(exponent) => @primitive

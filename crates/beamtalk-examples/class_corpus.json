@@ -3979,62 +3979,62 @@
       {
         "selector": "+",
         "signature": "+ other",
-        "doc": "Add a number to the receiver.\n\n## Examples\n```beamtalk\n1.5 + 2.5        // => 4.0\n```"
+        "doc": "Add a number to the receiver.\n\n## Examples\n```beamtalk\n1.5 + 2.5        // => 4.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 + aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "-",
         "signature": "- other",
-        "doc": "Subtract a number from the receiver.\n\n## Examples\n```beamtalk\n5.0 - 2.5        // => 2.5\n```"
+        "doc": "Subtract a number from the receiver.\n\n## Examples\n```beamtalk\n5.0 - 2.5        // => 2.5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 - aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "*",
         "signature": "* other",
-        "doc": "Multiply the receiver by a number.\n\n## Examples\n```beamtalk\n2.5 * 4.0        // => 10.0\n```"
+        "doc": "Multiply the receiver by a number.\n\n## Examples\n```beamtalk\n2.5 * 4.0        // => 10.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 * aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "/",
         "signature": "/ other",
-        "doc": "Divide the receiver by a number.\n\n## Examples\n```beamtalk\n10.0 / 4.0       // => 2.5\n```"
+        "doc": "Divide the receiver by a number.\n\n## Examples\n```beamtalk\n10.0 / 4.0       // => 2.5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 / aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "**",
         "signature": "** other",
-        "doc": "Raise the receiver to a power. Same as `raisedTo:`; always answers a\nFloat, never a truncated value. A negative base with a fractional\nexponent raises a structured error.\n\n## Examples\n```beamtalk\n2.5 ** 2      // => 6.25\n6.25 ** 0.5   // => 2.5\n```"
+        "doc": "Raise the receiver to a power. Same as `raisedTo:`; always answers a\nFloat, never a truncated value. A negative base with a fractional\nexponent raises a structured error.\n\n## Examples\n```beamtalk\n2.5 ** 2      // => 6.25\n6.25 ** 0.5   // => 2.5\n```\nunchecked(other): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
       },
       {
         "selector": "=:=",
         "signature": "=:= other",
-        "doc": "Test strict equality with another number.\n\n## Examples\n```beamtalk\n3.14 =:= 3.14      // => true\n1.0 =:= 2.0        // => false\n```"
+        "doc": "Test strict equality with another number.\n\n## Examples\n```beamtalk\n3.14 =:= 3.14      // => true\n1.0 =:= 2.0        // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
       },
       {
         "selector": "=/=",
         "signature": "=/= other",
-        "doc": "Test strict inequality with another number.\n\n## Examples\n```beamtalk\n1.0 =/= 2.0        // => true\n3.14 =/= 3.14      // => false\n```"
+        "doc": "Test strict inequality with another number.\n\n## Examples\n```beamtalk\n1.0 =/= 2.0        // => true\n3.14 =/= 3.14      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
       },
       {
         "selector": "/=",
         "signature": "/= other",
-        "doc": "Test inequality with another number.\n\n## Examples\n```beamtalk\n1.0 /= 2.0       // => true\n3.14 /= 3.14     // => false\n```"
+        "doc": "Test inequality with another number.\n\n## Examples\n```beamtalk\n1.0 /= 2.0       // => true\n3.14 /= 3.14     // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
       },
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Test if the receiver is less than another number.\n\n## Examples\n```beamtalk\n1.0 < 2.0        // => true\n5.0 < 3.0        // => false\n```"
+        "doc": "Test if the receiver is less than another number.\n\n## Examples\n```beamtalk\n1.0 < 2.0        // => true\n5.0 < 3.0        // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 < aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">",
         "signature": "> other",
-        "doc": "Test if the receiver is greater than another number.\n\n## Examples\n```beamtalk\n5.0 > 3.0        // => true\n1.0 > 2.0        // => false\n```"
+        "doc": "Test if the receiver is greater than another number.\n\n## Examples\n```beamtalk\n5.0 > 3.0        // => true\n1.0 > 2.0        // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 > aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "<=",
         "signature": "<= other",
-        "doc": "Test if the receiver is less than or equal to another number.\n\n## Examples\n```beamtalk\n1.0 <= 2.0       // => true\n3.0 <= 3.0       // => true\n```"
+        "doc": "Test if the receiver is less than or equal to another number.\n\n## Examples\n```beamtalk\n1.0 <= 2.0       // => true\n3.0 <= 3.0       // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 <= aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">=",
         "signature": ">= other",
-        "doc": "Test if the receiver is greater than or equal to another number.\n\n## Examples\n```beamtalk\n5.0 >= 3.0       // => true\n3.0 >= 3.0       // => true\n```"
+        "doc": "Test if the receiver is greater than or equal to another number.\n\n## Examples\n```beamtalk\n5.0 >= 3.0       // => true\n3.0 >= 3.0       // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 >= aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "negated",
@@ -4194,7 +4194,7 @@
       {
         "selector": "raisedTo:",
         "signature": "raisedTo: exponent",
-        "doc": "Raise the receiver to the power of `exponent`.\n\n## Examples\n```beamtalk\n2.0 raisedTo: 10     // => 1024.0\n```"
+        "doc": "Raise the receiver to the power of `exponent`.\n\n## Examples\n```beamtalk\n2.0 raisedTo: 10     // => 1024.0\n```\nunchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
       },
       {
         "selector": "pi",
@@ -4429,22 +4429,22 @@
       {
         "selector": "+",
         "signature": "+ other",
-        "doc": "Add an integer to the receiver.\n\n## Examples\n```beamtalk\n3 + 4         // => 7\n-1 + 1        // => 0\n```"
+        "doc": "Add an integer to the receiver.\n\n## Examples\n```beamtalk\n3 + 4         // => 7\n-1 + 1        // => 0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 + aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "-",
         "signature": "- other",
-        "doc": "Subtract an integer from the receiver.\n\n## Examples\n```beamtalk\n10 - 3        // => 7\n0 - 5         // => -5\n```"
+        "doc": "Subtract an integer from the receiver.\n\n## Examples\n```beamtalk\n10 - 3        // => 7\n0 - 5         // => -5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 - aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "*",
         "signature": "* other",
-        "doc": "Multiply the receiver by an integer.\n\n## Examples\n```beamtalk\n6 * 7         // => 42\n-3 * 4        // => -12\n```"
+        "doc": "Multiply the receiver by an integer.\n\n## Examples\n```beamtalk\n6 * 7         // => 42\n-3 * 4        // => -12\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 * aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "/",
         "signature": "/ other",
-        "doc": "Divide the receiver by a number (float division).\n\nAlways returns a Float, even when both operands are integers.\nFor integer (truncating) division, use `div:`.\n\n## Examples\n```beamtalk\n10 / 3        // => 3.3333333333333335\n42 / 7        // => 6.0\n```"
+        "doc": "Divide the receiver by a number (float division).\n\nAlways returns a Float, even when both operands are integers.\nFor integer (truncating) division, use `div:`.\n\n## Examples\n```beamtalk\n10 / 3        // => 3.3333333333333335\n42 / 7        // => 6.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 / aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "div:",
@@ -4459,42 +4459,42 @@
       {
         "selector": "**",
         "signature": "** other",
-        "doc": "Raise the receiver to a power. Same as `raisedTo:`.\n\nAnswers an Integer when the exponent is a non-negative Integer, and a\nFloat otherwise (a negative or Float exponent), never a truncated value.\nA negative base with a fractional exponent raises a structured error.\n\n## Examples\n```beamtalk\n2 ** 10       // => 1024\n3 ** 3        // => 27\n2 ** -1       // => 0.5\n4 ** 0.5      // => 2.0\n```"
+        "doc": "Raise the receiver to a power. Same as `raisedTo:`.\n\nAnswers an Integer when the exponent is a non-negative Integer, and a\nFloat otherwise (a negative or Float exponent), never a truncated value.\nA negative base with a fractional exponent raises a structured error.\n\n## Examples\n```beamtalk\n2 ** 10       // => 1024\n3 ** 3        // => 27\n2 ** -1       // => 0.5\n4 ** 0.5      // => 2.0\n```\nunchecked(other): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
       },
       {
         "selector": "=:=",
         "signature": "=:= other",
-        "doc": "Test strict equality with another integer.\n\n## Examples\n```beamtalk\n42 =:= 42       // => true\n1 =:= 2         // => false\n```"
+        "doc": "Test strict equality with another integer.\n\n## Examples\n```beamtalk\n42 =:= 42       // => true\n1 =:= 2         // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
       },
       {
         "selector": "=/=",
         "signature": "=/= other",
-        "doc": "Test strict inequality with another integer.\n\n## Examples\n```beamtalk\n1 =/= 2         // => true\n42 =/= 42       // => false\n```"
+        "doc": "Test strict inequality with another integer.\n\n## Examples\n```beamtalk\n1 =/= 2         // => true\n42 =/= 42       // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
       },
       {
         "selector": "/=",
         "signature": "/= other",
-        "doc": "Test inequality with another integer.\n\n## Examples\n```beamtalk\n1 /= 2        // => true\n42 /= 42      // => false\n```"
+        "doc": "Test inequality with another integer.\n\n## Examples\n```beamtalk\n1 /= 2        // => true\n42 /= 42      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
       },
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Test if the receiver is less than another integer.\n\n## Examples\n```beamtalk\n1 < 2         // => true\n5 < 3         // => false\n```"
+        "doc": "Test if the receiver is less than another integer.\n\n## Examples\n```beamtalk\n1 < 2         // => true\n5 < 3         // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 < aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">",
         "signature": "> other",
-        "doc": "Test if the receiver is greater than another integer.\n\n## Examples\n```beamtalk\n5 > 3         // => true\n1 > 2         // => false\n```"
+        "doc": "Test if the receiver is greater than another integer.\n\n## Examples\n```beamtalk\n5 > 3         // => true\n1 > 2         // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 > aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "<=",
         "signature": "<= other",
-        "doc": "Test if the receiver is less than or equal to another integer.\n\n## Examples\n```beamtalk\n1 <= 2        // => true\n3 <= 3        // => true\n```"
+        "doc": "Test if the receiver is less than or equal to another integer.\n\n## Examples\n```beamtalk\n1 <= 2        // => true\n3 <= 3        // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 <= aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">=",
         "signature": ">= other",
-        "doc": "Test if the receiver is greater than or equal to another integer.\n\n## Examples\n```beamtalk\n5 >= 3        // => true\n3 >= 3        // => true\n```"
+        "doc": "Test if the receiver is greater than or equal to another integer.\n\n## Examples\n```beamtalk\n5 >= 3        // => true\n3 >= 3        // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 >= aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "negated",
@@ -4559,22 +4559,22 @@
       {
         "selector": "to:do:",
         "signature": "to: end do: block",
-        "doc": "Iterate from the receiver to `end`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 3 do: [:i | Transcript show: i]\n```\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both\nthe pure and the inlined counted-loop path (BT-5235, BT-5215)."
+        "doc": "Iterate from the receiver to `end`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 3 do: [:i | Transcript show: i]\n```\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both\nthe pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).\nunchecked(block): its hand-written behaviour is kept until the Integer/Float wording pass (BT-6212): Interval `do:` forwards its block here, and the error must name the selector the caller sent."
       },
       {
         "selector": "to:by:do:",
         "signature": "to: end by: step do: block",
-        "doc": "Iterate from the receiver to `end` by `step`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 10 by: 3 do: [:i | Transcript show: i]\n```\n\nA step of 0 (or 0.0) raises, and a step or limit that is not a number raises a\n`TypeError`. A literal block that writes an outer local is inlined\nby the compiler as a counted loop; that path raises the same error (BT-5098).\n\nThe step may be any Number: `1 to: 2 by: 0.5 do:` passes 1, 1.5 and 2.0,\nso the block is declared `Block(Number, Object)` (BT-5216). The type\nchecker narrows the parameter to `Integer` when the start and the step\nare both statically `Integer` (BT-5246).\n`to:by:` (which builds an `Interval`) takes an Integer step only.\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`\non both the pure and the inlined counted-loop path (BT-5235, BT-5215)."
+        "doc": "Iterate from the receiver to `end` by `step`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 10 by: 3 do: [:i | Transcript show: i]\n```\n\nA step of 0 (or 0.0) raises, and a step or limit that is not a number raises a\n`TypeError`. A literal block that writes an outer local is inlined\nby the compiler as a counted loop; that path raises the same error (BT-5098).\n\nThe step may be any Number: `1 to: 2 by: 0.5 do:` passes 1, 1.5 and 2.0,\nso the block is declared `Block(Number, Object)` (BT-5216). The type\nchecker narrows the parameter to `Integer` when the start and the step\nare both statically `Integer` (BT-5246).\n`to:by:` (which builds an `Interval`) takes an Integer step only.\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`\non both the pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).\nunchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).\nunchecked(block): its hand-written behaviour is kept until the Integer/Float wording pass (BT-6212): Interval `do:` forwards its block here, and the error must name the selector the caller sent."
       },
       {
         "selector": "to:",
         "signature": "to: stop",
-        "doc": "Return an Interval from the receiver to `stop` with step 1.\n\nAn `Interval` holds integers only, so a `stop` that is not an Integer\n(`1 to: 2.5`) raises a `TypeError` (\"Interval limit must be an Integer\");\n`to:do:` still accepts any Number limit (BT-5245).\n\n## Examples\n```beamtalk\n1 to: 10   // => (1 to: 10)\n```"
+        "doc": "Return an Interval from the receiver to `stop` with step 1.\n\nAn `Interval` holds integers only, so a `stop` that is not an Integer\n(`1 to: 2.5`) raises a `TypeError` (\"Interval limit must be an Integer\");\n`to:do:` still accepts any Number limit (BT-5245).\n\n## Examples\n```beamtalk\n1 to: 10   // => (1 to: 10)\n```\nunchecked(stop): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
       },
       {
         "selector": "to:by:",
         "signature": "to: stop by: step",
-        "doc": "Return an Interval from the receiver to `stop` with the given step.\n\nRaises an error if `step` is zero. An `Interval` holds integers only, so\na step that is not an Integer (`1 to: 2 by: 0.5`) raises a `TypeError`;\nuse `to:by:do:` to loop with a Float step (BT-5217). A `stop` that is not\nan Integer raises a `TypeError` too (\"Interval limit must be an Integer\",\nBT-5245).\n\n## Examples\n```beamtalk\n1 to: 10 by: 2   // => (1 to: 10 by: 2)\n```"
+        "doc": "Return an Interval from the receiver to `stop` with the given step.\n\nRaises an error if `step` is zero. An `Interval` holds integers only, so\na step that is not an Integer (`1 to: 2 by: 0.5`) raises a `TypeError`;\nuse `to:by:do:` to loop with a Float step (BT-5217). A `stop` that is not\nan Integer raises a `TypeError` too (\"Interval limit must be an Integer\",\nBT-5245).\n\n## Examples\n```beamtalk\n1 to: 10 by: 2   // => (1 to: 10 by: 2)\n```\nunchecked(stop): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).\nunchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
       },
       {
         "selector": "asFloat",
@@ -4689,7 +4689,7 @@
       {
         "selector": "raisedTo:",
         "signature": "raisedTo: exponent",
-        "doc": "Raise the receiver to the power of `exponent`.\n\nReturns Integer when the exponent is a non-negative Integer,\nFloat otherwise (negative or Float exponent).\n\n## Examples\n```beamtalk\n2 raisedTo: 10    // => 1024\n2 raisedTo: -1    // => 0.5\n```"
+        "doc": "Raise the receiver to the power of `exponent`.\n\nReturns Integer when the exponent is a non-negative Integer,\nFloat otherwise (negative or Float exponent).\n\n## Examples\n```beamtalk\n2 raisedTo: 10    // => 1024\n2 raisedTo: -1    // => 0.5\n```\nunchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
       },
       {
         "selector": "parse:radix:",

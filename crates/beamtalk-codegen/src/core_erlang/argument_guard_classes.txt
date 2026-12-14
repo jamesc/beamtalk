@@ -8,9 +8,13 @@
 # file), and is permanent: classes the probe does not cover stay off it
 # indefinitely.
 #
-# BT-6210 (phase 5a): String, Symbol, Binary, Regex, Json, Digest (the probe covers
-# all six, instance and class side). `native:` actors (Subprocess, ReactiveSubprocess) are out of v1
-# and must not be listed.
+# The migrated classes, one PR each:
+#   BT-6210 (phase 5a): String, Symbol, Binary, Regex, Json, Digest (the probe
+#     covers all six, instance and class side).
+#   BT-6188 (phase 5b): Integer, Float (the `badarith` rows; the rest of their
+#     wording is BT-6212).
+# A class not listed generates no check, so its `.core` is unchanged. `native:`
+# actors (Subprocess, ReactiveSubprocess) are out of v1 and must not be listed.
 
 String
 Symbol
@@ -18,3 +22,5 @@ Binary
 Regex
 Json
 Digest
+Integer
+Float

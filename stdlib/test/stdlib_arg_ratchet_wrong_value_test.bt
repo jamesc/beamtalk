@@ -965,12 +965,34 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv roundTo: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Float `truncateTo:`, parameter `quantum` :: `Number`, passed String "bad".
   testFloatTruncateToP1 =>
     recv := self id: 2.5
     x0 := self id: "bad"
     call := [recv truncateTo: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Float `atan2:`, parameter `other` :: `Number`, passed String "bad".
+  testFloatAtan2P1 =>
+    recv := self id: 2.5
+    x0 := self id: "bad"
+    call := [recv atan2: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Float `raisedTo:`, parameter `exponent` :: `Number`, passed String "bad".
+  testFloatRaisedToP1 =>
+    recv := self id: 2.5
+    x0 := self id: "bad"
+    call := [recv raisedTo: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
 
@@ -982,6 +1004,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv parse: x0 radix: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer class `parse:radix:`, parameter `base` :: `Integer`, passed String "bad".
   testIntegerClassParseRadixP2 =>
@@ -991,6 +1015,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv parse: x0 radix: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `div:`, parameter `other` :: `Integer`, passed String "bad".
   testIntegerDivP1 =>
@@ -999,6 +1025,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv div: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `%`, parameter `other` :: `Number`, passed String "bad".
   testIntegerOpModP1 =>
@@ -1007,6 +1035,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv % x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `**`, parameter `other` :: `Number`, passed String "bad".
   testIntegerOpTimesTimesP1 =>
@@ -1023,6 +1053,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv roundTo: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `truncateTo:`, parameter `quantum` :: `Number`, passed String "bad".
   testIntegerTruncateToP1 =>
@@ -1031,6 +1063,18 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv truncateTo: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Integer `timesRepeat:`, parameter `block` :: `Block(R)`, passed Integer 42.
+  testIntegerTimesRepeatP1 =>
+    recv := self id: 5
+    x0 := self id: 42
+    call := [recv timesRepeat: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `to:do:`, parameter `end` :: `Integer`, passed String "bad".
   testIntegerToDoP1 =>
@@ -1104,6 +1148,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv bitAnd: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `bitOr:`, parameter `other` :: `Integer`, passed String "bad".
   testIntegerBitOrP1 =>
@@ -1112,6 +1158,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv bitOr: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `bitXor:`, parameter `other` :: `Integer`, passed String "bad".
   testIntegerBitXorP1 =>
@@ -1120,6 +1168,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv bitXor: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `bitShift:`, parameter `n` :: `Integer`, passed String "bad".
   testIntegerBitShiftP1 =>
@@ -1128,6 +1178,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv bitShift: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `gcd:`, parameter `other` :: `Integer`, passed String "bad".
   testIntegerGcdP1 =>
@@ -1136,12 +1188,24 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv gcd: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `lcm:`, parameter `other` :: `Integer`, passed String "bad".
   testIntegerLcmP1 =>
     recv := self id: 5
     x0 := self id: "bad"
     call := [recv lcm: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Integer `raisedTo:`, parameter `exponent` :: `Number`, passed String "bad".
+  testIntegerRaisedToP1 =>
+    recv := self id: 5
+    x0 := self id: "bad"
+    call := [recv raisedTo: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
 

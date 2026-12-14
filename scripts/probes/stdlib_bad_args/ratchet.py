@@ -337,14 +337,17 @@ TestCase subclass: StdlibArgRatchetValidValueTest
 
   valueOf: v => "ok:" ++ v class printString ++ "=" ++ v printString
 """]
+    # a parameter named by `@unchecked(param)` is not guarded, even in a migrated class
+    exempt = {(m.cls, m.class_side, m.selector, p) for m in all_methods(STDLIB_SRC) for p in m.unchecked}
     for c in valid_cases:
         b = baseline["valid"].get(c["key"])
         if not b:
             continue
+        unchecked = (c["class"], c["class_side"], c["selector"], c["param"]) in exempt
         if c["alt_head"] not in EXPECTED_TO_CHANGE and b["status"] != "ok":
             continue  # rejected today: nothing to keep; an improvement is not a failure
         n = nm.name(c, "With" + re.sub(r"[^A-Za-z0-9]", "", c["alt"].title())[:14])
-        if c["alt_head"] in EXPECTED_TO_CHANGE:
+        if c["alt_head"] in EXPECTED_TO_CHANGE and not unchecked:
             if c["class"] in migrated:
                 expected = f"error:{TYPE_ERROR}"
                 label = (f"EXPECTED TO CHANGE (ADR 0160 decision 6): {c['class']} is migrated, so a non-block "

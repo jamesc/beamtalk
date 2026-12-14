@@ -23,23 +23,25 @@ Limits: one wrong value per parameter, so a method that checks some wrong types 
 * 49 calls are silently accepted. Equality (`=:=`, `/=`) accepting anything is by design. The rest are lazy evaluation: `true or: 42`, `false ifTrue: 42`, `nil ifNotNil: 42` return normally because the argument is never used on that receiver's path.
 * Incidental: program arguments passed to `main:` are documented as `List(String)` but arrive as `Binary` (`s class` is `Binary`, and `"case" ++ s` fails). Not investigated further.
 
+**Deliberate narrowing (BT-6188).** `Integer`/`Float` `roundTo:`, `truncateTo:` and `Float atan2:` take a `Number` that is only used as a primitive number, so they are guarded with `is_number`. A user numeric type that reached them only through the `/` and `*` reflected hooks (ADR 0116) is now rejected with a `type_error` (these rows already raised `type_error` before; only the wording and `form` change, ADR 0160 decision 6).
+
 <!-- BEGIN GENERATED (report.py) -->
 
 ## Counts
 
-Typed parameters probed: **341** (of 1082 typed parameters in `stdlib/src`).
+Typed parameters probed: **343** (of 1082 typed parameters in `stdlib/src`).
 
 | Outcome | Count |
 |---|---:|
-| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 58 |
-| Structured error, any other wording | 175 |
+| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 74 |
+| Structured error, any other wording | 174 |
 | &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 92 |
-| Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 59 |
+| Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 46 |
 | Silently accepted (a result came back) | 49 |
 | Probe crashed / hung the node | 0 |
-| Skipped (parameters) | 741 |
+| Skipped (parameters) | 739 |
 
-The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 92 of the 233 structured errors; rows in it count as "other wording" until a class PR re-words them.
+The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 92 of the 248 structured errors; rows in it count as "other wording" until a class PR re-words them.
 
 ### Coverage split and exemptions
 
@@ -47,12 +49,12 @@ The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' o
 
 | Outcome | callee-reachable | call-site lowered | Exempt (of both) |
 |---|---:|---:|---:|
-| correct | 57 | 1 | 0 |
-| inconsistent | 117 | 58 | 18 |
-| raw | 30 | 29 | 1 |
-| accepted | 23 | 26 | 21 |
+| correct | 72 | 2 | 0 |
+| inconsistent | 116 | 58 | 46 |
+| raw | 18 | 28 | 1 |
+| accepted | 23 | 26 | 27 |
 | crash | 0 | 0 | 0 |
-| **all** | 227 | 114 | 40 |
+| **all** | 229 | 114 | 74 |
 
 ## Raw Erlang errors a user can reach
 
@@ -110,33 +112,13 @@ Surfaces as: `#runtime_error` “{badfun,42}” ×12
 | UndefinedObject | `ifNil:ifNotNil:` | nilBlock | `Block(R)` | Integer 42 |
 | UndefinedObject | `ifNotNil:ifNil:` | nilBlock | `Block(R)` | Integer 42 |
 
-### `badarith` — 12
+### `badarg` — 5
 
-Surfaces as: `#type_error` “bad arithmetic operation” ×12
-
-| Class | Selector | Parameter | Declared | Passed |
-|---|---|---|---|---|
-| Float | `roundTo:` | quantum | `Number` | String "bad" |
-| Float | `truncateTo:` | quantum | `Number` | String "bad" |
-| Integer | `div:` | other | `Integer` | String "bad" |
-| Integer | `%` | other | `Number` | String "bad" |
-| Integer | `roundTo:` | quantum | `Number` | String "bad" |
-| Integer | `truncateTo:` | quantum | `Number` | String "bad" |
-| Integer | `bitAnd:` | other | `Integer` | String "bad" |
-| Integer | `bitOr:` | other | `Integer` | String "bad" |
-| Integer | `bitXor:` | other | `Integer` | String "bad" |
-| Integer | `bitShift:` | n | `Integer` | String "bad" |
-| Integer | `gcd:` | other | `Integer` | String "bad" |
-| Integer | `lcm:` | other | `Integer` | String "bad" |
-
-### `badarg` — 6
-
-Surfaces as: `#argument_error` “invalid argument” ×6
+Surfaces as: `#argument_error` “invalid argument” ×5
 
 | Class | Selector | Parameter | Declared | Passed |
 |---|---|---|---|---|
 | Block | `valueWithArguments:` | args | `List` | Integer 42 |
-| Float | `atan2:` | other | `Number` | String "bad" |
 | Object | `perform:` | selector | `Symbol` | Integer 42 |
 | Object | `perform:withArguments:` | selector | `Symbol` | Integer 42 |
 | Tuple class | `withAll:` | list | `List` | Integer 42 |
@@ -222,11 +204,11 @@ Structured errors, message normalised (quoted selectors → `'<sel>'`, class nam
 | Count | Kind | Wording | Example (class selector) | Example message |
 |---:|---|---|---|---|
 | 92 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
-| 63 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
-| 29 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `do:` | Argument 1 of 'do:' on Binary expects Block, got Integer |
-| 17 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Binary `deserialize:` | Argument 1 of 'deserialize:' on Binary class expects Binary, got Integer |
+| 62 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
+| 43 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `do:` | Argument 1 of 'do:' on Binary expects Block, got Integer |
+| 18 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Binary `deserialize:` | Argument 1 of 'deserialize:' on Binary class expects Binary, got Integer |
 | 8 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `part:size:` | Argument 2 of 'part:size:' on Binary expects Integer, got String |
-| 3 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class>, got <Class>` | Digest `hmacSha256:key:` | Argument 2 of 'hmacSha256:key:' on Digest class expects Binary, got Integer |
+| 4 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class>, got <Class>` | Digest `hmacSha256:key:` | Argument 2 of 'hmacSha256:key:' on Digest class expects Binary, got Integer |
 | 3 | `#immutable_value` | `<Class> call '<sel>' on <Class> (immutable value)` | Object `fieldAt:` | Cannot call 'fieldAt:' on Integer (immutable value) |
 | 2 | `#type_error` | `<Class>>><: cannot order a <Class> against <Class>` | Bag `add:withCount:` | String>><: cannot order a String against Integer |
 | 2 | `#type_error` | `<Class>>>>: cannot order a <Class> against <Class>` | Collection `parallelCollect:maxConcurrency:` | String>>>: cannot order a String against Integer |
@@ -248,12 +230,11 @@ Raw Erlang errors surface with these messages:
 |---:|---|---|
 | 26 | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk |
 | 12 | `#runtime_error` | {badfun,42} |
-| 12 | `#type_error` | bad arithmetic operation |
-| 6 | `#argument_error` | invalid argument |
+| 5 | `#argument_error` | invalid argument |
 | 2 | `#internal_error` | internal error (case_clause) - this is a bug in Beamtalk |
 | 1 | `#type_error` | expected a Dictionary but got a non-map value |
 
-In 8 of the 92 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
+In 10 of the 92 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
 
 | Class | Called | Message says |
 |---|---|---|
@@ -262,6 +243,8 @@ In 8 of the 92 `Type error in '…' on …` messages the quoted selector is not 
 | DateTime | `sameInstant:` | `=:=` |
 | DateTime | `differentInstant:` | `=:=` |
 | Duration | `<=` | `=<` |
+| Float | `raisedTo:` | `**` |
+| Integer | `raisedTo:` | `**` |
 | Set | `withAll:` | `fromList:` |
 | Set | `new:` | `fromList:` |
 | Uuid | `<=` | `=<` |
@@ -312,19 +295,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Dictionary | `doWithKey:` | block | `Block(K, V, Object)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
 | Dictionary | `keysAndValuesDo:` | block | `Block(K, V, Object)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
 | Dictionary | `merge:` | other | `Dictionary(K, V)` | Integer 42 | raw | callee-reachable |  | `#type_error` | expected a Dictionary but got a non-map value — reason `{#badmap, 42}` |
-| Float | `atan2:` | other | `Number` | String "bad" | raw | callee-reachable |  | `#argument_error` | invalid argument — reason `#badarg` |
-| Float | `roundTo:` | quantum | `Number` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Float | `truncateTo:` | quantum | `Number` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `%` | other | `Number` | String "bad" | raw | call-site lowered |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `bitAnd:` | other | `Integer` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `bitOr:` | other | `Integer` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `bitShift:` | n | `Integer` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `bitXor:` | other | `Integer` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `div:` | other | `Integer` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `gcd:` | other | `Integer` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `lcm:` | other | `Integer` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `roundTo:` | quantum | `Number` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
-| Integer | `truncateTo:` | quantum | `Number` | String "bad" | raw | callee-reachable |  | `#type_error` | bad arithmetic operation — reason `#badarith` |
 | Interval | `collect:` | block | `Block(Integer, R)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
 | Interval | `reject:` | block | `Block(Integer, Boolean)` | Integer 42 | raw | callee-reachable |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
 | Interval | `select:` | block | `Block(Integer, Boolean)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
@@ -371,12 +341,12 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | False | `ifFalse:ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
 | False | `ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: False |
 | False | `ifTrue:ifFalse:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
-| Float | `/=` | other | `Number` | String "bad" | accepted | call-site lowered |  |  | result: True |
-| Float | `=/=` | other | `Number` | String "bad" | accepted | call-site lowered |  |  | result: True |
-| Float | `=:=` | other | `Number` | String "bad" | accepted | call-site lowered |  |  | result: False |
-| Integer | `/=` | other | `Number` | String "bad" | accepted | call-site lowered |  |  | result: True |
-| Integer | `=/=` | other | `Number` | String "bad" | accepted | call-site lowered |  |  | result: True |
-| Integer | `=:=` | other | `Number` | String "bad" | accepted | call-site lowered |  |  | result: False |
+| Float | `/=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: True |
+| Float | `=/=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: True |
+| Float | `=:=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: False |
+| Integer | `/=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: True |
+| Integer | `=/=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: True |
+| Integer | `=:=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: False |
 | List | `detect:ifNone:` | default | `Block(T)` | Integer 42 | accepted | call-site lowered |  |  | result: Integer |
 | List class | `new:` | elements | `List(E)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
 | List class | `withAll:` | list | `List(E)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
@@ -482,35 +452,34 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | False | `ifFalse:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | False | `ifFalse:ifTrue:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | False | `ifTrue:ifFalse:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| Float | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'timesFromNumber:' |
-| Float | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#type_error` | Type error in '**' on Number |
-| Float | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'plusFromNumber:' |
-| Float | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'minusFromNumber:' |
-| Float | `/` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'divFromNumber:' |
-| Float | `<` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'lessThanFromNumber:' |
-| Float | `<=` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
-| Float | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
-| Float | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
-| Integer | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'timesFromNumber:' |
-| Integer | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#type_error` | Type error in '**' on Number |
-| Integer | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'plusFromNumber:' |
-| Integer | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'minusFromNumber:' |
-| Integer | `/` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'divFromNumber:' |
-| Integer | `<` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'lessThanFromNumber:' |
-| Integer | `<=` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
-| Integer | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
-| Integer | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered |  | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
-| Integer class | `parse:radix:` | text | `Binary` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'parse:radix:' on Integer |
-| Integer class | `parse:radix:` | base | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'parse:radix:' on Integer |
-| Integer | `timesRepeat:` | block | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| Integer | `to:` | stop | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Interval limit must be an Integer |
-| Integer | `to:by:` | stop | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Interval limit must be an Integer |
-| Integer | `to:by:` | step | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Interval step must be an Integer |
-| Integer | `to:by:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Interval limit must be a number |
-| Integer | `to:by:do:` | step | `Number` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Interval step must be a number |
-| Integer | `to:by:do:` | block | `Block(Number, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Integer | `to:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Interval limit must be a number |
-| Integer | `to:do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
+| Float | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'timesFromNumber:' |
+| Float | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#type_error` | Type error in '**' on Number |
+| Float | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'plusFromNumber:' |
+| Float | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'minusFromNumber:' |
+| Float | `/` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'divFromNumber:' |
+| Float | `<` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'lessThanFromNumber:' |
+| Float | `<=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
+| Float | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
+| Float | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
+| Float | `raisedTo:` | exponent | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Type error in '**' on Number |
+| Integer | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'timesFromNumber:' |
+| Integer | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#type_error` | Type error in '**' on Number |
+| Integer | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'plusFromNumber:' |
+| Integer | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'minusFromNumber:' |
+| Integer | `/` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'divFromNumber:' |
+| Integer | `<` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'lessThanFromNumber:' |
+| Integer | `<=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
+| Integer | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
+| Integer | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
+| Integer | `raisedTo:` | exponent | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Type error in '**' on Number |
+| Integer | `to:` | stop | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be an Integer |
+| Integer | `to:by:` | stop | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be an Integer |
+| Integer | `to:by:` | step | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval step must be an Integer |
+| Integer | `to:by:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be a number |
+| Integer | `to:by:do:` | step | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval step must be a number |
+| Integer | `to:by:do:` | block | `Block(Number, Object)` | Integer 42 | inconsistent | callee-reachable | unchecked | `#does_not_understand` | Integer does not understand 'value:' |
+| Integer | `to:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be a number |
+| Integer | `to:do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable | unchecked | `#does_not_understand` | Integer does not understand 'value:' |
 | Interval | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>>>=: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Interval | `do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | List | `++` | other | `List(E)` | Integer 42 | inconsistent | call-site lowered |  | `#runtime_error` | {bad_generator,42} — reason `{#bad_generator, 42}` |
@@ -596,6 +565,22 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Digest class | `md5:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'md5:' on Digest class expects Binary, got Integer |
 | Digest class | `sha256:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'sha256:' on Digest class expects Binary, got Integer |
 | Digest class | `sha512:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'sha512:' on Digest class expects Binary, got Integer |
+| Float | `atan2:` | other | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'atan2:' on Float expects Number, got String |
+| Float | `roundTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'roundTo:' on Float expects Number, got String |
+| Float | `truncateTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'truncateTo:' on Float expects Number, got String |
+| Integer | `%` | other | `Number` | String "bad" | correct | call-site lowered |  | `#type_error` | Argument 1 of '%' on Integer expects Number, got String |
+| Integer | `bitAnd:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitAnd:' on Integer expects Integer, got String |
+| Integer | `bitOr:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitOr:' on Integer expects Integer, got String |
+| Integer | `bitShift:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitShift:' on Integer expects Integer, got String |
+| Integer | `bitXor:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitXor:' on Integer expects Integer, got String |
+| Integer | `div:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'div:' on Integer expects Integer, got String |
+| Integer | `gcd:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'gcd:' on Integer expects Integer, got String |
+| Integer | `lcm:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'lcm:' on Integer expects Integer, got String |
+| Integer class | `parse:radix:` | text | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parse:radix:' on Integer class expects Binary, got Int… |
+| Integer class | `parse:radix:` | base | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'parse:radix:' on Integer class expects Integer, got St… |
+| Integer | `roundTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'roundTo:' on Integer expects Number, got String |
+| Integer | `timesRepeat:` | block | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'timesRepeat:' on Integer expects Block, got Integer |
+| Integer | `truncateTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'truncateTo:' on Integer expects Number, got String |
 | Json class | `parse:` | jsonString | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parse:' on Json class expects Binary, got Integer |
 | Regex class | `from:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'from:' on Regex class expects Binary, got Integer |
 | Regex class | `from:options:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'from:options:' on Regex class expects Binary, got Inte… |
@@ -642,9 +627,9 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | 53 | no clearly wrong value (Object / Dynamic / type variable) | Array, Bag, Binary, Block, Collection, DateTime, Dictionary, Duration, Json, List, Object, Queue, Regex, Result, Set, Tuple, Uuid, Value |
 | 34 | class mutation | Behaviour, Protocol |
 | 32 | file system | File, FileHandle |
-| 29 | selector suggests blocking / process / I/O behaviour | AnnouncementNavigation, Block, Collection, Exception, Float, Integer, Number, OS, RetryPolicy, String |
 | 29 | no safe fixture receiver | BindingsView, Bitstring, JsonMapping, ProtoObject, RetryPolicy |
 | 29 | VM-global tables | Ets |
+| 27 | selector suggests blocking / process / I/O behaviour | AnnouncementNavigation, Block, Collection, Exception, Integer, Number, OS, RetryPolicy, String |
 | 26 | defines classes | ClassBuilder |
 | 25 | supervision tree | SupervisionSpec, SupervisionTree |
 | 21 | starts OS processes | ReactiveSubprocess, Subprocess |

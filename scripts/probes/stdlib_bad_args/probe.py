@@ -58,7 +58,7 @@ SKIP_CLASS = {
 }
 SKIP_SELECTOR = re.compile(
     r"(wait|sleep|delay|halt|exit|kill|receive|accept|listen|connect|spawn|stop|start|shutdown|crash|monitor|"
-    r"link|register|subscribe|trace|^signal|^raise|^pass$|^retry|^ensure|^on:do:|^ifCurtailed|^fork|^await|^run)",
+    r"link|register|subscribe|trace|^signal|^raise(?!dTo)|^pass$|^retry|^ensure|^on:do:|^ifCurtailed|^fork|^await|^run)",
     re.I,
 )
 

@@ -663,17 +663,22 @@
    "status": "error"
   },
   "Float>>atan2: #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
-  "Float>>roundTo: #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
+  "Float>>raisedTo: #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "other",
    "kind": "#type_error",
    "status": "error"
   },
+  "Float>>roundTo: #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Float>>truncateTo: #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -688,7 +693,7 @@
    "status": "ok"
   },
   "Integer>>% #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -752,15 +757,20 @@
    "kind": "#does_not_understand",
    "status": "error"
   },
-  "Integer>>roundTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
+  "Integer>>raisedTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "other",
    "kind": "#type_error",
    "status": "error"
   },
+  "Integer>>roundTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Integer>>timesRepeat: #0 on 5 ~ user object implementing value": {
-   "class": "UndefinedObject",
-   "display": "nil",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Integer>>to:by:do: #1 on 5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "other",
@@ -778,7 +788,7 @@
    "status": "ok"
   },
   "Integer>>truncateTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2280,32 +2290,37 @@
    "status": "error"
   },
   "Float>>atan2: #0 on 2.5": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Float>>raisedTo: #0 on 2.5": {
    "form": "other",
-   "kind": "#argument_error",
+   "kind": "#type_error",
    "status": "error"
   },
   "Float>>roundTo: #0 on 2.5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Float>>truncateTo: #0 on 2.5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer class>>parse:radix: #0 on Integer": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer class>>parse:radix: #1 on Integer": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>% #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2370,48 +2385,53 @@
    "status": "error"
   },
   "Integer>>bitAnd: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>bitOr: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>bitShift: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>bitXor: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>div: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>gcd: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>lcm: #0 on 5": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Integer>>raisedTo: #0 on 5": {
    "form": "other",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>roundTo: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>timesRepeat: #0 on 5": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Integer>>to: #0 on 5": {
@@ -2455,7 +2475,7 @@
    "status": "error"
   },
   "Integer>>truncateTo: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
