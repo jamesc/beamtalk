@@ -114,6 +114,7 @@ foreign_pid_is_away_even_with_cell_test() ->
 %% A cell holding another actor's state (stored by a nested away
 %% `super_send/5`) never counts as home, even for the process that runs in:
 %% the host actor reads its capture, and its writes raise.
+%% White-box: plants the `'$bt_actor_state'` process-dictionary cell owned by another actor, which only an away `super_send/5` entry creates.
 foreign_owned_cell_is_away_for_the_host_test() ->
     with_cell(#{x => host}, fun() ->
         Host = self_obj(),
@@ -142,6 +143,7 @@ foreign_owned_cell_is_away_for_the_host_test() ->
         end
     end).
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell so the next case starts without one.
 store_without_a_cell_claims_the_caller_test() ->
     ?assertEqual(undefined, beamtalk_actor_state:cell_owner()),
     beamtalk_actor_state:store(#{x => 1}),
@@ -340,6 +342,7 @@ commit_for_another_pid_answers_the_carried_state_test() ->
 commit_without_a_cell_answers_the_carried_state_test() ->
     ?assertEqual(#{n => 0}, beamtalk_actor_state:commit(self_obj(), #{n => 0})).
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell `call_foreign` leaves, so the next case starts without one.
 call_foreign_stores_the_state_and_answers_the_funs_answer_test() ->
     State = #{n => 1},
     Fun = fun(Arg) -> {reply, {saw, beamtalk_actor_state:take(), Arg}, State} end,
@@ -352,6 +355,7 @@ call_foreign_stores_the_state_and_answers_the_funs_answer_test() ->
         erlang:erase('$bt_actor_state')
     end.
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell `call_foreign` leaves, so the next case starts without one.
 call_foreign_passes_an_error_answer_through_test() ->
     try
         ?assertEqual(
@@ -362,6 +366,7 @@ call_foreign_passes_an_error_answer_through_test() ->
         erlang:erase('$bt_actor_state')
     end.
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell `call_foreign` leaves, so the next case starts without one.
 call_foreign_accepts_a_native_that_reads_a_blocks_writes_back_test() ->
     State = #{n => 1},
     %% a native that ran a block (the block wrote the cell) answers the cell's state
@@ -375,6 +380,7 @@ call_foreign_accepts_a_native_that_reads_a_blocks_writes_back_test() ->
         erlang:erase('$bt_actor_state')
     end.
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell `call_foreign` leaves, so the next case starts without one.
 call_foreign_adopts_the_cell_when_the_answer_is_the_entry_state_test() ->
     State = #{n => 1},
     %% a block the callee ran wrote the cell, but the callee answers the state it was
@@ -389,6 +395,7 @@ call_foreign_adopts_the_cell_when_the_answer_is_the_entry_state_test() ->
         erlang:erase('$bt_actor_state')
     end.
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell `call_foreign` leaves, so the next case starts without one.
 call_foreign_adopts_the_cell_for_other_answer_shapes_test() ->
     State = #{n => 1},
     Write = fun() -> beamtalk_actor_state:store(#{n => 2}) end,
@@ -419,6 +426,7 @@ call_foreign_adopts_the_cell_for_other_answer_shapes_test() ->
         erlang:erase('$bt_actor_state')
     end.
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell `call_foreign` leaves, so the next case starts without one.
 call_foreign_passes_the_answer_through_when_the_cell_is_unchanged_test() ->
     State = #{n => 1},
     try
@@ -434,6 +442,7 @@ call_foreign_passes_the_answer_through_when_the_cell_is_unchanged_test() ->
         erlang:erase('$bt_actor_state')
     end.
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell `call_foreign` leaves, so the next case starts without one.
 call_foreign_accepts_an_answer_equal_to_the_cell_test() ->
     State = #{n => 1},
     %% a compiled callee that stored a version and threaded the same version
@@ -447,6 +456,7 @@ call_foreign_accepts_an_answer_equal_to_the_cell_test() ->
         erlang:erase('$bt_actor_state')
     end.
 
+%% White-box: clears the `'$bt_actor_state'` process-dictionary cell `call_foreign` leaves, so the next case starts without one.
 call_foreign_raises_a_conflict_when_both_the_answer_and_the_cell_changed_test() ->
     State = #{n => 1},
     Fun = fun() ->

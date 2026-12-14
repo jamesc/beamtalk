@@ -71,6 +71,7 @@ heir_option_names_heir() ->
     ?assert(is_pid(HeirPid)),
     ?assertEqual([{heir, HeirPid, undefined}], beamtalk_ets_heir:heir_option()).
 
+%% White-box: uses the runtime table name `beamtalk_class_metadata` as a scratch table the test creates, to pin that rows survive the owner's death via the heir; bare rows, so no metadata API applies.
 owner_death_survives_without_supervisor_message() ->
     HeirPid = whereis(beamtalk_ets_heir),
     with_supervisor_receive_trace(fun() ->
@@ -146,6 +147,7 @@ adopt_owned_tables_sets_heir() ->
     ets:delete(Anon),
     delete_test_table().
 
+%% White-box: uses the runtime table name `beamtalk_class_metadata` as a scratch table the test creates, to pin that `ensure_shared_table` keeps rows and adds an heir; bare rows, so no metadata API applies.
 ensure_shared_table_creates_then_adopts() ->
     HeirPid = whereis(beamtalk_ets_heir),
     Opts = [named_table, public, set],
@@ -189,6 +191,7 @@ ensure_shared_table_tolerates_race() ->
     ?assertEqual(lists:duplicate(20, ok), Results),
     ?assertNotEqual(undefined, ets:whereis(?TABLE)).
 
+%% White-box: drops the scratch `beamtalk_class_metadata` table the test created itself; it pins that `ensure_table` skips the heir call for an owned table.
 ensure_table_owned_skips_heir_call() ->
     HeirPid = whereis(beamtalk_ets_heir),
     ?TABLE = ets:new(?TABLE, [named_table, public, set]),
@@ -203,6 +206,7 @@ ensure_table_owned_skips_heir_call() ->
         ets:delete(?TABLE)
     end.
 
+%% White-box: uses the runtime table name `beamtalk_class_metadata` as a scratch table the test creates, to pin that rows survive an owner crash and are reclaimed; bare rows, so no metadata API applies.
 ensure_table_creates_then_reclaims() ->
     HeirPid = whereis(beamtalk_ets_heir),
     Parent = self(),
@@ -353,6 +357,7 @@ wait_for_restart(Name, OldPid) ->
     ok = beamtalk_test_wait:sync(Pid),
     Pid.
 
+%% White-box: drops the scratch `beamtalk_class_metadata` table the heir tests create themselves.
 delete_test_table() ->
     case ets:info(?TABLE) of
         undefined -> ok;

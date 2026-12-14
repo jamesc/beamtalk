@@ -51,6 +51,7 @@ quiet_setup() ->
     ok = beamtalk_telemetry:disable_dispatch_events(),
     ok.
 
+%% White-box: erases the `'$beamtalk_trace_id'` / `'$beamtalk_span_id'` / `'$beamtalk_parent_span_id'` process-dictionary keys that dispatch propagates, so no causal context leaks into the next test.
 cleanup(_State) ->
     ok = beamtalk_telemetry:disable_dispatch_events(),
     ok = beamtalk_telemetry:disable_lifecycle_events(),
@@ -91,6 +92,7 @@ start_counter(InitialValue) ->
 %% Test: sync_send emits telemetry stop event
 %%====================================================================
 
+%% White-box: the cases are about the causal context the runtime carries in the `'$beamtalk_trace_id'` / `'$beamtalk_span_id'` / `'$beamtalk_parent_span_id'` / `'$beamtalk_trace_ctx'` process-dictionary keys; they read and clear those keys because the ids have no public accessor.
 sync_send_emits_stop_event_test_() ->
     {foreach, fun setup/0, fun cleanup/1, [
         ?_test(begin

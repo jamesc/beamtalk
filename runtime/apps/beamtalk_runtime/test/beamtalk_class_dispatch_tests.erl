@@ -646,6 +646,7 @@ spawn_sink() ->
 %% No `beamtalk_entry_group_leader` seeded (every path except the `run-entry`
 %% op): the class gen_server keeps its own group leader, so nothing about where
 %% existing callers' output goes changes.
+%% White-box: clears the `beamtalk_entry_group_leader` process-dictionary key `class_send` adopts, to test the default.
 test_class_send_keeps_group_leader_by_default() ->
     erase(beamtalk_entry_group_leader),
     with_group_leader_probe_class('BT2963DefaultGlTest', fun(Pid) ->
@@ -659,6 +660,7 @@ test_class_send_keeps_group_leader_by_default() ->
 %% With the key seeded, the method body runs under the caller's sink — the whole
 %% point, since `Console` resolves `standard_io` to the group leader — and still
 %% sees the key, so a nested class-method call re-propagates it.
+%% White-box: plants the `beamtalk_entry_group_leader` process-dictionary key `class_send` adopts; no public setter.
 test_class_send_adopts_entry_group_leader() ->
     Sink = spawn_sink(),
     try
@@ -677,6 +679,7 @@ test_class_send_adopts_entry_group_leader() ->
 %% The adoption lasts exactly one call: afterwards the class gen_server is back
 %% on its original group leader, so a later call from a *different* session (or
 %% after the sink dies) is unaffected.
+%% White-box: plants the `beamtalk_entry_group_leader` process-dictionary key `class_send` adopts and restores; no public setter.
 test_class_send_restores_group_leader() ->
     Sink = spawn_sink(),
     try
@@ -702,6 +705,7 @@ test_class_send_restores_group_leader() ->
 %% A sink that died before the call (client disconnected mid-dispatch) must not
 %% take the class gen_server down with it: `group_leader/2` raises badarg on a
 %% dead pid, so the swap is skipped and the method runs under the original.
+%% White-box: plants a dead `beamtalk_entry_group_leader` process-dictionary entry to pin that `class_send` ignores it.
 test_class_send_ignores_dead_entry_group_leader() ->
     Dead = spawn_sink(),
     Ref = monitor(process, Dead),
@@ -740,6 +744,7 @@ self_class_name_test_() ->
 
 %% beamtalk_class_name in the process dictionary, but no module: the
 %% self-instantiation fallback error names that class.
+%% White-box: plants the `beamtalk_class_name` process-dictionary key the self-instantiation fallback error reads.
 test_class_name_from_dictionary() ->
     ClassName = 'BT4892DictNameTestClass',
     put(beamtalk_class_name, ClassName),
@@ -1327,6 +1332,7 @@ class_send_self_instantiation_error_test_() ->
         ]
     ].
 
+%% White-box: plants and clears the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys that a class process's self-instantiation reads.
 class_send_self_instantiation_error_case(Selector, Args, Precondition) ->
     lists:foreach(
         fun
@@ -1545,6 +1551,7 @@ class_send_self_instantiation_new_dispatch_test_() ->
             fun test_self_instantiation_spawn_branch/0}
     ]}.
 
+%% White-box: plants the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys that a class process's self-instantiation reads.
 test_self_instantiation_new_branch() ->
     put(beamtalk_class_name, 'BT1981SelfInstNew'),
     put(beamtalk_class_module, bt1981_nonexistent_module),
@@ -1565,6 +1572,7 @@ test_self_instantiation_new_branch() ->
         erase(beamtalk_class_is_abstract)
     end.
 
+%% White-box: plants the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys that a class process's self-instantiation reads.
 test_self_instantiation_spawn_branch() ->
     put(beamtalk_class_name, 'BT1981SelfInstSpawn'),
     put(beamtalk_class_module, bt1981_nonexistent_module),
