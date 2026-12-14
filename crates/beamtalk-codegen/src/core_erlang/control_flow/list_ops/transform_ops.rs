@@ -19,6 +19,7 @@ impl CoreErlangGenerator {
     /// The unthreaded form of a list selector: bind the receiver and the
     /// callable, then `case is_list(L)` picks `list_branch` for a list and a
     /// runtime send of `selector` for anything else.
+    #[allow(clippy::too_many_arguments)] // the pieces of one list-op footer
     fn list_selector_case_doc(
         &self,
         list_var: String,

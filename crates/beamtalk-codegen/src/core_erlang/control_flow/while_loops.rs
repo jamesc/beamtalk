@@ -197,6 +197,7 @@ impl CoreErlangGenerator {
     /// cell-mode method. Any other condition or body keeps the per-iteration
     /// `let _CondFun = fun () -> .. in case apply _CondFun ()` /
     /// `let _BodyFun = fun () -> .. in let _ = apply _BodyFun ()` form.
+    #[allow(clippy::too_many_lines)] // one loop shape, with its ADR 0160 entry check
     fn generate_while_simple(
         &mut self,
         condition: &Expression,
