@@ -125,9 +125,15 @@ TestCase subclass: SystemNavigationUnimplementedTest
   // nowhere. A new typo, or a new construct the analysis does not know about,
   // fails here with the offending selectors named.
   testStockStdlibHasNoUnimplementedSelectors =>
-    self assert: (SystemNavigation unimplementedSelectors collect: [:r |
-      r at: #selector
-    ]) equals: #()
+    // The harness also loads the test classes, several of which send
+    // nonexistent selectors on purpose; a stdlib class has no source file.
+    stdlibRows := SystemNavigation unimplementedSelectors
+      select: [:row |
+        (row at: #sites) anySatisfy: [:site |
+          (site at: #class) sourceFile isNil
+        ]
+      ]
+    self assert: (stdlibRows collect: [:r | r at: #selector]) equals: #()
 
   // BT-6196: a protocol's required selectors, class-side ones included, count as
   // defined (`aClass jsonMapping` through `JsonMappable`).
