@@ -3,7 +3,6 @@
 
 //! ADR 0160 §2a: the call-site argument-check emitters.
 
-use super::*;
 use crate::core_erlang::{CodegenOptions, generate_module, tests::parse_normalised};
 
 fn compile(body: &str) -> String {
