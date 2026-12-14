@@ -34,10 +34,18 @@ empty and the error is on stderr.
       "total": 2, "passed": 1, "failed": 1, "skipped": 0,
       "tests": [
         { "name": "testHello", "status": "passed", "message": null, "frames": [] },
-        { "name": "testBye", "status": "failed", "message": "Expected 'a' but got 'b'",
-          "frames": [ { "class": "GreeterTest", "selector": "testBye", "class_side": false,
-                        "kind": "beamtalk", "block": null, "file": "test/GreeterTest.bt",
-                        "line": 7, "repeat": 1 } ] }
+        { "name": "testBye", "status": "failed",
+          "message": "Expected b, got a\n  at TestCase>>assert:equals: (test_case.bt:222)\n  at GreeterTest>>testBye (test/greeter_test.bt)\n  (4 frames hidden; --raw-mfa shows all)",
+          "frames": [ { "class": "TestCase", "selector": "assert:equals:", "class_side": false,
+                        "kind": "beamtalk", "block": false, "file": "test_case.bt",
+                        "line": 222, "repeat": 1, "hidden": false,
+                        "display": "TestCase>>assert:equals: (test_case.bt:222)",
+                        "module": "bt@stdlib@test_case", "function": "assert:equals:", "arity": 3 },
+                      { "class": "GreeterTest", "selector": "testBye", "class_side": false,
+                        "kind": "beamtalk", "block": false, "file": "test/greeter_test.bt",
+                        "line": null, "repeat": 1, "hidden": false,
+                        "display": "GreeterTest>>testBye (test/greeter_test.bt)",
+                        "module": "bt@myapp@test@greeter_test", "function": "testBye", "arity": 0 } ] }
       ]
     },
     { "name": "my_mod_tests", "kind": "native",
@@ -58,7 +66,7 @@ empty and the error is on stderr.
 | `classes[].kind` | `"bunit"` \| `"native"` | |
 | `classes[].tests[].status` | `"passed"` \| `"failed"` \| `"skipped"` | |
 | `classes[].tests[].message` | string \| null | Failure text. `null` unless failed |
-| `classes[].tests[].frames` | array | The runner's structured stack frames for a failure, innermost first, in the shape documented in [surface-parity](development/surface-parity.md) (`class`, `selector`, `kind`, `file`, `line`, `hidden`, ...). `[]` when none were captured |
+| `classes[].tests[].frames` | array | The runner's structured stack frames for a failure, innermost first, in the shape documented in [surface-parity](development/surface-parity.md) (`class`, `selector`, `kind`, `block` (a boolean), `file`, `line`, `hidden`, `display`, `module`, `function`, `arity`, ...). `[]` when none were captured |
 | `native_output` | string \| null | Captured `EUnit` output when a native module failed. Native modules report counts only (`tests` is `[]`) |
 | `summary.files` | int | Test files plus native test modules |
 | `summary.duration_secs` | number | Wall-clock seconds for the whole command |

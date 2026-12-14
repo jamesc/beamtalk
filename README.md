@@ -54,14 +54,14 @@ live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-id
 
 ---
 
-## What's New in 0.6
+## What's New in 0.8
 
-- **Security by default.** The release cookie stays out of `ps`, dev and REPL nodes listen on loopback only, MCP tools stay inside the project, and the LiveView IDE refuses a network bind without authentication.
-- **Safer builds and packages.** Strict `beamtalk.toml` validation, a build lock for concurrent `beamtalk` processes, reproducible builds, and releases that ship native modules and `priv/`.
-- **Stricter compile-time checks.** Unknown `pkg@Class` qualifiers, repeated destructuring names and misdeclared `native:` subclasses are compile errors.
-- **Actors are found by scanning, not registering.** `allInstances`, hot reload and `Node current actors` see supervised and named children too.
-- **Editor tooling.** LSP rename for classes and selectors, package-aware find-references and range formatting.
-- **A more consistent stdlib.** One spelling per concept, `Duration` time parameters, and `Dictionary select:` keeps its keys.
+- **Actor field writes survive a raising self-send (ADR 0156).** When `self foo` raises, the fields `foo` already wrote are kept, and an `ensure:` cleanup sees every write the protected code made.
+- **`module_abi` 5.** Modules compiled by 0.7 are refused at load with `abi_mismatch`; `beamtalk build` rebuilds by compiler version, so it only shows if you load stale `.beam` files yourself.
+- **`await`, `awaitForever` and `await:` are no longer messages.** Sends return the reply directly; drop the `await`.
+- **Stricter patterns and names.** Destructuring needs an exact length, a pattern of the wrong kind for a literal is a compile error, and declaring a protocol named `Printable`, `Comparable`, `Enumerable`, `JsonRepresentable` or `JsonMappable` is an error.
+- **`Transcript subscribe:` / `unsubscribe:` take the subscriber.**
+- **Global names.** A supervised child whose `scope: #global` name another node holds is announced, and a name conflict after a netsplit keeps the actor on the lower-named node.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and the migration notes for each breaking change.
 
@@ -196,7 +196,7 @@ just build
 just repl
 
 # Run tests
-beamtalk test              # Run BUnit TestCase tests
+just test-bunit            # Run BUnit TestCase tests
 just test-stdlib           # Run compiled expression tests
 just test-repl-protocol    # Run REPL protocol tests
 
@@ -211,10 +211,10 @@ just ci
 just install
 
 # Install to a custom prefix
-just install PREFIX=$HOME/.local
+just install $HOME/.local
 
 # Uninstall
-just uninstall PREFIX=$HOME/.local
+just uninstall $HOME/.local
 ```
 
 The install layout follows the OTP convention (`PREFIX/lib/beamtalk/lib/<app>/ebin/`), so `beamtalk repl` and `beamtalk build` work correctly from any directory when the binary is on `PATH`.
@@ -356,7 +356,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 
 ### Core Documents
 
-- [Design Principles](docs/beamtalk-principles.md) — 13 core principles guiding all decisions
+- [Design Principles](docs/beamtalk-principles.md) — 12 core principles guiding all decisions
 - [Language Features](docs/beamtalk-language-features.md) — Syntax, semantics, and examples
 - [Syntax Rationale](docs/beamtalk-syntax-rationale.md) — Why we keep/change Smalltalk conventions
 - [Object Model](docs/ADR/0005-beam-object-model-pragmatic-hybrid.md) — How Smalltalk objects map to BEAM
@@ -398,7 +398,7 @@ Foundational classes implementing "everything is a message":
 | `String` / `Character` | UTF-8 text and characters |
 | `List` / `Tuple` | Ordered collections |
 | `Set` / `Dictionary` | Unordered collections |
-| `Nil` | Null object pattern |
+| `UndefinedObject` | Null object pattern (`nil`) |
 | `TestCase` | SUnit-style test framework |
 
 See [stdlib/src/README.md](stdlib/src/README.md) for full documentation.
@@ -410,9 +410,11 @@ See [stdlib/src/README.md](stdlib/src/README.md) for full documentation.
 ```text
 beamtalk/
 ├── crates/
-│   ├── beamtalk-core/       # Lexer, parser, AST, codegen, type checker
+│   ├── beamtalk-core/       # Lexer, parser, AST, type checker
+│   ├── beamtalk-codegen/    # Core Erlang code generation
 │   ├── beamtalk-cli/        # Command-line interface & REPL
 │   ├── beamtalk-lsp/        # Language server (LSP)
+│   ├── beamtalk-mcp/        # MCP server
 │   └── beamtalk-repl-protocol/ # Shared REPL response types
 ├── stdlib/src/              # Standard library (.bt files)
 ├── runtime/                 # Erlang runtime (actors, REPL backend)
