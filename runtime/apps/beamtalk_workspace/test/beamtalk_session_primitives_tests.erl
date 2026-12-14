@@ -20,6 +20,7 @@ rejection, and the dead-session liveness error.
 %% Fixtures
 %%====================================================================
 
+%% White-box: clears the `beamtalk_session_id` / `beamtalk_session_pid` process-dictionary keys that eval seeds, so no session context leaks between tests.
 setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     %% `Session current` dispatches to the compiled `Session` class (BT-4934).
@@ -32,6 +33,7 @@ setup() ->
     erase(beamtalk_session_id),
     ok.
 
+%% White-box: clears the `beamtalk_session_id` / `beamtalk_session_pid` process-dictionary keys that eval seeds, so no session context leaks between tests.
 teardown(_) ->
     erase(beamtalk_session_pid),
     erase(beamtalk_session_id),
@@ -45,6 +47,7 @@ start_session(SessionId) ->
 
 %% Simulate "this process is the eval worker for SessionId" by seeding the
 %% process dict the way beamtalk_repl_shell:seed_session_context/3 does.
+%% White-box: plants the `beamtalk_session_id` / `beamtalk_session_pid` process-dictionary keys that an eval seeds and `Session current` reads.
 seed_context(Pid, SessionId) ->
     put(beamtalk_session_pid, Pid),
     put(beamtalk_session_id, SessionId),
@@ -374,6 +377,7 @@ cross_session_write_rejected() ->
 %% Own-session writes enqueue
 %%====================================================================
 
+%% White-box: reads the shell's pending-mutation queue from its gen_server state; the queue has no public reader.
 own_session_put_enqueues() ->
     Pid = start_session(<<"prim-put-own">>),
     seed_context(Pid, <<"prim-put-own">>),

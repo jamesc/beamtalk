@@ -759,6 +759,7 @@ test_class_self_spawn_as_success() ->
     ?assertNot(lists:member(Obj#beamtalk_object.pid, CallerLinks)),
     gen_server:stop(Obj#beamtalk_object.pid).
 
+%% White-box: plants the `'$bt_supervisor_spawn_context'` process-dictionary flag a supervisor sets around a child spawn; that flag is what the test varies.
 test_class_self_spawn_as_stays_linked_in_supervisor_context() ->
     %% Supervisor-restart follow-up: when
     %% beamtalk_supervisor:start_child_via_class_method/4 is on the call
@@ -1129,6 +1130,7 @@ test_declared_fields_reparent_invalidates() ->
 %% A walk that hits a missing non-root level falls back to the base state's
 %% own keys. That answer depends on `BaseState`, so it must not be memoised:
 %% two calls with different base states each get their own keys.
+%% White-box: reads the derived-cache table to pin that no `declared_fields` row is memoised for the orphan walk; `check_init_args` answers the value, not whether a row exists.
 test_declared_fields_fallback_not_cached() ->
     Child = 'Bt4281OrphanChild',
     register_ivar_class(Child, 'Bt4281NeverRegistered', [b]),
@@ -1269,6 +1271,7 @@ test_generic_new_ancestor_gone() ->
 %% Fun-backed instance dispatch from inside the class process
 %%====================================================================
 
+%% White-box: reads the `beamtalk_class_name` / `beamtalk_class_module` process-dictionary keys that class-side `new` seeds for the instance's init.
 test_self_new_instance_method_dispatch() ->
     %% A fun-backed class method that does `self new` then sends an
     %% instance-method message runs entirely inside the class gen_server. Before
@@ -1296,6 +1299,7 @@ test_self_new_instance_method_dispatch() ->
         gen_server:stop(Pid, normal, 5000)
     end.
 
+%% White-box: reads the `beamtalk_class_name` / `beamtalk_class_module` process-dictionary keys that class-side `new` seeds for the instance's init.
 test_self_new_inherited_instance_method_dispatch() ->
     %% The self-dispatch path also resolves *inherited* fun-backed instance
     %% methods: the child class process consults its local cache, misses, then

@@ -50,6 +50,7 @@ setup() ->
     ok = beamtalk_trace_store:disable_stats(),
     ok = beamtalk_trace_store:clear().
 
+%% White-box: erases the `'$beamtalk_trace_id'` / `'$beamtalk_span_id'` process-dictionary keys that dispatch propagates, so no causal context leaks into the next test.
 cleanup(_) ->
     application:unset_env(beamtalk_runtime, tracing_stats),
     try
@@ -69,6 +70,7 @@ send() ->
 
 %% The class entry's call count, read straight from the store (bypassing the
 %% off-gate) so "records nothing" is checked on the data, not on the reader.
+%% White-box: reads the class-stats table directly, bypassing the off-gate, so "records nothing" is checked on the stored data and not on the reader.
 raw_class_calls() ->
     case ets:lookup(beamtalk_agg_class_stats, {?CLASS, ?SEL}) of
         [{_Key, Ref, Base}] -> atomics:get(Ref, Base + 1);
@@ -86,6 +88,7 @@ served_calls() ->
             0
     end.
 
+%% White-box: reads the per-pid aggregate table directly; the public reader hides the rows the test checks for.
 pid_rows() ->
     length(ets:lookup(beamtalk_agg_pid, {self(), ?SEL})).
 
@@ -217,7 +220,7 @@ app_env_turns_stats_on() ->
 %% A supervised replacement registers its name before its `init/1` has run (that
 %% is where the stats flag is decided), so the pid showing up is not enough: a
 %% read of the flag right after could still see the old value (BT-6105, as
-%% BT-6102). `sys:get_state/1` is handled only once `init/1` has returned.
+%% BT-6102). `beamtalk_test_wait:sync/1` (a `sys:get_state/2` underneath) is handled only once `init/1` has returned.
 restart_store() ->
     Before = whereis(beamtalk_trace_store),
     case beamtalk_test_proc:stop_if_bare(beamtalk_trace_store) of
@@ -235,7 +238,7 @@ restart_store() ->
                     wait_restart(Old)
             end
     end,
-    _ = sys:get_state(beamtalk_trace_store),
+    ok = beamtalk_test_wait:sync(beamtalk_trace_store),
     ?assertNotEqual(Before, whereis(beamtalk_trace_store)).
 
 wait_restart(Old) ->
@@ -258,6 +261,7 @@ shim_switches_flag() ->
     ?assertEqual(nil, beamtalk_tracing:disableStats()),
     ?assertNot(beamtalk_tracing:isStatsEnabled()).
 
+%% White-box: reads the per-pid aggregate table directly to check the fresh window dropped the rows; the public reader hides them.
 fresh_window_drops_pid_rows() ->
     %% enable, send, disableStats (tracing stays on), enableStats, send: the
     %% per-actor rows hold only the send after the gap.
@@ -292,6 +296,7 @@ malformed_metadata_dropped() ->
     ?assertEqual(ok, beamtalk_trace_store:record_dispatch(self(), <<"sel">>, 1, ok, sync, ?CLASS)),
     ?assertEqual(0, raw_class_calls()).
 
+%% White-box: reads the class-stats table directly to check rows appear and disappear with the flag; the public reader is gated by the same flag.
 lifecycle_follows_flag() ->
     ok = beamtalk_trace_store:record_lifecycle(start, self(), ?CLASS, undefined),
     ?assertEqual([], ets:lookup(beamtalk_agg_class_stats, {?CLASS, start})),

@@ -730,6 +730,7 @@ resolve_class_reference_unknown_raises_class_not_found_test() ->
 
 %% Outside an eval (no seeded session context) currentSession returns nil,
 %% identical to Session current. Routes through dispatch and the direct call.
+%% White-box: clears the `beamtalk_session_id` / `beamtalk_session_pid` process-dictionary keys an eval seeds, to test the outside-eval case.
 current_session_returns_nil_outside_eval_test() ->
     erase(beamtalk_session_pid),
     erase(beamtalk_session_id),
@@ -743,6 +744,7 @@ current_session_returns_nil_outside_eval_test() ->
 
 %% currentSession delegates to beamtalk_session_primitives:current/0, so a
 %% seeded context yields the *same* Session value (same id and pid).
+%% White-box: plants and clears the `beamtalk_session_id` / `beamtalk_session_pid` process-dictionary keys an eval seeds and `current_session` reads.
 current_session_matches_session_current_test() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     beamtalk_session_table:new(),

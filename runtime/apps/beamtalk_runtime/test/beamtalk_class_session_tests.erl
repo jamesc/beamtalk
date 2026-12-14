@@ -22,6 +22,7 @@ clear() ->
     [erase(K) || K <- keys()],
     ok.
 
+%% White-box: reads the `beamtalk_session_id` / `beamtalk_session_pid` / `beamtalk_session_meta` process-dictionary keys that the class-session seed writes and restores; the test is that they hold the seeded and then the restored values.
 seed_changed_then_restore_test() ->
     clear(),
     Ctx = {self(), <<"s1">>, #{kind => repl}, undefined},
@@ -41,6 +42,7 @@ empty_context_on_empty_process_is_noop_test() ->
     ok = Restore(),
     ?assertEqual([{K, undefined} || K <- keys()], snapshot()).
 
+%% White-box: plants the `beamtalk_session_id` / `beamtalk_session_pid` process-dictionary keys the class-session seed compares against.
 unchanged_context_leaves_dictionary_alone_test() ->
     clear(),
     put(beamtalk_session_id, <<"s1">>),
@@ -55,6 +57,7 @@ unchanged_context_leaves_dictionary_alone_test() ->
     ?assertEqual(Before, snapshot()),
     clear().
 
+%% White-box: reads back the `beamtalk_session_id` process-dictionary key to pin that a changed context restores the previous value.
 changed_context_restores_previous_values_test() ->
     clear(),
     put(beamtalk_session_id, <<"outer">>),
@@ -67,6 +70,7 @@ changed_context_restores_previous_values_test() ->
     ?assertEqual(Before, snapshot()),
     clear().
 
+%% White-box: plants and reads the `beamtalk_entry_group_leader` process-dictionary key to pin that a pid sink takes the full seed path.
 pid_sink_always_takes_full_path_test() ->
     clear(),
     Sink = spawn(fun() ->
