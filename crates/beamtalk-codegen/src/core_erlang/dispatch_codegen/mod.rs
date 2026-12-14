@@ -450,11 +450,9 @@ impl CoreErlangGenerator {
     ///   extracts the actor PID and calls `beamtalk_actor:cast_send/3`. Non-actor
     ///   receivers are silently ignored.
     ///
-    /// A cast is a statement, not an expression (BT-6186): it evaluates to
-    /// `nil`, whatever position it ends (the REPL top level, the last
-    /// statement of a block or a method). The parser rejects a cast anywhere
-    /// its value would be used, so only the value of a trailing cast is
-    /// observable, and it is `nil`, the type the checker gives it.
+    /// The document answers the runtime's `'ok'`; the caller
+    /// (`lower_expression_inner`) discards it and evaluates the cast to
+    /// `'nil'` (BT-6186), after annotating the call node with its line.
     pub(in crate::core_erlang) fn generate_cast_send(
         &mut self,
         receiver: &Expression,
@@ -472,8 +470,7 @@ impl CoreErlangGenerator {
     ///
     /// Fire-and-forget path: routes to the actor's message queue via
     /// `beamtalk_actor:cast_send/3`. Non-actor receivers are silently ignored.
-    /// The runtime call answers `'ok'`; the cast discards it and evaluates to
-    /// `'nil'` (BT-6186).
+    /// The runtime call answers `'ok'`.
     fn generate_runtime_cast(
         &mut self,
         receiver: &Expression,
@@ -491,19 +488,13 @@ impl CoreErlangGenerator {
         for arg in arguments {
             all_exprs.push(arg);
         }
-        let cast = self.sequenced_runtime_call(
+        self.sequenced_runtime_call(
             "beamtalk_message_dispatch",
             "cast",
             &all_exprs,
             "Cast",
             |operands| runtime_send_args(&selector_atom, operands),
-        )?;
-        Ok(form::let_in(
-            leaf::var("_"),
-            cast,
-            leaf::atom("nil"),
-            form::Layout::Flat,
-        ))
+        )
     }
 
     /// BT-4070: the `beamtalk_message_dispatch:send/3` call itself, over

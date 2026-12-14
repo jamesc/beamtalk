@@ -89,7 +89,7 @@ impl CoreErlangGenerator {
 /// these additional shapes closes that gap without requiring general
 /// static type inference in codegen.
 ///
-/// Casts (`!`) never match any arm: a cast always evaluates to `'ok'`.
+/// Casts (`!`) never match any arm: a cast always evaluates to `'nil'`.
 pub(super) fn is_character_typed_receiver(expr: &Expression) -> bool {
     match expr.unwrap_parens() {
         Expression::Literal(Literal::Character(_), _) => true,
