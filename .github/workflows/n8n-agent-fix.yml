@@ -52,7 +52,6 @@ jobs:
       REPORTED_SHA: ${{ inputs.head_sha }}
       REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
-      CONTEXT_DIR: ${{ runner.temp }}/fix-context
     steps:
       - name: Only run on agent branches
         run: |
@@ -86,6 +85,8 @@ jobs:
       - name: Gather failure context
         if: steps.stale.outputs.skip != 'true'
         run: |
+          # Set here, not in the job-level env: the runner context is not available there.
+          CONTEXT_DIR="$RUNNER_TEMP/fix-context"
           mkdir -p "$CONTEXT_DIR"
           if ! pr="$(gh pr view "$BRANCH" --repo "$REPO" --json number --jq .number)" || [ -z "$pr" ]; then
             echo "::error::could not find a pull request for branch $BRANCH"
