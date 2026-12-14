@@ -878,3 +878,73 @@ fn run_connected_lists_the_raise_site_frames_bt_4835() {
         .stderr(contains("  at Main class>>run (src/Main.bt:"))
         .stderr(contains("--raw-mfa shows all)").not());
 }
+
+/// BT-6159: a node the CLI starts finds its install's `beamtalk-exec` helper
+/// without help from `PATH`, so `Subprocess open:` starts a real program.
+///
+/// The project sits in a temp dir (no Cargo project root above it, so the
+/// dev-tree lookup finds nothing), `PATH` holds no directory with the helper
+/// and no `BEAMTALK_EXEC_PORT_BIN` is set: the only way left to the helper is
+/// the path the CLI hands the node. Before the fix this raised
+/// `exec_not_found`; on Windows that is every `Subprocess open:`.
+#[test]
+fn run_subprocess_open_finds_the_installed_helper_without_path_bt_6159() {
+    let project = cli_common::fixture_project();
+    let (beamtalk, bundle) = cli_common::beamtalk_under_test();
+    let helper_dir = beamtalk.parent().expect("beamtalk has a directory");
+    let helper = helper_dir.join(format!("beamtalk-exec{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        helper.is_file(),
+        "the helper must sit beside beamtalk, as in a release bundle: {helper:?}"
+    );
+    // A real program: the `beamtalk` binary itself, by absolute path.
+    let program = beamtalk.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        project.path().join("src/Spawner.bt"),
+        format!(
+            "// Copyright 2026 James Casey\n\
+             // SPDX-License-Identifier: Apache-2.0\n\
+             \n\
+             Object subclass: Spawner\n\
+             \n\
+             \x20\x20class go =>\n\
+             \x20\x20\x20\x20agent := (Subprocess open: \"{program}\" args: #(\"--version\")) unwrap.\n\
+             \x20\x20\x20\x20line := agent readLine.\n\
+             \x20\x20\x20\x20Console printLine: \"spawned: \" ++ (line ifNil: [\"\"])\n"
+        ),
+    )
+    .unwrap();
+
+    // `PATH` without any directory that holds the helper.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let (hidden, mut kept): (Vec<_>, Vec<_>) = std::env::split_paths(&path)
+        .partition(|dir| dir.join(helper.file_name().unwrap()).is_file());
+    // A machine that installed beamtalk into a shared bin (`/usr/local/bin`)
+    // keeps `erl` there too, and the node needs it: link the Erlang tools
+    // into a shim directory that holds no helper.
+    let shim = tempfile::tempdir().expect("shim dir");
+    #[cfg(unix)]
+    for tool in ["erl", "erlc", "escript", "epmd"] {
+        if let Some(found) = hidden.iter().map(|d| d.join(tool)).find(|p| p.exists()) {
+            std::os::unix::fs::symlink(found, shim.path().join(tool)).expect("link tool");
+        }
+    }
+    let _ = &hidden;
+    kept.push(shim.path().to_path_buf());
+    let path = std::env::join_paths(kept).expect("join PATH");
+
+    // The dev build runs with the usual pins; a bundle with none of them.
+    let mut cmd = assert_cmd::Command::new(&beamtalk);
+    if !bundle {
+        cli_common::require_built_stdlib();
+        cmd.envs(cli_common::test_env());
+    }
+    cmd.env_remove("RUST_LOG")
+        .current_dir(project.path())
+        .env("PATH", path)
+        .env_remove("BEAMTALK_EXEC_PORT_BIN")
+        .args(["run", "Spawner", "go"])
+        .assert()
+        .success()
+        .stdout(contains("spawned: beamtalk"));
+}

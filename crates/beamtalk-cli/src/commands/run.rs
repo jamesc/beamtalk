@@ -370,7 +370,7 @@ fn run_script(
 
     eprintln!("\nRunning {class_name}>>{selector}...");
 
-    let mut cmd = beamtalk_process::erl::ErlCommand::probe(env);
+    let mut cmd = beamtalk_process::erl::ErlCommand::program(env);
     cmd.arg("-noshell")
         .args(&args)
         .current_dir(project_root.as_std_path())
