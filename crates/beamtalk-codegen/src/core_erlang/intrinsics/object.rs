@@ -153,9 +153,17 @@ impl CoreErlangGenerator {
             Some(WellKnownSelector::PerformWithArgs) => {
                 debug_assert_eq!(arguments.len(), 2);
                 // Hoist open-scope receiver + args (e.g. class method self-sends).
-                self.sequenced_runtime_send(
+                // ADR 0160 §2a: `perform:withArguments:` is declared on `Object`
+                // (a sealed override of `ProtoObject`'s, with its own parameter
+                // names, which every non-`ProtoObject` receiver reaches); a symbol literal selector is statically a `Symbol`.
+                let checked: Vec<usize> = [0, 1]
+                    .into_iter()
+                    .filter(|&i| i != 0 || !is_symbol_literal(&arguments[0]))
+                    .collect();
+                self.sequenced_checked_runtime_send(
                     &[receiver, &arguments[0], &arguments[1]],
                     "Perf",
+                    ("Object", "perform:withArguments:", &checked),
                     |operands| operands,
                 )
                 .map(Some)
@@ -163,10 +171,21 @@ impl CoreErlangGenerator {
             Some(WellKnownSelector::Perform) => {
                 debug_assert_eq!(arguments.len(), 1);
                 // Hoist open-scope receiver + selector arg.
-                self.sequenced_runtime_send(&[receiver, &arguments[0]], "Perf", |mut operands| {
-                    operands.push(Document::Str("[]"));
-                    operands
-                })
+                // ADR 0160 §2a: `perform:` is an `Object` method.
+                let checked: &[usize] = if is_symbol_literal(&arguments[0]) {
+                    &[]
+                } else {
+                    &[0]
+                };
+                self.sequenced_checked_runtime_send(
+                    &[receiver, &arguments[0]],
+                    "Perf",
+                    ("Object", "perform:", checked),
+                    |mut operands| {
+                        operands.push(Document::Str("[]"));
+                        operands
+                    },
+                )
                 .map(Some)
             }
             _ => Ok(None),
@@ -594,14 +613,14 @@ impl CoreErlangGenerator {
         match selector.well_known() {
             Some(WellKnownSelector::IsNil) => {
                 debug_assert!(arguments.is_empty());
-                self.nil_test_expr(receiver, "Obj", &[], "IsNilRes", |_, _| {
+                self.nil_test_expr(receiver, "isNil", "Obj", &[], "IsNilRes", |_, _| {
                     (leaf::atom("true"), leaf::atom("false"))
                 })
                 .map(|doc| Some(Lowered::Value(doc)))
             }
             Some(WellKnownSelector::NotNil) => {
                 debug_assert!(arguments.is_empty());
-                self.nil_test_expr(receiver, "Obj", &[], "NotNilRes", |_, _| {
+                self.nil_test_expr(receiver, "notNil", "Obj", &[], "NotNilRes", |_, _| {
                     (leaf::atom("false"), leaf::atom("true"))
                 })
                 .map(|doc| Some(Lowered::Value(doc)))
@@ -619,6 +638,7 @@ impl CoreErlangGenerator {
                 }
                 self.nil_test_expr(
                     receiver,
+                    WellKnownSelector::IfNil.as_str(),
                     "IfNil",
                     &[(&arguments[0], "NilBlk")],
                     "IfNilRes",
@@ -657,6 +677,7 @@ impl CoreErlangGenerator {
                 let block_takes_arg = validate_if_not_nil_block(&arguments[0], selector_name)?;
                 self.nil_test_expr(
                     receiver,
+                    selector_name,
                     "IfNotNil",
                     &[(&arguments[0], "NotNilBlk")],
                     "IfNotNilRes",
@@ -724,6 +745,7 @@ impl CoreErlangGenerator {
         };
         self.nil_test_expr(
             receiver,
+            selector_name,
             seq_prefix,
             &blocks,
             result_prefix,
@@ -794,6 +816,7 @@ impl CoreErlangGenerator {
     fn nil_test_expr(
         &mut self,
         receiver: &Expression,
+        selector: &str,
         seq_prefix: &str,
         blocks: &[(&Expression, &str)],
         result_prefix: &str,
@@ -812,6 +835,31 @@ impl CoreErlangGenerator {
             vars.push(self.fresh_temp_var(prefix));
         }
         let (nil_branch, not_nil_branch) = branches(self, &vars);
+        // ADR 0160 §2a: the nil test proves the arm's class. The `nil` arm is
+        // an `UndefinedObject`; any other receiver is an `Object`. Each arm
+        // checks the block parameters its own class evaluates (the unused ones
+        // are `_`-prefixed there, Rule A). A literal block is statically a
+        // `Block`.
+        let run_time_blocks: Vec<(usize, &str)> = blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, (arg, _))| Self::extract_block_literal(arg).is_none())
+            .map(|(i, _)| (i, vars[i + 1].as_str()))
+            .collect();
+        let nil_branch = self.with_call_site_arg_checks(
+            "UndefinedObject",
+            selector,
+            None,
+            &run_time_blocks,
+            nil_branch,
+        );
+        let not_nil_branch = self.with_call_site_arg_checks(
+            "Object",
+            selector,
+            Some(&vars[0]),
+            &run_time_blocks,
+            not_nil_branch,
+        );
         let case = nil_test_case(&vars[0], nil_branch, not_nil_branch);
         let call_doc = vars.iter().zip(docs).rev().fold(case, |body, (var, doc)| {
             form::let_in(leaf::var(var.clone()), doc, body, Layout::Flat)
@@ -883,6 +931,16 @@ impl CoreErlangGenerator {
         let recv_var = self.fresh_temp_var("Obj");
         let msg_var = self.fresh_temp_var("Msg");
         let raise_doc = self.object_error_raise_doc(&recv_var, &msg_var);
+        // ADR 0160 §2a: `error:` is an `Object` method; its message is checked
+        // in the arm that raises (a class object that answers `error:` itself
+        // receives the send and its own callee check instead).
+        let raise_doc = self.with_call_site_arg_checks(
+            "Object",
+            "error:",
+            Some(&recv_var),
+            &[(0, &msg_var)],
+            raise_doc,
+        );
         // Possibly a class object: one whose class side understands `error:`
         // receives the send; anything else (an instance, or a class object
         // without a class-side `error:`) raises in place, exactly as the
@@ -1288,6 +1346,7 @@ impl CoreErlangGenerator {
         let name_doc = seq.next();
         let receiver_var = self.fresh_var("Receiver");
         let name_var = self.fresh_var("Name");
+        let (receiver_check_var, name_check_var) = (receiver_var.clone(), name_var.clone());
         let class_term = self.fresh_var("Class");
         let error_base = self.fresh_var("Err");
         let error_sel = self.fresh_var("Err");
@@ -1319,16 +1378,8 @@ impl CoreErlangGenerator {
             "fieldAt:",
             vec![leaf::var(name_var.clone())],
         );
-        let call_doc = docvec![
-            "let ",
-            leaf::var(receiver_var.clone()),
-            " = ",
-            recv_doc,
-            " in let ",
-            leaf::var(name_var.clone()),
-            " = ",
-            name_doc,
-            " in case ",
+        let reflected = docvec![
+            "case ",
             object_reference_test_doc(&receiver_var),
             " of ",
             "<'true'> when 'true' -> ",
@@ -1360,6 +1411,33 @@ impl CoreErlangGenerator {
             "call 'beamtalk_error':'raise'(",
             leaf::var(error_hint),
             ") end end",
+        ];
+        // ADR 0160 §2a: `fieldAt:` is an `Object` method; its name is checked
+        // once both operands are bound, before the receiver is classified.
+        // A `#name` literal is statically a `Symbol`.
+        let checked: &[(usize, &str)] = if is_symbol_literal(&arguments[0]) {
+            &[]
+        } else {
+            &[(0, name_check_var.as_str())]
+        };
+        let reflected = self.with_call_site_arg_checks(
+            "Object",
+            "fieldAt:",
+            Some(&receiver_check_var),
+            checked,
+            reflected,
+        );
+        let call_doc = docvec![
+            "let ",
+            leaf::var(receiver_check_var),
+            " = ",
+            recv_doc,
+            " in let ",
+            leaf::var(name_check_var),
+            " = ",
+            name_doc,
+            " in ",
+            reflected,
         ];
         Ok(Some(seq.close(self, call_doc, "FAtRes")))
     }
@@ -1600,11 +1678,29 @@ impl CoreErlangGenerator {
         // — see `generate_primitive_dispatch`), so no
         // hand-rolled error construction is needed here
         // either.
-        self.sequenced_runtime_send(&[receiver, &arguments[0]], "ClrF", |operands| {
-            runtime_send_args("clearField:", operands)
-        })
+        // ADR 0160 §2a: `clearField:` is an `Object` method.
+        let checked: &[usize] = if is_symbol_literal(&arguments[0]) {
+            &[]
+        } else {
+            &[0]
+        };
+        self.sequenced_checked_runtime_send(
+            &[receiver, &arguments[0]],
+            "ClrF",
+            ("Object", "clearField:", checked),
+            |operands| runtime_send_args("clearField:", operands),
+        )
         .map(Some)
     }
+}
+
+/// A `#symbol` literal: statically a `Symbol`, so a call-site check of a
+/// `Symbol` parameter would be a no-op.
+fn is_symbol_literal(expr: &Expression) -> bool {
+    matches!(
+        expr,
+        Expression::Literal(beamtalk_core::ast::Literal::Symbol(_), _)
+    )
 }
 
 /// `'true'` when the receiver is a `#beamtalk_object{}` actor reference
