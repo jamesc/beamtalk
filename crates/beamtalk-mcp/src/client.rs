@@ -2989,7 +2989,7 @@ mod tests {
             )
             .await?;
         assert!(!resp.is_error());
-        assert_eq!(resp.value_string(), "#rename-class");
+        assert_eq!(resp.value_string(), "#'rename-class'");
 
         client.close().await;
         Ok(())
@@ -3058,7 +3058,7 @@ mod tests {
             )
             .await?;
         assert!(!resp.is_error());
-        assert_eq!(resp.value_string(), "#rename-method");
+        assert_eq!(resp.value_string(), "#'rename-method'");
 
         client.close().await;
         Ok(())
