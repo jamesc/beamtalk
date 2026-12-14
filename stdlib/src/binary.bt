@@ -272,7 +272,7 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Binary fromBytes: #(104, 101)) toBytes   // => he  // a list of printable code points is displayed as a string
+  /// (Binary fromBytes: #(104, 101)) toBytes   // => #(104, 101)
   /// ```
   toBytes -> List(Integer) => @primitive
 

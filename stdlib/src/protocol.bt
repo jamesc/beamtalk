@@ -28,7 +28,7 @@ sealed typed Object subclass: Protocol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Protocol requiredMethods: #Printable   // => #(asString, printString)
+  /// Protocol requiredMethods: #Printable   // => #(#asString, #printString)
   /// ```
   class requiredMethods: protocolName :: Symbol -> List(Symbol) =>
     @primitive "protocolRequiredMethods"
@@ -66,7 +66,7 @@ sealed typed Object subclass: Protocol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Protocol providedMethods: #Comparable   // => #(>, <=, >=, between:and:, min:, max:)
+  /// Protocol providedMethods: #Comparable   // => #(#>, #<=, #>=, #between:and:, #min:, #max:)
   /// ```
   class providedMethods: protocolName :: Symbol -> List(Symbol) =>
     @primitive "protocolProvidedMethods"

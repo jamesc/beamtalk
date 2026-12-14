@@ -343,7 +343,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "a,b,c" split: ","          // => #(a, b, c)
+  /// "a,b,c" split: ","          // => #("a", "b", "c")
   /// ```
   split: separator :: String -> List(String) => @primitive
 
@@ -351,7 +351,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "a::b::c" splitOn: "::"     // => #(a, b, c)
+  /// "a::b::c" splitOn: "::"     // => #("a", "b", "c")
   /// ```
   splitOn: pattern :: String -> List(String) => @primitive
 
@@ -367,7 +367,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "a\nb\nc" lines             // => #(a, b, c)
+  /// "a\nb\nc" lines             // => #("a", "b", "c")
   /// ```
   lines -> List(String) => @primitive
 
@@ -380,7 +380,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "hello world" words         // => #(hello, world)
+  /// "hello world" words         // => #("hello", "world")
   /// ```
   words -> List(String) => @primitive
 
@@ -549,7 +549,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "abc" asList                // => #(a, b, c)
+  /// "abc" asList                // => #("a", "b", "c")
   /// ```
   asList -> List(String) => @primitive
 
@@ -570,8 +570,8 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "hello" asCharlist          // => hello  // a list of printable code points is displayed as a string
-  /// "café" asCharlist           // => café
+  /// "hello" asCharlist          // => #(104, 101, 108, 108, 111)
+  /// "café" asCharlist           // => #(99, 97, 102, 233)
   /// ```
   asCharlist -> List(Integer) => @primitive
 
@@ -620,7 +620,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// ("hello" stream) take: 3         // => #(h, e, l)
+  /// ("hello" stream) take: 3         // => #("h", "e", "l")
   /// ```
   stream -> Stream(String) => @primitive
 
@@ -676,7 +676,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "a1b2c3" allMatches: "[0-9]+"              // => #(1, 2, 3)
+  /// "a1b2c3" allMatches: "[0-9]+"              // => #("1", "2", "3")
   /// ```
   allMatches: pattern -> List(String) => @primitive
 
@@ -700,7 +700,7 @@ sealed typed Binary subclass: String
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "a,,b,,,c" splitRegex: ",+"                // => #(a, b, c)
+  /// "a,,b,,,c" splitRegex: ",+"                // => #("a", "b", "c")
   /// ```
   splitRegex: pattern -> List(String) => @primitive
 
