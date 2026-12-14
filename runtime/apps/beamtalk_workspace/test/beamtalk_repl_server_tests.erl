@@ -906,7 +906,8 @@ tcp_bind_as_updates_bindings_test(Port) ->
     {ok, BindData} = ws_recv_response(Ws),
     BindResp = json:decode(BindData),
     Keys = maps:get(<<"value">>, BindResp, []),
-    ?assert(lists:member(<<"btBindUpdate">>, Keys)),
+    %% BT-6224: a Symbol element prints with its marker, as at top level.
+    ?assert(lists:member(<<"#btBindUpdate">>, Keys)),
     %% Cleanup
     CleanMsg = iolist_to_binary(
         json:encode(#{

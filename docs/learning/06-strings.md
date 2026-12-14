@@ -123,14 +123,14 @@ Unicode-aware (German sharp-s):
 ## Splitting
 
 ```beamtalk
-"a,b,c" split: ","           // => #(a, b, c)
-"hello world foo" split: " "  // => #(hello, world, foo)
+"a,b,c" split: ","           // => #("a", "b", "c")
+"hello world foo" split: " "  // => #("hello", "world", "foo")
 ```
 
 Split on any whitespace:
 
 ```beamtalk
-"hello   world" words  // => #(hello, world)
+"hello   world" words  // => #("hello", "world")
 ```
 
 ## Replacing

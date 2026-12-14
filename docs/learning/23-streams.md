@@ -95,9 +95,8 @@ Terminal operations force evaluation and return a concrete value.
 
 `take:` returns a List:
 
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `[10,11,12]` vs `raw reply: "\n\u000b\f" (strin`) -->
 ```beamtalk
-(Stream from: 10) take: 3  // => [10,11,12]
+(Stream from: 10) take: 3  // => #(10, 11, 12)
 ```
 
 ### asList — materialize all elements
@@ -232,7 +231,7 @@ stream do: [:n | ...]                   → nil (side effects)
 
 ```text
 squares := (Stream from: 1) collect: [:n | n * n]
-squares take: 10    // => [1,4,9,16,25,36,49,64,81,100]
+squares take: 10    // => #(1, 4, 9, 16, 25, 36, 49, 64, 81, 100)
 ```
 </details>
 
@@ -258,7 +257,7 @@ using `from:by:` and take the first 8 elements.
 
 ```text
 powers := Stream from: 1 by: [:n | n * 2]
-powers take: 8    // => [1,2,4,8,16,32,64,128]
+powers take: 8    // => #(1, 2, 4, 8, 16, 32, 64, 128)
 ```
 
 The step block `[:n | n * 2]` produces each value by doubling the previous one.

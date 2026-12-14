@@ -110,7 +110,7 @@ impl BeamtalkMcp {
                 }
             }
         } else {
-            let value = response.value_string();
+            let value = response.display_value();
             if !value.is_empty() {
                 parts.push(ContentBlock::text(value));
             }
@@ -313,7 +313,7 @@ impl BeamtalkMcp {
         check_response!(response, "Failed to load file");
 
         let text = {
-            let v = response.value_string();
+            let v = response.display_value();
             if v.is_empty() {
                 "File loaded".to_string()
             } else {

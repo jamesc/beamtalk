@@ -120,7 +120,7 @@ impl ReplDriver {
                 resp.error_message().unwrap_or("<no message>")
             ));
         }
-        let raw = resp.value_string();
+        let raw = resp.display_value();
         Ok(SurfaceOutput {
             value: Some(normalize::value(&raw)),
             raw,
