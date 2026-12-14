@@ -35,7 +35,7 @@ CLS = re.compile(r"\b[A-Z][A-Za-z]+\b")
 # `type_error` in exactly this form; it does not depend on what the stdlib happens to say
 # most often today, so a migrated row counts as correct the moment it is re-worded.
 REFERENCE_SHOWN = "Argument N of '<sel>' on <Class> expects <Type>, got <Type>"
-REFERENCE = re.compile(r"^Argument \d+ of '[^']+' on [A-Z]\w*(?: class)? expects [A-Z]\w*, got [A-Z]\w*")
+REFERENCE = re.compile(r"^Argument \d+ of '[^']+' on [A-Z]\w*(?: class)? expects [A-Z]\w*(?: \| [A-Z]\w*)*, got [A-Z]\w*")
 LEGACY = "Type error in '<sel>' on <Class>"  # the old most-common wording, shown as its own count
 LEGACY_TEMPLATE = "<Class> error in '<sel>' on <Class>"  # what `template()` makes of it (`Type`/`Error` look like class names)
 

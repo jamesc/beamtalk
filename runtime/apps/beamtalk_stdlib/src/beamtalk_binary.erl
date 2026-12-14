@@ -45,7 +45,7 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 """.
 
 %% Class methods
--export([serialize/1, deserialize/1, fromIolist/1, fromBase64/1, fromBase64Url/1, fromHex/1]).
+-export([serialize/1, deserialize/1, fromIolist/1, withAll/1, fromBase64/1, fromBase64Url/1, fromHex/1]).
 -export([fromBytes/1, deserializeWithUsed/1]).
 
 %% Instance methods (ADR 0086 Phase 1)
@@ -129,6 +129,28 @@ fromIolist(Iolist) ->
                 <<"Argument must be a valid iolist (list of binaries, integers 0-255, or nested iolists)">>
             )
     end.
+
+-doc """
+`Binary class>>withAll:`: an element list (iolist rules) or a Binary/String of
+bytes. Any other argument is a `type_error` naming `withAll:`, the selector the
+user called (ADR 0160), not the `fromIolist:` it shares its assembly with.
+""".
+-spec withAll(term()) -> binary().
+withAll(Elements) when is_list(Elements); is_binary(Elements) ->
+    try
+        erlang:iolist_to_binary(beamtalk_primitive:deep_unwrap_strings(Elements))
+    catch
+        error:badarg ->
+            beamtalk_error:raise_type_error(
+                'Binary',
+                'withAll:',
+                <<"Argument must be a valid iolist (list of binaries, integers 0-255, or nested iolists)">>
+            )
+    end;
+withAll({beamtalk_string, Bin}) when is_binary(Bin) ->
+    Bin;
+withAll(Other) ->
+    beamtalk_error:raise_arg_type('Binary class', 'withAll:', 1, elements, 'List | Binary', Other).
 
 -doc """
 Decode a standard (RFC 4648 §4) base64 string. Returns a Result: `Result ok:`
@@ -226,9 +248,9 @@ bytes, the Binary semantics the super-send asked for.
 """.
 -spec do(binary() | beamtalk_string:t(), fun((non_neg_integer()) -> any())) -> nil.
 do(Arg, Fun) ->
-    Bin = receiver_bytes(Arg, do),
+    Bin = receiver_bytes(Arg, 'do:'),
     is_function(Fun, 1) orelse
-        beamtalk_error:raise_type_error('Binary', do, <<"Argument must be a 1-argument block">>),
+        beamtalk_error:raise_type_error('Binary', 'do:', <<"Argument must be a 1-argument block">>),
     do_loop(Bin, 0, erlang:byte_size(Bin), Fun).
 
 do_loop(_Bin, Pos, Size, _Fun) when Pos >= Size -> nil;
@@ -250,9 +272,9 @@ the byte at the index, the Binary semantics the super-send asked for.
 """.
 -spec at(binary() | beamtalk_string:t(), pos_integer()) -> non_neg_integer().
 at(Arg, Index) ->
-    Bin = receiver_bytes(Arg, at),
+    Bin = receiver_bytes(Arg, 'at:'),
     is_integer(Index) orelse
-        beamtalk_error:raise_type_error('Binary', at, <<"Index must be an Integer">>),
+        beamtalk_error:raise_type_error('Binary', 'at:', <<"Index must be an Integer">>),
     Size = erlang:byte_size(Bin),
     if
         Size =:= 0 andalso Index >= 1 ->
@@ -280,9 +302,9 @@ unwraps here (a `String` is a `Binary` of its UTF-8 bytes).
 """.
 -spec byte_at(binary_or_string(), non_neg_integer()) -> non_neg_integer().
 byte_at(Arg, Index) ->
-    Bin = receiver_bytes(Arg, byte_at),
+    Bin = receiver_bytes(Arg, 'byteAt:'),
     is_integer(Index) orelse
-        beamtalk_error:raise_type_error('Binary', byte_at, <<"Index must be an Integer">>),
+        beamtalk_error:raise_type_error('Binary', 'byteAt:', <<"Index must be an Integer">>),
     Size = erlang:byte_size(Bin),
     if
         Index < 0 orelse Index >= Size ->
@@ -304,10 +326,10 @@ byte_at(Arg, Index) ->
 -doc "Zero-copy slice via `binary:part/3`. Pos and Len are 0-based.".
 -spec part(binary_or_string(), non_neg_integer(), non_neg_integer()) -> binary().
 part(Arg, Pos, Len) ->
-    Bin = receiver_bytes(Arg, part),
+    Bin = receiver_bytes(Arg, 'part:size:'),
     (is_integer(Pos) andalso is_integer(Len)) orelse
         beamtalk_error:raise_type_error(
-            'Binary', part, <<"Position and length must be Integers">>
+            'Binary', 'part:size:', <<"Position and length must be Integers">>
         ),
     try
         binary:part(Bin, Pos, Len)
@@ -339,11 +361,11 @@ byte-level send on its result; bits are joined from the Bitstring side.
 """.
 -spec concat(binary_or_string(), binary_or_string()) -> binary().
 concat(A, B) ->
-    BytesA = receiver_bytes(A, concat),
+    BytesA = receiver_bytes(A, 'concat:'),
     BytesB = beamtalk_text:unwrap_or_raise(
         B,
         'Binary',
-        concat,
+        'concat:',
         <<"Argument must be a Binary; join a Bitstring from the Bitstring side (Bitstring>>concat:)">>
     ),
     <<BytesA/binary, BytesB/binary>>.
@@ -359,7 +381,7 @@ bitSize(Bin) ->
 -doc "Convert binary to list of byte integers.".
 -spec to_bytes(binary_or_string()) -> [non_neg_integer()].
 to_bytes(Bin) ->
-    binary:bin_to_list(receiver_bytes(Bin, to_bytes)).
+    binary:bin_to_list(receiver_bytes(Bin, 'toBytes')).
 
 -doc "Create binary from list of byte integers.".
 -spec from_bytes([non_neg_integer()]) -> binary().
@@ -370,13 +392,13 @@ from_bytes(Bytes) when is_list(Bytes) ->
         error:badarg ->
             beamtalk_error:raise_type_error(
                 'Binary',
-                from_bytes,
+                'fromBytes:',
                 <<"Argument must be a list of integers 0-255">>
             )
     end;
 from_bytes(_) ->
     beamtalk_error:raise_type_error(
-        'Binary', from_bytes, <<"Argument must be a list of integers 0-255">>
+        'Binary', 'fromBytes:', <<"Argument must be a list of integers 0-255">>
     ).
 
 -doc """
@@ -470,7 +492,7 @@ asHex(Arg) ->
 print_string(Arg) ->
     %% BT-4173: a `String` self (e.g. via `super printString`) renders its
     %% bytes — the Binary rendering the super-send asked for.
-    Bin = receiver_bytes(Arg, print_string),
+    Bin = receiver_bytes(Arg, 'printString'),
     beamtalk_primitive:string_from_binary(
         case check_utf8(Bin) of
             {ok, _} ->
@@ -487,14 +509,14 @@ Returns {Value, BytesConsumed}.
 """.
 -spec deserialize_with_used(binary_or_string()) -> {term(), non_neg_integer()}.
 deserialize_with_used(Arg) ->
-    Bin = receiver_bytes(Arg, deserialize_with_used),
+    Bin = receiver_bytes(Arg, 'deserializeWithUsed:'),
     try
         erlang:binary_to_term(Bin, [safe, used])
     catch
         error:badarg ->
             beamtalk_error:raise_type_error(
                 'Binary',
-                deserialize_with_used,
+                'deserializeWithUsed:',
                 <<"Binary data is invalid or contains unknown atoms">>
             )
     end.

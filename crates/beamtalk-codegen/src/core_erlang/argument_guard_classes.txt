@@ -7,6 +7,13 @@
 # one place (`argument_guard.rs`), and is permanent: classes the probe does not
 # cover stay off it indefinitely.
 #
-# It ships EMPTY (BT-6207): no class is guarded, so generated `.core` is
-# unchanged. `native:` actors (Subprocess, ReactiveSubprocess) are out of v1
+# BT-6210 (phase 5a): String, Symbol, Binary, Regex, Json, Digest (the probe covers
+# all six, instance and class side). `native:` actors (Subprocess, ReactiveSubprocess) are out of v1
 # and must not be listed.
+
+String
+Symbol
+Binary
+Regex
+Json
+Digest

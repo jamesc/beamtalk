@@ -37,8 +37,8 @@ sha256({beamtalk_string, Raw}) when is_binary(Raw) ->
     sha256(Raw);
 sha256(Input) when is_binary(Input) ->
     crypto:hash(sha256, Input);
-sha256(_) ->
-    beamtalk_error:raise_type_error('Digest', 'sha256:', <<"Argument must be a String or Binary">>).
+sha256(Other) ->
+    beamtalk_error:raise_arg_type('Digest class', 'sha256:', 1, input, 'Binary', Other).
 
 -doc "SHA-512 digest (64 bytes) of Input.".
 -spec sha512(beamtalk_binary:binary_or_string()) -> binary().
@@ -46,8 +46,8 @@ sha512({beamtalk_string, Raw}) when is_binary(Raw) ->
     sha512(Raw);
 sha512(Input) when is_binary(Input) ->
     crypto:hash(sha512, Input);
-sha512(_) ->
-    beamtalk_error:raise_type_error('Digest', 'sha512:', <<"Argument must be a String or Binary">>).
+sha512(Other) ->
+    beamtalk_error:raise_arg_type('Digest class', 'sha512:', 1, input, 'Binary', Other).
 
 -doc """
 MD5 digest (16 bytes) of Input.
@@ -60,8 +60,8 @@ md5({beamtalk_string, Raw}) when is_binary(Raw) ->
     md5(Raw);
 md5(Input) when is_binary(Input) ->
     crypto:hash(md5, Input);
-md5(_) ->
-    beamtalk_error:raise_type_error('Digest', 'md5:', <<"Argument must be a String or Binary">>).
+md5(Other) ->
+    beamtalk_error:raise_arg_type('Digest class', 'md5:', 1, input, 'Binary', Other).
 
 -doc "HMAC-SHA256 message authentication code (32 bytes) of Input using Key.".
 -spec hmacSha256(beamtalk_binary:binary_or_string(), beamtalk_binary:binary_or_string()) ->
@@ -72,14 +72,10 @@ hmacSha256(Input, {beamtalk_string, RawKey}) when is_binary(RawKey) ->
     hmacSha256(Input, RawKey);
 hmacSha256(Input, Key) when is_binary(Input), is_binary(Key) ->
     crypto:mac(hmac, sha256, Key, Input);
-hmacSha256(Input, _Key) when is_binary(Input) ->
-    beamtalk_error:raise_type_error(
-        'Digest', 'hmacSha256:key:', <<"Key must be a String or Binary">>
-    );
-hmacSha256(_Input, _Key) ->
-    beamtalk_error:raise_type_error(
-        'Digest', 'hmacSha256:key:', <<"Argument must be a String or Binary">>
-    ).
+hmacSha256(Input, Key) when is_binary(Input) ->
+    beamtalk_error:raise_arg_type('Digest class', 'hmacSha256:key:', 2, key, 'Binary', Key);
+hmacSha256(Input, _Key) ->
+    beamtalk_error:raise_arg_type('Digest class', 'hmacSha256:key:', 1, input, 'Binary', Input).
 
 -doc "HMAC-SHA512 message authentication code (64 bytes) of Input using Key.".
 -spec hmacSha512(beamtalk_binary:binary_or_string(), beamtalk_binary:binary_or_string()) ->
@@ -90,14 +86,10 @@ hmacSha512(Input, {beamtalk_string, RawKey}) when is_binary(RawKey) ->
     hmacSha512(Input, RawKey);
 hmacSha512(Input, Key) when is_binary(Input), is_binary(Key) ->
     crypto:mac(hmac, sha512, Key, Input);
-hmacSha512(Input, _Key) when is_binary(Input) ->
-    beamtalk_error:raise_type_error(
-        'Digest', 'hmacSha512:key:', <<"Key must be a String or Binary">>
-    );
-hmacSha512(_Input, _Key) ->
-    beamtalk_error:raise_type_error(
-        'Digest', 'hmacSha512:key:', <<"Argument must be a String or Binary">>
-    ).
+hmacSha512(Input, Key) when is_binary(Input) ->
+    beamtalk_error:raise_arg_type('Digest class', 'hmacSha512:key:', 2, key, 'Binary', Key);
+hmacSha512(Input, _Key) ->
+    beamtalk_error:raise_arg_type('Digest class', 'hmacSha512:key:', 1, input, 'Binary', Input).
 
 %%% ============================================================================
 %%% Internal Functions

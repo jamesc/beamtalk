@@ -8382,37 +8382,37 @@
       {
         "selector": "=:=",
         "signature": "=:= other",
-        "doc": "Test strict equality with another symbol.\n\n## Examples\n```beamtalk\n#hello =:= #hello        // => true\n#hello =:= #world        // => false\n```"
+        "doc": "Test strict equality with another symbol.\n\n## Examples\n```beamtalk\n#hello =:= #hello        // => true\n#hello =:= #world        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
       },
       {
         "selector": "=/=",
         "signature": "=/= other",
-        "doc": "Test strict inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello =/= #world        // => true\n#hello =/= #hello        // => false\n```"
+        "doc": "Test strict inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello =/= #world        // => true\n#hello =/= #hello        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
       },
       {
         "selector": "/=",
         "signature": "/= other",
-        "doc": "Test inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello /= #world       // => true\n#hello /= #hello       // => false\n```"
+        "doc": "Test inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello /= #world       // => true\n#hello /= #hello       // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
       },
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Test if the receiver sorts before another symbol (alphabetically by\nname, codepoint by codepoint).\n\n`<`, `>`, `<=` and `>=` order a Symbol only against a Symbol: any other\nargument (a String, a number, `nil`, ...) raises a `type_error`\n(BT-5213).\n\n## Examples\n```beamtalk\n#apple < #banana         // => true\n```"
+        "doc": "Test if the receiver sorts before another symbol (alphabetically by\nname, codepoint by codepoint).\n\n`<`, `>`, `<=` and `>=` order a Symbol only against a Symbol: any other\nargument (a String, a number, `nil`, ...) raises a `type_error`\n(BT-5213).\n\n## Examples\n```beamtalk\n#apple < #banana         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": ">",
         "signature": "> other",
-        "doc": "Test if the receiver sorts after another symbol.\n\n## Examples\n```beamtalk\n#banana > #apple         // => true\n```"
+        "doc": "Test if the receiver sorts after another symbol.\n\n## Examples\n```beamtalk\n#banana > #apple         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": "<=",
         "signature": "<= other",
-        "doc": "Test if the receiver sorts before or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple <= #apple         // => true\n```"
+        "doc": "Test if the receiver sorts before or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple <= #apple         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": ">=",
         "signature": ">= other",
-        "doc": "Test if the receiver sorts after or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple >= #banana        // => false\n```"
+        "doc": "Test if the receiver sorts after or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple >= #banana        // => false\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": "displayString",

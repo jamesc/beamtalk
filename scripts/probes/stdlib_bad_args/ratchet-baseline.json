@@ -77,55 +77,115 @@
    "display": "nil",
    "status": "ok"
   },
-  "Binary class>>fromBase64: #0 on Binary ~ Binary": {
+  "Binary class>>deserialize: #0 on Binary ~ Binary": {
    "form": "other",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Binary class>>deserialize: #0 on Binary ~ String": {
+   "form": "other",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Binary class>>deserializeWithUsed: #0 on Binary ~ Binary": {
+   "form": "other",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Binary class>>deserializeWithUsed: #0 on Binary ~ String": {
+   "form": "other",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Binary class>>fromBase64: #0 on Binary ~ Binary": {
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromBase64Url: #0 on Binary ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromBytes: #0 on Binary ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromBytes: #0 on Binary ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromBytes: #0 on Binary ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromHex: #0 on Binary ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>withAll: #0 on Binary ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
+  "Binary class>>withAll: #0 on Binary ~ Binary": {
+   "class": "Binary",
+   "display": "\"ab\"",
+   "status": "ok"
+  },
   "Binary class>>withAll: #0 on Binary ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>withAll: #0 on Binary ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
+  "Binary class>>withAll: #0 on Binary ~ String": {
+   "class": "Binary",
+   "display": "\"ab\"",
+   "status": "ok"
+  },
+  "Binary>>concat: #0 on Binary fromBytes: #(1, 2) ~ Binary": {
+   "class": "Binary",
+   "display": "\"\u0001\u0002ab\"",
+   "status": "ok"
+  },
+  "Binary>>concat: #0 on Binary fromBytes: #(1, 2) ~ String": {
+   "class": "Binary",
+   "display": "\"\u0001\u0002ab\"",
+   "status": "ok"
+  },
   "Binary>>do: #0 on Binary fromBytes: #(1, 2) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
+  },
+  "Binary>>includesSubstring: #0 on Binary fromBytes: #(1, 2) ~ Binary": {
+   "class": "False",
+   "display": "false",
+   "status": "ok"
+  },
+  "Binary>>includesSubstring: #0 on Binary fromBytes: #(1, 2) ~ String": {
+   "class": "False",
+   "display": "false",
+   "status": "ok"
+  },
+  "Binary>>indexOf: #0 on Binary fromBytes: #(1, 2) ~ Binary": {
+   "class": "UndefinedObject",
+   "display": "nil",
+   "status": "ok"
+  },
+  "Binary>>indexOf: #0 on Binary fromBytes: #(1, 2) ~ String": {
+   "class": "UndefinedObject",
+   "display": "nil",
+   "status": "ok"
   },
   "Block>>valueWithArguments: #0 on [1] ~ Array": {
    "form": "other",
@@ -409,25 +469,50 @@
   },
   "Digest class>>hmacSha256:key: #0 on Digest ~ Binary": {
    "class": "Binary",
-   "display": "<<DE D8 9C E6 22 52 05 CD 28 1F 97 BC 24 1B DB 31 47 E3 9A F6 35 09 2D 33 2C 13 FD 23 3F 9C B6 8B>>",
+   "display": "<<B2 D3 11 50 4D F6 DF CA B3 50 22 96 5B C3 04 F5 75 2E 46 C7 84 D5 4F DD F1 34 35 40 C4 8C 94 05>>",
+   "status": "ok"
+  },
+  "Digest class>>hmacSha256:key: #0 on Digest ~ String": {
+   "class": "Binary",
+   "display": "<<B2 D3 11 50 4D F6 DF CA B3 50 22 96 5B C3 04 F5 75 2E 46 C7 84 D5 4F DD F1 34 35 40 C4 8C 94 05>>",
    "status": "ok"
   },
   "Digest class>>hmacSha256:key: #1 on Digest ~ Binary": {
    "class": "Binary",
-   "display": "<<93 2A 1D 6B 92 81 AF 13 32 E8 63 19 15 BE F6 EC 3F 87 8A 2C 4B 28 20 A6 75 79 52 BA 7F 55 C2 C8>>",
+   "display": "<<58 E5 B0 A7 E7 D1 39 C9 33 2C 7A 84 8E 82 FD 1B 0D 43 84 5E B8 17 1D 67 51 DA 61 CF 9A 50 EC DE>>",
+   "status": "ok"
+  },
+  "Digest class>>hmacSha256:key: #1 on Digest ~ String": {
+   "class": "Binary",
+   "display": "<<58 E5 B0 A7 E7 D1 39 C9 33 2C 7A 84 8E 82 FD 1B 0D 43 84 5E B8 17 1D 67 51 DA 61 CF 9A 50 EC DE>>",
    "status": "ok"
   },
   "Digest class>>hmacSha512:key: #0 on Digest ~ Binary": {
    "class": "Binary",
-   "display": "<<94 E6 6D 84 D7 A2 FF CC D6 E4 DF 58 AE CC A9 94 33 21 46 DC ED 23 3E 18 4C BD 86 5B 39 DE 30 4B 1C 77 A4 33 05 B2 5F AB EC A1 42 24 9D 5B FE D5 7C E6 9B 94 4C 9D 74 A7 AD D6 13 6E 1C F2 0E A1>>",
+   "display": "<<CA 8E 44 60 B8 7D B4 3A BF 53 36 C5 81 D1 D5 F9 0E 72 CF AE 4C 53 0E 20 24 41 BA 7C 93 97 63 DB 10 3D D8 69 95 22 72 AA DB 2A 09 D2 B7 5C C6 75 84 57 C9 00 A8 A3 70 0B 33 8E E2 4C 33 19 1B AD>>",
+   "status": "ok"
+  },
+  "Digest class>>hmacSha512:key: #0 on Digest ~ String": {
+   "class": "Binary",
+   "display": "<<CA 8E 44 60 B8 7D B4 3A BF 53 36 C5 81 D1 D5 F9 0E 72 CF AE 4C 53 0E 20 24 41 BA 7C 93 97 63 DB 10 3D D8 69 95 22 72 AA DB 2A 09 D2 B7 5C C6 75 84 57 C9 00 A8 A3 70 0B 33 8E E2 4C 33 19 1B AD>>",
    "status": "ok"
   },
   "Digest class>>hmacSha512:key: #1 on Digest ~ Binary": {
    "class": "Binary",
-   "display": "<<8D B5 B6 C5 42 AF 5B 2A 1C 6F 94 7E 49 07 32 35 B0 61 31 70 C9 4D 6B D8 A2 43 3A 36 12 A1 74 31 71 6F B7 34 74 5E 30 7E 57 0C 6B A8 D4 7C BB F7 68 D7 08 EA E9 71 0C 81 2C 1F 1F 46 BA B0 F6 29>>",
+   "display": "<<15 FF 75 18 BF 30 CB 94 1E 22 3D 67 6D E2 BC CB A2 64 72 28 77 B6 48 1E F6 00 B0 8B FF 0A A3 9C 4C D1 0F BC E7 24 CF C1 A1 85 4A C1 A3 1E E2 88 34 47 35 8D 92 40 0F 15 B7 37 66 D9 E2 E9 DF 92>>",
+   "status": "ok"
+  },
+  "Digest class>>hmacSha512:key: #1 on Digest ~ String": {
+   "class": "Binary",
+   "display": "<<15 FF 75 18 BF 30 CB 94 1E 22 3D 67 6D E2 BC CB A2 64 72 28 77 B6 48 1E F6 00 B0 8B FF 0A A3 9C 4C D1 0F BC E7 24 CF C1 A1 85 4A C1 A3 1E E2 88 34 47 35 8D 92 40 0F 15 B7 37 66 D9 E2 E9 DF 92>>",
    "status": "ok"
   },
   "Digest class>>md5: #0 on Digest ~ Binary": {
+   "class": "Binary",
+   "display": "<<18 7E F4 43 61 22 D1 CC 2F 40 DC 2B 92 F0 EB A0>>",
+   "status": "ok"
+  },
+  "Digest class>>md5: #0 on Digest ~ String": {
    "class": "Binary",
    "display": "<<18 7E F4 43 61 22 D1 CC 2F 40 DC 2B 92 F0 EB A0>>",
    "status": "ok"
@@ -437,7 +522,17 @@
    "display": "<<FB 8E 20 FC 2E 4C 3F 24 8C 60 C3 9B D6 52 F3 C1 34 72 98 BB 97 7B 8B 4D 59 03 B8 50 55 62 06 03>>",
    "status": "ok"
   },
+  "Digest class>>sha256: #0 on Digest ~ String": {
+   "class": "Binary",
+   "display": "<<FB 8E 20 FC 2E 4C 3F 24 8C 60 C3 9B D6 52 F3 C1 34 72 98 BB 97 7B 8B 4D 59 03 B8 50 55 62 06 03>>",
+   "status": "ok"
+  },
   "Digest class>>sha512: #0 on Digest ~ Binary": {
+   "class": "Binary",
+   "display": "<<2D 40 8A 07 17 EC 18 81 58 27 8A 79 6C 68 90 44 36 1D C6 FD DE 28 D6 F0 49 73 B8 08 96 E1 82 39 75 CD BF 12 EB 63 F9 E0 59 13 28 EE 23 5D 80 E9 B5 BF 1A A6 A4 4F 46 17 FF 3C AF 64 00 EB 17 2D>>",
+   "status": "ok"
+  },
+  "Digest class>>sha512: #0 on Digest ~ String": {
    "class": "Binary",
    "display": "<<2D 40 8A 07 17 EC 18 81 58 27 8A 79 6C 68 90 44 36 1D C6 FD DE 28 D6 F0 49 73 B8 08 96 E1 82 39 75 CD BF 12 EB 63 F9 E0 59 13 28 EE 23 5D 80 E9 B5 BF 1A A6 A4 4F 46 17 FF 3C AF 64 00 EB 17 2D>>",
    "status": "ok"
@@ -582,6 +677,16 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Integer class>>parse:radix: #0 on Integer ~ Binary": {
+   "class": "Result",
+   "display": "Result error: parse_error error in 'parse:radix:' on Integer\nHint: not a base-10 integer",
+   "status": "ok"
+  },
+  "Integer class>>parse:radix: #0 on Integer ~ String": {
+   "class": "Result",
+   "display": "Result error: parse_error error in 'parse:radix:' on Integer\nHint: not a base-10 integer",
+   "status": "ok"
+  },
   "Integer>>% #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "other",
    "kind": "#type_error",
@@ -698,6 +803,11 @@
    "status": "error"
   },
   "Json class>>parse: #0 on Json ~ Binary": {
+   "class": "Result",
+   "display": "Result error: parse_error error in 'parse:' on Json\nHint: Check that the string is valid JSON",
+   "status": "ok"
+  },
+  "Json class>>parse: #0 on Json ~ String": {
    "class": "Result",
    "display": "Result error: parse_error error in 'parse:' on Json\nHint: Check that the string is valid JSON",
    "status": "ok"
@@ -972,23 +1082,33 @@
    "display": "Result ok: Regex(ab)",
    "status": "ok"
   },
+  "Regex class>>from: #0 on Regex ~ String": {
+   "class": "Result",
+   "display": "Result ok: Regex(ab)",
+   "status": "ok"
+  },
   "Regex class>>from:options: #0 on Regex ~ Binary": {
    "form": "other",
    "kind": "#regex_error",
    "status": "error"
   },
-  "Regex class>>from:options: #1 on Regex ~ Array": {
+  "Regex class>>from:options: #0 on Regex ~ String": {
    "form": "other",
+   "kind": "#regex_error",
+   "status": "error"
+  },
+  "Regex class>>from:options: #1 on Regex ~ Array": {
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Regex class>>from:options: #1 on Regex ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Regex class>>from:options: #1 on Regex ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1083,51 +1203,56 @@
    "status": "error"
   },
   "String class>>fromCodePoints: #0 on String ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String class>>fromCodePoints: #0 on String ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String class>>fromCodePoints: #0 on String ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String class>>withAll: #0 on String ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String class>>withAll: #0 on String ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String class>>withAll: #0 on String ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>++ #0 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>collect: #0 on \"abc\" ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>do: #0 on \"abc\" ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>endsWith: #0 on \"abc\" ~ Binary": {
+   "class": "False",
+   "display": "false",
+   "status": "ok"
+  },
+  "String>>endsWith: #0 on \"abc\" ~ String": {
    "class": "False",
    "display": "false",
    "status": "ok"
@@ -1137,7 +1262,17 @@
    "display": "true",
    "status": "ok"
   },
+  "String>>includesSubstring: #0 on \"abc\" ~ String": {
+   "class": "True",
+   "display": "true",
+   "status": "ok"
+  },
   "String>>indexOf: #0 on \"abc\" ~ Binary": {
+   "class": "Integer",
+   "display": "1",
+   "status": "ok"
+  },
+  "String>>indexOf: #0 on \"abc\" ~ String": {
    "class": "Integer",
    "display": "1",
    "status": "ok"
@@ -1147,68 +1282,73 @@
    "kind": "#regex_error",
    "status": "error"
   },
-  "String>>matchesRegex:options: #1 on \"abc\" ~ Array": {
+  "String>>matchesRegex:options: #0 on \"abc\" ~ String": {
    "form": "other",
+   "kind": "#regex_error",
+   "status": "error"
+  },
+  "String>>matchesRegex:options: #1 on \"abc\" ~ Array": {
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>matchesRegex:options: #1 on \"abc\" ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>matchesRegex:options: #1 on \"abc\" ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>padLeft:with: #1 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>padRight:with: #1 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>reject: #0 on \"abc\" ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceAll:with: #0 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceAll:with: #1 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceAllRegex:with: #1 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceFirst:with: #0 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceFirst:with: #1 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceRegex:with: #1 on \"abc\" ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>select: #0 on \"abc\" ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1217,7 +1357,17 @@
    "display": "#(\"\", \"c\")",
    "status": "ok"
   },
+  "String>>split: #0 on \"abc\" ~ String": {
+   "class": "List",
+   "display": "#(\"\", \"c\")",
+   "status": "ok"
+  },
   "String>>splitOn: #0 on \"abc\" ~ Binary": {
+   "class": "List",
+   "display": "#(\"\", \"c\")",
+   "status": "ok"
+  },
+  "String>>splitOn: #0 on \"abc\" ~ String": {
    "class": "List",
    "display": "#(\"\", \"c\")",
    "status": "ok"
@@ -1405,77 +1555,77 @@
    "status": "error"
   },
   "Binary class>>deserialize: #0 on Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>deserializeWithUsed: #0 on Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromBase64: #0 on Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromBase64Url: #0 on Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromBytes: #0 on Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>fromHex: #0 on Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>withAll: #0 on Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary>>at: #0 on Binary fromBytes: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary>>byteAt: #0 on Binary fromBytes: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary>>concat: #0 on Binary fromBytes: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary>>do: #0 on Binary fromBytes: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary>>includesSubstring: #0 on Binary fromBytes: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary>>indexOf: #0 on Binary fromBytes: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary>>part:size: #0 on Binary fromBytes: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Binary>>part:size: #1 on Binary fromBytes: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1940,37 +2090,37 @@
    "status": "error"
   },
   "Digest class>>hmacSha256:key: #0 on Digest": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Digest class>>hmacSha256:key: #1 on Digest": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Digest class>>hmacSha512:key: #0 on Digest": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Digest class>>hmacSha512:key: #1 on Digest": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Digest class>>md5: #0 on Digest": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Digest class>>sha256: #0 on Digest": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Digest class>>sha512: #0 on Digest": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2335,7 +2485,7 @@
    "status": "error"
   },
   "Json class>>parse: #0 on Json": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2620,17 +2770,17 @@
    "status": "ok"
   },
   "Regex class>>from: #0 on Regex": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Regex class>>from:options: #0 on Regex": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Regex class>>from:options: #1 on Regex": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2720,162 +2870,162 @@
    "status": "error"
   },
   "String class>>fromCodePoint: #0 on String": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String class>>fromCodePoints: #0 on String": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String class>>withAll: #0 on String": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>++ #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>asIntegerRadix: #0 on \"abc\"": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "String>>at: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>collect: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>do: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>drop: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>endsWith: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>includesSubstring: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>indexOf: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>matchesRegex:options: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>matchesRegex:options: #1 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>padLeft: #0 on \"abc\"": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "String>>padLeft:with: #0 on \"abc\"": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "String>>padLeft:with: #1 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>padRight: #0 on \"abc\"": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "String>>padRight:with: #0 on \"abc\"": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "String>>padRight:with: #1 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>reject: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>repeat: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceAll:with: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceAll:with: #1 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceAllRegex:with: #1 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceFirst:with: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceFirst:with: #1 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>replaceRegex:with: #1 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>select: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>split: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>splitOn: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "String>>take: #0 on \"abc\"": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },

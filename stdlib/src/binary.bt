@@ -75,7 +75,7 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   /// ```beamtalk
   /// Binary withAll: #(104, 105)   // => _
   /// ```
-  class withAll: elements :: List -> Binary => Binary fromIolist: elements
+  class withAll: elements :: List | Binary -> Binary => self delegate
 
   /// Answer the empty binary (class method).
   ///
