@@ -3478,11 +3478,11 @@ type Pub = Priv | String
 - The RHS accepts any type annotation: unions (`|`), singletons (`#foo`), generics (`List(Integer)`), difference (`\`), intersection (`&`), and combinations of these.
 - Aliases may reference other aliases; a reference cycle — including self-reference and cycles that span multiple files — is a compile error at declaration time (`type Ab = Bc | Integer` / `type Bc = Ab | Symbol` → `type alias cycle: 'Ab' → 'Bc' → 'Ab'`). Cross-file cycles (where each half of the cycle is declared in a separate file) are detected when pre-loaded aliases are merged with module-local aliases.
 - Parametric aliases (`type Option(T) = T | Nil`) and recursive aliases (`type JsonValue = ... | List(JsonValue)`) are **not yet supported** — both need deferred (lazy) resolution in place of the eager expansion aliases use today. `type Name(...) = ...` is reserved syntax for the future parametric form.
-- Doc comments (`///`) above a `type` declaration are preserved and shown by `:help <Alias>` and LSP hover.
+- Doc comments (`///`) above a `type` declaration are preserved and shown by `Beamtalk help: <Alias>` and LSP hover.
 
 **Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type 'Timeout'() :: integer() | 'infinity'.`). See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
 
-**Tooling.** The LSP offers completions, go-to-definition, find-references, and hover for alias names in `.bt` files. In the REPL, `type` declarations are accepted as input and persist for the rest of the session; declaring `type Direction = ...` at the prompt echoes the declared name (`=> Direction`), the same convention a class declaration echoes (`Actor subclass: Counter` → `Counter`); `:help <Alias>` renders the declaration, its expansion, and any doc comment. Stdlib-declared type aliases (e.g. `RestartStrategy`, `Timeout`) are available automatically in a fresh REPL session — `::` typed locals referencing them resolve without a prior declaration, and `:help RestartStrategy` shows `Declared in: stdlib`. A session-declared `type` with the same name shadows the stdlib alias. The System Browser and the VS Code Workspace Explorer sidebar list declared aliases in a "Type Aliases" section alongside Classes and Protocols. See [`docs/development/surface-parity.md`](development/surface-parity.md) for the full cross-surface matrix.
+**Tooling.** The LSP offers completions, go-to-definition, find-references, and hover for alias names in `.bt` files. In the REPL, `type` declarations are accepted as input and persist for the rest of the session; declaring `type Direction = ...` at the prompt echoes the declared name as a String (`"Direction"`); `Beamtalk help: <Alias>` renders the declaration, its expansion, and any doc comment (the `:help <Alias>` command does not resolve aliases yet). Stdlib-declared type aliases (e.g. `RestartStrategy`, `Timeout`) are available automatically in a fresh REPL session — `::` typed locals referencing them resolve without a prior declaration, and `Beamtalk help: RestartStrategy` ends with `Declared in: stdlib`. A session-declared `type` with the same name shadows the stdlib alias. The System Browser and the VS Code Workspace Explorer sidebar list declared aliases in a "Type Aliases" section alongside Classes and Protocols. See [`docs/development/surface-parity.md`](development/surface-parity.md) for the full cross-surface matrix.
 
 ### Shape Types (ADR 0147)
 
@@ -3601,7 +3601,7 @@ data into [`Value` classes](#value-subclass-in-depth) at the boundary instead.
 **Tooling.** Redefining a shape alias re-checks its use sites through the same
 hot-reload trigger as any alias. The LSP offers key completion after `at: #`
 on a shape-typed receiver and hover showing a key's type. In the REPL,
-`type Point = #{...}` echoes `Point` and `:help Point` shows the expansion.
+`type Point = #{...}` echoes `"Point"` and `Beamtalk help: Point` shows the expansion.
 
 ### Control Flow Narrowing
 
@@ -5071,7 +5071,7 @@ pool startChild
 
 // After — idempotent: returns Result ok: nil whether fresh terminate or already gone
 (app terminate: Counter) unwrap
-// real failures still surface as Result error: (beamtalk_error terminate_failed)
+// real failures still surface as Result error: terminate_failed error
 (app terminate: Counter) ifError: [:e | Logger warn: e message]
 ```
 
@@ -5112,7 +5112,9 @@ c := (Counter spawnWith: #{#count => 10} as: #counter) unwrap
 
 // Typed lookup — Result(Self, Error), so `Counter named:` narrows to Counter
 engine := (WorkflowEngine named: #engine) unwrap
-(Logger named: #counter)   // => Result error: (beamtalk_error wrong_class)
+(HTTPRouter named: #counter)
+// => Result error: wrong_class error in 'named:' on HTTPRouter
+//    Hint: Name 'counter' is registered to a Counter, not a HTTPRouter
 
 // Instance queries
 c registeredName    // => #counter  (or nil if unnamed)
@@ -5204,7 +5206,7 @@ every child; full expansion is not exposed in Beamtalk yet (Erlang: `beamtalk_pr
 ```beamtalk
 ProcessNavigation system tree size                 // everything, incl. infra
 (ProcessNavigation from: aSup) unwrap tree         // a rooted subtree
-(ProcessNavigation from: aStoppedSup)              // => Result error: (beamtalk_error stale_handle)
+(ProcessNavigation from: aStoppedSup)              // => Result error: stale_handle error in 'from:' on ProcessNavigation
 ```
 
 See [ADR 0092](ADR/0092-supervision-tree-introspection.md) for the full design.
@@ -5242,11 +5244,11 @@ Registration returns `Result(Self, Error)` rather than raising — callers branc
 
 | Condition | Result |
 |-----------|--------|
-| `spawnAs:` / `registerAs:` — duplicate registration | `Result error: (beamtalk_error name_registered)` |
-| `spawnAs:` / `registerAs:` — name is in the reserved list | `Result error: (beamtalk_error reserved_name)` |
-| `spawnAs:` / `registerAs:` — non-Symbol name | `Result error: (beamtalk_error type_error)` |
-| `Class named:` — no actor registered under this name | `Result error: (beamtalk_error name_not_registered)` |
-| `Class named:` — name is registered but the actor is not a `Class` or subclass | `Result error: (beamtalk_error wrong_class)` |
+| `spawnAs:` / `registerAs:` — duplicate registration | `Result error: name_registered error` |
+| `spawnAs:` / `registerAs:` — name is in the reserved list | `Result error: reserved_name error` |
+| `spawnAs:` / `registerAs:` — non-Symbol name | `Result error: Type error in 'spawnAs' on Actor` |
+| `Class named:` — no actor registered under this name | `Result error: name_not_registered error` |
+| `Class named:` — name is registered but the actor is not a `Class` or subclass | `Result error: wrong_class error` |
 | Send to a proxy whose name is *not currently registered* (the target died or was unregistered after lookup) | Raises `beamtalk_error no_such_process` |
 
 The asymmetry is deliberate: `named:` returns a Result because name-absence is an expected outcome the caller must branch on; sending to a vanished proxy raises because the caller has already committed to a send.
@@ -5311,7 +5313,7 @@ A few caveats the proxy intentionally does *not* paper over:
 
 ### Reserved Names
 
-A static blocklist of OTP-kernel atoms is rejected at registration time, regardless of whether the corresponding process is currently running. Attempting `spawnAs: #logger` or `spawnAs: #kernel_sup` returns `Result error: (beamtalk_error reserved_name)`.
+A static blocklist of OTP-kernel atoms is rejected at registration time, regardless of whether the corresponding process is currently running. Attempting `spawnAs: #logger` or `spawnAs: #kernel_sup` returns `Result error: reserved_name error`.
 
 The reserved set covers:
 
@@ -6255,17 +6257,15 @@ method-table cache), removing an overriding method instantly re-exposes
 whatever the superclass defines, with no restart and no cache to invalidate:
 
 ```beamtalk
-Actor subclass: Base
-  initialize => Transcript show: "base init"
+Value subclass: Base
+  describe => "base"
 
 Base subclass: Counter
-  state: value = 0
+  describe => "counter"
 
-  initialize => Transcript show: "counter init"
-
-Counter spawn                  // prints "counter init"
-Counter removeSelector: #initialize
-Counter spawn                  // prints "base init" — no restart needed
+Counter new describe           // => "counter"
+Counter removeSelector: #describe
+Counter new describe           // => "base" — no restart needed
 ```
 
 `removeSelector:` removes a method defined on the receiving class itself,
