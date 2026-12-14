@@ -1347,6 +1347,8 @@ fn add_from_beam_meta_inserts_non_builtin_class() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Counter", Some("Actor"))
     };
@@ -1378,6 +1380,8 @@ fn add_from_beam_meta_preserves_existing_entries() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Counter", Some("Actor"))
     };
@@ -1399,6 +1403,8 @@ fn add_from_beam_meta_preserves_existing_entries() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Counter", Some("Object"))
     };
@@ -3183,4 +3189,25 @@ fn stamp_package_does_not_copy_shared_builtin_classes() {
         base.get_class("Object").unwrap(),
         derived.get_class("Object").unwrap()
     ));
+}
+
+// ADR 0160 Rule 2: `MethodInfo` carries the parameter names and the
+// `@unchecked` set that the callee prologue and the call-site emitters read.
+#[test]
+fn method_info_records_param_names_and_the_unchecked_set() {
+    use crate::test_helpers::test_support::parse_ok;
+    let module = parse_ok(
+        "Object subclass: Flag\n  at: index :: Integer put: _value :: Block -> Object @unchecked(_value) => index\n  size -> Integer => 1\n",
+    );
+    let class = &module.classes[0];
+    let at_put = MethodInfo::from_definition(class, &class.methods[0], false);
+    assert_eq!(at_put.param_names, ["index", "_value"]);
+    assert_eq!(
+        at_put.unchecked_params,
+        BTreeSet::from([EcoString::from("_value")])
+    );
+    assert_eq!(at_put.param_types.len(), at_put.param_names.len());
+    let size = MethodInfo::from_definition(class, &class.methods[1], false);
+    assert!(size.param_names.is_empty());
+    assert!(size.unchecked_params.is_empty());
 }

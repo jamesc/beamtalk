@@ -863,6 +863,26 @@ pub(super) fn generate_method_list(
                 .collect();
             format!("vec![{}]", parts.join(", "))
         };
+        let param_names_expr = if m.param_names.is_empty() {
+            "vec![]".to_string()
+        } else {
+            let parts: Vec<_> = m
+                .param_names
+                .iter()
+                .map(|n| format!("{}.into()", rust_str_lit(n)))
+                .collect();
+            format!("vec![{}]", parts.join(", "))
+        };
+        let unchecked_params_expr = if m.unchecked_params.is_empty() {
+            "BTreeSet::new()".to_string()
+        } else {
+            let parts: Vec<_> = m
+                .unchecked_params
+                .iter()
+                .map(|n| format!("{}.into()", rust_str_lit(n)))
+                .collect();
+            format!("BTreeSet::from([{}])", parts.join(", "))
+        };
         let doc_expr = match &m.doc {
             Some(doc) => format!("Some({}.into())", rust_str_lit(doc)),
             None => "None".to_string(),
@@ -880,7 +900,9 @@ pub(super) fn generate_method_list(
             "                MethodInfo {{ selector: {selector}.into(), arity: {arity}, \
              defined_in: \"{class}\".into(), is_sealed: {sealed}, \
              is_internal: {internal}, spawns_block: {spawns_block}, \
-             return_type: {return_type_expr}, param_types: {param_types_expr}, doc: {doc_expr}, \
+             return_type: {return_type_expr}, param_types: {param_types_expr}, \
+             param_names: {param_names_expr}, unchecked_params: {unchecked_params_expr}, \
+             doc: {doc_expr}, \
              origin: None, primitive: {primitive_expr}, \
              constant_value: {constant_value_expr}, answers_receiver: {answers_receiver} }},",
             arity = m.arity,

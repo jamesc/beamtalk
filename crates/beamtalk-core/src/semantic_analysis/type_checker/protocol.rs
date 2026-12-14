@@ -796,9 +796,14 @@ impl TypeChecker {
                                     );
                                     let arg_display =
                                         InferredType::class_name_for_diagnostic(arg_str.as_str());
-                                    let message = format!(
-                                        "Argument {param_pos} of '{sel_name}' on {class_name} expects {expected_display}, got {arg_display}"
-                                    );
+                                    let message =
+                                        super::validation::arguments::argument_type_message(
+                                            param_pos,
+                                            &sel_name,
+                                            &class_name,
+                                            &expected_display,
+                                            &arg_display,
+                                        );
                                     let hint = format!(
                                         "Type arguments are not compatible: expected {expected_display}, got {arg_display}"
                                     );

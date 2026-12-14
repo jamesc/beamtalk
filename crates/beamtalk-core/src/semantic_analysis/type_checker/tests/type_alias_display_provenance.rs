@@ -547,6 +547,8 @@ fn instance_arg_rejected_for_class_typed_alias_parameter() {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             }],
             ..ClassInfo::test("ClassChecker", Some("Object"))
         },
@@ -633,6 +635,8 @@ fn arg_ty_side_alias_name_is_recorded_in_referenced_aliases() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Widget", Some("Object"))
     }]);

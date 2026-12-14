@@ -1153,6 +1153,7 @@ mod tests {
                     };
                     MethodDefinition {
                         pipeline_sends: crate::ast::PipelineSends::default(),
+                        unchecked_params: vec![],
                         literal_comments: crate::ast::LiteralComments::default(),
                         selector,
                         parameters: vec![],
@@ -1194,6 +1195,7 @@ mod tests {
         };
         MethodDefinition {
             pipeline_sends: crate::ast::PipelineSends::default(),
+            unchecked_params: vec![],
             literal_comments: crate::ast::LiteralComments::default(),
             selector,
             parameters: (0..arity)
@@ -1616,6 +1618,8 @@ Value subclass: Version
                     primitive: None,
                     constant_value: None,
                     answers_receiver: false,
+                    param_names: vec![],
+                    unchecked_params: std::collections::BTreeSet::new(),
                 }],
                 ..ClassInfo::test("Gadget", Some("Object"))
             }]);

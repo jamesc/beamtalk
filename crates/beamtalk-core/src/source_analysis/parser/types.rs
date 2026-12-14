@@ -319,7 +319,10 @@ impl Parser {
     /// `is_class_method` in `parse_class_body`, `is_at_method_definition`, and
     /// `parse_method_definition`.
     pub(super) fn is_fat_arrow_or_return_type(&self, offset: usize) -> bool {
-        matches!(self.peek_at(offset), Some(TokenKind::FatArrow))
+        matches!(
+            self.peek_at(self.skip_unchecked_markers(offset)),
+            Some(TokenKind::FatArrow)
+        )
             || self.is_return_type_then_fat_arrow(offset)
             // ADR 0066 Phase 4: `:: -> Type =>` extension type annotation syntax
             || self.is_double_colon_return_type_then_fat_arrow(offset)
@@ -349,7 +352,10 @@ impl Parser {
         // Skip -> Type (and possible | Type unions, generic params, groups)
         let mut o = offset + 1;
         // Allow `-> =>` (missing type) for error recovery
-        if matches!(self.peek_at(o), Some(TokenKind::FatArrow)) {
+        if matches!(
+            self.peek_at(self.skip_unchecked_markers(o)),
+            Some(TokenKind::FatArrow)
+        ) {
             return true;
         }
         // Must have at least one type operand: a type name (including a
@@ -368,7 +374,41 @@ impl Parser {
             };
             o = after;
         }
-        matches!(self.peek_at(o), Some(TokenKind::FatArrow))
+        matches!(
+            self.peek_at(self.skip_unchecked_markers(o)),
+            Some(TokenKind::FatArrow)
+        )
+    }
+
+    /// Skips the method-level `@unchecked(param)` markers (ADR 0160 §9) that
+    /// may sit between a method head and its `=>`, returning the offset after
+    /// them (`offset` itself when there is none).
+    ///
+    /// Lenient on purpose: a malformed marker (`@unchecked`, `@unchecked()`,
+    /// a missing `)`) is still skipped to its `)`, so the lookahead still
+    /// recognises the method and [`Parser::parse_unchecked_marker`] reports
+    /// the specific error instead of a "unexpected token in class body" cascade.
+    pub(super) fn skip_unchecked_markers(&self, offset: usize) -> usize {
+        let mut o = offset;
+        while matches!(self.peek_at(o), Some(TokenKind::AtUnchecked)) {
+            o += 1;
+            if !matches!(self.peek_at(o), Some(TokenKind::LeftParen)) {
+                continue;
+            }
+            // Bounded scan to the closing paren; never crosses the `=>`.
+            for _ in 0..4 {
+                o += 1;
+                match self.peek_at(o) {
+                    Some(TokenKind::RightParen) => {
+                        o += 1;
+                        break;
+                    }
+                    Some(TokenKind::FatArrow | TokenKind::AtUnchecked) | None => break,
+                    _ => {}
+                }
+            }
+        }
+        o
     }
 
     /// Advance past a type-name token and an optional `class` metatype suffix.

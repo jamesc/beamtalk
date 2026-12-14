@@ -1597,6 +1597,9 @@ impl<'src> Lexer<'src> {
             if ident == "expect" {
                 return TokenKind::AtExpect;
             }
+            if ident == "unchecked" {
+                return TokenKind::AtUnchecked;
+            }
             // Check if this looks like a qualified class reference missing
             // the package name (e.g., `@Parser` instead of `json@Parser`).
             let first_char = ident.chars().next();
@@ -1608,12 +1611,12 @@ impl<'src> Lexer<'src> {
             }
             let text = self.text_for(self.span_from(start));
             return TokenKind::Error(EcoString::from(format!(
-                "unknown directive '{text}', only '@primitive', '@intrinsic', and '@expect' are supported"
+                "unknown directive '{text}', only '@primitive', '@intrinsic', '@expect', and '@unchecked' are supported"
             )));
         }
 
         TokenKind::Error(EcoString::from(
-            "expected directive name after '@', only '@primitive', '@intrinsic', and '@expect' are supported",
+            "expected directive name after '@', only '@primitive', '@intrinsic', '@expect', and '@unchecked' are supported",
         ))
     }
 
@@ -2822,6 +2825,21 @@ mod tests {
         assert_eq!(
             lex_kinds("@intrinsic \"size\""),
             vec![TokenKind::AtIntrinsic, TokenKind::String("size".into())]
+        );
+    }
+
+    #[test]
+    fn lex_at_unchecked() {
+        // ADR 0160 §9: the per-parameter opt-out marker is its own directive.
+        assert_eq!(lex_kinds("@unchecked"), vec![TokenKind::AtUnchecked]);
+        assert_eq!(
+            lex_kinds("@unchecked(other)"),
+            vec![
+                TokenKind::AtUnchecked,
+                TokenKind::LeftParen,
+                TokenKind::Identifier("other".into()),
+                TokenKind::RightParen
+            ]
         );
     }
 

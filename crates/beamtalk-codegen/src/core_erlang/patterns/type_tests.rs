@@ -10,7 +10,7 @@
 //! own doc comment for the full strategy breakdown — dispatched from
 //! `generate_match_chain` (`patterns::match_lowering`).
 
-use super::super::routing::{self, Guard, SendGuard};
+use super::super::routing::{self, ArgumentCheck, Guard, SendGuard};
 use super::super::{CoreErlangGenerator, Result};
 use super::match_lowering::MatchThreading;
 use crate::core_erlang::sentinel_tags;
@@ -83,6 +83,92 @@ pub(in crate::core_erlang) fn guard_boolean_test(
         Guard::ExactAtom(atom) => Some(form::call("erlang", "=:=", [subject(), leaf::atom(atom)])),
         Guard::UnreservedTuple => Some(unreserved_tuple_guard(&subject())),
         Guard::BinaryOrStringTag | Guard::UnalignedBitstring | Guard::UntaggedMap => None,
+    }
+}
+
+/// The expression form of an [`ArgumentCheck`] (ADR 0160 decision 3): one
+/// guard-safe boolean over `subject`, total for every check the table
+/// produces. It is [`guard_boolean_test`] for the kinds that function covers,
+/// plus the three it leaves out (`Binary`, `Bitstring`, `Dictionary`: guard-safe
+/// BIF compositions that need no `maps:get`) and `Number` (`is_number`).
+///
+/// The `case` renderers ([`CoreErlangGenerator::render_type_test`]) stay the
+/// renderers of record; `tests::argument_guard_agrees_with_the_case_renderers`
+/// runs both over the same terms, so a renderer cannot drift.
+#[cfg_attr(not(test), allow(dead_code))] // read by BT-6207/BT-6208
+pub(in crate::core_erlang) fn argument_guard_test(
+    check: ArgumentCheck,
+    subject: &Document<'static>,
+) -> Document<'static> {
+    let subject = || subject.clone();
+    match check {
+        ArgumentCheck::Number => form::call("erlang", "is_number", [subject()]),
+        ArgumentCheck::Guard(guard) => {
+            if let Some(test) = guard_boolean_test(guard, &subject()) {
+                return test;
+            }
+            match guard {
+                // A bare binary or the `String` tag (BT-4228).
+                Guard::BinaryOrStringTag => form::call(
+                    "erlang",
+                    "or",
+                    [
+                        form::call("erlang", "is_binary", [subject()]),
+                        guard_boolean_test(Guard::StringTag, &subject())
+                            .unwrap_or_else(|| unreachable!("StringTag has an expression form")),
+                    ],
+                ),
+                // `is_bitstring` and not `is_binary` (ADR 0141).
+                Guard::UnalignedBitstring => form::call(
+                    "erlang",
+                    "and",
+                    [
+                        form::call("erlang", "is_bitstring", [subject()]),
+                        form::call(
+                            "erlang",
+                            "not",
+                            [form::call("erlang", "is_binary", [subject()])],
+                        ),
+                    ],
+                ),
+                // A map with neither class key. `is_map_key/2` raises on a
+                // non-map, so `is_map` selects the arm rather than `and`.
+                Guard::UntaggedMap => form::case_of(
+                    form::call("erlang", "is_map", [subject()]),
+                    [
+                        form::clause(
+                            [leaf::atom("true")],
+                            None,
+                            [sentinel_tags::CLASS_TAG, sentinel_tags::CLASS_MOD]
+                                .iter()
+                                .map(|key| {
+                                    form::call(
+                                        "erlang",
+                                        "not",
+                                        [form::call(
+                                            "erlang",
+                                            "is_map_key",
+                                            [leaf::atom(*key), subject()],
+                                        )],
+                                    )
+                                })
+                                .reduce(|acc, doc| form::call("erlang", "and", [acc, doc]))
+                                .unwrap_or_else(|| unreachable!("two class keys")),
+                            form::Layout::Flat,
+                        ),
+                        form::clause([leaf::atom("false")], None, false_doc(), form::Layout::Flat),
+                    ],
+                    form::Layout::Flat,
+                ),
+                Guard::Bif(_)
+                | Guard::StringTag
+                | Guard::UnreservedTuple
+                | Guard::Symbol
+                | Guard::ExactAtom(_) => {
+                    unreachable!("guard_boolean_test covers {guard:?}")
+                }
+            }
+        }
     }
 }
 

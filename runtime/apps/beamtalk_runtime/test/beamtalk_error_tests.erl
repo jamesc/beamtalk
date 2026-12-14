@@ -748,3 +748,108 @@ non_await_dnu_hint_unchanged_test() ->
         nomatch,
         binary:match(beamtalk_error:format(Error), <<"Check spelling or use 'respondsTo:'">>)
     ).
+
+%%% ---------------------------------------------------------------------------
+%%% raise_arg_type/6 (ADR 0160 decisions 4 and 5)
+%%% ---------------------------------------------------------------------------
+
+%% A sample value of the class named in the fixture's `actual` column. `actual` is
+%% `beamtalk_primitive:class_of/1`, so `nil` is `UndefinedObject` (the compile-time
+%% diagnostics render it `Nil`; ADR 0160 decision 4 leaves that cleanup separate).
+arg_type_sample(<<"String">>) -> {beamtalk_string, <<"x">>};
+arg_type_sample(<<"Integer">>) -> 1;
+arg_type_sample(<<"Float">>) -> 1.5;
+arg_type_sample(<<"Symbol">>) -> foo;
+arg_type_sample(<<"UndefinedObject">>) -> nil.
+
+raised_arg_type(Class, Selector, N, Param, Expected, Value) ->
+    try
+        beamtalk_error:raise_arg_type(Class, Selector, N, Param, Expected, Value),
+        no_error_raised
+    catch
+        error:Wrapped -> beamtalk_error:extract_beamtalk_error(Wrapped, 3)
+    end.
+
+%% The message text is the fixture's, the one the Rust compile-time formatter
+%% (`argument_type_message`) is also pinned to.
+raise_arg_type_matches_the_conformance_fixture_test() ->
+    Rows = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "arg_type_error_conformance.json"
+    ]),
+    ?assert(length(Rows) >= 6),
+    lists:foreach(
+        fun(
+            #{
+                <<"class">> := Class,
+                <<"selector">> := Selector,
+                <<"argument">> := N,
+                <<"expected">> := Expected,
+                <<"actual">> := Actual,
+                <<"message">> := Message
+            }
+        ) ->
+            Value = arg_type_sample(Actual),
+            ?assertEqual(binary_to_atom(Actual), beamtalk_primitive:class_of(Value)),
+            Error = raised_arg_type(
+                binary_to_atom(Class),
+                binary_to_atom(Selector),
+                N,
+                param,
+                binary_to_atom(Expected),
+                Value
+            ),
+            ?assertEqual({beamtalk_string, Message}, Error#beamtalk_error.message)
+        end,
+        Rows
+    ).
+
+raise_arg_type_has_the_type_error_shape_test() ->
+    Error = raised_arg_type('List', 'at:', 1, index, 'Integer', {beamtalk_string, <<"x">>}),
+    ?assertEqual(type_error, Error#beamtalk_error.kind),
+    ?assertEqual('List', Error#beamtalk_error.class),
+    ?assertEqual('at:', Error#beamtalk_error.selector),
+    %% No hint: a fixed template would only repeat the message.
+    ?assertEqual(undefined, Error#beamtalk_error.hint),
+    ?assertEqual(
+        {beamtalk_string, <<"Argument 1 of 'at:' on List expects Integer, got String">>},
+        Error#beamtalk_error.message
+    ),
+    %% Class names only: the raw argument value is not stored.
+    ?assertEqual(
+        #{argument => 1, parameter => index, expected => 'Integer', actual => 'String'},
+        Error#beamtalk_error.details
+    ).
+
+raise_arg_type_names_the_class_side_as_class_test() ->
+    Error = raised_arg_type('List class', 'new:', 1, size, 'Integer', foo),
+    ?assertEqual('List class', Error#beamtalk_error.class),
+    ?assertEqual(
+        {beamtalk_string, <<"Argument 1 of 'new:' on List class expects Integer, got Symbol">>},
+        Error#beamtalk_error.message
+    ).
+
+raise_arg_type_does_not_store_the_raw_value_test() ->
+    Secret = {beamtalk_string, <<"s3cret-token">>},
+    Error = raised_arg_type('List', 'at:', 1, index, 'Integer', Secret),
+    ?assertEqual(
+        nomatch,
+        binary:match(
+            iolist_to_binary(io_lib:format("~p", [Error#beamtalk_error.details])), <<"s3cret">>
+        )
+    ),
+    %% The text carries the class name of the value, not the value.
+    {beamtalk_string, Text} = Error#beamtalk_error.message,
+    ?assertEqual(nomatch, binary:match(Text, <<"s3cret">>)).
+
+raise_arg_type_formats_the_one_wording_for_every_surface_test() ->
+    Error = raised_arg_type('List', 'at:', 1, index, 'Integer', {beamtalk_string, <<"x">>}),
+    Formatted = beamtalk_error:format(Error),
+    ?assertNotEqual(
+        nomatch,
+        binary:match(Formatted, <<"Argument 1 of 'at:' on List expects Integer, got String">>)
+    ).

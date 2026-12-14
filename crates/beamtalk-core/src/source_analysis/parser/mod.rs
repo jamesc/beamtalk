@@ -2800,7 +2800,7 @@ impl Parser {
                     }
                 }
                 match self.peek_at(offset) {
-                    Some(TokenKind::FatArrow) => return true,
+                    Some(TokenKind::FatArrow | TokenKind::AtUnchecked) => return true,
                     Some(TokenKind::Keyword(_)) => continue,
                     Some(TokenKind::Arrow) => {
                         return self.is_return_type_then_fat_arrow(offset);
@@ -2825,7 +2825,7 @@ impl Parser {
                 offset = after;
             }
             match self.peek_at(offset) {
-                Some(TokenKind::FatArrow) => return true,
+                Some(TokenKind::FatArrow | TokenKind::AtUnchecked) => return true,
                 Some(TokenKind::Keyword(_)) => {} // More keyword parts, continue loop
                 Some(TokenKind::Arrow) => {
                     return self.is_return_type_then_fat_arrow(offset);
@@ -2862,7 +2862,7 @@ impl Parser {
                         }
                     }
                     match self.peek_at(offset) {
-                        Some(TokenKind::FatArrow) => return true,
+                        Some(TokenKind::FatArrow | TokenKind::AtUnchecked) => return true,
                         Some(TokenKind::Keyword(_)) => {} // More keyword parts, continue loop
                         Some(TokenKind::Arrow) => {
                             return self.is_return_type_then_fat_arrow(offset);

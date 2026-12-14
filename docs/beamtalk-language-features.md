@@ -9686,6 +9686,23 @@ isEmpty -> Boolean => @primitive no_user_code
 
 The promise is checked when the stdlib is built (`beamtalk build-stdlib` fails on a bad mark): the class must be `sealed`, the pragma selector-based (not `@intrinsic`, not an explicit quoted selector), and every parameter a primitive type or a sealed value type (a block or an open class could run user code). It is for stdlib authors; `stdlib/src/` is its only use, and the stdlib tests run through it. See [actor-state-cell.md](development/actor-state-cell.md).
 
+**`@unchecked(param)` (stdlib only, ADR 0160 §9).** The stdlib's typed parameters get a generated argument type check at method entry and at the call sites that bypass the callee. `@unchecked(param)` opts one parameter out of that check while its declared type stays for the compile-time checker and block inference. There is **one spelling for both body kinds**: it is a property of the method head, written after the return type (if any) and before `=>`, so a `@primitive` body and a Beamtalk body write it the same way:
+
+```beamtalk
+// A primitive body: `5 + aMoney` reaches `Money>>plusFromNumber:` (ADR 0116)
+/// unchecked(other): the reflected `*FromNumber:` hooks accept user numeric types (ADR 0116)
++ other :: Number -> Number @unchecked(other) => @primitive
+
+// A Beamtalk body
+/// unchecked(aBlock): evaluated only when the receiver is true; `false and: 42` stays accepted
+and: aBlock :: Block(Boolean) -> Boolean @unchecked(aBlock) =>
+  self ifTrue: aBlock ifFalse: [false]
+```
+
+Grammar: `@unchecked(` *parameter-name* `)`, zero or more, in the method head after the optional `-> Type`. A method with several unchecked parameters repeats the marker: `@unchecked(i) @unchecked(v)` (Beamtalk has no list comma). The name must be one of the method's own parameters: `@unchecked(other)` on a method with no parameter `other`, a repeated name, or a malformed marker is a compile error. A marker on a user class compiles but has no effect, since only stdlib methods get generated checks.
+
+`just lint-unchecked-params` requires every unchecked parameter to carry a reason in the `///` block directly above the method, as a line `/// unchecked(param): <reason>`.
+
 **`@intrinsic` (unquoted)** — compiler structural intrinsics:
 ```beamtalk
 // In stdlib/src/block.bt

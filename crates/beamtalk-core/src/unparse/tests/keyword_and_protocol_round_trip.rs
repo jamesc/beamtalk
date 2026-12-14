@@ -505,3 +505,25 @@ fn nested_keyword_blocks_unparse_linear_in_depth() {
     // The output is canonical and re-parses to the same text.
     assert_eq!(unparse_module(&parse_source(&out_20)), out_20);
 }
+
+// ADR 0160 section 9 (BT-6206): the method-level `@unchecked(param)` marker
+// prints back where it was written, between the return type and `=>`.
+#[test]
+fn unchecked_marker_round_trips() {
+    let source = "Object subclass: Flag\n  \
+                  and: aBlock :: Block -> Boolean @unchecked(aBlock) =>\n    aBlock value\n\n  \
+                  + other :: Number -> Number @unchecked(other) => @primitive\n\n  \
+                  at: i put: v -> Object @unchecked(i) @unchecked(v) => v\n";
+    let printed =
+        crate::unparse::unparse_module(&crate::test_helpers::test_support::parse_ok(source));
+    for marker in [
+        "Boolean @unchecked(aBlock) =>",
+        "Number @unchecked(other) => @primitive",
+        "Object @unchecked(i) @unchecked(v) => v",
+    ] {
+        assert!(printed.contains(marker), "{marker:?} lost in:\n{printed}");
+    }
+    let reparsed =
+        crate::unparse::unparse_module(&crate::test_helpers::test_support::parse_ok(&printed));
+    assert_eq!(printed, reparsed, "unparse is idempotent over the marker");
+}

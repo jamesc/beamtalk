@@ -303,6 +303,8 @@ fn union_class_side_send_instance_only_dnu_override_still_contributes() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         class_methods: vec![MethodInfo {
             selector: eco_string("spawn:"),
@@ -319,6 +321,8 @@ fn union_class_side_send_instance_only_dnu_override_still_contributes() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("WithInstanceOverride", Some("Object"))
     };
@@ -338,6 +342,8 @@ fn union_class_side_send_instance_only_dnu_override_still_contributes() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Plain", Some("Object"))
     };

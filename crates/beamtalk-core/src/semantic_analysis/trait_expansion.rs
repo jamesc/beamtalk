@@ -1230,6 +1230,7 @@ fn substitute_provision(
         parameters,
         body,
         return_type,
+        unchecked_params: method.unchecked_params.clone(),
         is_sealed: method.is_sealed,
         is_internal: method.is_internal,
         is_class_method: false, // class-side provisions are post-v1 (§9)
