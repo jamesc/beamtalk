@@ -28,16 +28,19 @@ Language features for Beamtalk. See [beamtalk-principles.md](beamtalk-principles
 - [Union Types and Narrowing (ADR 0068)](#union-types-and-narrowing-adr-0068)
   - [Named Type Aliases (`type` Declarations) (ADR 0108)](#named-type-aliases-type-declarations-adr-0108)
   - [Shape Types (ADR 0147)](#shape-types-adr-0147)
+- [Control Flow and Mutations](#control-flow-and-mutations)
 - [Actor Message Passing](#actor-message-passing)
 - [Server — OTP Interop (ADR 0065)](#server--otp-interop-adr-0065)
 - [Supervision Trees (ADR 0059)](#supervision-trees-adr-0059)
 - [Named Actor Registration (ADR 0079)](#named-actor-registration-adr-0079)
 - [Pattern Matching](#pattern-matching)
 - [Live Patching](#live-patching)
-  - [Keyword Method Patching — `compile:source:` and `tryCompile:source:` (ADR 0082)](#keyword-method-patching--compilesource-and-trycompilesource-adr-0082)
+  - [Saving live edits back to disk — `compile:source:`, ChangeLog, and `flush` (ADR 0082)](#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)
   - [Removing methods — `removeSelector:` and `removeSelector:ifAbsent:` (ADR 0112)](#removing-methods--removeselector-and-removeselectorifabsent-adr-0112)
-  - [ChangeLog — Tracking In-Memory Changes (ADR 0082)](#changelog--tracking-in-memory-changes-adr-0082)
+    - [ChangeLog](#changelog)
   - [Live Re-Checking on Reload (ADR 0105)](#live-re-checking-on-reload-adr-0105)
+- [Same-File Extension Methods (`>>`)](#same-file-extension-methods-)
+- [Workspace and Reflection API](#workspace-and-reflection-api)
 - [Actor Observability and Tracing (ADR 0069)](#actor-observability-and-tracing-adr-0069)
 - [Application Telemetry Events (ADR 0069 amendment)](#application-telemetry-events-adr-0069-amendment)
 - [Announcements — Typed Events (ADR 0093)](#announcements--typed-events-adr-0093)
@@ -46,9 +49,7 @@ Language features for Beamtalk. See [beamtalk-principles.md](beamtalk-principles
 - [Namespace and Class Visibility](#namespace-and-class-visibility)
   - [Visibility and Access Control (ADR 0071)](#visibility-and-access-control-adr-0071)
 - [Smalltalk + BEAM Mapping](#smalltalk--beam-mapping)
-- [Tooling](#tooling)
-- [Inspiration Sources](#inspiration-sources)
-- [References](#references)
+- [Standard Library](#standard-library)
 
 ---
 
@@ -110,8 +111,8 @@ Character-typed receivers dispatch through the Character method table, so method
 $A asInteger              // => 65
 $A asString               // => "A"
 $A printString            // => "$A"
-$A uppercase              // => 65
-$A lowercase              // => 97
+$A uppercase              // => $A
+$A lowercase              // => $a
 $A class                  // => Character
 $A respondsTo: #uppercase // => true
 Character value: 65       // => $A
@@ -142,7 +143,7 @@ String operations respect Unicode grapheme clusters (user-perceived characters):
 "über" first          // => "ü" (one grapheme, two UTF-8 bytes)
 
 // Iteration over graphemes
-"Hello" each: [:char | Transcript show: char]
+"Hello" do: [:char | Transcript show: char]
 
 // Case conversion (locale-aware)
 "HELLO" lowercase     // => "hello"
@@ -207,6 +208,8 @@ Charlists are Erlang lists of integer codepoints. Beamtalk uses binaries for str
 ---
 
 ## Core Syntax
+
+**One class per file.** A `.bt` file declares exactly one class, and the file name must match the class (`counter.bt` declares `Counter`); `beamtalk check` and `Workspace load:` reject a file with several classes or a mismatched name. Examples in this document often show several classes in one block to save space; put each in its own file.
 
 ### Actor Definition
 
@@ -331,7 +334,7 @@ Value subclass: Point
   field: y = 0
 
   // Methods return new instances (immutable)
-  plus: other => Point new: #{x => (self.x + other x), y => (self.y + other y)}
+  plus: other => Point new: #{#x => (self.x + other x), #y => (self.y + other y)}
   printString => "Point({self.x}, {self.y})"
 
 // Actor — process with mailbox
@@ -355,8 +358,8 @@ Object subclass: MathHelper
 | Aspect | Value (`Value subclass:`) | Actor (`Actor subclass:`) | Object (`Object subclass:`) |
 |--------|--------------------------|---------------------------|----------------------------|
 | Data keyword | `field:` | `state:` | *(none — compile error)* |
-| Instantiation | `Point new` or `Point x: 3 y: 4` | `Counter spawn` or `Counter spawnWith: #{count => 0}` | Not instantiable |
-| Runtime | Plain Erlang map | BEAM process (gen_server) | Class methods only |
+| Instantiation | `Point new` or `Point x: 3 y: 4` | `Counter spawn` or `Counter spawnWith: #{count => 0}` | Not instantiable with `new` (instances only from a `native:`/runtime constructor) |
+| Runtime | Plain Erlang map | BEAM process (gen_server) | Class methods; instance methods only for runtime-backed instances |
 | Mutation | Immutable — methods return new instances | Mutable — methods modify state | N/A |
 | Message passing | N/A (direct function calls) | Sync messages (gen_server:call) | N/A |
 | Equality | Structural (by value) | Identity (by process) | N/A |
@@ -366,10 +369,14 @@ Object subclass: MathHelper
 ```text
 ProtoObject (minimal — identity, DNU)
   └─ Object (protocol provider — reflection, equality, error handling)
-       ├─ Integer, String (primitives)
+       ├─ Symbol, Pid, Exception (primitives and runtime types)
        ├─ Value (immutable value objects — field:)
        │    ├─ Point, Color (value types)
+       │    ├─ Number (abstract)
+       │    │    └─ Integer, Float
        │    ├─ Collection(E) (abstract)
+       │    │    ├─ Binary
+       │    │    │    └─ String
        │    │    └─ Set(E), Bag(E), Interval
        │    └─ TestCase (BUnit test base)
        └─ Actor (process-based — state: + spawn)
@@ -386,8 +393,8 @@ ProtoObject (minimal — identity, DNU)
 
 `Object subclass:` cannot have instance data (`field:` or `state:` is a compile error). Object serves three purposes:
 
-1. **Protocol provider** — common methods inherited by all Value and Actor subclasses: `isNil`, `respondsTo:`, `printString`, `hash`, `error:`, `yourself`, `show:`, `showCr:` (debug output to Transcript; replaces the former `trace:`/`traceCr:` which are deprecated aliases)
-2. **FFI namespace** — zero-overhead class-method wrappers around Erlang modules and OTP primitives (e.g., `Json`, `System`, `File`, `Ets`, `Random`). No instances, no process
+1. **Protocol provider** — common methods inherited by all Value and Actor subclasses: `isNil`, `respondsTo:`, `printString`, `hash`, `error:`, `yourself`, `show:`, `showCr:` (debug output to Transcript)
+2. **FFI namespace** — zero-overhead class-method wrappers around Erlang modules and OTP primitives (e.g., `Json`, `System`, `File`). No instances, no process
 3. **Abstract extension point** — framework contracts designed for subclassing, where subclasses define methods but hold no data (e.g., `Supervisor`, `DynamicSupervisor`)
 
 ```beamtalk
@@ -629,9 +636,9 @@ p class                // => Point
 Point superclass       // => Value
 
 // Full chain from self up to (and including) Object (or Object class for metaclass receivers)
-Counter superclassChain        // => [Counter, Actor, Object]
-Object superclassChain         // => [Object]
-Counter class superclassChain  // => [Counter class, Actor class, Object class]
+Counter superclassChain        // => #(Counter, Actor, Object)
+Object superclassChain         // => #(Object)
+Counter class superclassChain  // => #(Counter class, Actor class, Object class)
 ```
 
 ### Message Sends
@@ -892,12 +899,12 @@ pipeline in parentheses:
 
 ```text
 > #(3, 1, 2) |>
-.   sort |>
-.   at: 1
+..>   sort |>
+..>   at: 1
 // => 1
 > (#(3, 1, 2)
-.   |> sort
-.   |> at: 1)
+..>   |> sort
+..>   |> at: 1)
 // => 1
 ```
 
@@ -970,7 +977,7 @@ the compiler, and it is not `sealed`. That has these consequences:
 - **Proxies.** `TimeoutProxy` forwards `then:` to its target, so the target's
   own `then:` runs if it has one, and a block that sends back to the proxy
   from the target's process can deadlock or time out. A proxy that forwards
-  through `doesNotUnderstand:` alone (such as the `TransparentProxy` example)
+  through `doesNotUnderstand:args:` alone (such as the `TransparentProxy` example)
   answers `then:` itself, with the proxy as the block's argument, unless it
   forwards `then:` explicitly.
 
@@ -1013,12 +1020,12 @@ the next — depends on whether the following line could validly begin a *new*
 statement on its own:
 
 ```beamtalk
-// Keyword messages split fine: a bare keyword part (`copyFrom:`) can never
+// Keyword messages split fine: a bare keyword part (`inject:`) can never
 // start a statement on its own, so it unambiguously continues the receiver
 // above, no matter how it's indented.
-result := "abc"
-  copyFrom: 1
-  to: 2
+result := #(1, 2, 3)
+  inject: 0
+  into: [:a :b | a + b]
 
 // A unary selector chained after something else on the same line also
 // splits fine, because only the *continuation* keyword moves to its own line:
@@ -1054,7 +1061,7 @@ Binary operators follow standard math precedence (highest to lowest):
 
 #### Multiplicative
 - `*` - Multiplication: `3 * 4` → `12`
-- `/` - Division: `10 / 2` → `5`
+- `/` - Division: `10 / 2` → `5.0` (`/` always answers a Float)
 - `%` - Modulo/Remainder: `17 % 5` → `2`
 
 #### Additive
@@ -1081,27 +1088,28 @@ The four comparison selectors follow the same convention with their own guidance
 
 ```beamtalk
 Value subclass: Vector
-  field: components :: Array = #()
+  field: components :: List = #()
 
-  + other :: Number -> Vector => self collect: [:c | c + other]
-  - other :: Number -> Vector => self collect: [:c | c - other]
+  + other :: Number -> Vector => Vector components: (self.components collect: [:c | c + other])
+  - other :: Number -> Vector => Vector components: (self.components collect: [:c | c - other])
 
-  plusFromNumber:  n :: Number -> Vector => self collect: [:c | n + c]
-  timesFromNumber: n :: Number -> Vector => self collect: [:c | n * c]
-  minusFromNumber: n :: Number -> Vector => self collect: [:c | n - c]
+  plusFromNumber:  n :: Number -> Vector => Vector components: (self.components collect: [:c | n + c])
+  timesFromNumber: n :: Number -> Vector => Vector components: (self.components collect: [:c | n * c])
+  minusFromNumber: n :: Number -> Vector => Vector components: (self.components collect: [:c | n - c])
 ```
 
 ```beamtalk
-aVector + 5   // => Vector(6, 7, 8)   receiver-dispatch `+`, unchanged
-5 + aVector   // => Vector(6, 7, 8)   dispatches to `aVector plusFromNumber: 5`
+aVector := Vector components: #(1, 2, 3)
+aVector + 5   // => Vector(components: #(6, 7, 8))   receiver-dispatch `+`, unchanged
+5 + aVector   // => Vector(components: #(6, 7, 8))   dispatches to `aVector plusFromNumber: 5`
 ```
 
 **Operand order matters — easy to get backwards for a non-commutative operator.** The reflected method's *receiver* (`self`) is the value that was on the **right** of the original expression; its *parameter* is the value that was on the **left**. `5 - aVector` sends `aVector minusFromNumber: 5`, computing `n - self` (`5` minus each component) — not `self - n`. `aVector - 5` (ordinary receiver-dispatch `-`, unchanged) computes the opposite: each component minus `5`. These are genuinely different computations, not the same subtraction read backwards:
 
 ```beamtalk
-aVector := Vector withAll: #(1 2 3)
-aVector - 5   // => Vector(-4, -3, -2)   each component minus 5 (self - n)
-5 - aVector   // => Vector(4, 3, 2)      5 minus each component (n - self)
+aVector := Vector components: #(1, 2, 3)
+aVector - 5   // => Vector(components: #(-4, -3, -2))   each component minus 5 (self - n)
+5 - aVector   // => Vector(components: #(4, 3, 2))      5 minus each component (n - self)
 ```
 
 **When an operator doesn't apply, implement it anyway — to reject with intent.** Not every reflected operator makes sense for every type: `5 / aVector` ("a number divided by a vector") rarely has an obvious meaning the way `5 * aVector` (scale) does, and a point-like type (e.g. `Temperature`) may sensibly support `+` but not `*`. Omitting the method leaves `does_not_understand` to fire on a selector — `divFromNumber:` — that the caller never typed, which is harder to connect back to their own `5 / aVector` than an ordinary DNU is. Implementing the method anyway, with a body that rejects explicitly, is better:
@@ -1236,13 +1244,13 @@ The test is cheap (the BT-3925 counter benchmark measured no slowdown, see
 `docs/development/benchmarks.md`), but annotating numeric state with
 `:: Integer` is the documented way to get the bare instruction.
 
-#### Equality (lowest precedence)
+#### Equality (lowest of the arithmetic/comparison operators; `>>` and `->` bind looser still)
 - `=:=` - Strict equality (Erlang `=:=`): `5 =:= 5` → `true`
 - `==` - Loose equality (Erlang `==`): `5 == 5.0` → `true`
 - `/=` - Loose inequality (Erlang `/=`): `5 /= 6` → `true`
 - `=/=` - Strict inequality (Erlang `=/=`): `5 =/= 6` → `true`
 
-Note: bare `=` is **not** a valid Beamtalk operator — it has no entry in the parser's precedence table, so `x = y` fails to parse. Use `=:=` for value equality or `==` for reference equality.
+Note: bare `=` is **not** a valid Beamtalk operator — it has no entry in the parser's precedence table, so `x = y` fails to parse. Use `=:=` for strict equality or `==` for loose (numeric-coercing) equality.
 
 ##### Equality operators cannot be overridden
 
@@ -1268,7 +1276,7 @@ half equals: twoQuarters  // => true   (dispatches to Fraction>>equals:)
 
 This is a deliberate limit, not a gap to be closed. The keyed containers decide identity inside the VM, below anything the language can dispatch — `Dictionary` by Erlang map keys, `Set` by a term-order-sorted list — as do `lists:member/2`, `ets`, and receive-pattern matching. An override the compiler honoured would still be invisible to all of them, so `a =:= b` could report `true` while a `Set` holding both still reported size 2. A class that needs content-based membership must normalise its representation rather than redefine the operator.
 
-Both containers use `=:=` for identity, so they agree with each other and with `List>>includes:` — `Set new add: 1; add: 1.0` holds two elements, matching a `Dictionary` keyed on `1` and `1.0`. What they cannot do is consult a user-defined `equals:`.
+Both containers use `=:=` for identity, so they agree with each other and with `List>>includes:` — `Set new add: 1 |> add: 1.0` holds two elements, matching a `Dictionary` keyed on `1` and `1.0`. What they cannot do is consult a user-defined `equals:`.
 
 ##### What honours `equals:`
 
@@ -1325,20 +1333,7 @@ self.y := self.x + 1
 self.y
 ```
 
-Parentheses only matter in operand position. Around a whole statement they change nothing. In a value-type method, a trailing field assignment answers the updated `self` whether or not it is parenthesised: `(self.x := 5)` and `self.x := 5` as the last statement both answer the updated `self`. To answer the assigned value, write it explicitly (BT-4092):
-
-```beamtalk
-// Value-type method answering the updated self (with or without parentheses)
-withX5 =>
-  self.x := 5
-
-// Value-type method answering 5
-setXTo5 =>
-  self.x := 5
-  5
-```
-
-Before BT-4092, a parenthesised trailing field assignment answered the assigned value.
+Parentheses only matter in operand position. Around a whole statement they change nothing. (In a `Value subclass:` method a field assignment `self.x := …` is a compile error, parenthesised or not; use `self withX: newValue` to build a new instance.)
 
 **Limitation:** In an actor instance method a block reads and writes the actor's fields live, wherever it is made and run (see [Actor Blocks See Live State](#actor-blocks-see-live-state)). In a value-type method, field assignments (`self.x :=`) in stored closures are still a compile error — they require control-flow context for state threading. A closure that assigns an outer local may not be stored at all: a block may assign a captured variable only where it is written directly as the argument of a control-flow construct or a compiler-known collection message (`do:`, `inject:into:`, `on:do:`, ...), and a block that is stored, returned, placed in a collection literal or passed to any other method is rejected at the assignment ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), see [What Works and What Doesn't](#what-works-and-what-doesnt)). Have the block answer the new value and assign it where the block is called.
 
@@ -1378,12 +1373,12 @@ message (see [Control Flow and Mutations](#control-flow-and-mutations) and
 **Non-local returns:** `^` inside a block returns from the *enclosing method*, not just from the block. This is the standard Smalltalk non-local return semantics and enables clean early-exit patterns:
 
 ```beamtalk
-Object subclass: Finder
+Value subclass: Finder
   firstPositive: items =>
     items do: [:x | x > 0 ifTrue: [^x]]
     nil   // returned only if no positive element found
 
-Object subclass: Validator
+Value subclass: Validator
   validate: x =>
     x isNil ifTrue: [^"missing"]
     x isEmpty ifTrue: [^"empty"]
@@ -1551,7 +1546,7 @@ with `new` / `new:`, exactly like a compiled value type:
 
 ```beamtalk
 point := Object classBuilder name: #P; superclass: Object; fields: #{ #x => 0, #y => 0 }; register
-point new: #{ #x => 3, #y => 4 }     // => a P  (fields seeded from the map)
+point new: #{ #x => 3, #y => 4 }     // => P  (fields seeded from the map)
 ```
 
 **Metadata parity.** Optional setters bring a builder-defined class to `:help`
@@ -1608,7 +1603,7 @@ Beamtalk help: Counter
 // => "== Counter < Actor ==\n  increment\n  ..."
 
 Beamtalk help: Counter selector: #increment
-// => "Counter >> increment\n  Increment the counter by 1..."
+// => "== Counter >> increment ==\n  increment\n\nIncrement the counter by 1..."
 ```
 
 Doc comments flow from source → AST → compiled BEAM module → runtime. They are not stripped at compilation. The `## Examples` blocks are the source for `Beamtalk help:` output and can be verified by the test framework.
@@ -1707,7 +1702,7 @@ Beamtalk provides direct access to all Erlang modules via the `Erlang` gateway o
 
 ```beamtalk
 // Call any Erlang module function
-Erlang lists reverse: #(3, 2, 1)      // => [1, 2, 3]
+Erlang lists reverse: #(3, 2, 1)      // => #(1, 2, 3)
 Erlang erlang node                     // => current node atom
 Erlang maps merge: #{#a => 1} with: #{#b => 2}
 
@@ -1752,7 +1747,7 @@ result isError      // => true
 // Chain FFI calls with andThen:
 (Erlang file read_file: "/tmp/config.json")
   andThen: [:content | Erlang json decode: content]
-  mapError: [:e | "Config load failed: " ++ e message]
+  |> mapError: [:e | "Config load failed: " ++ e message]
 
 // Bare ok atoms (e.g. file:write_file/2) become Result ok: nil
 Erlang file write_file: "/tmp/out.txt" with: "data"
@@ -1814,12 +1809,12 @@ The guarantee: **a user never sees a raw Erlang error tuple.** A `badarg` become
 
 **Same function, both channels.** Because the channels are orthogonal, one function can use both: `File readAll:` *returns* a `Result error:` for the modeled missing-file case, but *raises* a `#beamtalk_error{}` if called with a non-String path. The rule is **`Result` for expected/recoverable outcomes the API models, exceptions for misuse/faults.** Wrapping changes no return type — a raised `#beamtalk_error{}` is invisible to the type system, so `Result` stays the only type-visible error channel.
 
-A raised FFI error is catchable as `BEAMError`, `ExitError`, or `ThrowError`. The handler block parameter is typed from the exception class argument, so `e` in `on: BEAMError do: [:e | ...]` is inferred as `BEAMError` (not `Dynamic`):
+A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `RuntimeError` otherwise. Raised `exit:` and `throw:` are catchable as `ExitError` and `ThrowError` (both subclasses of `BEAMError`). The handler block parameter is typed from the exception class argument, so `e` in `on: TypeError do: [:e | ...]` is inferred as `TypeError` (not `Dynamic`):
 
 ```beamtalk
-[Erlang erlang error: #badarg] on: BEAMError do: [:e | e message]
-// => "badarg"
-// e is typed as BEAMError — `e message` type-checks without warnings
+[Erlang erlang error: #badarg] on: TypeError do: [:e | e message]
+// => "Type error in 'error' on ErlangModule"
+// e is typed as TypeError — `e message` type-checks without warnings
 ```
 
 **The raw error term (`Exception>>reason`, BT-3954).** `message` is a rendered string. To match on the underlying Erlang term, ask for `reason`. It returns the `R` of an FFI `{error, R}` (the exception that `Result error:` wraps) or the reason of a raw `error:`/`exit:`/`throw:` caught via `on:do:`, as an atom or tuple. FFI values pass through the usual boundary coercions first, so a charlist reason arrives as a `String`. When no underlying term was recorded, as for `Error signal:` and `self error:`, `reason` returns `nil`. Stdlib natives follow the same rule (BT-3970, BT-4236): a failure that comes from Erlang/OTP keeps its term after it is classified into a `kind`, so `(File readAll: "missing.txt") error` is a `#file_not_found` whose `reason` is `#enoent`, a failed `Json parse:` keeps the parser's term (e.g. `#unexpected_end`), and an invalid `Regex from:` pattern keeps `re:compile`'s `{ErrCharlist, Position}`, the same term `Erlang re compile:` answers (element 1 is OTP's charlist, a `List`, not a `String`). The one non-OTP case is `Result unwrap` on a plain error value, whose `reason` is that value. Only a `Result error:` produced at the FFI boundary holds an Exception. A `Result error: #sym` built in Beamtalk holds the value itself, so read it with `error`, not `error reason`:
@@ -2077,7 +2072,7 @@ declare native: erlang
 
 **Restrictions:**
 - `declare native:` is only valid in `stubs/` — using it in `src/` is a hard compile error.
-- Project-local `stubs/` only (resolution chain layer 1). Package-bundled and compiler-distribution stubs are a planned follow-up.
+- Stubs resolve in three layers: the project's own `stubs/`, the bundled stubs of its dependencies, then the distribution stubs.
 
 **Generating stubs:** Use `beamtalk generate stubs` to bootstrap stub files from `.beam` abstract code:
 
@@ -2443,7 +2438,7 @@ class named: name :: Symbol -> Result(Self, Error) => ...
 //   inferred return type: Result(Box(Integer), Error)
 
 // Self class — the receiver's metatype, i.e. the class object (ADR 0083).
-class -> Self class => @primitive "class"
+class -> Self class => @intrinsic "class"
 // (Counter new) class — inferred type: the metatype-of-Counter (rendered
 // `Counter class`). Sends are routed class-side: `(Counter new) class new`
 // infers a Counter instance, and `(Counter new) class instanceCount`
@@ -2520,7 +2515,7 @@ Supported type forms: simple (`Integer`), parametric (`Result(T, E)`), and union
 **Type checking:** The compiler warns when the RHS type is unrelated to the declared type (e.g., `x :: Integer := "hello"`). Narrowing assertions — where the declared type is more specific than the inferred type, or the right-hand side is `Dynamic` or `Object` — are accepted (BT-2015), but nothing checks them at runtime: `n :: Integer := opts at: #max` is an **unchecked cast**, and if the claim is wrong the failure shows up later and somewhere else. They are visible in two places (BT-4719):
 
 - `beamtalk type-coverage` reports them as their own category: a narrowing-cast count per class and in total, and each one listed under `--detail`. They are not subtracted from the coverage percentage.
-- An annotation written through a [type alias](#type-aliases) is judged by what the alias stands for: `n :: Count := …` with `type Count = Integer` is counted and linted like `n :: Integer := …`.
+- An annotation written through a [type alias](#named-type-aliases-type-declarations-adr-0108) is judged by what the alias stands for: `n :: Count := …` with `type Count = Integer` is counted and linted like `n :: Integer := …`.
 - An opt-in `narrowing-cast` lint flags each one. It is **off by default**, so no package gains a warning until it opts in: set `narrowing-cast = "lint"` (or `"hint"`, `"warn"`, `"error"`) under `[diagnostics]` in `beamtalk.toml`. No `@expect` category suppresses it; `@expect all` does.
 
 Redundant annotations (`ex :: Exchange := self exchange`, the "Redundant type annotation" lint) and widening annotations (`status :: Integer | Nil := nil`) are not narrowing casts and behave as before. `Dynamic` and `Never` RHS types are always accepted. Checked casts are a separate design question (BT-4772).
@@ -2634,7 +2629,7 @@ When using a generic class as a type annotation, concrete types replace the para
 
 ```beamtalk
 // Annotating a variable
-result :: Result(String, IOError) := File read: "config.json"
+result :: Result(String, Error) := File readAll: "config.json"
 result unwrap    // Type checker knows: -> String
 
 // Annotating a method parameter
@@ -2648,7 +2643,7 @@ Actor subclass: Cache(K, V)
 
 ### Type Inference Through Generics
 
-The type checker performs **positional substitution**: when it encounters `Result(String, IOError)`, it maps `T -> String`, `E -> IOError`, and substitutes through all method signatures:
+The type checker performs **positional substitution**: when it encounters `Result(String, Error)`, it maps `T -> String`, `E -> Error`, and substitutes through all method signatures:
 
 ```beamtalk
 r :: Result(Integer, Error) := computeSomething
@@ -2709,7 +2704,7 @@ Array(E) subclass: SortedArray(E)
 
 ### Dialyzer Spec Generation
 
-Generic annotations generate expanded Dialyzer specs with concrete types at the BEAM interop boundary:
+`List(E)` and `Block(...)` annotations expand to `[E]` and `fun((A) -> R)` in the generated Dialyzer specs; `Dictionary` and `Set` become `map()`, `Tuple` becomes `tuple()`, and any other generic class (`Result(T, E)`, `Array(E)`) maps to `any()`:
 
 ```beamtalk
 processResult: r :: Result(Integer, Error) -> Integer => r unwrap + 1
@@ -2717,11 +2712,7 @@ processResult: r :: Result(Integer, Error) -> Integer => r unwrap + 1
 
 Generates:
 ```erlang
--spec processResult(#{
-  '__class__' := 'Elixir.Result',
-  'okValue' := integer(),
-  'errReason' := any()
-}) -> integer().
+-spec 'processResult:'(any()) -> integer().
 ```
 
 Unresolved type parameters map to `any()` in Dialyzer specs.
@@ -2751,18 +2742,14 @@ Cross-package alias references (an annotation referencing an alias exported by a
 The REPL displays generic type information when available:
 
 ```beamtalk
-> :help Result >> unwrap
-unwrap -> T
+> :help Result unwrap
+== Result >> unwrap ==
+[sealed]
+  unwrap -> T
+...
 ```
 
-When the workspace knows the concrete type parameters, `:help` substitutes them:
-
-```beamtalk
-> r := Result ok: 42
-> r unwrap
-=> 42
-// Type info: Integer (inferred from Result(Integer, Dynamic))
-```
+`:help` shows the signature as declared, with the class's type parameters (`T`) unsubstituted.
 
 ---
 
@@ -2795,7 +2782,7 @@ Protocol define: Collection(E)
 
 Protocol bodies use **class-body style** — method signatures without `=>` implementations. Doc comments are supported on each required method.
 
-**Stdlib protocol names are reserved.** A package cannot declare a protocol named `Printable`, `Comparable`, `Enumerable`, `JsonRepresentable` or `JsonMappable`: the build, `check`, `test`, REPL `:load` and the editor all report "`Printable` is a stdlib protocol; rename your protocol". Use the stdlib protocol itself (`x :: Printable`), or pick another name.
+**Stdlib protocol names are reserved.** A package cannot declare a protocol named `Printable`, `Comparable`, `Enumerable`, `JsonRepresentable` or `JsonMappable`: the build, `check`, `test`, REPL `Workspace load:` / `:sync` and the editor all report "`Printable` is a stdlib protocol; rename your protocol". Use the stdlib protocol itself (`x :: Printable`), or pick another name.
 
 A protocol body may also carry **provided** methods — a signature with `=>` and a body, flattened into every class that names the protocol in a `uses:` line. That is a **trait**, covered in full in [§ Traits](#traits-adr-0127) below. The stdlib's own `Comparable` (`stdlib/src/comparable.bt`) is one: it requires only `<`, and provides `>`, `<=`, `>=`, `between:and:`, `min:`, `max:`.
 
@@ -2813,7 +2800,7 @@ printAll: items :: Collection(Object) =>
   items do: [:each | Transcript show: each asString]
 ```
 
-A protocol-typed value is still an object. A send to it resolves against the protocol's own selectors (required and provided, including those of protocols it extends) first, then against the methods every object answers (`printString`, `respondsTo:`, `class`, …), whose return types flow through — `thing printString` infers `String`. Any other selector is a does-not-understand (`Printable does not understand 'frobnicate'`).
+A protocol-typed value is still an object. A send to it resolves against the protocol's own selectors (required and provided) first, then against the methods every object answers (`printString`, `respondsTo:`, `class`, …), whose return types flow through — `thing printString` infers `String`. Any other selector is a does-not-understand (`Printable does not understand 'frobnicate'`).
 
 ### Automatic Conformance
 
@@ -2824,10 +2811,9 @@ Conformance is structural and automatic — no `implements:` declaration needed:
 // Integer has asString -> conforms to Printable
 display: "hello"           // String conforms to Printable
 display: 42                // Integer conforms to Printable
-display: Counter spawn     // Counter conforms to Printable (inherited from Object)
 ```
 
-Classes that override `doesNotUnderstand:` conform to every protocol (they can respond to any message).
+Classes that override `doesNotUnderstand:args:` conform to every protocol (they can respond to any message).
 
 ### Protocol Composition
 
@@ -2871,9 +2857,9 @@ Value subclass: Socket
     result
 ```
 
-- Assigning or passing a class that does not conform warns, naming the missing selectors: `Integer class does not conform to Transport class` / `missing: class send:data:, class close:`. Classes the checker cannot see completely (a `doesNotUnderstand:` override, a cross-file superclass) conform, as for `:: P`.
-- A send to a `P class` value resolves against `P`'s `class` requirements (including those of protocols it extends), using their declared parameter and return types, then against the class-object protocol (`Class` → `Behaviour` → `Object`). Anything else is reported as not understood.
-- `P class` flows into `:: Class`, `:: Behaviour` and `:: Object`; the reverse is a narrowing and warns. `P class | Nil` narrows after `isNil` checks, `P class & Q class` requires both, and `P class` flows into `Q class` when every selector in `Q`'s type (required and provided on the instance side, required on the class side) is also in `P`'s — e.g. when `P` extends `Q`.
+- Assigning or passing a class that does not conform warns, naming the missing selectors: `Integer class does not conform to Transport class` / `missing: class send:data:, class close:`. Classes the checker cannot see completely (a `doesNotUnderstand:args:` override, a cross-file superclass) conform, as for `:: P`.
+- A send to a `P class` value resolves against `P`'s `class` requirements, using their declared parameter and return types, then against the class-object protocol (`Class` → `Behaviour` → `Object`). Anything else is reported as not understood.
+- `P class` flows into `:: Class`, `:: Behaviour` and `:: Object`; the reverse is a narrowing and warns. `P class | Nil` narrows after `isNil` checks, `P class & Q class` requires both, and `P class` flows into `Q class` when every selector in `Q`'s type (required and provided on the instance side, required on the class side) is also in `P`'s.
 - Like every metatype, `P class` is name-only: `Collection class` is valid, `Collection(E) class` is not. The type is erased at run time; class-side sends through it stay dynamic sends.
 
 ### Type Parameter Bounds
@@ -2887,7 +2873,7 @@ Actor subclass: Logger(T :: Printable)
     Transcript show: item asString    // Guaranteed by Printable bound
 ```
 
-A type argument that does not conform to its bound warns (`Type argument Integer for T in Boxed does not conform to Frob`). The check runs at these annotation sites: field types, method parameter and return types, superclass type arguments, local annotations (`b :: Boxed(Integer) := ...`), and typed block parameters, in method bodies, nested blocks, match-arm bodies, state-field default expressions and top-level script statements. A typed pattern binding (`b :: T`) names a bare class (generic arguments there are a parse error), so it carries no type argument to check. A bound may name a protocol of the package, of a dependency, or a stdlib protocol (`Comparable`, `Enumerable`, `JsonMappable`, `Printable`, `JsonRepresentable`); a package's own protocol of the same name wins. A type argument the checker cannot see completely (`Dynamic`, a class with a `doesNotUnderstand:` override, a cross-file superclass) conforms. There is no separate construction site: type arguments appear only in annotations.
+A type argument that does not conform to its bound warns (`Type argument Integer for T in Boxed does not conform to Frob`). The check runs at these annotation sites: field types, method parameter and return types, superclass type arguments, local annotations (`b :: Boxed(Integer) := ...`), and typed block parameters, in method bodies, nested blocks, match-arm bodies, state-field default expressions and top-level script statements. A typed pattern binding (`b :: T`) names a bare class (generic arguments there are a parse error), so it carries no type argument to check. A bound may name a protocol of the package, of a dependency, or a stdlib protocol (`Comparable`, `Enumerable`, `JsonMappable`, `Printable`, `JsonRepresentable`); a package's own protocol of the same name wins. A type argument the checker cannot see completely (`Dynamic`, a class with a `doesNotUnderstand:args:` override, a cross-file superclass) conforms. There is no separate construction site: type arguments appear only in annotations.
 
 ### Runtime Protocol Queries
 
@@ -2899,13 +2885,13 @@ A type argument that does not conform to its bound warns (`Type argument Integer
 => false
 
 > Integer protocols
-=> [#Printable, #Comparable]
+=> #(Comparable, Printable)
 
 > Protocol requiredMethods: #Printable
-=> [#asString, #printString]
+=> #(asString, printString)
 
 > Protocol conformingClasses: #Printable
-=> [Integer, Float, String, Boolean, Symbol, Array, ...]
+=> #(Array, Bag, Binary, Block, Boolean, Character, ...)
 ```
 
 `conformsTo:` returns `false` for unknown or non-protocol names — a class cannot conform to something that is not a registered protocol.
@@ -3111,11 +3097,11 @@ item, tracked in BT-3595.
 ### Reflection
 
 ```beamtalk
-DateTime usedProtocols                        // => [#Comparable]
+DateTime usedProtocols                        // => #(Comparable)
 DateTime usesProtocol: #Comparable             // => true
 DateTime usesProtocol: #Printable              // => false
-Protocol providedMethods: #Comparable          // => [#between:and:, #min:, #max:, #>, #<=, #>=]
-Protocol usersOf: #Comparable                  // => [DateTime, Duration, Uuid, String]
+Protocol providedMethods: #Comparable          // => #(>, <=, >=, between:and:, min:, max:)
+Protocol usersOf: #Comparable                  // => #(DateTime, Duration, String, Uuid)
 (DateTime >> #between:and:) origin             // => Comparable
 (DateTime >> #<) origin                        // => nil  (class's own method)
 ```
@@ -3249,7 +3235,7 @@ A wedged, dead, or non-`sys` actor degrades to a single `#status: #unavailable` 
 | `path` | the breadcrumb of drilled keys from the root |
 | `refresh` | a fresh cursor on a newly-captured snapshot (the original is unchanged) |
 | `size` | the cheap full element count (for `#collection`), else the field count |
-| `page: n` | a new cursor on the `n`-th window (1-based) of a large collection |
+| `page: n` | `Result(Inspector, Error)` — a cursor on the `n`-th window (1-based) of a large collection; an error (`#not_a_collection`) on a non-collection |
 | `printString` / `printStringExpanded: depth` | the indented text tree (depth 1 = immediate fields) |
 | `asDictionaries` / `asDictionary` | the typed cross-surface wire form (one dict per field / the cursor envelope) |
 
@@ -3334,7 +3320,7 @@ describe: value :: Integer & Printable -> String => value asString
 requires: value :: A & B & C => ...
 ```
 
-**Precedence** (lowest-binding to highest), all only inside a type annotation — `&` and `\` remain ordinary binary message selectors in value position, unaffected:
+**Precedence** (lowest-binding to highest), all only inside a type annotation — `&` and `\` have this meaning only inside a type annotation; neither is an operator in value position:
 
 | Operator | Meaning | Binding |
 |---|---|---|
@@ -3367,7 +3353,7 @@ narrow -> (A & B) \ #c => ...
 narrow -> A & (B \ #c) => ...
 ```
 
-The lexer also greedily merges `\\` (two backslashes) into the Smalltalk modulo selector, so a doubled backslash in type position — the natural typo for `\` — gets a targeted diagnostic ("did you mean `\`?") instead of a confusing generic parse error.
+A doubled backslash `\\` in type position — the natural typo for `\` — gets a targeted diagnostic (``Unexpected `\\` in type annotation; did you mean `\` (type difference)?``) instead of a confusing generic parse error.
 
 Difference types show up in [Control Flow Narrowing](#control-flow-narrowing) too: the false branch of a singleton equality test (`x =:= #foo`) narrows `x` to `Symbol \ #foo`, and hover displays that co-finite type directly.
 
