@@ -16,6 +16,7 @@ Registry dependencies pin an exact `major.minor.patch` version; version ranges a
 
 Beamtalk uses Smalltalk-style block-based exception handling instead of `try`/`catch` keywords. The `on:do:` and `ensure:` messages are the idiomatic way to handle exceptions — this is a deliberate design choice, not a missing feature.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 [riskyOperation] on: Error do: [:e | e message]
 [riskyOperation] ensure: [cleanup]
@@ -35,12 +36,13 @@ These Smalltalk reflection features cannot be implemented on the BEAM VM ([ADR 0
 
 Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. The backing `beamtalk_object_class` gen_server processes are runtime infrastructure, not user-visible actors. See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 cls := Beamtalk classNamed: #Counter
 cls spawn           // send messages to class objects
 cls methods         // introspect via metaclass protocol
 cls superclass      // => Actor
-cls class           // => Counter class (metaclass object)
+cls class           // => Counter class  // metaclass object
 ```
 
 ## Concurrency
@@ -49,6 +51,7 @@ cls class           // => Counter class (metaclass object)
 
 `Supervisor` and `DynamicSupervisor` give programmatic access to OTP supervision trees. A static tree is a `Supervisor` subclass whose `childSpecs` (and optionally `strategy`, `maxRestarts`, `restartWindow`) are instance-side methods; there is no separate declarative DSL or inline restart-strategy syntax on actor classes (ADR 0059, ADR 0135).
 
+<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
 Supervisor subclass: WebApp
   childSpecs => #(DatabasePool, HTTPRouter, MetricsCollector)

@@ -181,6 +181,7 @@ Agent edits counter.rs (or .ts, .go, .py)
 *Total iteration time: 5-90 seconds per cycle, depending on language and project size*
 
 **In a beamtalk workspace:**
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Agent modifies a method on the live class
 Counter >> increment => self.count := self.count + 1
@@ -205,6 +206,7 @@ grep -rn "impl Counter" src/
 This is indirect, incomplete (misses trait implementations, macros, generated code), and expensive in tokens.
 
 **In a beamtalk workspace:**
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(increment, decrement, count,` vs `#(increment, decrement, getVal`) -->
 ```beamtalk
 Counter methods
 // => #(increment, decrement, count, reset, ...)
@@ -238,6 +240,7 @@ note: run with `RUST_BACKTRACE=1` for a backtrace
 The agent must parse this string, guess the cause, locate the relevant code.
 
 **In beamtalk:**
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 42 foo
 // Error: Integer does not understand 'foo'
@@ -246,6 +249,7 @@ The agent must parse this string, guess the cause, locate the relevant code.
 
 The error is a structured object (`#beamtalk_error{}`), not a string. It carries `kind`, `class`, `selector`, and `hint` fields — machine-readable, not text to parse.
 
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 // Agent can catch and inspect errors as objects
 [42 foo] on: RuntimeError do: [:e |
@@ -262,6 +266,7 @@ Integer respondsTo: #foo    // => false — don't even try
 
 **In a beamtalk workspace ([ADR 0004](ADR/0004-persistent-workspace-management.md) — implemented):**
 
+<!-- btskip: does not run as written: Undefined function: bt@chat_server>>spawn -->
 ```beamtalk
 // Monday: Agent spawns actors, builds up state
 server := ChatServer spawn
@@ -284,6 +289,7 @@ The actors and their state survive across sessions; REPL variable *bindings* are
 **Today:** Agent runs entire test suite, waits, reads pass/fail summary. A single-character typo costs 30 seconds of test runtime to discover.
 
 **In a workspace:**
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Agent modifies one method
 Counter >> increment => self.count := self.count + 1
@@ -306,6 +312,7 @@ The agent uses the live workspace as a **scratchpad**, verifying incrementally b
 
 Agents need to try things without breaking the system. BEAM actors are perfectly isolated — each is a separate process with its own heap.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Spawn an experimental actor — if it crashes, nothing else is affected
 experiment := Counter spawn
@@ -404,6 +411,7 @@ Beamtalk already has structured annotations:
 
 Why not extend this to provenance?
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 /// Counter for tracking increments.
 /// @issue BT-427
@@ -421,6 +429,7 @@ Actor subclass: Counter
 
 Because beamtalk methods are live objects (`CompiledMethod`), annotations could become queryable at runtime. Today, `CompiledMethod` already supports `selector`, `source`, and `argumentCount`. Provenance would extend this:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `CompiledMethod(increment)` vs `nil`) -->
 ```beamtalk
 // These exist today:
 Counter >> #increment
@@ -455,6 +464,7 @@ Beamtalk allMethodsForIssue: #BT-427
 
 In keeping with Smalltalk's "everything is an object" philosophy, provenance metadata could bridge the gap between issue trackers and the running system:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Proposed — not yet implemented
 issue := Issue named: #BT-427
@@ -648,6 +658,7 @@ There's no "with-LSP" vs "without-LSP" split because the **running system is the
 
 Ronacher wants Go-style `package.Symbol` prefixing so agents can grep for things. This is solving the right problem (findability) with a file-level tool. In a beamtalk workspace:
 
+<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(Counter, StepCounter, Timer)` vs `#()`) -->
 ```beamtalk
 // Already implemented:
 Beamtalk allClasses select: [:c | c respondsTo: #increment]
@@ -678,6 +689,7 @@ Counter >> increment => self.count := self.count + 2
 
 Ronacher proposes an interesting `needs { time, rng }` annotation for dependency injection and testable side effects. Beamtalk's actor model provides this naturally — each actor encapsulates its own state and dependencies. Testing replaces injected collaborators:
 
+<!-- btskip: does not run as written: Undefined function: bt@chat_server>>spawn -->
 ```beamtalk
 // Production: actor with real clock
 server := ChatServer spawn clock: SystemClock new
@@ -694,6 +706,7 @@ Ronacher's framework surfaces some genuine challenges for beamtalk's approach:
 
 **Dynamic typing vs. explicit types.** Ronacher argues agents benefit from explicit type annotations: "the cost of writing code is going down, but understanding what the code does is becoming more important." Beamtalk is gradually typed ([ADR 0025](ADR/0025-gradual-typing-and-protocols.md)): annotations are optional and checked at compile time, but most code is still written untyped, inheriting Smalltalk's philosophy. For untyped code in a file-based world, this is a real disadvantage — the agent can't see types without running the code. But in a live workspace, the agent can *ask*:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 c := Counter spawn
 c class          // => Counter
@@ -873,6 +886,7 @@ TypeScript erases types at runtime. Rust erases types at runtime (monomorphizati
 
 Beamtalk doesn't have to do this. In a live workspace where everything is an object, gradual types could persist to runtime (proposed — not yet implemented):
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Proposed: type annotations queryable as live objects
 Counter >> #increment parameterTypes    // => #(Integer)
@@ -918,6 +932,7 @@ Today, an AI agent developing software is essentially doing text manipulation �
 
 In a beamtalk workspace, the program is something that exists in **running objects**. The agent operates *with* the objects, in conversation. Here's what this looks like — most of this works today (reflection, hot reload, actors, workspace persistence), with provenance annotations as the remaining future piece:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Agent joins a workspace where code is already running (ADR 0004)
 Node current actors unwrap              // Discover what's running

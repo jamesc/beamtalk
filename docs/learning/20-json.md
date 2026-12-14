@@ -58,7 +58,7 @@ from a Dictionary:
 json := Json generate: #{"name" => "Alice", "age" => 30}  // => _
 json class                                                  // => String
 obj := (Json parse: json) unwrap                            // => _
-obj at: "name"                                              // => Alice
+obj at: "name"                                              // => "Alice"
 obj at: "age"                                               // => 30
 obj size                                                    // => 2
 ```
@@ -70,7 +70,7 @@ inner := #{"name" => "Bob", "scores" => #(10, 20, 30)}  // => _
 json := Json generate: #{"user" => inner}                 // => _
 data := (Json parse: json) unwrap                         // => _
 user := data at: "user"                                    // => _
-user at: "name"                                            // => Bob
+user at: "name"                                            // => "Bob"
 scores := user at: "scores"                                // => _
 scores size                                                // => 3
 scores at: 2                                               // => 20
@@ -81,17 +81,17 @@ scores at: 2                                               // => 20
 `Json generate:` converts Beamtalk values to JSON strings:
 
 ```beamtalk
-Json generate: 42       // => 42
-Json generate: "hello"  // => "hello"
-Json generate: true     // => true
-Json generate: nil      // => null
+Json generate: 42       // => "42"
+Json generate: "hello"  // => """hello"""
+Json generate: true     // => "true"
+Json generate: nil      // => "null"
 ```
 
 Collections:
 
 ```beamtalk
-Json generate: #(1, 2, 3)  // => [1,2,3]
-Json generate: #()         // => []
+Json generate: #(1, 2, 3)  // => "[1,2,3]"
+Json generate: #()         // => "[]"
 ```
 
 ## Custom classes: `asJson` and `JsonMappable`
@@ -148,7 +148,7 @@ Parse and generate are inverses for simple values:
 
 ```beamtalk
 (Json parse: (Json generate: 42)) unwrap              // => 42
-(Json parse: (Json generate: "hello")) unwrap          // => hello
+(Json parse: (Json generate: "hello")) unwrap          // => "hello"
 (Json parse: (Json generate: #(1, 2, 3))) unwrap size  // => 3
 ```
 

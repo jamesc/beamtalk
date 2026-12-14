@@ -52,7 +52,7 @@ Convert back to a string or timestamp:
 
 ```beamtalk
 dt := DateTime year: 2026 month: 2 day: 18 hour: 10 minute: 30 second: 0  // => _
-dt asString     // => 2026-02-18T10:30:00Z
+dt asString     // => "2026-02-18T10:30:00Z"
 dt asTimestamp  // => _
 ```
 

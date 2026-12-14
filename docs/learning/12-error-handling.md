@@ -200,7 +200,7 @@ TestCase subclass: Ch12Result
 A method that returns `Result` instead of raising:
 
 ```beamtalk
-Object subclass: Parser
+Value subclass: Parser
   safeParseInt: str =>
     [Result ok: str asInteger]
       on: Error
@@ -263,7 +263,7 @@ Use `self subclassResponsibility` for abstract methods.
 Use `self notImplemented` for stubs.
 
 ```beamtalk
-Object subclass: Validator
+Value subclass: Validator
   validate: x =>
     x isNil ifTrue: [self error: "value must not be nil"]
     x < 0   ifTrue: [self error: "value must not be negative"]

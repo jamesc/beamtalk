@@ -157,6 +157,7 @@ chapter 13).
 
 ### Stopping actors
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testIsAlive =>
     c := Counter spawn

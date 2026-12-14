@@ -475,6 +475,7 @@ The `@` separator matches the BEAM module naming convention (`bt@json@parser`) a
 
 Qualified names are accepted in expressions (message sends) and as the superclass in a class definition. They are not accepted in type annotations yet (`input :: json@Parser` and `-> json@Parser` are parse errors); annotate with the unqualified class name instead.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Message sends
 json@Parser parse: "\{""key"": ""value""}"
@@ -656,6 +657,7 @@ description = "Shared utilities"
 ```
 
 **`my_app/src/main.bt`:**
+<!-- btskip: method or declaration shown without its enclosing class -->
 ```beamtalk
 Object subclass: Main
   /// Entry point — run with: beamtalk run Main run

@@ -454,6 +454,7 @@ If a workspace is already running (from a previous session or another terminal),
 
 The REPL evaluates any Beamtalk expression and prints the result. Variables assigned in one expression persist across subsequent expressions within the same session.
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > x := 42
 42
@@ -478,6 +479,7 @@ Actor message sends are synchronous: the send returns the reply, in the REPL and
 
 Variable reassignment works as expected:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > x := 100
 100
@@ -488,6 +490,7 @@ Variable reassignment works as expected:
 
 Loop mutations also persist across REPL inputs:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > count := 0
 0
@@ -517,6 +520,7 @@ There are no `:load` or `:reload` commands: `:load path` answers `Unknown comman
 
 **`Workspace load:`** compiles the file and hot-loads the resulting BEAM module. If a class with the same name already exists, the new code replaces it — live actors pick up the new methods on their next message send.
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Workspace load: "examples/counter.bt"
 #(Counter)
@@ -532,6 +536,7 @@ Actor(Counter, 0.497.0)
 
 **`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental — unchanged files are skipped:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :sync
 Reloaded 2 of 2 files
@@ -543,6 +548,7 @@ Reloaded 0 of 2 files (2 unchanged)
 
 **`:unload`** removes a user class from the workspace. Stdlib classes cannot be unloaded:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :unload Counter
 "Class 'Counter' removed from system"
@@ -572,6 +578,7 @@ Hint: Use Workspace classes to see loaded classes.
 
 **`:help`** provides interactive documentation lookup:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :help Integer
 │ == Integer < Number ==
@@ -618,6 +625,7 @@ Hint: Use Workspace classes to see loaded classes.
 
 Package-qualified class names are also supported:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :help stdlib@Integer
 == Integer < Number ==
@@ -628,6 +636,7 @@ Package-qualified class names are also supported:
 
 Erlang FFI modules are also supported — shows type signatures and EEP-48 docs:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :help Erlang lists
 Erlang module: lists
@@ -663,6 +672,7 @@ Tab completion works for module names (`:h Erlang li<TAB>`) and function names (
 (BT-2369 / ADR 0081 Phase 6: it evaluates `Session current bindings keys`, so
 it shows binding *names*; evaluate a name to see its value):
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > x := 42
 42
@@ -677,6 +687,7 @@ it shows binding *names*; evaluate a name to see its value):
 
 **`:show-codegen`** displays the Core Erlang output for any expression, useful for understanding what the compiler generates:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :sc 2 + 3
 module 'beamtalk_repl_codegen_3' ['eval'/1,
@@ -703,6 +714,7 @@ The expression itself becomes the `call 'erlang':'+' (2, 3)` inside `eval/1`; th
 | `:test` / `:t` | `Workspace test` | Run all loaded test classes |
 | `:test CounterTest` | `Workspace test: CounterTest` | Run a specific test class |
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Workspace load: "test/counter_test.bt"
 #(CounterTest)
@@ -737,6 +749,7 @@ for the full model.
 | `:rename-class Counter Accumulator` | `Counter renameTo: #Accumulator` | Rename a class (memory-only; prompts `y/N`). Flush separately (`:flush-destructive`) to move the file and rewrite cross-file references |
 | `:rename-method Counter increment incrementBy` | `Counter renameSelector: #increment to: #incrementBy` | Rename a method, instance-side only (memory-only; prompts `y/N`). Flush separately to write confirmed sites to disk |
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Workspace load: "src/counter.bt"
 #(Counter)
@@ -778,6 +791,7 @@ The setting persists across restarts.
 
 **`:clear`** removes all session-local variable bindings:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > x := 42
 42
@@ -792,6 +806,7 @@ Hint: Check the spelling of `x`, or assign it with `:=` before use
 
 **`:interrupt`** cancels a running evaluation. Because the main connection is blocked while an eval is in progress, the interrupt is sent out-of-band on a separate connection. Ctrl-C during an eval sends an interrupt automatically.
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :interrupt
 Interrupt sent for your last evaluation.
@@ -803,6 +818,7 @@ When there is nothing to interrupt it answers: ``Nothing of yours to interrupt. 
 
 The REPL automatically detects incomplete input (unclosed brackets, trailing operators, etc.) and shows a `..>` continuation prompt. For constructs where the REPL cannot determine completeness from syntax alone — protocol definitions and class definitions without methods — press **Enter on a blank line** to submit the accumulated input.
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Protocol define: Greetable
 ..>   greet -> String
@@ -812,6 +828,7 @@ The REPL automatically detects incomplete input (unclosed brackets, trailing ope
 
 Class definitions with at least one method (`=>`) auto-submit. A blank line is only needed for class headers with state declarations only (before you have added methods):
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Actor subclass: Config
 ..>   state: verbose = false
@@ -821,6 +838,7 @@ Class definitions with at least one method (`=>`) auto-submit. A blank line is o
 
 Multi-line expressions work naturally with blocks, collections, and keyword messages:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > [
 ..>   :x |
@@ -837,6 +855,7 @@ Multi-line expressions work naturally with blocks, collections, and keyword mess
 
 While the input leaves a string literal open, the continuation prompt is `.."> `. The string may hold lines that look like a class definition; the input waits until the closing `"` (BT-5778):
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > s := "doc
 .."> Object subclass: Foo
@@ -854,6 +873,7 @@ Use **Ctrl+C** to cancel multi-line input without submitting, for example after 
 
 Classes can be defined directly at the REPL prompt without writing a `.bt` file:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Actor subclass: InlineCounter
 ..>   state: value = 0
@@ -863,6 +883,7 @@ Classes can be defined directly at the REPL prompt without writing a `.bt` file:
 
 Methods can be added or replaced on a class whose source the workspace holds, using Tonel-style standalone method definitions (`>>`). The REPL recompiles the class from its stored source and hot-loads it:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > InlineCounter >> getValue => self.value
 "InlineCounter>>getValue"
@@ -879,6 +900,7 @@ Actor(InlineCounter, 0.502.0)
 
 Redefining a method replaces it for all future message sends, including on existing actor instances:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > InlineCounter >> increment => self.value := self.value + 10
 "InlineCounter>>increment"
@@ -896,6 +918,7 @@ This is a live edit, not a way to extend a class from another file. A stdlib cla
 
 When a class is reloaded (via `Workspace load:`, `Counter reload`, `:sync`, or an inline redefinition), existing actor instances pick up the new code on their next message send. State is preserved across the reload.
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Workspace load: "examples/counter.bt"
 #(Counter)
@@ -921,6 +944,7 @@ Counter
 
 Class-based reload uses the source file path recorded at load time:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Counter sourceFile
 "/home/you/project/examples/counter.bt"
@@ -957,6 +981,7 @@ Error: Integer has no source file; stdlib classes cannot be reloaded
 
 Logging and debug control (`logLevel`, `enableDebug:`, ...) live on `Logger`, not `Beamtalk`.
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Beamtalk version
 "0.9.0-dev+b057876"
@@ -985,6 +1010,7 @@ Integer
 
 Node facts (`actors`, `actorsOf:`, `actorAt:`, `processes`, `supervisors`) are on `Node`, e.g. `Node current actors`.
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Workspace load: "examples/counter.bt"
 #(Counter)
@@ -1043,6 +1069,7 @@ Method bodies and batch-compiled code use only the class registry. `bind:as:` re
 
 The typical interactive development cycle:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Workspace load: "src/counter.bt"          // Load the class
 #(Counter)
@@ -1072,6 +1099,7 @@ TestResult(2 tests, 2 passed (0.0s))
 
 For projects with `beamtalk.toml`, use `:sync` to load the whole project:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > :sync                         // Initial load
 Reloaded 2 of 2 files
@@ -1090,6 +1118,7 @@ TestResult(3 tests, 3 passed (0.0s))
 
 Define and iterate on classes without creating files:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Actor subclass: Greeter
 ..>   state: name = "World"
@@ -1123,6 +1152,7 @@ Actor(Greeter, 0.496.0)
 
 Inspect, stop, and kill actors through the workspace:
 
+<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > c := Counter spawn
 Actor(Counter, 0.497.0)
@@ -1255,6 +1285,7 @@ Version is derived from the repo `VERSION` file. See `editors/liveview/README.md
 
 Beamtalk includes a native test framework inspired by Smalltalk's SUnit.
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
 // stdlib/test/counter_test.bt
 

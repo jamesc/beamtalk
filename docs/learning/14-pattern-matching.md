@@ -189,6 +189,7 @@ TestCase subclass: Ch14MatchPatterns
 Add a `when:` guard to constrain when an arm matches. The guard is a
 block that must evaluate to `true` for the arm to fire:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testGuardMatch =>
     result := 10 match: [
@@ -208,6 +209,7 @@ block that must evaluate to `true` for the arm to fire:
 
 ### Array patterns in match:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testArrayPatternInMatch =>
     result := #[10, 20] match: [
@@ -228,6 +230,7 @@ block that must evaluate to `true` for the arm to fire:
 
 Patterns can nest — match arrays within arrays:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testNestedArrayPattern =>
     result := #[#[1, 2], 3] match: [
@@ -239,6 +242,7 @@ Patterns can nest — match arrays within arrays:
 
 ### Map patterns in match:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testMapPatternInMatch =>
     d := #{#event => "click", #x => 5}
@@ -253,6 +257,7 @@ Patterns can nest — match arrays within arrays:
 
 Match on `Result ok:` and `Result error:` arms:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testConstructorPattern =>
     result := (Result ok: 42) match: [
@@ -275,6 +280,7 @@ Match on `Result ok:` and `Result error:` arms:
 Repeating a variable name in a pattern constrains both positions to be
 equal:
 
+<!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
   testDuplicateVariableEquality =>
     result := #[3, 3] match: [

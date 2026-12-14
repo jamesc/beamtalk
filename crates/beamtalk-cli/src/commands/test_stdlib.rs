@@ -26,6 +26,7 @@ use tracing::{debug, info, instrument};
 // ──────────────────────────────────────────────────────────────────────────
 
 use crate::commands::util::Expected;
+use beamtalk_cli::assertion_pattern::has_wildcard_underscore;
 
 /// A single test assertion: expression + expected result.
 ///
@@ -415,25 +416,6 @@ pub(crate) fn generate_eunit_wrapper_for(
 
     erl.push_str("       ])\n    end}.\n");
     erl
-}
-
-/// Check if a string contains `_` that should be treated as a wildcard.
-///
-/// A `_` is a wildcard if it is NOT flanked on both sides by alphanumeric
-/// characters. This preserves literal underscores in identifiers like
-/// `does_not_understand` or `beamtalk_class`.
-pub(crate) fn has_wildcard_underscore(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'_' {
-            let before_alnum = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
-            let after_alnum = i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphanumeric();
-            if !before_alnum || !after_alnum {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn generate_eunit_wrapper(

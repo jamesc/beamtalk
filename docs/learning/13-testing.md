@@ -248,7 +248,7 @@ run once per class, not once per test.
 
 `setUpOnce` returns a fixture value accessible in each test via `self suiteFixture`:
 
-<!-- btskip -->
+<!-- btskip: illustrative; Database is not a real class -->
 ```beamtalk
 TestCase subclass: DatabaseTest
   field: conn = nil
@@ -269,7 +269,7 @@ TestCase subclass: DatabaseTest
 
 Define a test class:
 
-<!-- btskip -->
+<!-- btskip: syntax sketch with `...` placeholders -->
 ```beamtalk
 TestCase subclass: MyTest
   field: fixture = nil
