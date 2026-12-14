@@ -51,15 +51,15 @@
 
 // BEAMError signal preserves kind as signal
 [BEAMError new signal: "test"] on: Exception do: [:e | e kind]
-// => signal
+// => #signal
 
 // ExitError signal preserves kind as signal
 [ExitError new signal: "test"] on: Exception do: [:e | e kind]
-// => signal
+// => #signal
 
 // ThrowError signal preserves kind as signal
 [ThrowError new signal: "test"] on: Exception do: [:e | e kind]
-// => signal
+// => #signal
 
 // ===========================================================================
 // ERLANG FFI EXIT/THROW — ACTUAL BEAM EXCEPTIONS (BT-728)
@@ -93,4 +93,4 @@
 // structured #beamtalk_error{} at the FFI boundary (ADR 0101 Part 2). The raw
 // error:* no longer leaks; it is caught as a runtime_error rather than message "1".
 [Erlang erlang error: 1] on: Error do: [:e | e kind]
-// => runtime_error
+// => #runtime_error
