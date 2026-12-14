@@ -75,7 +75,7 @@ release_wedged_fd(Fd) ->
 %% are handled in order, so a further sync call flushes prior ones — and
 %% 'DOWN' messages are handled by the same serialised mailbox).
 sync(_) ->
-    _ = sys:get_state(beamtalk_file_handle_registry),
+    ok = beamtalk_test_wait:sync(beamtalk_file_handle_registry),
     ok.
 
 closed(Handle) ->

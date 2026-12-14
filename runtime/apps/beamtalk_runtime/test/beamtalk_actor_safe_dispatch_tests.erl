@@ -44,6 +44,7 @@ setup() ->
 cleanup({_Object, Pid}) ->
     gen_server:stop(Pid).
 
+%% White-box: reads the actor's raw gen_server state to hand to `safe_dispatch/4` from a foreign process; no public call returns the state map.
 safe_dispatch_self_identity_test_() ->
     {setup, fun setup/0, fun cleanup/1, fun({Object, Pid}) ->
         [

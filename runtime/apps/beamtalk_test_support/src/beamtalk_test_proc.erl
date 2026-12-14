@@ -129,6 +129,7 @@ kill a process that is not trapping exits) and makes the next module's
 `ensure_all_started(beamtalk_runtime)` fail with `already_started` (BT-4962).
 """.
 -spec stop_if_bare(atom()) -> ok.
+%% White-box: reads the process dictionary for `'$ancestors'` to tell an OTP process (left to its supervisor) from a bare one; no public reader.
 stop_if_bare(Name) ->
     case whereis(Name) of
         undefined ->
@@ -156,6 +157,7 @@ restart(Name) ->
     Name:start_link().
 
 %% proc_lib-started processes (gen_server, supervisor, ...) record `$ancestors`.
+%% White-box: reads the process dictionary for `'$ancestors'`, the marker proc_lib-started processes carry; no public reader.
 is_otp_process(Pid) ->
     case process_info(Pid, dictionary) of
         {dictionary, Dict} -> lists:keymember('$ancestors', 1, Dict);

@@ -98,7 +98,7 @@ no_registration(Start) ->
     ?assertEqual([], [N || N <- ?GONE_NAMES, whereis(N) =/= undefined]).
 
 sync(Pid) ->
-    _ = sys:get_state(Pid),
+    ok = beamtalk_test_wait:sync(Pid),
     pong.
 
 announces_spawned() ->

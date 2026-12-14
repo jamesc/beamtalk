@@ -237,6 +237,7 @@ late_slot_spawns_without_uninitialized_state_error_test() ->
 
     gen_server:stop(Pid).
 
+%% White-box: reads the actor's raw gen_server state to check the unassigned `late` slot key is absent; no public call returns the state map.
 late_slot_absent_from_state_when_unassigned_test() ->
     ok = beamtalk_test_class:ensure_fixture_loaded('LateSlotActor', 'bt@late_slot_actor'),
     %% The unassigned `late` slot's key is entirely absent from state — not
@@ -250,6 +251,7 @@ late_slot_absent_from_state_when_unassigned_test() ->
 
     gen_server:stop(Pid).
 
+%% White-box: reads the actor's raw gen_server state to check `spawnWith:` supplied the slot; no public call returns the state map.
 late_slot_spawn_with_supplies_the_slot_test() ->
     ok = beamtalk_test_class:ensure_fixture_loaded('LateSlotActor', 'bt@late_slot_actor'),
     %% spawnWith: #{#proc => v} merges InitArgs over DefaultState

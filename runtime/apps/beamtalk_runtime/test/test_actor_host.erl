@@ -49,6 +49,7 @@ registration) a process to talk to.
 %%====================================================================
 
 -spec init(map()) -> {ok, map()} | {stop, term()}.
+%% White-box: plants the `'$beamtalk_actor_started_at'` process-dictionary key a generated `init/1` leaves behind, so the stand-in host looks like an actor to the scan.
 init(State) when is_map(State) ->
     beamtalk_logging_config:set_domain(runtime),
     ClassKey = beamtalk_tagged_map:class_key(),

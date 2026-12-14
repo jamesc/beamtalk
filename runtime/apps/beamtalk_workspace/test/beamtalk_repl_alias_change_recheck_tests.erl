@@ -59,7 +59,7 @@ fixture_opts() ->
 %% shares the same worker/queue as leaf-change and shape re-checks (see
 %% `beamtalk_workspace_shape_recheck_worker`'s moduledoc).
 wait_for_alias_change_worker() ->
-    _ = sys:get_state(beamtalk_workspace_shape_recheck_worker),
+    ok = beamtalk_test_wait:sync(beamtalk_workspace_shape_recheck_worker),
     ok.
 
 declare_alias(Name, Expansion, State) ->

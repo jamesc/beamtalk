@@ -150,6 +150,7 @@ element is exactly the sink a `Console printLine:` in this method would reach;
 the second is what a nested class-method call would re-propagate.
 """.
 -spec class_testGroupLeader(term()) -> {pid(), pid() | undefined}.
+%% White-box: reads the `beamtalk_entry_group_leader` process-dictionary key `class_send` propagates, to report what a nested class-method call would re-propagate.
 class_testGroupLeader(_ClassSelf) ->
     {group_leader(), get(beamtalk_entry_group_leader)}.
 

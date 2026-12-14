@@ -1249,6 +1249,7 @@ dictionary; `handle_metaclass_self_call/2` and the self-instantiation fallback
 read it (BT-4892: the registered-name parse was removed). Exercise the error
 path from a process that carries that entry.
 """.
+%% White-box: plants the `beamtalk_class_name` process-dictionary key that a class process's `self` call reads for its error.
 class_method_self_call_class_name_in_error_test() ->
     TestClassName = 'SelfCallNameTestClass',
     Parent = self(),

@@ -38,6 +38,7 @@ setup() ->
 cleanup(_) ->
     beamtalk_test_proc:stop_registered(beamtalk_repl_test_stops).
 
+%% White-box: reads the stop registry's gen_server state to count tracked stops; the registry has no public counter.
 stop_count() ->
     #{stops := Stops} = sys:get_state(beamtalk_repl_test_stops),
     map_size(Stops).

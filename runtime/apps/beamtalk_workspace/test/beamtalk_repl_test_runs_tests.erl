@@ -163,6 +163,7 @@ repeated_stops_keep_one_marker() ->
     ?assertEqual(Before, stop_count()).
 
 %% How many stops the owner holds.
+%% White-box: reads the stop registry's gen_server state to count tracked stops; the registry has no public counter.
 stop_count() ->
     #{stops := Stops} = sys:get_state(beamtalk_repl_test_stops),
     map_size(Stops).

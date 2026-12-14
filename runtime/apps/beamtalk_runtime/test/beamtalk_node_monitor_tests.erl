@@ -35,6 +35,7 @@ and are exercised by `beamtalk_dist_shape_skew_tests`.
 monitor_state() ->
     sys:get_state(beamtalk_node_monitor).
 
+%% White-box: edits the node monitor's `#state{}` record in place; the entries and self-identity have no public setter.
 update_monitor_state(Fun) ->
     sys:replace_state(beamtalk_node_monitor, Fun),
     ok.

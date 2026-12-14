@@ -100,6 +100,7 @@ armed or planted a gate leaves none behind. The runtime releases a gate only
 through `beamtalk_supervisor_init_gate` internals, which are not exported.
 """.
 -spec drop_init_gate_rows(pid()) -> ok.
+%% White-box: restore plumbing: clears the init-gate rows a test armed or planted; the runtime releases a gate only through unexported internals (allowlisted under BT-6141).
 drop_init_gate_rows(Sup) ->
     ok = beamtalk_supervisor_init_gate:ensure_init_gate_table(),
     true = ets:delete(beamtalk_supervisor_init_gates, Sup),
