@@ -94,7 +94,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Workspace sessions                        // => #(a Session)
+  /// Workspace sessions                        // => #(Session(repl: session_1797239111142065_8183d076c3a66acb))
   /// Workspace sessions collect: [:s | s id]   // => #("user-repl-abc-123")
   /// ```
   class sessions -> List(Session) => self delegate
@@ -145,7 +145,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Workspace load: "examples/counter.bt"  // => [Counter]
+  /// Workspace load: "examples/counter.bt"  // => #(Counter)
   /// ```
   class load: path :: String -> List(Behaviour) => self delegate
 
@@ -166,7 +166,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// ## Examples
   /// ```beamtalk
   /// Workspace newClass: "Object subclass: Greeter" at: "src/greeter.bt"
-  /// // => [Greeter]
+  /// // => #(Greeter)
   /// ```
   class newClass: source :: String at: path :: String -> List(Behaviour) =>
     self delegate

@@ -379,7 +379,7 @@ pub struct SaveMethodParams {
     pub selector: String,
     /// Method source body as a String value (the right-hand side of `=>`).
     #[schemars(
-        description = "The method body source as a String value (the right-hand side of '=>'). Passed verbatim to Behaviour>>compile:source: — no escaping required by the caller."
+        description = "The method body source as a String value (the right-hand side of '=>'). Sent verbatim in the `save-method` op — no escaping required by the caller."
     )]
     pub body: String,
 }
@@ -409,7 +409,7 @@ pub struct TryMethodParams {
 pub struct SaveClassParams {
     /// Full Beamtalk class source (e.g. `Object subclass: Greeter ...`).
     #[schemars(
-        description = "Full Beamtalk class source — the entire 'Object subclass: ...' declaration including any methods. Passed verbatim to Workspace>>newClass:at:."
+        description = "Full Beamtalk class source — the entire 'Object subclass: ...' declaration including any methods. Sent verbatim in the `save-class` op."
     )]
     pub source: String,
     /// Target path for the new class file, relative to the project root

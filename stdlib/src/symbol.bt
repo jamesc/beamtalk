@@ -14,7 +14,7 @@
 /// ```beamtalk
 /// #hello class           // => Symbol
 /// #hello asString        // => "hello"
-/// #hello = #hello        // => true
+/// #hello =:= #hello      // => true
 /// ```
 sealed typed Object subclass: Symbol
 

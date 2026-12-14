@@ -4,7 +4,8 @@
 /// String — UTF-8 text operations.
 ///
 /// Strings in Beamtalk are UTF-8 encoded binaries (Erlang binaries).
-/// All string operations are grapheme-aware.
+/// Length, indexing, slicing and enumeration are grapheme-aware;
+/// `startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.
 ///
 /// ## BEAM Mapping
 /// Beamtalk strings map directly to Erlang binaries.
@@ -139,14 +140,14 @@ sealed typed Binary subclass: String
   /// ```
   ++ other :: String -> String => @primitive
 
-  /// Concatenate the receiver with another string (Smalltalk-style comma operator).
+  /// Concatenate the receiver with another string (Smalltalk-style comma).
   ///
-  /// Equivalent to `++`. Provided for Smalltalk compatibility.
+  /// Equivalent to `++`. `,` is not a binary operator in Beamtalk expressions,
+  /// so `"foo" , "bar"` does not parse; use `++` to concatenate.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// "foo" , "bar"   // => "foobar"
-  /// "hello" , " world"  // => "hello world"
+  /// "foo" ++ "bar"   // => "foobar"
   /// ```
   , other :: String -> String => @primitive
 

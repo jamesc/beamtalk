@@ -60,10 +60,9 @@ struct Args {
     /// Auto-start the workspace if none is running.
     ///
     /// When set, if no running workspace is found for the current directory,
-    /// `beamtalk repl` is launched in the background to start one. The workspace
-    /// node continues running after `beamtalk repl` exits, preserving REPL state
-    /// between sessions. This is the behaviour used by `.mcp.json` entries created
-    /// by `beamtalk new`.
+    /// `beamtalk workspace start` is run to start one. The workspace node keeps
+    /// running detached, preserving REPL state between sessions. This is the
+    /// behaviour used by `.mcp.json` entries created by `beamtalk new`.
     #[arg(long)]
     start: bool,
 

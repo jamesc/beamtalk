@@ -1,8 +1,8 @@
 # Stdlib Implementation Status
 
-> **Last updated:** 2026-08-02
+> **Last updated:** 2026-12-14
 > **Issue:** BT-247, BT-1808, BT-2869, BT-2976
-> **Methodology:** Audit of `stdlib/src/*.bt` files, compiler intrinsics (`intrinsics.rs`, `primitive_bindings.rs`),
+> **Methodology:** Audit of `stdlib/src/*.bt` files, compiler intrinsics (`intrinsics/`, `primitive_bindings.rs`),
 > runtime dispatch modules (`beamtalk_*.erl`), stdlib test coverage (`stdlib/bootstrap-test/*.btscript`), and REPL protocol test coverage (`tests/repl-protocol/cases/*.btscript`).
 >
 > **Per-class method counts** below are derived directly from `stdlib/src/*.bt` by counting top-level method
@@ -21,10 +21,10 @@
 
 | Metric | Value |
 |--------|-------|
-| **Stdlib .bt files** | 109 |
+| **Stdlib .bt files** | 131 |
 | **Runtime-only classes** | 0 (all classes have stdlib/src/*.bt) |
 | **Missing .bt files** | 0 |
-| **Protocols** | 2 (Printable, JsonRepresentable) |
+| **Protocols** | 5 (Comparable, Enumerable, JsonMappable, JsonRepresentable, Printable) |
 
 ## Status Categories
 
@@ -49,7 +49,7 @@
 ### ProtoObject (`stdlib/src/proto_object.bt`)
 
 **Class:** `ProtoObject` — superclass: `nil` (root class)
-**Methods:** 9/9 implemented (100%)
+**Methods:** 8/8 implemented (100%)
 
 | Selector | Mechanism | Status | Notes |
 |----------|-----------|--------|-------|
@@ -65,7 +65,7 @@
 ### Object (`stdlib/src/object.bt`)
 
 **Class:** `Object` — superclass: `ProtoObject`
-**Methods:** 27/27 implemented (100%)
+**Methods:** 30/30 implemented (100%)
 
 | Selector | Mechanism | Status | Notes |
 |----------|-----------|--------|-------|
@@ -115,7 +115,7 @@ _Note:_ `new` and `new:` have moved to `Value` (see below). Object subclasses wi
 ### Collection (`stdlib/src/collection.bt`)
 
 **Class:** `Collection` — superclass: `Value` — `abstract typed`
-**Methods:** 33/33 implemented (100%)
+**Methods:** 35/35 implemented (100%)
 **Note:** Abstract superclass for List, Set, Array, Binary, etc. Provides default iteration built on `size` and `do:`.
 
 | Selector | Mechanism | Status | Notes |
@@ -157,7 +157,7 @@ _Note:_ `new` and `new:` have moved to `Value` (see below). Object subclasses wi
 ### Binary (`stdlib/src/binary.bt`)
 
 **Class:** `Binary` — superclass: `Collection` — `@sealed typed` ([ADR 0086](ADR/0086-string-subclass-of-binary.md))
-**Methods:** 23/23 implemented (100%)
+**Methods:** 26/26 implemented (100%)
 **Note:** Byte-level data and serialization. Parent of String. Maps to Erlang `binary()`.
 
 | Selector | Mechanism | Status | Notes |
@@ -205,7 +205,7 @@ _Note:_ `new` and `new:` have moved to `Value` (see below). Object subclasses wi
 ### Number (`stdlib/src/number.bt`)
 
 **Class:** `Number` — superclass: `Value` — `abstract typed`
-**Methods:** 18/18 implemented (100%)
+**Methods:** 21/21 implemented (100%)
 
 | Selector | Mechanism | Status | Pharo Equivalent |
 |----------|-----------|--------|-------------------|
@@ -231,7 +231,7 @@ _Note:_ `new` and `new:` have moved to `Value` (see below). Object subclasses wi
 ### Integer (`stdlib/src/integer.bt`)
 
 **Class:** `Integer` — superclass: `Number` — `@sealed`
-**Methods:** 56/56 implemented (100%)
+**Methods:** 55/55 implemented (100%)
 **Note (BT-6181):** `**` is `raisedTo:` (also defined on `Float`). It answers an Integer for a non-negative Integer
 exponent and a Float otherwise: `2 ** 10` is `1024`, `2 ** -1` is `0.5`, `2 ** 0.5` is `1.4142135623730951`.
 
@@ -297,7 +297,7 @@ exponent and a Float otherwise: `2 ** 10` is `1024`, `2 ** -1` is `0.5`, `2 ** 0
 ### String (`stdlib/src/string.bt`)
 
 **Class:** `String` — superclass: `Binary` — `@sealed` ([ADR 0086](ADR/0086-string-subclass-of-binary.md))
-**Methods:** 70/70 implemented (100%)
+**Methods:** 72/72 implemented (100%)
 **Correction (BT-2976):** the real selector for substring search is `includesSubstring:`, and the real selector
 for grapheme iteration is `do:` (`each:`/`includes:` were internal `@primitive` dispatch-table tag strings in
 the source, not the public Beamtalk selector — the previous revision of this table listed the internal tag as
@@ -379,7 +379,7 @@ if it were the callable method name).
 ### List (`stdlib/src/list.bt`)
 
 **Class:** `List` — superclass: `Collection` — `@sealed typed`
-**Methods:** 44/44 implemented (100%)
+**Methods:** 45/45 implemented (100%)
 **Note:** List in Beamtalk maps to Erlang linked lists. Literal syntax: `#(1, 2, 3)`. Renamed from Array in BT-419 — `Array` is reserved for a future tuple-backed O(1)-indexed collection.
 **Migration:** BT-419 — migrated from hand-written `beamtalk_list.erl` (Option B) to compiled `stdlib/src/list.bt` with BIF mappings (Option A). Complex operations delegate to the **`beamtalk_list.erl`** (and, for `inject:into:`, **`beamtalk_collection.erl`**) helper modules — corrected in this pass (BT-2976); the module names were previously misspelled as `beamtalk_list_ops.erl` / `beamtalk_collection_ops.erl`, which do not exist in this repo.
 **Corrections (BT-2976):** `add:` now appends to the **end** of the list (O(n)); `addFirst:` is the O(1) prepend. `indexOf:` is `pure BT` (not a primitive delegate). `eachWithIndex:` is a self-hosted compiler intrinsic (BT-2703), not a `beamtalk_list` delegate. `++` lowers straight to the `erlang:++` BIF, not a `beamtalk_list` function.
@@ -434,7 +434,7 @@ if it were the callable method name).
 ### Block (`stdlib/src/block.bt`)
 
 **Class:** `Block` — superclass: `Object` — `@sealed`
-**Methods:** 11/11 implemented (100%)
+**Methods:** 15/15 implemented (100%)
 **Correction (BT-2976):** `describe` no longer exists on `Block` (removed along with most other classes' `describe` methods — see the Object/Error section notes above).
 
 | Selector | Mechanism | Status | Pharo Equivalent |
@@ -454,7 +454,7 @@ if it were the callable method name).
 ### True (`stdlib/src/true.bt`) & False (`stdlib/src/false.bt`)
 
 **Class:** `True` / `False` — superclass: `Boolean` — `@sealed`
-**Methods:** 7/7 implemented each (100%)
+**Methods:** 8/8 implemented each (100%)
 **Inherits:** `and:`, `or:`, `xor:`, `isBoolean` from `Boolean` (which also declares `ifTrue:ifFalse:`/`ifTrue:`/`ifFalse:`/`not` as `subclassResponsibility` abstract protocol — see the `Boolean` table below).
 **Correction (BT-2976):** `describe` no longer exists on `True`/`False`.
 
@@ -471,7 +471,7 @@ if it were the callable method name).
 ### UndefinedObject (`stdlib/src/undefined_object.bt`)
 
 **Class:** `UndefinedObject` — superclass: `Object` — `@sealed`
-**Methods:** 10/10 implemented (100%)
+**Methods:** 11/11 implemented (100%)
 **Correction (BT-2976):** `describe` no longer exists on `UndefinedObject`.
 
 | Selector | Mechanism | Status | Pharo Equivalent |
@@ -490,7 +490,7 @@ if it were the callable method name).
 ### Float (`stdlib/src/float.bt`)
 
 **Class:** `Float` — superclass: `Number` — `@sealed`
-**Methods:** 49/49 implemented (100%)
+**Methods:** 47/47 implemented (100%)
 **Correction (BT-2976):** the previous revision of this table (25 methods) predated the trigonometric and
 logarithmic methods below, and separately claimed some of them (`sqrt`, `log`/`ln`/`exp`, trig) as "missing" in
 the Pharo-comparison section further down — both are stale; all are implemented. **Update (BT-6181):** `Float` now defines `**`
@@ -555,7 +555,7 @@ the Pharo-comparison section further down — both are stale; all are implemente
 ### Actor (`stdlib/src/actor.bt`)
 
 **Class:** `Actor` — superclass: `Object` — `@sealed`
-**Methods:** 26/26 implemented (100%)
+**Methods:** 50/50 implemented (100%)
 **Correction (BT-2976):** `describe` no longer exists on `Actor` — the class-side registration (`spawnAs:`,
 `named:`, `allRegistered`, …) and lifecycle/monitoring protocol below were added since the last audit
 (BT-2966-era work) and were entirely undocumented here.
@@ -597,7 +597,7 @@ audit) are now real `class sealed new` / `new:` declarations on `actor.bt` — b
 ### File (`stdlib/src/file.bt`)
 
 **Class:** `File` — superclass: `Object` (native: `beamtalk_file`)
-**Methods:** 22/22 implemented (100%) — all class-level methods
+**Methods:** 23/23 implemented (100%) — all class-level methods
 **Correction (BT-2976):** the previous revision of this table (3 methods: `exists:`, `readAll:`,
 `writeAll:contents:`) predates the binary I/O, directory, and path operations below — all implemented, all
 dispatching via `native delegate` (`self delegate`) to `beamtalk_file.erl`, not `@primitive`.
@@ -684,7 +684,7 @@ dispatching via `native delegate` (`self delegate`) to `beamtalk_file.erl`, not 
 **Class:** `Dictionary(K, V)` — superclass: `Collection` — `@sealed`
 **Helper module:** `beamtalk_map.erl` (complex operations) — corrected in this pass (BT-2976); previously
 misspelled `beamtalk_map_ops.erl`, which does not exist.
-**Methods:** 15/15 implemented (100%)
+**Methods:** 19/19 implemented (100%)
 **Correction (BT-2976):** `describe` no longer exists on `Dictionary`; `includes:` (value membership) and
 `collect:` were undocumented.
 
@@ -763,7 +763,7 @@ list-based constructors, and `stream` and `asSet` (identity override) were undoc
 ### Symbol (`stdlib/src/symbol.bt`)
 
 **Class:** `Symbol` — superclass: `Object` — `@sealed`
-**Methods:** 8/8 implemented (100%)
+**Methods:** 12/12 implemented (100%)
 **Correction (BT-2976):** `describe` no longer exists on `Symbol`; `=/=` and `displayString` were undocumented.
 
 | Selector | Mechanism | Status | Pharo Equivalent |
@@ -780,7 +780,7 @@ list-based constructors, and `stream` and `asSet` (identity override) were undoc
 ### Exception (`stdlib/src/exception.bt`)
 
 **Class:** `Exception` — superclass: `Object`
-**Methods:** 11/11 implemented (100%)
+**Methods:** 17/17 implemented (100%)
 **Correction (BT-2976):** `describe` no longer exists on `Exception`; `class signal`/`class signal:` and
 `stackTrace` were undocumented.
 
@@ -810,7 +810,7 @@ below — all are now empty `Error` subclasses that exist purely to be caught by
 ### TranscriptStream (`stdlib/src/transcript_stream.bt`)
 
 **Class:** `TranscriptStream` — superclass: `Server` (a plain Beamtalk actor, BT-5862)
-**Methods:** 6/6 implemented (100%)
+**Methods:** 9/9 implemented (100%)
 **Note (ADR 0129 §5):** the `current` singleton accessors are gone; user code talks to the `Transcript` class-side facade, which routes to this stream inside an interactive workspace.
 
 | Selector | Mechanism | Status | Pharo Equivalent |
@@ -827,7 +827,7 @@ below — all are now empty `Error` subclasses that exist purely to be caught by
 ### CompiledMethod (`stdlib/src/compiled_method.bt`)
 
 **Class:** `CompiledMethod` — superclass: `Object`
-**Methods:** 6/6 implemented (100%)
+**Methods:** 7/7 implemented (100%)
 **Correction (BT-2976):** `doc` (method documentation string) was undocumented.
 
 | Selector | Mechanism | Status | Pharo Equivalent |
@@ -871,7 +871,7 @@ was already documented but is now the only class-side method.
 ### Boolean (`stdlib/src/boolean.bt`)
 
 **Class:** `Boolean` — superclass: `Value` — `abstract sealed`
-**Methods:** 8/8 implemented (100%)
+**Methods:** 10/10 implemented (100%)
 **Correction (BT-2976):** `Boolean` now also declares `ifTrue:ifFalse:`, `ifTrue:`, `ifFalse:`, and `not` as
 abstract protocol (`self subclassResponsibility`, BT-2834/BT-2886) — `True`/`False` still provide the concrete
 overrides (see their table above).
@@ -890,7 +890,7 @@ overrides (see their table above).
 ### TestCase (`stdlib/src/test_case.bt`)
 
 **Class:** `TestCase` — superclass: `Value`
-**Methods:** 17/17 implemented (100%)
+**Methods:** 18/18 implemented (100%)
 **Correction (BT-2976):** suite-level fixtures (`setUpOnce`/`tearDownOnce`/`suiteFixture`), `skip`/`skip:`,
 `assertOk:`, `assertError:equals:`, and the class-side test runner (`class runAll`/`class run:`/`class serial`)
 were undocumented.
@@ -989,7 +989,7 @@ The following stdlib `.bt` classes exist but have not yet received a full method
 | `ChangeEntry` | `Value` | `change_entry.bt` | One recorded in-memory method mutation (ADR 0082 Phase 1) |
 | `ChangeLog` | `Value` | `change_log.bt` | Navigable view of pending workspace changes (ADR 0082 Phase 1) |
 | `Class` | `Behaviour` | `class.bt` | Class mirror |
-| `ClassBuilder` | `Object` | `class_builder.bt` | Dynamic class creation |
+| `ClassBuilder` | `Actor` | `class_builder.bt` | Dynamic class creation |
 | `ClassLoaded` | `Announcement` | `class_loaded.bt` | System event: class loaded/redefined (ADR 0093) |
 | `ClassRemoved` | `Announcement` | `class_removed.bt` | System event: class removed (ADR 0093) |
 | `Console` | `Object` | `console.bt` | This process's stdin/stdout/stderr (ADR 0099 §1) |
@@ -997,10 +997,10 @@ The following stdlib `.bt` classes exist but have not yet received a full method
 | `Digest` | `Object` | `digest.bt` | Cryptographic hash functions and HMAC (`crypto:hash/2`, `crypto:mac/4`) |
 | `Duration` | `Value` | `duration.bt` | Span of time stored as total milliseconds; accepted by timeout-taking APIs |
 | `DynamicSupervisor` | `Object` | `dynamic_supervisor.bt` | OTP DynamicSupervisor wrapper |
-| `Erlang` | `Object` | `erlang.bt` | Direct Erlang module access |
-| `ErlangModule` | `Object` | `erlang_module.bt` | Erlang module wrapper |
+| `Erlang` | `ProtoObject` | `erlang.bt` | Direct Erlang module access |
+| `ErlangModule` | `ProtoObject` | `erlang_module.bt` | Erlang module wrapper |
 | `Ets` | `Object` | `ets.bt` | Shared in-memory table wrapper (OTP `ets`) |
-| `ExitError` | `Error` | `exit_error.bt` | Process exit wrapper |
+| `ExitError` | `BEAMError` | `exit_error.bt` | Process exit wrapper |
 | `FileHandle` | `Object` | `file_handle.bt` | File I/O handle |
 | `FlushCompleted` | `Announcement` | `flush_completed.bt` | System event: `Workspace flush` finished (ADR 0093) |
 | `Inspector` | `Object` | `inspector.bt` | Live, immutable cursor for navigating into a single object (ADR 0095) |
@@ -1010,13 +1010,13 @@ The following stdlib `.bt` classes exist but have not yet received a full method
 | `JsonMappable` | Protocol | `json_mappable.bt` | Derive `asJson` from a declarative `JsonMapping`: implement class-side `jsonMapping -> JsonMapping` and `asJson` is provided; a hand-written `asJson` wins (BT-2819); mapping built once per class, subclass adding fields must override `jsonMapping` (BT-5191) |
 | `JsonMapping` | `Value` | `json_mapping.bt` | Declarative field-to-wire-key schema: `mapField:`, `mapField:to:`, `mapField:to:using:` (converter block), `encode:` → Dictionary; unmapped fields omitted; chain with `\|>` not cascades (BT-2819); `omittingNil`, `forClass:` (cached), `validate`, secret actor slots redacted (BT-5191) |
 | `Logger` | `Object` | `logger.bt` | OTP logger wrapper |
-| `Metaclass` | `Behaviour` | `metaclass.bt` | Metaclass mirror |
+| `Metaclass` | `Class` | `metaclass.bt` | Metaclass mirror |
 | `Node` | `Value` | `node.bt` | BEAM node identity value: `current`, `named:`, `connected`, `connect`/`disconnect`/`ping` (ADR 0126 §2) |
 | `NodeDown` | `Announcement` | `node_down.bt` | System event: a visible node's connection was lost (ADR 0126 §8) |
 | `NodeUp` | `Announcement` | `node_up.bt` | System event: a visible node connected (ADR 0126 §8) |
 | `OS` | `Object` | `os.bt` | OS-level operations |
 | `ObjectStateChanged` | `Announcement` | `object_state_changed.bt` | System event: watched actor commits a state write (ADR 0095 §5) |
-| `Package` | `Object` | `package.bt` | Package management |
+| `Package` | `Value` | `package.bt` | Package management |
 | `Parallel` | `Object` | `parallel.bt` | Block-based fan-out/join combinators (`all:`, `all:timeout:`, `any:`) — spawns one linked+monitored process per block, blocks the caller, returns plain `Result` values; no awaitable future/promise ever escapes into user code (BT-2974, ADR 0104) |
 | `Pid` | `Object` | `pid.bt` | BEAM process identifier |
 | `Port` | `Object` | `port.bt` | BEAM port wrapper |
@@ -1025,8 +1025,8 @@ The following stdlib `.bt` classes exist but have not yet received a full method
 | `ProcessNavigation` | `Value` | `process_navigation.bt` | Live supervision-tree introspection queries (ADR 0092) |
 | `Program` | `Object` | `program.bt` | The running program/invocation (ADR 0099 §2) |
 | `Protocol` | `Object` | `protocol.bt` | Protocol mirror |
-| `Queue` | `Collection` | `queue.bt` | FIFO queue |
-| `Random` | `Object` | `random.bt` | Random number generation |
+| `Queue` | `Value` | `queue.bt` | FIFO queue |
+| `Random` | `Value` | `random.bt` | Random number generation |
 | `ReactiveSubprocess` | `Actor` | `reactive_subprocess.bt` | Streaming subprocess |
 | `Reference` | `Object` | `reference.bt` | BEAM reference wrapper |
 | `Regex` | `Value` | `regex.bt` | Regular expressions |
@@ -1034,7 +1034,7 @@ The following stdlib `.bt` classes exist but have not yet received a full method
 | `RetryPolicy` | `Value` | `retry_policy.bt` | Configurable exponential backoff and retry execution (BT-2973) |
 | `Server` | `Actor` | `server.bt` | OTP Server base class |
 | `Session` | `Object` | `session.bt` | First-class handle to a REPL session (ADR 0081) |
-| `StackFrame` | `Object` | `stack_frame.bt` | Stack trace inspection |
+| `StackFrame` | `Value` | `stack_frame.bt` | Stack trace inspection |
 | `Stream` | `Object` | `stream.bt` | Lazy sequences |
 | `Subprocess` | `Actor` | `subprocess.bt` | OS subprocess management |
 | `Subscription` | `Object` | `subscription.bt` | Unsubscribe token returned by `when:do:` et al (ADR 0093) |
@@ -1049,16 +1049,16 @@ The following stdlib `.bt` classes exist but have not yet received a full method
 | `System` | `Object` | `system.bt` | System info and control |
 | `SystemAnnouncer` | `Announcer` | `system_announcer.bt` | Singleton system event bus (ADR 0093 Layer 2) |
 | `SystemNavigation` | `Object` | `system_navigation.bt` | Class-registry navigation queries ("who implements X") |
-| `TestResult` | `Value` | `test_result.bt` | BUnit test result |
+| `TestResult` | `Object` | `test_result.bt` | BUnit test result |
 | `TestRunner` | `Object` | `test_runner.bt` | BUnit test runner |
-| `ThrowError` | `Error` | `throw_error.bt` | Non-local return error |
+| `ThrowError` | `BEAMError` | `throw_error.bt` | Non-local return error |
 | `Time` | `Object` | `time.bt` | Time operations |
-| `TimeoutProxy` | `Object` | `timeout_proxy.bt` | Timeout wrapper |
+| `TimeoutProxy` | `Actor` | `timeout_proxy.bt` | Timeout wrapper |
 | `Timer` | `Object` | `timer.bt` | Timer operations |
 | `Tls` | `Object` | `tls.bt` | Secure-default TLS client options builder (BT-4551) |
 | `Tracing` | `Object` | `tracing.bt` | Actor observability |
 | `Transcript` | `Object` | `transcript.bt` | Class-side facade: the REPL's shared log; Logger elsewhere (ADR 0129 §5) |
-| `TranscriptStream` | `Actor` | `transcript_stream.bt` | Workspace-internal transcript buffer and subscribers behind `Transcript` |
+| `TranscriptStream` | `Server` | `transcript_stream.bt` | Workspace-internal transcript buffer and subscribers behind `Transcript` |
 | `Uuid` | `Value` | `uuid.bt` | RFC 9562 UUIDs (v4 random, v7 time-ordered) |
 | `Workspace` | `Object` | `workspace.bt` | Class-side facade over the running workspace (ADR 0129) |
 
@@ -1085,9 +1085,9 @@ Methods that Pharo users would expect but Beamtalk does **not** define or implem
 |-------------|-----------------|----------|
 | `copy` | ❌ Not defined (except UndefinedObject) | Medium |
 | `deepCopy` | ❌ Not defined (except UndefinedObject) | Low |
-| `halt` | ❌ Not defined | Low |
-| `assert:` | ❌ Not defined | Medium |
-| `deny:` | ❌ Not defined | Low |
+| `halt` | ❌ Not defined on `Object` (`System class halt` exists) | Low |
+| `assert:` | ❌ Not defined on `Object` (`TestCase>>assert:` exists) | Medium |
+| `deny:` | ❌ Not defined on `Object` (`TestCase>>deny:` exists) | Low |
 
 ### Integer
 
@@ -1113,7 +1113,7 @@ Methods that Pharo users would expect but Beamtalk does **not** define or implem
 
 | Pharo Method | Beamtalk Equivalent | Priority |
 |-------------|---------------------|----------|
-| `remove:` | ❌ Not defined on `List`/`Collection` (only `Set>>remove:`) | Medium |
+| `remove:` | ❌ Not defined on `List`/`Collection` (`Set>>remove:` and `Bag>>remove:` exist) | Medium |
 | `asSet` | ✅ `Collection>>asSet` (BT-2976: previously required the `(Set new) fromList: aList` workaround; now a direct method) | Low |
 | `asDictionary` | ❌ Not defined | Low |
 | `with:collect:` | ❌ Not defined | Low |
@@ -1124,7 +1124,7 @@ Methods that Pharo users would expect but Beamtalk does **not** define or implem
 | Pharo Method | Beamtalk Equivalent | Priority |
 |-------------|---------------------|----------|
 | `cull:` | ❌ Not defined | Low |
-| `newProcess` / `fork` | ❌ Not defined (use Actor >> spawn) | Low |
+| `fork` | ✅ `Block>>fork` (answers a `Pid`); `newProcess` is not defined | Low |
 
 ---
 
@@ -1178,8 +1178,8 @@ For each method, testing was performed in this priority order:
 
 1. **Stdlib tests** (`stdlib/bootstrap-test/*.btscript`) — compiled expression tests (ADR 0014)
 2. **E2E test files** (`tests/repl-protocol/cases/*.btscript`) — REPL integration tests
-3. **Compiler intrinsics** (`crates/beamtalk-core/src/codegen/core_erlang/intrinsics.rs`) — verified codegen handler exists
-4. **Primitive bindings** (`crates/beamtalk-core/src/codegen/core_erlang/primitive_bindings.rs`, `primitive_implementations.rs`) — verified selector-based dispatch codegen
+3. **Compiler intrinsics** (`crates/beamtalk-codegen/src/core_erlang/intrinsics/`) — verified codegen handler exists
+4. **Primitive bindings** (`crates/beamtalk-codegen/src/core_erlang/primitive_bindings.rs`, `crates/beamtalk-codegen/src/core_erlang/primitives/`) — verified selector-based dispatch codegen
 5. **Runtime dispatch** (`runtime/apps/beamtalk_runtime/src/beamtalk_*.erl`) — verified dispatch clause handles the selector
 6. **Pure Beamtalk** (`stdlib/src/*.bt`) — verified method body compiles (not just a comment)
 

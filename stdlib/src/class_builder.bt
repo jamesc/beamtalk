@@ -241,7 +241,7 @@ typed Actor subclass: ClassBuilder
   ///
   /// ## Examples
   /// ```beamtalk
-  /// builder addField: #name default: 'Rex'
+  /// builder addField: #name default: "Rex"
   /// ```
   addField: aName :: Symbol default: aValue :: Object -> Dictionary =>
     self.fieldSpecs := self.fieldSpecs at: aName put: aValue

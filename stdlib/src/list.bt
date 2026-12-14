@@ -424,7 +424,7 @@ sealed typed Collection(E) subclass: List(E)
   /// ## Examples
   /// ```beamtalk
   /// #(1, 2, 3, 4) partition: [:x | x isEven]
-  ///   // => Dictionary("matching" -> #(2, 4), "nonMatching" -> #(1, 3))
+  ///   // => #{"matching" => #(2, 4), "nonMatching" => #(1, 3)}
   /// ```
   partition: block :: Block(E, Boolean) -> Dictionary(String, List(E)) =>
     @primitive

@@ -51,7 +51,7 @@ cls class           // => Counter class (metaclass object)
 
 ```beamtalk
 Supervisor subclass: WebApp
-  childSpecs => #(DatabasePool HTTPRouter MetricsCollector)
+  childSpecs => #(DatabasePool, HTTPRouter, MetricsCollector)
 
 app := (WebApp supervise) unwrap
 ```
@@ -66,4 +66,4 @@ This is by design — types are documentation-first in Beamtalk.
 
 ## Standard Library Gaps
 
-Most common utilities are now in the stdlib: `Regex`, `DateTime`, `Duration`, `JSON`, `Integer`/`Float` math (sqrt, trig, log), `Digest` (hashing/HMAC), `System` (environment variables), `Supervisor`, `DynamicSupervisor`, `RetryPolicy`, `Parallel`. HTTP is **not** in stdlib — `HTTPClient`/`HTTPServer` live in the separate [`beamtalk-http`](https://github.com/jamesc/beamtalk-http) package (add it as a dependency; see the [Package Management guide](beamtalk-packages.md)).
+Most common utilities are now in the stdlib: `Regex`, `DateTime`, `Duration`, `Json`, `Integer`/`Float` math (sqrt, trig, log), `Digest` (hashing/HMAC), `System` (environment variables), `Supervisor`, `DynamicSupervisor`, `RetryPolicy`, `Parallel`. HTTP is **not** in stdlib — `HTTPClient`/`HTTPServer` live in the separate [`beamtalk-http`](https://github.com/jamesc/beamtalk-http) package (add it as a dependency; see the [Package Management guide](beamtalk-packages.md)).

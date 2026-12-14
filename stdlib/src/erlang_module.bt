@@ -10,7 +10,7 @@
 /// ## Examples
 /// ```beamtalk
 /// proxy := Erlang lists
-/// proxy reverse: #(3, 2, 1)           // => [1, 2, 3]
+/// proxy reverse: #(3, 2, 1)           // => #(1, 2, 3)
 /// proxy class                          // => ErlangModule
 /// ```
 ///
@@ -31,8 +31,8 @@ sealed typed ProtoObject subclass: ErlangModule
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Erlang lists) reverse: #(3, 2, 1)    // => [1, 2, 3]
-  /// (Erlang erlang) node                   // => :'nonode@nohost'
+  /// (Erlang lists) reverse: #(3, 2, 1)    // => #(1, 2, 3)
+  /// (Erlang erlang) node class             // => Symbol
   /// ```
   doesNotUnderstand: selector :: Symbol args: arguments :: List -> Object =>
     @intrinsic erlangApply

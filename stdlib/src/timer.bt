@@ -15,7 +15,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// t := Timer after: 100 do: ['hello' printNl]  // fire once after 100ms
+/// t := Timer after: 100 do: [Transcript showCr: "hello"]  // fire once after 100ms
 /// t cancel                                       // => true
 /// Timer sleep: 50                                // sleep 50ms
 /// Timer sleep: (Duration milliseconds: 50)       // sleep 50ms
@@ -38,9 +38,9 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   ///
   /// ## Examples
   /// ```beamtalk
-  /// t := Timer after: 100 do: ['fired' printNl]
+  /// t := Timer after: 100 do: [Transcript showCr: "fired"]
   /// t class    // => Timer
-  /// t2 := Timer after: (Duration seconds: 1) do: ['fired' printNl]
+  /// t2 := Timer after: (Duration seconds: 1) do: [Transcript showCr: "fired"]
   /// t2 cancel  // => true
   /// ```
   class after: ms :: Integer | Duration do: block :: Block(R) -> Timer =>
@@ -51,7 +51,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   ///
   /// ## Examples
   /// ```beamtalk
-  /// t := Timer every: 100 do: ['tick' printNl]
+  /// t := Timer every: 100 do: [Transcript showCr: "tick"]
   /// t class    // => Timer
   /// t cancel   // => true
   /// ```
@@ -124,7 +124,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   ///
   /// ## Examples
   /// ```beamtalk
-  /// t := Timer after: 10000 do: ['never' printNl]
+  /// t := Timer after: 10000 do: [Transcript showCr: "never"]
   /// t cancel    // => true
   /// t cancel    // => false
   /// ```
@@ -134,7 +134,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   ///
   /// ## Examples
   /// ```beamtalk
-  /// t := Timer after: 10000 do: ['never' printNl]
+  /// t := Timer after: 10000 do: [Transcript showCr: "never"]
   /// t isActive    // => true
   /// t cancel      // => true
   /// t isActive    // => false

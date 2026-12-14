@@ -87,7 +87,7 @@ sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Session current bindings keys                // => #(#x #y)
+  /// Session current bindings keys                // => #(#x, #y)
   /// ```
   keys -> List(Symbol) => self delegate
 
@@ -95,7 +95,7 @@ sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Session current bindings values              // => #(42 99)
+  /// Session current bindings values              // => #(42, 99)
   /// ```
   values -> List => self delegate
 

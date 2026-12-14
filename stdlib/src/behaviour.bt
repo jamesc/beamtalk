@@ -18,9 +18,9 @@
 /// ## Examples
 /// ```beamtalk
 /// Counter superclass             // => Actor
-/// Counter subclasses             // => []
+/// Counter subclasses             // => #()
 /// Counter canUnderstand: #class  // => true
-/// Counter methods                // => [increment, getValue]
+/// Counter methods                // => #(#increment, #getValue)
 /// ```
 abstract Object subclass: Behaviour
 
@@ -74,7 +74,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter allSuperclasses   // => [Actor, Object, ProtoObject]
+  /// Counter allSuperclasses   // => #(Actor, Object, ProtoObject)
   /// ```
   sealed allSuperclasses -> List(Behaviour) => @primitive "classAllSuperclasses"
 
@@ -82,7 +82,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Object subclasses   // => [Behaviour, Actor, Integer, ...]
+  /// Object subclasses   // => #(Behaviour, Actor, Integer, ...)
   /// ```
   sealed subclasses -> List(Behaviour) => @primitive "classSubclasses"
 
@@ -90,7 +90,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Object allSubclasses   // => [Behaviour, Class, Actor, ...]
+  /// Object allSubclasses   // => #(Behaviour, Class, Actor, ...)
   /// ```
   sealed allSubclasses -> List(Behaviour) => @primitive "classAllSubclasses"
 
@@ -99,7 +99,7 @@ abstract Object subclass: Behaviour
   /// Self is at the head; Object is at the tail when the class inherits
   /// from Object. For classes that do not reach Object (e.g. ProtoObject
   /// or `ProtoObject subclass:` classes such as Erlang), returns the full
-  /// chain to the root. For Object itself, returns `[Object]`.
+  /// chain to the root. For Object itself, returns `#(Object)`.
   ///
   /// When called on a metaclass receiver, walks the parallel metaclass
   /// hierarchy and terminates at `Object class`:
@@ -112,9 +112,9 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter superclassChain        // => [Counter, Actor, Object]
-  /// Object superclassChain         // => [Object]
-  /// Counter class superclassChain  // => [Counter class, Actor class, Object class]
+  /// Counter superclassChain        // => #(Counter, Actor, Object)
+  /// Object superclassChain         // => #(Object)
+  /// Counter class superclassChain  // => #(Counter class, Actor class, Object class)
   /// ```
   sealed superclassChain -> List(Behaviour) =>
     // BT-2194: allSuperclasses is now metaclass-aware (walks the parallel
@@ -160,7 +160,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter methods   // => [increment, getValue]
+  /// Counter methods   // => #(#increment, #getValue)
   /// ```
   sealed methods -> List(Symbol) => @primitive "classLocalMethods"
 
@@ -170,7 +170,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter allMethods   // => [increment, getValue, class, respondsTo:, ...]
+  /// Counter allMethods   // => #(#increment, #getValue, #class, #respondsTo:, ...)
   /// ```
   sealed allMethods -> List(Symbol) => @primitive "classMethods"
 
@@ -182,7 +182,7 @@ abstract Object subclass: Behaviour
   /// ## Examples
   /// ```beamtalk
   /// Counter canUnderstand: #increment  // => true
-  /// Counter canUnderstand: #class      // => true (inherited from ProtoObject)
+  /// Counter canUnderstand: #class      // => true (inherited from Object)
   /// Counter canUnderstand: #bogus      // => false
   /// ```
   sealed canUnderstand: selector :: Symbol -> Boolean =>
@@ -194,7 +194,7 @@ abstract Object subclass: Behaviour
   /// ## Examples
   /// ```beamtalk
   /// Counter includesSelector: #increment  // => true
-  /// Counter includesSelector: #class      // => false (defined in ProtoObject)
+  /// Counter includesSelector: #class      // => false (defined in Object)
   /// ```
   sealed includesSelector: selector :: Symbol -> Boolean =>
     @primitive "classIncludesSelector"
@@ -206,7 +206,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter whichClassIncludesSelector: #class  // => ProtoObject
+  /// Counter whichClassIncludesSelector: #class  // => Object
   /// ```
   sealed whichClassIncludesSelector: selector :: Symbol -> Behaviour | Nil =>
     (self includesSelector: selector) ifTrue: [^self]
@@ -220,7 +220,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter fieldNames   // => [value]
+  /// Counter fieldNames   // => #(#value)
   /// ```
   sealed fieldNames -> List(Symbol) => @primitive "classFieldNames"
 
@@ -228,7 +228,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter allFieldNames   // => [value]
+  /// Counter allFieldNames   // => #(#value)
   /// ```
   sealed allFieldNames -> List(Symbol) => @primitive "classAllFieldNames"
 
@@ -304,7 +304,6 @@ abstract Object subclass: Behaviour
   /// ## Examples
   /// ```beamtalk
   /// Counter isBehaviour   // => true
-  /// 42 isBehaviour        // => false
   /// ```
   sealed isBehaviour -> Boolean => true
 
@@ -346,7 +345,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Integer protocols   // => [#Printable, #Comparable, ...]
+  /// Integer protocols   // => #(#Comparable, #Printable)
   /// ```
   sealed protocols -> List(Symbol) => @primitive "classProtocols"
 
@@ -361,7 +360,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// DateTime usedProtocols   // => [#Comparable]
+  /// DateTime usedProtocols   // => #(#Comparable)
   /// ```
   sealed usedProtocols -> List(Symbol) => @primitive "classUsedProtocols"
 
@@ -375,7 +374,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// AuditRecord allUsedProtocols   // => [#Describable, #Comparable]
+  /// AuditRecord allUsedProtocols   // => #(#Describable, #Comparable)
   /// ```
   sealed allUsedProtocols -> List(Symbol) =>
     self allSuperclasses

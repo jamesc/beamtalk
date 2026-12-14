@@ -4,7 +4,7 @@
 /// Class — A concrete class in the Beamtalk system.
 ///
 /// Adds name, class identity protocol on top of Behaviour.
-/// Class is sealed — users cannot subclass it at v0.1.
+/// Class is sealed — users cannot subclass it.
 ///
 /// Every class object (Counter, Integer, Actor, etc.) is an instance of Class
 /// for dispatch purposes. When a class-side message is not found in user-defined
@@ -38,7 +38,7 @@ sealed typed Behaviour subclass: Class
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter class   // => Metaclass
+  /// Counter class   // => Counter class
   /// ```
   class -> Metaclass => @primitive "classClass"
 

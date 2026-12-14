@@ -102,7 +102,7 @@ Beamtalk's syntax is Smalltalk-**inspired**, not Smalltalk-**compatible**. We ke
 | **State declaration** | `state: name = default` | Instance variables with initial values |
 | **Implicit returns** | Last expression is the return value | `^` only for early returns |
 
-No semicolons, no periods, no curly braces. Newlines separate statements. Indentation is conventional, not significant.
+Newlines separate statements; there are no curly-brace blocks. Indentation is conventional, not significant.
 
 ### The compilation pipeline
 
@@ -210,7 +210,7 @@ Counter methods
 // => #(increment, decrement, count, reset, ...)
 
 Counter >> #increment
-// => CompiledMethod(increment => self.count := self.count + 1)
+// => CompiledMethod(increment)
 
 Counter superclass
 // => Actor
@@ -218,7 +218,7 @@ Counter superclass
 Counter respondsTo: #size
 // => false
 
-// Two system singletons provide rich introspection:
+// `Beamtalk`, `Workspace` and `Node current` provide rich introspection:
 Beamtalk allClasses        // All registered classes (class objects)
 Beamtalk help: Counter     // Formatted documentation
 Node current actors unwrap           // All live actors in the workspace
@@ -226,7 +226,7 @@ Node current actors unwrap           // All live actors in the workspace
 Workspace classes          // All loaded user classes
 ```
 
-The agent **asks the system directly**. No parsing, no inference, no missed cases. The `Beamtalk` singleton provides system reflection (class registry, documentation, globals) while the `Workspace` singleton provides project operations (file loading, testing, actor introspection, namespace binding). Both are implemented today.
+The agent **asks the system directly**. No parsing, no inference, no missed cases. The `Beamtalk` singleton provides system reflection (class registry, documentation, globals) while `Workspace` (a class-side facade: classes, file loading, flush, testing, bindings) provides project operations and `Node current` provides actor introspection. All are implemented today.
 
 ### 4.3 Structured Errors Guide the Agent
 
@@ -240,10 +240,8 @@ The agent must parse this string, guess the cause, locate the relevant code.
 **In beamtalk:**
 ```beamtalk
 42 foo
-// ERROR: DoesNotUnderstand
-//   class: Integer
-//   selector: foo
-//   hint: "Check spelling or use 'respondsTo:' to verify method exists"
+// Error: Integer does not understand 'foo'
+// Hint: Check spelling or use 'respondsTo:' to verify method exists
 ```
 
 The error is a structured object (`#beamtalk_error{}`), not a string. It carries `kind`, `class`, `selector`, and `hint` fields — machine-readable, not text to parse.
@@ -326,7 +324,7 @@ This is natural A/B testing for code changes. The agent can run the old and new 
 
 ### 4.7 MCP: The Agent's Native Interface to the Workspace
 
-The features described above aren't hypothetical — AI agents use them **today** via Model Context Protocol (MCP). Beamtalk's MCP server exposes the live workspace as a set of tools: `evaluate` (run any Beamtalk expression), `load_file` (compile and hot-reload), `test` (run tests), and `docs` (query documentation). The agent never shells out or parses text — it sends structured requests and gets structured responses.
+The features described above aren't hypothetical — AI agents use them **today** via Model Context Protocol (MCP). Beamtalk's MCP server exposes the live workspace as a set of tools: a set of tools, among them `evaluate` (run any Beamtalk expression), `load_file` (compile and hot-reload), `test` (run tests), `docs` (query documentation), `save_method` / `flush` (edit live classes and write the edits to disk) and `inspect` (examine an actor). The agent never shells out or parses text — it sends structured requests and gets structured responses.
 
 Here's a real interaction where Claude Code discovers and uses a native API, replacing an Erlang FFI call:
 
@@ -358,18 +356,18 @@ Agent wants: the native Beamtalk API (if one exists)
 
 The agent's loop was: **reflect → discover → edit → reload → test → verify** — with sub-second feedback at every step. No compilation wait, no output parsing, no guessing at API surfaces. The MCP tools are thin wrappers around the same `Workspace` and `Beamtalk` APIs described in §4.2 — `evaluate` runs any expression in the live workspace, `docs` calls `Beamtalk help:selector:`, and `load_file` calls `Workspace load:`.
 
-A live workspace is a natural host for multiple interfaces. The same running workspace serves three audiences simultaneously:
+A live workspace is a natural host for multiple interfaces. The same running workspace serves several audiences simultaneously:
 
 | Interface | Audience | Transport |
 |-----------|----------|-----------|
 | **REPL** (terminal) | Human developer | WebSocket (JSON protocol) |
 | **VS Code extension** | Human developer | WebSocket (same JSON protocol) + LSP |
-| **Browser workspace** | Human developer | WebSocket (same JSON protocol) — multi-pane Smalltalk-style UI ([ADR 0017](ADR/0017-browser-connectivity-to-running-workspaces.md)) |
+| **LiveView IDE** (browser) | Human developer | Erlang distribution — multi-pane Smalltalk-style UI ([ADR 0091](ADR/0091-remote-workspace-access-phoenix-authenticated-front.md)) |
 | **MCP server** | AI coding agent | WebSocket (same JSON protocol) exposed as MCP tools |
 
-All four connect to the same live BEAM node via the same WebSocket transport and JSON REPL protocol (`beamtalk_ws_handler`), share the same actors, and see the same hot-reloaded code. An agent exploring via MCP and a developer browsing classes in VS Code are interacting with the same running system — changes made by one are immediately visible to the other. This isn't four separate tools bolted together; it's one live workspace with four windows into it.
+The REPL, VS Code and MCP connect to the same live BEAM node over the WebSocket JSON protocol (`beamtalk_ws_handler`); the LiveView IDE attaches to the same node over Erlang distribution. All four share the same actors, and see the same hot-reloaded code. An agent exploring via MCP and a developer browsing classes in VS Code are interacting with the same running system — changes made by one are immediately visible to the other. This isn't four separate tools bolted together; it's one live workspace with four windows into it.
 
-Crucially, all interfaces share the same underlying protocol: **message sends to live objects over one WebSocket transport.** The REPL evaluates `Counter methods`, the VS Code extension calls `Beamtalk help: Counter`, the browser workspace sends `{"op": "eval", "code": "Counter methods"}`, and the MCP server runs `evaluate("Counter methods")` — all dispatching the same message to the same object via the same `beamtalk_repl_shell` session infrastructure. Adding a new interface — a mobile client, a Jupyter kernel, a voice assistant — doesn't require new runtime infrastructure. It requires a protocol adapter over the WebSocket transport that already exists.
+Crucially, all interfaces share the same underlying protocol: **message sends to live objects over one WebSocket transport.** The REPL evaluates `Counter methods`, the VS Code extension sends `{"op": "eval", "code": "Counter methods"}` over the WebSocket, and the MCP server runs `evaluate("Counter methods")` — all dispatching the same message to the same object via the same `beamtalk_repl_shell` session infrastructure. Adding a new interface — a mobile client, a Jupyter kernel, a voice assistant — doesn't require new runtime infrastructure. It requires a protocol adapter over the WebSocket transport that already exists.
 
 This is the Smalltalk uniformity principle at work: because everything is a message send, and the workspace exposes one protocol for all clients, any interface that can send JSON over a WebSocket gets full access to the running system. The transport is solved once; the interfaces multiply freely.
 
@@ -426,10 +424,10 @@ Because beamtalk methods are live objects (`CompiledMethod`), annotations could 
 ```beamtalk
 // These exist today:
 Counter >> #increment
-// => CompiledMethod(increment => ...)
+// => CompiledMethod(increment)
 
-(Counter >> #increment) selector    // => #increment
-(Counter >> #increment) source      // => "self.count := self.count + 1"
+(Counter >> #increment) selector    // => increment
+(Counter >> #increment) source      // => "increment => self.count := self.count + 1"
 
 // These would be added by provenance annotations:
 (Counter >> #increment) issues      // => #(BT-427)
@@ -557,24 +555,24 @@ The difference is significant — potentially **an order of magnitude** for lang
 | **Runtime-queryable docs** | `Beamtalk help:` returns formatted documentation for any class/method | ✅ Implemented |
 | **Supervision trees** | Automatic recovery from failures | ✅ Core OTP |
 | **Persistent workspace** | Detached BEAM nodes survive REPL disconnects; actors keep running | ✅ Implemented ([ADR 0004](ADR/0004-persistent-workspace-management.md)) |
-| **`Workspace` singleton** | Actor introspection, file loading, testing, namespace binding | ✅ Implemented |
+| **`Workspace` facade and `Node current`** | Class-side facade for classes, file loading, flush, testing and bindings; `Node current` for actor introspection | ✅ Implemented |
 | **`Beamtalk` singleton** | System reflection: class registry, globals, documentation | ✅ Implemented |
 | **Live patching (`>>`)** | Replace individual methods on live classes, immediate effect | ✅ Implemented |
 | **Class-based reload** | `Counter reload` recompiles from source file and hot-swaps | ✅ Implemented |
 | **In-workspace testing** | `Workspace test` / `Workspace test: AClass` — run tests from the workspace | ✅ Implemented |
 | **Workspace supervisors** | `Workspace startSupervisor:` / `stopSupervisor:` — manage supervision from REPL | ✅ Implemented |
-| **MCP server** | `evaluate`, `load_file`, `test`, `docs` — structured agent interface to live workspace | ✅ Implemented |
+| **Observable message traces** | Capture actor message traces and per-class call stats | ✅ Implemented (`Tracing`, MCP `get_traces`) |
+| **Live class browser** | Agent navigates class hierarchy interactively | ✅ Implemented (`browse-*` ops, LiveView IDE) |
+| **MCP server** | A set of tools — among them `evaluate`, `load_file`, `test`, `docs`, `save_method`, `flush`, `inspect` — structured agent interface to live workspace | ✅ Implemented |
 
 ### Planned / future
 
 | Feature | Agent benefit | Reference |
 |---------|--------------|-----------|
 | **Provenance annotations** | Code knows *why* it exists (issues, ADRs, authorship) | This document §5 |
-| **Workspace-level undo** | Agent checkpoints before risky changes, rolls back on failure | Future |
-| **Observable message traces** | "Trace all messages to Counter for next 10 sends" | Future |
+| **Workspace-level undo** | Agent checkpoints before risky changes, rolls back on failure | Future (method-level `revert-method` exists) |
 | **Workspace task context** | `Workspace currentIssue` returns the Linear issue being worked on | Future |
-| **Cross-workspace distribution** | Agent spawns workers across BEAM cluster nodes | Core BEAM (unused) |
-| **Live class browser** | Agent navigates class hierarchy interactively | Planned (LSP) |
+| **Cross-workspace distribution** | Agent spawns workers across BEAM cluster nodes | Partly implemented (`Actor spawnOn:`, MCP `nodes`) |
 
 ---
 
@@ -694,7 +692,7 @@ No annotation propagation needed. The actor boundary *is* the effect boundary. A
 
 Ronacher's framework surfaces some genuine challenges for beamtalk's approach:
 
-**Dynamic typing vs. explicit types.** Ronacher argues agents benefit from explicit type annotations: "the cost of writing code is going down, but understanding what the code does is becoming more important." Beamtalk is dynamically typed, inheriting Smalltalk's philosophy. In a file-based world, this is a real disadvantage — the agent can't see types without running the code. But in a live workspace, the agent can *ask*:
+**Dynamic typing vs. explicit types.** Ronacher argues agents benefit from explicit type annotations: "the cost of writing code is going down, but understanding what the code does is becoming more important." Beamtalk is gradually typed ([ADR 0025](ADR/0025-gradual-typing-and-protocols.md)): annotations are optional and checked at compile time, but most code is still written untyped, inheriting Smalltalk's philosophy. For untyped code in a file-based world, this is a real disadvantage — the agent can't see types without running the code. But in a live workspace, the agent can *ask*:
 
 ```beamtalk
 c := Counter spawn
@@ -702,17 +700,17 @@ c class          // => Counter
 c count class    // => Integer
 ```
 
-The type information exists at runtime, always available. Whether this is sufficient, or whether optional type annotations (Gradual typing? TypeScript-style?) would help agents *before* running the code, is an open question worth exploring.
+The type information exists at runtime, always available. Optional type annotations (`::`) additionally help agents *before* running the code; how much they help in practice is still to be measured.
 
 **Familiar syntax.** Ronacher wisely notes that a new language should "be designed around familiar syntax that is already known to work well." Beamtalk's Smalltalk-derived keyword message syntax (`server handleMessage: msg from: sender`) is unfamiliar to most developers and underrepresented in LLM training data. This is the document's most important honest-risk disclosure.
 
 The evidence is mixed. On one hand, agents adapt to unfamiliar syntax faster than humans — they need one or two examples, not months of practice. The syntax is *regular*: there's essentially one pattern (message sends) applied uniformly, which means an agent that learns keyword messages once can apply the pattern everywhere. And in a live workspace where the agent sees immediate results, the feedback loop compensates for unfamiliarity.
 
-On the other hand, we have direct evidence of the cost. The beamtalk project's own `AGENTS.md` has extensive sections on "Syntax Verification — Preventing Hallucinations" because AI agents routinely *blend* familiar patterns (Python method calls, Ruby blocks, JavaScript syntax) into plausible-looking but invalid beamtalk code. The agents don't fail to *understand* keyword messages — they fail to *stay within* the syntax, reverting to patterns more heavily represented in their training data.
+On the other hand, we have direct evidence of the cost. The beamtalk project's own `AGENTS.md` points to extensive guidance on "Syntax Verification — Preventing Hallucinations" (in `docs/agents/expanded.md`) because AI agents routinely *blend* familiar patterns (Python method calls, Ruby blocks, JavaScript syntax) into plausible-looking but invalid beamtalk code. The agents don't fail to *understand* keyword messages — they fail to *stay within* the syntax, reverting to patterns more heavily represented in their training data.
 
 This gap will narrow as beamtalk code enters public repositories and training corpora. In the near term, the mitigations are: few-shot examples in agent prompts, AGENTS.md-style verification checklists, and the live workspace's immediate error feedback. Whether this is enough, or whether it represents a fundamental adoption barrier, is an open question that only real-world usage will answer.
 
-**Re-exports and barrel files.** Ronacher hates them; beamtalk largely avoids the problem. Each `.bt` file is one class/module, compiled to one `.beam` file. There's a direct one-to-one mapping from source to artifact. No barrel files, no re-exports, no aliasing confusion. Beamtalk's "one class, one file" convention is exactly what Ronacher recommends.
+**Re-exports and barrel files.** Ronacher hates them; beamtalk largely avoids the problem. Each `.bt` file is one class/module, compiled to one `.beam` file. There's a direct one-to-one mapping from source to artifact (the compiler rejects a second class in a file). No barrel files, no re-exports, no aliasing confusion. Beamtalk's "one class, one file" convention is exactly what Ronacher recommends.
 
 ### The deeper divergence: two paradigms for agent development
 
@@ -889,7 +887,7 @@ No other language combines all three:
 - **Fast feedback** (catch mistakes in milliseconds, not minutes)
 - **Runtime persistence** (types survive compilation, queryable as objects in the workspace)
 
-**Gradual typing is on the roadmap.** The design space is significant (structural vs nominal, inference scope, interaction with `doesNotUnderstand:`, BEAM interop) and deserves its own ADR.
+**Gradual typing is implemented** (ADR 0025): annotations are optional and checked at compile time. Only the runtime-queryable part shown above is proposed.
 
 ---
 
@@ -912,7 +910,7 @@ Beamtalk has or plans all eight. Most modern languages score fully on three or f
 
 ### What's implemented today
 
-Beamtalk delivers a unique combination today: **<100ms method-level hot reload via `>>` live patching + persistent workspaces with actor survival across sessions (ADR 0004) + live runtime reflection via `Beamtalk` and `Workspace` singletons + an MCP server that gives AI agents structured access to all of these + structured machine-readable errors + actor-based fault isolation + in-workspace testing + message passing as the universal interface.** No other single language delivers all of these. The MCP integration is particularly significant — it means AI agents don't need special adaptation to use beamtalk's live features; any MCP-capable agent (Claude Code, Cursor, etc.) can `evaluate` expressions, `load_file` to hot-reload, and query `docs` on running objects out of the box. The remaining planned features — provenance annotations (§5), observable message traces, workspace-level undo — would amplify the advantage further, but the core thesis is already substantiated by what ships today.
+Beamtalk delivers a unique combination today: **<100ms method-level hot reload via `>>` live patching + persistent workspaces with actor survival across sessions (ADR 0004) + live runtime reflection via `Beamtalk`, `Workspace` and `Node current` + an MCP server that gives AI agents structured access to all of these + structured machine-readable errors + actor-based fault isolation + in-workspace testing + message passing as the universal interface.** No other single language delivers all of these. The MCP integration is particularly significant — it means AI agents don't need special adaptation to use beamtalk's live features; any MCP-capable agent (Claude Code, Cursor, etc.) can `evaluate` expressions, `load_file` to hot-reload, and query `docs` on running objects out of the box. The remaining planned features — provenance annotations (§5), workspace-level undo — would amplify the advantage further, but the core thesis is already substantiated by what ships today.
 
 ### The future: development as conversation
 
@@ -929,7 +927,7 @@ ChatServer methods
 // => #(handleMessage:, addUser:, broadcast:, ...)
 
 ChatServer >> #handleMessage:
-// => CompiledMethod(handleMessage: msg => ...)
+// => CompiledMethod(handleMessage:)
 
 // Agent modifies behavior (via live patching)
 ChatServer >> handleMessage: msg =>
@@ -945,7 +943,7 @@ server handleMessage: (Message new: "test" from: "alice")
 // The method now carries @issue BT-500, @author copilot-cli
 ```
 
-The agent never left the conversation. No shell commands, no output parsing. Just messages to living objects — delivered today via MCP tools (`evaluate`, `load_file`, `docs`, `test`) that give any AI agent structured access to the running workspace.
+The agent never left the conversation. No shell commands, no output parsing. Just messages to living objects — delivered today via MCP tools (among them `evaluate`, `load_file`, `docs`, `test`, `save_method`) that give any AI agent structured access to the running workspace.
 
 **This is what software development looks like when the language is designed for it.**
 
@@ -961,7 +959,7 @@ Because the workspace is a persistent BEAM node that survives disconnections, an
 - **Respond to production signals** — an agent connected to a production workspace can observe error rates, correlate with recent hot-reloads, and propose or apply fixes without a deploy cycle
 - **Pair with the developer** — the developer works in VS Code or the REPL, the agent watches the same workspace via MCP, offering suggestions or catching mistakes in real time
 
-This isn't orchestration tooling wrapping a batch process. It's a collaborator connected to the same living system as the developer, seeing the same objects, sending the same messages, over the same WebSocket protocol. The workspace doesn't distinguish between a human and an agent — both are just sessions sending messages to live objects.
+This isn't orchestration tooling wrapping a batch process. It's a collaborator connected to the same living system as the developer, seeing the same objects, sending the same messages, in the same workspace. The workspace doesn't distinguish between a human and an agent — both are just sessions sending messages to live objects.
 
 ### What remains to prove
 
@@ -1022,7 +1020,7 @@ Beamtalk's response: many of these problems dissolve when the agent interacts wi
 
 Alexandru Nedelcu [argues](https://alexn.org/blog/2025/11/16/programming-languages-in-the-age-of-ai-agents/) that **static type systems give agents faster feedback loops** — if the code compiles, it's closer to correct. Languages like Scala, Rust, and Haskell provide compile-time guardrails that help agents converge on working code more quickly.
 
-This creates an interesting tension with beamtalk's dynamic typing. In a file-based world, Nedelcu is right — types are the cheapest form of feedback. But in a live workspace where the agent can interrogate objects directly (`c class`, `c count class`), runtime type information is always available. Whether optional/gradual typing would further help agents in live environments is an open question.
+This creates an interesting tension with beamtalk's gradual typing, which is optional and mostly absent from untyped code. In a file-based world, Nedelcu is right — types are the cheapest form of feedback. But in a live workspace where the agent can interrogate objects directly (`c class`, `c count class`), runtime type information is always available. How much annotations further help agents in live environments is still to be measured.
 
 ### 13.7 Replit Agent 3 and Model Context Protocol (2025–2026)
 

@@ -83,7 +83,7 @@ Every op has an access class (`read`, `execute` or `admin`; the *Access* column 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `op` | string | **yes** | Operation name |
-| `id` | string | no | Client-generated correlation ID (echoed in response) |
+| `id` | string or number | no | Client-generated correlation ID (echoed in response) |
 | `session` | string | no | Session identifier (echoed in response) |
 | *params* | varies | per-op | Operation-specific parameters (see below) |
 
@@ -266,7 +266,11 @@ Compile a Beamtalk expression and return the generated Core Erlang source withou
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `code` | string | **yes** | Beamtalk expression to compile |
+| `code` | string | no | Beamtalk expression to compile |
+| `class` | string | no | Loaded class whose generated Core Erlang to show |
+| `selector` | string | no | With `class`, show one method only |
+
+One of `code` or `class` is required; with neither the op answers `empty_expression`.
 
 #### `load-source` — Load Inline Source
 
@@ -274,7 +278,7 @@ Compile and load Beamtalk source from an inline string (no file path needed). No
 
 **Request:**
 ```json
-{"op": "load-source", "id": "msg-005", "source": "Object subclass: Counter\n  state: count := 0\n  increment => self.count := self.count + 1\n  count => self.count"}
+{"op": "load-source", "id": "msg-005", "source": "Object subclass: Counter\n  state: count = 0\n  increment => self.count := self.count + 1\n  count => self.count"}
 ```
 
 **Response:**
@@ -324,7 +328,7 @@ Incrementally compile and load all `.bt` and native `.erl` files in a Beamtalk p
 
 **Response (no `beamtalk.toml`):**
 ```json
-{"id": "msg-006", "error": "file_not_found: No beamtalk.toml found in: /tmp/foo", "status": ["done", "error"]}
+{"id": "msg-006", "error": "No beamtalk.toml found in: /tmp/foo", "error_kind": "file_not_found", "status": ["done", "error"]}
 ```
 
 ### Session Operations
@@ -365,7 +369,7 @@ re-fetch; only the fetch moved to `eval`.
 
 #### `sessions` — List Sessions
 
-List the workspace's live sessions that other clients can reach by id: those registered in the session table, which is every WebSocket session. These are exactly the ids `resume` and `close` with a `session` field accept (BT-5807). A session a distribution-attached front started (a LiveView tab) is private to that front and is not listed. Ids are sorted; each entry carries only `id`.
+List the workspace's live sessions that other clients can reach by id: those registered in the session table, which is every WebSocket session. These are exactly the ids `resume` and `close` with a `session` field accept (BT-5807). A session a distribution-attached front started (a LiveView tab) is private to that front and is not listed. Ids are sorted; each entry carries `id` and `connections`.
 
 **Request:**
 ```json
@@ -414,9 +418,13 @@ Opt-in (`request_jobs` in `auth`, see above); ADR 0157 Part B. A connection that
 
 #### `interrupt` — Cancel Running Evaluation (BT-2090)
 
-Cancel a running evaluation on the session. Because the main connection is
-blocked waiting for the eval response, the interrupt **must** be sent on a
-separate connection (out-of-band). The REPL CLI exposes this as the
+Cancel a running evaluation on the session. On a connection that did not
+opt in to `request_jobs` (the CLI REPL, the LSP) a running eval blocks the
+socket, so the interrupt **must** be sent on a second connection that
+reaches the same session (out-of-band). A connection that opted in (MCP,
+VS Code) sends `interrupt` on the same socket, with `target` set to the
+request `id`; MCP sends one per in-flight request, and opens a second
+connection only to a node that did not grant `request_jobs`. The REPL CLI exposes this as the
 `:interrupt` / `:int` meta-command and also sends it automatically on Ctrl-C
 during an eval (BT-666).
 
@@ -434,16 +442,16 @@ On a session other shells have **joined** (BT-5768), name the eval to cancel wit
 ```json
 {"op": "interrupt", "id": "msg-016", "session": "sess-42", "target": "msg-014"}
 ```
-`target` is matched on the request `id`, in the form the request sent it: a string `id` is named by a string `target`, and a numeric `id` by the same number (`"id": 7` is cancelled by `"target": 7`; `"7"` does not match `7`). Ids must be unique among the shells joined to a session: the CLI tags its ids with a random per-process prefix (`msg-<tag>-001`), and a client with its own counter should do the same. `target` is the running eval: it is killed. If it is still queued it is dropped and answered `interrupted`. If it already finished, nothing happens. Another shell's eval is never touched. The CLI sends it on Ctrl-C and sends the interrupt over a throwaway connection that is not part of the session. `:interrupt` names the shell's last eval, so on a joined session it cannot stop a peer's running eval; only that peer's Ctrl-C can. A connected `beamtalk run` entry (`run-entry`) records its request `id` the same way; as for an untargeted interrupt, it cancels the session's worker, and the entry running in its class process may continue (BT-5418). An `interrupt` without `target` is refused with `interrupt_target_required` only when it is ambiguous whose eval it would cancel: several shells are connected to the session and the running eval is a streaming one a shell can name. With one connection left, or while a synchronous `eval` runs, it cancels the running eval as it always has, so the IDE and MCP, which send no `target`, keep working. The connection that carries an `interrupt` must not resume the session (the CLI and MCP probes connect without `resume`, send `session` in the request, and `close` their own session after): a resumed probe would count as one more shell, make an untargeted interrupt look ambiguous, and announce its departure to the real shells. With nothing running, an untargeted `interrupt` is just `ok`. A `target` carried by more than one eval (two shells chose the same message id) is refused with `interrupt_target_ambiguous` rather than guessed. The CLI never sends an untargeted one, and `:interrupt` with nothing of its own to cancel sends nothing.
+`target` is matched on the request `id`, in the form the request sent it: a string `id` is named by a string `target`, and a numeric `id` by the same number (`"id": 7` is cancelled by `"target": 7`; `"7"` does not match `7`). Ids must be unique among the shells joined to a session: the CLI tags its ids with a random per-process prefix (`msg-<tag>-001`), and a client with its own counter should do the same. `target` is the running eval: it is killed. If it is still queued it is dropped and answered `interrupted`. If it already finished, nothing happens. Another shell's eval is never touched. The CLI sends it on Ctrl-C and sends the interrupt over a throwaway connection that is not part of the session. `:interrupt` names the shell's last eval, so on a joined session it cannot stop a peer's running eval; only that peer's Ctrl-C can. A connected `beamtalk run` entry (`run-entry`) records its request `id` the same way; as for an untargeted interrupt, it cancels the session's worker, and the entry running in its class process may continue (BT-5418). An `interrupt` without `target` is refused with `interrupt_target_required` only when it is ambiguous whose eval it would cancel: several shells are connected to the session and the running eval is a streaming one a shell can name. With one connection left, or while a synchronous `eval` runs, it cancels the running eval as it always has, so a client that sends no `target` keeps working. A second connection that carries an `interrupt` must not resume the session (the CLI probe connects without `resume`, sends `session` in the request, and `close`s its own session after): a resumed probe would count as one more shell, make an untargeted interrupt look ambiguous, and announce its departure to the real shells. With nothing running, an untargeted `interrupt` is just `ok`. A `target` carried by more than one eval (two shells chose the same message id) is refused with `interrupt_target_ambiguous` rather than guessed. The CLI never sends an untargeted one, and `:interrupt` with nothing of its own to cancel sends nothing.
 
-An `interrupt` does not stop an install in progress (BT-5923, ADR 0157). A method save (`Class >> sel => ...`, MCP `save_method`), a file or inline load, a reload, a protocol install and a rename or rewrite run their class-locked section (read of the stored source, compile, load, activate, store, ChangeLog entry) in a job that the eval worker, the shell and the WebSocket handler do not own. Killing the eval worker, the eval heap limit, `cancel-tests` and a closing session cannot stop it part-way: the edit either does not start or it lands whole, so loaded code, stored source and the ChangeLog agree. The cost is that Ctrl-C no longer cuts short a slow compile of such an edit; the job ends at the compiler's 30 s budget, at its own deadline (`install_job_deadline_ms`, five minutes) or at its own memory bound (`install_job_max_heap_mb`, 512 MB), and answers a `load_error` when it does. A job stopped by either bound can leave the class loaded without its source stored; the journal that repairs that is a follow-up (BT-5927).
+An `interrupt` does not stop an install in progress (BT-5923, ADR 0157). A method save (`Class >> sel => ...`, MCP `save_method`), a file or inline load, a reload, a protocol install and a rename or rewrite run on the workspace's single edit executor (read of the stored source, compile, load, activate, store, ChangeLog entry) in a job that the eval worker, the shell and the WebSocket handler do not own. Killing the eval worker, the eval heap limit, `cancel-tests` and a closing session cannot stop it part-way: the edit either does not start or it lands whole, so loaded code, stored source and the ChangeLog agree. The cost is that Ctrl-C no longer cuts short a slow compile of such an edit; the job ends at the compiler's 30 s budget, at its own deadline (`install_job_deadline_ms`, five minutes) or at its own memory bound (`install_job_max_heap_mb`, 512 MB), and answers a `load_error` when it does. A job stopped by either bound can leave the class loaded without its source stored; an interrupted install is repaired by the install journal (`beamtalk_workspace_install_journal`), which rolls it forward on recovery.
 
 **An interrupt that arrives after the install committed says so (BT-5928, ADR 0157).** An install job claims its commit immediately before `code:load_binary/3`. When `interrupt` reaches an eval worker that is waiting on an install job:
 
 - *Before the claim* the job is cancelled and installs nothing. The eval answers the plain `interrupted` error (`Interrupted`).
 - *After the claim* the edit lands whole, as above. The eval answers `interrupted` with the error text `Interrupted, but the edit had already been installed and stays in place` and the additive top-level field `"edit_landed": true`. The field is absent from every other reply, including a plain interrupt, so a client that ignores it keeps working; `error_kind` stays `interrupted`. The CLI REPL prints the text as a plain line and MCP returns it as the tool error text, so the user does not take the interrupt for a cancelled edit.
 
-The default ordering is unchanged: `interrupt` still goes over its own connection (an immediate same-connection interrupt is the opt-in W9 of ADR 0157 and is not part of this). The notice covers an install run by the interrupted eval worker itself (a REPL `Class >> sel => ...`); an edit another process runs for the worker, or `load_file`/`load_source` run by the shell, is not tracked against the interrupt and gets the plain reply.
+The default ordering is unchanged: on a connection that did not opt in, `interrupt` still goes over its own connection (the immediate same-connection interrupt is the opt-in W9 of ADR 0157, described above). The notice covers an install run by the interrupted eval worker itself (a REPL `Class >> sel => ...`); an edit another process runs for the worker, or `load_file`/`load_source` run by the shell, is not tracked against the interrupt and gets the plain reply.
 
 **Response:**
 ```json
@@ -506,7 +514,7 @@ Senders: the "Kill Actor" action in the VS Code inspector and the "Kill actor" b
 
 #### `unload` — Unload Module
 
-Unload a module from the workspace. Uses `code:soft_purge/1` and `code:delete/1`.
+Removes the class from the system: stops its live actors, stops the class process and purges the module. Refuses stdlib classes and classes that have subclasses.
 
 **Request:**
 ```json
@@ -515,28 +523,28 @@ Unload a module from the workspace. Uses `code:soft_purge/1` and `code:delete/1`
 
 **Response:**
 ```json
-{"id": "msg-031", "status": ["done"]}
+{"id": "msg-031", "value": "Class 'Counter' removed from system", "status": ["done"]}
 ```
 
-**Error (module not loaded):**
+**Error (class not found):**
 ```json
-{"id": "msg-031", "error": "module_not_loaded: Counter", "status": ["error"]}
+{"id": "msg-031", "error": "<message>", "error_kind": "class_not_found", "status": ["done", "error"]}
 ```
 
 ### Test Operations
 
 #### `test` — Run BUnit Tests
 
-Run BUnit tests for a loaded TestCase subclass. Supports running all tests in a class or a single test method. Returns structured results with per-test pass/fail details, suitable for IDE integration.
+Run BUnit tests for a loaded TestCase subclass, or for the test classes in a file. With neither `class` nor `file`, all loaded test classes run. Returns structured results with per-test pass/fail details, suitable for IDE integration.
 
 **Request (all tests in class):**
 ```json
 {"op": "test", "id": "msg-050", "class": "CounterTest"}
 ```
 
-**Request (single test method):**
+**Request (a test file):**
 ```json
-{"op": "test", "id": "msg-051", "class": "CounterTest", "method": "testIncrement"}
+{"op": "test", "id": "msg-051", "file": "test/counter_test.bt"}
 ```
 
 **Response (all pass):**
@@ -544,10 +552,10 @@ Run BUnit tests for a loaded TestCase subclass. Supports running all tests in a 
 {
   "id": "msg-050",
   "results": {
-    "class": "CounterTest",
     "total": 3,
     "passed": 3,
     "failed": 0,
+    "skipped": 0,
     "duration": 0.1,
     "tests": [
       {"name": "testDecrement", "status": "pass"},
@@ -564,10 +572,10 @@ Run BUnit tests for a loaded TestCase subclass. Supports running all tests in a 
 {
   "id": "msg-050",
   "results": {
-    "class": "CounterTest",
     "total": 3,
     "passed": 2,
     "failed": 1,
+    "skipped": 0,
     "duration": 0.1,
     "tests": [
       {"name": "testDecrement", "status": "pass"},
@@ -577,11 +585,6 @@ Run BUnit tests for a loaded TestCase subclass. Supports running all tests in a 
   },
   "status": ["done", "test-error"]
 }
-```
-
-**Error (missing class parameter):**
-```json
-{"id": "msg-050", "error": "missing_parameter: Missing required parameter: class", "status": ["done", "error"]}
 ```
 
 #### `test-all` — Run All Loaded Tests
@@ -598,10 +601,10 @@ Run all loaded TestCase subclasses and return aggregated results. Each test entr
 {
   "id": "msg-052",
   "results": {
-    "class": "All",
     "total": 5,
     "passed": 4,
     "failed": 1,
+    "skipped": 0,
     "duration": 0.2,
     "tests": [
       {"name": "testIncrement", "status": "pass", "class": "CounterTest"},
@@ -617,7 +620,7 @@ Run all loaded TestCase subclasses and return aggregated results. Each test entr
 
 **Response (no test classes loaded):**
 ```json
-{"id": "msg-052", "results": {"class": "All", "total": 0, "passed": 0, "failed": 0, "duration": 0.0, "tests": []}, "status": ["done"]}
+{"id": "msg-052", "results": {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "duration": 0.0, "tests": []}, "status": ["done"]}
 ```
 
 #### `load-tests` — Load the Project's Test Files (BT-2557)
@@ -644,7 +647,8 @@ the `:execute` capability (Owner-only) at the facade.
     "classes": ["CounterTest", "MathTest"],
     "errors": [],
     "summary": "Reloaded 2 of 2 files"
-  }
+  },
+  "status": ["done"]
 }
 ```
 
@@ -717,6 +721,10 @@ fresh as the AST one.
 | `senders`       | `selector`   | One site per call site sending the selector.             |
 | `implementors`  | `selector`   | One site per class that defines the selector.            |
 | `references`    | `class`      | One site per call site that mentions the class name.    |
+| `required_methods` | `class` (a protocol name) | The methods the protocol requires.   |
+| `conforming_classes` | `class` (a protocol name) | The classes that conform to the protocol. |
+| `callers_of_native_module` | `module` | Call sites that call into the native (Erlang) module. |
+| `keyword_selector` | `code`, optional `before`, `suffix` | The keyword selector under the cursor, from the editor context (as for `hover`). |
 
 `selector` is a Beamtalk selector (e.g. `"increment"`, `"+"`, `"at:put:"`).
 `class` is a Beamtalk class name (e.g. `"Counter"`).
@@ -787,8 +795,8 @@ kind.
 Bulk class+method symbol outline channel — the sibling of `nav-query`
 that backs the LSP `textDocument/documentSymbol` and `workspace/symbol`
 capabilities when the editor's `delegateToRuntime` flag is on. `nav-query`
-stays locked to selector-shaped navigation (senders / implementors /
-references); `nav-symbols` carries the per-class-with-method-children
+answers per-site navigation questions (senders, implementors, references and
+the other kinds above); `nav-symbols` carries the per-class-with-method-children
 payload that doesn't fit the flat `sites` schema, mirroring how
 `textDocument/typeHierarchy` (BT-2242) chose to extend the cold-file
 path rather than reshape `nav-query`.
@@ -923,7 +931,7 @@ Initiates graceful OTP supervisor tree shutdown. Requires cookie authentication.
 
 **Response (auth failure):**
 ```json
-{"id": "msg-042", "error": "auth_error: Invalid cookie", "status": ["done", "error"]}
+{"id": "msg-042", "error": "Invalid cookie\nHint: Provide the correct node cookie for shutdown.", "status": ["done", "error"]}
 ```
 
 ## Op Reference
@@ -1297,8 +1305,7 @@ Actor lifecycle events pushed when actors spawn or stop in the workspace. Client
   "event": "spawned",
   "data": {
     "class": "Counter",
-    "pid": "<0.123.0>",
-    "spawned_at": 1234567890
+    "pid": "<0.123.0>"
   }
 }
 ```
@@ -1324,8 +1331,7 @@ Actor lifecycle events pushed when actors spawn or stop in the workspace. Client
 | `event` | `"spawned"` \| `"stopped"` | Lifecycle event type |
 | `data.class` | string | Actor class name (e.g., `"Counter"`) |
 | `data.pid` | string | Erlang PID as string |
-| `data.spawned_at` | integer | Unix timestamp (seconds), present on `spawned` events |
-| `data.reason` | string | Termination reason, present on `stopped` events |
+| `data.reason` | string | Termination reason (`normal`, `shutdown` or `crashed`), present on `stopped` events |
 
 ### Reload Check Channel (ADR 0105 Phase 1, BT-2779)
 
@@ -1396,7 +1402,8 @@ Errors are reported with structured messages:
 ```json
 {
   "id": "msg-001",
-  "error": "does_not_understand: Integer does not understand 'foo'.\n  Hint: Check spelling or use Integer methods to see available methods.",
+  "error": "Integer does not understand 'foo'\nHint: Check spelling or use 'respondsTo:' to verify method exists",
+  "error_kind": "does_not_understand",
   "status": ["done", "error"]
 }
 ```
