@@ -36,7 +36,12 @@ setup() ->
     #{monitor => {Kind, Mon}}.
 
 teardown(#{monitor := Monitor}) ->
-    catch meck:unload(beamtalk_object_class),
+    %% Not every test mocks it: unloading a module that is not mocked raises.
+    try
+        meck:unload(beamtalk_object_class)
+    catch
+        error:{not_mocked, _} -> ok
+    end,
     application:unset_env(beamtalk_runtime, class_restart_limit),
     beamtalk_test_class_teardown:stop_pg_class_processes(),
     ok = beamtalk_test_module:unload(?MOD),
