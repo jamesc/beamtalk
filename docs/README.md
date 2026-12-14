@@ -22,7 +22,7 @@ Welcome to the Beamtalk documentation! This guide will help you navigate the des
 
 | Document | Description |
 |----------|-------------|
-| [Design Principles](beamtalk-principles.md) | Interactive-first, actors, hot reload, async-first — the foundational ideas |
+| [Design Principles](beamtalk-principles.md) | Interactive-first, actors, hot reload, sync-by-default messaging — the foundational ideas |
 | [Language Features](beamtalk-language-features.md) | Complete syntax reference: messages, blocks, classes, strings |
 | [Syntax Rationale](beamtalk-syntax-rationale.md) | Why we keep certain Smalltalk conventions and diverge from others |
 | [Object Model](ADR/0005-beam-object-model-pragmatic-hybrid.md) | How "everything is an object" maps to the BEAM (ADR 0005) |
@@ -74,15 +74,15 @@ For implementation details, see [internal/](internal/) documentation.
 
 Simple programs demonstrating language features:
 
-- [hello.bt](../examples/hello.bt) — Simple class with a greeting method
-- [counter.bt](../examples/counter.bt) — Assignment and arithmetic
+- [hello.bt](../examples/getting-started/src/hello.bt) — Simple class with a greeting method
+- [counter.bt](../examples/getting-started/src/counter.bt) — Actor with state
 
 Use the REPL to load examples:
 
 ```
 $ beamtalk repl
-> Workspace load: "examples/hello.bt"
-Loaded
+> Workspace load: "examples/getting-started/src/hello.bt"
+#(Hello)
 ```
 
 ### Standard Library ([stdlib/src/](../stdlib/src/))
@@ -97,7 +97,7 @@ The foundational classes implementing Smalltalk's "everything is a message" phil
 | [UndefinedObject](../stdlib/src/undefined_object.bt) | Null object pattern (`nil` singleton) |
 | [Integer](../stdlib/src/integer.bt) | Arbitrary precision arithmetic |
 | [String](../stdlib/src/string.bt) | UTF-8 text with grapheme operations |
-| [Array](../stdlib/src/array.bt) | Fixed-size indexed collection (tuple) |
+| [Array](../stdlib/src/array.bt) | Fixed-size indexed collection (`#[...]`, Erlang `array`) |
 | [List](../stdlib/src/list.bt) | Linked list with fast prepend |
 | [Set](../stdlib/src/set.bt) | Unordered unique elements |
 | [Dictionary](../stdlib/src/dictionary.bt) | Key-value map |
@@ -110,9 +110,7 @@ See [stdlib/src/README.md](../stdlib/src/README.md) for detailed documentation.
 
 ### Test Cases ([test-package-compiler/cases/](../test-package-compiler/cases/))
 
-Comprehensive test cases for language features, each containing:
-- `.bt` source files
-- Expected Core Erlang output (snapshots)
+Comprehensive test cases for language features. Each case is a directory with a `main.bt` (two also hold a second `.bt` file); the expected output is in [`test-package-compiler/tests/snapshots/`](../test-package-compiler/tests/snapshots/).
 
 Browse these for real-world usage patterns.
 

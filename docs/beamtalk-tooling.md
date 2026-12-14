@@ -50,7 +50,7 @@ For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, a
 | Variant | Command | What you get |
 |---------|---------|--------------|
 | Library (default) | `beamtalk new foo` | `beamtalk.toml`, `src/foo.bt`, `test/foo_test.bt` |
-| Application | `beamtalk new foo --app` | Above plus `[application]` in toml, `src/foo_app_sup.bt`, `src/main.bt` |
+| Application | `beamtalk new foo --app` | `beamtalk.toml` with `[application]`, `src/foo_app_sup.bt`, `src/main.bt`, `test/main_test.bt` |
 
 Both variants generate a `Justfile`, `.github/workflows/ci.yml`, `AGENTS.md`, and `.mcp.json`. The generated part of `AGENTS.md` and `.github/copilot-instructions.md` sits between `<!-- beamtalk:template begin -->` and `<!-- beamtalk:template end -->` markers; `beamtalk agents refresh` rewrites only that region (text outside the markers is kept) and `beamtalk agents check` fails when it differs from the installed toolchain's template. A file with no marker pair is reported as an error, and a missing file is skipped (BT-5228).
 
@@ -241,8 +241,8 @@ Beamtalk uses a namespaced BEAM module naming scheme to avoid collisions in the 
 
 | Mode | Module name | Example |
 |------|-------------|---------|
-| Package (`beamtalk.toml` present) | `bt@<package>@<relative_path>` | `bt@myapp@Counter` |
-| Single file (no manifest) | `bt@<module>` | `bt@Counter` |
+| Package (`beamtalk.toml` present) | `bt@<package>@<relative_path>` | `bt@myapp@counter` |
+| Single file (no manifest) | `bt@<module>` | `bt@counter` |
 
 Subdirectories within `src/` are reflected in the module name: `src/models/user.bt` in package `myapp` becomes `bt@myapp@models@user`.
 
@@ -378,7 +378,7 @@ The generated `bin/<name>` script (and `bin/<name>.cmd` on Windows) supports the
 | `rpc "Class selector [args]"` | Dispatch one entry into the running node over Erlang distribution |
 | `version` | Print the release version |
 
-The launcher enforces an OTP-major boot check — it refuses to start when the host OTP version is outside the build-major window declared in `otp-support.toml`.
+When the release runs on a host OTP (`--no-include-erts`), the launcher refuses to start if the host OTP major is outside the release's `required_otp` range: the build major to build major + 2, recorded in `beamtalk-provenance.json`. A release that bundles its own ERTS skips the check.
 
 epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On Windows, `bin\<name>.cmd` has erl start it from outside the release directory, with its working directory outside it too, so a stopped release can be replaced in place with `beamtalk release --output <dir>`. It uses the host's `epmd.exe` on `PATH`, unless that one belongs to a beamtalk release, and otherwise a per-user copy of the bundled one in `%LOCALAPPDATA%\beamtalk\epmd\erts-<vsn>\`. It honours `ERL_EPMD_PORT`. A release built by an older beamtalk started epmd from `<dir>\erts-*\bin`, in the launcher's working directory. If such an epmd is still running, `beamtalk release --output <dir>` names it and prints how to stop it: `epmd -kill` with its port when no node is registered with it, or `taskkill` when its port cannot be found.
 
@@ -442,7 +442,7 @@ Actor(Counter, 0.234.0)
 1
 ```
 
-Actor message sends are **auto-awaited** in the REPL — when you send a message to an actor, the REPL waits for the reply and prints it. In compiled code, you would need to handle the asynchronous response explicitly.
+Actor message sends are synchronous: the send returns the reply, in the REPL and in compiled code alike. Use postfix `!` for an asynchronous cast.
 
 Variable reassignment works as expected:
 
@@ -481,7 +481,7 @@ REPL commands start with `:` and provide shortcuts for common operations. Most a
 | `:recheck image` | `Workspace recheckImage` | Re-check all live classes for stale callers / broken signatures |
 | `:unload Counter` | *(removes class)* | Unload a user class from the workspace |
 
-There are no `:load` or `:reload` commands: `:load path` is a parse error in the REPL. Use `Workspace load:` for one file, `Counter reload` for one class, and `:sync` for the whole project.
+There are no `:load` or `:reload` commands: `:load path` answers `Unknown command: :load (type :help for a list of commands)`. Use `Workspace load:` for one file, `Counter reload` for one class, and `:sync` for the whole project.
 
 **`Workspace load:`** compiles the file and hot-loads the resulting BEAM module. If a class with the same name already exists, the new code replaces it — live actors pick up the new methods on their next message send.
 
@@ -916,7 +916,7 @@ Session locals  →  Workspace bindings  →  Class registry
 2. **Workspace bindings** — workspace-level names registered via `Workspace bind:as:` (listed by `Workspace bindings`)
 3. **Class registry** — every registered class, including the stdlib and the `Beamtalk`, `Workspace`, `Transcript` and `SystemNavigation` facades, which are ordinary classes rather than bindings
 
-Method bodies and batch-compiled code use only the class registry. `bind:as:` refuses to shadow a registered class name; a plain assignment such as `Integer := 3` creates a session local that shadows the class for that session only.
+Method bodies and batch-compiled code use only the class registry. `bind:as:` refuses to shadow a registered class name; a class name cannot be assigned to (`Integer := 3` is an error).
 
 ### Common Workflows
 
@@ -1097,7 +1097,7 @@ The extension connects to the same workspace as the REPL and MCP server. Changes
 The [LiveView IDE](https://github.com/jamesc/beamtalk/tree/main/editors/liveview/) is a Phoenix LiveView client that connects to the workspace over **Erlang distribution** (the Attach topology), bypassing the WebSocket JSON protocol entirely. It consumes native `op_result()` terms end-to-end via `beamtalk_repl_ops:dispatch/4`.
 
 ```bash
-just web-setup    # mix deps.get + asset build
+just web-setup    # mix deps.get (then run `mix assets.setup` once in editors/liveview)
 just web <name>   # Start the LiveView IDE, connecting to workspace <name>
 ```
 
@@ -1122,7 +1122,7 @@ just web <name>   # Start the LiveView IDE, connecting to workspace <name>
 
 **Packaging:** The IDE ships on its own release lane (separate from the `beamtalk` toolchain bundle). Three installation paths:
 
-- **From source** (contributors): `just web-setup && just web <name>` — requires Elixir ≥ 1.17 on OTP 27
+- **From source** (contributors): `just web-setup && just web <name>` — requires Elixir ≥ 1.17 on a supported OTP (28–29; see `.tool-versions`)
 - **Release archive**: self-contained, ERTS-embedded `beamtalk-ide-<version>-<platform>.tar.gz` for `linux-x86_64`, `macos-arm64`, `macos-x86_64` — extract and run `bin/server <workspace-id>` (resolves node + cookie from `~/.beamtalk/workspaces/`) or `bin/bt_attach start` with explicit env
 - **Docker image**: `ghcr.io/jamesc/beamtalk-ide:<version>` bundles Elixir + OTP + built assets
 
@@ -1137,16 +1137,9 @@ Beamtalk includes a native test framework inspired by Smalltalk's SUnit.
 
 TestCase subclass: CounterTest
 
-  testInitialValue =>
-    self assert: (Counter spawn getValue) equals: 0
+  testInitialValue => self assert: Counter spawn getValue equals: 0
 
-  testIncrement =>
-    self assert: (Counter spawn increment) equals: 1
-
-  testMultipleIncrements =>
-    counter := Counter spawn
-    3 timesRepeat: [counter increment]
-    self assert: (counter getValue) equals: 3
+  testIncrement => self assert: Counter spawn increment equals: 1
 ```
 
 Each test method gets a fresh instance with `setUp` → test → `tearDown` lifecycle.
@@ -1277,7 +1270,7 @@ The command exits non-zero if total coverage falls below the threshold. JSON out
   "total_expressions": 176,
   "typed_expressions": 141,
   "coverage_percent": 80.1,
-  "threshold": 75,
+  "threshold": 75.0,
   "passed": true,
   "classes": [
     {
