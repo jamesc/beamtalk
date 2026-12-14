@@ -525,7 +525,9 @@ a string literal, a comment or a `#Name' symbol is not a reference and is not
 returned (see `beamtalk_compiler_port:find_class_reference_spans/3').
 
 Returns `{ok, Spans}', `Spans' a list of `#{start := S, 'end' := E}' maps in
-source order; transport failures return
+source order. `{error, method_parse_error, Message}' when the method does not
+parse and mentions `ClassName' (BT-6248): the caller must refuse, not read it as
+"no references". Transport failures return
 `{error, port_error | noproc | timeout, Message}'.
 """.
 -spec find_class_reference_spans(binary(), atom() | binary()) ->

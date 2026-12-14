@@ -791,6 +791,7 @@ fn rename_matches_the_shared_conformance_corpus() {
         // The span function the runtime calls, on the method's own text.
         let mut spans: Vec<(u32, u32, String)> = if kind == "class" {
             crate::queries::references_provider::find_class_reference_spans(&method, &old)
+                .expect("the corpus methods parse")
                 .into_iter()
                 .map(|s| (s.start(), s.end(), new.clone()))
                 .collect()

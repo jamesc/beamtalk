@@ -38,7 +38,7 @@
 //! Reuses the synthetic-class-header trick from
 //! [`crate::queries::senders_query`]: a bare method definition is not a valid
 //! top-level form, so the input is wrapped in
-//! `Object subclass: __SyntheticIvarScope\n` before lexing/parsing. Line
+//! `Object subclass: __SyntheticMethodScope\n` before lexing/parsing. Line
 //! numbers are translated back to input-source space by subtracting the prefix
 //! line count.
 //!
@@ -50,17 +50,9 @@
 
 use beamtalk_core::ast::Expression;
 use beamtalk_core::ast_walker::walk_expression;
-use beamtalk_core::source_analysis::{Span, lex_with_eof, parse};
+use beamtalk_core::method_source_parse::ParsedMethodSource;
+use beamtalk_core::source_analysis::Span;
 use std::collections::HashSet;
-
-/// Number of newlines in the synthetic class header that wraps the input.
-/// Used to translate line numbers from wrapped-source to input-source space.
-const PREFIX_LINES: u32 = 1;
-
-/// The synthetic class header used to make a bare method definition parseable.
-/// The single newline at the end is counted by [`PREFIX_LINES`]. The class
-/// name uses a leading underscore so it cannot collide with a real class.
-const SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticIvarScope\n";
 
 /// Which kind of field access the walker is collecting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,9 +96,9 @@ pub fn find_field_writers_in_source(method_source: &str, field_name: &str) -> Ve
 /// Shared driver for both queries: wrap, parse, walk, and translate line
 /// numbers back to input-source space.
 fn collect_field_lines(method_source: &str, field_name: &str, kind: AccessKind) -> Vec<u32> {
-    let wrapped = format!("{SYNTHETIC_PREFIX}{method_source}");
-    let tokens = lex_with_eof(&wrapped);
-    let (module, _diags) = parse(tokens);
+    let ParsedMethodSource {
+        wrapped, module, ..
+    } = ParsedMethodSource::parse(method_source);
 
     let mut wrapped_lines = Vec::new();
 
@@ -125,7 +117,7 @@ fn collect_field_lines(method_source: &str, field_name: &str, kind: AccessKind) 
     // Translate from wrapped-source line numbers back to input-source space.
     wrapped_lines
         .into_iter()
-        .map(|line| line.saturating_sub(PREFIX_LINES).max(1))
+        .map(ParsedMethodSource::input_line)
         .collect()
 }
 
