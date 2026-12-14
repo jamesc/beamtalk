@@ -378,10 +378,7 @@ impl ReplResponse {
 /// `foo` stays `foo`; the quoted spelling `'foo bar'` (with `''` for a quote)
 /// becomes `foo bar`.
 fn unquote_symbol_name(name: &str) -> String {
-    match name
-        .strip_prefix('\'')
-        .and_then(|r| r.strip_suffix('\''))
-    {
+    match name.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')) {
         Some(inner) => inner.replace("''", "'"),
         None => name.to_string(),
     }
