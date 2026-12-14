@@ -6723,9 +6723,12 @@ structural-only fallback used to do), and not killed:
 ```beamtalk
 Cart reload
 // => Cart
-⛔ reload: 1 instance of Cart left suspended — migrateFromV1: raised
-   does_not_understand: List>>summ (Cart class >> migrateFromV1:, cart.bt:9)
-   state intact at v1; fix the hook and `Cart reload` again, or stop the instances via `Node current actors`
+```
+
+The reload reports an `instances_suspended` finding with `error` severity (the suspended pids are in its `pids`):
+
+```text
+1 instance(s) of Cart suspended: migration failed — fix the hook and reload again, or stop them via Node current actors
 ```
 
 The suspended instance's state is intact and inspectable — but not through
@@ -7313,11 +7316,13 @@ flush emits a `DeleteFile` operation (BT-3209), so the editor can distinguish
 file creation and deletion from ordinary content edits. Both fire regardless of
 whether the file was open in the editor. A `rename-method` flush emits a
 `TextDocumentEdit` per confirmed site (BT-3275); a `rename-class` flush emits
-`TextDocumentEdit` for cross-file reference rewrites and a custom
+whole-document `TextEdit`s (through the `changes` map) for cross-file reference
+rewrites and a custom
 `beamtalk-lsp/documentMoved` notification (`{oldUri, newUri}`) for the moved
 declaration file — replacing the `RenameFile` op that silently no-ops in VS
 Code when the old path is already gone (BT-3285). Ordinary method patches
-continue to use the generic `TextEdit` shape, gated on the file being open.
+continue to use the generic `TextEdit` shape. Ordinary patches, `rename-class`
+reference rewrites and `rename-method` sites are all gated on the file being open.
 
 ### `Program` — This running program (ADR 0099 §2)
 
@@ -8222,9 +8227,10 @@ real operational cost, not just a lookup convenience:
 > locks the global name table during a registration) — reach for it
 > deliberately, not as the default choice for cluster-wide lookup.
 
-> **Connect waits for `global`.** `Node connect` answers only after OTP's
-> `global` has synced names with the new peer, so a `scope: #global` name
-> registered right after `connect` is visible from the peer at once.
+> **Connect waits for `global`.** `Node connect` waits up to 5 s for OTP's
+> `global` to sync names with the new peer, so a `scope: #global` name
+> registered right after `connect` is normally visible from the peer at once.
+> If the sync times out, `connect` logs it and answers `ok` anyway.
 
 > **Registration is bounded.** Registering a global name waits for `global`'s
 > cluster-wide lock, which another node may be holding. `spawnAs:scope: #global`
@@ -8463,7 +8469,6 @@ quietly ignored.
 | Trait `aliasing:` clause (`uses: T aliasing: #{#new => #old}`) | Reserved. The parser consumes it for recovery and rejects it. | [ADR 0127](ADR/0127-traits-for-behavioural-reuse.md) |
 | Parametric aliases (`type Option(T) = T \| Nil`) and recursive aliases (`type Json = ... \| List(Json)`) | Rejected with a diagnostic; they need lazy alias resolution. | [Named Type Aliases](#named-type-aliases-type-declarations-adr-0108) |
 | Rest patterns in `match:` arms (`#[a, ...rest] -> ...`) | Supported in destructuring assignment only; in a `match:` arm the compiler reports "not yet supported". | [Rest Patterns in Destructuring](#rest-patterns-in-destructuring-bt-1251) |
-| Package-bundled FFI type stubs | Only the project-local `stubs/` directory is searched; stubs shipped in a dependency are ignored, with no diagnostic. | [FFI Type Stub Files](#ffi-type-stub-files-adr-0075-phase-2) |
 
 ## Namespace and Class Visibility
 
@@ -9545,7 +9550,7 @@ Rules (BT-5191):
 - **nil.** A nil (converted) value is emitted as `null`. `|> omittingNil` answers a mapping that leaves such keys out.
 - **Inheritance.** A subclass inherits `asJson` and the parent's `class jsonMapping`. If it declares fields of its own, `asJson` raises a `user_error` naming them; override `class jsonMapping` (`super jsonMapping |> mapField: #extra`, or `super jsonMapping` to keep them off on purpose).
 - **Secrets.** On an Actor, a mapped `secretState` slot (inherited ones included) is emitted as `"[redacted]"`, as in `sys:get_status`. A converter on that entry is the explicit opt-out: it receives the real value, so *any* converter on a secret slot (even `[:v | v asString]`) puts the secret on the wire. If the secret metadata cannot be read, `encode:` raises a `runtime_error`.
-- **Validation.** `encode:` validates the entries however they were built (`withEntries:` included): each needs a Symbol `#field`, a String `#key` and a Block or nil `#using`, with no repeated key.
+- **Validation.** `encode:` validates the entries however they were built (`withEntries:` included): each needs a Symbol `#field`, a String or Symbol `#key` and a Block or nil `#using`, with no repeated key.
 - **Errors and cycles.** A converter's error is re-signalled as the same exception (class and kind kept) with a message naming the field and key. `encode:` is shallow; `Json generate:` encodes converter results and nested `asJson` objects, and raises a `type_error` on a cycle.
 
 ### Diagnostic Suppression (`@expect`)
