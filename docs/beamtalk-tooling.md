@@ -95,7 +95,7 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 
 **`beamtalk run` output routing:** Status and progress lines (`Building...`, `Running ClassName>>selector...`, `Connecting to workspace...`, and service mode's `Started <app> v<version> / Supervisor / REPL port` banner) are written to **stderr** in all three run modes — script, connected, and service (`beamtalk run .`). Stdout carries only the dispatched program's own output, keeping it clean for piped/programmatic consumers (`beamtalk run MyApp run | head`). `beamtalk build --escript` follows the same convention for its `Building...` line.
 
-**`beamtalk run` exit codes (Unix):** 0 on clean exit or SIGINT (Ctrl+C). `128 + signal` when the BEAM process is killed by a signal (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
+**`beamtalk run` exit codes (Unix):** 0 on clean exit, SIGINT (Ctrl+C) or SIGTERM (the node shuts down cleanly). 1 when the program raises an uncaught error or the class or selector does not exist. `128 + signal` when the BEAM process is killed by a signal it does not handle (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
 
 ## Build System
 
@@ -257,24 +257,45 @@ Native Erlang dependencies (`.erl` files under `native/` or hex packages) are co
 Every compiled Beamtalk class module exports a `__beamtalk_meta/0` function — a zero-process reflection entry point that returns a map of class metadata without requiring any gen_server process to be running:
 
 ```erlang
+%% Counter, from `beamtalk new demo` (an Actor with `state: value :: Integer = 0`).
+%% Abridged: `method_info` shows one of its three methods and the
+%% process-bound selector list is cut.
 Module:'__beamtalk_meta'() ->
     #{
-        class             => 'Counter',
-        superclass        => 'Actor',
-        meta_version      => 2,
-        is_sealed         => false,
-        is_abstract       => false,
-        is_value          => false,
-        fields            => [count],
-        field_types       => #{count => 'Integer'},
-        field_has_default => #{count => true},
-        %% ADR 0124 §1/B5a: per-field slot kind (`#eager` | `#late`),
+        class                 => 'Counter',
+        superclass            => 'Actor',
+        package               => demo,
+        kind                  => actor,
+        visibility            => public,
+        is_sealed             => false,
+        is_abstract           => false,
+        is_value              => false,
+        is_typed              => false,
+        is_internal           => false,
+        type_params           => [],
+        uses                  => [],
+        fields                => [value],
+        field_types           => #{value => 'Integer'},
+        field_has_default     => #{value => true},
+        %% ADR 0124 §1/B5a: per-field slot kind (`eager` | `late`),
         %% instance-side (a class has no fields, ADR 0153).
-        field_kinds       => #{count => eager},
-        methods           => [{increment, 1}, {value, 0}],
-        class_methods     => [{new, 0}],
-        method_info       => #{...},
-        class_method_info => #{...}
+        field_kinds           => #{value => eager},
+        initialize_assigns    => [],
+        method_info           => #{
+            increment => #{arity => 0, is_sealed => false, param_types => [],
+                           return_type => 'Integer', visibility => public}
+            %% ...
+        },
+        class_method_info     => #{
+            supervisionSpec => #{arity => 0, is_sealed => false, param_types => [],
+                                 return_type => 'SupervisionSpec', visibility => public}
+        },
+        process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
+        threads_actor_state   => true,
+        module_abi            => 5,
+        beamtalk_version      => <<"0.9.0-dev+b057876">>,
+        otp_release           => <<"28-16.4">>
+        %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
     }
 ```
 
@@ -401,7 +422,7 @@ The Beamtalk REPL is an interactive development environment connected to a persi
 
 ```bash
 beamtalk repl                # Start or reconnect to workspace
-beamtalk repl --foreground   # Start node in foreground (debug mode; needs epmd; conflicts with --workspace,
+beamtalk repl --foreground   # Start node in foreground (debug mode; starts epmd if none is running; conflicts with --workspace,
                              # --persistent, --ephemeral and --idle-timeout)
 beamtalk repl --idle-timeout 600  # Stop the workspace after 10 idle minutes
 beamtalk repl --port 9090    # Use a specific port
@@ -412,12 +433,20 @@ beamtalk repl --node mynode  # Use a specific node name
 
 On startup, the REPL prints the version and a help hint:
 
-```
-Beamtalk v0.8.0
+```text
+Beamtalk v0.9.0-dev+b057876 (2026-12-14)
 Type :help for available commands, :exit to quit.
+
+  Workspace: 2398efd4b2b6 (auto-discovered from /home/you/project)
+  Project:   /home/you/project
+
+Connected to REPL backend on port 45215.
+[beamtalk] session: session_1797239475942833_5a55b20abd746dbf
 
 >
 ```
+
+A release build prints its plain version (for example `Beamtalk v0.8.0`).
 
 If a workspace is already running (from a previous session or another terminal), the REPL reconnects to it. All previously loaded classes and running actors are still available.
 
@@ -432,8 +461,11 @@ The REPL evaluates any Beamtalk expression and prints the result. Variables assi
 > x + 10
 52
 
+> Workspace load: "examples/counter.bt"
+#(Counter)
+
 > counter := Counter spawn
-Actor(Counter, 0.234.0)
+Actor(Counter, 0.503.0)
 
 > counter increment
 1
@@ -461,7 +493,7 @@ Loop mutations also persist across REPL inputs:
 0
 
 > 5 timesRepeat: [count := count + 1]
-5
+nil
 
 > count
 5
@@ -490,7 +522,7 @@ There are no `:load` or `:reload` commands: `:load path` answers `Unknown comman
 #(Counter)
 
 > c := Counter spawn
-Actor(Counter, 0.234.0)
+Actor(Counter, 0.497.0)
 
 > c increment
 1
@@ -502,22 +534,26 @@ Actor(Counter, 0.234.0)
 
 ```beamtalk
 > :sync
-Reloaded 2 of 5 files
-Classes: Counter, Greeter
+Reloaded 2 of 2 files
+Classes: Counter, Demo
 
 > :s
-Reloaded 0 of 5 files (5 unchanged)
+Reloaded 0 of 2 files (2 unchanged)
 ```
 
 **`:unload`** removes a user class from the workspace. Stdlib classes cannot be unloaded:
 
 ```beamtalk
-> :unload MyClass
-"Class 'MyClass' removed from system"
+> :unload Counter
+"Class 'Counter' removed from system"
 
 > :unload Integer
 Error: Cannot remove stdlib class 'Integer'
 Hint: Stdlib classes are protected and cannot be removed.
+
+> :unload MyClass
+Error: Unknown class: MyClass
+Hint: Use Workspace classes to see loaded classes.
 ```
 
 #### Inspection and Documentation
@@ -538,21 +574,46 @@ Hint: Stdlib classes are protected and cannot be removed.
 
 ```beamtalk
 > :help Integer
-== Integer < Number ==
-Instance methods:
-  + - * / ...
-Class methods:
-  parse: text :: Binary radix: base :: Integer -> Result(Integer, Error) [sealed]
+│ == Integer < Number ==
+│ [sealed]
+│ Integer — Whole number arithmetic and operations.
+│ Integers in Beamtalk are arbitrary precision (Erlang integers).
 ...
+│ Instance methods:
+│   % [sealed]
+│   * [sealed]
+...
+│ Class methods:
+│   parse: text :: Binary radix: base :: Integer -> Result(Integer, Error) [sealed]
+│ Inherited from Number (13 methods): between:and:, degreesToRadians, isFloat, ... (10 more)
+│ Inherited from Object (28 methods): class, clearField:, delegate, ... (25 more)
+│ Inherited from ProtoObject (3 methods): ==, doesNotUnderstand:args:, perform:withArguments:timeout:
+│ Inherited class methods from Object (1 methods): delegate
+│ Inherited class methods from Value (2 methods): new, new:
+│ Use Beamtalk help: ClassName selector: #method for method details.nil
 
 > :help Integer +
 == Integer >> + ==
-  ...
+│ [sealed]
+│   + other :: Number -> Integer
+│ Add an integer to the receiver.
+│ ## Examples
+│ ```beamtalk
+│ 3 + 4         // => 7
+│ -1 + 1        // => 0
+│ ```nil
 
 > :help Integer isPositive
 == Integer >> isPositive ==
-  (inherited from Number)
-  ...
+│ (inherited from Number)
+│   isPositive -> Boolean
+│ Test if the receiver is positive (greater than zero).
+│ ## Examples
+│ ```beamtalk
+│ 5 isPositive      // => true
+│ -3 isPositive     // => false
+│ 0 isPositive      // => false
+│ ```nil
 ```
 
 Package-qualified class names are also supported:
@@ -560,7 +621,9 @@ Package-qualified class names are also supported:
 ```beamtalk
 > :help stdlib@Integer
 == Integer < Number ==
-  ...
+│ [sealed]
+│ Integer — Whole number arithmetic and operations.
+...
 ```
 
 Erlang FFI modules are also supported — shows type signatures and EEP-48 docs:
@@ -568,16 +631,30 @@ Erlang FFI modules are also supported — shows type signatures and EEP-48 docs:
 ```beamtalk
 > :help Erlang lists
 Erlang module: lists
-
+List processing functions.
+This module contains functions for list processing.
+...
 Functions:
+  all: pred :: Block list: list :: List -> Boolean
+  any: pred :: Block list: list :: List -> Boolean
+  append: listoflists :: List -> List
   append: list1 :: List list2: list2 :: List -> List
-  reverse: list :: List -> List
-  ...
+...
 
 > :help Erlang lists reverse
 lists:reverse
-  Erlang: -spec reverse(List) -> List when List :: [T], T :: term().
-  reverse: list :: List -> List
+  Erlang: -spec reverse(List1, Tail) -> List2
+                 when
+                     List1 :: [T],
+                     Tail :: term(),
+                     List2 :: [T],
+                     T :: term().
+  Erlang: -spec reverse(List1) -> List2
+                 when List1 :: [T], List2 :: [T], T :: term().
+  reverse: list1 :: List tail: tail :: Dynamic -> List
+  reverse: list1 :: List -> List
+Returns a list containing the elements in `List1` in reverse order.
+...
 ```
 
 Tab completion works for module names (`:h Erlang li<TAB>`) and function names (`:h Erlang lists re<TAB>`).
@@ -591,19 +668,33 @@ it shows binding *names*; evaluate a name to see its value):
 42
 
 > name := "hello"
-hello
+"hello"
 
 > :bindings
-name
-x
+  name
+  x
 ```
 
 **`:show-codegen`** displays the Core Erlang output for any expression, useful for understanding what the compiler generates:
 
 ```beamtalk
 > :sc 2 + 3
-'erlang':'+'(2, 3)
+module 'beamtalk_repl_codegen_3' ['eval'/1,
+				  'module_info'/0,
+				  'module_info'/1]
+  attributes []
+'eval'/1 =
+  fun (Bindings) ->
+	let <State> = Bindings
+	in  let <Result> =
+		call 'erlang':'+'
+		    (2, 3)
+	    in  {Result,State}
+...
+end
 ```
+
+The expression itself becomes the `call 'erlang':'+' (2, 3)` inside `eval/1`; the module name changes with each evaluation.
 
 #### Testing
 
@@ -619,6 +710,8 @@ x
 > :test CounterTest
 TestResult(2 tests, 2 passed (0.0s))
 ```
+
+`:test` first syncs the project's test files, then runs. `Workspace test` runs only the test classes already loaded, so in a fresh session it can report `TestResult(0 tests, 0 passed (0.0s))` until the tests are loaded (`Workspace load:` or `:sync`).
 
 #### ChangeLog and flush (ADR 0082)
 
@@ -645,11 +738,19 @@ for the full model.
 | `:rename-method Counter increment incrementBy` | `Counter renameSelector: #increment to: #incrementBy` | Rename a method, instance-side only (memory-only; prompts `y/N`). Flush separately to write confirmed sites to disk |
 
 ```beamtalk
+> Workspace load: "src/counter.bt"
+#(Counter)
+
 > Counter >> increment => self.value := self.value + 1   // memory patched, logged
+⚠ reload check: Counter>>increment signature changed; 1 caller re-checked, 0 stale
+"Counter>>increment"
+
 > :dirty
-#{#Counter => #{#increment}}
+#{#Counter => Set(#increment)}
+
 > :flush
-_   // FlushResult; quiet on success
+Flushed 1 change(s) across 1 file(s)
+
 > :dirty
 #{}
 ```
@@ -682,18 +783,21 @@ The setting persists across restarts.
 42
 
 > :clear
-ok
+Bindings cleared.
 
 > x
-ERROR: Undefined variable
+Error: Undefined variable: x
+Hint: Check the spelling of `x`, or assign it with `:=` before use
 ```
 
 **`:interrupt`** cancels a running evaluation. Because the main connection is blocked while an eval is in progress, the interrupt is sent out-of-band on a separate connection. Ctrl-C during an eval sends an interrupt automatically.
 
 ```beamtalk
 > :interrupt
-ok
+Interrupt sent for your last evaluation.
 ```
+
+When there is nothing to interrupt it answers: ``Nothing of yours to interrupt. `:interrupt` never cancels another shell's evaluation; Ctrl-C in the shell that is running it does.``
 
 ### Multi-line Input
 
@@ -703,7 +807,7 @@ The REPL automatically detects incomplete input (unclosed brackets, trailing ope
 > Protocol define: Greetable
 ..>   greet -> String
 ..>                          ← blank line submits the definition
-Protocol Greetable defined
+"Protocol Greetable defined"
 ```
 
 Class definitions with at least one method (`=>`) auto-submit. A blank line is only needed for class headers with state declarations only (before you have added methods):
@@ -712,6 +816,7 @@ Class definitions with at least one method (`=>`) auto-submit. A blank line is o
 > Actor subclass: Config
 ..>   state: verbose = false
 ..>                          ← blank line submits the class
+"Config"
 ```
 
 Multi-line expressions work naturally with blocks, collections, and keyword messages:
@@ -727,7 +832,7 @@ Multi-line expressions work naturally with blocks, collections, and keyword mess
 ..>   #name => "Alice",
 ..>   #age => 30
 ..> } at: #name
-Alice
+"Alice"
 ```
 
 While the input leaves a string literal open, the continuation prompt is `.."> `. The string may hold lines that look like a class definition; the input waits until the closing `"` (BT-5778):
@@ -737,6 +842,8 @@ While the input leaves a string literal open, the continuation prompt is `.."> `
 .."> Object subclass: Foo
 ..">   bar => 1
 .."> "
+⚠ string literal runs over a line that starts a definition (`Object subclass: Foo`); if a closing " is missing before it, add one
+"doc\nObject subclass: Foo\n  bar => 1\n"
 ```
 
 Each line is added as typed while a string is open, so indentation and trailing spaces inside the string are kept; other lines are trimmed (BT-5836), except that a line ending in the space character literal `$ ` keeps its space (BT-5846).
@@ -751,15 +858,17 @@ Classes can be defined directly at the REPL prompt without writing a `.bt` file:
 > Actor subclass: InlineCounter
 ..>   state: value = 0
 ..>   increment => self.value := self.value + 1
+"InlineCounter"
 ```
 
 Methods can be added or replaced on a class whose source the workspace holds, using Tonel-style standalone method definitions (`>>`). The REPL recompiles the class from its stored source and hot-loads it:
 
 ```beamtalk
 > InlineCounter >> getValue => self.value
+"InlineCounter>>getValue"
 
 > c := InlineCounter spawn
-Actor(InlineCounter, 0.234.0)
+Actor(InlineCounter, 0.502.0)
 
 > c increment
 1
@@ -772,9 +881,10 @@ Redefining a method replaces it for all future message sends, including on exist
 
 ```beamtalk
 > InlineCounter >> increment => self.value := self.value + 10
+"InlineCounter>>increment"
 
 > c2 := InlineCounter spawn
-Actor(InlineCounter, 0.234.0)
+Actor(InlineCounter, 0.520.0)
 
 > c2 increment
 10
@@ -791,7 +901,7 @@ When a class is reloaded (via `Workspace load:`, `Counter reload`, `:sync`, or a
 #(Counter)
 
 > c := Counter spawn
-Actor(Counter, 0.234.0)
+Actor(Counter, 0.497.0)
 
 > c increment
 1
@@ -803,16 +913,17 @@ Actor(Counter, 0.234.0)
 > Counter reload
 Counter
 
-// Existing actor uses new code, state preserved
+// Existing actor uses the file's current code, state preserved
+// (unedited here, so the count carries on from 2)
 > c increment
-12
+3
 ```
 
 Class-based reload uses the source file path recorded at load time:
 
 ```beamtalk
 > Counter sourceFile
-examples/counter.bt
+"/home/you/project/examples/counter.bt"
 
 > Counter reload     // Recompiles from that path
 Counter
@@ -821,8 +932,11 @@ Counter
 nil
 
 > Integer reload     // Cannot reload stdlib
-ERROR: Integer has no source file
+Error: Integer has no source file; stdlib classes cannot be reloaded
+(8 frames hidden; :raw-mfa shows all)
 ```
+
+`sourceFile` answers the absolute path of the file that was loaded.
 
 ### Workspace and Reflection Facades
 
@@ -845,10 +959,10 @@ Logging and debug control (`logLevel`, `enableDebug:`, ...) live on `Logger`, no
 
 ```beamtalk
 > Beamtalk version
-0.8.0
+"0.9.0-dev+b057876"
 
 > Beamtalk allClasses
-#(Integer, String, Array, ...)
+#(Demo, Counter, Printable, JsonRepresentable, JsonMappable, Enumerable, ...)
 
 > Beamtalk classNamed: #Integer
 Integer
@@ -873,25 +987,30 @@ Node facts (`actors`, `actorsOf:`, `actorAt:`, `processes`, `supervisors`) are o
 
 ```beamtalk
 > Workspace load: "examples/counter.bt"
-["Counter"]
+#(Counter)
 
 > Workspace classes
-#(Counter, ...)
+#(Demo, Counter)
+
+> myActor := Counter spawn
+Actor(Counter, 0.500.0)
 
 > Node current actors unwrap
-#(Actor(Counter, 0.234.0), ...)
+#(Actor(TranscriptStream, 0.461.0), Actor(Counter, 0.500.0))
 
 > (Node current actorsOf: Counter) unwrap
-#(Actor(Counter, 0.234.0))
+#(Actor(Counter, 0.500.0))
 
 > Workspace test
-TestResult(3 tests, 3 passed (0.0s))
+TestResult(0 tests, 0 passed (0.0s))
 
 > Workspace bind: myActor as: #MyTool
 nil
 
 > MyTool
-Actor(Counter, 0.234.0)
+⚠ Unresolved class `MyTool`
+  Hint: This class is not defined in the current compilation unit or standard library. Suppress with @expect unresolved_class if it exists at runtime.
+Actor(Counter, 0.500.0)
 
 > Workspace unbind: #MyTool
 nil
@@ -929,7 +1048,7 @@ The typical interactive development cycle:
 #(Counter)
 
 > c := Counter spawn            // Try it out
-Actor(Counter, 0.234.0)
+Actor(Counter, 0.497.0)
 
 > c increment
 1
@@ -939,8 +1058,8 @@ Actor(Counter, 0.234.0)
 > Counter reload               // Hot-reload the change
 Counter
 
-> c increment                   // Existing actor uses new code
-11
+> c increment                   // Existing actor uses the file's current code
+2
 
 > Workspace load: "test/counter_test.bt"     // Load tests
 #(CounterTest)
@@ -955,17 +1074,16 @@ For projects with `beamtalk.toml`, use `:sync` to load the whole project:
 
 ```beamtalk
 > :sync                         // Initial load
-Reloaded 5 of 5 files
-Classes: Counter, Greeter, Logger, Shape, Square
+Reloaded 2 of 2 files
+Classes: Counter, Demo
 
 // ... edit files ...
 
 > :s                            // Incremental reload (short alias)
-Reloaded 1 of 5 files (4 unchanged)
-Classes: Counter
+Reloaded 0 of 2 files (2 unchanged)
 
 > :test                         // Run all tests
-TestResult(10 tests, 10 passed (0.1s))
+TestResult(3 tests, 3 passed (0.0s))
 ```
 
 #### Prototyping with Inline Classes
@@ -976,24 +1094,29 @@ Define and iterate on classes without creating files:
 > Actor subclass: Greeter
 ..>   state: name = "World"
 ..>   greet => "Hello, " ++ self.name
+"Greeter"
 
 > g := Greeter spawn
-Actor(Greeter, 0.234.0)
+Actor(Greeter, 0.496.0)
 
 > g greet
-Hello, World
+"Hello, World"
 
 // Add a method
 > Greeter >> greetWith: prefix => prefix ++ " " ++ self.name
+"Greeter>>greetWith:"
 
 > g greetWith: "Hi"
-Hi World
+"Hi World"
 
 // Replace a method
 > Greeter >> greet => "Hey there, " ++ self.name
+⚠ `++` on String expects a String argument, got none
+  Hint: Convert the argument to String first
+"Greeter>>greet"
 
 > g greet
-Hey there, World
+"Hey there, World"
 ```
 
 #### Actor Lifecycle Management
@@ -1002,13 +1125,13 @@ Inspect, stop, and kill actors through the workspace:
 
 ```beamtalk
 > c := Counter spawn
-Actor(Counter, 0.234.0)
+Actor(Counter, 0.497.0)
 
 > c isAlive
 true
 
-> Node current actors              // See all live actors
-#(Actor(Counter, 0.234.0))
+> Node current actors unwrap       // See all live actors
+#(Actor(TranscriptStream, 0.461.0), Actor(Counter, 0.497.0))
 
 > c stop                        // Graceful shutdown
 ok
@@ -1267,20 +1390,22 @@ The command exits non-zero if total coverage falls below the threshold. JSON out
 
 ```json
 {
-  "total_expressions": 176,
-  "typed_expressions": 141,
-  "coverage_percent": 80.1,
-  "threshold": 75.0,
-  "passed": true,
   "classes": [
     {
-      "name": "AccountService",
+      "coverage_percent": 92.3,
       "file": "src/account_service.bt",
+      "name": "AccountService",
+      "narrowing_casts": 0,
       "total": 52,
-      "typed": 48,
-      "coverage_percent": 92.3
+      "typed": 48
     }
-  ]
+  ],
+  "coverage_percent": 80.1,
+  "narrowing_casts": 0,
+  "passed": true,
+  "threshold": 75.0,
+  "total_expressions": 176,
+  "typed_expressions": 141
 }
 ```
 
