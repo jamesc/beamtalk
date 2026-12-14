@@ -503,7 +503,7 @@ native_class_candidates({Backing, init, 1}) when is_atom(Backing) ->
     lists:usort([
         C
      || C <- beamtalk_class_registry:classes_backing_module(Backing),
-        beamtalk_class_registry:ensure_class(C) =/= undefined
+        beamtalk_class_registry:whereis_class(C) =/= undefined
     ]);
 native_class_candidates(_) ->
     [].

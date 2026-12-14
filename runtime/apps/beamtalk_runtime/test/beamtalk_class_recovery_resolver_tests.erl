@@ -150,12 +150,48 @@ recovery_test_() ->
             end,
             ?assertEqual(Pid, beamtalk_class_registry:ensure_class(Name))
         end},
+        {"a supervisor running a class-method factory recovers like any caller", fun() ->
+            Name = ?NAME('Factory'),
+            _ = crashed_class(Name),
+            Parent = self(),
+            _ = spawn_link(fun() ->
+                %% What `beamtalk_supervisor:start_child_via_class_method/4` sets: the
+                %% class's name and module, but no class gen_server state.
+                put(beamtalk_class_name, Name),
+                put(beamtalk_class_module, ?MOD),
+                put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
+                Parent ! {factory, beamtalk_class_registry:ensure_class(Name)}
+            end),
+            receive
+                {factory, Pid} -> ?assert(is_pid(Pid))
+            after 5000 -> error(timeout)
+            end
+        end},
+        {"removing a class clears its restart history", fun() ->
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
+            ),
+            Name = ?NAME('Forget'),
+            _ = crashed_class(Name),
+            mock_init_always_crashes(),
+            ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
+            ?assertMatch(
+                {error, {restart_limit, _, _, _}}, beamtalk_class_registry:restart_class(Name)
+            ),
+            ok = beamtalk_object_class_teardown:remove_class_registration(Name),
+            ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
+        end},
+        {"the shared limit defaults to the monitor's own budget", fun() ->
+            %% White-box: the monitor's default budget is private to its state record.
+            {ok, {state, Max, Window, _, _, _}} = beamtalk_class_monitor:init(#{}),
+            ?assertEqual({Max, Window}, beamtalk_class_restart_limit:limit())
+        end},
         {"a class process never restarts a class from inside itself", fun() ->
             Name = ?NAME('Inside'),
             _ = crashed_class(Name),
             Parent = self(),
             Inside = spawn_link(fun() ->
-                put(beamtalk_class_name, 'SomeClass'),
+                put(beamtalk_class_instance_methods, #{}),
                 Parent ! {inside, beamtalk_class_registry:recover_class(Name)}
             end),
             receive

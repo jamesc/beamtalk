@@ -23,12 +23,13 @@ is per class in a shared ETS table (the callers are arbitrary processes). Under
 concurrency the limit can be exceeded by the number of callers that passed
 `check/1` together; a sequential crash loop stops at exactly `max`.
 
-The limit defaults to 3 restarts in 30 s, the monitor's own budget. The
+The limit defaults to 3 restarts in 30 s, the monitor's own budget
+(`beamtalk_class_recovery_resolver_tests` fails if the two defaults drift). The
 `beamtalk_runtime` application env `class_restart_limit` (`#{max => N,
 window_ms => Ms}`) overrides it; tests shrink the window with it.
 """.
 
--export([check/1, record/1, limit/0, describe/1]).
+-export([check/1, record/1, forget/1, limit/0, describe/1]).
 
 -define(TABLE, beamtalk_class_restart_history).
 -define(DEFAULT_MAX, 3).
@@ -64,6 +65,16 @@ record(ClassName) ->
     Recent = [T || T <- history(ClassName), Now - T < Window],
     true = ets:insert(?TABLE, {ClassName, [Now | Recent]}),
     ok.
+
+-doc "Drop `ClassName`'s history: the class was removed, so its crashes no longer count.".
+-spec forget(atom()) -> ok.
+forget(ClassName) ->
+    try
+        true = ets:delete(?TABLE, ClassName),
+        ok
+    catch
+        error:badarg -> ok
+    end.
 
 -doc "The configured `{Max, WindowMs}`.".
 -spec limit() -> {pos_integer(), pos_integer()}.

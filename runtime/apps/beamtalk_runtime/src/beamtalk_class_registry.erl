@@ -171,11 +171,13 @@ owner_alive(ClassName) ->
         not_found -> false
     end.
 
-%% A class gen_server (and a supervisor running a class's `init`, which sets the
-%% same key) has `beamtalk_class_name` in its process dictionary.
+%% Only a class gen_server seeds `beamtalk_class_instance_methods` (in `init/1`).
+%% A supervisor running a `withClassMethod:` factory sets `beamtalk_class_name`
+%% and `beamtalk_class_module` for legacy lookups, but it is not a class process
+%% and may restart a class like any caller.
 -spec in_class_process() -> boolean().
 in_class_process() ->
-    get(beamtalk_class_name) =/= undefined.
+    get(beamtalk_class_instance_methods) =/= undefined.
 
 -doc """
 Get all class processes on this node.
