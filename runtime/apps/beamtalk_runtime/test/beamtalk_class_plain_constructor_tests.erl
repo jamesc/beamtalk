@@ -11,9 +11,10 @@ BT-5986: the per-class "plain constructor" verdict behind a compiled
 
 Each case warms the fast path, changes the class, and checks the verdict (and
 so the path taken) changes with it. The fixture's `new/0` counts its calls in
-the process dictionary: the fast path calls it once per object, the slow path
-twice (it also runs `compute_is_constructible/2`, which builds a throwaway
-instance), so the count says which path ran.
+the process dictionary: each path calls it once per object (the slow path used
+to call it a second time to work out constructibility, which BT-6237 moved to
+the `new:` error branch), so the count proves no throwaway instance is built and
+`plain_constructor/1` says which path ran.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -55,8 +56,8 @@ runtime_fun_flips_verdict() ->
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
         ok = beamtalk_object_class:put_class_method(Pid, new, fun(_Self) -> installed end),
         ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-        %% Same object, slow path (two `new/0` calls).
-        ?assertEqual(2, new_calls(fun() -> self_new([]) end)),
+        %% Same object, slow path: still one `new/0` call, no throwaway instance.
+        ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
         ?assertMatch(#{a := 1}, self_new([])),
         removed = beamtalk_object_class:remove_class_method(Pid, new),
         ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),

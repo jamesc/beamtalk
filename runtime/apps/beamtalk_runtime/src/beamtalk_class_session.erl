@@ -18,16 +18,13 @@ restores the previous values.
 
 * `seed_session_context_from/1` seeds from the context carried in the
   class-method-call message and adopts the entry group leader.
-* `seed_caller_session_context/1` is the legacy fallback for an in-flight
-  3-tuple message: it reads the caller's dictionary via `process_info/2`.
 
-Both mutate the process dictionary and group leader of `self()`, so they must
+It mutates the process dictionary and group leader of `self()`, so it must
 only be called from the class gen_server's own process.
 """.
 
 -export([
     seed_session_context_from/1,
-    seed_caller_session_context/1,
     restore_dict_key/2
 ]).
 
@@ -171,47 +168,6 @@ set_group_leader(Pid) ->
     catch
         error:badarg -> false
     end.
-
--doc """
-Mirror the calling process's session context into this class gen_server for the
-duration of a class-method call, returning a zero-arity closure that restores
-the prior state.
-
-ADR 0081: `seed_session_context/3` seeds the eval *worker*, but
-class-method dispatch (`Session current`, `Workspace currentSession`) hops to
-this gen_server, where those keys are absent. We read them from the caller via
-`process_info/2` (no message-shape change) and `put/2` them locally, restoring
-the previous values (or erasing) on the way out so concurrent calls from other
-sessions never see a stale context.
-
-Deliberately leaves `beamtalk_entry_group_leader` alone: only a
-legacy caller sends the 3-arity message this seeds from, and such a caller
-never set that key. It cannot read a stale one either — `gen_server` serialises
-calls and `seed_session_context_from/1` always restores the key before its call
-returns, so the key is only ever set *during* a 4-tuple call.
-""".
--spec seed_caller_session_context({pid(), term()} | term()) -> fun(() -> ok).
-seed_caller_session_context({CallerPid, _Tag}) when is_pid(CallerPid) ->
-    case process_info(CallerPid, dictionary) of
-        {dictionary, Dict} ->
-            CallerPidCtx = proplists:get_value(beamtalk_session_pid, Dict),
-            CallerIdCtx = proplists:get_value(beamtalk_session_id, Dict),
-            CallerMetaCtx = proplists:get_value(beamtalk_session_meta, Dict),
-            PrevPid = put(beamtalk_session_pid, CallerPidCtx),
-            PrevId = put(beamtalk_session_id, CallerIdCtx),
-            PrevMeta = put(beamtalk_session_meta, CallerMetaCtx),
-            fun() ->
-                restore_dict_key(beamtalk_session_pid, PrevPid),
-                restore_dict_key(beamtalk_session_id, PrevId),
-                restore_dict_key(beamtalk_session_meta, PrevMeta),
-                ok
-            end;
-        undefined ->
-            %% Caller already gone (dead before we ran): nothing to mirror.
-            fun() -> ok end
-    end;
-seed_caller_session_context(_From) ->
-    fun() -> ok end.
 
 %% Restore a process-dictionary key to its previous value, or erase it if it had
 %% none. `put/2` returns `undefined` for a key that was unset, which is exactly

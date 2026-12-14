@@ -44,7 +44,6 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_method_fun_name/1,
     is_test_execution_selector/1,
     handle_class_method_call/5,
-    handle_async_dispatch/5,
     class_understands_class_selector/2,
     class_dnu_override/1,
     class_object_understands/2,
@@ -2076,49 +2075,6 @@ is_test_execution_selector('runAll:') -> true;
 is_test_execution_selector('run:') -> true;
 is_test_execution_selector('run:method:') -> true;
 is_test_execution_selector(_) -> false.
-
--doc """
-Handle async cast message dispatch for Future protocol.
-
-Dispatches class query messages asynchronously, resolving or rejecting
-the associated Future process.
-
-ADR 0032 Phase 1: Receives local instance_methods (not flattened table).
-The methods response returns local-only selectors; full hierarchy walk
-will be done by Behaviour.methods in Phase 2.
-""".
--spec handle_async_dispatch(
-    term(),
-    class_name(),
-    #{selector() => term()},
-    class_name() | none,
-    atom()
-) -> ok.
-handle_async_dispatch({Selector, Args, FuturePid}, ClassName, InstanceMethods, Superclass, Module) ->
-    case {Selector, Args} of
-        {methods, []} ->
-            FuturePid ! {resolve, maps:keys(InstanceMethods)};
-        {superclass, []} ->
-            Resolved =
-                case Superclass of
-                    none -> nil;
-                    _ -> Superclass
-                end,
-            FuturePid ! {resolve, Resolved};
-        {class_name, []} ->
-            FuturePid ! {resolve, ClassName};
-        {module_name, []} ->
-            FuturePid ! {resolve, Module};
-        {{method, _MethodSelector}, _} ->
-            Error = beamtalk_error:new(type_error, ClassName),
-            FuturePid ! {reject, Error};
-        _ ->
-            Error = beamtalk_error:new(does_not_understand, ClassName, Selector),
-            FuturePid ! {reject, Error}
-    end,
-    ok;
-handle_async_dispatch(_Msg, _ClassName, _InstanceMethods, _Superclass, _Module) ->
-    ok.
 
 -doc """
 Classify an `undef` error as either a dispatch-level failure or one

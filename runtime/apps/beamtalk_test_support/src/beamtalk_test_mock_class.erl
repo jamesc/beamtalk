@@ -91,22 +91,6 @@ spawn_with_return_types(Name, InstanceReturnTypes, ClassReturnTypes) ->
 
 mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes) ->
     receive
-        {'$gen_call', From, {get_method_return_type, Selector}} ->
-            Reply =
-                case maps:find(Selector, InstanceReturnTypes) of
-                    {ok, ReturnType} -> {ok, ReturnType};
-                    error -> {error, not_found}
-                end,
-            gen_server:reply(From, Reply),
-            mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes);
-        {'$gen_call', From, {get_class_method_return_type, Selector}} ->
-            Reply =
-                case maps:find(Selector, ClassReturnTypes) of
-                    {ok, ReturnType} -> {ok, ReturnType};
-                    error -> {error, not_found}
-                end,
-            gen_server:reply(From, Reply),
-            mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes);
         {'$gen_call', From, superclass} ->
             gen_server:reply(From, none),
             mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes);

@@ -742,13 +742,23 @@ set_locals(Pid, Locals) ->
 dispatch_class_method_with_context(ClassPid, Selector, Args, SessionPid, SessionId) ->
     run_in_worker(fun() ->
         seed_context(SessionPid, SessionId),
-        unwrap_class_reply(gen_server:call(ClassPid, {class_method_call, Selector, Args}))
+        unwrap_class_reply(
+            gen_server:call(
+                ClassPid,
+                {class_method_call, Selector, Args, beamtalk_class_dispatch:local_session_context()}
+            )
+        )
     end).
 
 %% Same dispatch but from a worker with NO seeded session context.
 dispatch_class_method_no_context(ClassPid, Selector, Args) ->
     run_in_worker(fun() ->
-        unwrap_class_reply(gen_server:call(ClassPid, {class_method_call, Selector, Args}))
+        unwrap_class_reply(
+            gen_server:call(
+                ClassPid,
+                {class_method_call, Selector, Args, beamtalk_class_dispatch:local_session_context()}
+            )
+        )
     end).
 
 unwrap_class_reply({ok, Result}) -> Result;

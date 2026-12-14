@@ -14,7 +14,6 @@ Test groups:
 
    1. Pure unit tests — class_method_fun_name/1, is_test_execution_selector/1
    2. handle_class_method_call/5 — found, not_found, test_spawn
-   3. handle_async_dispatch/5 — all branches (methods, superclass, class_name, …)
    4. unwrap_class_call/1 — ok and error paths
    5. undef classification — module_not_loaded vs method_not_found
    6. class_send/3 — undefined class, unknown selector, new/spawn
@@ -283,140 +282,6 @@ test_hcmc_keyword_arg() ->
     ?assertMatch({reply, {ok, {with_arg, hello}}}, Result).
 
 %%% ============================================================================
-%%% 3. handle_async_dispatch/5 — all message branches
-%%% ============================================================================
-
-handle_async_dispatch_test_() ->
-    {foreach, fun setup_minimal/0, fun teardown_pids/1, [
-        fun test_async_methods/1,
-        fun test_async_superclass_atom/1,
-        fun test_async_superclass_none/1,
-        fun test_async_class_name/1,
-        fun test_async_module_name/1,
-        fun test_async_method_query/1,
-        fun test_async_unknown_selector/1,
-        fun test_async_bad_message/1
-    ]}.
-
-test_async_methods(_) ->
-    {"methods returns list of instance method selectors", fun() ->
-        InstanceMethods = #{increment => #{}, getValue => #{}},
-        FuturePid = self(),
-        beamtalk_class_dispatch:handle_async_dispatch(
-            {methods, []}, 'Counter', InstanceMethods, 'Actor', counter
-        ),
-        %% Reuse self() as FuturePid — not used in methods branch.
-        %% The actual FuturePid in the message is from the cast tuple.
-        %% Directly test the branch via gen_server cast on a class process.
-        %% Since handle_async_dispatch only sends to FuturePid in the Msg tuple,
-        %% build the tuple correctly.
-        Ref = make_ref(),
-        Me = self(),
-        beamtalk_class_dispatch:handle_async_dispatch(
-            {methods, [], Me},
-            'Counter',
-            InstanceMethods,
-            'Actor',
-            counter
-        ),
-        begin
-            ?awaitMessage({resolve, Keys}, 1000),
-            ?assertEqual(lists:sort([increment, getValue]), lists:sort(Keys))
-        end,
-        _ = Ref
-    end}.
-
-test_async_superclass_atom(_) ->
-    {"superclass returns the superclass atom when defined", fun() ->
-        Me = self(),
-        beamtalk_class_dispatch:handle_async_dispatch(
-            {superclass, [], Me},
-            'Counter',
-            #{},
-            'Actor',
-            counter
-        ),
-        ?awaitMessage({resolve, 'Actor'}, 1000)
-    end}.
-
-test_async_superclass_none(_) ->
-    {"superclass returns nil when superclass is none", fun() ->
-        Me = self(),
-        beamtalk_class_dispatch:handle_async_dispatch(
-            {superclass, [], Me},
-            'ProtoObject',
-            #{},
-            none,
-            proto_object
-        ),
-        ?awaitMessage({resolve, nil}, 1000)
-    end}.
-
-test_async_class_name(_) ->
-    {"class_name returns the class name atom", fun() ->
-        Me = self(),
-        beamtalk_class_dispatch:handle_async_dispatch(
-            {class_name, [], Me},
-            'MyTestClass',
-            #{},
-            none,
-            my_test_module
-        ),
-        ?awaitMessage({resolve, 'MyTestClass'}, 1000)
-    end}.
-
-test_async_module_name(_) ->
-    {"module_name returns the module atom", fun() ->
-        Me = self(),
-        beamtalk_class_dispatch:handle_async_dispatch(
-            {module_name, [], Me},
-            'MyTestClass',
-            #{},
-            none,
-            my_test_module
-        ),
-        ?awaitMessage({resolve, my_test_module}, 1000)
-    end}.
-
-test_async_method_query(_) ->
-    {"method query returns reject with type_error", fun() ->
-        Me = self(),
-        beamtalk_class_dispatch:handle_async_dispatch(
-            {{method, increment}, [], Me},
-            'Counter',
-            #{},
-            'Actor',
-            counter
-        ),
-        ?awaitMessage({reject, #beamtalk_error{kind = type_error}}, 1000)
-    end}.
-
-test_async_unknown_selector(_) ->
-    {"unknown selector returns reject with does_not_understand", fun() ->
-        Me = self(),
-        beamtalk_class_dispatch:handle_async_dispatch(
-            {unknownSelector, [], Me},
-            'Counter',
-            #{},
-            'Actor',
-            counter
-        ),
-        ?awaitMessage({reject, #beamtalk_error{kind = does_not_understand}}, 1000)
-    end}.
-
-test_async_bad_message(_) ->
-    {"malformed message is ignored gracefully", fun() ->
-        Result = beamtalk_class_dispatch:handle_async_dispatch(
-            not_a_valid_dispatch_message,
-            'Counter',
-            #{},
-            'Actor',
-            counter
-        ),
-        ?assertEqual(ok, Result)
-    end}.
-
-%%% ============================================================================
 %%% 4. unwrap_class_call/1
 %%% ============================================================================
 
@@ -454,7 +319,10 @@ test_module_not_loaded() ->
     %% bt999_not_loaded_module_bt999 is deliberately never loaded.
     {ok, Pid} = start_test_class(ClassName, bt999_not_loaded_module_bt999),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Result = gen_server:call(Pid, {class_method_call, ?TEST_SELECTOR, []}),
+        Result = gen_server:call(
+            Pid,
+            {class_method_call, ?TEST_SELECTOR, [], beamtalk_class_dispatch:local_session_context()}
+        ),
         ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
         %% The hint must name the receiver class.
         {error, #beamtalk_error{hint = Hint}} = Result,
@@ -469,7 +337,10 @@ test_method_not_found() ->
     %% does not exist, so erlang:apply raises undef at the dispatch call site.
     {ok, Pid} = start_test_class(ClassName, erlang),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Result = gen_server:call(Pid, {class_method_call, ?TEST_SELECTOR, []}),
+        Result = gen_server:call(
+            Pid,
+            {class_method_call, ?TEST_SELECTOR, [], beamtalk_class_dispatch:local_session_context()}
+        ),
         ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result),
         %% The hint must name the selector.
         {error, #beamtalk_error{hint = Hint}} = Result,
@@ -824,7 +695,10 @@ test_chain_finds_parent_method() ->
     beamtalk_test_class:with_class([ChildPid, ParentPid], fun() ->
         %% handle_class_method_call on child for testSuccess — not in child,
         %% walks to parent and invokes beamtalk_class_dispatch_test_helper:class_testSuccess/1.
-        Result = gen_server:call(ChildPid, {class_method_call, testSuccess, []}),
+        Result = gen_server:call(
+            ChildPid,
+            {class_method_call, testSuccess, [], beamtalk_class_dispatch:local_session_context()}
+        ),
         ?assertMatch({ok, test_success_result}, Result)
     end).
 
@@ -838,7 +712,11 @@ test_chain_not_found_anywhere() ->
     },
     {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Result = gen_server:call(Pid, {class_method_call, completelyAbsentSelector, []}),
+        Result = gen_server:call(
+            Pid,
+            {class_method_call, completelyAbsentSelector, [],
+                beamtalk_class_dispatch:local_session_context()}
+        ),
         ?assertEqual({error, not_found}, Result)
     end).
 
@@ -922,7 +800,11 @@ test_metaclass_method_found() ->
     {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
     beamtalk_test_class:with_class(Pid, fun() ->
         %% metaclass_method_call uses the same handler as class_method_call
-        Result = gen_server:call(Pid, {metaclass_method_call, testSuccess, []}),
+        Result = gen_server:call(
+            Pid,
+            {metaclass_method_call, testSuccess, [],
+                beamtalk_class_dispatch:local_session_context()}
+        ),
         ?assertMatch({ok, test_success_result}, Result)
     end).
 
@@ -986,7 +868,11 @@ test_undef_inherited_module_not_loaded() ->
     {ok, ParentPid} = beamtalk_object_class:start_link(ParentName, ParentInfo),
     {ok, ChildPid} = beamtalk_object_class:start_link(ChildName, ChildInfo),
     beamtalk_test_class:with_class([ChildPid, ParentPid], fun() ->
-        Result = gen_server:call(ChildPid, {class_method_call, inheritedSelector, []}),
+        Result = gen_server:call(
+            ChildPid,
+            {class_method_call, inheritedSelector, [],
+                beamtalk_class_dispatch:local_session_context()}
+        ),
         ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
         {error, #beamtalk_error{hint = Hint}} = Result,
         ?assert(binary:match(element(2, Hint), <<"inherits">>) =/= nomatch)
@@ -1010,7 +896,11 @@ test_undef_inherited_method_not_found() ->
     {ok, ParentPid} = beamtalk_object_class:start_link(ParentName, ParentInfo),
     {ok, ChildPid} = beamtalk_object_class:start_link(ChildName, ChildInfo),
     beamtalk_test_class:with_class([ChildPid, ParentPid], fun() ->
-        Result = gen_server:call(ChildPid, {class_method_call, inheritedAbsentSel, []}),
+        Result = gen_server:call(
+            ChildPid,
+            {class_method_call, inheritedAbsentSel, [],
+                beamtalk_class_dispatch:local_session_context()}
+        ),
         ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result),
         {error, #beamtalk_error{hint = Hint}} = Result,
         ?assert(binary:match(element(2, Hint), <<"inherited">>) =/= nomatch)
@@ -1225,7 +1115,11 @@ test_metaclass_method_not_found() ->
     },
     {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Result = gen_server:call(Pid, {metaclass_method_call, absentSelector, []}),
+        Result = gen_server:call(
+            Pid,
+            {metaclass_method_call, absentSelector, [],
+                beamtalk_class_dispatch:local_session_context()}
+        ),
         ?assertEqual({error, not_found}, Result)
     end).
 

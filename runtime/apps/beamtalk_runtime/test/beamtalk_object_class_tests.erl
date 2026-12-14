@@ -67,12 +67,7 @@ teardown(_) ->
             beamtalk_class_TestParentClass,
             beamtalk_class_TestChildClass,
             beamtalk_class_TestArityParent,
-            beamtalk_class_AsyncTestClass,
-            beamtalk_class_AsyncSuperTest,
-            beamtalk_class_AsyncNameTest,
-            beamtalk_class_AsyncModTest,
-            beamtalk_class_AsyncUnkTest,
-            beamtalk_class_AsyncIgnoreTest,
+            beamtalk_class_CastIgnoreTest,
             beamtalk_class_InfoTestClass,
             beamtalk_class_TermTestClass,
             beamtalk_class_HierRoot,
@@ -105,6 +100,10 @@ teardown(_) ->
             beamtalk_class_DocSetGetTest,
             beamtalk_class_MethodDocTest,
             beamtalk_class_ConstructibleDefaultTest,
+            beamtalk_class_ConstructibleExplicitFalse,
+            beamtalk_class_ConstructibleExplicitTrue,
+            beamtalk_class_ConstructibleRenameNew,
+            beamtalk_class_ConstructibleRenameOld,
             beamtalk_class_HandleInfoTest,
             beamtalk_class_InstanceMethodsTest,
             %% Additional coverage
@@ -158,7 +157,7 @@ all_groups_test_() ->
         {generator, G}
      || G <- [
             fun start_link_group/0,
-            fun async_cast_methods_group/0,
+            fun class_cast_ignored_group/0,
             fun new_with_non_map_raises_type_error_group/0,
             fun new_on_primitive_not_double_wrapped_group/0,
             fun qualified_drain_isolates_packages_group/0,
@@ -489,98 +488,18 @@ whereis_nonexistent_class_test() ->
     ?assertEqual(undefined, Result).
 
 %%====================================================================
-%% Async cast dispatch (Future protocol) tests
+%% Class pid cast tests (no cast protocol: every cast is ignored)
 %%====================================================================
 
-async_cast_methods_group() ->
+class_cast_ignored_group() ->
     {foreach, fun setup/0, fun teardown/1, [
         ?_test(begin
             ClassInfo = #{
-                name => 'AsyncTestClass',
-                module => test_class,
-                superclass => none,
-                instance_methods => #{
-                    increment => #{arity => 0}
-                }
-            },
-            {ok, ClassPid} = beamtalk_object_class:start_link('AsyncTestClass', ClassInfo),
-
-            %% Test async methods query
-            FuturePid = self(),
-            gen_server:cast(ClassPid, {methods, [], FuturePid}),
-            begin
-                ?awaitMessage({resolve, Methods}, 1000),
-                ?assert(is_list(Methods)),
-                ?assert(lists:member(increment, Methods))
-            end
-        end),
-        ?_test(begin
-            ClassInfo = #{
-                name => 'AsyncSuperTest',
-                module => test_class,
-                superclass => 'Object'
-            },
-            {ok, ClassPid} = beamtalk_object_class:start_link('AsyncSuperTest', ClassInfo),
-
-            FuturePid = self(),
-            gen_server:cast(ClassPid, {superclass, [], FuturePid}),
-            begin
-                ?awaitMessage({resolve, Super}, 1000),
-                ?assertEqual('Object', Super)
-            end
-        end),
-        ?_test(begin
-            ClassInfo = #{
-                name => 'AsyncNameTest',
+                name => 'CastIgnoreTest',
                 module => test_class,
                 superclass => none
             },
-            {ok, ClassPid} = beamtalk_object_class:start_link('AsyncNameTest', ClassInfo),
-
-            FuturePid = self(),
-            gen_server:cast(ClassPid, {class_name, [], FuturePid}),
-            begin
-                ?awaitMessage({resolve, Name}, 1000),
-                ?assertEqual('AsyncNameTest', Name)
-            end
-        end),
-        ?_test(begin
-            ClassInfo = #{
-                name => 'AsyncModTest',
-                module => test_class,
-                superclass => none
-            },
-            {ok, ClassPid} = beamtalk_object_class:start_link('AsyncModTest', ClassInfo),
-
-            FuturePid = self(),
-            gen_server:cast(ClassPid, {module_name, [], FuturePid}),
-            begin
-                ?awaitMessage({resolve, Mod}, 1000),
-                ?assertEqual(test_class, Mod)
-            end
-        end),
-        ?_test(begin
-            ClassInfo = #{
-                name => 'AsyncUnkTest',
-                module => test_class,
-                superclass => none
-            },
-            {ok, ClassPid} = beamtalk_object_class:start_link('AsyncUnkTest', ClassInfo),
-
-            FuturePid = self(),
-            gen_server:cast(ClassPid, {unknownSelector, [arg1], FuturePid}),
-            ?awaitMessage(
-                {reject, #beamtalk_error{kind = does_not_understand, selector = unknownSelector}},
-                1000
-            )
-        end),
-        ?_test(begin
-            ClassInfo = #{
-                name => 'AsyncIgnoreTest',
-                module => test_class,
-                superclass => none
-            },
-            {ok, ClassPid} = beamtalk_object_class:start_link('AsyncIgnoreTest', ClassInfo),
+            {ok, ClassPid} = beamtalk_object_class:start_link('CastIgnoreTest', ClassInfo),
 
             gen_server:cast(ClassPid, some_random_atom),
             ok = beamtalk_test_wait:sync(ClassPid),
@@ -758,7 +677,7 @@ async_cast_methods_group() ->
 
 %% Compile a minimal test module in-memory for these tests.
 %% Returns the module name atom. The module exports new/0 (returns
-%% an empty map) so compute_is_constructible/2 sees it as constructible.
+%% an empty map) so compute_is_constructible/1 sees it as constructible.
 compile_bt525_test_module() ->
     ModName = bt525_test_mod,
     Forms = [
@@ -900,7 +819,7 @@ new_with_non_map_raises_type_error_group() ->
 
 %% Test that new: errors from non-constructible classes (e.g. primitives)
 %% also go through unwrap_class_call correctly without double-wrapping.
-%% This exercises the is_constructible=false → Module:new/0 error path.
+%% This exercises the non-constructible → Module:new/0 error path.
 new_on_primitive_not_double_wrapped_group() ->
     %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
     {setup,
@@ -1707,6 +1626,53 @@ crash_recovery_restart_group() ->
             Result = beamtalk_object_class:is_constructible(Pid),
             ?assert(is_boolean(Result))
         end),
+        %% An explicit `is_constructible` in ClassInfo (what `ClassBuilder
+        %% isConstructible:` passes) reaches the class row at init and is what
+        %% `is_constructible/1` answers, whatever the module says.
+        ?_test(begin
+            lists:foreach(
+                fun({Name, Explicit}) ->
+                    ClassInfo = #{
+                        name => Name,
+                        module => test_class,
+                        superclass => 'Object',
+                        instance_methods => #{},
+                        class_methods => #{},
+                        is_constructible => Explicit
+                    },
+                    {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+                    ?assertEqual(
+                        {ok, Explicit}, beamtalk_class_metadata:lookup_is_constructible(Name)
+                    ),
+                    ?assertEqual(Explicit, beamtalk_object_class:is_constructible(Pid))
+                end,
+                [{'ConstructibleExplicitFalse', false}, {'ConstructibleExplicitTrue', true}]
+            )
+        end),
+        %% A rename rebuilds the class's row; the explicit flag moves with it.
+        ?_test(begin
+            ClassInfo = #{
+                name => 'ConstructibleRenameOld',
+                module => test_class,
+                superclass => 'Object',
+                instance_methods => #{},
+                class_methods => #{},
+                is_constructible => true
+            },
+            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+            ?assertEqual(
+                {ok, true},
+                beamtalk_class_metadata:lookup_is_constructible('ConstructibleRenameOld')
+            ),
+            {ok, Pid} = beamtalk_object_class:rename(
+                'ConstructibleRenameOld', 'ConstructibleRenameNew'
+            ),
+            ?assertEqual(
+                {ok, true},
+                beamtalk_class_metadata:lookup_is_constructible('ConstructibleRenameNew')
+            ),
+            ?assertEqual(true, beamtalk_object_class:is_constructible(Pid))
+        end),
         %%% ============================================================================
         %%% handle_info ignores unknown messages
         %%% ============================================================================
@@ -1848,7 +1814,7 @@ bt1982_update_class_unknown_group() ->
         beamtalk_object_class:update_class('BT1982NoSuchUpdate', #{})
     ).
 
-%% code_change/3 delegates to beamtalk_hot_reload and clears is_constructible.
+%% code_change/3 delegates to beamtalk_hot_reload.
 bt1982_code_change_delegates_group() ->
     {foreach, fun setup/0, fun teardown/1, [
         ?_test(begin

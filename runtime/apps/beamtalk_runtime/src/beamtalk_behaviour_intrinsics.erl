@@ -718,12 +718,13 @@ classIncludesSelector(Self, Selector) ->
 
 %% Does the class's *compiled source* define `Selector`? The refactor operations
 %% (`removeSelector:`, `renameSelector:to:`) ask this to decide whether there is a
-%% method to recompile away, which a runtime fun (ADR 0084 `put_class_method`,
-%% `put_method`) is not: it has no source. So the answer is the row (a selector
-%% the class no longer lists is not compiled, whatever a stale module meta says)
-%% narrowed to what the module's `__beamtalk_meta/0` lists. A class with no meta
-%% (ClassBuilder) has no compiled source on the class side, where a runtime fun is
-%% the only way in, so it answers from the row minus runtime funs.
+%% method to recompile away. The answer is the row (a selector the class no longer
+%% lists is not compiled, whatever a stale module meta says) narrowed to what the
+%% module's `__beamtalk_meta/0` lists. A class with no meta (ClassBuilder) differs
+%% by side. Class side: a runtime fun (ADR 0084 `put_class_method`) is the only way
+%% in and has no source, so the answer is the row minus runtime funs. Instance
+%% side: there is no meta to narrow by, so every selector the row lists counts,
+%% runtime funs (`put_method`) included.
 -spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
 compiled_includes_selector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
     lists:member(Selector, row_fact(class_selectors, ClassPid)) andalso

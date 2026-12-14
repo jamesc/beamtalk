@@ -45,12 +45,10 @@ instantiation_test_() ->
             {"new compiled with map and new/1 exported", fun test_new_compiled_with_map/0},
             {"new compiled with multiple args and constructible raises",
                 fun test_new_compiled_multi_args_constructible/0},
-            %% ensure_is_constructible tests
-            {"ensure_is_constructible returns cached value", fun test_ensure_cached/0},
-            {"ensure_is_constructible computes when undefined", fun test_ensure_computes/0},
             %% compute_is_constructible tests
-            {"abstract class is not constructible", fun test_compute_abstract/0},
             {"actor class (has spawn/0) is not constructible", fun test_compute_actor/0},
+            {"an explicit isConstructible: value in the class row wins over the module",
+                fun test_explicit_constructible_flag_wins/0},
             {"value type (has new/0, no spawn/0) is constructible", fun test_compute_value_type/0},
             %% Compiler-inferred non-constructibility tests
             {"Actor class is registered as non-constructible (compiler-inferred)",
@@ -80,9 +78,8 @@ instantiation_test_() ->
                 fun test_class_self_spawn_monitored_abstract/0},
             %% compute_is_constructible edge cases
             {"module without new/0 is not constructible", fun test_compute_no_new_export/0},
-            %% handle_new with undefined IsConstructible
-            {"handle_new computes constructibility when undefined",
-                fun test_handle_new_undefined_constructible/0},
+            %% handle_new works constructibility out itself
+            {"handle_new on a value type answers the instance", fun test_handle_new_value_type/0},
             %% handle_spawn with abstract and spawnWith:
             {"spawn abstract with spawnWith: returns instantiation_error",
                 fun test_spawn_abstract_spawn_with/0},
@@ -450,10 +447,10 @@ test_new_compiled() ->
     %% Use Dictionary which has new/0
     code:ensure_loaded('bt@stdlib@dictionary'),
     Result = beamtalk_class_instantiation:handle_new(
-        [], 'Dictionary', 'bt@stdlib@dictionary', undefined
+        [], 'Dictionary', 'bt@stdlib@dictionary'
     ),
-    ?assertMatch({ok, _, _}, Result),
-    {ok, Obj, _} = Result,
+    ?assertMatch({ok, _}, Result),
+    {ok, Obj} = Result,
     cleanup_if_process(Obj).
 
 test_new_compiled_non_constructible() ->
@@ -462,18 +459,18 @@ test_new_compiled_non_constructible() ->
     %% path; a non-loadable module name would now route to the generic path.
     code:ensure_loaded('bt@stdlib@integer'),
     Result = beamtalk_class_instantiation:handle_new(
-        [], 'Integer', 'bt@stdlib@integer', undefined
+        [], 'Integer', 'bt@stdlib@integer'
     ),
-    ?assertMatch({error, _, _}, Result).
+    ?assertMatch({error, _}, Result).
 
 test_new_compiled_with_map() ->
     %% Dictionary supports new/1 with a map
     code:ensure_loaded('bt@stdlib@dictionary'),
     Result = beamtalk_class_instantiation:handle_new(
-        [#{}], 'Dictionary', 'bt@stdlib@dictionary', undefined
+        [#{}], 'Dictionary', 'bt@stdlib@dictionary'
     ),
-    ?assertMatch({ok, _, _}, Result),
-    {ok, Obj, _} = Result,
+    ?assertMatch({ok, _}, Result),
+    {ok, Obj} = Result,
     cleanup_if_process(Obj).
 
 test_new_compiled_multi_args_constructible() ->
@@ -481,48 +478,52 @@ test_new_compiled_multi_args_constructible() ->
     %% Use Dictionary (constructible) with multiple args
     code:ensure_loaded('bt@stdlib@dictionary'),
     Result = beamtalk_class_instantiation:handle_new(
-        [arg1, arg2], 'Dictionary', 'bt@stdlib@dictionary', true
+        [arg1, arg2], 'Dictionary', 'bt@stdlib@dictionary'
     ),
     %% beamtalk_error:raise wraps the error
     ?assertMatch(
-        {error, #{'$beamtalk_class' := _, error := #beamtalk_error{kind = type_error}}, _}, Result
-    ).
-
-%%====================================================================
-%% ensure_is_constructible tests
-%%====================================================================
-
-test_ensure_cached() ->
-    ?assertEqual(true, beamtalk_class_instantiation:ensure_is_constructible(true, some_mod, false)),
-    ?assertEqual(
-        false, beamtalk_class_instantiation:ensure_is_constructible(false, some_mod, false)
-    ).
-
-test_ensure_computes() ->
-    %% undefined triggers computation — abstract class → false
-    ?assertEqual(
-        false, beamtalk_class_instantiation:ensure_is_constructible(undefined, some_mod, true)
+        {error, #{'$beamtalk_class' := _, error := #beamtalk_error{kind = type_error}}}, Result
     ).
 
 %%====================================================================
 %% compute_is_constructible tests
 %%====================================================================
 
-test_compute_abstract() ->
-    ?assertEqual(false, beamtalk_class_instantiation:compute_is_constructible(any_module, true)).
-
 test_compute_actor() ->
     %% Counter module has spawn/0 → not constructible
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    ?assertEqual(false, beamtalk_class_instantiation:compute_is_constructible('bt@counter', false)).
+    ?assertEqual(false, beamtalk_class_instantiation:compute_is_constructible('bt@counter')).
 
 test_compute_value_type() ->
     %% Dictionary has new/0 but no spawn/0 → constructible
     code:ensure_loaded('bt@stdlib@dictionary'),
     ?assertEqual(
         true,
-        beamtalk_class_instantiation:compute_is_constructible('bt@stdlib@dictionary', false)
+        beamtalk_class_instantiation:compute_is_constructible('bt@stdlib@dictionary')
     ).
+
+%% `ClassBuilder isConstructible:` is kept in the class row and read where
+%% `new:` with a non-map argument picks its error, and by
+%% `beamtalk_object_class:is_constructible/1`; with none set the module decides.
+test_explicit_constructible_flag_wins() ->
+    code:ensure_loaded('bt@stdlib@dictionary'),
+    Name = 'BtciExplicitConstructible',
+    beamtalk_class_metadata:insert(Name, 'bt@stdlib@dictionary', undefined, undefined, false),
+    try
+        ?assertEqual(
+            true, beamtalk_class_instantiation:is_constructible(Name, 'bt@stdlib@dictionary')
+        ),
+        ok = beamtalk_class_metadata:put_is_constructible(Name, false),
+        ?assertEqual(
+            false, beamtalk_class_instantiation:is_constructible(Name, 'bt@stdlib@dictionary')
+        ),
+        ok = beamtalk_class_metadata:put_is_constructible(Name, true),
+        ?assertEqual(true, beamtalk_class_instantiation:is_constructible(Name, erlang)),
+        ok = beamtalk_class_metadata:put_is_constructible(Name, undefined),
+        ?assertEqual(false, beamtalk_class_instantiation:is_constructible(Name, erlang))
+    after
+        beamtalk_class_metadata:delete(Name)
+    end.
 
 %%====================================================================
 %% Compiler-inferred non-constructibility tests
@@ -697,21 +698,21 @@ test_compute_no_new_export() ->
     %% Use the erlang module itself as it has no new/0
     ?assertEqual(
         false,
-        beamtalk_class_instantiation:compute_is_constructible(erlang, false)
+        beamtalk_class_instantiation:compute_is_constructible(erlang)
     ).
 
 %%====================================================================
 %% handle_new with undefined IsConstructible
 %%====================================================================
 
-test_handle_new_undefined_constructible() ->
+test_handle_new_value_type() ->
     %% When IsConstructible is undefined, handle_new should compute it
     code:ensure_loaded('bt@stdlib@dictionary'),
     Result = beamtalk_class_instantiation:handle_new(
-        [], 'Dictionary', 'bt@stdlib@dictionary', undefined
+        [], 'Dictionary', 'bt@stdlib@dictionary'
     ),
-    ?assertMatch({ok, _, true}, Result),
-    {ok, Obj, _} = Result,
+    ?assertMatch({ok, _}, Result),
+    {ok, Obj} = Result,
     cleanup_if_process(Obj).
 
 %%====================================================================
@@ -1294,7 +1295,14 @@ test_self_new_instance_method_dispatch() ->
         }
     ),
     try
-        ?assertEqual({ok, 42}, gen_server:call(Pid, {class_method_call, 'makeAndGetA', []}))
+        ?assertEqual(
+            {ok, 42},
+            gen_server:call(
+                Pid,
+                {class_method_call, 'makeAndGetA', [],
+                    beamtalk_class_dispatch:local_session_context()}
+            )
+        )
     after
         gen_server:stop(Pid, normal, 5000)
     end.
@@ -1318,7 +1326,14 @@ test_self_new_inherited_instance_method_dispatch() ->
         'BT2277SelfChild', 'BT2277SelfParent', #{}, #{}, #{'makeAndGetP' => MakeAndGetP}
     ),
     try
-        ?assertEqual({ok, 7}, gen_server:call(ChildPid, {class_method_call, 'makeAndGetP', []}))
+        ?assertEqual(
+            {ok, 7},
+            gen_server:call(
+                ChildPid,
+                {class_method_call, 'makeAndGetP', [],
+                    beamtalk_class_dispatch:local_session_context()}
+            )
+        )
     after
         gen_server:stop(ChildPid, normal, 5000),
         gen_server:stop(ParentPid, normal, 5000)
@@ -1342,8 +1357,8 @@ test_module_loaded_with_new_non_atom() ->
         %% 42 is an integer, so is_module_loaded_with_new(42) hits the catch-all.
         %% Generic path yields a tagged map with no fields (superclass chain
         %% empty → no inherited defaults).
-        Result = beamtalk_class_instantiation:handle_new([], 'BtciNonAtomMod', 42, undefined),
-        ?assertMatch({ok, #{'$beamtalk_class' := 'BtciNonAtomMod'}, _IsConstructible}, Result)
+        Result = beamtalk_class_instantiation:handle_new([], 'BtciNonAtomMod', 42),
+        ?assertMatch({ok, #{'$beamtalk_class' := 'BtciNonAtomMod'}}, Result)
     after
         beamtalk_class_metadata:delete('BtciNonAtomMod')
     end.
@@ -1355,10 +1370,10 @@ test_module_loaded_with_new_non_atom() ->
 %% is never registered, so lookup_is_abstract/1 returns not_found.
 test_generic_new_metadata_miss_rejects() ->
     Result = beamtalk_class_instantiation:handle_new(
-        [], 'BtciTrulyUnregistered', 42, undefined
+        [], 'BtciTrulyUnregistered', 42
     ),
     ?assertMatch(
-        {error, #beamtalk_error{kind = internal_error, class = 'BtciTrulyUnregistered'}, false},
+        {error, #beamtalk_error{kind = internal_error, class = 'BtciTrulyUnregistered'}},
         Result
     ).
 
@@ -1379,16 +1394,14 @@ test_generic_new_abstract_with_args() ->
         %% nonexistent_module_xyz has no BEAM file → is_module_loaded_with_new → false
         %% → handle_new_generic is called with Args = [#{}] (non-empty)
         Result = beamtalk_class_instantiation:handle_new(
-            [#{}], 'AbstractShape', nonexistent_module_xyz, undefined
+            [#{}], 'AbstractShape', nonexistent_module_xyz
         ),
         ?assertMatch(
-            {error,
-                #beamtalk_error{
-                    kind = instantiation_error,
-                    class = 'AbstractShape',
-                    selector = 'new:'
-                },
-                false},
+            {error, #beamtalk_error{
+                kind = instantiation_error,
+                class = 'AbstractShape',
+                selector = 'new:'
+            }},
             Result
         )
     after
@@ -1402,10 +1415,10 @@ test_new_compiled_map_without_new1() ->
     %% Ensure the fixture module is loaded (it lives in the test code path).
     {module, test_new_no_init} = code:ensure_loaded(test_new_no_init),
     Result = beamtalk_class_instantiation:handle_new(
-        [#{x => 1}], 'TestNewNoInit', test_new_no_init, undefined
+        [#{x => 1}], 'TestNewNoInit', test_new_no_init
     ),
     %% Falls back to new/0 → returns the default instance.
-    ?assertMatch({ok, #{'$beamtalk_class' := 'TestNewNoInit'}, _IsConstructible}, Result).
+    ?assertMatch({ok, #{'$beamtalk_class' := 'TestNewNoInit'}}, Result).
 
 %%====================================================================
 %% Helpers
