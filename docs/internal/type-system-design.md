@@ -462,7 +462,7 @@ Example of let-polymorphism:
 // Polymorphic identity - works for any type
 id := [:x | x]
 id value: 5        // id: Integer -> Integer
-id value: 'hello'  // id: String -> String (SAME block!)
+id value: "hello"  // id: String -> String (SAME block!)
 ```
 
 #### Hard Parts (1-2 months)
@@ -507,7 +507,7 @@ add: (x: Integer) (y: String) -> Integer =>
 ```beamtalk
 // Infer types from usage
 count := 0           // count: Integer
-name := 'Alice'      // name: String
+name := "Alice"      // name: String
 result := count + 1  // result: Integer
 ```
 
@@ -624,9 +624,9 @@ counter increment
 Beamtalk supports `doesNotUnderstand:` for metaprogramming:
 
 ```beamtalk
-doesNotUnderstand: message =>
+doesNotUnderstand: selector args: args =>
   // Dynamically handle any message not defined in class
-  self forwardTo: proxy message: message
+  self forwardTo: proxy message: selector args: args
 ```
 
 **Problem**: Static type checker can't know what messages are valid.
@@ -648,7 +648,7 @@ Erlang is dynamically typed - how do we type Erlang calls?
 **Solution**: Use union types:
 ```beamtalk
 result: {ok: Value} | {error: Reason} := 
-  Erlang call: 'some_function' args: [arg]
+  Erlang call: "some_function" args: #(arg)
 
 // Pattern match on result
 result match: [
