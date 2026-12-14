@@ -45,7 +45,7 @@ group = "lint"
 needs = ["changes"]
 gates = []
 shards = 1
-recipes = ["lint-docs-refs", "lint-env-docs"]
+recipes = ["lint-docs-refs", "lint-retired-syntax", "lint-env-docs"]
 
 [job.lint]
 group = "lint"
