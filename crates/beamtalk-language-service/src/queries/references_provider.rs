@@ -171,9 +171,9 @@ impl std::error::Error for MethodSourceParseError {}
 /// `class_name` as a whole word (BT-6248): the tree is then missing parts of
 /// the method, and "no references" would be a guess a rewrite must not act on.
 /// A method that does not parse but never mentions the name has no reference
-/// for the error to hide, so it is not refused: the wrapper itself can fail a
-/// valid method (a selector that is also a class-header clause, such as
-/// `native:`), and that must not block a rename the method has no part in.
+/// for the error to hide, so it is not refused. A method whose selector is
+/// also a class-header clause (`native:`, `shapeVersion:`) parses like any
+/// other: the wrapper closes the class header first (BT-6253).
 pub fn find_class_reference_spans(
     method_source: &str,
     class_name: &str,
@@ -189,15 +189,15 @@ pub fn find_class_reference_spans(
         });
     }
     let path = Utf8PathBuf::from("<method>");
-    let prefix_len = ParsedMethodSource::prefix_len();
     let wrapped = &parsed.wrapped;
     let mut spans: Vec<Span> = find_class_references(class_name, [(&path, &parsed.module)])
         .into_iter()
-        .filter(|loc| loc.span.start() >= prefix_len)
         .filter_map(|loc| {
+            // `None` for a reference inside the synthetic prefix.
+            let input_start = ParsedMethodSource::input_offset(loc.span.start())?;
             let (start, end) = (loc.span.start() as usize, loc.span.end() as usize);
             let rel = whole_word_offset(wrapped.get(start..end)?, class_name)?;
-            let bare = u32::try_from(start + rel).ok()? - prefix_len;
+            let bare = input_start + u32::try_from(rel).ok()?;
             Some(Span::new(
                 bare,
                 bare + u32::try_from(class_name.len()).ok()?,
@@ -744,6 +744,20 @@ mod tests {
         );
         // A longer name that merely contains the class name is no mention.
         assert!(find_class_reference_spans("foo => FooBar new: (1 +", "Foo").is_ok());
+    }
+
+    // BT-6253: `native:` and `shapeVersion:` read as class-header clauses to
+    // the wrapper; a method with that selector is renamed like any other.
+    #[test]
+    fn class_reference_spans_find_the_class_in_a_header_clause_selector_method() {
+        for (source, offset) in [
+            ("native: x => x foo: Foo new", 20),
+            ("shapeVersion: x => Foo new: x", 19),
+        ] {
+            let spans = find_class_reference_spans(source, "Foo")
+                .unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert_eq!(spans, vec![Span::new(offset, offset + 3)], "{source}");
+        }
     }
 
     #[test]

@@ -44,10 +44,10 @@ pub mod ffi_exports;
 pub mod ffi_receiver;
 pub mod ffi_type_specs;
 pub mod file_walker;
+pub mod method_source_parse;
 // This module is `pub`, not `pub(crate)` (ADR 0117 Decision step 5) — same
 // rationale as `announce_selectors` above; `selector_span` is reached from
 // `beamtalk-language-service`'s `queries` module.
-pub mod method_source_parse;
 pub mod method_source_walker;
 pub mod near_miss_divider;
 pub(crate) mod otp_layout;
