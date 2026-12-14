@@ -29,6 +29,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Test if a file exists at the given path (class method).
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// File exists: "test.txt"   // => true or false
   /// ```
@@ -41,6 +42,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Returns `Result ok: contents` on success, or `Result error: err` on failure.
   ///
   /// ## Examples
+  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
   /// ```beamtalk
   /// File readAll: "test.txt"  // => Result ok: "file contents..."
   /// ```
@@ -63,6 +65,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Unlike `readAll:`, this does not assume the contents are a UTF-8 string.
   ///
   /// ## Examples
+  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
   /// ```beamtalk
   /// File readBinary: "image.png"  // => Result ok: <<...>>
   /// ```
@@ -205,6 +208,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// file does not exist.
   ///
   /// ## Examples
+  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
   /// ```beamtalk
   /// File lastModified: "test.txt"  // => Result ok: DateTime(2026-12-14T08:58:50Z)
   /// ```
@@ -213,6 +217,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Test if a path refers to a directory (class method).
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// File isDirectory: "target"   // => true or false
   /// ```
@@ -221,6 +226,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Test if a path refers to a regular file (class method).
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// File isFile: "test.txt"   // => true or false
   /// ```
@@ -307,6 +313,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Return the current working directory (class method).
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// File cwd   // => "/home/user/projects/myapp"
   /// ```
@@ -329,6 +336,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// before the call returns.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// h := (File open: "events.log" mode: #append) unwrap.
   /// File openHandles   // => #[#["events.log", #append, <a Pid>]]

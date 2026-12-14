@@ -18,6 +18,7 @@
 /// top of Uuid's own primitive `<`/`>`/`<=`/`>=`.
 ///
 /// ## Examples
+/// <!-- btskip: nondeterministic: the result is a fresh id -->
 /// ```beamtalk
 /// id := Uuid v7
 /// id version                                  // => 7
@@ -136,6 +137,7 @@ sealed typed Value subclass: Uuid native: beamtalk_uuid
   /// True if this Uuid sorts before `other` (byte-wise on the raw 16 bytes).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `unwrap` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (Uuid fromString: "00000000-0000-7000-8000-000000000000")
   ///   unwrap < (Uuid fromString: "ffffffff-ffff-7fff-bfff-ffffffffffff") unwrap

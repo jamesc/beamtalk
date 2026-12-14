@@ -962,6 +962,13 @@ jobs:
         if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
         run: just run-test-learn
 
+      # Stdlib `///` examples (BT-6176): every ```beamtalk block with a `// =>` line in
+      # stdlib/src runs in a session of its own; same gate as the learning guide, since
+      # both run against the compiler, the runtime and the stdlib.
+      - name: Test stdlib doc-comment examples (stdlib/src)
+        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
+        run: just run-test-stdlib-docs
+
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
       # 2026-06 recurrence) means a workspace BEAM node booted but never became

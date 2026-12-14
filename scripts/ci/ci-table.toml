@@ -183,7 +183,7 @@ group = "integration-a"
 needs = ["changes", "build"]
 gates = ["code"]
 shards = 1
-recipes = ["run-test-learn", "run-test-repl-protocol", "unpack-build"]
+recipes = ["run-test-learn", "run-test-stdlib-docs", "run-test-repl-protocol", "unpack-build"]
 
 [job.test-integration-b]
 group = "integration-b"
@@ -231,7 +231,8 @@ patterns = [
 # The chapters' doctests run against the compiler, the runtime and the stdlib (BT-4931),
 # so any change to those runs them, not just changes to the guide itself. Since BT-6175
 # they also run every ```beamtalk block of the published reference pages (listed below),
-# so a change to one of those pages runs them too.
+# so a change to one of those pages runs them too. `just test-stdlib-docs` (BT-6176, the `///`
+# examples of stdlib/src) shares this gate: it runs against the same compiler, runtime and stdlib.
 [gate.learn]
 scope = "ci"
 patterns = [
@@ -245,6 +246,7 @@ patterns = [
   "docs/beamtalk-packages.md",
   "README.md",
   "scripts/ci/doc-skip-budget.txt",
+  "scripts/ci/stdlib-doc-skip-budget.txt",
   ".github/workflows/ci.yml",
   ".github/actions/*",
   "Justfile",

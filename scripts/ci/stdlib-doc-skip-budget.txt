@@ -1,0 +1,60 @@
+# Not-run budget for `just test-stdlib-docs` (BT-6176): one line per stdlib source file, `<path><TAB><count>`.
+# <count> is the number of ```beamtalk blocks with a `// =>` line that are preceded by
+# `/// <!-- btskip: reason -->` in that file's `///` comments. `beamtalk test-docs --doc-comments
+# --skip-budget` fails a file whose count differs from its line here, and a line for a file that has no
+# such blocks (stale), so a new marker needs a line change in the same PR and a removed one lowers it.
+# A file not listed has a budget of 0. Prefer making the example run (a fixture in stdlib/doc-fixtures,
+# a setup line, a corrected expectation) over raising a number. Same ratchet as doc-skip-budget.txt.
+
+stdlib/src/actor.bt	25
+stdlib/src/announcement_navigation.bt	1
+stdlib/src/announcer.bt	4
+stdlib/src/atomic_counter.bt	5
+stdlib/src/behaviour.bt	10
+stdlib/src/bindings_view.bt	6
+stdlib/src/bitstring.bt	6
+stdlib/src/block.bt	2
+stdlib/src/change_entry.bt	4
+stdlib/src/date_time.bt	2
+stdlib/src/dynamic_supervisor.bt	6
+stdlib/src/enumerable.bt	1
+stdlib/src/erlang.bt	1
+stdlib/src/ets.bt	16
+stdlib/src/file.bt	8
+stdlib/src/file_handle.bt	5
+stdlib/src/inspector.bt	1
+stdlib/src/inspector_field.bt	2
+stdlib/src/list.bt	1
+stdlib/src/metaclass.bt	1
+stdlib/src/node.bt	3
+stdlib/src/object.bt	2
+stdlib/src/pid.bt	13
+stdlib/src/port.bt	6
+stdlib/src/process_dictionary.bt	4
+stdlib/src/process_navigation.bt	2
+stdlib/src/program.bt	1
+stdlib/src/protocol.bt	3
+stdlib/src/queue.bt	2
+stdlib/src/random.bt	7
+stdlib/src/reactive_subprocess.bt	1
+stdlib/src/reference.bt	7
+stdlib/src/session.bt	6
+stdlib/src/stack_frame.bt	10
+stdlib/src/subprocess.bt	3
+stdlib/src/subscription.bt	3
+stdlib/src/subscription_node.bt	3
+stdlib/src/supervision_node.bt	11
+stdlib/src/supervision_spec.bt	1
+stdlib/src/supervision_tree.bt	11
+stdlib/src/supervisor.bt	9
+stdlib/src/supervisor_child.bt	3
+stdlib/src/system.bt	2
+stdlib/src/system_navigation.bt	15
+stdlib/src/test_case.bt	1
+stdlib/src/test_result.bt	10
+stdlib/src/test_runner.bt	3
+stdlib/src/timer.bt	2
+stdlib/src/tuple.bt	10
+stdlib/src/uuid.bt	2
+stdlib/src/value.bt	1
+stdlib/src/workspace.bt	8

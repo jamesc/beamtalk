@@ -2342,6 +2342,15 @@ test-learn: build-stdlib build-bins run-test-learn
 run-test-learn:
     @{{py}} -I scripts/ci/just_recipes.py run-lang learn
 
+# Run the stdlib `///` doc-comment examples (BT-6176): every ```beamtalk block with a `// =>` in stdlib/src
+# runs in a session of its own, with the fixtures of stdlib/doc-fixtures loaded. A block is excluded only by
+# `/// <!-- btskip: reason -->` before its fence; the not-run count is a ratchet in scripts/ci/stdlib-doc-skip-budget.txt
+test-stdlib-docs: build-stdlib build-bins run-test-stdlib-docs
+
+# Run-only form of `test-stdlib-docs`: the plain `beamtalk` from `bins`, no cargo.
+run-test-stdlib-docs:
+    @{{py}} -I scripts/ci/just_recipes.py run-lang stdlib-docs
+
 # Run the metamorphic testing harness (BT-3117): apply semantics-preserving
 # AST transforms (block-wrap, rename-locals, redundant-temp) to every
 # bootstrap-test `// =>` expression and assert the transformed variant still

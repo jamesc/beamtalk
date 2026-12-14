@@ -25,6 +25,7 @@ typed Value subclass: StackFrame
   /// Return the function/method name as a symbol.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame method   // => #dispatch
   /// ```
@@ -33,6 +34,7 @@ typed Value subclass: StackFrame
   /// Return the Beamtalk class name, or nil if not a Beamtalk class.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame receiverClass   // => Counter
   /// ```
@@ -41,6 +43,7 @@ typed Value subclass: StackFrame
   /// Return the function arity (number of arguments).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame arguments   // => 4
   /// ```
@@ -49,6 +52,7 @@ typed Value subclass: StackFrame
   /// Return the source location as "file:line", or nil if unavailable.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame sourceLocation   // => "counter.bt:42"
   /// ```
@@ -57,6 +61,7 @@ typed Value subclass: StackFrame
   /// Return the Erlang module name as a string, or nil.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame moduleName   // => "counter"
   /// ```
@@ -65,6 +70,7 @@ typed Value subclass: StackFrame
   /// Return the source line number, or nil if unavailable.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame line   // => 42
   /// ```
@@ -77,6 +83,7 @@ typed Value subclass: StackFrame
   /// Erlang module's own name.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame file   // => "counter.bt"
   /// ```
@@ -86,6 +93,7 @@ typed Value subclass: StackFrame
   /// the frame has none. The display name (`printString`) is unaffected.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame rawMfa   // => "lists:foldl/3"
   /// ```
@@ -95,6 +103,7 @@ typed Value subclass: StackFrame
   /// default (OTP plumbing, generated callbacks, runtime internals).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame isHidden   // => false
   /// ```
@@ -105,6 +114,7 @@ typed Value subclass: StackFrame
   /// Return a human-readable string representation.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// frame printString   // => "Counter>>dispatch (counter.bt:42)"
   /// ```

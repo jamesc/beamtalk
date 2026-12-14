@@ -28,6 +28,7 @@
 ///   node may be unreachable, down, or refused by the §9 host policy).
 ///
 /// ## Examples
+/// <!-- btskip: depends on the running supervision tree -->
 /// ```beamtalk
 /// ProcessNavigation default tree root            // => the snapshot root
 /// ProcessNavigation default tree findClass: Counter
@@ -132,6 +133,7 @@ typed Value subclass: ProcessNavigation
   /// The navigable `SupervisionTree` snapshot for this navigation.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value names a type, not a value -->
   /// ```beamtalk
   /// ProcessNavigation default tree   // => a SupervisionTree
   /// ```

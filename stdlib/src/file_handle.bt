@@ -68,6 +68,7 @@ sealed typed Object subclass: FileHandle native: beamtalk_file_handle
   ///
   /// ## Examples
   ///
+  /// <!-- btskip: illustrative: `handle` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (handle read: 4) unwrap   // => the next 4 bytes
   /// ```
@@ -82,6 +83,7 @@ sealed typed Object subclass: FileHandle native: beamtalk_file_handle
   ///
   /// ## Examples
   ///
+  /// <!-- btskip: illustrative: `handle` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (handle readAll) unwrap   // => the rest of the file
   /// ```
@@ -116,6 +118,7 @@ sealed typed Object subclass: FileHandle native: beamtalk_file_handle
   ///
   /// ## Examples
   ///
+  /// <!-- btskip: illustrative: `handle` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (handle position) unwrap   // => 0
   /// ```
@@ -129,6 +132,7 @@ sealed typed Object subclass: FileHandle native: beamtalk_file_handle
   ///
   /// ## Examples
   ///
+  /// <!-- btskip: illustrative: `handle` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (handle seek: 0) unwrap   // => 0  (rewind)
   /// ```
@@ -176,6 +180,7 @@ sealed typed Object subclass: FileHandle native: beamtalk_file_handle
   ///
   /// ## Examples
   ///
+  /// <!-- btskip: illustrative: `handle` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// handle isOpen   // => true
   /// ```
