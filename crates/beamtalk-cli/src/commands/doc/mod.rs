@@ -18,6 +18,8 @@ mod highlighter;
 mod layout;
 mod renderer;
 mod site;
+#[cfg(test)]
+mod link_check;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -74,6 +76,35 @@ const PROSE_PAGES: &[(&str, &str, &str)] = &[
         "known-limitations.md",
         "known-limitations.html",
         "Known Limitations",
+    ),
+    // BT-6179: user documentation that the pages above link to. Rendering it
+    // (instead of leaving the links dangling) keeps those links on-site.
+    (
+        "beamtalk-packages.md",
+        "packages.html",
+        "Packages and Dependencies",
+    ),
+    (
+        "beamtalk-native-erlang.md",
+        "native-erlang.html",
+        "Native Erlang Interop",
+    ),
+    ("repl-protocol.md", "repl-protocol.html", "REPL Protocol"),
+    (
+        "cli-json-output.md",
+        "cli-json-output.html",
+        "CLI JSON Output",
+    ),
+    (
+        "cli-workspace.md",
+        "cli-workspace.html",
+        "Workspace CLI",
+    ),
+    ("performance.md", "performance.html", "Performance"),
+    (
+        "stdlib-implementation-status.md",
+        "stdlib-implementation-status.html",
+        "Standard Library Status",
     ),
 ];
 

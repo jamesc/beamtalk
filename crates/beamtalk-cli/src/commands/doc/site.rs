@@ -61,6 +61,8 @@ pub(super) fn generate_prose_docs(
 
         // Rewrite cross-references to sibling prose docs and ADRs
         let markdown = rewrite_prose_links(&markdown, prose_pages, extra_links);
+        // BT-6179: send links to repo-only files to GitHub; fail on the rest.
+        let markdown = rewrite_repo_links(&markdown, docs_source, source_file)?;
 
         let page_title = format!("{title} — Beamtalk");
         let mut html = String::new();
@@ -205,6 +207,164 @@ fn rewrite_prose_links(
         result = rewrite_outside_code_fences(&result, source, dest);
     }
     result
+}
+
+/// Base URL for repo files that the site does not render (BT-6179).
+const GITHUB_BLOB_BASE: &str = "https://github.com/jamesc/beamtalk/blob/main/";
+/// Base URL for repo directories that the site does not render.
+const GITHUB_TREE_BASE: &str = "https://github.com/jamesc/beamtalk/tree/main/";
+
+/// `docs/` subtrees that are deliberately not rendered on the site: internal
+/// development docs, ADRs not picked up by the ADR generator, plans, research
+/// and agent guidance. Prose links into them point at the file on GitHub.
+/// Any other `docs/` file linked from a rendered page must itself be in
+/// `PROSE_PAGES`, or the site build fails.
+const GITHUB_ONLY_DOC_PREFIXES: &[&str] = &[
+    "ADR/",
+    "agents/",
+    "deployment/",
+    "development/",
+    "internal/",
+    "plans/",
+    "research/",
+    "security/",
+];
+
+/// Normalise `base_dir/href` (both relative to `docs/`), resolving `.`/`..`.
+/// Returns `None` if the path escapes the repository root.
+fn normalize_docs_relative(href_path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for comp in href_path.split('/') {
+        match comp {
+            "" | "." => {}
+            ".." => {
+                // Pop a real component, or keep a leading `..` (repo-root files).
+                if parts.last().is_some_and(|p| *p != "..") {
+                    parts.pop();
+                } else {
+                    parts.push("..");
+                }
+            }
+            c => parts.push(c),
+        }
+    }
+    // More than one leading `..` leaves the repository.
+    if parts.iter().take_while(|p| **p == "..").count() > 1 {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+/// Rewrite relative markdown links that point at repo files the site does not
+/// render, and fail on links that would 404 (BT-6179).
+///
+/// Runs after `rewrite_prose_links`, so links to rendered pages are already
+/// `.html` and are left alone. Every remaining relative link must either
+/// - resolve under `GITHUB_ONLY_DOC_PREFIXES` or outside `docs/` (e.g.
+///   `../AGENTS.md`), in which case it becomes a GitHub URL; or
+/// - fail the build with a message naming the page and the link, because it
+///   is a `docs/` file that is neither rendered nor allowed to go to GitHub
+///   (or does not exist).
+fn rewrite_repo_links(markdown: &str, docs_source: &Utf8Path, page: &str) -> Result<String> {
+    let mut out = String::with_capacity(markdown.len());
+    let mut in_fence = false;
+    let mut problems: Vec<String> = Vec::new();
+    let mut lines = markdown.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            out.push_str(line);
+        } else if in_fence {
+            out.push_str(line);
+        } else {
+            rewrite_repo_links_in_line(line, docs_source, &mut out, &mut problems);
+        }
+        if lines.peek().is_some() {
+            out.push('\n');
+        }
+    }
+    if !problems.is_empty() {
+        miette::bail!(
+            "Unresolvable links in docs/{page}:\n  {}\n\
+             Add the target to PROSE_PAGES (render it) or, for internal docs, \
+             to GITHUB_ONLY_DOC_PREFIXES.",
+            problems.join("\n  ")
+        );
+    }
+    Ok(out)
+}
+
+fn rewrite_repo_links_in_line(
+    line: &str,
+    docs_source: &Utf8Path,
+    out: &mut String,
+    problems: &mut Vec<String>,
+) {
+    let mut rest = line;
+    while let Some(pos) = rest.find("](") {
+        let (head, tail) = rest.split_at(pos + 2);
+        out.push_str(head);
+        let Some(end) = tail.find(')') else {
+            rest = tail;
+            continue;
+        };
+        let href = &tail[..end];
+        out.push_str(&rewrite_one_href(href, docs_source, problems));
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+}
+
+fn rewrite_one_href(
+    href: &str,
+    docs_source: &Utf8Path,
+    problems: &mut Vec<String>,
+) -> String {
+    // Absolute URLs, same-page anchors, rendered pages (.html) and site
+    // directory links are not repo-file links.
+    let (path, anchor) = href.split_once('#').map_or((href, ""), |(p, a)| (p, a));
+    if path.is_empty()
+        || path.contains("://")
+        || path.starts_with("mailto:")
+        || path.contains(' ')
+        || path.ends_with(".html")
+        || path.starts_with('/')
+    {
+        return href.to_string();
+    }
+    let Some(norm) = normalize_docs_relative(path) else {
+        problems.push(format!("[{href}] escapes the repository"));
+        return href.to_string();
+    };
+    let on_disk = docs_source.join(path);
+    if !on_disk.exists() {
+        problems.push(format!("[{href}] — target does not exist"));
+        return href.to_string();
+    }
+    let outside_docs = norm.starts_with("..");
+    let repo_path = if outside_docs {
+        // `../X` relative to docs/ is `X` at the repo root.
+        norm.trim_start_matches("../").to_string()
+    } else {
+        format!("docs/{norm}")
+    };
+    if !outside_docs && !GITHUB_ONLY_DOC_PREFIXES.iter().any(|p| norm.starts_with(p)) {
+        problems.push(format!(
+            "[{href}] — docs/{norm} is neither rendered nor on the GitHub-only list"
+        ));
+        return href.to_string();
+    }
+    let base = if on_disk.is_dir() {
+        GITHUB_TREE_BASE
+    } else {
+        GITHUB_BLOB_BASE
+    };
+    let anchor = if anchor.is_empty() {
+        String::new()
+    } else {
+        format!("#{anchor}")
+    };
+    format!("{base}{repo_path}{anchor}")
 }
 
 /// Replace `source` with `dest` in `text`, skipping fenced code blocks and
@@ -944,6 +1104,34 @@ fn landing_card_meta(output_file: &str) -> (&'static str, &'static str) {
         "known-limitations.html" => (
             "⚠️",
             "Current limitations and unimplemented features to be aware of.",
+        ),
+        "packages.html" => (
+            "📦",
+            "Package manifests, dependencies, and the package registry.",
+        ),
+        "native-erlang.html" => (
+            "🔌",
+            "Calling Erlang from Beamtalk and writing native Erlang-backed classes.",
+        ),
+        "repl-protocol.html" => (
+            "📡",
+            "The WebSocket JSON protocol spoken by the REPL and workspace tooling.",
+        ),
+        "cli-json-output.html" => (
+            "🧾",
+            "Machine-readable JSON output formats of the beamtalk CLI.",
+        ),
+        "cli-workspace.html" => (
+            "🗂",
+            "Managing persistent workspaces from the command line.",
+        ),
+        "performance.html" => (
+            "⏱",
+            "Performance characteristics and baseline benchmark numbers.",
+        ),
+        "stdlib-implementation-status.html" => (
+            "📚",
+            "Per-class implementation status of the standard library.",
         ),
         _ => ("📄", ""),
     }
