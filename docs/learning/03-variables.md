@@ -13,7 +13,7 @@ x := 42            // => _
 x                  // => 42
 
 greeting := "Hello, World!"  // => _
-greeting                     // => Hello, World!
+greeting                     // => "Hello, World!"
 ```
 
 Variables hold any type — there are no type declarations:
@@ -87,7 +87,7 @@ String interpolation uses variables directly:
 
 ```beamtalk
 name := "Beamtalk"       // => _
-"Welcome to {name}!"     // => Welcome to Beamtalk!
+"Welcome to {name}!"     // => "Welcome to Beamtalk!"
 ```
 
 ## Instance variables (slots) — a preview
@@ -113,7 +113,7 @@ Beamtalk is case-sensitive:
 
 ```beamtalk
 myVar := "hello"  // => _
-myVar             // => hello
+myVar             // => "hello"
 ```
 
 ## Summary

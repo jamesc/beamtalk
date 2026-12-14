@@ -2334,8 +2334,8 @@ core-diff-relocation OUT_DIR="target/core-diff-relocation":
         exit 1
     fi
 
-# Run learning guide doctests (docs/learning/ — separate from stdlib tests)
-# Extracts ```beamtalk blocks from Markdown chapters and runs them via test-docs
+# Run the learning guide and reference page doctests (BT-6175): docs/learning/ plus the published pages in just_recipes.py DOC_PAGES
+# Runs every unmarked ```beamtalk block in one REPL session per page via test-docs
 test-learn: build-stdlib build-bins run-test-learn
 
 # Run-only form of `test-learn`: the plain `beamtalk` from `bins`, no cargo.

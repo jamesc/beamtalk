@@ -1156,6 +1156,61 @@ doc-comment rendering regresses, check those three suites in that order.
 
 ---
 
+### Documentation Examples (`just test-learn`)
+
+`just test-learn` runs every ` ```beamtalk ` block of the learning guide
+(`docs/learning/`) and of the published reference pages: `docs/beamtalk-language-features.md`,
+`beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`,
+`beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md` and the
+repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
+`test-integration-a` runs it as `just run-test-learn` when the `learn` path gate matches: a change
+to one of those pages, `docs/learning/`, the compiler crates, the runtime or `stdlib/`.
+
+**An unmarked block is run.** Each page gets a fresh workspace node and one REPL session, so
+variables and classes carry from block to block in document order, and the examples run the way a
+reader would run them. Pages run in parallel (up to four nodes).
+
+**`// =>` is what the REPL prints.** The expected text is compared exactly with the REPL's display of
+the value: the reply of the REPL protocol rendered by the same formatter the interactive REPL uses
+(`beamtalk_repl_protocol::format`), not a raw term dump. So write `"abc"`, `#(1, 2, 3)`, `Point(3, 4)`,
+`Counter` as you see them in `beamtalk repl`. Rules:
+
+| You write | It checks |
+|---|---|
+| `expr  // => value` or `// => value` on the next line | the display of the result equals `value`; a `_` is a wildcard (`#Actor<Counter,_>`; `_` alone matches anything) |
+| `expr  // => ERROR: text` | the expression fails (a runtime error or a compile diagnostic) and its message contains `text`, or its error kind is `text` (`// => ERROR: empty_collection`) |
+| `expr` with no `// =>` | the expression is run and must succeed |
+| `// => value  // note` | a second `//` after whitespace, outside a string, starts a comment, so an example can annotate its result |
+
+A multi-line expression (an open block, a keyword message, `|>` stages) or a whole class or method
+definition (`Object subclass: Foo ...`, `Foo >> bar => ...`) is one unit. A page's `<!-- btfixture: path.bt -->`
+files are loaded into its session first, and a block that defines a `TestCase subclass:` is compiled
+and run through BUnit, as before.
+
+**Not-run blocks.** A block that is illustrative, needs a second node, shows a compile error you do not
+want to assert, or is a fragment is excluded by a marker on the line before its fence:
+
+```markdown
+<!-- btskip: needs a second node -->
+```
+
+The reason is required (a bare `<!-- btskip -->` fails the run) and is shown with the count. The
+marker is the only way to exclude a block, so there is no silent skipping: a block with no `// =>`
+is run, not ignored. A block that only shows an error should assert it (`// => ERROR: text`) rather
+than being marked. The marker and the block/unit rules live in
+`crates/beamtalk-cli/src/commands/doc_blocks.rs`, which the stdlib `///` example runner (BT-6176) is
+meant to reuse; it accepts a leading `///` on every line for that.
+
+**The ratchet.** The run prints `not-run blocks: N` and compares each page's count with its line in
+`scripts/ci/doc-skip-budget.txt` (`<page><TAB><count>`; a page not listed has a budget of 0). A count that
+differs fails the run in both directions: adding a marker needs a reviewed edit to the budget, and
+making a marked example run means lowering the number in the same change. Prefer fixing the example to
+raising a number.
+
+Run one page: `target/debug/beamtalk test-docs docs/known-limitations.md` (add `--skip-budget
+scripts/ci/doc-skip-budget.txt` to check the ratchet). A failure prints `file:line`, the expected
+text, the REPL's display and the raw reply with its `value_type`.
+
 ## CI Pipeline
 
 The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
@@ -1298,7 +1353,7 @@ even if an earlier one failed, and dumps epmd state and workspace startup logs o
 
 | Job | Suites (recipes) |
 |---|---|
-| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`), learning guide (`just run-test-learn`, only when the `learn` path gate is true) |
+| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`), learning guide and reference pages (`just run-test-learn`, only when the `learn` path gate is true; see Documentation Examples) |
 | `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
@@ -1596,7 +1651,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `test-check-stdlib-class-beams.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
 | `lint-banned-patterns.sh`, `lint-compiler-made-names.sh`, `lint-coverage-skips.sh`, `lint-duplicate-erlang-modules.sh`, `lint-nlr-tuple-matches.sh`, `lint-removed-facade-names.sh`, `lint-workaround-comments.sh` | one `git grep` per rule plus an allowlist: thin wrappers around one external command |
 | `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
-| `banned-patterns-allowlist.txt`, `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
+| `banned-patterns-allowlist.txt`, `doc-skip-budget.txt` (the not-run budget of `just test-learn`, see Documentation examples), `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
 
 ### Opt-in CI checks
 

@@ -8,15 +8,15 @@ String literals use double quotes. Single quotes are NOT string delimiters.
 ## String literals
 
 ```beamtalk
-"Hello, World!"                  // => Hello, World!
-"Unicode: café, 日本語, 🌍"        // => Unicode: café, 日本語, 🌍
+"Hello, World!"                  // => "Hello, World!"
+"Unicode: café, 日本語, 🌍"        // => "Unicode: café, 日本語, 🌍"
 "" isEmpty                       // => true
 ```
 
 A literal double-quote inside a string — double it:
 
 ```beamtalk
-"She said ""hello"""  // => She said "hello"
+"She said ""hello"""  // => "She said ""hello"""
 ```
 
 ## String interpolation
@@ -26,29 +26,29 @@ The expression is evaluated and converted to a string via `printString`.
 
 ```beamtalk
 name := "Alice"          // => _
-"Hello, {name}!"         // => Hello, Alice!
+"Hello, {name}!"         // => "Hello, Alice!"
 
 x := 42                  // => _
-"The answer is {x}."     // => The answer is 42.
+"The answer is {x}."     // => "The answer is 42."
 ```
 
 Expressions, not just variables:
 
 ```beamtalk
-"2 + 2 = {2 + 2}"  // => 2 + 2 = 4
+"2 + 2 = {2 + 2}"  // => "2 + 2 = 4"
 ```
 
 Nested quotes work inside `{}`:
 
 ```beamtalk
 items := #[1, 2, 3]           // => _
-"Items: {items size} total"    // => Items: 3 total
+"Items: {items size} total"    // => "Items: 3 total"
 ```
 
 Escape `{` with `\{` to suppress interpolation:
 
 ```beamtalk
-"Literal: \{name\}"  // => Literal: {name}
+"Literal: \{name\}"  // => "Literal: \{name}"
 ```
 
 ## Size and indexing
@@ -64,22 +64,22 @@ Escape `{` with `\{` to suppress interpolation:
 Access individual characters (1-based indexing):
 
 ```beamtalk
-"hello" at: 1  // => h
-"hello" at: 5  // => o
-"café" at: 4   // => é
+"hello" at: 1  // => "h"
+"hello" at: 5  // => "o"
+"café" at: 4   // => "é"
 ```
 
 ## Concatenation and building strings
 
 ```beamtalk
-"Hello" ++ ", " ++ "World!"  // => Hello, World!
+"Hello" ++ ", " ++ "World!"  // => "Hello, World!"
 ```
 
 Join a list of strings with a separator:
 
 ```beamtalk
-#("a", "b", "c") join: ", "        // => a, b, c
-#("Hello", " ", "World") join: ""  // => Hello World
+#("a", "b", "c") join: ", "        // => "a, b, c"
+#("Hello", " ", "World") join: ""  // => "Hello World"
 ```
 
 Repeat a string using `*`:
@@ -104,39 +104,39 @@ Repeat a string using `*`:
 ## Case conversion
 
 ```beamtalk
-"hello" uppercase  // => HELLO
-"HELLO" lowercase  // => hello
+"hello" uppercase  // => "HELLO"
+"HELLO" lowercase  // => "hello"
 ```
 
 Unicode-aware (German sharp-s):
 
 ```beamtalk
-"straße" uppercase  // => STRASSE
+"straße" uppercase  // => "STRASSE"
 ```
 
 ## Trimming
 
 ```beamtalk
-"  hello  " trim  // => hello
+"  hello  " trim  // => "hello"
 ```
 
 ## Splitting
 
 ```beamtalk
-"a,b,c" split: ","           // => ["a","b","c"]
-"hello world foo" split: " "  // => ["hello","world","foo"]
+"a,b,c" split: ","           // => #(a, b, c)
+"hello world foo" split: " "  // => #(hello, world, foo)
 ```
 
 Split on any whitespace:
 
 ```beamtalk
-"hello   world" words  // => ["hello","world"]
+"hello   world" words  // => #(hello, world)
 ```
 
 ## Replacing
 
 ```beamtalk
-"hello world" replaceAll: "world" with: "Beamtalk"  // => hello Beamtalk
+"hello world" replaceAll: "world" with: "Beamtalk"  // => "hello Beamtalk"
 ```
 
 ## Conversion
@@ -151,14 +151,14 @@ String to number:
 Number to string:
 
 ```beamtalk
-42 printString    // => 42
-3.14 printString  // => 3.14
+42 printString    // => "42"
+3.14 printString  // => "3.14"
 ```
 
 Symbol to string:
 
 ```beamtalk
-#hello asString   // => hello
+#hello asString   // => "hello"
 ```
 
 ## Character access
@@ -166,7 +166,7 @@ Symbol to string:
 Collect applies a block to each character and joins the results back into a string:
 
 ```beamtalk
-"hello" collect: [:ch | ch uppercase]  // => HELLO
+"hello" collect: [:ch | ch uppercase]  // => "HELLO"
 ```
 
 ## Multiline strings

@@ -3,7 +3,7 @@
 
 // Fixture for docs/learning/12-error-handling.md
 
-Object subclass: Parser
+Value subclass: Parser
   safeParseInt: str =>
     [Result ok: str asInteger]
       on: Error

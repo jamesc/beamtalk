@@ -359,9 +359,14 @@ enum Command {
     /// Run doctests extracted from Markdown files (` ```beamtalk ` blocks with `// =>` assertions)
     #[command(hide = true)]
     TestDocs {
-        /// File or directory containing .md files
+        /// Files or directories containing .md files
         #[arg(default_value = ".")]
-        path: String,
+        paths: Vec<String>,
+
+        /// File of `<page path><TAB><count>` budgets for `btskip`-marked (not run) blocks;
+        /// a page whose count differs from its line fails
+        #[arg(long)]
+        skip_budget: Option<String>,
 
         #[command(flatten)]
         flags: commands::TestCommandFlags,
@@ -870,9 +875,11 @@ fn dispatch_command(
         Command::TestScript { path, flags } => {
             commands::test_stdlib::run_tests(env, &path, &flags.into())
         }
-        Command::TestDocs { path, flags } => {
-            commands::test_docs::run_tests(env, &path, &flags.into())
-        }
+        Command::TestDocs {
+            paths,
+            skip_budget,
+            flags,
+        } => commands::test_docs::run_tests(env, &paths, skip_budget.as_deref(), &flags.into()),
         Command::TestMetamorphic { path, flags } => {
             commands::test_metamorphic::run_tests(env, &path, &flags.into())
         }

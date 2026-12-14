@@ -56,6 +56,7 @@ Workspace testClasses   // list TestCase subclasses
 
 Live actors are a fact about the node, so they live on `Node`:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Node current actors unwrap                // list all live actors
 (Node current actorsOf: Counter) unwrap   // find actors of a specific class
@@ -63,12 +64,14 @@ Node current actors unwrap                // list all live actors
 
 ### Loading files
 
+<!-- btskip: reads files that a checkout does not have -->
 ```beamtalk
 Workspace load: "path/to/MyClass.bt"  // compile and load a .bt file
 ```
 
 ### Running tests
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Workspace test               // run all test classes
 Workspace test: MyTest       // run a specific test class
@@ -78,6 +81,7 @@ Workspace test: MyTest       // run a specific test class
 
 Register your own workspace-level names:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 Workspace bind: myConfig as: #Config   // register a binding
 Workspace bindings                     // live view of all bindings

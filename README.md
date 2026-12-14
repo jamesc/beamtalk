@@ -14,6 +14,7 @@
 
 Beamtalk brings Smalltalk's legendary live programming experience to Erlang's battle-tested runtime. While inspired by Smalltalk's syntax and philosophy, Beamtalk makes pragmatic choices for modern development (see [Syntax Rationale](docs/beamtalk-syntax-rationale.md)). Write code in a running system, hot-reload modules without restarts, and scale to millions of concurrent actors.
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // Spawn an actor with state
 counter := Counter spawn
@@ -25,7 +26,7 @@ value := counter getValue // => 2
 
 
 // Send an async message
-counter increment!  // => ok
+counter increment!  // => nil
 // Cascades - multiple messages to same receiver
 Transcript show: "Hello"; cr; show: "World"
 
@@ -86,6 +87,7 @@ Actor subclass: Counter
 
 Match expressions with pattern arms:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 status match: [
   #ok -> "success"
@@ -106,13 +108,14 @@ list := #(1, 2, 3)
 list collect: [:x | x * 2]    // => #(2, 4, 6)
 
 dict := #{#name => "Alice", #age => 30}
-dict at: #name                 // => Alice
+dict at: #name                 // => "Alice"
 ```
 
 ### Live Code Reloading
 
 Redefine methods on running actors — state is preserved:
 
+<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // In the REPL: redefine a method on a running class
 Counter >> increment => self.value := self.value + 10
