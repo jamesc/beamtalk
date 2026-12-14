@@ -167,7 +167,14 @@ mod tests {
             ParsedMethodSource::input_offset(ParsedMethodSource::prefix_len() + 3),
             Some(3)
         );
-        assert_eq!(ParsedMethodSource::input_line(3), 2);
+        assert_eq!(
+            ParsedMethodSource::input_line(METHOD_SCOPE_PREFIX_LINES + 1),
+            1
+        );
+        assert_eq!(
+            ParsedMethodSource::input_line(METHOD_SCOPE_PREFIX_LINES + 3),
+            3
+        );
         let p = ParsedMethodSource::prefix_len();
         assert_eq!(
             ParsedMethodSource::input_span(Span::new(p + 4, p + 9)),
