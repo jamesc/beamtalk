@@ -89,7 +89,14 @@ Keyword `@primitive` methods are reached: `bt@stdlib@integer:dispatch/3` ends in
 
 So the callee guard alone fixes keyword primitives and Beamtalk-bodied methods reached through `dispatch/3`, `perform:` or an Erlang caller. It is **not** "the largest user-visible win" for blocks: the common call (`list collect: aNonBlock` with a known list receiver) is lowered inline and unaffected.
 
-**Proposal extending owner decision 2 (for the owner, see Questions).** Emit the *same* type test, from the *same* table, at the call-site emission sites: `non_literal_callable_doc` (one function covers every list op), the nil-conditional lowering, `generate_binary_op`'s coercion arm, and the intrinsic emitters. Each site raises through the same `raise_arg_type/6`. This keeps the single table and single wording and costs one test per site, but it is a larger change than a callee prologue and decision 2 as worded ("an inline guard clause on the callee") does not cover it. Until the owner confirms, this ADR specifies the callee prologue and records the unreached rows as unfixed. Phase 1 adds the reachability column to the probe report: *callee-reachable*, *call-site-lowered*.
+**Decided (owner, 2026-12-14): call sites emit the same check, from the same table.** Every call-site lowering that bypasses the callee emits the type test itself, so decision 2 is extended from "a guard on the callee" to "the check at whichever point the call reaches the method": the callee prologue for dispatch, `perform:` and Erlang callers, and the call-site emitters for lowered sends. The call-site emitters are:
+
+* `non_literal_callable_doc` (one function covers every list op) and the other list-op callable sites;
+* the `ifNil:`/`ifNotNil:` family's lowering;
+* the operators `%`, `**`, `++` (`generate_power_op`, `generate_concat_op`, the structural-operator path) and the arithmetic coercion arm of `generate_binary_op` where a `Number` parameter is guarded (subject to the ADR 0116 exemption in decision 3);
+* the intrinsics `perform:`, `perform:withArguments:`, `valueWithArguments:` and `whileTrue:`/`whileFalse:`.
+
+**The wording and the `type_error` shape are identical whether the check runs at entry or at a call site**: both call `raise_arg_type/6` with the same arguments and the same table entry, so a message cannot differ by path. A conformance test generates each guarded parameter's error through both paths and compares the `#beamtalk_error{}`. Phase 1 adds the reachability column to the probe report (*callee-reachable*, *call-site-lowered*) so every row is attributed to the emitter that fixes it.
 
 ### 3. Type table: declared type → guard
 
@@ -108,7 +115,7 @@ The table reuses the existing `Guard` for each class in `routing/table.rs`, so t
 | `List`, `List(E)` | `is_list(X)` | element type not checked |
 | `Tuple` | `UnreservedTuple` guard | |
 | `Dictionary`, `Dictionary(K, V)` | `UntaggedMap` guard | key/value types not checked |
-| `Block`, `Block(...)` | **not generated until Open Question 1 is answered** | `is_function(X)` would reject a non-block object that implements `value`; **arity not checked** either way |
+| `Block`, `Block(...)` | `is_function(X)` | **decided (owner, 2026-12-14): real blocks only**; arity not checked; a non-block object that answers `value` is rejected (see Consequences) |
 | `Pid`, `Port`, `Reference` | `is_pid`, `is_port`, `is_reference` | |
 | `Nil` / `UndefinedObject` | exact atom `nil` | |
 
@@ -188,7 +195,7 @@ Replaced by this wording: `internal_error` "this is a bug in Beamtalk" for `func
 
 ### 7. Relation to ADR 0025 ("types choose code, never results")
 
-This is **not** a straight application of the amendment, and the ADR should not claim it is. The amendment's "the guard is the contract" means a guard *miss falls back to a byte-identical dynamic send*: results never change, and a lying annotation "gets the dynamic answer, including `doesNotUnderstand:`". A generated entry guard that **raises** on a miss changes the result for that argument. It changes nothing for an argument of the declared type, and for the rest it replaces a raw error, an unrelated structured error, or a silently wrong answer. It also cuts against ADR 0025 principle 4 (structural, not nominal) wherever a declared nominal type is narrower than the structural protocol the method really uses (`Block` vs anything that understands `value`; `Number` vs the ADR 0116 hooks).
+This is **not** a straight application of the amendment, and the ADR should not claim it is. The amendment's "the guard is the contract" means a guard *miss falls back to a byte-identical dynamic send*: results never change, and a lying annotation "gets the dynamic answer, including `doesNotUnderstand:`". A generated entry guard that **raises** on a miss changes the result for that argument. It changes nothing for an argument of the declared type, and for the rest it replaces a raw error, an unrelated structured error, or a silently wrong answer. It also cuts against ADR 0025 principle 4 (structural, not nominal) wherever a declared nominal type is narrower than the structural protocol the method really uses (`Block` vs anything that understands `value`, decided for `Block` below; `Number` vs the ADR 0116 hooks, exempt).
 
 So ADR 0025 needs a real amendment, not one sentence: (1) carve **stdlib entry checks** out of amendment §1 ("declared parameter types of stdlib methods are enforced at method entry, ADR 0160; a miss raises `type_error`"); (2) state that user-class annotations remain warnings (decision 8); (3) record that a declared stdlib type enforced this way must be **no narrower** than the structural contract the method honours, which is what the valid-value ratchet checks. The amendment lands with phase 1. ADR 0116 and ADR 0132 are added to Related ADRs.
 
@@ -238,7 +245,7 @@ The two spellings are one marker for two body kinds, not alternatives: `unchecke
 
 Migrate **class by class**, in order of raw-error count (largest first), with the probe as the conformance test:
 
-1. **Non-block where a block is expected: 44 methods, 40 raw probe rows (BT-6187).** `List`, `Collection`, `Dictionary`, `Interval`, `Array`, `Tuple`, `Block whileTrue:`/`whileFalse:`, `Object`/`UndefinedObject` conditional blocks. **Gated on Open Question 1** (is `Block` `is_function`, or the `value` protocol?). Largest user-visible win if so: `function_clause` stops reading as a Beamtalk bug.
+1. **Non-block where a block is expected: 44 methods, 40 raw probe rows (BT-6187).** `List`, `Collection`, `Dictionary`, `Interval`, `Array`, `Tuple`, `Block whileTrue:`/`whileFalse:`, `Object`/`UndefinedObject` conditional blocks. Not gated: the `Block` question is decided (`is_function`). Most of these rows are call-site lowered (list ops, `ifNil:` family, `whileTrue:`), so the win depends on the call-site emitters (2a), not the callee prologue alone. `function_clause` stops reading as a Beamtalk bug.
 2. **`badarith` in `Integer` and `Float` arithmetic: 12 (BT-6188).** `div:`, `bitAnd:`/`bitOr:`/`bitXor:`/`bitShift:`, `gcd:`/`lcm:`, `roundTo:`/`truncateTo:` are callee-reachable; `%` is call-site lowered (2a) and needs the operator emitter to use the same table. `Number` parameters with ADR 0116 hooks stay unguarded. Hottest paths: this PR carries the strictest measurement.
 3. **`badarg`, `function_clause` and `badmap`: 13 (BT-6189).** `atan2:`, `asIntegerRadix:`, `String padLeft:`/`padRight:`, `Tuple` constructors, `Dictionary merge:` are callee-reachable; `**`, `perform:`, `perform:withArguments:` and `valueWithArguments:` are call-site lowered or intrinsic (2a) and need the lowering to emit the check.
 4. **Wording-only and accepted-by-mistake rows** (82 inconsistent, 25 helper-name, the non-exempt accepted rows), class by class: `String`, `Binary`, `Set`, `DateTime`, `Duration`, `Uuid`, ...
@@ -250,19 +257,18 @@ Each PR:
 * regenerates `docs/development/stdlib-argument-checks-probe.md` and shows the before and after counts for its class, with **no row moving away from "correct"**;
 * **measures its hot paths** and records the numbers in the PR description: `just bench-dispatch time` for the dispatch-bound methods it touches (keyword primitives through `dispatch/3`; `Integer +` is call-site lowered and is **not** a guard benchmark), `benchmarks/vs-elixir` rows for `List`/`Dictionary` methods (`just bench-vs-elixir bench 7 <rows>`), and `scripts/probes/stdlib_bad_args/bench_guard.escript` for a new guard shape. The rule: a guard whose measured cost, taken with an opaque argument (see the caveat under Cost measurement), is more than about 1 ns on a method that costs under 50 ns, or more than 2 % on a `vs-elixir` row, is a finding; the PR either removes the guard for that parameter (listing it as an exemption with the measurement) or explains the cost. This matches the measured expectation (about 0.15 ns inline) with a margin for noise.
 
-**Costs stated, not hidden.** About 560 guardable parameters plus 178 `Block` parameters would gain a prologue; phase 1 reports the generated-code size and stdlib compile-time delta from a real build. Stdlib-internal forwarding (`List class new:` to `withAll:`, `Boolean and:` to `ifTrue:ifFalse:`) and self-recursive methods re-check on every hop; the per-PR measurement covers them. Phase 1 must produce an **empty** `.core` diff with the option off, enforced with the `core-diff:enforce` label; every class PR carries `ci:core-diff` and shows the diff is only the prologues.
+**Costs stated, not hidden.** About 560 guardable parameters plus 178 `Block` parameters would gain a prologue; phase 1 reports the generated-code size and stdlib compile-time delta from a real build. Stdlib-internal forwarding (`List class new:` to `withAll:`, `Boolean and:` to `ifTrue:ifFalse:`) and self-recursive methods re-check on every hop; the per-PR measurement covers them. Phase 1 must produce an **empty** `.core` diff with the option off, enforced with the `core-diff:enforce` label; every class PR carries `ci:core-diff` and shows the diff is only the generated prologues and the call-site checks of its class.
 
 The generator itself (the table, `raise_arg_type`, the conformance fixture, lints) lands first with the allowlist empty, so no stdlib class is migrated. Each class PR then edits the stdlib sources (declaration fixes, deletions, re-worded helpers) **and** adds its class to the allowlist file (decision 8).
 
-## Questions for the Owner
+## Owner Answers (2026-12-14)
 
-These come from the independent review and touch the premises of decisions the owner already made. They are recorded, not decided here.
+The independent review raised four questions touching the premises of decisions 2 and 3. The owner answered them; the sections above are updated to match.
 
-1. **`Block` and non-block callables.** A user `Value subclass: Thunk` that defines `value`/`value:` works today with `true ifTrue:`, `nil ifNil:`, `true and:`, `Dictionary collect:`, `Interval do:` and `Result map:`; ADR 0132 described sending `value` to a non-fun callable as intended (it is Superseded by ADR 0133, which removed the actor fold; cited here as history, 0133 as the current text), and ADR 0025 principle 4 is structural typing. **Measured with a user `Thunk` answering `value`/`value:`:** these work: `true ifTrue:`, `true and:`, `Dictionary collect:`, `Interval do:`, `Result map:`; these fail: `nil ifNil: thunk` raises `badfun`, and `#(1, 2) do:`/`collect:` and `Interval collect:` raise `function_clause`. The `value` protocol is therefore already inconsistent today. An `is_function` guard breaks that idiom. Either (a) callables are blocks only: `is_function`, a breaking change, with the ADR 0025 amendment above; or (b) the `value` protocol is supported: no `Block` guard, and a non-callable raises where `value` is sent (a use-site message, not an entry guard). This ADR does not choose; BT-6187 is gated on it.
-2. **Call-site-lowered rows (2a).** The callee guard misses list ops with a non-literal callable, the nil conditionals, operators and intrinsics. Confirm that the emitters also emit the check from the same table, or scope those rows out (see 5).
-3. **Re-measurement.** The cost numbers cited for decision 2 may be compiler-folded (Cost measurement caveat). Decision 2 is recorded as decided; the numbers are re-taken in phase 1. If the opaque-argument cost is materially higher, does the owner want the threshold in decision 10 changed, or the decision revisited?
-4. **BT-6187's 44 vs the probe's 40.** Which four methods does BT-6187 add?
-5. **Call-site emission (2a).** About 28 of the 40 block rows are list-op call sites lowered by `non_literal_callable_doc`; the callee guard never sees them. This is a proposal that extends decision 2: emit the same table-driven check at those emission sites. It is larger than a callee prologue and decision 2's wording does not cover it. The owner decides: extend decision 2, or scope those rows out.
+1. **`Block` parameters accept real blocks only.** A stdlib parameter typed `Block` is guarded with `is_function` (arity stays out of it). This is a deliberate breaking change for methods where a `value`-answering object works today; they are listed in Consequences, with migration advice. The ADR 0025 amendment (structural typing does not extend to `Block`-typed stdlib parameters) is written under Related ADRs and Amendments. BT-6187 is no longer gated.
+2. **Call sites emit the same check, from the same table** (2a). This extends decision 2. Wording and shape are identical on both paths.
+3. **Re-measurement.** Decision 2 stands. Phase 1 re-measures with opaque arguments. If the cost is materially above the cited numbers, **phase 1 reports back before any class migrates**. No threshold change now.
+4. **BT-6187's 44 methods versus the probe's 40 raw rows** is an implementation task, not an owner decision: phase 1 reconciles the two lists and records the extra methods.
 
 ## Prior Art
 
@@ -350,8 +356,9 @@ See Steelman C. Deferred, not foreclosed.
 * A new codegen path in every stdlib method head. Each guard adds code size and a clause to read in `.core` output.
 * `perform:` with a non-Symbol, and arithmetic with a non-number, change from `argument_error`/`badarith`-wrapped `type_error` to the new `type_error` message. Code that matched the old message text breaks; code that matched `TypeError` does not. Each PR lists it.
 * Unions, protocols, tagged-map classes and `Character` stay unchecked or hand-checked, so the result is still a mixed state. The exemption table and "no generated guard" table are the honest record of that.
-* The entry guard does not reach call-site-lowered operators and intrinsics (2a), so a second emission site (the operator and intrinsic emitters) is needed for those rows.
+* The check has two emission points (callee prologue and call-site emitters, 2a), each a place to keep identical to the shared table; the conformance test compares them.
 * Enforcing declared types exposes declarations that are narrower than the methods' real contract; fixing them is extra work in every class PR.
+* **Breaking change for `value`-answering objects passed as blocks.** A user object that answers `value`/`value:` works today with `true ifTrue:`, `true and:`, `Dictionary collect:`, `Interval do:` and `Result map:` (measured with a `Thunk` class; `nil ifNil:`, `#(1, 2) do:`/`collect:` and `Interval collect:` already fail with `badfun`/`function_clause`). With a `Block` guard these raise `type_error`. Migration advice for users: wrap the object in a block, `[thunk value]` (or `[:x | thunk value: x]`). The migrating PR for each affected class lists the methods in its description and changelog.
 * ADR 0025 gets a real amendment (decision 7), not a sentence.
 
 ### Neutral
@@ -364,8 +371,8 @@ See Steelman C. Deferred, not foreclosed.
 
 Phases, each a separate PR set under the BT-6065 epic:
 
-1. **Generator and plumbing (size L).** `RoutingRow::argument_check`, the `Number` entry, `beamtalk_error:raise_arg_type/6`, the Rust/Erlang conformance fixture for the message, and the method-head prologue emitter and a `.core`-diff test (the prologue is not built through `ThreadedIr`), the valid-value and wrong-value ratchet tests, the coverage-split probe column, the opaque-argument re-measurement, and the ADR 0025 amendment. Generation goes through the `Document`/`form` API; no `format!`. No stdlib class migrates.
-2. **BT-6187 (L).** Non-block where a block is expected, 44 methods (40 raw probe rows); gated on Open Question 1.
+1. **Generator and plumbing (size L).** Includes the call-site emitters of 2a (`non_literal_callable_doc`, the `ifNil:` family, `%`/`**`/`++`, `perform:`, `perform:withArguments:`, `valueWithArguments:`, `whileTrue:`/`whileFalse:`), the entry-versus-call-site conformance test, the opaque-argument re-measurement (report back to the owner before any class migrates if cost is materially above the cited numbers), and the BT-6187 list reconciliation (44 methods versus 40 probe rows; record the extra methods). `RoutingRow::argument_check`, the `Number` entry, `beamtalk_error:raise_arg_type/6`, the Rust/Erlang conformance fixture for the message, and the method-head prologue emitter and a `.core`-diff test (the prologue is not built through `ThreadedIr`), the valid-value and wrong-value ratchet tests, the coverage-split probe column, the opaque-argument re-measurement, and the ADR 0025 amendment. Generation goes through the `Document`/`form` API; no `format!`. No stdlib class migrates.
+2. **BT-6187 (L).** Non-block where a block is expected, 44 methods (40 raw probe rows); not gated.
 3. **BT-6188 (M).** `badarith` in `Integer`/`Float`, 12 methods, hot-path measurement.
 4. **BT-6189 (M).** `badarg`, `function_clause`, `badmap`, 13 methods.
 5. **Wording and accepted-by-mistake rows (M each, per class).** String, Binary, Set, DateTime, Duration, Uuid, and the rest. This step re-words all 143 "correct" rows (25 helper-name messages plus the 118 old-wording ones), alongside the 82 inconsistent rows.
@@ -388,7 +395,7 @@ No source migration for users. Behavioural changes, each stated in the migrating
 
 ## Related ADRs and Amendments
 
-* **ADR 0025 (Gradual Typing and Protocols, Implemented).** Needs a real amendment (decision 7): a carve-out from amendment §1 and principle 4. Annotations remain warnings for user code.
+* **ADR 0025 (Gradual Typing and Protocols, Implemented).** Needs a real amendment (decision 7), to be added to ADR 0025 when phase 1 lands. Proposed text: *"Amendment (ADR 0160): declared parameter types of stdlib methods are enforced where the method is entered, in the callee or at a call site that bypasses it; a miss raises `type_error` instead of falling back to a dynamic send, and this is a carve-out from amendment §1. Structural typing (principle 4) does not extend to `Block`-typed stdlib parameters: only a real block is accepted. Annotations on user classes remain warnings."*
 * **ADR 0116 (Number-on-the-left arithmetic coercion).** Cited: `Number` parameters with reflected hooks stay unguarded; about 28 `*FromNumber:` DNU rows are designed behaviour.
 * **ADR 0133 (supersedes ADR 0132, callee-side threaded entry points).** Cited: the list-op lowering of non-literal callables (`non_literal_callable_doc`) cites it (see its doc comment); bears on the `Block` question and on the call-site emission proposal (2a).
 * **ADR 0066 (open-class extension methods).** Cited: extensions compile unguarded (decision 8).
