@@ -316,13 +316,6 @@ The independent review raised four questions touching the premises of decisions 
 * **BEAM veteran:** "Erlang has no checks either."
 * **Rebuttal:** 143 hand-written checks exist and still disagree on wording (25 quote helpers); 65 raw errors and 63 internal-selector DNUs show hand-writing does not scale to 1081 parameters.
 
-### Alternative D: accept the `value` protocol for `Block` parameters (rejected, strict first)
-
-* **Smalltalk purist:** "Anything that answers `value` is a block; `true and: aThunk` works in Pharo. A nominal `Block` guard throws away duck typing."
-* **Language designer:** "One protocol, no breaking change, and ADR 0025's structural principle stays intact."
-* **Newcomer / Smalltalker migrating code:** "I do not want to learn to wrap my objects."
-* **Rebuttal:** the protocol is already inconsistent (`nil ifNil: thunk` fails today), and strict-first can be loosened later without breaking anyone, where the reverse cannot. `asBlock` (BT-6200) gives the explicit bridge.
-
 ### Alternative C: also check user-defined classes (rejected for now)
 
 * **Language designer:** "One rule for stdlib and user code is more composable; a typed language should mean what it says."
@@ -330,6 +323,13 @@ The independent review raised four questions touching the premises of decisions 
 * **Operator:** "Fail at the callee, not three frames later."
 * **Smalltalk purist:** "Against; annotations are advice."
 * **Tension:** language designers and operators favour C, Smalltalkers and newcomers migrating dynamic code favour the stdlib-only rule. Decision 8 picks stdlib-only because the cost and the semantic change fall on code we cannot measure; C is a one-flag follow-up.
+
+### Alternative D: accept the `value` protocol for `Block` parameters (rejected, strict first)
+
+* **Smalltalk purist:** "Anything that answers `value` is a block; `true and: aThunk` works in Pharo. A nominal `Block` guard throws away duck typing."
+* **Language designer:** "One protocol, no breaking change, and ADR 0025's structural principle stays intact."
+* **Newcomer / Smalltalker migrating code:** "I do not want to learn to wrap my objects."
+* **Rebuttal:** the protocol is already inconsistent (`nil ifNil: thunk` fails today), and strict-first can be loosened later without breaking anyone, where the reverse cannot. `asBlock` (BT-6200) gives the explicit bridge.
 
 ## Alternatives Considered
 
