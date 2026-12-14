@@ -1103,7 +1103,7 @@ test-cache-keys:
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
     @python3 scripts/ci/bt-ci ci-table check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status test_lint_retired_syntax ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status test_lint_retired_syntax ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest test_package_deps_bump
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without

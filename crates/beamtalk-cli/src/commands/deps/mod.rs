@@ -20,6 +20,7 @@ pub mod cli;
 pub mod git;
 pub mod graph;
 pub mod lockfile;
+pub mod outdated;
 pub mod path;
 pub mod registry;
 mod snapshot;

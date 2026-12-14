@@ -1363,6 +1363,8 @@ count := 0
 [:x | temp := x * 2. temp + 1]
 ```
 
+**Passing a non-block callable (`asBlock`).** A `Block`-typed stdlib parameter accepts a real block only (ADR 0160); an object that merely answers `value:` is rejected with `type_error`. Wrap it, `[thunk value]` or `[:x | memo value: x]`, or convert it with `asBlock` (BT-6200): `#(1, 2, 3) collect: #squared asBlock`, `#(5, 5, 6) collect: memo asBlock`. `Symbol>>asBlock` answers `[:x | x perform: self]` and raises `type_error` for a non-unary selector; `Object>>asBlock` answers `[:x | self value: x]` and raises `type_error` at conversion time if the receiver does not understand `value:`; `Block>>asBlock` answers the block. `asBlock` is always one-argument; wrap a zero- or two-argument callable by hand.
+
 **Scoping:** a variable first assigned inside a block is local to that block —
 `temp` above is invisible outside it — and nested blocks see their enclosing
 blocks' locals. Assigning a variable declared *outside* the block (a captured
