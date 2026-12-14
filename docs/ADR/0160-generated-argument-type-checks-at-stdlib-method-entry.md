@@ -89,7 +89,7 @@ The table is **not a new table**. Each row reuses the existing `Guard` for that 
 | `Pid`, `Port`, `Reference` | `is_pid`, `is_port`, `is_reference` | |
 | `Nil` / `UndefinedObject` | exact atom `nil` | |
 
-**Block arity is not tested.** `is_function(X, N)` would turn today's `arity_mismatch` (a correct structured error) into a `type_error`, and several methods accept blocks of more than one arity (`ifNotNil:`). Block arity keeps its existing error. A non-function is the only case the guard covers, and it is the 44-method raw-error group of BT-6187.
+**Block arity is not tested.** `is_function(X, N)` would turn today's `arity_mismatch` (a correct structured error) into a `type_error`, and several methods accept blocks of more than one arity (`ifNotNil:`). Block arity keeps its existing error. A non-function is the only case the guard covers, and it is the block group of BT-6187 (44 methods in its scope; 40 raw-error probe rows, see below).
 
 **No generated guard:**
 
@@ -103,7 +103,7 @@ The table is **not a new table**. Each row reuses the existing `Guard` for that 
 | Value classes the compiler cannot prove sealed | a subclass instance must match, which needs a kind-of lookup |
 | `Array`, `Set`, `Bag`, `Interval`, `Result`, `DateTime`, ... | tagged maps (`wrap_class_tag_test` shape); `maps:get/3` is not guard-safe. Hand-written checks stay; revisit once a guard-safe tag test exists. |
 
-The `Block` and `Integer`/`Number`/`String`/`List`/`Dictionary`/`Symbol` rows cover essentially the whole raw-error list: of the 65 raw errors, 44 are blocks (BT-6187), 12 are `badarith` on `Integer`/`Number` (BT-6188), and 13 are `badarg`, `function_clause` and `badmap` on `List`/`Symbol`/`Integer`/`Dictionary` (BT-6189).
+The `Block` and `Integer`/`Number`/`String`/`List`/`Dictionary`/`Symbol` rows cover essentially the whole raw-error list: the 65 raw errors split 40 + 12 + 13. The 40 are block parameters (BT-6187): 26 `function_clause` (the 30 less 4 `String padLeft:`/`padRight:` rows), 12 `badfun` and 2 `case_clause`. The 12 are `badarith` on `Integer`/`Number` (BT-6188). The 13 are 8 `badarg`, 4 `String` pad `function_clause` and 1 `badmap` (BT-6189). BT-6187 is scoped at 44 methods (the owner's figure). The probe shows 40 raw rows for block parameters, and this ADR does not reconcile the difference; the BT-6187 PR should state which four methods it adds. The per-PR ratchet uses probe rows, not method counts.
 
 ### 4. One run-time wording, raised as `type_error` (owner)
 
@@ -207,7 +207,7 @@ The three non-negotiables for an exemption: it is per parameter (never per metho
 
 Migrate **class by class**, in order of raw-error count (largest first), with the probe as the conformance test:
 
-1. **Non-block where a block is expected: 44 methods (BT-6187).** `List`, `Collection`, `Dictionary`, `Interval`, `Array`, `Tuple`, `Block whileTrue:`/`whileFalse:`, `Object`/`UndefinedObject` conditional blocks (the deferred-check part). Needs `is_function` and the evaluation-site raise. Largest user-visible win: `function_clause` stops reading as a Beamtalk bug.
+1. **Non-block where a block is expected: 44 methods, 40 raw probe rows (BT-6187).** `List`, `Collection`, `Dictionary`, `Interval`, `Array`, `Tuple`, `Block whileTrue:`/`whileFalse:`, `Object`/`UndefinedObject` conditional blocks (the deferred-check part). Needs `is_function` and the evaluation-site raise. Largest user-visible win: `function_clause` stops reading as a Beamtalk bug.
 2. **`badarith` in `Integer` and `Float` arithmetic: 12 (BT-6188).** `div:`, `%`, `bitAnd:`/`bitOr:`/`bitXor:`/`bitShift:`, `gcd:`/`lcm:`, `roundTo:`/`truncateTo:`. Hottest paths: this PR carries the strictest measurement.
 3. **`badarg`, `function_clause` and `badmap`: 13 (BT-6189).** `**`, `atan2:`, `perform:`, `valueWithArguments:`, `asIntegerRadix:`, `String padLeft:`/`padRight:`, `Tuple` constructors, `Dictionary merge:`.
 4. **Wording-only and accepted-by-mistake rows** (82 inconsistent, 25 helper-name, the non-exempt accepted rows), class by class: `String`, `Binary`, `Set`, `DateTime`, `Duration`, `Uuid`, ...
@@ -321,7 +321,7 @@ See Steelman C. Deferred, not foreclosed.
 Phases, each a separate PR set under the BT-6065 epic:
 
 1. **Generator and plumbing (size L).** `RoutingRow::argument_check`, the `Number` entry, `beamtalk_error:raise_arg_type/5`, the Rust/Erlang conformance fixture for the message, the `unchecked` pragma and `lint-unchecked-params`, `lint-generated-arg-checks`, a `generate_argument_guards` compile option set for stdlib builds, and `ThreadedIr` coverage so a guarded function head does not disturb state threading (the guard is in the function head, before any state is threaded; verify with `just verify-threaded-ir`). Generation goes through the `Document`/`form` API; no `format!`. No stdlib class migrates.
-2. **BT-6187 (L).** Non-block where a block is expected, 44 methods, and the deferred check for lazy conditionals.
+2. **BT-6187 (L).** Non-block where a block is expected, 44 methods (40 raw probe rows), and the deferred check for lazy conditionals.
 3. **BT-6188 (M).** `badarith` in `Integer`/`Float`, 12 methods, hot-path measurement.
 4. **BT-6189 (M).** `badarg`, `function_clause`, `badmap`, 13 methods.
 5. **Wording and accepted-by-mistake rows (M each, per class).** String, Binary, Set, DateTime, Duration, Uuid, and the rest.
