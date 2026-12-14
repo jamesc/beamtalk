@@ -20,7 +20,7 @@
 /// Counter superclass             // => Actor
 /// Counter subclasses             // => #()
 /// Counter canUnderstand: #class  // => true
-/// Counter methods                // => #(count, increment)
+/// Counter methods                // => #(#count, #increment)
 /// ```
 abstract Object subclass: Behaviour
 
@@ -37,8 +37,8 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter name   // => Counter
-  /// Integer name   // => Integer
+  /// Counter name   // => #Counter
+  /// Integer name   // => #Integer
   /// ```
   sealed name -> Symbol => @primitive "className"
 
@@ -52,7 +52,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Integer >> #+) selector         // => +
+  /// (Integer >> #+) selector         // => #+
   /// (Integer >> #+) argumentCount    // => 1
   /// Integer >> #nonExistent          // => nil
   /// ```
@@ -162,7 +162,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter methods   // => #(count, increment)
+  /// Counter methods   // => #(#count, #increment)
   /// ```
   sealed methods -> List(Symbol) => @primitive "classLocalMethods"
 
@@ -223,7 +223,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter fieldNames   // => #(count)
+  /// Counter fieldNames   // => #(#count)
   /// ```
   sealed fieldNames -> List(Symbol) => @primitive "classFieldNames"
 
@@ -231,7 +231,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter allFieldNames   // => #(count)
+  /// Counter allFieldNames   // => #(#count)
   /// ```
   sealed allFieldNames -> List(Symbol) => @primitive "classAllFieldNames"
 
@@ -348,7 +348,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Integer protocols   // => #(Comparable, Printable)
+  /// Integer protocols   // => #(#Comparable, #Printable)
   /// ```
   sealed protocols -> List(Symbol) => @primitive "classProtocols"
 
@@ -363,7 +363,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// DateTime usedProtocols   // => #(Comparable)
+  /// DateTime usedProtocols   // => #(#Comparable)
   /// ```
   sealed usedProtocols -> List(Symbol) => @primitive "classUsedProtocols"
 

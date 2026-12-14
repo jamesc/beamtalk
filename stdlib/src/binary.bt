@@ -27,7 +27,7 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Binary serialize: 42) class name   // => Binary
+  /// (Binary serialize: 42) class name   // => #Binary
   /// ```
   class serialize: term :: Object -> Binary => self delegate
 

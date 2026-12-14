@@ -42,7 +42,7 @@
 /// ## Examples
 /// ```beamtalk
 /// i := Inspector on: (Point x: 3 y: 4)
-/// i kind            // => value
+/// i kind            // => #value
 /// i fields size     // => 2
 /// (i at: #x) unwrap subject   // => 3
 /// i path            // => #()
@@ -83,9 +83,9 @@ sealed typed Object subclass: Inspector
   /// ## Examples
   /// ```beamtalk
   /// aCounter := Counter spawn
-  /// (Inspector on: (Point x: 3 y: 4)) kind   // => value
-  /// (Inspector on: aCounter) kind            // => actor
-  /// (Inspector on: #(1, 2, 3)) kind          // => collection
+  /// (Inspector on: (Point x: 3 y: 4)) kind   // => #value
+  /// (Inspector on: aCounter) kind            // => #actor
+  /// (Inspector on: #(1, 2, 3)) kind          // => #collection
   /// ```
   kind -> Symbol => (Erlang beamtalk_inspector) kindOf: self
 
@@ -191,7 +191,7 @@ sealed typed Object subclass: Inspector
   /// ## Examples
   /// ```beamtalk
   /// child := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap
-  /// child parent kind   // => value
+  /// child parent kind   // => #value
   /// ```
   parent -> Inspector | Nil => (Erlang beamtalk_inspector) parentOf: self
 
@@ -200,7 +200,7 @@ sealed typed Object subclass: Inspector
   /// ## Examples
   /// ```beamtalk
   /// child := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap
-  /// child root kind   // => value
+  /// child root kind   // => #value
   /// ```
   root -> Inspector =>
     self parent isNil ifTrue: [self] ifFalse: [self parent root]
@@ -211,7 +211,7 @@ sealed typed Object subclass: Inspector
   /// ## Examples
   /// ```beamtalk
   /// child := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap
-  /// child path   // => #(x)
+  /// child path   // => #(#x)
   /// ```
   path -> List => (Erlang beamtalk_inspector) pathOf: self
 

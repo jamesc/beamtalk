@@ -248,7 +248,7 @@ ProtoObject subclass: Object
   ///
   /// ## Examples
   /// ```beamtalk
-  /// 42 inspect kind                  // => value
+  /// 42 inspect kind                  // => #value
   /// (Point x: 3 y: 4) inspect fields size   // => 2
   /// (Point x: 3 y: 4) printString    // => "Point(x: 3, y: 4)"  // the old inspect string
   /// ```
