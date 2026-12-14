@@ -964,13 +964,13 @@ mod tests {
         let json = r##"{"id":"m","value":["\"a\"","#foo",72,[105]],"value_type":"list","status":["done"]}"##;
         let resp: ReplResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.display_value(), "#(\"a\", #foo, 72, #(105))");
-        let json = r##"{"id":"m","value":[72,105],"value_type":"list","status":["done"]}"##;
+        let json = r#"{"id":"m","value":[72,105],"value_type":"list","status":["done"]}"#;
         let resp: ReplResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.display_value(), "#(72, 105)");
-        let json = r##"{"id":"m","value":[],"value_type":"list","status":["done"]}"##;
+        let json = r#"{"id":"m","value":[],"value_type":"list","status":["done"]}"#;
         let resp: ReplResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.display_value(), "#()");
-        let json = r##"{"id":"m","value":"\"x\"","value_type":"string","status":["done"]}"##;
+        let json = r#"{"id":"m","value":"\"x\"","value_type":"string","status":["done"]}"#;
         let resp: ReplResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.display_value(), "\"x\"");
     }

@@ -684,7 +684,10 @@ mod tests {
     fn value_array_of_small_integers_stays_a_list_bt_6223() {
         let v = serde_json::json!([72, 105]);
         assert_eq!(format_value(&v, OutputMode::Plain), "#(72, 105)");
-        assert_eq!(format_value(&serde_json::json!([]), OutputMode::Plain), "#()");
+        assert_eq!(
+            format_value(&serde_json::json!([]), OutputMode::Plain),
+            "#()"
+        );
     }
 
     #[test]
