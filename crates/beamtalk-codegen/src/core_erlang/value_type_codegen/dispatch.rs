@@ -345,7 +345,11 @@ impl CoreErlangGenerator {
         }
         // `generate_module` always seeds a hierarchy with the builtins; only a
         // generator constructed without one (`class_hierarchy: None`) has
-        // nothing to inherit from, so the reflection arm answers there.
+        // nothing to inherit from, so the reflection arm answers there. The
+        // same fallback applies to an ancestor missing from the hierarchy
+        // (e.g. an unloaded cross-package superclass): today only stdlib's
+        // `Behaviour` overrides the sealed `Object>>fieldNames`, so it is
+        // harmless, but a new override must be visible to this lookup.
         let inherited = self
             .class_hierarchy
             .as_ref()
@@ -391,30 +395,26 @@ impl CoreErlangGenerator {
         field_names_source: &FieldNamesSource,
         mod_name: &str,
     ) -> (Document<'static>, Document<'static>) {
-        let field_names_branch: Document<'static> =
-            if matches!(field_names_source, FieldNamesSource::Own) {
-                docvec![
-                    "        <'fieldNames'> when 'true' ->\n",
-                    "            call ",
-                    leaf::atom(mod_name.to_string()),
-                    ":'fieldNames'(Self)\n",
-                ]
-            } else if matches!(field_names_source, FieldNamesSource::Inherited) {
-                // No arm: the default arm delegates to the ancestor that defines it.
-                Document::Str("")
-            } else if is_value_class {
-                docvec![
-                    "        <'fieldNames'> when 'true' ->\n",
-                    "            ",
-                    super::super::primitives::field_names_doc("Self"),
-                    "\n",
-                ]
-            } else {
-                docvec![
-                    "        <'fieldNames'> when 'true' ->\n",
-                    "            []\n",
-                ]
-            };
+        let field_names_branch: Document<'static> = match field_names_source {
+            FieldNamesSource::Own => docvec![
+                "        <'fieldNames'> when 'true' ->\n",
+                "            ",
+                form::call(mod_name.to_string(), "fieldNames", [var("Self")]),
+                "\n",
+            ],
+            // No arm: the default arm delegates to the ancestor that defines it.
+            FieldNamesSource::Inherited => Document::Str(""),
+            FieldNamesSource::Default if is_value_class => docvec![
+                "        <'fieldNames'> when 'true' ->\n",
+                "            ",
+                super::super::primitives::field_names_doc("Self"),
+                "\n",
+            ],
+            FieldNamesSource::Default => docvec![
+                "        <'fieldNames'> when 'true' ->\n",
+                "            []\n",
+            ],
+        };
 
         let field_at_branch: Document<'static> = if is_value_class {
             docvec![
