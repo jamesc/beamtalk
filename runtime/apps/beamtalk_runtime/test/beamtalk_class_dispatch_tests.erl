@@ -2425,7 +2425,9 @@ test_class_and_metaclass_replies_agree() ->
     beamtalk_test_class:with_class(Pid, fun() ->
         lists:foreach(
             fun(Selector) ->
-                Via = send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, Selector, []) end),
+                Via = send_outcome(fun() ->
+                    beamtalk_class_dispatch:class_send(Pid, Selector, [])
+                end),
                 ViaMeta = send_outcome(fun() ->
                     beamtalk_class_dispatch:metaclass_send(Pid, Selector, [], Meta)
                 end),
