@@ -1238,9 +1238,10 @@ What differs from a Markdown page:
   Use `BUG: <one-line description>` when the example is right and the method is wrong, so a not-run
   count can be traced to the bugs behind it; otherwise say why it cannot run (`illustrative: ...`,
   `needs a second node`, `nondeterministic: ...`).
-- **`// =>` is the REPL display, not source form.** A symbol prints without its `#` (`// => temporary`),
-  strings inside a list print without quotes (`#(a, b)`), a list of printable code points prints as a
-  string, and a string containing `{` prints as `\{`. An example whose expected value is prose
+- **`// =>` is the REPL display, not source form.** Inside a collection, elements print in source form:
+  symbols with their `#` and strings quoted (`#(#a, "b")`), and a list of code points prints as a list of
+  integers. A symbol on its own currently prints without its `#` (`// => temporary`; BT-6228 changes
+  that), and a string containing `{` prints as `\{`. An example whose expected value is prose
   (`// => true or false`, `// => 0.0..1.0 float`) or abbreviated (`#(Actor, ...)`) either gets a
   checkable value or is marked not run.
 
