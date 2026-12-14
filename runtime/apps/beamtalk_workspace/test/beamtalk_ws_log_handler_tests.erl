@@ -103,6 +103,7 @@ level_filter_passes_at_threshold() ->
     ?assertMatch(#{level := <<"error">>}, Received2),
     beamtalk_ws_log_handler:unsubscribe().
 
+%% White-box: reads the log-subscriber table to check the row is removed when the subscriber dies; the handler has no public reader.
 subscriber_cleanup_on_death() ->
     %% Spawn a process that subscribes then exits
     Parent = self(),
@@ -199,6 +200,7 @@ resubscribe_does_not_leak_monitor_processes() ->
     ),
     ok = beamtalk_test_wait:until(fun() -> length(monitors_of(self())) =:= Before end).
 
+%% White-box: reads the log-subscriber table to get the monitor pid and check the row is removed; the handler has no public reader.
 unsubscribe_stops_monitor_process() ->
     beamtalk_ws_log_handler:subscribe(debug),
     [{_, debug, MonPid, 0}] = ets:lookup(beamtalk_ws_log_subscribers, self()),

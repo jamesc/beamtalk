@@ -343,6 +343,7 @@ receive_down(MRef) ->
     after 10000 -> error(no_down)
     end.
 
+%% White-box: plants the call-stack process-dictionary key a serving sync call sets, to test cycle detection without a real call chain.
 call_chain_cycle_is_still_detected(PeerNode) ->
     {Name, Pid} = start_named_counter(PeerNode, 0),
     Ref = {registered, Name, PeerNode},
@@ -357,5 +358,7 @@ call_chain_cycle_is_still_detected(PeerNode) ->
         stop_remote(PeerNode, Pid)
     end.
 
+%% White-box: puts back or erases the call-stack process-dictionary key the test planted.
 restore_call_stack(undefined) -> erase(?BT_CALL_STACK_KEY);
+%% White-box: puts back or erases the call-stack process-dictionary key the test planted.
 restore_call_stack(Old) -> put(?BT_CALL_STACK_KEY, Old).

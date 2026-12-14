@@ -75,6 +75,7 @@ eval_with_self_reuses_module_and_unloads_test_() ->
     {setup, fun compiler_setup/0, fun(_) -> ok end,
         {spawn, ?_test(eval_with_self_reuses_module_and_unloads())}}.
 
+%% White-box: reads the `'$beamtalk_inspector_eval_module'` process-dictionary key to pin that `eval_with_self` reuses one transient module and unloads it.
 eval_with_self_reuses_module_and_unloads() ->
     ?assertEqual(undefined, get('$beamtalk_inspector_eval_module')),
     ?assertEqual({ok, 1}, beamtalk_repl_eval:eval_with_self(1, <<"self">>)),
@@ -165,6 +166,7 @@ eval_with_self_pending_old_code_released_test_() ->
     {setup, fun compiler_setup/0, fun(_) -> ok end,
         {spawn, ?_test(eval_with_self_pending_old_code_released())}}.
 
+%% White-box: reads the `'$beamtalk_inspector_eval_module'` process-dictionary key to pin that pending old code is released.
 eval_with_self_pending_old_code_released() ->
     %% `self` is a fun: given a block it runs the block in a new process and
     %% returns `started`; given anything else it parks until told to go.

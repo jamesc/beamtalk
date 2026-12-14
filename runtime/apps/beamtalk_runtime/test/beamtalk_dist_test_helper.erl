@@ -190,6 +190,7 @@ start_test_global_pool(ChildClass, GlobalName, Max) ->
     supervisor:start_link(?MODULE, {global_pool, ChildClass, GlobalName, Max}).
 
 -doc false.
+%% White-box: plants the `'$beamtalk_child_class'` / `'$beamtalk_max_children'` / `'$beamtalk_max_children_state'` process-dictionary entries `dynamic_init/3` writes, for a stand-in pool supervisor.
 init({global_pool, ChildClass, GlobalName, Max}) ->
     put(?CHILD_CLASS_KEY, {ChildClass, test_counter, actor}),
     put(?MAX_CHILDREN_KEY, Max),

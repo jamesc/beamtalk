@@ -241,6 +241,7 @@ received_class(Class) ->
 %% The logs stream is named by the facade, so the WebSocket handler need not reach
 %% for `beamtalk_ws_log_handler`: subscribing registers the caller, unsubscribing
 %% removes it, and a repeat unsubscribe is harmless.
+%% White-box: reads the log-subscriber table to check the facade registers and removes the caller; the handler has no public reader.
 logs_stream_subscribes_and_unsubscribes_the_caller_test() ->
     Self = self(),
     ?assertEqual(ok, beamtalk_repl_subscriptions:subscribe_logs(warning)),

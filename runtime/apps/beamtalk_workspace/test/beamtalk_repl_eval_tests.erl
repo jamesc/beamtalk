@@ -2630,6 +2630,7 @@ class_name_binaries_filters_unrecognised_test() ->
 %% read from the worker pdict seed (`beamtalk_repl_shell:seed_session_context/3`).
 %% Subscribed with a fun handler so the veneer async dispatch invokes it and we
 %% can assert on the full typed event map.
+%% White-box: plants the `beamtalk_session_id` process-dictionary key that the worker seed writes and the announcement reads.
 announce_binding_changed_carries_session_id_test() ->
     ok = beamtalk_announcements:ensure_started(),
     Collector = self(),
@@ -2656,6 +2657,7 @@ announce_binding_changed_carries_session_id_test() ->
 
 %% Outside a shell-spawned worker (no pdict seed) sessionId degrades to nil
 %% rather than being omitted, so the typed field always exists.
+%% White-box: clears the `beamtalk_session_id` process-dictionary key to test the outside-a-worker case.
 announce_binding_changed_session_id_nil_outside_worker_test() ->
     ok = beamtalk_announcements:ensure_started(),
     erase(beamtalk_session_id),
