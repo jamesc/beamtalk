@@ -121,7 +121,8 @@ sealed typed Number subclass: Integer
   /// 2 ** -1       // => 0.5
   /// 4 ** 0.5      // => 2.0
   /// ```
-  ** other :: Number -> Number => @primitive
+  /// unchecked(other): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  ** other :: Number -> Number @unchecked(other) => @primitive
 
   // === Comparison ===
 
@@ -348,7 +349,8 @@ sealed typed Number subclass: Integer
   /// The start (the receiver) must be an Integer: only `Integer` defines
   /// `to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both
   /// the pure and the inlined counted-loop path (BT-5235, BT-5215).
-  to: end :: Integer do: block :: Block(Integer, Object) -> Nil =>
+  /// unchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  to: end :: Integer do: block :: Block(Integer, Object) -> Nil @unchecked(end) =>
     (end isKindOf: Number) ifFalse: [
       ^TypeError signal: "Interval limit must be a number"
     ]
@@ -384,7 +386,9 @@ sealed typed Number subclass: Integer
   /// The start (the receiver) must be an Integer: only `Integer` defines
   /// `to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`
   /// on both the pure and the inlined counted-loop path (BT-5235, BT-5215).
-  to: end :: Integer by: step :: Number do: block :: Block(Number, Object) -> Nil =>
+  /// unchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  /// unchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  to: end :: Integer by: step :: Number do: block :: Block(Number, Object) -> Nil @unchecked(end) @unchecked(step) =>
     (step isKindOf: Number) ifFalse: [
       ^TypeError signal: "Interval step must be a number"
     ]
@@ -409,7 +413,8 @@ sealed typed Number subclass: Integer
   /// ```beamtalk
   /// 1 to: 10   // => (1 to: 10)
   /// ```
-  to: stop :: Integer -> Interval =>
+  /// unchecked(stop): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  to: stop :: Integer -> Interval @unchecked(stop) =>
     (stop isKindOf: Integer) ifFalse: [
       ^TypeError signal: "Interval limit must be an Integer"
     ]
@@ -427,7 +432,9 @@ sealed typed Number subclass: Integer
   /// ```beamtalk
   /// 1 to: 10 by: 2   // => (1 to: 10 by: 2)
   /// ```
-  to: stop :: Integer by: step :: Integer -> Interval =>
+  /// unchecked(stop): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  /// unchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
+  to: stop :: Integer by: step :: Integer -> Interval @unchecked(stop) @unchecked(step) =>
     (step isKindOf: Integer) ifFalse: [
       ^TypeError signal: "Interval step must be an Integer"
     ]

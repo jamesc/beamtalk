@@ -873,26 +873,26 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:True=true"
     self assert: out equals: expected
 
-  /// Integer `timesRepeat:`, parameter `block` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Integer is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Integer `timesRepeat:`, parameter `block` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Integer is migrated, so a non-block now raises type_error.
   testIntegerTimesRepeatP1WithUserObjectImpl =>
     recv := self id: 5
     x0 := self id: (ArgRatchetThunk new)
     call := [recv timesRepeat: x0]
-    out := self describeValue: call
-    expected := "ok:UndefinedObject=nil"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Integer `to:do:`, parameter `block` :: `Block(Integer, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Integer is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Integer `to:do:`, parameter `block` :: `Block(Integer, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Integer is migrated, so a non-block now raises type_error.
   testIntegerToDoP2WithUserObjectImpl =>
     recv := self id: 5
     x0 := self id: 10
     x1 := self id: (ArgRatchetThunk new)
     call := [recv to: x0 do: x1]
-    out := self describeValue: call
-    expected := "ok:UndefinedObject=nil"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Integer `to:by:do:`, parameter `block` :: `Block(Number, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Integer is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Integer `to:by:do:`, parameter `block` :: `Block(Number, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Integer is migrated, so a non-block now raises type_error.
   testIntegerToByDoP3WithUserObjectImpl =>
     recv := self id: 5
     x0 := self id: 10
@@ -904,8 +904,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
         by: x1
         do: x2
     ]
-    out := self describeValue: call
-    expected := "ok:UndefinedObject=nil"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Interval `do:`, parameter `block` :: `Block(Integer, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Interval is on the argument-guard allowlist the regenerated test pins type_error.
@@ -913,8 +913,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: (1 to: 5)
     x0 := self id: (ArgRatchetThunk new)
     call := [recv do: x0]
-    out := self describeValue: call
-    expected := "ok:UndefinedObject=nil"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Interval `collect:`, parameter `block` :: `Block(Integer, R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Interval is on the argument-guard allowlist the regenerated test pins type_error.
