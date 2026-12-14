@@ -50,7 +50,8 @@ sealed typed Number subclass: Integer
   /// 3 + 4         // => 7
   /// -1 + 1        // => 0
   /// ```
-  + other :: Number -> Integer => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 + aMoney`), so `Number` is not narrowed to a primitive number.
+  + other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Subtract an integer from the receiver.
   ///
@@ -59,7 +60,8 @@ sealed typed Number subclass: Integer
   /// 10 - 3        // => 7
   /// 0 - 5         // => -5
   /// ```
-  - other :: Number -> Integer => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 - aMoney`), so `Number` is not narrowed to a primitive number.
+  - other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Multiply the receiver by an integer.
   ///
@@ -68,7 +70,8 @@ sealed typed Number subclass: Integer
   /// 6 * 7         // => 42
   /// -3 * 4        // => -12
   /// ```
-  * other :: Number -> Integer => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 * aMoney`), so `Number` is not narrowed to a primitive number.
+  * other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Divide the receiver by a number (float division).
   ///
@@ -80,7 +83,8 @@ sealed typed Number subclass: Integer
   /// 10 / 3        // => 3.3333333333333335
   /// 42 / 7        // => 6.0
   /// ```
-  / other :: Number -> Float => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 / aMoney`), so `Number` is not narrowed to a primitive number.
+  / other :: Number -> Float @unchecked(other) => @primitive
 
   /// Integer (truncating) division of the receiver by another integer.
   ///
@@ -128,7 +132,8 @@ sealed typed Number subclass: Integer
   /// 42 =:= 42       // => true
   /// 1 =:= 2         // => false
   /// ```
-  =:= other :: Number -> Boolean => @primitive
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  =:= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test strict inequality with another integer.
   ///
@@ -137,7 +142,8 @@ sealed typed Number subclass: Integer
   /// 1 =/= 2         // => true
   /// 42 =/= 42       // => false
   /// ```
-  =/= other :: Number -> Boolean => @primitive
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  =/= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test inequality with another integer.
   ///
@@ -146,7 +152,8 @@ sealed typed Number subclass: Integer
   /// 1 /= 2        // => true
   /// 42 /= 42      // => false
   /// ```
-  /= other :: Number -> Boolean => @primitive
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  /= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than another integer.
   ///
@@ -155,7 +162,8 @@ sealed typed Number subclass: Integer
   /// 1 < 2         // => true
   /// 5 < 3         // => false
   /// ```
-  < other :: Number -> Boolean => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 < aMoney`), so `Number` is not narrowed to a primitive number.
+  < other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is greater than another integer.
   ///
@@ -164,7 +172,8 @@ sealed typed Number subclass: Integer
   /// 5 > 3         // => true
   /// 1 > 2         // => false
   /// ```
-  > other :: Number -> Boolean => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 > aMoney`), so `Number` is not narrowed to a primitive number.
+  > other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than or equal to another integer.
   ///
@@ -173,7 +182,8 @@ sealed typed Number subclass: Integer
   /// 1 <= 2        // => true
   /// 3 <= 3        // => true
   /// ```
-  <= other :: Number -> Boolean => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 <= aMoney`), so `Number` is not narrowed to a primitive number.
+  <= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is greater than or equal to another integer.
   ///
@@ -182,7 +192,8 @@ sealed typed Number subclass: Integer
   /// 5 >= 3        // => true
   /// 3 >= 3        // => true
   /// ```
-  >= other :: Number -> Boolean => @primitive
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 >= aMoney`), so `Number` is not narrowed to a primitive number.
+  >= other :: Number -> Boolean @unchecked(other) => @primitive
 
   // === Sign and magnitude ===
 

@@ -10,3 +10,5 @@
 # It ships EMPTY (BT-6207): no class is guarded, so generated `.core` is
 # unchanged. `native:` actors (Subprocess, ReactiveSubprocess) are out of v1
 # and must not be listed.
+Integer
+Float
