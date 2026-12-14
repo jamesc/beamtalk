@@ -142,9 +142,7 @@ impl CoreErlangGenerator {
             self.with_call_site_arg_checks(
                 "Block",
                 "ensure:",
-                Self::extract_block_literal(receiver)
-                    .is_none()
-                    .then_some(block_var.as_str()),
+                Self::receiver_name_for_check(receiver, &block_var),
                 &[(0, &cleanup_var)],
                 protected,
             )

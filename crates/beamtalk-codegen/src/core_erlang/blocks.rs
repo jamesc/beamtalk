@@ -86,6 +86,19 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// The variable a call-site argument check names its receiver by (ADR 0160
+    /// decision 4): `None` for a literal block, which is exactly a `Block`,
+    /// otherwise the variable the receiver is bound to, so the error reads
+    /// `class_of(receiver)`.
+    pub(super) fn receiver_name_for_check<'a>(
+        receiver: &Expression,
+        bound: &'a str,
+    ) -> Option<&'a str> {
+        Self::extract_block_literal(receiver)
+            .is_none()
+            .then_some(bound)
+    }
+
     /// The captured locals `block` writes (empty for a block that only reads
     /// its captures). Centralised here so `generate_block`,
     /// `generate_erlang_interop_block` and the inline-block sites use identical
