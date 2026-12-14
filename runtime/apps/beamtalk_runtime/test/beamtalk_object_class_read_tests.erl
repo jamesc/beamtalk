@@ -45,6 +45,7 @@ with_registry(Fun) ->
 %% self() branches
 %%====================================================================
 
+%% White-box: plants the `beamtalk_class_name` / `beamtalk_class_superclass` process-dictionary keys that the `self()` branches of `class_name_safe` read.
 self_branches_read_the_process_dictionary_test() ->
     OldName = put(beamtalk_class_name, 'ReadSelfClass'),
     OldSuper = put(beamtalk_class_superclass, 'ReadSelfSuper'),
@@ -60,6 +61,7 @@ self_branches_read_the_process_dictionary_test() ->
         restore(beamtalk_class_superclass, OldSuper)
     end.
 
+%% White-box: clears the `beamtalk_class_name` process-dictionary key to test a `self()` with no class identity.
 reflection_class_name_self_without_identity_is_not_found_test() ->
     Old = erase(beamtalk_class_name),
     try

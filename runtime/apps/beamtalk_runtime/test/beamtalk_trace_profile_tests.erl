@@ -52,6 +52,7 @@ setup() ->
     ok = beamtalk_trace_store:disable_stats(),
     ok = beamtalk_trace_store:clear().
 
+%% White-box: erases the `'$beamtalk_trace_id'` / `'$beamtalk_span_id'` process-dictionary keys that dispatch propagates, so no causal context leaks into the next test.
 cleanup(_) ->
     try
         ok = beamtalk_trace_store:disable(),
@@ -98,6 +99,7 @@ restores_off() ->
     ?assertMatch([#{calls := 1}], Rows),
     ?assertNot(beamtalk_trace_store:stats_enabled()).
 
+%% White-box: reads the class-stats table directly to check the entry survives a second enable; the public reader is gated by the same flag.
 already_on_stays_on() ->
     ok = beamtalk_trace_store:enable_stats(),
     [send(probe) || _ <- lists:seq(1, 3)],
@@ -214,7 +216,7 @@ dead_process_releases() ->
         {'DOWN', Mon, process, Pid, _} -> ok
     end,
     %% The store handles its `'DOWN'` before it answers this call.
-    _ = sys:get_state(beamtalk_trace_store),
+    ok = beamtalk_test_wait:sync(beamtalk_trace_store),
     ?assertNot(beamtalk_trace_store:stats_enabled()).
 
 manual_enable_pins() ->
@@ -273,7 +275,7 @@ restart_store() ->
                 end
             end)
     end,
-    _ = sys:get_state(beamtalk_trace_store),
+    ok = beamtalk_test_wait:sync(beamtalk_trace_store),
     ?assertNotEqual(Old, whereis(beamtalk_trace_store)).
 
 kill_store() ->

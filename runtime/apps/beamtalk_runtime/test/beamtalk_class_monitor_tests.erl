@@ -174,6 +174,7 @@ watch_armed(ClassName, Pid) ->
 %% What the registered monitor was doing when a wait for it expired, as a list
 %% of lines (EUnit truncates deeply nested terms). Its own event log shows
 %% whether it saw the 'DOWN', with which reason, and what it did about it.
+%% White-box: reads the monitor's gen_server state for the failure dump only; it exports just `watch/2` / `unwatch/1`.
 monitor_diagnostics() ->
     case whereis(beamtalk_class_monitor) of
         undefined ->
@@ -235,6 +236,7 @@ is_watched(Pid) ->
     maps:is_key(Pid, Watched).
 
 %% How many monitor refs the registered monitor holds for ClassName.
+%% White-box: reads the monitor's gen_server state (monitor refs); the monitor exports just `watch/2` / `unwatch/1`.
 watch_count(ClassName) ->
     {state, _Max, _Window, _Watched, Refs, _History} = sys:get_state(beamtalk_class_monitor),
     length([R || R := N <- Refs, N =:= ClassName]).
@@ -414,6 +416,7 @@ early_death(ClassName, MetadataLookup, ExpectRestart, LivePid) ->
 %% BT-5046: crash history is dropped when the class is removed
 %%====================================================================
 
+%% White-box: reads the monitor's gen_server state (crash history); the monitor exports just `watch/2` / `unwatch/1`.
 unwatch_prunes_crash_history_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(#{monitor := MonPid}) ->
         [

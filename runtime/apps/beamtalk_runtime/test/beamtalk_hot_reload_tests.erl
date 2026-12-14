@@ -885,6 +885,7 @@ overlapping_reload_does_not_resume_a_failed_migration_test_() ->
 %% BT-5084 (review): reload A (older code) finishes and resumes the actor while
 %% reload B (newer code) is queued behind it. B's change must still run on the
 %% suspended actor, so the final state has B's shape and the actor is running.
+%% White-box: reads the test gen_server's state map (`migrated`) to pin which migration ran last; the state belongs to this module's own stand-in server.
 overlapping_reload_reruns_the_later_migration_test_() ->
     {timeout, 60, fun() ->
         {ok, Pid} = gen_server:start_link(?MODULE, #{v => 1}, []),
@@ -915,6 +916,7 @@ overlapping_reload_reruns_the_later_migration_test_() ->
 %% BT-5110 (item 4): the overlapping-reload retry branch, deterministically. An
 %% actor that is not suspended answers `change_code` with `unknown_system_msg`,
 %% exactly what a worker sees when another reload's resume wins the race.
+%% White-box: reads the test gen_server's state map (`migrated`) to pin that the retried change ran; the state belongs to this module's own stand-in server.
 change_retries_after_a_resume_won_the_race_test() ->
     {ok, Pid} = gen_server:start_link(?MODULE, #{v => 1}, []),
     try
@@ -927,6 +929,7 @@ change_retries_after_a_resume_won_the_race_test() ->
     end.
 
 %% BT-5110 (item 1): retries exhausted is not "suspended": the actor is running.
+%% White-box: reads the test gen_server's state map (`migrated`) to pin that no change ran; the state belongs to this module's own stand-in server.
 change_retries_exhausted_reports_not_suspended_test() ->
     {ok, Pid} = gen_server:start_link(?MODULE, #{v => 1}, []),
     try
@@ -1044,6 +1047,7 @@ try_change_code_crash_produces_exception_failure_test() ->
 %% onto new code sitting on top of its still-old-shaped state. Only a
 %% *successful* change_code may resume the pid now; a failed one leaves it
 %% suspended, state intact, inspectable via sys:get_state/1.
+%% White-box: reads the suspended stand-in server's state to pin that a failed change leaves it intact; the test is about sys:get_state still working on a suspended process.
 try_change_code_failure_leaves_actor_suspended_and_inspectable_test() ->
     {ok, Pid} = gen_server:start_link(?MODULE, #{v => 1}, []),
     try

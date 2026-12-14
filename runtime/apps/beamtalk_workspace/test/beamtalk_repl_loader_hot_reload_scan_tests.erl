@@ -57,6 +57,7 @@ parent_src(Fields) ->
 child_src() ->
     <<"HotScanParent subclass: HotScanChild\n  state: own :: Integer = 1\n">>.
 
+%% White-box: reads the stand-in actor's gen_server state to check which fields the hot reload migrated; the state is the thing under test.
 migrated(Pid, Field) ->
     maps:is_key(Field, sys:get_state(Pid)).
 
@@ -114,6 +115,7 @@ init(_) ->
 
 %% Remove the fake `native:` index row and kill every fake native process.
 %% Idempotent, so it is safe in both the test body and the `after` cleanup.
+%% White-box: reads the fake processes' dictionaries for `'$initial_call'` to pick out the fake natives to kill; no public reader.
 drop_fake_natives() ->
     ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_', '_'}),
     Fakes = [
@@ -133,6 +135,7 @@ drop_fake_natives() ->
         Fakes
     ).
 
+%% White-box: reads the fake processes' dictionaries for `'$initial_call'` to wait until the fake natives are up; no public reader.
 hot_reload_scan_test_() ->
     {timeout, 60,
         {setup, fun setup/0, fun teardown/1, fun(_) ->

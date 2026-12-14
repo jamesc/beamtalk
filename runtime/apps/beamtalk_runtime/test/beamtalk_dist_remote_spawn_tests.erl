@@ -92,6 +92,7 @@ remote_spawn_test_() ->
 
 %% BT-5861: the origin appends its `session_author()` as the target's last
 %% argument. The peer's target is replaced by one that records it.
+%% White-box: plants the `beamtalk_session_meta` process-dictionary entry that `session_author()` reads, to check the origin's author reaches the target.
 origin_author_reaches_target(PeerNode) ->
     register_counter_class(PeerNode),
     Key = bt5861_author,

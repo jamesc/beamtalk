@@ -57,6 +57,7 @@ disable_all_after_enabling_process_exits() ->
     ?assertNot(has_primary_filter(beamtalk_debug_class_Bt5022Class)),
     ?assertEqual([], beamtalk_logging_config:activeDebugTargets()).
 
+%% White-box: reads the debug-target table to wait for the dead actor's row to be pruned; `activeDebugTargets/0` is not used because it hides dead pids.
 dead_actor_is_pruned() ->
     beamtalk_logging_config:disableAllDebug(),
     Pid = beamtalk_test_proc:spawn_idle(),
@@ -83,6 +84,7 @@ stale_unwatch_keeps_monitor() ->
     beamtalk_test_wait:until(fun() -> ets:lookup(?TABLE, Pid) =:= [] end),
     beamtalk_test_wait:until(fun() -> not has_primary_filter(?ACTOR_FILTER) end).
 
+%% White-box: reads the watcher's gen_server state (a map keyed by watched pid) to pin that `disableAllDebug` demonitors; the unwatch cast is also ordered by this call.
 disable_all_demonitors() ->
     beamtalk_logging_config:disableAllDebug(),
     Pid = beamtalk_test_proc:spawn_idle(),
@@ -93,6 +95,7 @@ disable_all_demonitors() ->
     ?assertNot(maps:is_key(Pid, sys:get_state(beamtalk_debug_actor_watcher))),
     beamtalk_test_proc:stop(Pid).
 
+%% White-box: reads the debug-target table to check which actor rows remain after one actor dies; the public reader hides dead pids.
 filter_outlives_other_actors() ->
     beamtalk_logging_config:disableAllDebug(),
     A = beamtalk_test_proc:spawn_idle(),

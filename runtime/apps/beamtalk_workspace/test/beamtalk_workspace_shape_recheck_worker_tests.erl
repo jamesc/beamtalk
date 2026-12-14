@@ -65,6 +65,7 @@ handle_call_returns_error_for_unknown_request_test_() ->
 %% handle_info/2: unexpected messages are silently ignored
 %%====================================================================
 
+%% White-box: reads the worker's gen_server state to pin that the message left it `undefined`; the state is private and also serves as the barrier.
 handle_info_ignores_unexpected_messages_test_() ->
     {setup, fun worker_setup/0, fun worker_teardown/1, fun(_) ->
         [
@@ -101,6 +102,7 @@ code_change_returns_ok_test() ->
 %% handle_cast: leaf_change — worker survives even without the compiler stack
 %%====================================================================
 
+%% White-box: reads the worker's gen_server state to pin that the cast left it `undefined`; the state is private and also serves as the barrier.
 leaf_change_cast_worker_survives_test_() ->
     {setup, fun worker_setup/0, fun worker_teardown/1, fun(_) ->
         [
@@ -124,6 +126,7 @@ leaf_change_cast_worker_survives_test_() ->
 %% handle_cast: alias_change — worker survives even without the compiler stack
 %%====================================================================
 
+%% White-box: reads the worker's gen_server state to pin that the cast left it `undefined`; the state is private and also serves as the barrier.
 alias_change_cast_worker_survives_test_() ->
     {setup, fun worker_setup/0, fun worker_teardown/1, fun(_) ->
         [
@@ -142,6 +145,7 @@ alias_change_cast_worker_survives_test_() ->
 %% handle_cast: catch-all — unknown casts are silently dropped
 %%====================================================================
 
+%% White-box: reads the worker's gen_server state to pin that the cast left it `undefined`; the state is private and also serves as the barrier.
 unknown_cast_is_silently_dropped_test_() ->
     {setup, fun worker_setup/0, fun worker_teardown/1, fun(_) ->
         [

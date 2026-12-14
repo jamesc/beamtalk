@@ -38,6 +38,7 @@ inject_shell_worker(Shell, Worker, MonFun, Reply) ->
 
 -spec inject_shell_worker(pid(), pid(), fun((pid()) -> term()), term(), fun((term()) -> term())) ->
     ok.
+%% White-box: restore plumbing: installs a stand-in worker into the shell state; the shell has no public way to do so.
 inject_shell_worker(Shell, Worker, MonFun, Reply, StateFun) ->
     sys:replace_state(Shell, fun({SId, State, _W}) ->
         {SId, StateFun(State), {Worker, MonFun(Worker), Reply}}
@@ -53,6 +54,7 @@ tag, workspace_id, project_path, package_name, created_at, last_activity); the
 match fails loudly if the layout shifts. The server exposes no setter.
 """.
 -spec backdate_workspace_activity(pid(), non_neg_integer()) -> ok.
+%% White-box: edits the workspace-meta state's last-activity field; the server exposes no setter.
 backdate_workspace_activity(MetaPid, Seconds) ->
     {ok, Now} = beamtalk_workspace_meta:get_last_activity(),
     _ = sys:replace_state(MetaPid, fun(State) ->
@@ -72,6 +74,7 @@ generations) in place, if the server is running; a no-op otherwise. Best
 effort: a server that dies mid-reset is ignored.
 """.
 -spec clear_xref() -> ok.
+%% White-box: empties the xref tables in place; they are protected, so only the owner can clear them.
 clear_xref() ->
     case whereis(beamtalk_xref) of
         undefined ->

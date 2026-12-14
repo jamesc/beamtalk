@@ -117,6 +117,7 @@ worker_spec(Id, StartFn, Args) ->
 %% A fake supervisor process that answers `supervisor:which_children/1`
 %% (a plain `gen_server:call(Pid, which_children, infinity)`) with a fixed
 %% child list — used to deterministically exercise the `restarting` branch.
+%% White-box: plants the `'$initial_call'` process-dictionary marker that makes the fake process look like an OTP supervisor to the shim's probe.
 spawn_fake_supervisor(Children) ->
     spawn(fun() ->
         %% Plant the OTP supervisor marker so the shim's message-free probe
@@ -333,6 +334,7 @@ start_nav_class() ->
 %% True when `Pid` was started under `beamtalk_runtime_sup` (proc_lib records
 %% the starting supervisors, by registered name, in `$ancestors`).
 -spec under_runtime_sup(pid()) -> boolean().
+%% White-box: reads the process's `'$ancestors'` from its dictionary to check it runs under the runtime supervisor; no public reader.
 under_runtime_sup(Pid) ->
     case process_info(Pid, dictionary) of
         {dictionary, Dict} ->
@@ -509,6 +511,7 @@ from_wrong_type_is_type_error_test() ->
 %% process dictionary — the message-free probe `beamtalk_process_navigation` uses
 %% to recognise a supervisor. The fake supervisor plants this asynchronously, so
 %% a test that lists its children must wait for the marker first.
+%% White-box: reads the fake supervisor's `'$initial_call'` dictionary marker to wait until it is planted; no public reader.
 wait_until_supervisor(Pid) ->
     beamtalk_test_wait:until(fun() ->
         case erlang:process_info(Pid, dictionary) of
