@@ -8,8 +8,10 @@
 Actor subclass: CastStatementCounter
   state: n :: Integer = 0
   increment => self.n := self.n + 1
-  count => self.n
 // => "CastStatementCounter"
+
+CastStatementCounter >> count => self.n
+// => "CastStatementCounter>>count"
 
 c := CastStatementCounter spawn
 // => Actor(CastStatementCounter, _)
