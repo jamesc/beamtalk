@@ -36,27 +36,42 @@ MARKER = re.compile(r"<!--\s*retired-syntax:\s*(\S.*?)\s*-->")
 FENCE = re.compile(r"^(\s*)(`{3,})\s*([A-Za-z_-]*)")
 
 
-def mask(line):
+def mask(line, in_string=False):
     """Blank out double-quoted string contents and drop a `//` comment.
 
-    Returns (code, comment) where code keeps the quotes so a string still reads
-    as one token.
+    A string may span lines: `in_string` says the line starts inside one, and the third
+    result says whether it ends inside one. Returns (code, comment, in_string); `code`
+    keeps the quotes so a string still reads as one token.
     """
     out, i, n = [], 0, len(line)
+    if in_string:
+        j = i
+        while j < n and line[j] != '"':
+            j += 2 if line[j] == "\\" else 1
+        if j >= n:
+            return '"' + "_" * n, "", True
+        out.append('"' + "_" * j + '"')
+        i = j + 1
     while i < n:
         c = line[i]
-        if c == '"':
+        if c == "$":  # character literal: `$"` is not a string opener
+            out.append(line[i : i + 2])
+            i += 2
+        elif c == '"':
             j = i + 1
             while j < n and line[j] != '"':
                 j += 2 if line[j] == "\\" else 1
-            out.append('"' + "_" * max(0, j - i - 1) + '"')
+            if j >= n:
+                out.append('"' + "_" * (n - i - 1))
+                return "".join(out), "", True
+            out.append('"' + "_" * (j - i - 1) + '"')
             i = j + 1
         elif c == "/" and line[i : i + 2] == "//":
-            return "".join(out), line[i:]
+            return "".join(out), line[i:], False
         else:
             out.append(c)
             i += 1
-    return "".join(out), ""
+    return "".join(out), "", False
 
 
 _ITEM = re.compile(r"""^(?:-?\d[\w.]*|#[\w:]+|"_*"|\$.|[A-Za-z_]\w*|[#(\[{].*)$""")
@@ -64,7 +79,7 @@ _ITEM = re.compile(r"""^(?:-?\d[\w.]*|#[\w:]+|"_*"|\$.|[A-Za-z_]\w*|[#(\[{].*)$"
 
 def _list_no_commas(code):
     """`#(a b)`: two or more plain items (number, symbol, string, name, nested literal) with
-    no `,` or cons `|` between them. A keyword or operator makes it one expression: not judged."""
+    no `,` or cons `|` between them. A keyword, operator or unary send makes it one expression: not judged."""
     for m in re.finditer(r"#\(", code):
         depth, toks, cur, sep, closed = 1, [], "", False, False
         for c in code[m.end() :]:
@@ -83,7 +98,9 @@ def _list_no_commas(code):
             cur += c
         if closed and cur:
             toks.append(cur)
-        if closed and not sep and len(toks) >= 2 and all(_ITEM.match(t) for t in toks):
+        # a lowercase name after the first item is a unary send (`#(x size)`): one expression
+        unary = any(re.fullmatch(r"[a-z_]\w*", t) for t in toks[1:])
+        if closed and not sep and len(toks) >= 2 and all(_ITEM.match(t) for t in toks) and not unary:
             return True
     return False
 
@@ -152,7 +169,10 @@ OBJECT_STATE = Rule(
 
 def check_block(path, first_line, block):
     """Hits for one block of source lines; `first_line` is the 1-based number of its first line."""
-    hits, masked = [], [mask(ln) for ln in block]
+    hits, masked, in_str = [], [], False
+    for ln in block:
+        code, comment, in_str = mask(ln, in_str)
+        masked.append((code, comment))
     for off, (code, comment) in enumerate(masked):
         for r in RULES:
             kind, fn = r.check
@@ -174,7 +194,7 @@ def blocks_of(lines):
         fence, lang = m.group(2), m.group(3)
         marked = i > 0 and MARKER.search(lines[i - 1]) is not None
         j = i + 1
-        while j < n and not re.match(r"^\s*" + fence + r"\s*$", lines[j]):
+        while j < n and not re.match(r"^\s*`{" + str(len(fence)) + r",}\s*$", lines[j]):
             j += 1
         if lang == "beamtalk" and not marked:
             yield i + 2, lines[i + 1 : j]

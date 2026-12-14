@@ -12,6 +12,9 @@ on:
     paths:
       - '*.md'
       - 'docs/**'
+      - 'examples/*/AGENTS.md'
+      - 'crates/beamtalk-cli/templates/*'
+      - 'stdlib/src/*.bt'
       - 'scripts/ci/check_docs_refs.py'
       - 'scripts/ci/check_env_docs.py'
       - 'scripts/ci/docs-refs-allowlist.txt'

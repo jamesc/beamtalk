@@ -66,10 +66,26 @@ class Precision(unittest.TestCase):
         self.quiet("#(Actor(Counter, 0.500.0))")
         self.quiet("#()")
         self.quiet("#(1)")
+        self.quiet("#(x size)")
+        self.quiet("#(self name)")
 
     def test_retired_text_in_strings_and_comments_is_ignored(self):
         self.quiet('s := "it\'s printNl, \'x\', #(1 2)"')
         self.quiet("x := 1  // was printNl, 'x', classState:")
+
+    def test_multi_line_string_text_is_not_code(self):
+        self.quiet('s := "line one\nit\'s \'x\' printNl\nend"')
+
+    def test_code_after_a_multi_line_string_is_still_checked(self):
+        h = lint.scan_markdown("a.md", fenced('s := "a\nb" ++ \'x\''))
+        self.assertEqual([x.rule.id for x in h], ["single-quote-string"])
+
+    def test_double_quote_character_literal_does_not_open_a_string(self):
+        h = lint.scan_markdown("a.md", fenced("c := $\"  printNl"))
+        self.assertEqual([x.rule.id for x in h], ["print-nl"])
+
+    def test_longer_closing_fence(self):
+        self.assertEqual(lint.scan_markdown("a.md", "```beamtalk\nx := 1\n`````\ns := 'x'\n"), [])
 
     def test_symbols_and_map_with_symbol_keys(self):
         self.quiet("m := #{#x => 1, #y => 2}")
