@@ -1,0 +1,198 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Reusable workflow: release a Beamtalk package from a version bump (BT-6218).
+#
+# A package repo calls this on a push to main that changes beamtalk.toml, and on
+# workflow_dispatch (see docs/beamtalk-packages.md § Publishing for the caller).
+# The release goes through a PR: `beamtalk version X.Y.Z` on a branch, a PR,
+# merge. This workflow then
+#   1. checks that `[package] version` changed (push only), is X.Y.Z, and that
+#      the tag v<version> is free;
+#   2. creates the tag and a GitHub release with generated notes;
+#   3. adds the version to packages/<name>.toml in the registry on a branch,
+#      opens a PR there and enables auto-merge (squash); the registry's review
+#      gates the merge. If the version is already listed, no PR is opened.
+# It never pushes to a protected branch: the only push is the registry's
+# release/<name>-<version> branch, with REGISTRY_TOKEN (fine-grained, the
+# registry repo only, Contents and Pull requests read/write). Without that
+# secret it still tags and releases, and skips the registry PR with a notice.
+#
+# The decisions live in scripts/ci/package_release.py (tested by
+# scripts/ci/test_package_release.py); this file only runs it.
+name: Package release
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Branch or commit to release (default: the caller's ref)"
+        type: string
+        required: false
+        default: ""
+      dry-run:
+        description: "Show the tag step and the registry diff; write nothing"
+        type: boolean
+        required: false
+        default: false
+      tooling-ref:
+        description: "Tag of jamesc/beamtalk that holds scripts/ci/package_release.py; keep equal to the ref in `uses:`"
+        type: string
+        required: false
+        default: package-release-v1
+      registry-repository:
+        description: "The registry index repository"
+        type: string
+        required: false
+        default: jamesc/beamtalk-registry
+    secrets:
+      REGISTRY_TOKEN:
+        description: "Fine-grained token for the registry repo only: Contents and Pull requests read/write"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The caller must grant this too: a reusable workflow cannot exceed it.
+    permissions:
+      contents: write
+    env:
+      TOOL: .package-release-tooling/scripts/ci/package_release.py
+      DRY_RUN: ${{ inputs.dry-run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jamesc/beamtalk
+          ref: ${{ inputs.tooling-ref }}
+          path: .package-release-tooling
+          sparse-checkout: scripts/ci/package_release.py
+          persist-credentials: false
+
+      - name: Detect a version change
+        id: detect
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 "$TOOL" detect --before "$BEFORE"
+
+      - name: Nothing to release
+        if: steps.detect.outputs.changed == 'false'
+        run: echo "::notice::[package] version in beamtalk.toml did not change; nothing to release"
+
+      - name: Check the version and the tag
+        id: check
+        if: steps.detect.outputs.changed != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$DRY_RUN" = "true" ]; then flags+=(--dry-run); fi
+          python3 "$TOOL" check --repository "$GITHUB_REPOSITORY" "${flags[@]}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Create the tag and release
+        if: steps.check.outcome == 'success' && inputs.dry-run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "$TAG" --generate-notes
+          echo "Tagged $TAG at $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Look for the registry token
+        id: registry_access
+        if: steps.check.outcome == 'success'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          if [ -n "$REGISTRY_TOKEN" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip the registry PR without a token
+        if: steps.registry_access.outputs.has_token == 'false' && inputs.dry-run != true
+        run: |
+          echo "::notice::REGISTRY_TOKEN is not set: tagged and released, but no registry PR was opened. Add the version to packages/${{ steps.check.outputs.name }}.toml in ${{ inputs.registry-repository }} by hand."
+
+      - name: Add the version to the registry checkout
+        id: registry
+        if: steps.registry_access.outputs.has_token == 'true' || (steps.check.outcome == 'success' && inputs.dry-run == true)
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          REGISTRY: ${{ inputs.registry-repository }}
+        run: |
+          set -euo pipefail
+          auth=()
+          if [ -n "$REGISTRY_TOKEN" ]; then
+            echo "::add-mask::$REGISTRY_TOKEN"
+            basic=$(printf 'x-access-token:%s' "$REGISTRY_TOKEN" | base64 -w0)
+            echo "::add-mask::$basic"
+            auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic")
+          fi
+          git "${auth[@]}" clone --quiet --depth 1 "https://github.com/$REGISTRY.git" "$RUNNER_TEMP/registry"
+          flags=()
+          if [ "$DRY_RUN" = "true" ]; then flags+=(--dry-run); fi
+          python3 "$TOOL" registry --repository "$GITHUB_REPOSITORY" --registry-dir "$RUNNER_TEMP/registry" "${flags[@]}"
+
+      - name: Open the registry PR and enable auto-merge
+        if: steps.registry.outputs.changed == 'true' && inputs.dry-run != true
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          GH_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          REGISTRY: ${{ inputs.registry-repository }}
+          NAME: ${{ steps.check.outputs.name }}
+          VERSION: ${{ steps.check.outputs.version }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$REGISTRY_TOKEN"
+          basic=$(printf 'x-access-token:%s' "$REGISTRY_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic")
+          cd "$RUNNER_TEMP/registry"
+          base=$(git rev-parse --abbrev-ref HEAD)
+          git switch --quiet -c "release/${NAME}-${VERSION}"
+          git add "packages/${NAME}.toml"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Publish ${NAME} v${VERSION}"
+          git "${auth[@]}" push --force origin "HEAD:refs/heads/release/${NAME}-${VERSION}"
+          owner="${REGISTRY%%/*}"
+          open=$(gh api "repos/$REGISTRY/pulls?state=open&head=$owner:release/${NAME}-${VERSION}" --jq 'length')
+          if [ "$open" != "0" ]; then
+            echo "::notice::A registry PR for ${NAME} ${VERSION} is already open; branch updated"
+            exit 0
+          fi
+          body="Adds \`${VERSION}\` of \`${NAME}\` to \`packages/${NAME}.toml\`: git \`https://github.com/${GITHUB_REPOSITORY}.git\`, tag \`${TAG}\`.
+
+          Opened by package-release (https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG})."
+          pr=$(gh api -X POST "repos/$REGISTRY/pulls" -f title="Publish ${NAME} v${VERSION}" \
+            -f head="release/${NAME}-${VERSION}" -f base="$base" -f body="$body" --jq '.html_url + " " + .node_id')
+          url="${pr% *}"; node="${pr#* }"
+          echo "Registry PR: $url" >> "$GITHUB_STEP_SUMMARY"
+          if ! gh api graphql -f id="$node" -f query='
+            mutation($id: ID!) {
+              enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) {
+                pullRequest { number }
+              }
+            }' >/dev/null; then
+            echo "::warning::Could not enable auto-merge on $url; merge it by hand once its checks pass"
+          fi

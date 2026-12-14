@@ -1199,6 +1199,51 @@ mod tests {
         assert!(parsed.find_version("0.2.0").is_some());
     }
 
+    /// BT-6218: `scripts/ci/package_release.py` writes the same index entries
+    /// from a package repo's CI. Both sides render the cases in this fixture,
+    /// so the byte-for-byte match is enforced here and in
+    /// `scripts/ci/test_package_release.py`, not by a comment.
+    #[test]
+    fn test_index_entry_matches_package_release_fixture() {
+        let fixture = include_str!(
+            "../../../../scripts/ci/fixtures/package-release/registry-entry-cases.json"
+        );
+        let fixture: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let str_field = |k: &str| case.get(k).and_then(|v| v.as_str());
+            let version = str_field("version").unwrap();
+            let git = str_field("git").unwrap();
+            let tag = str_field("tag").unwrap();
+            let min = str_field("min_beamtalk");
+            let rendered = if let Some(existing) = str_field("existing") {
+                append_version_block(existing, version, git, tag, min)
+            } else {
+                let licenses: Vec<String> = case
+                    .get("licenses")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().map(|l| l.as_str().unwrap().to_string()).collect())
+                    .unwrap_or_default();
+                render_new_index_entry_with_licenses(
+                    str_field("package").unwrap(),
+                    str_field("description"),
+                    &licenses,
+                    version,
+                    git,
+                    tag,
+                    min,
+                )
+            };
+            assert_eq!(
+                rendered,
+                str_field("expected").unwrap(),
+                "fixture case {:?}",
+                str_field("name")
+            );
+        }
+    }
+
     #[test]
     fn test_render_new_index_entry_with_multiline_description_produces_valid_toml() {
         // A `description` containing a raw newline (reachable via a TOML

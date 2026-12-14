@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""Package release automation (BT-6218): the logic behind package-release.yml.
+
+A package repo calls the reusable workflow on a push to main that touches
+`beamtalk.toml`. This script holds every decision the workflow makes, so it is
+tested instead of living in YAML:
+
+  detect    did `[package] version` change since a base commit?
+  check     is the version publishable (X.Y.Z) and is the tag still free?
+  registry  add the version to `packages/<name>.toml` in a registry checkout.
+
+The registry entry is the one `beamtalk publish` writes (`render_*` in
+crates/beamtalk-cli/src/commands/publish.rs). Python and Rust cannot share the
+code, so both render the cases in
+scripts/ci/fixtures/package-release/registry-entry-cases.json and a test on
+each side fails if the output drifts.
+
+Nothing here pushes. `--dry-run` also leaves the registry checkout untouched.
+"""
+import argparse
+import difflib
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+EXACT_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+# The name becomes a file name in the registry, so keep it a plain identifier.
+PACKAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+ZERO_SHA = "0" * 40
+
+
+class ReleaseError(Exception):
+    """A refusal the workflow should report as an error annotation."""
+
+
+def escape_toml_string(s):
+    """Mirror of `escape_toml_string` in commands/toml_utils.rs."""
+    out = []
+    for c in s:
+        if c == "\\":
+            out.append("\\\\")
+        elif c == '"':
+            out.append('\\"')
+        elif c == "\n":
+            out.append("\\n")
+        elif c == "\r":
+            out.append("\\r")
+        elif c == "\t":
+            out.append("\\t")
+        elif ord(c) < 0x20 or ord(c) == 0x7F:
+            out.append("\\u%04X" % ord(c))
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def render_version_block(version, git_url, tag, min_beamtalk=None):
+    block = (
+        "[[versions]]\n"
+        f'version = "{escape_toml_string(version)}"\n'
+        f'git = "{escape_toml_string(git_url)}"\n'
+        f'tag = "{escape_toml_string(tag)}"\n'
+    )
+    if min_beamtalk:
+        block += f'min-beamtalk = "{escape_toml_string(min_beamtalk)}"\n'
+    return block
+
+
+def render_new_entry(name, description, licenses, version, git_url, tag, min_beamtalk=None):
+    out = f'name = "{escape_toml_string(name)}"\n'
+    if description is not None:
+        out += f'description = "{escape_toml_string(description)}"\n'
+    if licenses:
+        items = ", ".join(f'"{escape_toml_string(item)}"' for item in licenses)
+        out += f"licenses = [{items}]\n"
+    return out + "\n" + render_version_block(version, git_url, tag, min_beamtalk)
+
+
+def append_version_block(existing, version, git_url, tag, min_beamtalk=None):
+    return existing.rstrip() + "\n\n" + render_version_block(version, git_url, tag, min_beamtalk)
+
+
+def read_package(manifest_text):
+    """The `[package]` table of a beamtalk.toml, or a ReleaseError."""
+    try:
+        package = tomllib.loads(manifest_text).get("package")
+    except tomllib.TOMLDecodeError as e:
+        raise ReleaseError(f"beamtalk.toml does not parse: {e}")
+    if not isinstance(package, dict):
+        raise ReleaseError("beamtalk.toml has no [package] table")
+    return package
+
+
+def exact_version(package):
+    version = package.get("version")
+    if not isinstance(version, str) or not EXACT_VERSION.match(version):
+        raise ReleaseError(
+            f"beamtalk.toml has no X.Y.Z [package] version (found {version!r})"
+        )
+    return version
+
+
+def package_name(package):
+    name = package.get("name")
+    if not isinstance(name, str) or not PACKAGE_NAME.match(name):
+        raise ReleaseError(f"beamtalk.toml [package] name is not a plain identifier (found {name!r})")
+    return name
+
+
+def version_listed(entry_text, version):
+    entry = tomllib.loads(entry_text)
+    return any(v.get("version") == version for v in entry.get("versions", []))
+
+
+def plan_entry(existing_text, package, git_url):
+    """(new content, listed): `listed` means the version is already in the entry
+    and the content is unchanged."""
+    name = package_name(package)
+    version = exact_version(package)
+    tag = f"v{version}"
+    if existing_text is not None:
+        try:
+            listed = version_listed(existing_text, version)
+        except tomllib.TOMLDecodeError as e:
+            raise ReleaseError(f"packages/{name}.toml does not parse: {e}")
+        if listed:
+            return existing_text, True
+        return append_version_block(
+            existing_text, version, git_url, tag, package.get("min-beamtalk")
+        ), False
+    licenses = package.get("licenses") or []
+    return render_new_entry(
+        name, package.get("description"), licenses, version, git_url, tag,
+        package.get("min-beamtalk"),
+    ), False
+
+
+def manifest_version_at(rev, manifest="beamtalk.toml"):
+    """The version in `manifest` at `rev`, None if the file or key is absent."""
+    done = subprocess.run(
+        ["git", "show", f"{rev}:{manifest}"], capture_output=True, text=True
+    )
+    if done.returncode != 0:
+        return None
+    try:
+        version = tomllib.loads(done.stdout).get("package", {}).get("version")
+    except tomllib.TOMLDecodeError:
+        return None
+    return version if isinstance(version, str) else None
+
+
+def base_revision(before):
+    """The commit to compare against: the push's `before`, else HEAD's parent."""
+    if before and before != ZERO_SHA:
+        known = subprocess.run(
+            ["git", "cat-file", "-e", f"{before}^{{commit}}"], capture_output=True
+        )
+        if known.returncode == 0:
+            return before
+    parent = subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", "HEAD^"], capture_output=True, text=True
+    )
+    return parent.stdout.strip() if parent.returncode == 0 else None
+
+
+def set_output(key, value):
+    line = f"{key}={value}"
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a") as f:
+            f.write(line + "\n")
+    print(line)
+
+
+def cmd_detect(args):
+    current = read_package(Path(args.manifest).read_text()).get("version")
+    base = base_revision(args.before)
+    previous = manifest_version_at(base) if base else None
+    changed = current != previous
+    set_output("changed", str(changed).lower())
+    print(f"version {previous!r} -> {current!r}: {'changed' if changed else 'unchanged'}")
+    return 0
+
+
+def tag_exists(repository, tag):
+    """Whether `tag` exists in `repository`, asked of the GitHub API."""
+    done = subprocess.run(
+        ["gh", "api", f"repos/{repository}/git/ref/tags/{tag}"],
+        capture_output=True, text=True,
+    )
+    if done.returncode == 0:
+        return True
+    if "Not Found" in done.stderr or "HTTP 404" in done.stderr:
+        return False
+    raise ReleaseError(f"could not look up tag {tag} in {repository}: {done.stderr.strip()}")
+
+
+def cmd_check(args):
+    package = read_package(Path(args.manifest).read_text())
+    version = exact_version(package)
+    name = package_name(package)
+    tag = f"v{version}"
+    exists = args.tag_exists or (args.repository and tag_exists(args.repository, tag))
+    if exists:
+        raise ReleaseError(f"{tag} already exists; bump the version in beamtalk.toml first")
+    set_output("name", name)
+    set_output("version", version)
+    set_output("tag", tag)
+    if args.dry_run:
+        print(f"DRY RUN: would create tag {tag} and a GitHub release with generated notes")
+    return 0
+
+
+def cmd_registry(args):
+    package = read_package(Path(args.manifest).read_text())
+    name = package_name(package)
+    version = exact_version(package)
+    git_url = f"https://github.com/{args.repository}.git"
+    entry_path = Path(args.registry_dir) / "packages" / f"{name}.toml"
+    existing = entry_path.read_text() if entry_path.exists() else None
+    content, listed = plan_entry(existing, package, git_url)
+    if listed:
+        set_output("changed", "false")
+        print(f"{name} {version} is already listed in packages/{name}.toml; no registry PR")
+        return 0
+    set_output("changed", "true")
+    if args.dry_run:
+        print(f"DRY RUN: would write packages/{name}.toml ({'update' if existing else 'new file'}):")
+        diff = difflib.unified_diff(
+            (existing or "").splitlines(keepends=True),
+            content.splitlines(keepends=True),
+            fromfile=f"a/packages/{name}.toml" if existing else "/dev/null",
+            tofile=f"b/packages/{name}.toml",
+        )
+        sys.stdout.writelines(diff)
+        return 0
+    entry_path.parent.mkdir(parents=True, exist_ok=True)
+    entry_path.write_text(content)
+    print(f"wrote packages/{name}.toml")
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("detect", help="did [package] version change since --before?")
+    d.add_argument("--manifest", default="beamtalk.toml")
+    d.add_argument("--before", default="", help="the push's before SHA")
+    d.set_defaults(fn=cmd_detect)
+
+    c = sub.add_parser("check", help="validate the version and that the tag is free")
+    c.add_argument("--manifest", default="beamtalk.toml")
+    c.add_argument("--tag-exists", action="store_true", help="the tag is known to exist")
+    c.add_argument("--repository", help="owner/name; look the tag up with `gh api`")
+    c.add_argument("--dry-run", action="store_true")
+    c.set_defaults(fn=cmd_check)
+
+    r = sub.add_parser("registry", help="add the version to packages/<name>.toml")
+    r.add_argument("--manifest", default="beamtalk.toml")
+    r.add_argument("--repository", required=True, help="owner/name of the package repo")
+    r.add_argument("--registry-dir", required=True)
+    r.add_argument("--dry-run", action="store_true")
+    r.set_defaults(fn=cmd_registry)
+
+    args = p.parse_args(argv)
+    try:
+        return args.fn(args)
+    except ReleaseError as e:
+        print(f"::error::{e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
