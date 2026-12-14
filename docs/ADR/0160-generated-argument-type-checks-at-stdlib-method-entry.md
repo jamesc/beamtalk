@@ -417,7 +417,8 @@ Affected components: codegen (`routing/`, `patterns/type_tests.rs`, method-head 
 
 | Phase | Issue | Status |
 |---|---|---|
-| 1a. `raise_arg_type/6`, the type→guard table, the `unchecked` marker | BT-6206 | In progress |
+| 1a. `raise_arg_type/6`, the type→guard table, the `unchecked` marker | BT-6206 | Done (#6452) |
+| 1d. Wrong-value and valid-value ratchets, probe report columns, ADR 0025 amendment, BT-6187 reconciliation, surface-parity row | BT-6209 | In review |
 
 ## Migration Path
 

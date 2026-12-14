@@ -235,7 +235,8 @@ def gen_beamtalk(cases):
            "Object subclass: BadArgProbe", ""]
     out += [
         "  class ok: id with: v =>",
-        "    Transcript show: (Json generate: #{#id => id, #status => \"ok\", #result => v class printString}); cr",
+        "    Transcript show: (Json generate: #{#id => id, #status => \"ok\", #result => v class printString, "
+        "#display => v printString}); cr",
         "  class err: id with: e =>",
         "    Transcript show: (Json generate: #{#id => id, #status => \"error\", #errClass => e class printString, "
         "#kind => e kind printString, #errorClass => e errorClass printString, #selector => e selector printString, "
