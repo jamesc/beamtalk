@@ -438,10 +438,9 @@ build_compiled_class_info(
     %% what makes builder class methods callable and seedable into the retrieval
     %% store at registration time.
     ClassMethods = build_method_map(maps:get(classMethods, BuilderState, #{})),
-    %% Read is_constructible from compiler inference.
-    %% The compiler emits isConstructible based on the `new => self error:` pattern.
-    %% Superclass inheritance is handled at init/query time via the class hierarchy.
-    IsConstructible = maps:get(isConstructible, BuilderState, undefined),
+    %% `isConstructible` (the setter, and the flag codegen emits) is not passed on:
+    %% a `new:` with a non-map argument works out constructibility from the
+    %% module when it picks its error (`beamtalk_class_instantiation`).
     %% Preserve the full fieldSpecs map (field => default value) so a
     %% module-less builder class can build a generic instance from the declared
     %% defaults. `fields` carries only the names (the convergence target —
@@ -487,62 +486,58 @@ build_compiled_class_info(
         maps:get(stateVarXref, BuilderState, []),
         %% Pass through optional compiler metadata if present
         maybe_put(
-            is_constructible,
-            IsConstructible,
+            method_source,
+            maps:get(methodSource, BuilderState, undefined),
+            %% Class-side method source is the symmetric companion to
+            %% method_source. Used by SystemNavigation source-text scanners.
             maybe_put(
-                method_source,
-                maps:get(methodSource, BuilderState, undefined),
-                %% Class-side method source is the symmetric companion to
-                %% method_source. Used by SystemNavigation source-text scanners.
+                class_method_source,
+                maps:get(classMethodSource, BuilderState, undefined),
                 maybe_put(
-                    class_method_source,
-                    maps:get(classMethodSource, BuilderState, undefined),
+                    method_signatures,
+                    maps:get(methodSignatures, BuilderState, undefined),
                     maybe_put(
-                        method_signatures,
-                        maps:get(methodSignatures, BuilderState, undefined),
+                        class_method_signatures,
+                        maps:get(classMethodSignatures, BuilderState, undefined),
                         maybe_put(
-                            class_method_signatures,
-                            maps:get(classMethodSignatures, BuilderState, undefined),
+                            method_return_types,
+                            maps:get(methodReturnTypes, BuilderState, undefined),
                             maybe_put(
-                                method_return_types,
-                                maps:get(methodReturnTypes, BuilderState, undefined),
+                                class_method_return_types,
+                                maps:get(classMethodReturnTypes, BuilderState, undefined),
                                 maybe_put(
-                                    class_method_return_types,
-                                    maps:get(classMethodReturnTypes, BuilderState, undefined),
+                                    doc,
+                                    maps:get(classDoc, BuilderState, undefined),
                                     maybe_put(
-                                        doc,
-                                        maps:get(classDoc, BuilderState, undefined),
+                                        method_docs,
+                                        maps:get(methodDocs, BuilderState, undefined),
                                         maybe_put(
-                                            method_docs,
-                                            maps:get(methodDocs, BuilderState, undefined),
+                                            class_method_docs,
+                                            maps:get(
+                                                classMethodDocs, BuilderState, undefined
+                                            ),
+                                            %% ADR 0050 Phase 5: Pass meta map from BuilderState so
+                                            %% beamtalk_object_class:init/1 can use it during on_load
+                                            %% (erlang:function_exported/3 returns false at that time).
                                             maybe_put(
-                                                class_method_docs,
-                                                maps:get(
-                                                    classMethodDocs, BuilderState, undefined
-                                                ),
-                                                %% ADR 0050 Phase 5: Pass meta map from BuilderState so
-                                                %% beamtalk_object_class:init/1 can use it during on_load
-                                                %% (erlang:function_exported/3 returns false at that time).
+                                                meta,
+                                                maps:get(meta, BuilderState, undefined),
+                                                %% ADR 0087 Phase 2:
+                                                %% per-method xref index baked by
+                                                %% codegen. Defaults to [] (not
+                                                %% undefined) so init/1 always gets
+                                                %% a list; maybe_put inserts [] as-is.
+                                                %% ADR 0087 Phase 4: when
+                                                %% codegen did not bake methodXref
+                                                %% (runtime-built ClassBuilder with
+                                                %% only methodSource: populated),
+                                                %% derive the index from the method
+                                                %% sources so built methods are still
+                                                %% discoverable in beamtalk_xref.
                                                 maybe_put(
-                                                    meta,
-                                                    maps:get(meta, BuilderState, undefined),
-                                                    %% ADR 0087 Phase 2:
-                                                    %% per-method xref index baked by
-                                                    %% codegen. Defaults to [] (not
-                                                    %% undefined) so init/1 always gets
-                                                    %% a list; maybe_put inserts [] as-is.
-                                                    %% ADR 0087 Phase 4: when
-                                                    %% codegen did not bake methodXref
-                                                    %% (runtime-built ClassBuilder with
-                                                    %% only methodSource: populated),
-                                                    %% derive the index from the method
-                                                    %% sources so built methods are still
-                                                    %% discoverable in beamtalk_xref.
-                                                    maybe_put(
-                                                        method_xref,
-                                                        builder_method_xref(BuilderState),
-                                                        Base
-                                                    )
+                                                    method_xref,
+                                                    builder_method_xref(BuilderState),
+                                                    Base
                                                 )
                                             )
                                         )
@@ -563,7 +558,7 @@ A value is considered unset when it is `undefined` (compiler omitted the key)
 or `nil` (the ClassBuilder state field was left at its default). Beamtalk's
 `nil` becomes the atom `nil` when a builder forwards its gen_server state, so
 treating it as "not set" lets these metadata channels fall back to the runtime
-defaults (`#{}`, `none`, lazy `is_constructible`, `read_meta/1`) exactly as the
+defaults (`#{}`, `none`, `read_meta/1`) exactly as the
 file-defined path does when the corresponding compiler input is absent.
 """.
 -spec maybe_put(atom(), term(), map()) -> map().

@@ -47,7 +47,6 @@ and join the `beamtalk_classes` pg group for enumeration.
     is_typed/1,
     is_abstract/1,
     is_internal/1,
-    is_constructible/1,
     shape_version/1,
     class_name/1,
     module_name/1,
@@ -108,7 +107,6 @@ and join the `beamtalk_classes` pg group for enumeration.
     is_sealed = false :: boolean(),
     is_typed = false :: boolean(),
     is_abstract = false :: boolean(),
-    is_constructible = undefined :: boolean() | undefined,
     instance_methods = #{} :: #{selector() => method_info()},
     class_methods = #{} :: #{selector() => method_info()},
     fields = [] :: [atom()],
@@ -742,19 +740,6 @@ is_abstract(ClassPid) ->
     end.
 
 -doc """
-Check if a class can be instantiated via new/new:.
-Returns false for actors (use spawn) and sealed primitives.
-
-Deliberately still a `gen_server:call`: the answer is computed lazily from the
-compiled module and cached in the class process (`ensure_is_constructible/3`),
-and its only callers are outside any class handler (REPL/compiler-side checks
-and tests), so it is caller-process-only (BT-3832).
-""".
--spec is_constructible(pid()) -> boolean().
-is_constructible(ClassPid) ->
-    gen_server:call(ClassPid, is_constructible).
-
--doc """
 Read a class flag from the metadata row its owner publishes (`beamtalk_class_publish:publish_class/3`),
 falling back to `gen_server:call(ClassPid, CallMsg)` only when there is no row to
 read -- a remote pid (the node-local ETS cannot name it; the cross-node call path is
@@ -793,8 +778,6 @@ init({ClassName, ClassInfo}) ->
         maps:get(class_methods, ClassInfo, #{})
     ),
     FieldDefaults = maps:get(field_defaults, ClassInfo, #{}),
-    %% is_constructible may be set by the compiler via ClassBuilder.
-    %% If not set (undefined), it will be computed lazily on first new call.
     %% ADR 0032 Phase 1: No flattened method tables — dispatch walks the chain directly.
     State = #class_state{
         name = ClassName,
@@ -803,7 +786,6 @@ init({ClassName, ClassInfo}) ->
         is_sealed = maps:get(is_sealed, Meta, maps:get(is_sealed, ClassInfo, false)),
         is_typed = maps:get(is_typed, Meta, maps:get(is_typed, ClassInfo, false)),
         is_abstract = IsAbstract,
-        is_constructible = maps:get(is_constructible, ClassInfo, undefined),
         instance_methods = InstanceMethods,
         class_methods = ClassMethods,
         fields = maps:get(fields, Meta, maps:get(fields, ClassInfo, [])),
@@ -1009,27 +991,6 @@ handle_call(
     #class_state{name = ClassName} = State
 ) ->
     {reply, state_compiled_method(ClassName, instance, Selector, State), State};
-%% ADR 0045: Local return-type lookup (no chain walk — that is done in the registry).
-handle_call(
-    {get_method_return_type, Selector},
-    _From,
-    #class_state{method_return_types = MRT} = State
-) ->
-    % elp:fixme W0032 maps:find with complex branch logic
-    case maps:find(Selector, MRT) of
-        {ok, Type} -> {reply, {ok, Type}, State};
-        error -> {reply, not_found, State}
-    end;
-handle_call(
-    {get_class_method_return_type, Selector},
-    _From,
-    #class_state{class_method_return_types = CMRT} = State
-) ->
-    % elp:fixme W0032 maps:find with complex branch logic
-    case maps:find(Selector, CMRT) of
-        {ok, Type} -> {reply, {ok, Type}, State};
-        error -> {reply, not_found, State}
-    end;
 %% Return CompiledMethod-like map for class-side methods.
 %% Walks superclass chain for inherited class methods (mirrors dispatch behaviour).
 %% Populate __source__ from class_method_source so that
@@ -1093,19 +1054,6 @@ handle_call(is_internal, _From, #class_state{is_internal = Internal} = State) ->
     {reply, Internal, State};
 handle_call(is_abstract, _From, #class_state{is_abstract = Abstract} = State) ->
     {reply, Abstract, State};
-handle_call(
-    is_constructible,
-    _From,
-    #class_state{
-        is_constructible = IsConstructible0,
-        module = Module,
-        is_abstract = IsAbstract
-    } = State
-) ->
-    IsConstructible = beamtalk_class_instantiation:ensure_is_constructible(
-        IsConstructible0, Module, IsAbstract
-    ),
-    {reply, IsConstructible, State#class_state{is_constructible = IsConstructible}};
 %% ADR 0032 Phase 1: Returns local methods for chain walk queries.
 handle_call(get_local_class_methods, _From, #class_state{class_methods = ClassMethods} = State) ->
     {reply, ClassMethods, State};
@@ -1130,9 +1078,7 @@ handle_call({set_method_doc, Selector, DocBinary}, _From, State) ->
 %% ADR 0032 Phase 1: Passes local class_methods; dispatch walks superclass chain.
 %%
 %% The 4-tuple message carries the caller's session context explicitly
-%% (`{Selector, Args, {SessionPid, SessionId}}`). We seed from the tuple, which
-%% avoids the `process_info(CallerPid, dictionary)` full-dictionary copy the
-%% legacy 3-tuple clause below must use.
+%% (`{Selector, Args, {SessionPid, SessionId}}`); we seed from the tuple.
 handle_call(
     {MethodCallType, Selector, Args, SessionCtx},
     From,
@@ -1141,23 +1087,9 @@ handle_call(
     %% No guard on SessionCtx: `seed_session_context_from/1` accepts any term and
     %% safely no-ops on unrecognised shapes, so a malformed/empty context
     %% degrades to "no context" rather than crashing the class gen_server with a
-    %% function_clause (it would otherwise miss both this and the 3-tuple clause).
+    %% function_clause.
     Restore = beamtalk_class_session:seed_session_context_from(SessionCtx),
-    dispatch_class_method(Selector, Args, From, State, Restore);
-%% Backward-compatible fallback for the legacy 3-tuple message shape
-%% (in-flight messages across a hot-code reload). Mirrors the caller's session
-%% context by reading its process dictionary via `process_info/2`.
-handle_call(
-    {MethodCallType, Selector, Args},
-    From,
-    #class_state{} = State
-) when MethodCallType =:= class_method_call; MethodCallType =:= metaclass_method_call ->
-    Restore = beamtalk_class_session:seed_caller_session_context(From),
-    dispatch_class_method(Selector, Args, From, State, Restore);
-handle_call({initialize, _Args}, _From, #class_state{} = State) ->
-    {reply, {ok, nil}, State};
-handle_call(get_module, _From, #class_state{module = Module} = State) ->
-    {reply, Module, State}.
+    dispatch_class_method(Selector, Args, From, State, Restore).
 
 %% ADR 0114: see rename/2's doc.
 -spec call_rename_class(class_name(), #class_state{}) -> {reply, term(), #class_state{}}.
@@ -1447,7 +1379,6 @@ call_new(
     #class_state{
         name = ClassName,
         module = Module,
-        is_constructible = IsConstructible0,
         class_methods = ClassMethods
     } = State
 ) ->
@@ -1500,34 +1431,15 @@ call_new(
             {reply, {error, Err}, State};
         _ ->
             %% `skip`, or an inherited-`new` fact with no `new` to run.
-            case
-                beamtalk_class_instantiation:handle_new(
-                    Args,
-                    ClassName,
-                    Module,
-                    IsConstructible0
-                )
-            of
-                {ok, NewResult, IsConstructible} ->
-                    {reply, {ok, NewResult}, State#class_state{is_constructible = IsConstructible}};
-                {error, Error, IsConstructible} ->
-                    {reply, {error, Error}, State#class_state{is_constructible = IsConstructible}}
+            case beamtalk_class_instantiation:handle_new(Args, ClassName, Module) of
+                {ok, NewResult} -> {reply, {ok, NewResult}, State};
+                {error, Error} -> {reply, {error, Error}, State}
             end
     end.
 
-%% ADR 0032 Phase 1: Passes instance_methods (local only) instead of flattened table.
-handle_cast(
-    Msg,
-    #class_state{
-        instance_methods = InstanceMethods,
-        name = ClassName,
-        superclass = Superclass,
-        module = Module
-    } = State
-) ->
-    beamtalk_class_dispatch:handle_async_dispatch(
-        Msg, ClassName, InstanceMethods, Superclass, Module
-    ),
+%% Nothing casts to a class process (`beamtalk_message_dispatch:cast/3` answers `ok`
+%% for a class receiver without sending), so every cast is ignored.
+handle_cast(_Msg, State) ->
     {noreply, State}.
 
 handle_info(_Info, State) ->
@@ -1550,7 +1462,7 @@ terminate(Reason, #class_state{name = ClassName}) ->
 %% ADR 0032 Phase 1: No flattened tables to rebuild after hot reload.
 code_change(OldVsn, State, Extra) ->
     {ok, NewState} = beamtalk_hot_reload:code_change(OldVsn, State, Extra),
-    {ok, NewState#class_state{is_constructible = undefined}}.
+    {ok, NewState}.
 
 %%====================================================================
 %% Internal functions
@@ -1560,9 +1472,8 @@ code_change(OldVsn, State, Extra) ->
 Run a class-method (or metaclass-method) call against this class gen_server's
 state, restoring the previously-seeded session context afterwards.
 
-`Restore` is the zero-arity closure returned by `seed_session_context_from/1`
-(explicit-context path) or `seed_caller_session_context/1` (legacy
-3-tuple fallback). It is always run, even on a method-body crash, so a
+`Restore` is the zero-arity closure returned by `seed_session_context_from/1`.
+It is always run, even on a method-body crash, so a
 concurrent call from another session never observes a stale mirrored context.
 
 Also mirrors the caller's pid into `beamtalk_dispatch_caller_pid` for
@@ -1697,44 +1608,29 @@ key check alone.
 """.
 -spec has_class_new_in_chain(class_name(), atom()) -> boolean().
 has_class_new_in_chain(ClassName, Module) ->
-    has_class_new_in_chain(ClassName, Module, 0).
+    %% Each ancestor's module comes from its published row: no call into
+    %% another class process while this one is inside a call, and an ancestor
+    %% with no row (gone) ends the chain, as an unregistered one did before.
+    StepFun = fun
+        (Name, 0) ->
+            step_class_new(Module, Name);
+        (Name, _Depth) ->
+            case beamtalk_class_metadata:lookup_module(Name) of
+                {ok, AncestorModule} -> step_class_new(AncestorModule, Name);
+                not_found -> not_found
+            end
+    end,
+    beamtalk_hierarchy:walk_ancestors(ClassName, StepFun, ?MAX_HIERARCHY_DEPTH) =:= {found, true}.
 
--spec has_class_new_in_chain(class_name(), atom(), non_neg_integer()) -> boolean().
-has_class_new_in_chain(_ClassName, _Module, Depth) when Depth > 50 ->
-    false;
-has_class_new_in_chain(ClassName, Module, Depth) ->
+-spec step_class_new(atom(), class_name()) -> beamtalk_hierarchy:step_result(true).
+step_class_new(Module, Name) ->
     case erlang:function_exported(Module, 'class_new:', 2) of
         true ->
-            true;
+            {found, true};
         false ->
-            SuperName =
-                case beamtalk_class_metadata:lookup_superclass(ClassName) of
-                    {ok, S} -> S;
-                    not_found -> none
-                end,
-            case SuperName of
-                none ->
-                    false;
-                _ ->
-                    case beamtalk_class_registry:whereis_class(SuperName) of
-                        undefined ->
-                            false;
-                        SuperPid when SuperPid =:= self() ->
-                            false;
-                        SuperPid ->
-                            try
-                                SuperModule = module_name(SuperPid),
-                                has_class_new_in_chain(SuperName, SuperModule, Depth + 1)
-                            catch
-                                Kind:Reason:ST ->
-                                    ?LOG_DEBUG(
-                                        "has_class_new_in_chain failed for ~p: ~p:~p",
-                                        [SuperName, Kind, Reason],
-                                        #{stacktrace => ST, domain => [beamtalk, runtime]}
-                                    ),
-                                    false
-                            end
-                    end
+            case beamtalk_class_metadata:lookup_superclass(Name) of
+                {ok, Super} -> {next, Super};
+                not_found -> {next, none}
             end
     end.
 
@@ -2059,7 +1955,6 @@ apply_class_info(State, ClassInfo) ->
             ),
             NewClassMethodReturnTypes
         ),
-        is_constructible = maps:get(is_constructible, ClassInfo, undefined),
         doc = maps:get(doc, ClassInfo, State#class_state.doc),
         method_docs = maps:get(method_docs, ClassInfo, State#class_state.method_docs),
         class_method_docs = maps:get(

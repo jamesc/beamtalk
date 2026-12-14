@@ -41,7 +41,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 
 -export([
     handle_spawn/4,
-    handle_new/4,
+    handle_new/3,
     class_self_new/3,
     class_self_new_declared/3,
     new_declared/4,
@@ -53,8 +53,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     class_self_spawn_monitored_async/4,
     class_self_spawn_as/4,
     class_self_spawn_with/5,
-    ensure_is_constructible/3,
-    compute_is_constructible/2,
+    compute_is_constructible/1,
     abstract_class_error/2,
     resolve_is_abstract_or_raise/2,
     resolve_module_or_raise/2,
@@ -207,12 +206,11 @@ the external `X new` (gen_server `{new, _}`) and the `self new`
 gen_server process, where the field-default cache lives in the process
 dictionary.
 """.
--spec handle_new(list(), class_name(), atom(), boolean() | undefined) ->
-    {ok, term(), boolean() | undefined} | {error, term(), boolean() | undefined}.
-handle_new(Args, ClassName, Module, IsConstructible0) ->
+-spec handle_new(list(), class_name(), atom()) -> {ok, term()} | {error, term()}.
+handle_new(Args, ClassName, Module) ->
     case is_module_loaded_with_new(ClassName, Module) of
         true ->
-            handle_new_compiled(Args, ClassName, Module, IsConstructible0);
+            handle_new_compiled(Args, ClassName, Module);
         false ->
             handle_new_generic(Args, ClassName)
     end.
@@ -261,9 +259,9 @@ initialiser map merged on top. This is the same shape a compiled value type's
 and after it is flushed to a compiled module (ADR 0006 unified dispatch,
 ADR 0082 memory-first model).
 
-`IsConstructible` is reported as `true`: a module-less builder class with no
-abstract modifier is, by construction, instantiable — there is no `new/0` to
-probe for the legacy non-constructible pattern.
+A module-less builder class with no abstract modifier is, by construction,
+instantiable — there is no `new/0` to probe for the legacy non-constructible
+pattern.
 
 Abstract classes are screened twice: the external `X new` path is rejected by
 the gen_server `{new, _}` handler before reaching here, and the `self new` path
@@ -277,7 +275,7 @@ class method in the supervisor process). Both produce the same
 `instantiation_error`.
 """.
 -spec handle_new_generic(list(), class_name()) ->
-    {ok, map(), boolean()} | {error, term(), boolean()}.
+    {ok, map()} | {error, term()}.
 handle_new_generic(Args, ClassName) ->
     Selector =
         case Args of
@@ -286,9 +284,9 @@ handle_new_generic(Args, ClassName) ->
         end,
     case class_is_abstract(ClassName) of
         {ok, true} ->
-            {error, abstract_class_error(ClassName, Selector), false};
+            {error, abstract_class_error(ClassName, Selector)};
         not_found ->
-            {error, class_metadata_missing_error(ClassName, Selector), false};
+            {error, class_metadata_missing_error(ClassName, Selector)};
         {ok, false} ->
             Defaults = generic_field_defaults(ClassName),
             try
@@ -305,10 +303,10 @@ handle_new_generic(Args, ClassName) ->
                             ),
                             beamtalk_error:raise(Error2)
                     end,
-                {ok, Result, true}
+                {ok, Result}
             catch
                 error:Error ->
-                    {error, Error, true}
+                    {error, Error}
             end
     end.
 
@@ -648,12 +646,7 @@ must neither stall it nor silently lose the defaults. An ancestor with no row
 ancestor_builder_defaults(Name) ->
     beamtalk_class_metadata:lookup_field_defaults(Name).
 
-handle_new_compiled(Args, ClassName, Module, IsConstructible0) ->
-    IsConstructible =
-        case IsConstructible0 of
-            undefined -> compute_is_constructible(Module, false);
-            C -> C
-        end,
+handle_new_compiled(Args, ClassName, Module) ->
     try
         Result =
             case Args of
@@ -667,7 +660,10 @@ handle_new_compiled(Args, ClassName, Module, IsConstructible0) ->
                             erlang:apply(Module, new, [])
                     end;
                 _ ->
-                    case IsConstructible of
+                    %% `new:` with a non-map argument. Whether the class can be
+                    %% built at all picks the error, so it is asked here, on this
+                    %% rare path, and not on every `new`.
+                    case compute_is_constructible(Module) of
                         false ->
                             erlang:apply(Module, new, []);
                         true ->
@@ -678,10 +674,10 @@ handle_new_compiled(Args, ClassName, Module, IsConstructible0) ->
                             beamtalk_error:raise(Error2)
                     end
             end,
-        {ok, Result, IsConstructible}
+        {ok, Result}
     catch
         error:Error ->
-            {error, Error, IsConstructible}
+            {error, Error}
     end.
 
 %%====================================================================
@@ -923,10 +919,10 @@ class_self_new_slow(ClassName, Module, Args) ->
         {ok, Instance} ->
             Instance;
         skip ->
-            case handle_new(Args, ClassName, Module, undefined) of
-                {ok, Result, _IsConstructible} ->
+            case handle_new(Args, ClassName, Module) of
+                {ok, Result} ->
                     Result;
-                {error, Error, _IsConstructible} ->
+                {error, Error} ->
                     Wrapped = beamtalk_exception_handler:ensure_wrapped(Error),
                     error(Wrapped)
             end
@@ -1109,39 +1105,23 @@ do_class_self_named_spawn_checked(ClassName, Module, IsAbstract, InitArgs, Name,
 %%====================================================================
 
 -doc """
-Ensure is_constructible is computed and cached.
-
-Lazily computes whether a class can be instantiated via new/new: on first
-access. Cannot be computed during init because the module isn't fully
-available during on_load.
-""".
--spec ensure_is_constructible(boolean() | undefined, atom(), boolean()) -> boolean().
-ensure_is_constructible(C, _Module, _IsAbstract) when C =/= undefined ->
-    C;
-ensure_is_constructible(undefined, Module, IsAbstract) ->
-    compute_is_constructible(Module, IsAbstract).
-
--doc """
 Compute whether a class is constructible via new/new:.
 
-The compiler infers is_constructible at compile time by detecting
-the `new => self error: "..."` pattern, and ClassBuilder inherits the flag
-from superclasses. This function is only called for bootstrap/legacy classes
-that weren't registered with an explicit is_constructible flag.
+Asked only when `new:` gets a non-map argument, to pick between two errors
+(`handle_new_compiled/3`); nothing caches the answer.
 
 Returns false for:
-- Abstract classes (cannot be instantiated at all)
 - Actors (have spawn/0 — must use spawn/spawnWith:)
 - Classes without new/0
 - Classes whose new/0 raises an error (e.g., primitive types)
 
 Returns true for:
 - Classes that export new/0 but not spawn/0 AND new/0 succeeds (value types)
+
+Abstract classes never get here: `handle_call({new, _}, ...)` rejects them first.
 """.
--spec compute_is_constructible(atom(), boolean()) -> boolean().
-compute_is_constructible(_Module, true) ->
-    false;
-compute_is_constructible(Module, false) ->
+-spec compute_is_constructible(atom()) -> boolean().
+compute_is_constructible(Module) ->
     case erlang:function_exported(Module, spawn, 0) of
         true ->
             false;
