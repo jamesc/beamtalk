@@ -12,6 +12,7 @@
 //! `manifest` module re-exports these items.
 
 use crate::package_name::{format_name_error, validate_package_name};
+pub use beamtalk_core::compilation::value_type_name;
 use beamtalk_core::compilation::{DependencyMap, DependencySource, DependencySpec, GitReference};
 use camino::Utf8Path;
 use miette::{Context, IntoDiagnostic, Result};
@@ -276,20 +277,6 @@ pub fn parse_dependencies(deps: Option<&toml::Value>) -> Result<DependencyMap> {
         result.insert(name.clone(), spec);
     }
     Ok(result)
-}
-
-/// Return a human-readable TOML type name for error messages.
-#[must_use]
-pub fn value_type_name(value: &toml::Value) -> &'static str {
-    match value {
-        toml::Value::String(_) => "string",
-        toml::Value::Integer(_) => "integer",
-        toml::Value::Float(_) => "float",
-        toml::Value::Boolean(_) => "boolean",
-        toml::Value::Datetime(_) => "datetime",
-        toml::Value::Array(_) => "array",
-        toml::Value::Table(_) => "table",
-    }
 }
 
 /// Read only the `[dependencies]` table of the manifest at `manifest_path`.

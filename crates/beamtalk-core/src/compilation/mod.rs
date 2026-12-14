@@ -17,6 +17,7 @@ pub mod diagnostics_policy;
 pub mod ffi_stubs;
 pub mod project_diagnostics;
 pub mod same_file_fold;
+pub mod toml_value;
 
 pub use dependency::{DependencyMap, DependencySource, DependencySpec, GitReference};
 pub use diagnostics_policy::{
@@ -29,3 +30,4 @@ pub use same_file_fold::{
     declared_class_names, fold_same_file_extensions, is_same_file_extension,
     reject_cross_file_extensions,
 };
+pub use toml_value::value_type_name;
