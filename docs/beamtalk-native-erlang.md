@@ -85,7 +85,7 @@ sealed retryWith: opts :: Dictionary -> HTTPResponse =>
 **Class-side utility objects** (no instances, just namespace wrappers) delegate each class method:
 
 ```beamtalk
-sealed Object subclass: System
+sealed Object subclass: SystemInfo
 
   class getEnv: name :: String -> String | Nil =>
     (Erlang beamtalk_system) getEnv: name
@@ -93,6 +93,8 @@ sealed Object subclass: System
   class osPlatform -> String =>
     (Erlang beamtalk_system) osPlatform
 ```
+
+(This is a sketch of the inline-FFI style. The real `System` class is `sealed typed Object subclass: System native: beamtalk_system` with `self delegate` methods, the other mechanism described below.)
 
 ### Strings at the FFI boundary
 
@@ -185,13 +187,13 @@ Inline `(Erlang …)` FFI has a documented limitation: the proxy knows the Erlan
 ```beamtalk
 sealed typed Object subclass: Stream(E) native: beamtalk_stream
 
-  class sealed from: start :: Integer -> Stream(Integer) => self delegate   // ⇒ beamtalk_stream:from(Start)
-  select: predicate :: Block -> Stream(E)                => self delegate   // ⇒ beamtalk_stream:select(Self, Predicate)
+  class from: start :: Integer -> Stream(Integer)        => self delegate   // ⇒ beamtalk_stream:from(Start)
+  select: predicate :: Block(E, Boolean) -> Stream(E)    => self delegate   // ⇒ beamtalk_stream:select(Self, Predicate)
   take: count :: Integer -> List(E)                      => self delegate   // ⇒ beamtalk_stream:take(Self, Count)
   asList -> List(E)                                       => self delegate   // ⇒ beamtalk_stream:asList(Self)
 ```
 
-A class may freely mix `self delegate` methods with full-bodied Beamtalk methods.
+A `native:` `Object` or `Value` class may freely mix `self delegate` methods with full-bodied Beamtalk methods. A `native:` actor may not: its instance methods must all be `self delegate` (see [Object vs Actor delegation](#object-vs-actor-delegation)).
 
 ### Object vs Actor delegation
 
@@ -225,7 +227,7 @@ This is the same first-keyword convention as inline FFI (`(Erlang mod) do: x wit
 
 **A concrete `Value` / `Object` class under a `native:` class must redeclare `native:` too (BT-4964).** The inherited `class new` is a `self delegate` that builds the backing module's term, and that term carries the parent's class tag. So `Queue subclass: MyQ` used to compile, but `MyQ new` answered a plain `Queue` and `MyQ`'s own methods were unreachable. It is now a compile error at the subclass: "Class `MyQ` subclasses the `native:` class `Queue` and must declare its own `native:` backing module", with a hint to hold the native class in a field instead. This is the same check, and the same edges, as the actor rule above: a subclass that redeclares `native:` is allowed; an `abstract` subclass is allowed and the error fires on a concrete child of it that still has no `native:`; it covers a grandchild and a parent from a compiled dependency (built with the `native` metadata flag). Decision: compile error, not "make it work" (that would change the backing-module contract of every native value class and needs a rule for term shapes with no room for a class tag). If someone needs subclassable native values later, that is a new issue.
 
-**One exemption: built-in classes identified by term shape (BT-4964).** The compiler's own list of such classes (`TERM_SHAPE_BUILTIN_CLASSES` in `class_hierarchy/builtins.rs`; today `String` alone) is exempt, and only while the stdlib itself is being compiled. `String` is a bare UTF-8 binary: `class_of` recognises it from the term, not from a class tag a constructor wrote, so `"abc" size` and `"abc" class` reach `String`'s own methods even though its parent `Binary` is `native: beamtalk_binary`. The bug this rule targets does not apply to it. The exemption is not `sealed` (a user can write `sealed Queue subclass: MyQ`, which is still broken the same way and still an error), and a user class that merely reuses the name `String` in a package is not exempt. Add a class to the list only if it is identified by term shape.
+**One exemption: built-in classes identified by term shape (BT-4964).** The compiler's own list of such classes (`TERM_SHAPE_BUILTIN_CLASSES` in `class_hierarchy/builtins.rs`; today `String` alone) is exempt, and only while the stdlib itself is being compiled. `String` is the tagged term `{beamtalk_string, Bin}`: `class_of` recognises it from the term shape, not from a class tag a constructor wrote, so `"abc" size` and `"abc" class` reach `String`'s own methods even though its parent `Binary` is `native: beamtalk_binary`. The bug this rule targets does not apply to it. The exemption is not `sealed` (a user can write `sealed Queue subclass: MyQ`, which is still broken the same way and still an error), and a user class that merely reuses the name `String` in a package is not exempt. Add a class to the list only if it is identified by term shape.
 
 Not an error, and left as it was: an `abstract` subclass of a native actor (it is never spawned; its concrete descendants are checked).
 
@@ -247,12 +249,12 @@ So `new`/`new:` on a `native:` class with no declared fields is a **compile erro
 DateTime new
 // error: `native:` class `DateTime` cannot be instantiated with `new` — its
 //        instances live in its backing Erlang module, not in declared fields
-// help:  Use one of: DateTime now, DateTime year:month:day:, DateTime fromString:
+// help:  Use one of: DateTime now, DateTime year:month:day:, DateTime year:month:day:hour:minute:second:, DateTime year:month:day:hour:minute:second:offsetMinutes:, DateTime fromTimestamp:, DateTime fromString:
 ```
 
 Two escapes, both of which say "this class really can build an instance":
 
-- **Declare your own class-side `new`.** `Random` and `Queue` do — `class sealed new -> Random => self delegate` — and it is a real constructor, so nothing is refused.
+- **Declare your own class-side `new`.** `Random` and `Queue` do — `class new -> Random => self delegate` and `class sealed new -> Queue => self delegate` — and it is a real constructor, so nothing is refused.
 - **Declare fields.** A `native:` class carrying `field:` declarations (`Package`, `SupervisionNode`) has a genuine default instance, so `new` keeps building it.
 
 ## Native Actors — `native:` and `self delegate`
@@ -476,7 +478,7 @@ Rather than writing the gen_server boilerplate by hand, use the `generate native
 beamtalk generate native DatabasePool
 ```
 
-This reads `src/database_pool.bt` (or `database_pool.bt` in the current directory; a file named `DatabasePool.bt` is also found), extracts the `native:` module name and all `self delegate` methods, and generates a skeleton Erlang file:
+This reads `database_pool.bt` in the current directory, or `src/database_pool.bt` (a file named `DatabasePool.bt` is also found; see the search order below), extracts the `native:` module name and all `self delegate` methods, and generates a skeleton Erlang file:
 
 ```erlang
 %% Generated from DatabasePool.bt — fill in implementations
@@ -545,7 +547,7 @@ The generated file is a starting point — fill in the `TODO` implementations, t
 
 The runtime sends every delegate call as `{Selector, Args, PropCtx}` (propagated context, ADR 0069 Phase 2b), so the generated skeleton starts with a clause that restores the context and re-dispatches to the `{Selector, Args}` clauses below it. Keep that clause first; without it every call reaches the `not_implemented` catch-all. The listing above is the generator's unedited output (the compiler's unused-variable warnings on the placeholder bodies go away once you use the arguments).
 
-**File search order:** The command looks for `{ClassName}.bt` in the current directory, then `src/{ClassName}.bt`, then `lib/{ClassName}.bt`.
+**File search order:** `./{snake}.bt`, `./{ClassName}.bt`, `src/{snake}.bt`, `src/{ClassName}.bt`, `lib/{snake}.bt`, `lib/{ClassName}.bt` (`{snake}` is the snake_case form of the class name).
 
 **Error cases:**
 - Class without `native:` declaration: error with guidance to add `native:` to the `subclass:` declaration
@@ -609,9 +611,9 @@ Only `erl_opts` is supported, as a list of plain atom names (`["debug_info", "no
 
 `beamtalk build` handles native Erlang compilation automatically using one of two paths, selected by whether `[native.dependencies]` is present:
 
-**Without hex deps** — `.erl` files in `native/` are compiled directly via `compile:file/2`. This is fast (~200ms) and requires no external tooling.
+**Without native dependencies** — `.erl` files in `native/` are compiled with `erlc`. This needs no external tooling.
 
-**With hex deps** — a `rebar.config` is generated from `beamtalk.toml` and rebar3 compiles both hex deps and `native/*.erl` files in a single invocation. Beamtalk bundles a pinned copy of rebar3, so no separate installation is needed.
+**With native dependencies** — a `rebar.config` is generated from `beamtalk.toml`, and rebar3 fetches and compiles the dependencies (`get-deps`, then `compile`). `native/*.erl` is then compiled with `erlc` against them. Beamtalk bundles a pinned copy of rebar3, so no separate installation is needed.
 
 The compilation order is always:
 1. Hex dependencies (if any)
@@ -649,8 +651,8 @@ This top-level resolution is required by BEAM's flat module namespace — only o
 beamtalk build
   |
   +-- Phase 1: Native Erlang
-  |     Path A (no hex deps): compile:file/2 for each native/*.erl
-  |     Path B (with hex deps): rebar3 compile (hex deps + native/*.erl)
+  |     Path A (no native deps): erlc for each native/*.erl
+  |     Path B (with native deps): rebar3 get-deps + compile (deps), then erlc for native/*.erl
   |
   +-- Phase 2: Beamtalk .bt files
         Compile .bt -> .core -> .beam
@@ -663,12 +665,11 @@ Native Erlang tests live in `native/test/` and follow standard Erlang convention
 
 ```text
 beamtalk test
-  -> rebar3 eunit (native/test/*_tests.erl)
-  -> rebar3 ct    (native/test/*_SUITE.erl, if present)
-  -> BUnit        (test/*.bt)
+  -> BUnit  (test/*.bt)
+  -> EUnit  (native/test/*_test.erl and *_tests.erl, compiled with erlc, run with eunit:test/2)
 ```
 
-EUnit modules should be named `*_tests.erl` and Common Test suites `*_SUITE.erl`. BUnit tests exercise the Beamtalk-facing API, while native tests cover the Erlang implementation directly.
+EUnit modules must be named `*_test.erl` or `*_tests.erl`. There is no Common Test support: a `*_SUITE.erl` in `native/test/` is compiled as a helper but never run. BUnit tests exercise the Beamtalk-facing API, while native tests cover the Erlang implementation directly.
 
 ### REPL Hot-Loading
 
@@ -681,14 +682,15 @@ Both paths use `compile:file/2` directly — no rebar3 invocation for interactiv
 
 ### Runtime Dependencies
 
-All native Erlang modules in a Beamtalk package have an implicit dependency on `beamtalk_runtime`. Common runtime modules available to native code:
+All native Erlang modules in a Beamtalk package have an implicit dependency on `beamtalk_runtime`. Runtime modules native code may use:
 
 | Module | Purpose |
 |--------|---------|
+| `beamtalk_native_api` | The supported API: `send/3,4`, `class_named/1`, `string_from_binary/1` / `string_to_binary/1`, `result_from_tuple/1` / `result_to_tuple/1` (see [Calling Beamtalk from native code](#calling-beamtalk-from-native-code)) |
 | `beamtalk_error` | Structured error creation (`#beamtalk_error{}`) |
-| `beamtalk_actor` | `sync_send/3` for actor dispatch |
-| `beamtalk_object_ops` | Object protocol operations |
-| `beamtalk_result` | `ok/1`, `error/1` result wrapping |
+| `beamtalk_actor` | `restore_propagated_ctx/1`, for the documented `handle_call/3` boilerplate |
+
+Every other runtime module is internal (see above).
 
 This dependency does not need to be declared in `beamtalk.toml` — the build tool ensures the runtime is on the code path.
 
@@ -720,7 +722,7 @@ Create `src/key_value_store.bt`:
 Actor subclass: KeyValueStore native: kv_store
 
   class create => self spawn
-  class create: name => self spawnWith: #{"name" => name}
+  class create: name => self spawnWith: #{#name => name}
 
   get: key -> Object => self delegate
   put: key value: value -> Nil => self delegate
@@ -761,10 +763,10 @@ start_link(Config) ->
     gen_server:start_link(?MODULE, Config, []).
 
 init(Config) ->
-    Name = maps:get(<<"name">>, Config, undefined),
+    Name = maps:get(name, Config, undefined),
     Tid = case Name of
         undefined -> ets:new(?MODULE, [set, private]);
-        _         -> ets:new(binary_to_atom(Name), [set, private, named_table])
+        _         -> ets:new(Name, [set, private, named_table])
     end,
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
     {ok, #{tid => Tid}}.
@@ -866,7 +868,7 @@ beamtalk test
 
 ### `self delegate` vs FFI in Native Actors
 
-A `native:` class can mix both patterns:
+Every instance method of a `native:` actor must be `self delegate` (the compiler rejects anything else: "Instance method 'cachedValue' of native actor 'MyActor' must be 'self delegate'"). Direct FFI calls that bypass the gen_server go in **class methods**:
 
 ```beamtalk
 Actor subclass: MyActor native: my_backing_module
@@ -874,12 +876,12 @@ Actor subclass: MyActor native: my_backing_module
   // Delegates through gen_server — lifecycle-aware, timeout-aware
   getData -> Object => self delegate
 
-  // Direct FFI call — bypasses gen_server for concurrent reads
-  cachedValue -> Object =>
-    (Erlang my_backing_module) directLookup: self
+  // Direct FFI call — bypasses the gen_server for concurrent reads
+  class cachedValue: key -> Object =>
+    (Erlang my_backing_module) directLookup: key
 ```
 
-Use `self delegate` for operations that modify state or need gen_server guarantees. Use FFI for read-only operations that can safely bypass the gen_server mailbox (e.g., concurrent ETS reads).
+Use `self delegate` for operations that modify state or need gen_server guarantees. Use a class-method FFI call for read-only operations that can safely bypass the gen_server mailbox (e.g., concurrent ETS reads).
 
 ### Related Documentation
 

@@ -19,7 +19,7 @@ This is a [Beamtalk](https://jamesc.github.io/beamtalk) example workspace — a 
 - Use `//` for line comments
 - Implicit returns (last expression is the return value)
 - Use `^` only for early returns, never on the last expression
-- Newlines separate statements (no periods)
+- Newlines separate statements (a trailing `.` is optional)
 - One class per `.bt` file, named in snake_case after the class (`CheckRegistry` → `check_registry.bt`)
 - `Value subclass:` declares immutable `field:` slots, `Actor subclass:` declares mutable `state:` slots, and `Object subclass:` holds no instance data
 - Type annotations use `::` (`field: x :: Integer = 0`); equality is `=:=` (strict) or `==` (loose), never `=`

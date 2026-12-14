@@ -23,7 +23,7 @@ can `eval` has full power as the workspace owner. The security model is about
 
 | Boundary | Transport | Protection |
 |----------|-----------|------------|
-| Browser / client ↔ workspace | `127.0.0.1` TCP / Unix socket | Loopback only; filesystem perms; dist cookie |
+| Browser / client ↔ workspace | `127.0.0.1` TCP | Loopback only; filesystem perms; dist cookie |
 
 By default every interactive component binds loopback and requires no
 authentication — only local processes can connect, the same model as `erl`,
@@ -91,10 +91,12 @@ sandboxing `eval`.
 Per-op authorization runs in Phoenix (the dist layer is all-or-nothing) before
 any dist call, keyed to the OIDC identity and audited.
 
-| Role | execute (eval, load-source, save/flush, reload) | read (inspect, bindings, actors, sessions, transcript, complete) | admin (kill, rotate-cookie) |
+| Role | execute (eval, load-source, save/flush, reload) | read (inspect, bindings, actors, sessions, transcript, complete) | admin (kill) |
 |------|:--:|:--:|:--:|
 | **Owner** | ✅ | ✅ | ✅ |
 | **Observer** | ❌ | ✅ | ❌ |
+
+`kill` is the only `:admin` op in the facade catalog today. Cookie rotation is future CLI work (see [Cookie rotation](../deployment/remote-liveview-ide.md#cookie-rotation)), not a facade op, so it has no role.
 
 **The Owner role is full RCE** — equivalent to the ADR 0058 authenticated user.
 RBAC meaningfully constrains **only Observer**; "Observer vs. anyone-with-eval"

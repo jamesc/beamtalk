@@ -283,7 +283,7 @@ Globals mutations that violate protected-name rules raise the existing `bind:as:
 ```beamtalk
 Workspace globals at: #Workspace put: nil
 // => #beamtalk_error{kind: name_conflict, selector: #'bind:as:',
-//    message: "Workspace is a system name and cannot be shadowed"}
+//    message: "Workspace is a class name and cannot be shadowed by a binding"}
 ```
 
 Cross-session **writes** are rejected (reads are allowed — see "Cross-session access"):

@@ -544,6 +544,69 @@ fn parse_cascade_with_bang_is_error() {
     );
 }
 
+// BT-6186: a cast is a statement, not an expression. Each position that would
+// use a cast's value is the one "cast in expression" error; each position that
+// is a statement parses clean.
+
+const CAST_IN_EXPRESSION: &str = "Cast (!) has no return value and cannot be used in an expression. Use . for a synchronous call.";
+
+fn assert_cast_in_expression(source: &str) {
+    let diagnostics = parse_err(source);
+    assert!(
+        diagnostics.iter().any(|d| d.message == CAST_IN_EXPRESSION),
+        "`{source}` should be a cast-in-expression error, got: {:?}",
+        diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn cast_as_assignment_rhs_is_error() {
+    assert_cast_in_expression("x := foo bar!");
+}
+
+#[test]
+fn cast_as_keyword_argument_is_error() {
+    // `!` ends the statement, so this casts the whole `a foo: (...)` send,
+    // and the parenthesised cast inside it is a cast in an expression.
+    assert_cast_in_expression("a foo: (b bar!)");
+}
+
+#[test]
+fn cast_in_parentheses_is_error() {
+    assert_cast_in_expression("(foo bar!)");
+}
+
+#[test]
+fn cast_in_cascade_is_error() {
+    assert_cast_in_expression("obj msg1; msg2!");
+}
+
+#[test]
+fn cast_as_return_value_is_error() {
+    assert_cast_in_expression("^foo bar!");
+}
+
+#[test]
+fn cast_in_method_body_assignment_is_error() {
+    assert_cast_in_expression("Object subclass: Foo\n  bar => x := self baz!. x");
+}
+
+#[test]
+fn cast_as_plain_statement_is_clean() {
+    for source in [
+        "foo bar!",
+        "foo bar: 1!",
+        "foo bar!\nbaz qux.",
+        "[foo bar!]",
+        "[:x | x bar!]",
+        "Object subclass: Foo\n  bar => self baz!",
+        "Object subclass: Foo\n  bar =>\n    self baz!\n    7",
+    ] {
+        let module = parse_ok(source);
+        assert!(!module.expressions.is_empty() || !module.classes.is_empty());
+    }
+}
+
 // =========================================================================
 // Unnecessary period separator warnings
 // =========================================================================

@@ -36,7 +36,7 @@ beamtalk fmt         # Format sources in place (fmt-check to verify)
 beamtalk lint        # Style and redundancy checks
 beamtalk repl        # Interactive development (auto-loads the package)
 beamtalk run         # Run an application (projects created with --app)
-just ci              # fmt + lint + build + test, as CI runs it
+just ci              # fmt + lint + build + test (CI runs the same steps; lint is non-blocking there)
 ```
 
 Dependencies: `beamtalk deps add <name>` (registry), `--git <url>` or

@@ -32,7 +32,7 @@ To run the tests: `:test`
 
 ## Key Concepts
 
-- **Value types** — `Message` is an Object subclass (not an actor), created with `new:`
+- **Value types** — `Message` is a `Value subclass:` (not an actor), created with `new:` or its keyword constructor (`Message text:sender:`)
 - **Actors** — `ChatRoom`, `ChatMember`, `Moderator` each run as BEAM processes
 - **Inheritance** — `Moderator` extends `ChatMember` with `super` calls
 - **Collections** — `Set` for member tracking, `List` for message history
@@ -56,7 +56,7 @@ beamtalk fmt         # Format sources in place (fmt-check to verify)
 beamtalk lint        # Style and redundancy checks
 beamtalk repl        # Interactive development (auto-loads the package)
 beamtalk run         # Run an application (projects created with --app)
-just ci              # fmt + lint + build + test, as CI runs it
+just ci              # fmt + lint + build + test (CI runs the same steps; lint is non-blocking there)
 ```
 
 Dependencies: `beamtalk deps add <name>` (registry), `--git <url>` or

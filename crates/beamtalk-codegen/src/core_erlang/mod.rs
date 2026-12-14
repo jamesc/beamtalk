@@ -203,6 +203,7 @@ pub use threaded_expr::ReplProducerDoc;
 
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::Expression;
 
@@ -270,8 +271,22 @@ impl CoreErlangGenerator {
                 let lowered = if let Some(doc) = repl_try_do {
                     doc.into()
                 } else if *is_cast {
-                    self.generate_cast_send(receiver, selector, arguments)?
-                        .into()
+                    // A cast is a statement, not an expression (BT-6186): it
+                    // evaluates to `nil` wherever its value can be seen (the
+                    // REPL top level, the last statement of a block or a
+                    // method). The parser rejects a cast anywhere its value
+                    // would be used. The line goes on the `call` node (the
+                    // OTP compiler reads a frame's location from it, BT-4356),
+                    // then the runtime's `ok` is discarded.
+                    let call = self.generate_cast_send(receiver, selector, arguments)?;
+                    let call = self.annotate_send_with_line(call, *span);
+                    return Ok(form::let_in(
+                        leaf::var("_"),
+                        call,
+                        leaf::atom("nil"),
+                        form::Layout::Flat,
+                    )
+                    .into());
                 } else {
                     self.lower_message_send(receiver, selector, arguments)?
                 };

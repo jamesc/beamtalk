@@ -1,12 +1,24 @@
-# gang_of_four — Agent Guide
+# gof-patterns — Agent Guide
+
+The package is named `gang_of_four`; this directory is `examples/gof-patterns/`.
 
 ## Project Structure
 
 ```
-gang_of_four/
-├── beamtalk.toml    # Package manifest
+gof-patterns/
+├── beamtalk.toml    # Package manifest (package name: gang_of_four)
 ├── src/             # Source files (.bt)
-│   └── main.bt      # Entry point
+│   ├── main.bt      # Entry point
+│   ├── adapter/     # One subdirectory per pattern:
+│   ├── builder/
+│   ├── command/
+│   ├── composite/
+│   ├── decorator/
+│   ├── factory_method/
+│   ├── observer/
+│   ├── singleton/
+│   ├── strategy/
+│   └── template_method/
 ├── test/            # BUnit test files
 ├── _build/          # Build output (generated)
 ├── AGENTS.md        # This file
@@ -35,14 +47,14 @@ name := "hello"
 // Message sends
 x factorial              // unary
 3 + 4                    // binary
-list at: 1 put: "value"  // keyword
+dict at: #k put: "value"  // keyword
 
 // Blocks (closures)
 square := [:x | x * x]
 square value: 5          // => 25
 
 // Classes
-Object subclass: Counter
+Actor subclass: Counter
   state: count = 0
 
   increment => self.count := self.count + 1
@@ -67,7 +79,7 @@ beamtalk fmt         # Format sources in place (fmt-check to verify)
 beamtalk lint        # Style and redundancy checks
 beamtalk repl        # Interactive development (auto-loads the package)
 beamtalk run         # Run an application (projects created with --app)
-just ci              # fmt + lint + build + test, as CI runs it
+just ci              # fmt + lint + build + test (CI runs the same steps; lint is non-blocking there)
 ```
 
 Dependencies: `beamtalk deps add <name>` (registry), `--git <url>` or

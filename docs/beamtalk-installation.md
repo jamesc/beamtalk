@@ -41,7 +41,7 @@ plus a VS Code extension for the integrated development experience.
     export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"
     erl -noshell -eval 'io:format("~s~n",[erlang:system_info(otp_release)]), halt().'
     ```
-- **VS Code 1.85+** — required for the extension (optional for CLI-only use).
+- **VS Code 1.91+** — required for the extension (optional for CLI-only use).
 
 ## Quick install (Linux and macOS)
 
@@ -144,16 +144,16 @@ runtime, stdlib) and prints actionable fix instructions for any problems.
 The Beamtalk VS Code extension provides syntax highlighting, an integrated
 REPL, live workspace bindings panel, and inline documentation.
 
-1. Open VS Code and go to the **Extensions** panel (`Ctrl+Shift+X`).
-2. Search for **Beamtalk** and click **Install**.
-3. Reload the window when prompted.
-
-Alternatively, install the `.vsix` from the
-[GitHub Releases](https://github.com/jamesc/beamtalk/releases) page:
+The extension is not published to the VS Code Marketplace yet
+(`docs/development/releasing.md` § The Marketplace switch). Install the `.vsix`
+attached to the [GitHub Release](https://github.com/jamesc/beamtalk/releases):
 
 ```
 code --install-extension beamtalk-vscode-<version>.vsix
 ```
+
+Or open the **Extensions** panel (`Ctrl+Shift+X`), choose **Install from VSIX...**
+in the `...` menu and pick the file. Reload the window when prompted.
 
 Once installed, open any `.bt` file to activate the extension.
 The status bar will show the Beamtalk workspace connection status.
@@ -178,7 +178,7 @@ beamtalk repl
 Or open the project folder in VS Code — the extension will start a workspace
 automatically.
 
-See [Language Features](language-features.html) for a tour of the language.
+See [Language Features](beamtalk-language-features.md) for a tour of the language.
 
 ## Troubleshooting
 

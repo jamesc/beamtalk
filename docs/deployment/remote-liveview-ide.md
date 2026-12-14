@@ -14,8 +14,8 @@ For the security model and trust path, see
 > no auth gate is active. `BT_IDE_ALLOW_UNAUTHENTICATED=1` overrides the refusal
 > on a network you fully trust; it logs a warning at every boot.
 
-> **Local development is unchanged.** `beamtalk repl --web` and `just web <ws>`
-> on localhost stay zero-config (cookie handshake, no OIDC). Everything here is
+> **Local development is unchanged.** `just web <ws>`
+> on localhost stays zero-config (cookie handshake, no OIDC). Everything here is
 > opt-in and applies only when you expose the IDE beyond the local machine.
 
 ## Installing the IDE
@@ -144,8 +144,10 @@ This is a standard private-cluster posture — no overlay or TLS-dist required.
 
 If you *must* run Phoenix and the workspace across an **untrusted** network, you
 own securing that hop. In order of preference: **keep them co-located instead**;
-an SSH tunnel; a network overlay (Tailscale/WireGuard); or reintroduce TLS
-distribution (`inet_tls_dist`, removed in PR #1401 — not in the tree). The
+an SSH tunnel; a network overlay (Tailscale/WireGuard); or TLS distribution,
+which releases support (`RELEASE_DISTRIBUTION=tls`; see [Deploying § Clustering
+across hosts](../development/deploying.md#clustering-across-hosts)) but the
+LiveView front and development workspaces do not (see the next section). The
 platform does not depend on any of these.
 
 ### TLS-distributed nodes are not supported (BT-5729)

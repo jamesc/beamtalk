@@ -740,7 +740,7 @@ fn is_character_typed_receiver_rejects_non_character_shapes() {
     };
     assert!(!is_character_typed_receiver(&package_qualified));
 
-    // BT-4161: a cast (`!`) always evaluates to `'ok'`, so even a
+    // BT-4161: a cast (`!`) always evaluates to `'nil'`, so even a
     // Character-typed shape under a cast is not Character-typed.
     let mut factory_cast = character_value_call(Expression::Literal(Literal::Integer(65), s()));
     let Expression::MessageSend { is_cast, .. } = &mut factory_cast else {
@@ -919,7 +919,7 @@ fn if_true_if_false_recurses_through_nested_branches() {
 /// BT-4161: shapes that must NOT be transparent. An empty block answers
 /// `nil`; a non-block branch argument cannot be inspected (whatever its
 /// `value` answers is dynamically typed); and a cast (`!`) always evaluates
-/// to `'ok'`. (Single-branch forms are covered by the BT-4181 tests below.)
+/// to `'nil'`. (Single-branch forms are covered by the BT-4181 tests below.)
 #[test]
 fn if_true_if_false_rejects_untyped_shapes() {
     // Empty taken branch answers nil.
@@ -937,7 +937,7 @@ fn if_true_if_false_rejects_untyped_shapes() {
         block_answering(int_lit(0)),
     )));
 
-    // A cast evaluates to 'ok', never a Character.
+    // A cast evaluates to 'nil', never a Character.
     let mut cast = if_true_if_false(
         bool_ident("true"),
         block_answering(character_value_call(int_lit(54))),
@@ -1096,7 +1096,7 @@ fn single_branch_untaken_or_non_constant_is_not_character_typed() {
         Expression::Identifier(Identifier::new("someBlock", s())),
     )));
 
-    // A cast evaluates to 'ok'.
+    // A cast evaluates to 'nil'.
     let mut cast = single_branch(bool_ident("true"), "ifTrue:", char_branch());
     let Expression::MessageSend { is_cast, .. } = &mut cast else {
         panic!("single_branch must build a MessageSend");

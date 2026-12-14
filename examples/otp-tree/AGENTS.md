@@ -50,9 +50,12 @@ All source files in `src/` load automatically when you start the REPL.
   via the `DynamicSupervisor(C)` parameter).
 - **`terminate:`** / **`terminateChild:`** — returns `Result(Nil, Error)` and
   is idempotent on `not_found` (already-gone children yield `Result ok: nil`).
-- **`current`** — returns the running supervisor instance looked up by class
-  name. Available on `Supervisor` and `DynamicSupervisor` subclasses. Regular
-  actors do not have `current`; reach them via the supervisor using `which:`.
+- **`current`** — returns the running instance started by `supervise` (the
+  class-named singleton), or `nil`. A supervisor nested as a child of another
+  supervisor (here `WorkerPool` under `AppSupervisor`) is not `current`: it
+  answers `nil`. Available on `Supervisor` and `DynamicSupervisor` subclasses.
+  Regular actors do not have `current`; reach them via the supervisor using
+  `which:`.
 - **Fault isolation** — an error raised by `TaskWorker` propagates to the
   caller only; `EventLogger` and `WorkerPool` are completely unaffected.
   If a `TaskWorker` process truly crashes (abnormal exit), `WorkerPool` will
@@ -96,7 +99,7 @@ beamtalk fmt         # Format sources in place (fmt-check to verify)
 beamtalk lint        # Style and redundancy checks
 beamtalk repl        # Interactive development (auto-loads the package)
 beamtalk run         # Run an application (projects created with --app)
-just ci              # fmt + lint + build + test, as CI runs it
+just ci              # fmt + lint + build + test (CI runs the same steps; lint is non-blocking there)
 ```
 
 Dependencies: `beamtalk deps add <name>` (registry), `--git <url>` or
