@@ -122,7 +122,7 @@ arity-mismatch = "warn"
 type = "hint"
 ```
 
-Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `handleinfo-no-catch-all`). Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
+Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `discarded-update`, `handleinfo-no-catch-all`, `narrowing-cast`). `narrowing-cast` is off unless the table enables it (for example `narrowing-cast = "lint"`); every other category is on by default. Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
 
 `definite-assignment` ([ADR 0124](ADR/0124-slots-late-assignment-definite-assignment.md) §6) is the construction-site check that a declared, typed, no-default, non-nilable, non-`late` slot is actually supplied — see [Definite Assignment](beamtalk-language-features.md#definite-assignment-adr-0124) in the language reference. It has no site-level `@expect` category by design (the exemption is the `late` declaration, not an annotation), so this table is the only way to change its severity per project. Because a Value's `Warning` has no runtime backstop the way an Actor's does, `definite-assignment = "error"` is a more attractive escalation for a Value-heavy package than for most other categories here.
 
@@ -201,12 +201,12 @@ beamtalk deps add crypto_utils --git https://github.com/someone/bt-crypto --rev 
 beamtalk deps list
 ```
 
-Shows all resolved dependencies with their sources and pinned versions:
+Shows all resolved dependencies with their sources and pinned versions (the version is the dependency's own `[package] version`):
 
 ```text
-json  v1.0.0  (git: github.com/jamesc/beamtalk-json @ abc1234)
-utils 0.1.0   (path: ../my-utils)
-yaml  0.2.1   (registry: github.com/jamesc/beamtalk-yaml tag: v0.2.1 @ fed4321)
+  json   1.0.0  (git: github.com/jamesc/beamtalk-json tag: v1.0.0 @ abc1234)
+  utils  0.1.0  (path: ../my-utils)
+  yaml   0.2.1  (registry: github.com/jamesc/beamtalk-yaml tag: v0.2.1 @ fed4321)
 ```
 
 A registry dependency's row shows the resolved git URL, tag, and locked commit SHA behind the version, the same provenance a git dependency's row shows.
@@ -233,7 +233,7 @@ A CLI build, `beamtalk test`, a `deps` command and an editor-triggered build can
 - **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `check` (for its whole run: it compiles `native/*.erl` into `_build/`), `lint` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add` and `deps update`.
 - **Reads without it:** `deps list`, the LSP and MCP servers. Every file they read (`beamtalk.lock`, the cache sidecars, the `.app`, the corpus) is replaced by writing a temp file in the same directory and renaming it, so a reader sees the whole old file or the whole new one.
 
-A second process waits and prints `waiting for another beamtalk process in <dir>…`, then proceeds when the lock frees. There is no timeout. A lock error that is not contention (a filesystem without advisory locks, such as some NFS mounts) is reported as such, for this lock and for the registry cache, native build and workspace locks below; set `BEAMTALK_NO_BUILD_LOCK=1` to run without any of these locks there. `beamtalk test` re-takes the lock while it compiles `native/test/` helpers, which go to `_build/dev/native_test/ebin/`, a directory `build` never prunes, and `version set`/`bump` take it while they edit the manifest. The lock is held by the kernel, so a crashed or killed process never leaves a stale lock; a leftover `.build.lock` file is harmless (on Windows `clean --all` keeps it, and `_build/`, while another beamtalk process has it open). `beamtalk repl` holds the lock only while it builds, not for the lifetime of the REPL or its workspace.
+A second process waits and prints `waiting for another beamtalk process in <dir>…`, then proceeds when the lock frees. There is no timeout. A lock error that is not contention (a filesystem without advisory locks, such as some NFS mounts) is reported as such, for this lock and for the registry cache, native build and workspace locks below; set `BEAMTALK_NO_BUILD_LOCK=1` to run without any of these locks there. `beamtalk test` re-takes the lock while it compiles `native/test/` helpers, which go to `_build/dev/native_test/ebin/`, a directory `build` never prunes, and `beamtalk version X.Y.Z` and `beamtalk version bump …` take it while they edit the manifest. The lock is held by the kernel, so a crashed or killed process never leaves a stale lock; a leftover `.build.lock` file is harmless (on Windows `clean --all` keeps it, and `_build/`, while another beamtalk process has it open). `beamtalk repl` holds the lock only while it builds, not for the lifetime of the REPL or its workspace.
 
 Lock order, outermost first: project build lock (`_build/.build.lock`), then the registry cache lock (`~/.beamtalk/registry/<hash>/.lock`), then the native build lock (`_build/dev/native/.lock`). A workspace lock (the single-writer workspace metadata lock) is taken only after a build has returned, never while the build lock is held.
 
@@ -430,11 +430,14 @@ reference = "tag:v1.0.0"
 sha = "abc1234def5678..."
 
 # A registry dependency additionally records the exact version requested in
-# beamtalk.toml, so a resolve that finds a matching lock entry can skip the
-# registry index entirely and go straight to the git checkout.
+# beamtalk.toml and the registry that produced it, so a resolve that finds a
+# matching lock entry can skip the registry index entirely and go straight
+# to the git checkout. An entry without `registry` is treated as a miss and
+# re-resolved.
 [[package]]
 name = "yaml"
 version = "0.2.1"
+registry = "https://github.com/jamesc/beamtalk-registry"
 url = "https://github.com/jamesc/beamtalk-yaml"
 reference = "tag:v0.2.1"
 sha = "fed4321cba9876..."
@@ -442,25 +445,27 @@ sha = "fed4321cba9876..."
 [[native_package]]
 name = "gun"
 version = "2.1.3"
-sha = "def456..."
+sha = "DEF456..."
+outer_sha = "789ABC..."
+level = 0
 ```
 
 **Key points:**
 - **Commit to version control.** The lockfile should be checked into git so all developers and CI use the same dependency versions.
 - **Path dependencies are not locked.** They resolve to whatever is on disk, so they are only reproducible within a single repository checkout.
-- **Registry dependencies lock like git dependencies**, plus the requested `version` field shown above.
+- **Registry dependencies lock like git dependencies**, plus the requested `version` and the `registry` that produced it, as shown above.
 - **Native packages track the dependency graph.** `[[native_package]]` entries are rewritten from rebar3's resolution on each build that has native dependencies. When nothing in the graph declares a native dependency any more (for example, a dependency dropped its native deps), `beamtalk build` prunes the leftover entries, and `beamtalk deps update` clears all native locks so the next build re-resolves them.
 - **Implicit fetch on build.** `beamtalk build`, `beamtalk test`, and `beamtalk repl` automatically fetch and compile dependencies if the lockfile is missing or stale. No separate "deps get" step is needed.
 
 ## Qualified Names (`package@Class`)
 
-When two dependencies export the same class name, or when you want to be explicit about where a class comes from, use the qualified name syntax:
+Use the qualified name to be explicit about where a class comes from. (Two packages in one dependency graph cannot define the same class name; see [Collision Detection](#collision-detection).)
 
 ```beamtalk
 Object subclass: MyApp
-  convert: input =>
+  class convert: input =>
     jsonTree := json@Parser parse: input.
-    xmlTree := xml@Parser parse: input.
+    xmlTree := xml@Reader parse: input.
     jsonTree
 ```
 
@@ -468,19 +473,15 @@ The `@` separator matches the BEAM module naming convention (`bt@json@parser`) a
 
 ### Where Qualified Names Work
 
-Qualified names are accepted everywhere a class name is valid:
+Qualified names are accepted in expressions (message sends) and as the superclass in a class definition. They are not accepted in type annotations yet (`input :: json@Parser` and `-> json@Parser` are parse errors); annotate with the unqualified class name instead.
 
 ```beamtalk
 // Message sends
-json@Parser parse: '{"key": "value"}'
+json@Parser parse: "\{""key"": ""value""}"
 
 // Subclassing
 json@Parser subclass: LenientParser
   // ...
-
-// Type annotations
-parse: input :: String -> json@Parser =>
-  json@Parser parse: input
 ```
 
 ### Two Packages, One Class Name
@@ -528,11 +529,16 @@ Every error of these checks is reported together, so one build shows all of them
 When your package depends on `json` and `json` depends on `utils`, classes from `utils` are visible in your code — the runtime loads them onto the BEAM code path. However, using a transitive dependency's class without declaring it directly emits a **warning**:
 
 ```text
-warning[W0302]: Class 'StringUtils' is from transitive dependency 'utils' (via 'json')
-  --> src/app.bt:5:12
-   |
-   = help: add 'utils' to [dependencies] in beamtalk.toml to make this explicit
+  × Class 'StringUtils' is from transitive dependency 'utils' (via 'json')
+   ╭─[./src/app.bt:5:12]
+ 5 │   class run => StringUtils capitalize: "x"
+   ·                ──────┬─────
+   ·                      ╰── warning here
+   ╰────
+  help: Add 'utils' to [dependencies] in beamtalk.toml to make this explicit
 ```
+
+The build still succeeds: this is a warning, although the report frames it with `×`. The diagnostic carries no `W0302` code; that name appears only in the compiler source.
 
 This preserves Smalltalk's "you can always reach the object" philosophy while nudging toward explicit declarations.
 
@@ -589,12 +595,10 @@ When `beamtalk build` runs in a directory with `beamtalk.toml`:
 ```bash
 $ cd my_app
 $ beamtalk build
-Building my_app v0.1.0
-  Compiling counter.bt → bt@my_app@counter
-  Compiling main.bt → bt@my_app@main
-  Generating my_app.app
-Build complete: 2 modules in _build/dev/ebin/
+Compiling 2 files
 ```
+
+A second run with nothing changed prints `All 2 files unchanged — nothing to compile`.
 
 The build system:
 1. Reads `beamtalk.toml` for package name and version
@@ -608,11 +612,12 @@ The build system:
 
 ```bash
 $ beamtalk build script.bt
-  Compiling script.bt → script
-Build complete: 1 module in build/
+Compiling 1 files
+$ ls build
+bt@script.beam  bt@script.core
 ```
 
-Single-file compilation works without a manifest — no package prefix, output to `build/`. This is preserved for quick scripting and experimentation.
+Single-file compilation works without a manifest — the module is `bt@script` (the `bt@` prefix, no package name), written to `build/`. This is preserved for quick scripting and experimentation.
 
 ## REPL Integration
 
@@ -625,7 +630,7 @@ $ beamtalk repl
 
 - Dependency classes are immediately available by name
 - Qualified names (`json@Parser`) work in expressions, `:help`, and chain completion
-- Ambiguous names produce a warning (not an error) with a hint to use the qualified form — the REPL is exploratory, so hard errors would break the interactive flow
+- If two packages in the graph define the same class name the package does not compile (see [Collision Detection](#collision-detection)); the REPL reports the collision and starts without the package's classes
 
 ## Complete Example
 
@@ -640,9 +645,6 @@ description = "Example application"
 
 [dependencies]
 utils = { path = "../my-utils" }
-
-[application]
-supervisor = "MyAppSup"
 ```
 
 **`my-utils/beamtalk.toml`:**
@@ -656,12 +658,12 @@ description = "Shared utilities"
 **`my_app/src/main.bt`:**
 ```beamtalk
 Object subclass: Main
-  /// Entry point — called by the application supervisor.
-  class start =>
+  /// Entry point — run with: beamtalk run Main run
+  class run =>
     // StringHelper is from the 'utils' package — available because
     // we declared it as a dependency in beamtalk.toml
     greeting := StringHelper capitalize: "hello, world"
-    Console println: greeting
+    Console printLine: greeting
 ```
 
 ## Design References

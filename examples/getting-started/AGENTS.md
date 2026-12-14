@@ -9,16 +9,19 @@ getting-started/
 ├── beamtalk.toml        # Package manifest
 ├── src/
 │   ├── hello.bt             # Minimal class
+│   ├── point.bt             # Value type
+│   ├── greeter.bt           # Entry point with `main:`
+│   ├── console_echo.bt      # Console echo
 │   ├── counter.bt           # Stateful actor
 │   ├── hanoi.bt             # Towers of Hanoi (recursion)
 │   ├── logging_counter.bt   # Inheritance and super
 │   ├── transparent_proxy.bt # Transparent proxy pattern
 │   ├── shipping.bt          # Patterns, destructuring, matchExhaustive:
-│   ├── report.bt            # Bounded type parameter (T :: Printable)
-│   └── stream.bt            # Lazy pipelines
+│   └── report.bt            # Bounded type parameter (T :: Printable)
 ├── test/
 │   ├── example_counter_test.bt  # BUnit tests for Counter
 │   ├── hello_test.bt            # BUnit tests for Hello
+│   ├── greeter_test.bt          # BUnit tests for Greeter
 │   ├── hanoi_test.bt            # BUnit tests for Hanoi
 │   ├── shipping_test.bt         # BUnit tests for Shipping
 │   ├── report_test.bt           # BUnit tests for Report
@@ -50,14 +53,14 @@ name := "hello"
 // Message sends
 x factorial              // unary
 3 + 4                    // binary
-list at: 1 put: "value"  // keyword
+dict at: #k put: "value"  // keyword
 
 // Blocks (closures)
 square := [:x | x * x]
 square value: 5          // => 25
 
 // Classes
-Object subclass: Counter
+Actor subclass: Counter
   state: count = 0
 
   increment => self.count := self.count + 1
