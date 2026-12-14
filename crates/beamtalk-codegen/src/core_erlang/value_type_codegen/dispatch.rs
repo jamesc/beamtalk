@@ -343,11 +343,9 @@ impl CoreErlangGenerator {
         if Self::own_field_names_method(class) {
             return FieldNamesSource::Own;
         }
-        // The stdlib build always supplies a hierarchy; without one (a bare
-        // `generate_module` call) there is nothing to inherit from, so the
-        // reflection arm answers, as it did before BT-6195.
-        // `find_method` walks the superclass chain, so this sees an ancestor's
-        // declaration (`info.methods` holds a class's own methods only).
+        // `generate_module` always seeds a hierarchy with the builtins; only a
+        // generator constructed without one (`class_hierarchy: None`) has
+        // nothing to inherit from, so the reflection arm answers there.
         let inherited = self
             .class_hierarchy
             .as_ref()

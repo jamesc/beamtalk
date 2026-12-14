@@ -5,7 +5,9 @@
 // way the dynamic `perform: #fieldNames` path does. A raw BEAM value (Integer,
 // Binary, Bitstring, List, ...) has no fields and answers #(); it used to
 // raise badarg because the intrinsic treated every non-map as an actor.
-// BT-4470: a class object answers #() too, instead of being sync_sent.
+// BT-4470: a class object is answered through the class protocol, not sync_sent.
+// BT-6195: ...and answers the fields the class itself declares (`Behaviour>>fieldNames`),
+// not #().
 
 TestCase subclass: FieldNamesPrimitiveTest
 
@@ -61,5 +63,5 @@ TestCase subclass: FieldNamesPrimitiveTest
     c stop
 
   testClassObjectFieldNames =>
-    self assert: ValuePoint fieldNames equals: #()
+    self assert: ValuePoint fieldNames equals: #(#x, #y)
     self assert: ValuePoint fieldNames equals: (ValuePoint perform: #fieldNames)

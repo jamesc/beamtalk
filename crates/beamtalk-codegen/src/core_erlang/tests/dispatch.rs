@@ -5145,4 +5145,16 @@ fn test_bt6195_own_and_default_field_names_arms() {
         &code,
         &["call 'bt@stdlib@bt6195_own':'fieldNames'(Self)"],
     );
+
+    // No ancestor below `Object` declares it: the reflection arm answers `[]`.
+    let plain = "Object subclass: Bt6195Plain\n  foo => 1";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(plain);
+    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
+    let code = generate_module(&module, CodegenOptions::new("bt@stdlib@bt6195_plain"))
+        .expect("codegen should succeed");
+    assert_has(
+        "a plain primitive class keeps the `[]` reflection arm",
+        &code,
+        &["<'fieldNames'> when 'true' ->\n            []"],
+    );
 }
