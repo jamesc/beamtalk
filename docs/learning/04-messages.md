@@ -115,7 +115,7 @@ More examples:
 
 ```beamtalk
 #[1, 2, 3, 4, 5] inject: 0 into: [:sum :each | sum + each]  // => 15
-"a,b,c" split: ","                                           // => ["a","b","c"]
+"a,b,c" split: ","                                           // => #("a", "b", "c")
 ```
 
 ## Message precedence: the full picture

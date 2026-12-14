@@ -543,7 +543,7 @@ Reloaded 0 of 2 files (2 unchanged)
 
 **`:unload`** removes a user class from the workspace. Stdlib classes cannot be unloaded:
 
-```beamtalk
+```text
 > :unload Counter
 "Class 'Counter' removed from system"
 
@@ -677,7 +677,7 @@ it shows binding *names*; evaluate a name to see its value):
 
 **`:show-codegen`** displays the Core Erlang output for any expression, useful for understanding what the compiler generates:
 
-```beamtalk
+```erlang
 > :sc 2 + 3
 module 'beamtalk_repl_codegen_3' ['eval'/1,
 				  'module_info'/0,

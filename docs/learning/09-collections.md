@@ -233,8 +233,8 @@ Ranges are produced by `to:` and support iteration (chapter 8), but can
 also be collected into arrays:
 
 ```beamtalk
-(1 to: 5) collect: [:n | n]        // => [1,2,3,4,5]
-(1 to: 10 by: 2) collect: [:n | n]  // => [1,3,5,7,9]
+(1 to: 5) collect: [:n | n]        // => #(1, 2, 3, 4, 5)
+(1 to: 10 by: 2) collect: [:n | n]  // => #(1, 3, 5, 7, 9)
 ```
 
 ## Summary

@@ -984,7 +984,7 @@ lint-elixir: fmt-check-elixir
     @{{py}} -I scripts/ci/just_recipes.py stamp elixir
 
 # Run all linting and formatting checks
-lint: lint-rust lint-erlang lint-js lint-elixir lint-beamtalk lint-repo lint-docs-refs lint-env-docs
+lint: lint-rust lint-erlang lint-js lint-elixir lint-beamtalk lint-repo lint-docs-refs lint-retired-syntax lint-env-docs
 
 # The repo-wide lint-* recipes and script tests that need only the toolchain CI's
 # lint job has. `lint` runs this group and ci.yml's lint job runs it by name, so
@@ -1041,6 +1041,15 @@ lint-docs-refs:
     @python3 scripts/ci/check_docs_refs.py
     @python3 scripts/ci/check_adr_status.py
 
+# Lint (BT-6178): fenced `beamtalk` blocks in docs/**/*.md, README.md, examples/*/AGENTS.md and the
+# CLI templates, and `///` doc comments in stdlib/src/*.bt, show no retired syntax (comma-less
+# `#(1 2 3)`, `'text'`, `"a" , "b"`, `#{x => 1}`, `printNl`, `classState:`, ...). Each rule's message
+# names the current form; add a form as one RULES entry in scripts/ci/lint_retired_syntax.py.
+# ADRs that record old syntax on purpose: scripts/ci/retired-syntax-allowlist.txt, or a
+# `<!-- retired-syntax: reason -->` line before one block. Its tests run in `test-ci-ok`.
+lint-retired-syntax:
+    @python3 scripts/ci/lint_retired_syntax.py
+
 # Lint (BT-5089): every environment variable the code reads has a row in
 # docs/development/environment-variables.md, and every row is still read.
 lint-env-docs:
@@ -1094,7 +1103,7 @@ test-cache-keys:
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
     @python3 scripts/ci/bt-ci ci-table check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status test_lint_retired_syntax ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without

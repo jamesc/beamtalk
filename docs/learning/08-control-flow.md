@@ -113,7 +113,7 @@ countdown                                         // => 15
 
 ```beamtalk
 squares := (1 to: 5) collect: [:n | n * n]  // => _
-squares                                      // => [1,4,9,16,25]
+squares                                      // => #(1, 4, 9, 16, 25)
 ```
 
 ## and: / or: — short-circuit boolean logic

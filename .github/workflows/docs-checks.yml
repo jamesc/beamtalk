@@ -15,6 +15,8 @@ on:
       - 'scripts/ci/check_docs_refs.py'
       - 'scripts/ci/check_env_docs.py'
       - 'scripts/ci/docs-refs-allowlist.txt'
+      - 'scripts/ci/lint_retired_syntax.py'
+      - 'scripts/ci/retired-syntax-allowlist.txt'
 
 permissions:
   contents: read
@@ -36,4 +38,4 @@ jobs:
           rust-cache: 'false'
 
       - name: Docs reference and environment-variable checks
-        run: just lint-docs-refs lint-env-docs
+        run: just lint-docs-refs lint-retired-syntax lint-env-docs

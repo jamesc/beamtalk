@@ -405,7 +405,7 @@ Expression tests for bootstrap-critical primitives that TestCase transitively de
 // => -5
 
 // String operations
-'hello' size
+"hello" size
 // => 5
 ```
 
@@ -2112,7 +2112,7 @@ Transcript show: 'hello'
 
 Use `File tempDirectory` to get the OS temp directory, then build paths from it:
 
-```beamtalk
+```erlang
 // In .btscript (e2e) or .bt (BUnit) tests:
 tmp := File tempDirectory       // OS temp dir (e.g. /tmp or $TMPDIR on Unix, %TEMP% on Windows)
 path := tmp ++ "/bt_my_test_file.txt"

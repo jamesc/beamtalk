@@ -136,7 +136,7 @@ Checking contents:
 Splitting and joining:
 
 ```beamtalk
-"a,b,c" split: ","  // => ["a","b","c"]
+"a,b,c" split: ","  // => #("a", "b", "c")
 ```
 
 Converting to/from other types:

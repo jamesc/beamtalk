@@ -463,6 +463,7 @@ reversing them (`handleScope: #process native: pb`) silently drops the
 
 The compiler enforces keyword/class-kind rules with clear error messages:
 
+<!-- retired-syntax: shows compile errors for invalid class bodies on purpose -->
 ```beamtalk
 // state: on a Value — compile error
 Value subclass: BadValue
@@ -5062,12 +5063,12 @@ w    := pool startChild unwrap
 
 ```beamtalk
 (WebApp supervise)
-  ifOk:    [:sup | Logger info: "app started with " , sup count asString , " children"]
+  ifOk:    [:sup | Logger info: "app started with " ++ sup count asString ++ " children"]
   ifError: [:e   | Logger error: e message]
 
 pool startChild
   ifOk:    [:worker | worker process: job]
-  ifError: [:e      | Logger warn: "worker start failed: " , e message]
+  ifError: [:e      | Logger warn: "worker start failed: " ++ e message]
 ```
 
 **Idempotent terminate.** `terminate:` / `terminateChild:` naturally express "make sure this child is gone" — no special-casing required.
@@ -6467,7 +6468,7 @@ only trace.
 A **removed** selector is a `does_not_understand` waiting to happen, reported
 at `Hint` severity (ADR 0100 Rule 1 — a single closed-complete receiver):
 
-```beamtalk
+```text
 ℹ reload check: Counter>>reset was removed; 1 caller re-checked, 1 stale
    AdminPanel>>onClick (line 9): Counter does not understand 'reset'
    (Hint severity per ADR 0100 Rule 1 — single closed receiver)
