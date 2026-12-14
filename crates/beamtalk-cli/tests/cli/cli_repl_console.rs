@@ -514,6 +514,37 @@ fn journey_exact_sequence_keeps_the_repl_alive_bt_6025() {
     assert!(!src_has("subclass: Tally"), "{}", repl.shown());
 }
 
+/// BT-6220: the J6 `:help` step exactly as beamtalk-uat sends it. `:help
+/// <Class>` is Transcript text that ends where the doc ends, with no line
+/// break; the prompt was drawn after its last line, so a driver that looks for
+/// the prompt at a line start (`\n> `) never saw it and hung.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn help_topics_end_their_line_before_the_prompt_bt_6220() {
+    let project = cli_common::fixture_project();
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let mut repl = ConsoleRepl::start(project.path());
+    let within = Duration::from_mins(1);
+
+    let out = repl.eval(":help", within);
+    assert!(out.contains(":remove-class"), "{out:?}");
+    let out = repl.eval(":help Integer", within);
+    assert!(out.contains("Integer"), "{out:?}");
+    let out = repl.eval(":help Integer class parse:", within);
+    assert!(out.contains("parse:"), "{out:?}");
+    let out = repl.eval(":help NoSuchClass", within);
+    assert!(
+        out.to_lowercase().contains("nosuchclass") && out.contains("not found"),
+        "{out:?}"
+    );
+}
+
 /// BT-5971: Ctrl-C at the console interrupts an evaluation that never ends,
 /// and the REPL answers the next line.
 #[test]
