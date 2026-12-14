@@ -602,7 +602,7 @@ Object subclass: Actor
   /// On success returns `Result ok: self` so calls can be chained:
   ///
   /// ```beamtalk
-  /// (counter registerAs: #c) onSuccess: [:c | c increment]
+  /// (counter registerAs: #c) map: [:c | c increment]
   /// ```
   sealed registerAs: name :: Symbol -> Result(Self, Error) =>
     (Erlang beamtalk_actor_ffi) registerAs: self as: name
