@@ -11,9 +11,8 @@ docs/learning/14-pattern-matching.md	6
 docs/learning/15-type-annotations.md	1
 docs/learning/17-otp-supervisors.md	1
 docs/learning/22-workspace-bindings.md	4
-docs/learning/23-streams.md	1
 docs/learning/25-http.md	9
-docs/beamtalk-language-features.md	233
+docs/beamtalk-language-features.md	232
 docs/beamtalk-tooling.md	29
 docs/beamtalk-agent-native-development.md	15
 docs/beamtalk-native-erlang.md	12

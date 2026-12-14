@@ -30,7 +30,7 @@ sealed typed Object subclass: Symbol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// #hello asAtom          // => #hello
+  /// #hello asAtom          // => hello
   /// ```
   asAtom -> Symbol => @primitive
 

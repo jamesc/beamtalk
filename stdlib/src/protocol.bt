@@ -12,8 +12,9 @@
 /// queries about protocol definitions themselves.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
 /// ```beamtalk
-/// Protocol requiredMethods: #Printable    // => #(#asString, #printString)
+/// Protocol requiredMethods: #Printable    // => #(asString, printString)
 /// Protocol conformingClasses: #Printable  // => #(Array, Bag, ...)
 /// Protocol isProtocol: #Printable         // => true
 /// Protocol allProtocols                   // => #(#JsonRepresentable, #Comparable, ...)
@@ -39,6 +40,7 @@ sealed typed Object subclass: Protocol
   /// protocol is not registered.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
   /// ```beamtalk
   /// Protocol conformingClasses: #Printable   // => #(Array, Bag, ...)
   /// ```
@@ -86,6 +88,7 @@ sealed typed Object subclass: Protocol
   /// Return all registered protocol names.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
   /// ```beamtalk
   /// Protocol allProtocols   // => #(#JsonRepresentable, #Comparable, ...)
   /// ```

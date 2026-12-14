@@ -70,7 +70,7 @@ sealed typed Value subclass: ChangeLog
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Workspace changes elements   // => Workspace changes activeEntries
+  /// Workspace changes elements == Workspace changes activeEntries   // => true
   /// ```
   elements -> List(ChangeEntry) => self activeEntries
 
@@ -148,7 +148,7 @@ sealed typed Value subclass: ChangeLog
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Workspace changes dirtyMethods   // => #{}  (nothing patched)
+  /// Workspace changes dirtyMethods   // => #{}  // nothing patched
   /// // After `Counter >> increment => ...`:
   /// // Workspace changes dirtyMethods   // => #{#Counter => Set(#increment)}
   /// ```

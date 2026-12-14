@@ -152,6 +152,7 @@ sealed typed Object subclass: System native: beamtalk_system
   /// See `halt:` for the full contract. Refused outside a node-owning context.
   ///
   /// ## Examples
+  /// <!-- btskip: would halt the node -->
   /// ```beamtalk
   /// System halt
   /// // => _
@@ -172,6 +173,7 @@ sealed typed Object subclass: System native: beamtalk_system
   /// outside a node-owning context — use `Program exit:` there instead.
   ///
   /// ## Examples
+  /// <!-- btskip: would halt the node -->
   /// ```beamtalk
   /// System halt: 1
   /// // => _

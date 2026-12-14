@@ -47,7 +47,7 @@ Object subclass: Exception
   ///
   /// ## Examples
   /// ```beamtalk
-  /// [Error signal: "closed" reason: #econnreset] on: Error do: [:e | e reason]   // => #econnreset
+  /// [Error signal: "closed" reason: #econnreset] on: Error do: [:e | e reason]   // => econnreset
   /// ```
   class signal: msg :: String reason: reason :: Object -> Never =>
     @primitive "classSignal:reason:"
@@ -125,7 +125,7 @@ Object subclass: Exception
   ///
   /// ## Examples
   /// ```beamtalk
-  /// [42 unknownMsg] on: Exception do: [:e | e errorClass]   // => #Integer
+  /// [42 unknownMsg] on: Exception do: [:e | e errorClass]   // => Integer
   /// [42 unknownMsg] on: Exception do: [:e | e errorClass asString]   // => "Integer"
   /// ```
   errorClass -> Symbol | Nil => @primitive
@@ -149,10 +149,10 @@ Object subclass: Exception
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Erlang string to_integer: "abc") error reason   // => #no_integer
-  /// [#(1, "x") sum] on: TypeError do: [:e | e reason] // => #badarith
+  /// (Erlang string to_integer: "abc") error reason   // => no_integer
+  /// [#(1, "x") sum] on: TypeError do: [:e | e reason] // => badarith
   /// [Error signal: "boom"] on: Error do: [:e | e reason] // => nil
-  /// (File readAll: "missing.txt") error reason            // => #enoent
+  /// (File readAll: "missing.txt") error reason            // => enoent
   /// ```
   reason -> Object | Nil => @primitive
 
@@ -222,7 +222,7 @@ Object subclass: Exception
   ///
   /// ## Examples
   /// ```beamtalk
-  /// [Error signal: "x"] on: Error do: [:e | e signal]   // => Error: x
+  /// [Error signal: "x"] on: Error do: [:e | e signal]   // => ERROR: x
   /// ```
   signal -> Never => @primitive
 
@@ -244,6 +244,6 @@ Object subclass: Exception
   ///
   /// ## Examples
   /// ```beamtalk
-  /// [Error signal: "x"] on: Error do: [:e | e signal: "something went wrong"]   // => Error: something went wrong
+  /// [Error signal: "x"] on: Error do: [:e | e signal: "something went wrong"]   // => ERROR: something went wrong
   /// ```
   signal: msg :: String -> Never => @primitive

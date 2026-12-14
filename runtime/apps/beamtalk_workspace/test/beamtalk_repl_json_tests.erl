@@ -169,24 +169,48 @@ term_to_json_binary_non_utf8_test() ->
     ?assertEqual(<<"\"\"">>, beamtalk_repl_json:term_to_json(<<>>)),
     ?assertEqual(<<"<<FF 00>>">>, beamtalk_repl_json:term_to_json(<<255, 0>>)).
 
-term_to_json_list_elements_not_prequoted_test() ->
-    %% BT-4203: list elements are bare (JSON encoding quotes them); top-level is quoted.
+term_to_json_list_elements_print_as_top_level_test() ->
+    %% BT-6224: list elements print as they do at top level (Strings quoted),
+    %% so the printed List pastes back as a literal. The element is a JSON
+    %% string holding the quoted text; the encoder adds its own quoting.
     ?assertEqual(
-        [<<"a">>, <<"b">>], beamtalk_repl_json:term_to_json([<<"a">>, <<"b">>])
+        [<<"\"a\"">>, <<"\"b\"">>], beamtalk_repl_json:term_to_json([<<"a">>, <<"b">>])
     ),
     ?assertEqual(
-        [[<<"a">>], [<<"b">>]],
+        [[<<"\"a\"">>], [<<"\"b\"">>]],
         beamtalk_repl_json:term_to_json([[<<"a">>], [<<"b">>]])
     ),
     ?assertEqual(
         [<<"<<FF 00>>">>], beamtalk_repl_json:term_to_json([<<255, 0>>])
     ).
 
-element_to_json_tagged_string_test() ->
-    %% Tagged String elements render bare; invalid UTF-8 is contained like at top level.
-    ?assertEqual(<<"a">>, beamtalk_repl_json:element_to_json({beamtalk_string, <<"a">>})),
+term_to_json_list_symbol_elements_keep_marker_test() ->
+    %% BT-6224: a Symbol element prints `#foo`, a class-name-like String stays
+    %% quoted, so the two no longer collide.
     ?assertEqual(
-        [<<"a">>, <<"b">>],
+        [<<"#foo">>, <<"#bar">>], beamtalk_repl_json:term_to_json([foo, bar])
+    ),
+    ?assertEqual(
+        [<<"#foo">>, <<"\"foo\"">>, true, <<"nil">>],
+        beamtalk_repl_json:term_to_json([foo, <<"foo">>, true, nil])
+    ).
+
+term_to_json_list_of_small_integers_is_a_list_test() ->
+    %% BT-6223: a List of printable-range Integers is a List, never text.
+    ?assertEqual([72, 105], beamtalk_repl_json:term_to_json([72, 105])),
+    ?assertEqual([104, 105], beamtalk_repl_json:term_to_json([104, 105])),
+    ?assertEqual([10], beamtalk_repl_json:term_to_json([10])),
+    ?assertEqual([], beamtalk_repl_json:term_to_json([])),
+    ?assertEqual([[72, 105], [10]], beamtalk_repl_json:term_to_json([[72, 105], [10]])).
+
+element_to_json_tagged_string_test() ->
+    %% Tagged String elements render quoted (BT-6224); invalid UTF-8 is
+    %% contained like at top level.
+    ?assertEqual(
+        <<"\"a\"">>, beamtalk_repl_json:element_to_json({beamtalk_string, <<"a">>})
+    ),
+    ?assertEqual(
+        [<<"\"a\"">>, <<"\"b\"">>],
         beamtalk_repl_json:term_to_json([{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}])
     ),
     Bad = beamtalk_repl_json:element_to_json({beamtalk_string, <<255, 0>>}),
@@ -216,9 +240,10 @@ term_to_json_number_list_test() ->
     ?assertEqual([1, 2, 3], beamtalk_repl_json:term_to_json([1, 2, 3])).
 
 term_to_json_string_test() ->
-    %% Printable lists are converted to binaries
-    Result = beamtalk_repl_json:term_to_json("hello"),
-    ?assertEqual(<<"hello">>, Result).
+    %% BT-6223: an Erlang list is a Beamtalk List, never text; only a binary
+    %% is a String. A printable-range List of Integers stays a List.
+    ?assertEqual([104, 101, 108, 108, 111], beamtalk_repl_json:term_to_json("hello")),
+    ?assertEqual(<<"\"hello\"">>, beamtalk_repl_json:term_to_json(<<"hello">>)).
 
 term_to_json_pid_alive_test() ->
     Pid = spawn(fun() ->
@@ -491,14 +516,14 @@ term_to_json_invalid_utf8_binary_test() ->
     ?assert(is_binary(Result)),
     ?assertNotEqual(<<255, 254>>, Result).
 
-term_to_json_printable_list_unicode_test() ->
-    %% Use explicit codepoints for encoding independence
-    ?assertEqual(<<"café"/utf8>>, beamtalk_repl_json:term_to_json("caf" ++ [16#00E9])).
+term_to_json_unicode_codepoint_list_is_a_list_test() ->
+    %% BT-6223: codepoints are Integers; a List of them is not a String.
+    ?assertEqual([99, 97, 102, 16#00E9], beamtalk_repl_json:term_to_json("caf" ++ [16#00E9])).
 
 term_to_json_nested_list_test() ->
     Result = beamtalk_repl_json:term_to_json([<<"a">>, 1, true]),
-    %% BT-4203: List elements are not pre-quoted (top-level Strings still are).
-    ?assertEqual([<<"a">>, 1, true], Result).
+    %% BT-6224: List elements print as at top level (Strings quoted).
+    ?assertEqual([<<"\"a\"">>, 1, true], Result).
 
 term_to_json_map_with_atom_keys_test() ->
     %% Maps are pre-formatted as Beamtalk syntax strings
@@ -1102,7 +1127,9 @@ value_type_string_test() ->
 
 value_type_list_test() ->
     ?assertEqual(<<"list">>, beamtalk_repl_json:value_type([])),
-    ?assertEqual(<<"list">>, beamtalk_repl_json:value_type([1, 2, 3])).
+    ?assertEqual(<<"list">>, beamtalk_repl_json:value_type([1, 2, 3])),
+    %% BT-6223: printable-range Integers are still a List.
+    ?assertEqual(<<"list">>, beamtalk_repl_json:value_type([72, 105])).
 
 value_type_block_test() ->
     ?assertEqual(<<"block">>, beamtalk_repl_json:value_type(fun(X) -> X end)).

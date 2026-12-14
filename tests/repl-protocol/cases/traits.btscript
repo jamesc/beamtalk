@@ -142,7 +142,7 @@ _bt3594Ga greetingPlusOne
 // => 21
 
 Bt3594GreeterValue usedProtocols
-// => ["Bt3594Greetable"]
+// => ["#Bt3594Greetable"]
 
 Bt3594GreeterActor usesProtocol: #Bt3594Greetable
 // => true

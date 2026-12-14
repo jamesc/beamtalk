@@ -80,26 +80,49 @@ Integer
 // => Integer
 
 // ===========================================================================
-// NESTED ELEMENTS - BT-4203: elements inside collections are not pre-quoted
-// (only the top-level String is quoted; JSON already quotes list elements).
+// NESTED ELEMENTS - BT-6224: elements inside collections print as they do at
+// top level (Strings quoted, Symbols `#foo`), so the printed form pastes back
+// as a literal. The wire carries each element as its quoted text.
 // ===========================================================================
 
 "a,b,c" split: ","
-// => ["a","b","c"]
+// => ["\"a\"","\"b\"","\"c\""]
 
 #("a", "b")
-// => ["a","b"]
+// => ["\"a\"","\"b\""]
 
 #(#("a", "b"), #("c"))
-// => [["a","b"],["c"]]
+// => [["\"a\"","\"b\""],["\"c\""]]
+
+#(#foo, #bar)
+// => ["#foo","#bar"]
 
 #{#k => "v"}
 // => #{#k => "v"}
 
-// Accepted tradeoff (element_to_json -doc): a bare String element collides with a
-// class element's spelling. Pinned so it is not "fixed" back by accident.
+// A String element and a class element no longer collide (BT-6224).
 #(Integer, "Integer")
-// => ["Integer","Integer"]
+// => ["Integer","\"Integer\""]
+
+// ===========================================================================
+// LISTS OF INTEGERS - BT-6223: a List is always a List, never text, even when
+// its Integers are printable character codes.
+// ===========================================================================
+
+#(72, 105)
+// => [72,105]
+
+#(104, 105)
+// => [104,105]
+
+#(10)
+// => [10]
+
+#()
+// => []
+
+#(#(72, 105), #(10))
+// => [[72,105],[10]]
 
 "top"
 // => "top"

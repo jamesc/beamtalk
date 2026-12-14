@@ -15,8 +15,6 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// Value subclass: Announcement   // (this base — abstract, not instantiated)
-///
 /// Announcement subclass: PriceChanged
 ///   field: newPrice :: Number = nil
 ///

@@ -197,6 +197,7 @@ impl CoreErlangGenerator {
     /// cell-mode method. Any other condition or body keeps the per-iteration
     /// `let _CondFun = fun () -> .. in case apply _CondFun ()` /
     /// `let _BodyFun = fun () -> .. in let _ = apply _BodyFun ()` form.
+    #[allow(clippy::too_many_lines)] // one loop shape, with its ADR 0160 entry check
     fn generate_while_simple(
         &mut self,
         condition: &Expression,
@@ -265,6 +266,14 @@ impl CoreErlangGenerator {
                     )
                 }
             };
+        // ADR 0160 §2a: a non-literal body is checked (`Block`, the
+        // receiver's class). A variable is read again at loop entry, so a
+        // wrong body raises before the loop runs, as the callee would; any
+        // other expression is evaluated per iteration, so it is checked there,
+        // once bound, before it is applied.
+        let body_is_checked = Self::extract_block_literal(body).is_none()
+            && self.call_site_checks_active("Block", construct, &[0]);
+        let body_is_identifier = matches!(body, Expression::Identifier(..));
         let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {
             docvec![" let _ = ", expr, " in"]
         } else {
@@ -276,6 +285,17 @@ impl CoreErlangGenerator {
                     leaf::var(body_var.clone()),
                     " ()"
                 ]);
+                let apply = if body_is_checked && !body_is_identifier {
+                    self.with_call_site_arg_checks(
+                        "Block",
+                        construct,
+                        None,
+                        &[(0, &body_var)],
+                        apply,
+                    )
+                } else {
+                    apply
+                };
                 docvec![
                     " let ",
                     leaf::var(body_var),
@@ -309,6 +329,21 @@ impl CoreErlangGenerator {
             // reports (the body runs in the `letrec` fun).
             self.annotate_current_send_call(docvec!["apply ", leaf::fname(loop_fn, 0), " ()"]),
         ];
+
+        if body_is_checked && body_is_identifier {
+            let entry_var = self.fresh_temp_var("BodyChk");
+            let entry_read = self.expression_doc(body)?;
+            let checked =
+                self.with_call_site_arg_checks("Block", construct, None, &[(0, &entry_var)], doc);
+            return Ok(docvec![
+                "let ",
+                leaf::var(entry_var),
+                " = ",
+                entry_read,
+                " in ",
+                checked
+            ]);
+        }
 
         Ok(doc)
     }

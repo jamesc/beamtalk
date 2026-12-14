@@ -1,0 +1,157 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! ADR 0160 §2a: the call-site argument-check emitters.
+
+use crate::core_erlang::{CodegenOptions, generate_module, tests::parse_normalised};
+
+fn compile(body: &str) -> String {
+    let src = format!("Object subclass: Runner\n  run: x with: y with: z =>\n    {body}\n");
+    let (module, diagnostics) = parse_normalised(&src);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.severity != beamtalk_core::source_analysis::Severity::Error),
+        "fixture failed to parse: {diagnostics:?}"
+    );
+    generate_module(&module, CodegenOptions::new("runner")).expect("codegen should succeed")
+}
+
+const ALL: &[&str] = &[
+    "List",
+    "Block",
+    "Object",
+    "UndefinedObject",
+    "ProtoObject",
+    "Integer",
+    "Float",
+    "String",
+];
+
+/// `(snippet, the raise call its emitter must contain)`. The class is the one
+/// the branch proved (a literal) or `class_of(receiver)` for an inherited
+/// intrinsic; the rest is the callee's own `MethodInfo` (selector, position,
+/// parameter name, declared head), so a callee prologue built from the same
+/// table raises the identical `raise_arg_type/6` call (ADR 0160 Rule 3).
+const EMITTERS: &[(&str, &str)] = &[
+    (
+        "x collect: y",
+        "'raise_arg_type'('List', 'collect:', 1, 'block', 'Block', ",
+    ),
+    (
+        "x ifNil: y",
+        "'raise_arg_type'('UndefinedObject', 'ifNil:', 1, 'nilBlock', 'Block', ",
+    ),
+    ("x ifNotNil: y", "'ifNotNil:', 1, 'notNilBlock', 'Block', "),
+    (
+        "[1] ensure: y",
+        "'raise_arg_type'('Block', 'ensure:', 1, 'cleanupBlock', 'Block', ",
+    ),
+    (
+        "[1] on: Error do: y",
+        "'raise_arg_type'('Block', 'on:do:', 2, 'handler', 'Block', ",
+    ),
+    (
+        "x % y",
+        "'raise_arg_type'('Integer', '%', 1, 'other', 'Number', ",
+    ),
+    (
+        "x ** y",
+        "'raise_arg_type'('Float', '**', 1, 'other', 'Number', ",
+    ),
+    (
+        "x ++ y",
+        "'raise_arg_type'('List', '++', 1, 'other', 'List', ",
+    ),
+    ("x perform: y", "'perform:', 1, 'selector', 'Symbol', "),
+    (
+        "x perform: y withArguments: z",
+        "'perform:withArguments:', 2, 'args', 'List', ",
+    ),
+    (
+        "x valueWithArguments: y",
+        "'raise_arg_type'('Block', 'valueWithArguments:', 1, 'args', 'List', ",
+    ),
+    (
+        "[1] whileTrue: y",
+        "'raise_arg_type'('Block', 'whileTrue:', 1, 'bodyBlock', 'Block', ",
+    ),
+    ("x fieldAt: y", "'fieldAt:', 1, 'name', 'Symbol', "),
+    ("x clearField: y", "'clearField:', 1, 'name', 'Symbol', "),
+    ("x error: y", "'error:', 1, 'message', 'String', "),
+];
+
+#[test]
+fn an_empty_allowlist_emits_no_check() {
+    for (body, _) in EMITTERS {
+        let code = compile(body);
+        assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");
+    }
+}
+
+#[test]
+fn each_emitter_raises_the_one_call_when_its_class_is_allowlisted() {
+    crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
+        for (body, raise) in EMITTERS {
+            let code = compile(body);
+            assert!(
+                code.contains(raise),
+                "{body}: expected `{raise}` in\n{code}"
+            );
+        }
+    });
+}
+
+#[test]
+fn an_emitter_is_active_only_for_its_proven_class() {
+    // `collect:` proves `List` in its `is_list` arm; nothing else on the
+    // allowlist switches it on.
+    crate::core_erlang::fault::with_argument_guard_classes(&["Block", "Object", "Integer"], || {
+        assert!(!compile("x collect: y").contains("raise_arg_type"));
+    });
+}
+
+#[test]
+fn unchecked_and_unused_parameters_get_no_call_site_check() {
+    crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
+        // `detect:ifNone:`'s handler is unchecked, and the send is a runtime
+        // send with no proven receiver: no emitter at all.
+        let code = compile("x detect: [:e | e] ifNone: y");
+        assert!(!code.contains("raise_arg_type"), "{code}");
+        // `respondsTo:`, `hasField:` and equality are unchecked (Rule B, §9).
+        for body in [
+            "x respondsTo: y",
+            "x hasField: y",
+            "x =:= y",
+            "x =/= y",
+            "x /= y",
+        ] {
+            let code = compile(body);
+            assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");
+        }
+        // Rule A: `Object>>ifNil: _nilBlock` is unused on a non-nil receiver,
+        // so only the `nil` arm checks.
+        let code = compile("x ifNil: y");
+        assert_eq!(code.matches("raise_arg_type").count(), 1, "{code}");
+    });
+}
+
+#[test]
+fn a_literal_block_argument_is_not_checked() {
+    crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
+        for body in ["x collect: [:e | e]", "[1] ensure: [2]", "x ifNil: [3]"] {
+            let code = compile(body);
+            assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");
+        }
+    });
+}
+
+#[test]
+fn the_check_runs_before_the_inlined_body() {
+    crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
+        let code = compile("x collect: y");
+        let test = code.find("'is_function'(_temp").expect("block test");
+        let body = code.find("'lists':'map'").expect("inlined map");
+        assert!(test < body, "{code}");
+    });
+}

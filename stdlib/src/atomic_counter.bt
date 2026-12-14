@@ -60,6 +60,7 @@ typed Object subclass: AtomicCounter native: beamtalk_atomic_counter
   /// Atomically add 1. Returns the new value.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `c` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// c increment    // => 1
   /// ```
@@ -68,6 +69,7 @@ typed Object subclass: AtomicCounter native: beamtalk_atomic_counter
   /// Atomically add N. Returns the new value.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `c` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// c incrementBy: 5    // => 6
   /// ```
@@ -76,6 +78,7 @@ typed Object subclass: AtomicCounter native: beamtalk_atomic_counter
   /// Atomically subtract 1. Returns the new value.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `c` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// c decrement    // => -1
   /// ```
@@ -84,6 +87,7 @@ typed Object subclass: AtomicCounter native: beamtalk_atomic_counter
   /// Atomically subtract N. Returns the new value.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `c` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// c decrementBy: 3    // => -3
   /// ```
@@ -98,6 +102,7 @@ typed Object subclass: AtomicCounter native: beamtalk_atomic_counter
   /// Read the current value.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `c` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// c value    // => 42
   /// ```

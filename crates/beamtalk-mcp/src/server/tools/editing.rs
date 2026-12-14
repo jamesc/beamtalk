@@ -76,7 +76,7 @@ impl BeamtalkMcp {
         check_response!(response, "Failed to reload class");
 
         let text = {
-            let v = response.value_string();
+            let v = response.value_json_string();
             if v.is_empty() {
                 "Class reloaded successfully".to_string()
             } else {
@@ -181,7 +181,7 @@ impl BeamtalkMcp {
         check_response!(response, "Failed to try method");
 
         let text = {
-            let v = response.value_string();
+            let v = response.value_json_string();
             if v.is_empty() {
                 format!(
                     "Method {}>>#{} installed (ephemeral)",
@@ -302,7 +302,7 @@ impl BeamtalkMcp {
                 .await
                 .internal_err()?;
             check_response!(fallback, "Failed to evaluate if_absent");
-            return timer.ok_text(fallback.value_string());
+            return timer.ok_text(fallback.value_json_string());
         }
 
         check_response!(response, "Failed to remove method");
@@ -508,7 +508,7 @@ impl BeamtalkMcp {
         check_response!(response, "Failed to precheck method");
 
         let text = {
-            let v = response.value_string();
+            let v = response.value_json_string();
             if v.is_empty() {
                 format!("Precheck for {}>>#{}: no findings", params.class, selector)
             } else {

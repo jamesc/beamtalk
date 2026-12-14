@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use super::call_site_arg_checks::ProvenArm;
 use super::exception_forms::{CatchVars, try_catch_doc};
 use super::field_types::ComparisonKinds;
 use super::patterns::guard_boolean_test;
@@ -529,15 +530,30 @@ impl CoreErlangGenerator {
             // format!(). erlang_op is one of the static literals in the match
             // arms above, so Document::Str is safe.
             // BT-4836: annotate the BIF node (see `guarded_op_doc`).
-            self.annotate_current_send_call(docvec![
-                "call 'erlang':'",
-                Document::Str(erlang_op),
-                "'(",
-                left_code,
-                ", ",
-                right_code,
-                ")",
-            ])
+            let bif = |this: &mut Self, l: Document<'static>, r: Document<'static>| {
+                this.annotate_current_send_call(docvec![
+                    "call 'erlang':'",
+                    Document::Str(erlang_op),
+                    "'(",
+                    l,
+                    ", ",
+                    r,
+                    ")",
+                ])
+            };
+            if op == "%" {
+                // ADR 0160 §2a: `%` is `rem`, an `Integer` primitive; its
+                // right operand is checked in the arm that proves the left
+                // operand an `Integer`. Equality shares this arm and is
+                // unchecked (Rule B).
+                let arms = vec![ProvenArm {
+                    class: "Integer",
+                    static_proof: false,
+                }];
+                self.with_operand_arm_checks(op, arms, left_code, right_code, bif)
+            } else {
+                bif(self, left_code, right_code)
+            }
         };
 
         Ok(self.close_prelude(&preamble, call_doc, "BinOp"))
@@ -1220,12 +1236,23 @@ impl CoreErlangGenerator {
         let (preamble, mut docs) = self.thread_subexprs(&exprs, "PowOp")?;
         let right_code = docs.pop().expect("right operand");
         let left_code = docs.pop().expect("left operand");
-        // BT-4836: annotate the call node that can raise.
-        let call_doc = self.annotate_current_send_call(form::call(
-            "beamtalk_primitive",
-            "power",
-            [left_code, right_code],
-        ));
+        // ADR 0160 §2a: `**` is an `Integer` or `Float` primitive; the right
+        // operand is checked in the arm that proves which.
+        let arms = vec![
+            ProvenArm {
+                class: "Integer",
+                static_proof: false,
+            },
+            ProvenArm {
+                class: "Float",
+                static_proof: false,
+            },
+        ];
+        let call_doc =
+            self.with_operand_arm_checks("**", arms, left_code, right_code, |this, l, r| {
+                // BT-4836: annotate the call node that can raise.
+                this.annotate_current_send_call(form::call("beamtalk_primitive", "power", [l, r]))
+            });
         Ok(self.close_prelude(&preamble, call_doc, "PowRes"))
     }
 
@@ -1290,38 +1317,74 @@ impl CoreErlangGenerator {
         // BT-4851: the calls that can raise (`string_to_binary` on a non-String
         // operand, `iolist_to_binary`) carry the send's line; the OTP compiler
         // takes a frame's location from the failing `call` node (BT-4836).
-        let call_doc = if is_list {
-            // List concatenation: erlang:'++'
-            docvec!["call 'erlang':'++'(", left_code, ", ", right_code, ")",]
+        // ADR 0160 §2a: the right operand is checked in the arm that proves
+        // the left operand's class: a list literal or `is_list` arm proves
+        // `List`, a string literal or the `String` tag proves `String`. The
+        // runtime non-list arm is unproven (it may be a raw binary), so only a
+        // tagged `String` is checked there.
+        let arms = if is_list {
+            vec![ProvenArm {
+                class: "List",
+                static_proof: true,
+            }]
         } else if is_string {
-            // String concatenation: iolist_to_binary
-            self.string_concat_doc(left_code, right_code)
+            vec![ProvenArm {
+                class: "String",
+                static_proof: true,
+            }]
         } else {
-            // Runtime dispatch: check is_list at runtime.
-            // AGENTS.md: built entirely with Document/docvec!, no format!().
-            let left_var = self.fresh_temp_var("ConcatLeft");
-            let right_var = self.fresh_temp_var("ConcatRight");
-            let string_arm = self.string_concat_doc(var(left_var.clone()), var(right_var.clone()));
-            docvec![
-                "let ",
-                var(left_var.clone()),
-                " = ",
-                left_code,
-                " in let ",
-                var(right_var.clone()),
-                " = ",
-                right_code,
-                " in case call 'erlang':'is_list'(",
-                var(left_var.clone()),
-                ") of <'true'> when 'true' -> call 'erlang':'++'(",
-                var(left_var),
-                ", ",
-                var(right_var),
-                ") <'false'> when 'true' -> ",
-                string_arm,
-                " end",
+            vec![
+                ProvenArm {
+                    class: "List",
+                    static_proof: false,
+                },
+                ProvenArm {
+                    class: "String",
+                    static_proof: false,
+                },
             ]
         };
+        let call_doc = self.with_operand_arm_checks(
+            "++",
+            arms,
+            left_code,
+            right_code,
+            |this, left_code, right_code| {
+                if is_list {
+                    // List concatenation: erlang:'++'
+                    docvec!["call 'erlang':'++'(", left_code, ", ", right_code, ")",]
+                } else if is_string {
+                    // String concatenation: iolist_to_binary
+                    this.string_concat_doc(left_code, right_code)
+                } else {
+                    // Runtime dispatch: check is_list at runtime.
+                    // AGENTS.md: built entirely with Document/docvec!, no format!().
+                    let left_var = this.fresh_temp_var("ConcatLeft");
+                    let right_var = this.fresh_temp_var("ConcatRight");
+                    let string_arm =
+                        this.string_concat_doc(var(left_var.clone()), var(right_var.clone()));
+                    docvec![
+                        "let ",
+                        var(left_var.clone()),
+                        " = ",
+                        left_code,
+                        " in let ",
+                        var(right_var.clone()),
+                        " = ",
+                        right_code,
+                        " in case call 'erlang':'is_list'(",
+                        var(left_var.clone()),
+                        ") of <'true'> when 'true' -> call 'erlang':'++'(",
+                        var(left_var),
+                        ", ",
+                        var(right_var),
+                        ") <'false'> when 'true' -> ",
+                        string_arm,
+                        " end",
+                    ]
+                }
+            },
+        );
 
         Ok(self.close_prelude(&preamble, call_doc, "ConcatRes"))
     }

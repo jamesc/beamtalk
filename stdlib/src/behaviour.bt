@@ -20,7 +20,7 @@
 /// Counter superclass             // => Actor
 /// Counter subclasses             // => #()
 /// Counter canUnderstand: #class  // => true
-/// Counter methods                // => #(#increment, #getValue)
+/// Counter methods                // => #(#count, #increment)
 /// ```
 abstract Object subclass: Behaviour
 
@@ -37,8 +37,8 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter name   // => #Counter
-  /// Integer name   // => #Integer
+  /// Counter name   // => Counter
+  /// Integer name   // => Integer
   /// ```
   sealed name -> Symbol => @primitive "className"
 
@@ -52,7 +52,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Integer >> #+) selector         // => #+
+  /// (Integer >> #+) selector         // => +
   /// (Integer >> #+) argumentCount    // => 1
   /// Integer >> #nonExistent          // => nil
   /// ```
@@ -65,7 +65,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter superclass      // => Actor (as class object)
+  /// Counter superclass      // => Actor  // as class object
   /// ProtoObject superclass  // => nil
   /// ```
   sealed superclass -> Behaviour | Nil => @primitive "classSuperclass"
@@ -81,6 +81,7 @@ abstract Object subclass: Behaviour
   /// Return direct subclasses of the receiver as a list of class objects.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
   /// ```beamtalk
   /// Object subclasses   // => #(Behaviour, Actor, Integer, ...)
   /// ```
@@ -89,6 +90,7 @@ abstract Object subclass: Behaviour
   /// Return all subclasses transitively (breadth-first) as class objects.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
   /// ```beamtalk
   /// Object allSubclasses   // => #(Behaviour, Class, Actor, ...)
   /// ```
@@ -160,7 +162,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter methods   // => #(#increment, #getValue)
+  /// Counter methods   // => #(#count, #increment)
   /// ```
   sealed methods -> List(Symbol) => @primitive "classLocalMethods"
 
@@ -169,6 +171,7 @@ abstract Object subclass: Behaviour
   /// Walks the class chain collecting methods at each level.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
   /// ```beamtalk
   /// Counter allMethods   // => #(#increment, #getValue, #class, #respondsTo:, ...)
   /// ```
@@ -182,7 +185,7 @@ abstract Object subclass: Behaviour
   /// ## Examples
   /// ```beamtalk
   /// Counter canUnderstand: #increment  // => true
-  /// Counter canUnderstand: #class      // => true (inherited from Object)
+  /// Counter canUnderstand: #class      // => true  // inherited from Object
   /// Counter canUnderstand: #bogus      // => false
   /// ```
   sealed canUnderstand: selector :: Symbol -> Boolean =>
@@ -194,7 +197,7 @@ abstract Object subclass: Behaviour
   /// ## Examples
   /// ```beamtalk
   /// Counter includesSelector: #increment  // => true
-  /// Counter includesSelector: #class      // => false (defined in Object)
+  /// Counter includesSelector: #class      // => false  // defined in Object
   /// ```
   sealed includesSelector: selector :: Symbol -> Boolean =>
     @primitive "classIncludesSelector"
@@ -220,7 +223,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter fieldNames   // => #(#value)
+  /// Counter fieldNames   // => #(#count)
   /// ```
   sealed fieldNames -> List(Symbol) => @primitive "classFieldNames"
 
@@ -228,7 +231,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter allFieldNames   // => #(#value)
+  /// Counter allFieldNames   // => #(#count)
   /// ```
   sealed allFieldNames -> List(Symbol) => @primitive "classAllFieldNames"
 
@@ -242,7 +245,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter fieldKinds   // => #{#value => #eager}
+  /// Counter fieldKinds   // => #{#count => #eager}
   /// ```
   sealed fieldKinds -> Dictionary(Symbol, Symbol) =>
     @primitive "classFieldKinds"
@@ -252,7 +255,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter allFieldKinds   // => #{#value => #eager}
+  /// Counter allFieldKinds   // => #{#count => #eager}
   /// ```
   sealed allFieldKinds -> Dictionary(Symbol, Symbol) =>
     @primitive "classAllFieldKinds"
@@ -263,7 +266,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter doc           // => nil (or "A counter actor" if set)
+  /// Counter doc           // => nil  // or the class doc string, if it has one
   /// ```
   sealed doc -> String | Nil => @primitive "classDoc"
 
@@ -291,7 +294,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter docForMethod: #increment   // => "Increase the counter by one." (or nil)
+  /// Counter docForMethod: #increment   // => nil  // or the method's doc string if it has one
   /// Counter docForMethod: #nonExistent // => nil
   /// ```
   sealed docForMethod: aSelector :: Symbol -> String | Nil =>
@@ -334,7 +337,7 @@ abstract Object subclass: Behaviour
   /// ## Examples
   /// ```beamtalk
   /// Integer conformsTo: #Printable    // => true
-  /// Integer conformsTo: #Sortable     // => false (if Sortable requires sortKey)
+  /// Integer conformsTo: #Sortable     // => false  // if Sortable requires sortKey
   /// ```
   sealed conformsTo: protocolName :: Symbol -> Boolean =>
     @primitive "classConformsTo"
@@ -373,6 +376,7 @@ abstract Object subclass: Behaviour
   /// `allSuperclasses`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `AuditRecord` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// AuditRecord allUsedProtocols   // => #(#Describable, #Comparable)
   /// ```
@@ -407,6 +411,7 @@ abstract Object subclass: Behaviour
   /// via ClassBuilder (dynamic classes with no backing file).
   ///
   /// ## Examples
+  /// <!-- btskip: the file path depends on where the class was loaded from -->
   /// ```beamtalk
   /// Counter sourceFile   // => "examples/counter.bt"
   /// Integer sourceFile   // => nil (stdlib built-in)
@@ -424,7 +429,7 @@ abstract Object subclass: Behaviour
   /// ## Examples
   /// ```beamtalk
   /// Counter reload              // recompile + hot-swap Counter
-  /// Integer reload              // => Error: Integer has no source file — stdlib classes cannot be reloaded
+  /// Integer reload              // => ERROR: Integer has no source file
   /// ```
   sealed reload -> Behaviour => @primitive "classReload"
 
@@ -435,6 +440,7 @@ abstract Object subclass: Behaviour
   /// implicitly at version 1).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `Cart` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// Cart shapeVersion    // => 2 (if `shapeVersion: 2` is declared)
   /// Counter shapeVersion // => 1 (no shapeVersion: clause)
@@ -448,6 +454,7 @@ abstract Object subclass: Behaviour
   /// is testable at the REPL before any live instance depends on it.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `Cart` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// Cart migrateShape: #{#items => #(3, 4)} from: 1
   ///   // => #{#items => #(3, 4), #total => 7}
@@ -535,7 +542,7 @@ abstract Object subclass: Behaviour
   /// ## Examples
   /// ```beamtalk
   /// Counter precheckCompile: #getCount source: "getCount => \"nope\""
-  /// // => _ (a Dictionary; #findings lists any would-be-stale callers)
+  /// // => _  // a Dictionary; #findings lists any would-be-stale callers
   /// ```
   sealed precheckCompile: aSelector :: Symbol source: aSource :: String -> Dictionary =>
     @primitive "classPrecheckCompileSource"
@@ -563,6 +570,7 @@ abstract Object subclass: Behaviour
   /// effect in memory (the same rule `compile:source:` already follows).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: Counter defines no class-side `ofSize:` -->
   /// ```beamtalk
   /// Counter removeSelector: #increment       // instance-side
   /// Counter class removeSelector: #ofSize:   // class-side
@@ -609,8 +617,8 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter removeFromSystem   // => nil (Counter class removed)
-  /// Integer removeFromSystem   // => Error: cannot remove stdlib class
+  /// Counter removeFromSystem   // => nil  // Counter class removed
+  /// Integer removeFromSystem   // => ERROR: Cannot remove stdlib class
   /// ```
   sealed removeFromSystem -> Nil => @primitive "classRemoveFromSystem"
 
@@ -636,6 +644,7 @@ abstract Object subclass: Behaviour
   /// it has no external file-based referents beyond what's already indexed.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: a loaded fixture class is a dependency class and cannot be renamed -->
   /// ```beamtalk
   /// Counter renameTo: #Accumulator   // => Accumulator (Counter's old name is gone)
   /// Counter renameTo: #Existing
@@ -675,6 +684,7 @@ abstract Object subclass: Behaviour
   /// existing class name.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: Counter defines no class-side `ofSize:` -->
   /// ```beamtalk
   /// Counter renameSelector: #increment to: #incrementBy
   /// Counter class renameSelector: #ofSize: to: #withCapacity:

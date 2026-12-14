@@ -18,6 +18,7 @@
 /// See ADR 0059 and ADR 0135 for the full design.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: the child class is a placeholder, not defined in the example -->
 /// ```beamtalk
 /// DynamicSupervisor(Worker) subclass: WorkerPool
 ///   childClass => Worker
@@ -72,6 +73,7 @@ abstract Object subclass: DynamicSupervisor(C)
   /// `#supervisor_start_failed` when the start fails.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the child class is a placeholder, not defined in the example -->
   /// ```beamtalk
   /// a := WorkerPool spawn
   /// b := WorkerPool spawn
@@ -274,6 +276,7 @@ abstract Object subclass: DynamicSupervisor(C)
   /// runtime state, only its original construction args.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the child class is a placeholder, not defined in the example -->
   /// ```beamtalk
   /// DynamicSupervisor(Widget) subclass: WidgetSupervisor
   ///   childClass => Widget
@@ -312,6 +315,7 @@ abstract Object subclass: DynamicSupervisor(C)
   /// failures.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the child class is a placeholder, not defined in the example -->
   /// ```beamtalk
   /// DynamicSupervisor(Monitor) subclass: CheckRegistry
   ///   childClass => Monitor
@@ -345,6 +349,7 @@ abstract Object subclass: DynamicSupervisor(C)
   /// Raises with kind `#stale_handle` when the pool is no longer running.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pool` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pool startChild unwrap
   /// pool startChild unwrap
@@ -414,6 +419,7 @@ abstract Object subclass: DynamicSupervisor(C)
   /// `ms` is an Integer of milliseconds, a `Duration`, or `#infinity`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pool` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (pool stopWithin: 5000) unwrap   // => nil, once the pool is down
   /// (busy stopWithin: 10) error kind // => #timeout (still stopping in the background)

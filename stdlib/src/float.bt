@@ -43,7 +43,7 @@ sealed typed Number subclass: Float
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Float infinity       // => ERROR: _
+  /// Float infinity       // => ERROR: BEAM does not support IEEE 754 infinity
   /// ```
   class infinity -> Float =>
     self error: "BEAM does not support IEEE 754 infinity"

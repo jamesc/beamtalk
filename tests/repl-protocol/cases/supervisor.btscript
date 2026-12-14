@@ -52,7 +52,7 @@ app children size
 
 // whichChildren lists every child spec; ids are the class name by default
 app whichChildren collect: [:c | c id]
-// => ["Counter"]
+// => ["#Counter"]
 
 // which: returns the running child actor instance (wrapped in Result)
 counterChild := (app which: Counter) unwrap
@@ -195,7 +195,7 @@ wsSup count
 // => 1
 
 wsSup whichChildren collect: [:c | c id]
-// => ["Counter"]
+// => ["#Counter"]
 
 // supervisors lists all user-attached supervisors
 Node current supervisors unwrap size

@@ -24,6 +24,7 @@
 /// `uses:` — see `stdlib/src/collection.bt`.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: `pool` is a placeholder receiver, not bound in the example -->
 /// ```beamtalk
 /// pool elements select: [:w | w isIdle]    // caller-side, safe even for an Actor
 /// pool size                                // => pool elements size
