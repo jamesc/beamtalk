@@ -21,10 +21,10 @@
 /// ## Examples
 /// ```beamtalk
 /// field := (Inspector on: (Point x: 3 y: 4)) fields first
-/// field name        // => x
+/// field name        // => #x
 /// field label       // => "x"
 /// field value       // => 3
-/// field kind        // => slot
+/// field kind        // => #slot
 /// field drillable   // => false  // 3 is a leaf scalar
 /// ```
 sealed typed Value subclass: InspectorField

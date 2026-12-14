@@ -9,7 +9,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// (Integer >> #+) selector       // => +
+/// (Integer >> #+) selector       // => #+
 /// (Integer >> #+) argumentCount  // => 1
 /// ```
 sealed typed Value subclass: CompiledMethod
@@ -20,7 +20,7 @@ sealed typed Value subclass: CompiledMethod
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Integer >> #+) selector       // => +
+  /// (Integer >> #+) selector       // => #+
   /// ```
   selector -> Symbol => @primitive
 
@@ -55,7 +55,7 @@ sealed typed Value subclass: CompiledMethod
   /// ## Examples
   /// ```beamtalk
   /// (Integer >> #+) origin        // => nil
-  /// (DateTime >> #between:and:) origin  // => Comparable  // once uses: Comparable is flattened
+  /// (DateTime >> #between:and:) origin  // => #Comparable  // once uses: Comparable is flattened
   /// ```
   origin -> Symbol | Nil => @primitive
 

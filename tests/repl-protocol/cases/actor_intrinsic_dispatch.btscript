@@ -42,10 +42,10 @@ IntrinsicReplBase >> terminate: reason => (IntrinsicReplSink named: #bt4995Sink)
 // => "IntrinsicReplBase>>terminate:"
 
 early stopWith: #firstStop
-// => ok
+// => #ok
 
 seen lookup: #ancestor
-// => firstStop
+// => #firstStop
 
 // An actor started after the ancestor's override.
 mid := IntrinsicReplLeaf spawn
@@ -59,10 +59,10 @@ IntrinsicReplLeaf >> terminate: reason => (IntrinsicReplSink named: #bt4995Sink)
 // => "IntrinsicReplLeaf>>terminate:"
 
 mid stop
-// => ok
+// => #ok
 
 seen lookup: #leaf
-// => normal
+// => #normal
 
 // Removing the leaf's override restores the ancestor's on the next stop.
 IntrinsicReplLeaf removeSelector: #terminate:
@@ -72,10 +72,10 @@ late := IntrinsicReplLeaf spawn
 // => Actor(IntrinsicReplLeaf, _)
 
 late stopWith: #lateStop
-// => ok
+// => #ok
 
 seen lookup: #ancestor
-// => lateStop
+// => #lateStop
 
 // Removing the ancestor's override too: stopping works with the default.
 IntrinsicReplBase removeSelector: #terminate:
@@ -85,7 +85,7 @@ plain := IntrinsicReplLeaf spawn
 // => Actor(IntrinsicReplLeaf, _)
 
 plain stopWith: #plainStop
-// => ok
+// => #ok
 
 plain isAlive
 // => false

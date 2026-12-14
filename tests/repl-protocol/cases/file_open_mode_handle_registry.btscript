@@ -49,7 +49,7 @@ _entry := (File openHandles detect: [:e | (e at: 1) =:= _path])
 // => _
 
 _entry at: 2
-// => write
+// => #write
 
 (_entry at: 3) isNil
 // => false

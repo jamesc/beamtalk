@@ -52,7 +52,7 @@ CBCounter superclass
 // => Actor
 
 CBCounter name
-// => CBCounter
+// => #CBCounter
 
 CBCounter canUnderstand: #add
 // => true

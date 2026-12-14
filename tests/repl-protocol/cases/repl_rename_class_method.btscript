@@ -78,11 +78,11 @@ _replRenameClassEntry := (Workspace changes select: [:e | e className =:= #ReplR
 // => _
 
 _replRenameClassEntry kind
-// => rename-class
+// => #rename-class
 
 // The REPL sends no author, so the entry is the connection's own: a human's.
 _replRenameClassEntry authorKind
-// => human
+// => #human
 
 // Dynamically-defined (no on-disk source file) → not flushable.
 _replRenameClassEntry isFlushable
@@ -115,10 +115,10 @@ _replRenameMethodEntry := (Workspace changes select: [:e | e className =:= #Repl
 // => _
 
 _replRenameMethodEntry kind
-// => rename-method
+// => #rename-method
 
 _replRenameMethodEntry authorKind
-// => human
+// => #human
 
 _replRenameMethodEntry isFlushable
 // => false

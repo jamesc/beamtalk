@@ -33,7 +33,7 @@ Beamtalk globals
 // => ERROR: does not understand
 
 _error kind
-// => does_not_understand
+// => #does_not_understand
 
 // ===========================================================================
 // WORKSPACE — AVAILABLE IN A REPL
@@ -59,7 +59,7 @@ Workspace bind: 3 as: #Transcript
 // => ERROR: is a class name and cannot be shadowed by a binding
 
 _error kind
-// => name_conflict
+// => #name_conflict
 
 // ===========================================================================
 // TRANSCRIPT — REACHES THE TRANSCRIPT PANE
@@ -85,7 +85,7 @@ FacadeProbe lookupVia: #String
 // => String
 
 FacadeProbe say: "facade-in-method"
-// => said
+// => #said
 
 Transcript recent includes: "facade-in-method"
 // => true

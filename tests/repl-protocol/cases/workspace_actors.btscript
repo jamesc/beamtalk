@@ -166,7 +166,7 @@ lc isAlive
 
 // Gracefully stop the actor
 lc stop
-// => ok
+// => #ok
 
 // Actor is no longer alive after stop
 lc isAlive
@@ -174,7 +174,7 @@ lc isAlive
 
 // Stopping an already-stopped actor is idempotent
 lc stop
-// => ok
+// => #ok
 
 // ===========================================================================
 // ACTOR LIFECYCLE — kill
@@ -190,7 +190,7 @@ kc isAlive
 
 // Forcefully kill the actor
 kc kill
-// => ok
+// => #ok
 
 // Actor is no longer alive after kill
 kc isAlive
@@ -198,7 +198,7 @@ kc isAlive
 
 // Killing an already-dead actor is idempotent
 kc kill
-// => ok
+// => #ok
 
 kc isAlive
 // => false
@@ -222,10 +222,10 @@ wa2 isAlive
 // => true
 
 wa1 stop
-// => ok
+// => #ok
 
 wa2 stop
-// => ok
+// => #ok
 
 wa1 isAlive
 // => false

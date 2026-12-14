@@ -37,7 +37,7 @@ shortProxy := slow withTimeout: 50
 
 // slowGet: sleeps 500ms; 50ms timeout should fail
 [shortProxy slowGet: 500] on: Error do: [:e | e kind]
-// => timeout
+// => #timeout
 
 // ===========================================================================
 // INFINITY TIMEOUT
@@ -55,13 +55,13 @@ infProxy slowGet: 50
 // ===========================================================================
 
 slow stop
-// => ok
+// => #ok
 
 proxy stop
-// => ok
+// => #ok
 
 shortProxy stop
-// => ok
+// => #ok
 
 infProxy stop
-// => ok
+// => #ok

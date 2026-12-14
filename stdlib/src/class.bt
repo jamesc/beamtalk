@@ -12,7 +12,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// Counter name         // => Counter
+/// Counter name         // => #Counter
 /// Counter printString  // => "Counter"
 /// Counter isClass      // => true
 /// ```

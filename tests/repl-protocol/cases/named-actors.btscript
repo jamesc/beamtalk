@@ -34,7 +34,7 @@ c := res1 unwrap
 // => Actor(Counter, _)
 
 c registeredName
-// => bt1991Counter
+// => #bt1991Counter
 
 c isRegistered
 // => true
@@ -90,7 +90,7 @@ dup isError
 // => true
 
 dup error kind
-// => name_registered
+// => #name_registered
 
 // ===========================================================================
 // named: — wrong-class lookup returns Result error
@@ -108,7 +108,7 @@ wrong isError
 // => true
 
 wrong error kind
-// => wrong_class
+// => #wrong_class
 
 // ===========================================================================
 // named: — missing name returns Result error
@@ -121,7 +121,7 @@ missing isError
 // => true
 
 missing error kind
-// => name_not_registered
+// => #name_not_registered
 
 // ===========================================================================
 // registerAs: — post-spawn registration on an existing actor
@@ -144,7 +144,7 @@ regRes isOk
 // => true
 
 anon registeredName
-// => bt1991Registered
+// => #bt1991Registered
 
 anon isRegistered
 // => true
@@ -189,7 +189,7 @@ names includes: #code_server
 // ===========================================================================
 
 anon unregister
-// => ok
+// => #ok
 
 anon isRegistered
 // => false
@@ -207,7 +207,7 @@ tempProxy := (Counter named: #bt1991Temp) unwrap
 // => Actor(Counter, _)
 
 temp unregister
-// => ok
+// => #ok
 
 // The proxy now refers to a vanished name — any send raises.
 tempProxy getValue
@@ -215,7 +215,7 @@ tempProxy getValue
 
 // Tidy up the underlying actor (still alive; only the name is gone).
 temp stop
-// => ok
+// => #ok
 
 // ===========================================================================
 // Supervised + named: restart survival
@@ -225,7 +225,7 @@ temp stop
 // own child (even though it uses a different name, this keeps the test
 // hygienic if it re-runs in the same REPL).
 c stop
-// => ok
+// => #ok
 
 sup := (E2ENamedSupervisor supervise) unwrap
 // => Supervisor(E2ENamedSupervisor, _)
@@ -254,7 +254,7 @@ supProxy getValue
 // Kill the supervised child. The supervisor restarts it under the same
 // name (permanent restart + spawnAs: driven by withName:).
 supProxy kill
-// => ok
+// => #ok
 
 // Poll until the supervisor has restarted the child and re-registered the
 // name. Bounded at ~1s (50 iterations x 20ms) to fail fast rather than hang
@@ -284,7 +284,7 @@ sup stop
 // ===========================================================================
 
 g stop
-// => ok
+// => #ok
 
 anon stop
-// => ok
+// => #ok

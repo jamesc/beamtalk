@@ -98,10 +98,10 @@ patchEntry := (Workspace changes select: [:e | e className =:= #Counter]) first
 // => _
 
 patchEntry className
-// => Counter
+// => #Counter
 
 patchEntry selector
-// => increment
+// => #increment
 
 patchEntry isDurable
 // => true
