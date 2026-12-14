@@ -1,7 +1,7 @@
 # ADR 0160: Generated Argument Type Checks at Stdlib Method Entry
 
 ## Status
-Proposed (2026-12-14), revising after a second independent review (owner acceptance of 2026-12-14 stands)
+Accepted (2026-12-14)
 
 ## Context
 
@@ -21,7 +21,7 @@ BT-6065 step 1 (#6429, `docs/development/stdlib-argument-checks-probe.md`, re-ru
 Three defects are visible in those numbers:
 
 * **Raw Erlang errors reach the user (65).** `#(1, 2) collect: 5` raises `internal_error` ("internal error (function_clause) - this is a bug in Beamtalk"). `5 div: "x"` raises `type_error` with the message "bad arithmetic operation". The user did nothing wrong that the message names.
-* **Wording leaks implementation (82 + 25).** 63 of the 82 inconsistent rows are `does_not_understand` on an internal selector the user never wrote (`Integer does not understand 'value'`). 25 of the 143 "correct" messages quote an Erlang helper (`from_bytes`, `string_to_binary`, `=<`) instead of the selector the user called. So the correct count is really 118 by the user's measure.
+* **Wording leaks implementation (82 + 25).** 63 of the 82 inconsistent rows are `does_not_understand` on an internal selector the user never wrote (`Integer does not understand 'value'`); 28 of those 63 are the designed `*FromNumber:` hooks of ADR 0116 and are not defects, so 35 are. 25 of the 143 "correct" messages quote an Erlang helper (`from_bytes`, `string_to_binary`, `=<`) instead of the selector the user called. So the correct count is really 118 by the user's measure.
 * **Some bad arguments are accepted (50).** Most are by design (below). A few, such as `List ++ 42` and `Boolean xor: 42`, are not.
 
 ### What exists today
@@ -89,14 +89,23 @@ Keyword `@primitive` methods are reached: `bt@stdlib@integer:dispatch/3` ends in
 
 So the callee guard alone fixes keyword primitives and Beamtalk-bodied methods reached through `dispatch/3`, `perform:` or an Erlang caller. It is **not** "the largest user-visible win" for blocks: the common call (`list collect: aNonBlock` with a known list receiver) is lowered inline and unaffected.
 
-**Decided (owner, 2026-12-14): call sites emit the same check, from the same table.** Every call-site lowering that bypasses the callee emits the type test itself, so decision 2 is extended from "a guard on the callee" to "the check at whichever point the call reaches the method": the callee prologue for dispatch, `perform:` and Erlang callers, and the call-site emitters for lowered sends. The call-site emitters are:
+**Decided (owner, 2026-12-14): call sites emit the same check, from the same table.** Every call-site lowering that bypasses the callee emits the type test itself, so decision 2 is extended from "a guard on the callee" to "the check at whichever point the call reaches the method": the callee prologue for dispatch, `perform:` and Erlang callers, and the call-site emitters for lowered sends. Review of the code shows the emitters cannot all be one function, and three rules follow.
 
-* `non_literal_callable_doc` (one function covers every list op) and the other list-op callable sites;
-* the `ifNil:`/`ifNotNil:` family's lowering;
-* the operators `%`, `**`, `++` (`generate_power_op`, `generate_concat_op`, the structural-operator path) and the arithmetic coercion arm of `generate_binary_op` where a `Number` parameter is guarded (subject to the ADR 0116 exemption in decision 3);
-* the intrinsics `perform:`, `perform:withArguments:`, `valueWithArguments:` and `whileTrue:`/`whileFalse:`.
+**Rule 1: the check goes where the receiver class is proven, not where the callable is normalised.** `non_literal_callable_doc` (`mod.rs:333-431`) is the wrong place. It normalises the callable *before* the receiver is tested, and its last arm passes a non-fun through on purpose, which is why `aDictionary collect: thunk` reaches `Dictionary`'s own method today. A raise there would hit `Dictionary`, `Set`, `Interval` and user-class receivers, breaking decision 8 and the allowlist. Each list-op footer instead emits the check **in the `is_list`-true arm** (`mod.rs:470-486`), where the receiver is a `List` and `List` is on the allowlist; the `is_list`-false arm still sends dynamically and reaches the receiver's own callee guard. For the shapes that convert any receiver with `to_list` (`inject:into:`, `transform_ops.rs:274-290`) the class is not known statically; they emit **no** call-site check, and the fallback callee guard covers a non-list receiver. The same arm rule applies to the `ifNil:`/`ifNotNil:` family (receiver proven `nil` or non-`nil` by its own test) and to `whileTrue:`/`whileFalse:`.
 
-**The wording and the `type_error` shape are identical whether the check runs at entry or at a call site**: both call `raise_arg_type/6` with the same arguments and the same table entry, so a message cannot differ by path. A conformance test generates each guarded parameter's error through both paths and compares the `#beamtalk_error{}`. Phase 1 adds the reachability column to the probe report (*callee-reachable*, *call-site-lowered*) so every row is attributed to the emitter that fixes it.
+**Rule 2: the call site needs the parameter data, so phase 1 adds it to the class metadata.** `raise_arg_type/6` takes `ParamName`; Rule A (`_` prefix), `unchecked` and the `Number` exemption are per-parameter facts. `MethodInfo` carries only `param_types` (`class_hierarchy/class_info.rs:23-47`). Phase 1 adds `param_names` and the `unchecked` set to `MethodInfo` (the single source both emitters read), so the callee prologue and every call-site emitter see the same facts and cannot disagree. This resolves a concrete clash: the `detect:ifNone:` handler (`search_ops.rs:227`) is `unchecked` (decision 9), so its call-site emitter emits no check, and `#(1, 2) detect: [...] ifNone: 42` keeps answering `1` or `42`.
+
+**Rule 3: wording and shape are identical on both paths.** Both call `raise_arg_type/6` with the same arguments and table entry, so a message cannot differ by path. A conformance test generates each guarded parameter's error through both paths and compares the `#beamtalk_error{}`.
+
+The call-site emitters are:
+
+* the list-op footers (`do:`, `select:`, `reject:`, `collect:`, `inject:into:`, `detect:`, `detect:ifNone:`, `count:`, `anySatisfy:`, `allSatisfy:`, `flatMap:`, `takeWhile:`, `dropWhile:`, `partition:`, `groupBy:`, `sort:`), each in its `is_list`-true arm, never in `non_literal_callable_doc`;
+* the `ifNil:`/`ifNotNil:` family;
+* `ensure:` and `on:do:` (`Construct::Ensure`/`OnDo`, `construct_descriptors.rs:297,308`), which lower to a bare `apply` (`exception_handling.rs:22-47`); both are typed `Block` (`block.bt:104,112`) and today `[1] ensure: 42` shows `{badfun,42}`. The probe skipped them (`probe.py:59-61`), so phase 1 adds fixtures;
+* the operators `%`, `**`, `++` (`generate_power_op`, `generate_concat_op`, the structural-operator path). `generate_binary_op`'s arithmetic arm needs none: every operator there already has the ADR 0116 reflected-hook path, and its `Number` parameters are exempt;
+* the intrinsics `perform:`, `perform:withArguments:`, `valueWithArguments:`, `whileTrue:`/`whileFalse:`, and the typed intrinsics `fieldAt:`, `clearField:`, `error:` (`object.bt:290-462`), whose callee body is reached only through `perform:`. `respondsTo:` and `hasField:` answer `false` for any argument by design and are `unchecked` (decision 9).
+
+Phase 1 adds the reachability column to the probe report (*callee-reachable*, *call-site-lowered*) so every row is attributed to the emitter that fixes it.
 
 ### 3. Type table: declared type → guard
 
@@ -190,14 +199,14 @@ Replaced by this wording: `internal_error` "this is a bug in Beamtalk" for `func
 * **No per-parameter lint.** A lint cannot statically map an Erlang `raise_type_error` inside a shared helper to a (class, selector, parameter). Coexistence is policed by the conformance test below, not by a script.
 * **Reference wording is pinned.** `report.py` today defines "correct" as the most common wording (`Type error in '<sel>' on <Class>`, detail in the hint); a migrated row would read "inconsistent" until the new wording dominates. Phase 1 pins the reference wording in `report.py` as the decision 4 form, so every row is judged against it from the start.
 * **All 143 "correct" rows change message**, not just the 25 that quote helpers: they use the old `Type error in ...` wording. Their class PRs re-word them (the other 118 beside the 25 in decision 10 step 4). The hand-written `type_error` raise sites are the scope: 336 raise lines in 64 runtime modules (349 in 65 counting `beamtalk_error.erl`), as counted by the second review.
-* **Nothing that passed may fail, and nothing valid may start failing.** Two ratchets, both generated tests that run in CI (the probe itself is not run in CI today: its README says so, and it needs an installed build): (1) *wrong-value rows* never move away from "correct"; (2) a **valid-value pass** (new in phase 1: a `Binary` for `String`, an `Array`/`Interval`/`Set` for `List`, a user object implementing `value` for `Block`, a user numeric type implementing the ADR 0116 hooks for `Number`, a tagged map for `Dictionary`) must keep returning what it returns today. Phase 1 turns both into a BUnit/EUnit-driven test over a generated case list from the probe's signature data, so the ratchet is enforced, not described.
+* **Nothing that passed may fail, and nothing valid may start failing.** Two ratchets, both generated tests that run in CI (the probe itself is not run in CI today: its README says so, and it needs an installed build): (1) *wrong-value rows* never move away from "correct"; (2) a **valid-value pass** (new in phase 1: a `Binary` for `String`, an `Array`/`Interval`/`Set` for `List`, a user object implementing `value` for `Block` (an **expected-to-change** case: with the owner's `Block` decision it must now raise `type_error`, and the test pins that), a user numeric type implementing the ADR 0116 hooks for `Number`, a tagged map for `Dictionary`) must keep returning what it returns today. Phase 1 turns both into a BUnit/EUnit-driven test over a generated case list from the probe's signature data, so the ratchet is enforced, not described.
 * **Hand-written checks outside the table stay.** Union, protocol, value-range (`index >= 1`, "maxConcurrency must be a positive Integer") and `Character` checks are not type-shaped and remain. The generated guard covers the type; the body keeps the range check.
 
 ### 7. Relation to ADR 0025 ("types choose code, never results")
 
 This is **not** a straight application of the amendment, and the ADR should not claim it is. The amendment's "the guard is the contract" means a guard *miss falls back to a byte-identical dynamic send*: results never change, and a lying annotation "gets the dynamic answer, including `doesNotUnderstand:`". A generated entry guard that **raises** on a miss changes the result for that argument. It changes nothing for an argument of the declared type, and for the rest it replaces a raw error, an unrelated structured error, or a silently wrong answer. It also cuts against ADR 0025 principle 4 (structural, not nominal) wherever a declared nominal type is narrower than the structural protocol the method really uses (`Block` vs anything that understands `value`, decided for `Block` below; `Number` vs the ADR 0116 hooks, exempt).
 
-So ADR 0025 needs a real amendment, not one sentence: (1) carve **stdlib entry checks** out of amendment §1 ("declared parameter types of stdlib methods are enforced at method entry, ADR 0160; a miss raises `type_error`"); (2) state that user-class annotations remain warnings (decision 8); (3) record that a declared stdlib type enforced this way must be **no narrower** than the structural contract the method honours, which is what the valid-value ratchet checks. The amendment lands with phase 1. ADR 0116 and ADR 0133 (which supersedes ADR 0132) are added to Related ADRs.
+So ADR 0025 needs a real amendment, not one sentence: (1) carve **stdlib entry checks** out of amendment §1 ("declared parameter types of stdlib methods are enforced at method entry, ADR 0160; a miss raises `type_error`"); (2) state that user-class annotations remain warnings (decision 8); (3) record that a declared stdlib type enforced this way must be **no narrower** than the structural contract the method honours, which is what the valid-value ratchet checks, with **`Block` as the one named exception** (the owner chose real blocks only, so the structural contract is deliberately narrowed there). The amendment lands with phase 1. ADR 0116 and ADR 0133 (which supersedes ADR 0132) are added to Related ADRs.
 
 ### 8. Stdlib only; user classes do not get the checks
 
@@ -222,13 +231,13 @@ The probe's 50 "silently accepted" rows fall into groups. Review found most need
 
 **Rule A: no guard for an unused (`_`-prefixed) parameter.** The stdlib already splits lazy conditionals by class: `True>>ifTrue: trueBlock` evaluates, `False>>ifTrue: _trueBlock` does not, and the untaken parameters are already `_`-prefixed (`_trueBlock`, `_nilBlock`, `_notNilBlock`). `Boolean`'s own versions are `subclassResponsibility`, so the probe's "Boolean" rows actually run True/False code. A guard on the evaluating class's non-`_` parameter gives the same message with no use-site mechanism, and `false ifTrue: 42` stays accepted because that parameter is unused. This replaces the deferred use-site check of the first draft.
 
-**Rule B: equality is call-site lowered and unchecked.** `=:=`, `=/=`, `/=` are lowered at the call site (2a), keep their declared `Number`/`Symbol`/`Character` types for static checking, and are not guarded by this ADR. `respondsTo:`, `hasField:` are intrinsics and `Behaviour` has no guard, so no rule is needed for the reflection rows. Re-declaring parameters as `:: Object` is **not** the mechanism: it would drop the compile-time check and block inference for `and:`, `or:`, `detect:ifNone:` and the `Result` blocks.
+**Rule B: equality is call-site lowered and unchecked.** `=:=`, `=/=`, `/=` are lowered at the call site (2a), keep their declared `Number`/`Symbol`/`Character` types for static checking, and are not guarded by this ADR. `respondsTo:`, `hasField:` are intrinsics that answer `false` for any argument and are marked `unchecked` below; `Behaviour` has no guard. Re-declaring parameters as `:: Object` is **not** the mechanism: it would drop the compile-time check and block inference for `and:`, `or:`, `detect:ifNone:` and the `Result` blocks.
 
 | Group | Rows | Handled by |
 |---|---|---|
 | Equality (`=:=`, `=/=`, `/=` on `Integer`, `Float`, `Character`, `Symbol`) | 12 | Rule B (call-site lowered) |
 | Lazy conditionals (`ifTrue:`, `ifFalse:`, `ifNil:`, `ifNotNil:`, their pairs, `and:`, `or:`, the four `Result` blocks, `detect:ifNone:` ×2) | 26 in total, of which 8 (`and:`, `or:`, `Result` ×4, `detect:ifNone:` ×2) are conditionally evaluated and are the remaining exemptions | Rule A for the untaken `_` parameters; the 8 via the mechanism below |
-| Reflection predicates (`respondsTo:`, `hasField:`, `isKindOf:`) | 3 | intrinsics / `Behaviour` has no guard; nothing to exempt |
+| Reflection predicates (`respondsTo:`, `hasField:`, `isKindOf:`) | 3 | `respondsTo:`, `hasField:` `unchecked` (they answer `false` for any argument, on both paths: `42 respondsTo: 42` answers `false` today); `isKindOf:` takes `Behaviour`, which has no guard |
 | Character ordering | 4 | no `Character` guard (decision 3) |
 | Not by design (`List ++ 42`, `List class new:`/`withAll:`, `Collection class withAll:`, `Boolean xor:`) | 5 | in scope for the generator (`++` via 2a) |
 
@@ -241,7 +250,9 @@ and: aBlock :: Block(Boolean) -> Boolean @unchecked(aBlock) =>
   self ifTrue: aBlock ifFalse: [false]
 ```
 
-The two spellings are one marker for two body kinds, not alternatives: `unchecked(param)` as a modifier on a `@primitive` body (the `no_user_code` shape, ADR 0137 §4), and a method-level `@unchecked(param)` for a Beamtalk body, which has no pragma to carry it. If phase 1 finds one spelling can serve both, it picks that one. Neither form is in `docs/beamtalk-language-features.md` yet. The compiler rejects a name that is not a parameter and emits no check for it. A `///` line saying why is required, enforced by `just lint-unchecked-params` (this is the only lint this ADR adds; there is no lint mapping Erlang helper raises to parameters, decision 6). The exact grammar is verified in the phase 1 PR against `docs/beamtalk-language-features.md` and the parser; the semantics are what is decided here. The probe report gains an "exempt" column derived from the `unchecked` set, so an exempt row cannot hide.
+The two spellings are one marker for two body kinds, not alternatives: `unchecked(param)` as a modifier on a `@primitive` body (the `no_user_code` shape, ADR 0137 §4), and a method-level `@unchecked(param)` for a Beamtalk body, which has no pragma to carry it. If phase 1 finds one spelling can serve both, it picks that one. Neither form is in `docs/beamtalk-language-features.md` yet. The compiler rejects a name that is not a parameter and emits no check for it. A `///` line saying why is required, enforced by `just lint-unchecked-params` (this is the only lint this ADR adds; there is no lint mapping Erlang helper raises to parameters, decision 6). The exact grammar is verified in the phase 1 PR against `docs/beamtalk-language-features.md` and the parser; the semantics are what is decided here. **Forwarding methods name the user's selector.** `and: aBlock => self ifTrue: aBlock ifFalse: [false]` (`boolean.bt:94`) with an `unchecked` `aBlock` would, for `true and: 42`, reach the inner `ifTrue:ifFalse:` guard and raise "Argument 1 of 'ifTrue:ifFalse:' on True", a selector the user never wrote. The rule: an error raised for an argument the user passed must name the selector the user called. For the eight `unchecked` forwarding methods the class PR rewrites the body so the unchecked parameter does not flow into a guarded parameter of another method, and the conformance test calls each with a wrong value and asserts the message names the user's selector. Stdlib-internal sends whose arguments were already checked at entry compile with the check suppressed, which also removes the repeated check on forwarding hops.
+
+The probe report gains an "exempt" column derived from the `unchecked` set, so an exempt row cannot hide.
 
 ### 10. Migration order and per-PR measurement
 
@@ -283,7 +294,7 @@ The independent review raised four questions touching the premises of decisions 
 ## User Impact
 
 * **Newcomer.** A wrong argument says what was expected and what was given, in the selector they wrote. No "bug in Beamtalk" message for their own mistake. The same sentence appears at compile time and run time.
-* **Smalltalk developer.** Stays dynamic: `=`, `and:`, `ifTrue:` keep accepting what Smalltalk accepts (decision 9), and user classes are untouched (decision 8). The difference from Pharo is a type error where Pharo would DNU on an internal selector.
+* **Smalltalk developer.** Stays dynamic: `=`, `and:`, `ifTrue:` keep accepting what Smalltalk accepts (decision 9), and user classes are untouched (decision 8). The difference from Pharo is a type error where Pharo would DNU on an internal selector. **One real break:** Smalltalk accepts any object that answers `value` where a block is expected (`true and: aThunk`); a `Block`-typed stdlib parameter now rejects it, and the user wraps the object in a block (`[thunk value]`) or uses `asBlock` (BT-6200).
 * **Erlang/Elixir developer.** Calling `bt@stdlib@list:'at:'(L, <<"x">>)` from Erlang now raises the structured `#beamtalk_error{kind = type_error}` rather than `function_clause`, so Erlang callers see the same class of error as Beamtalk callers. The generated clause is an ordinary guard, visible in `erlc +to_core` and dialyzer.
 * **Operator.** Dashboards that counted `internal_error` as "bug in Beamtalk" see fewer false positives (30 `function_clause` rows become `type_error`). Cost is bounded and measured per PR. Observers see an ordinary function head.
 * **Tooling developer.** The generated guard table is the existing routing table, so the LSP, the type checker and the run-time agree on what `Integer` means. `details.parameter`/`expected`/`actual` give structured data for diagnostics.
@@ -304,6 +315,13 @@ The independent review raised four questions touching the premises of decisions 
 * **Smalltalker:** "The stdlib should stay small and hand-tuned."
 * **BEAM veteran:** "Erlang has no checks either."
 * **Rebuttal:** 143 hand-written checks exist and still disagree on wording (25 quote helpers); 65 raw errors and 63 internal-selector DNUs show hand-writing does not scale to 1081 parameters.
+
+### Alternative D: accept the `value` protocol for `Block` parameters (rejected, strict first)
+
+* **Smalltalk purist:** "Anything that answers `value` is a block; `true and: aThunk` works in Pharo. A nominal `Block` guard throws away duck typing."
+* **Language designer:** "One protocol, no breaking change, and ADR 0025's structural principle stays intact."
+* **Newcomer / Smalltalker migrating code:** "I do not want to learn to wrap my objects."
+* **Rebuttal:** the protocol is already inconsistent (`nil ifNil: thunk` fails today), and strict-first can be loosened later without breaking anyone, where the reverse cannot. `asBlock` (BT-6200) gives the explicit bridge.
 
 ### Alternative C: also check user-defined classes (rejected for now)
 
@@ -339,6 +357,10 @@ Rejected: it converts today's correct `arity_mismatch` into `type_error` and bre
 
 Rejected: `false ifTrue: 42` would raise when it is accepted today by design. Rule A (no guard on unused `_` parameters) avoids it with no extra mechanism.
 
+### Accept the `value` protocol for `Block` parameters
+
+Treat any object that answers `value`/`value:` as a block: no `Block` guard, a non-callable raises where `value` is sent. It keeps today's structural behaviour and avoids the breaking change. **Rejected by the owner (2026-12-14): strict first.** The protocol is already inconsistent today (`nil ifNil: thunk` raises `badfun`; `#(1, 2) do:`/`collect:` and `Interval collect:` raise `function_clause`), the strict form is the simpler guard, and the protocol can be added later **without breaking anything** because a stricter-first API only ever gains accepted inputs. `asBlock` (BT-6200) is the bridge in the meantime.
+
 ### Generate guards for user classes now
 
 See Steelman C. Deferred, not foreclosed.
@@ -347,7 +369,7 @@ See Steelman C. Deferred, not foreclosed.
 
 ### Positive
 
-* The 65 raw-error rows and the 63 internal-selector DNUs become one `type_error` message in the user's words, at compile time and at run time.
+* The 65 raw-error rows and the 35 internal-selector DNUs that are not designed behaviour become one `type_error` message in the user's words, at compile time and at run time. The other 28 of the 63 DNU rows are the designed `*FromNumber:` hooks of ADR 0116 and stay.
 * The check covers dynamic sends, `perform:`, blocks and Erlang callers, which the compile-time check never could.
 * No new tables: the guard comes from the routing table the compiler already tests for conformance.
 * The probe is a ratchet: it can only move toward "correct".
@@ -360,7 +382,7 @@ See Steelman C. Deferred, not foreclosed.
 * Unions, protocols, tagged-map classes and `Character` stay unchecked or hand-checked, so the result is still a mixed state. The exemption table and "no generated guard" table are the honest record of that.
 * The check has two emission points (callee prologue and call-site emitters, 2a), each a place to keep identical to the shared table; the conformance test compares them.
 * Enforcing declared types exposes declarations that are narrower than the methods' real contract; fixing them is extra work in every class PR.
-* **Breaking change for `value`-answering objects passed as blocks.** A user object that answers `value`/`value:` works today with `true ifTrue:`, `true and:`, `Dictionary collect:`, `Interval do:` and `Result map:` (measured with a `Thunk` class; `nil ifNil:`, `#(1, 2) do:`/`collect:` and `Interval collect:` already fail with `badfun`/`function_clause`). With a `Block` guard these raise `type_error`. Migration advice for users: wrap the object in a block, `[thunk value]` (or `[:x | thunk value: x]`). The migrating PR for each affected class lists the methods in its description and changelog.
+* **Breaking change for `value`-answering objects passed as blocks.** The rule: any `Block`-typed stdlib parameter now rejects a non-block. A user object that answers `value`/`value:` works today with, for example, `true ifTrue:`, `true and:`, `true or:`, `ifFalse:`, `ifTrue:ifFalse:`, `Dictionary collect:`, `Interval do:`, `Result map:`, `timesRepeat:`, `to:do:`, `to:by:do:`, `eachWithIndex:` and `do:separatedBy:` (measured with a `Thunk` class; `nil ifNil:`, `#(1, 2) do:`/`collect:` and `Interval collect:` already fail with `badfun`/`function_clause`). With a `Block` guard these raise `type_error`. A scan of the tree found no in-tree code that breaks: only negative tests that already expect `#type_error` pass non-blocks (the scan covered literals only, so a dynamically built non-block would not show). `asBlock` (BT-6200) is the bridge. Migration advice for users: wrap the object in a block, `[thunk value]` (or `[:x | thunk value: x]`). The migrating PR for each affected class lists the methods in its description and changelog.
 * ADR 0025 gets a real amendment (decision 7), not a sentence.
 
 ### Neutral
@@ -389,7 +411,9 @@ Affected components: codegen (`routing/`, `patterns/type_tests.rs`, method-head 
 
 ## Migration Path
 
-No source migration for users. Behavioural changes, each stated in the migrating PR's description:
+One source migration, and the rest are behavioural changes, each stated in the migrating PR's description:
+
+* **Non-block callables passed where a block is expected** (a user object answering `value`) must be wrapped, `[thunk value]`, or converted with `asBlock` (BT-6200). The list of affected methods is in Consequences > Negative.
 
 * Raw `internal_error`/`runtime_error`/`argument_error` become `TypeError` for wrong-typed stdlib arguments.
 * Messages change to the one wording; the 25 helper-name messages are replaced.
@@ -397,7 +421,7 @@ No source migration for users. Behavioural changes, each stated in the migrating
 
 ## Related ADRs and Amendments
 
-* **ADR 0025 (Gradual Typing and Protocols, Implemented).** Needs a real amendment (decision 7), to be added to ADR 0025 when phase 1 lands. Proposed text: *"Amendment (ADR 0160): declared parameter types of stdlib methods are enforced where the method is entered, in the callee or at a call site that bypasses it; a miss raises `type_error` instead of falling back to a dynamic send, and this is a carve-out from amendment §1. Structural typing (principle 4) does not extend to `Block`-typed stdlib parameters: only a real block is accepted. Annotations on user classes remain warnings."*
+* **ADR 0025 (Gradual Typing and Protocols, Implemented).** Needs a real amendment (decision 7), to be added to ADR 0025 when phase 1 lands. Proposed text: *"Amendment (ADR 0160): for a stdlib class on the ADR 0160 allowlist, a declared parameter type that an Erlang guard can test is enforced where the method is reached, in the callee or at a call site that bypasses it, except for parameters marked `unchecked`, parameters whose name starts with `_`, and `Number` parameters that carry the ADR 0116 reflected hooks. A miss raises `type_error` instead of falling back to a dynamic send; this is a carve-out from amendment §1 and from the rule that annotations remain warnings. Structural typing (principle 4) does not extend to `Block`-typed stdlib parameters: only a real block is accepted. Annotations on user classes remain warnings."*
 * **ADR 0116 (Number-on-the-left arithmetic coercion).** Cited: `Number` parameters with reflected hooks stay unguarded; 28 `*FromNumber:` DNU rows are designed behaviour.
 * **Follow-up (not part of this ADR).** A follow-up issue adds `Symbol>>asBlock` and `Object>>asBlock` as the explicit way to pass a non-block callable to a `Block`-typed parameter. The full `value`-protocol option stays open as a later, non-breaking ADR.
 * **ADR 0133 (supersedes ADR 0132, callee-side threaded entry points).** Cited: the list-op lowering of non-literal callables (`non_literal_callable_doc`) cites it (see its doc comment); bears on the `Block` question and on the call-site emitters (2a).
