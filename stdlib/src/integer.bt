@@ -104,14 +104,20 @@ sealed typed Number subclass: Integer
   /// ```
   % other :: Number -> Integer => @primitive
 
-  /// Raise the receiver to a power.
+  /// Raise the receiver to a power. Same as `raisedTo:`.
+  ///
+  /// Answers an Integer when the exponent is a non-negative Integer, and a
+  /// Float otherwise (a negative or Float exponent), never a truncated value.
+  /// A negative base with a fractional exponent raises a structured error.
   ///
   /// ## Examples
   /// ```beamtalk
   /// 2 ** 10       // => 1024
   /// 3 ** 3        // => 27
+  /// 2 ** -1       // => 0.5
+  /// 4 ** 0.5      // => 2.0
   /// ```
-  ** other :: Number -> Integer => @primitive
+  ** other :: Number -> Number => @primitive
 
   // === Comparison ===
 
