@@ -63,6 +63,7 @@ dropped) and drop derived facts cached against the test's rows, which a raw
 restore bypasses (BT-4064).
 """.
 -spec restore_tables({list(), list(), list()}) -> ok.
+%% White-box: restore plumbing: puts back the class tables a test rewrote (allowlisted under BT-6141).
 restore_tables({Meta, Funs, Index}) ->
     beamtalk_class_metadata:new(),
     ets:delete_all_objects(beamtalk_class_metadata),
@@ -93,12 +94,14 @@ left alone); a table that existed has its rows put back, and derived facts
 cached against the test's rows are dropped (BT-4064).
 """.
 -spec restore_metadata_rows({missing | exists, list()}) -> ok.
+%% White-box: restore plumbing: puts back the metadata rows a test rewrote (allowlisted under BT-6141).
 restore_metadata_rows({missing, _}) ->
     case ets:info(beamtalk_class_metadata, owner) =:= self() of
         true -> ets:delete(beamtalk_class_metadata);
         false -> ok
     end,
     ok;
+%% White-box: restore plumbing: puts back the metadata rows a test rewrote (allowlisted under BT-6141).
 restore_metadata_rows({exists, Saved}) ->
     ets:delete_all_objects(beamtalk_class_metadata),
     ets:insert(beamtalk_class_metadata, Saved),
@@ -131,6 +134,7 @@ table through the registry if the test dropped it.
 -spec restore_class_pids({missing | owned | foreign, list()}) -> ok.
 restore_class_pids({missing, _}) ->
     beamtalk_class_registry:ensure_pid_table();
+%% White-box: restore plumbing: puts back the class pid rows a test rewrote (allowlisted under BT-6141).
 restore_class_pids({owned, Saved}) ->
     ok = beamtalk_class_registry:ensure_pid_table(),
     ets:insert(beamtalk_class_pids, Saved),

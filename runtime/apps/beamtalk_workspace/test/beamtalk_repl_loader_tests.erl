@@ -3331,6 +3331,7 @@ t_compute_package_module_name_fixture(_Proj) ->
         beamtalk_repl_loader_reload:compute_package_module_name(NotDir)
     ).
 
+%% White-box: plants and clears the `'$beamtalk_author'` / `'$beamtalk_author_kind'` process-dictionary stamp that the loader records as the changelog author.
 t_new_class_agent_author(_Proj) ->
     %% When the submission boundary stamps $beamtalk_author / $beamtalk_author_kind
     %% into the process dictionary, emit_new_class_entry records them. This drives
@@ -3371,6 +3372,7 @@ t_handle_load_3_protocol(Proj) ->
     {ok, ClassNames, _NewState} = beamtalk_repl_loader:handle_load(Path, State, #{}),
     ?assertEqual([#{name => "Greetable3Proto", superclass => "Object"}], ClassNames).
 
+%% White-box: plants and clears the `'$beamtalk_author_kind'` process-dictionary stamp that the loader records with the changelog author.
 t_new_class_author_kind_only(_Proj) ->
     %% Only $beamtalk_author_kind is set (no explicit $beamtalk_author): the
     %% default-author path maps the agent kind to <<"agent">> (line in

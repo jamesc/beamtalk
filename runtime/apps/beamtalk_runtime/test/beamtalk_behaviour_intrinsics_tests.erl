@@ -1280,6 +1280,7 @@ class_remove_from_system_dynamic_class_test_() ->
 %% ensure_source_binary/4 raises a type_error when the body is not a String
 %% (binary). compile:source: form (durable) names compile:source: in the
 %% message — covers the durable intent_selector/1 clause.
+%% White-box: plants and clears the `'$beamtalk_author'` / `'$beamtalk_author_kind'` process-dictionary stamp that the compile op records as the changelog author.
 compile_source_non_binary_raises_type_error_test_() ->
     {foreach, fun setup_workspace/0, fun teardown_workspace/1, [
         ?_test(begin
@@ -2164,6 +2165,7 @@ assert_same_as_send(Receiver, Behaviour) ->
         outcome(fun() -> beamtalk_behaviour_intrinsics:objectIsKindOf(Receiver, Behaviour) end)
     ).
 
+%% White-box: reads the derived-cache `is_kind_of` row; the intrinsics answer the verdict, not whether a row was cached.
 kind_of_entry(Class, Behaviour) ->
     [V || {_, _, V} <- ets:lookup(beamtalk_class_derived_cache, {is_kind_of, Class, Behaviour})].
 
@@ -2409,6 +2411,7 @@ is_kind_of_named_test_() ->
 %% BT-4769: the verdicts of `isKindOfNamed/2` (the answer by name, or
 %% `undecided` for the send), its single cache entry, and the override-flag key
 %% the compiled caller reads in line.
+%% White-box: reads the derived-cache `is_kind_of` row to pin which verdicts are cached; the intrinsics answer the verdict, not whether a row was cached.
 is_kind_of_named_verdicts_test_() ->
     Names = ['BT4769Grand', 'BT4769Bottom', 'BT4769Other', 'BT4769Proxy'],
     %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
