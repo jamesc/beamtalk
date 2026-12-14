@@ -231,6 +231,18 @@ mock_init_always_crashes() ->
         {error, {init_crashed, always}}
     end).
 
+%% A crashed class whose restart limit (1 per 10 min) is spent by one failed restart.
+spent_limit_class(Suffix) ->
+    ok = application:set_env(
+        beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
+    ),
+    Name = ?NAME(Suffix),
+    _ = crashed_class(Name),
+    mock_init_always_crashes(),
+    ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
+    ?assertMatch({error, {restart_limit, _, _, _}}, beamtalk_class_registry:recover_class(Name)),
+    Name.
+
 start_calls() ->
     meck:num_calls(beamtalk_object_class, start, '_').
 
@@ -272,6 +284,46 @@ restart_limit_test_() ->
                 undefined, beamtalk_class_registry:ensure_class(Name)
             ),
             ?assertEqual(2, start_calls())
+        end},
+        {"BT-6254: ClassBuilder's sealed-superclass check reports the restart limit", fun() ->
+            Name = spent_limit_class('SealedSuper'),
+            Sub = ?NAME('SealedSub'),
+            {error, #beamtalk_error{kind = Kind, class = Class, message = Message}} =
+                beamtalk_class_builder:register(#{
+                    className => Sub,
+                    superclassRef => Name,
+                    fieldSpecs => #{},
+                    methodSpecs => #{}
+                }),
+            ?assertEqual({class_not_found, Name}, {Kind, Class}),
+            ?assertNotEqual(nomatch, binary:match(Message, <<"restart limit">>)),
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Sub))
+        end},
+        {"BT-6254: the rename collision check reports the restart limit", fun() ->
+            Old = ?NAME('RenameOld'),
+            {ok, OldPid} = beamtalk_object_class:start(Old, class_info()),
+            New = spent_limit_class('RenameNew'),
+            ?assertBtErrorMessageContains(
+                class_not_found,
+                New,
+                undefined,
+                <<"restart limit">>,
+                beamtalk_class_refactor:classRenameTo(
+                    {?BT_CLASS_OBJECT_TAG, Old, OldPid}, New, {<<"test">>, human}
+                )
+            ),
+            ?assert(is_process_alive(OldPid))
+        end},
+        {"BT-6254: removeFromSystem reports the restart limit", fun() ->
+            Name = spent_limit_class('Remove'),
+            ?assertBtErrorMessageContains(
+                class_not_found,
+                Name,
+                undefined,
+                <<"restart limit">>,
+                beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
+            ),
+            ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module(Name))
         end},
         {"the window slides: an attempt is allowed again once it has passed", fun() ->
             ok = application:set_env(

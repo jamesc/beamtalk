@@ -1371,8 +1371,16 @@ remove_class_by_name_recorded(ClassName, Author) ->
 -spec remove_from_system_locked(atom(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_from_system_locked(ClassName, Author) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:recover_class(ClassName) of
+        {error, {restart_limit, _, _, _} = Limit} ->
+            %% The class exists but is not restarted again (BT-6254).
+            beamtalk_error:raise(
+                beamtalk_error:with_message(
+                    beamtalk_error:new(class_not_found, ClassName),
+                    beamtalk_class_restart_limit:describe(Limit)
+                )
+            );
+        {error, _} ->
             Error0 = beamtalk_error:new(class_not_found, ClassName),
             Error1 = beamtalk_error:with_message(
                 Error0,
@@ -1383,7 +1391,7 @@ remove_from_system_locked(ClassName, Author) ->
                 ])
             ),
             beamtalk_error:raise(Error1);
-        ClassPid ->
+        {ok, ClassPid} ->
             ok = beamtalk_refactor_support:require_class_responsive(
                 ClassPid, ClassName, removeFromSystem
             ),

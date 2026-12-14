@@ -23,8 +23,8 @@ is per class in a shared ETS table (the callers are arbitrary processes). Under
 concurrency the limit can be exceeded by the number of callers that passed
 `check/1` together; a sequential crash loop stops at exactly `max`.
 
-The limit defaults to 3 restarts in 30 s, the monitor's own budget
-(`beamtalk_class_recovery_resolver_tests` fails if the two defaults drift). The
+The limit defaults to 3 restarts in 30 s, the one value
+`beamtalk_class_monitor` also reads its default budget from (`limit/0`). The
 `beamtalk_runtime` application env `class_restart_limit` (`#{max => N,
 window_ms => Ms}`) overrides it; tests shrink the window with it.
 """.
