@@ -1,7 +1,12 @@
-# Classes whose parameters get a generated argument check (ADR 0160, decision 8).
+# ADR 0160 decision 8: the stdlib classes whose parameters get a generated
+# argument type check. One class name per line; `#` starts a comment.
 #
-# One class name per line. Blank lines and lines starting with `#` are
-# ignored. A class PR adds its class here; nothing is listed yet, so no
-# generated check is emitted and the generated Core Erlang is unchanged.
+# A class PR adds its class here once the probe
+# (scripts/probes/stdlib_bad_args) and its valid-value pass cover the class's
+# parameters (decision 8a). The file is compiled in (include_str!), is read in
+# one place (`argument_guard.rs`), and is permanent: classes the probe does not
+# cover stay off it indefinitely.
 #
-# Read in one place: `is_guarded_class` in `call_site_arg_checks/mod.rs`.
+# It ships EMPTY (BT-6207): no class is guarded, so generated `.core` is
+# unchanged. `native:` actors (Subprocess, ReactiveSubprocess) are out of v1
+# and must not be listed.

@@ -92,7 +92,7 @@ fn an_empty_allowlist_emits_no_check() {
 
 #[test]
 fn each_emitter_raises_the_one_call_when_its_class_is_allowlisted() {
-    with_test_allowlist(ALL, || {
+    crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
         for (body, raise) in EMITTERS {
             let code = compile(body);
             assert!(
@@ -107,14 +107,14 @@ fn each_emitter_raises_the_one_call_when_its_class_is_allowlisted() {
 fn an_emitter_is_active_only_for_its_proven_class() {
     // `collect:` proves `List` in its `is_list` arm; nothing else on the
     // allowlist switches it on.
-    with_test_allowlist(&["Block", "Object", "Integer"], || {
+    crate::core_erlang::fault::with_argument_guard_classes(&["Block", "Object", "Integer"], || {
         assert!(!compile("x collect: y").contains("raise_arg_type"));
     });
 }
 
 #[test]
 fn unchecked_and_unused_parameters_get_no_call_site_check() {
-    with_test_allowlist(ALL, || {
+    crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
         // `detect:ifNone:`'s handler is unchecked, and the send is a runtime
         // send with no proven receiver: no emitter at all.
         let code = compile("x detect: [:e | e] ifNone: y");
@@ -139,7 +139,7 @@ fn unchecked_and_unused_parameters_get_no_call_site_check() {
 
 #[test]
 fn a_literal_block_argument_is_not_checked() {
-    with_test_allowlist(ALL, || {
+    crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
         for body in ["x collect: [:e | e]", "[1] ensure: [2]", "x ifNil: [3]"] {
             let code = compile(body);
             assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");
@@ -149,7 +149,7 @@ fn a_literal_block_argument_is_not_checked() {
 
 #[test]
 fn the_check_runs_before_the_inlined_body() {
-    with_test_allowlist(ALL, || {
+    crate::core_erlang::fault::with_argument_guard_classes(ALL, || {
         let code = compile("x collect: y");
         let test = code.find("'is_function'(_temp").expect("block test");
         let body = code.find("'lists':'map'").expect("inlined map");

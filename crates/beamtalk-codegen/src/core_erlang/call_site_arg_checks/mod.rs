@@ -22,61 +22,16 @@
 //! The emitters run in **every** compilation, user code included: the code
 //! that calls `list collect: 5` is user code, compiled with `stdlib_mode`
 //! false. They are active only when the proven class is on the allowlist
-//! ([`is_guarded_class`]); with it empty no emitter changes the `.core`.
+//! ([`class_is_guarded`]); with it empty no emitter changes the `.core`.
 
 use super::CoreErlangGenerator;
+use super::argument_guard::class_is_guarded;
 use super::patterns::argument_guard_test;
 use super::routing::{argument_check_for_class, argument_check_for_param};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
-
-/// The compiled-in allowlist (one class per line, `#` comments).
-const ALLOWLIST: &str = include_str!("../argument_guard_classes.txt");
-
-#[cfg(test)]
-thread_local! {
-    /// A test-only replacement for [`ALLOWLIST`], set by [`with_test_allowlist`].
-    static TEST_ALLOWLIST: std::cell::RefCell<Option<Vec<String>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Runs `f` with exactly `classes` on the allowlist (this thread only).
-#[cfg(test)]
-pub(in crate::core_erlang) fn with_test_allowlist<R>(classes: &[&str], f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Vec<String>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = self.0.take();
-            TEST_ALLOWLIST.with(|cell| *cell.borrow_mut() = previous);
-        }
-    }
-    let previous = TEST_ALLOWLIST.with(|cell| {
-        cell.borrow_mut()
-            .replace(classes.iter().map(|c| (*c).to_string()).collect())
-    });
-    let _restore = Restore(previous);
-    f()
-}
-
-/// Whether `class` is on the allowlist: its parameters get a generated
-/// argument check, at the callee and at every call-site emitter that has
-/// proven the receiver is of this class.
-pub(in crate::core_erlang) fn is_guarded_class(class: &str) -> bool {
-    #[cfg(test)]
-    if let Some(answer) = TEST_ALLOWLIST.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map(|classes| classes.iter().any(|c| c == class))
-    }) {
-        return answer;
-    }
-    ALLOWLIST
-        .lines()
-        .map(str::trim)
-        .any(|line| !line.is_empty() && !line.starts_with('#') && line == class)
-}
 
 /// The class name a declared type is checked as: the head of a generic.
 fn declared_type_head(ty: &DeclaredType) -> Option<&str> {
@@ -125,7 +80,7 @@ impl CoreErlangGenerator {
         receiver: Option<&str>,
         args: &[(usize, &str)],
     ) -> CheckPlan {
-        if !is_guarded_class(proven_class) || self.is_shadowed_class(proven_class) {
+        if !class_is_guarded(proven_class) || self.is_shadowed_class(proven_class) {
             return Vec::new();
         }
         let Some(method) = self

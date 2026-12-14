@@ -428,11 +428,75 @@ private mirror you do have access to).
       <name>.toml   # one file per published package — see the template linked above
 ```
 
-Repository settings worth setting up before the first publish: branch protection on the default branch is *not* required — `beamtalk publish` pushes a plain commit, not a PR — but requiring signed commits or a CI check that validates every `packages/*.toml` still parses (`toml::from_str`, matching name field, no duplicate versions — the same checks `beamtalk` itself applies when reading an entry) catches a hand-edited or corrupted entry before it reaches consumers.
+Repository settings worth setting up before the first publish: branch protection on the registry's default branch is *not* required for `beamtalk publish`, which pushes a plain commit, not a PR (the [workflow](#releasing-through-a-pr-recommended) opens one) — but requiring signed commits or a CI check that validates every `packages/*.toml` still parses (`toml::from_str`, matching name field, no duplicate versions — the same checks `beamtalk` itself applies when reading an entry) catches a hand-edited or corrupted entry before it reaches consumers.
 
 ### Author Workflow
 
-Publishing a new version of a package you maintain:
+#### Releasing through a PR (recommended)
+
+A package repo with branch protection cannot run `beamtalk publish`, which pushes straight to the default branch. Release through a PR instead and let a workflow do the rest:
+
+```bash
+git switch -c release-0.3.0
+beamtalk version 0.3.0           # or: beamtalk version bump minor
+git commit -am "release 0.3.0"
+git push -u origin release-0.3.0 # open a PR, get it through your checks, merge it
+```
+
+When the merge changes `[package] version` in `beamtalk.toml`, the reusable workflow [`package-release.yml`](https://github.com/jamesc/beamtalk/blob/main/.github/workflows/package-release.yml) (BT-6218):
+
+1. Refuses if the version is not exactly `X.Y.Z`, or the tag `vX.Y.Z` already exists.
+2. Creates the tag and a GitHub release with generated notes.
+3. Adds the version to `packages/<name>.toml` in `jamesc/beamtalk-registry` on a `release/<name>-<version>` branch, opens a PR there and enables auto-merge (squash). The registry's review gates the merge. The entry is the one `beamtalk publish` writes. If the version is already listed, no PR is opened.
+
+It never pushes to a protected branch. The registry token is the repository secret `REGISTRY_TOKEN`: a fine-grained token for `jamesc/beamtalk-registry` only, with Contents and Pull requests read/write. Without the secret the workflow still tags and releases and skips the registry PR with a notice; add the version to the registry by hand.
+
+Add this caller to the package repo as `.github/workflows/release.yml`. It is pinned to a tag of the reusable workflow, and `tooling-ref` names the same tag, because the workflow fetches its script from that tag:
+
+```yaml
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [beamtalk.toml]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit to release (default: main)"
+        required: false
+        default: main
+      dry-run:
+        description: "Show the tag step and the registry diff; write nothing"
+        type: boolean
+        default: false
+      resume:
+        description: "Finish a release whose registry step failed (the tag is already on this commit)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: jamesc/beamtalk/.github/workflows/package-release.yml@package-release-v1
+    with:
+      ref: ${{ inputs.ref }}
+      dry-run: ${{ inputs.dry-run == true }}
+      resume: ${{ inputs.resume == true }}
+      tooling-ref: package-release-v1
+    secrets:
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+```
+
+A push that touches `beamtalk.toml` without changing `[package] version` releases nothing. To see what a release would do, run the workflow from the Actions tab with `dry-run` on: it prints the tag step and the registry diff and writes nothing. A re-run refuses when the tag already exists, so a stale or repeated release cannot tag twice. If the tag was created but the registry PR failed, fix the cause (usually `REGISTRY_TOKEN`) and run the workflow again from the Actions tab with `resume` on (`ref` the released commit): a tag that is already on that commit is accepted, tagging is skipped and the registry step runs. Or open the registry PR by hand with the same entry (`beamtalk publish --dry-run` prints it).
+
+The workflow's logic is `scripts/ci/package_release.py`; `scripts/ci/fixtures/package-release/registry-entry-cases.json` pins its output against `beamtalk publish`'s writer from both sides.
+
+#### Releasing with `beamtalk publish`
+
+For a repo without the workflow (and without branch protection on its default branch), publish from your machine. Publishing a new version of a package you maintain:
 
 ```bash
 beamtalk version bump minor      # or: beamtalk version 0.3.0
