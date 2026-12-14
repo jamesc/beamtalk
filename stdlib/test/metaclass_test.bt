@@ -87,7 +87,12 @@ TestCase subclass: MetaclassTest
   testAllSubclassesSealed => self assert: Metaclass allSubclasses isEmpty
 
   // BT-803: Metaclass new raises error
-  testNewRaisesError => self should: [Metaclass new] raise: #user_error
+  testNewRaisesError => self should: [Metaclass new] raise: #instantiation_error
+
+  // BT-6197: the message names the problem, not only the selector
+  testNewMessageNamesProblem =>
+    r := [Metaclass new] on: Error do: [:e | e message]
+    self assert: r equals: "Cannot call 'new' on Metaclass"
 
   // BT-1169: allMethods includes class-side 'spawn' on Actor subclasses
   testAllMethodsIncludesSpawn =>

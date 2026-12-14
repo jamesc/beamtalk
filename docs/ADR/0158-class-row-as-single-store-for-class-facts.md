@@ -541,8 +541,8 @@ Not settled because stage (iii) is deferred: registrar versus per-class lock (§
 
 | Issue | Stage | Status |
 |---|---|---|
-| BT-5938 | Atomic whole-row class-row writes | Backlog |
-| BT-5939 | Tagged class and metaclass tuples, metaclass wire fix | Backlog |
+| BT-5938 | Atomic whole-row class-row writes | Done (#6190) |
+| BT-5939 | Tagged class and metaclass tuples, metaclass wire fix | Done (#6197) |
 | BT-5940 | Remove the per-class process (deferred, parked) | Backlog |
 
 ## References

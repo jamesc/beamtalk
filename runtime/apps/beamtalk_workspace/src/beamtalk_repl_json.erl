@@ -21,6 +21,8 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
 -define(VALUE_PRINT_MAX_HEAP_WORDS, 8_000_000).
 %% Minimum time the structural fallback label gets once the budget is spent.
 -define(VALUE_LABEL_FLOOR_MS, 50).
+%% Largest magnitude an f64 holds exactly (2^53); see render_term/1.
+-define(MAX_SAFE_JSON_INT, 9007199254740992).
 %% Backstop before the watchdog kills a worker whose caller never answered.
 -define(VALUE_PRINT_WATCHDOG_GRACE_MS, 1000).
 
@@ -169,6 +171,14 @@ term_to_json(Value) ->
     beamtalk_actor_print:with_budget(fun() -> render_term(Value) end).
 
 -spec render_term(term()) -> term().
+render_term(Value) when
+    is_integer(Value), (Value > ?MAX_SAFE_JSON_INT orelse Value < -?MAX_SAFE_JSON_INT)
+->
+    %% BT-6190: a JSON number above 2^53 is parsed as an f64 by common
+    %% clients (serde_json without arbitrary_precision, JS JSON.parse), which
+    %% shows `1e+20` for 100000000000000000000. Send it as its exact decimal
+    %% string instead, as floats are; `value_type/1` still tags it `integer`.
+    integer_to_binary(Value);
 render_term(Value) when is_integer(Value); is_boolean(Value) ->
     Value;
 render_term(Value) when is_float(Value) ->

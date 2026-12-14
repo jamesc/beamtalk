@@ -170,3 +170,25 @@ TestCase subclass: TypePatternNonLeafTest
         _ -> #no
       ])
       equals: #no
+
+  // BT-6213: the compiled-method lowering the REPL top level must agree with
+  // (tests/repl-protocol/cases/type_pattern_class_hierarchy.btscript).
+  testExactClassAndCollectionSuperclass =>
+    self
+      assert: (3 match: [
+        n :: Integer -> 1;
+        _ -> 0
+      ])
+      equals: 1
+    self
+      assert: (#(1, 2, 3) match: [
+        c :: Collection -> 1;
+        _ -> 0
+      ])
+      equals: 1
+    self
+      assert: (3 match: [
+        c :: Collection -> 1;
+        _ -> 0
+      ])
+      equals: 0

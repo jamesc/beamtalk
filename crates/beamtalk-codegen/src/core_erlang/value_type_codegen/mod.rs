@@ -182,7 +182,9 @@ fn native_constructor_selectors(class: &ClassDefinition, rejected: &str) -> Vec<
 /// method arms, in [`CoreErlangGenerator::generate_primitive_dispatch`]'s
 /// fixed prefix. A method of
 /// one of these names is never reached through `dispatch/3`, so it is never a
-/// direct-call target. Pinned to the emitted prefix by
+/// direct-call target. (`fieldNames` is the exception in effect, BT-6195: its
+/// arm calls the declaring class's own method, or is omitted when an
+/// ancestor declares it.) Pinned to the emitted prefix by
 /// `dispatch_prefix_selectors_match_emitted_arms`.
 pub(in crate::core_erlang) const DISPATCH_PREFIX_SELECTORS: &[&str] = &[
     "class",

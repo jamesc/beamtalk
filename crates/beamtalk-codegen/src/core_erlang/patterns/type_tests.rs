@@ -576,14 +576,13 @@ impl CoreErlangGenerator {
         // `..._resolves_through_cross_file_stub_chain` codegen tests in
         // `tests/control_flow.rs`.
         let is_actor = self
-            .class_hierarchy
-            .as_ref()
+            .pattern_class_hierarchy()
             .is_some_and(|h| h.is_actor_subclass(class_name));
         // A Supervisor/DynamicSupervisor subclass reference is a
         // *different* 4-tuple, tagged `'beamtalk_supervisor'` rather than
         // `'beamtalk_object'` — same reasoning as the actor case above, just
         // a different reserved tag.
-        let is_supervisor = self.class_hierarchy.as_ref().is_some_and(|h| {
+        let is_supervisor = self.pattern_class_hierarchy().is_some_and(|h| {
             h.is_supervisor_subclass(class_name) || h.is_dynamic_supervisor_subclass(class_name)
         });
         // BT-4319 (ADR 0107 Phase B): a class with subclasses matches its
@@ -592,8 +591,7 @@ impl CoreErlangGenerator {
         // keeps the answer correct for subclasses defined in other files or
         // added by hot reload.
         let is_non_leaf = self
-            .class_hierarchy
-            .as_ref()
+            .pattern_class_hierarchy()
             .is_some_and(|h| !h.direct_subclasses(class_name).is_empty());
         if is_non_leaf {
             return Self::wrap_kind_of_test(match_var, class_name, bound_success, rest_doc);
