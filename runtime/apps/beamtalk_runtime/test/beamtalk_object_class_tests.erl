@@ -100,6 +100,8 @@ teardown(_) ->
             beamtalk_class_DocSetGetTest,
             beamtalk_class_MethodDocTest,
             beamtalk_class_ConstructibleDefaultTest,
+            beamtalk_class_ConstructibleExplicitFalse,
+            beamtalk_class_ConstructibleExplicitTrue,
             beamtalk_class_HandleInfoTest,
             beamtalk_class_InstanceMethodsTest,
             %% Additional coverage
@@ -1621,6 +1623,29 @@ crash_recovery_restart_group() ->
             %% Default is_constructible is undefined, resolved lazily
             Result = beamtalk_object_class:is_constructible(Pid),
             ?assert(is_boolean(Result))
+        end),
+        %% An explicit `is_constructible` in ClassInfo (what `ClassBuilder
+        %% isConstructible:` passes) reaches the class row at init and is what
+        %% `is_constructible/1` answers, whatever the module says.
+        ?_test(begin
+            lists:foreach(
+                fun({Name, Explicit}) ->
+                    ClassInfo = #{
+                        name => Name,
+                        module => test_class,
+                        superclass => 'Object',
+                        instance_methods => #{},
+                        class_methods => #{},
+                        is_constructible => Explicit
+                    },
+                    {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+                    ?assertEqual(
+                        {ok, Explicit}, beamtalk_class_metadata:lookup_is_constructible(Name)
+                    ),
+                    ?assertEqual(Explicit, beamtalk_object_class:is_constructible(Pid))
+                end,
+                [{'ConstructibleExplicitFalse', false}, {'ConstructibleExplicitTrue', true}]
+            )
         end),
         %%% ============================================================================
         %%% handle_info ignores unknown messages

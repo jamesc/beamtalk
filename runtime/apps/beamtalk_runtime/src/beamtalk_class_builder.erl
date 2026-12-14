@@ -438,9 +438,9 @@ build_compiled_class_info(
     %% what makes builder class methods callable and seedable into the retrieval
     %% store at registration time.
     ClassMethods = build_method_map(maps:get(classMethods, BuilderState, #{})),
-    %% Read is_constructible from compiler inference.
-    %% The compiler emits isConstructible based on the `new => self error:` pattern.
-    %% Superclass inheritance is handled at init/query time via the class hierarchy.
+    %% The explicit `ClassBuilder isConstructible:` value (nil/undefined when unset).
+    %% Kept in the class row; with none set, constructibility is worked out from
+    %% the module on demand (`beamtalk_class_instantiation:is_constructible/2`).
     IsConstructible = maps:get(isConstructible, BuilderState, undefined),
     %% Preserve the full fieldSpecs map (field => default value) so a
     %% module-less builder class can build a generic instance from the declared
