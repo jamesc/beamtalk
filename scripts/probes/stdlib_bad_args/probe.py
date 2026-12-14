@@ -45,7 +45,7 @@ SKIP_CLASS = {
     "Logger": "logging side effects", "Tracing": "VM tracing", "TracingProfile": "VM tracing",
     "Telemetry": "global handlers", "Random": "nondeterministic (also pure; skipped to keep re-runs identical)",
     # reflection / workspace mutation
-    "Workspace": "workspace mutation", "WorkspaceInterface": "workspace mutation",
+    "Workspace": "workspace mutation",
     "Beamtalk": "workspace / image access", "SystemNavigation": "workspace introspection",
     "SystemAnnouncer": "global announcer", "Announcer": "global announcer", "Subscription": "announcer",
     "ClassBuilder": "defines classes", "Class": "class mutation", "Metaclass": "class mutation",
