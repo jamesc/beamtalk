@@ -8033,7 +8033,6 @@ Telemetry span: #(#myapp, #query) metadata: #{#table => #users} do: [3 + 4]
 
 ### Attaching handlers
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 seen := Ets new: #seen type: #set
 (Telemetry attach: #auditMisses to: #(#myapp, #cache, #miss) do: [:event :measurements :metadata |
@@ -8044,8 +8043,6 @@ Telemetry execute: #(#myapp, #cache, #miss) measurements: #{#count => 1} metadat
 Telemetry detach: #auditMisses
 // => nil
 ```
-
-At the REPL, run the whole block as one input (or put it in a method): the table `seen` is owned by the short-lived process that evaluated it, so it is deleted when that input finishes.
 
 - `attach:to:do:` answers `Result ok: nil`, or `Result error:` with kind `#handler_exists` when the id is already attached. `attach:toAll:do:` takes a List of event names. Handler ids are Symbols or Strings. `detach:` is idempotent.
 - The handler runs **synchronously in the emitting process**, so keep it short (hand work to an actor if it is slow).
@@ -9980,7 +9977,7 @@ secrets := Ets private: #set      // only this process may use it
 board := Ets protected: #set      // others may read, only this process writes
 ```
 
-A named table's name is global to the node, so a second instance of the same actor cannot create the same name again (`already_exists`). Unnamed tables avoid that: create one per actor in `initialize` and keep it in a field typed `:: Ets`. They have no name, so `Ets named:` cannot find them. Using one from a process its protection forbids, or calling `delete` from any process but the owner, raises `access_denied`, not a raw `badarg`. Each REPL input runs in a short-lived process, so any table created at the REPL, named or not, is deleted when that input finishes; create it in the actor that uses it. Printing or inspecting an `Ets` never shows its entries.
+A named table's name is global to the node, so a second instance of the same actor cannot create the same name again (`already_exists`). Unnamed tables avoid that: create one per actor in `initialize` and keep it in a field typed `:: Ets`. They have no name, so `Ets named:` cannot find them. Using one from a process its protection forbids, or calling `delete` from any process but the owner, raises `access_denied`, not a raw `badarg`. At the REPL, a named table (`new:type:`, `newOrExisting:type:`) belongs to the session, so it stays usable across inputs and is deleted when the session ends (see [Table Lifecycle](#table-lifecycle)); an unnamed table (`private:`, `protected:`) belongs to the short-lived process that evaluated the input and is deleted when that input finishes, so create it in the actor that uses it. Printing or inspecting an `Ets` never shows its entries.
 
 ```beamtalk
 Actor subclass: SessionStore
@@ -9996,7 +9993,6 @@ Actor subclass: SessionStore
 
 #### Reading and Writing
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 cache at: "key" put: 42         // insert or update
 cache at: "key"                 // => 42
@@ -10013,7 +10009,6 @@ cache includes: 42              // => true (scan values)
 
 `Ets` conforms to `Enumerable(V)`, so collection messages work over a point-in-time snapshot of values:
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 cache do: [:v | Transcript show: v]
 cache select: [:v | v > 10]     // => List of matching values
@@ -10034,7 +10029,6 @@ vs := cache values               // => List(V)
 
 For `#set` and `#orderedSet` tables only (raises `unsupported_table_type` on bag tables):
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 cache at: "hits" increment: 1   // atomic add via ets:update_counter; missing key starts at 0
 cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // atomic read-modify-write (CAS loop)
@@ -10044,7 +10038,6 @@ cache at: "key" update: [:v | (v ifNil: [0]) + 1]  // atomic read-modify-write (
 
 #### Other Operations
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 cache size                      // => number of entries
 cache isEmpty                   // => true if no entries
@@ -10060,7 +10053,6 @@ cache delete                    // destroy the table; frees all memory
 
 Tables made with `new:type:` are process-owned but publicly readable and writable. Create a named table in one actor, then retrieve it from another:
 
-<!-- btskip: an Ets table made in one REPL evaluation is stale in the next (stale_table) -->
 ```beamtalk
 // Actor A — create the table
 cache := Ets new: #requestCache type: #set
@@ -10074,6 +10066,8 @@ cache at: "token"               // => "abc123"
 #### Table Lifecycle
 
 The owning process (the one that called `Ets new:type:`, `private:` or `protected:`) holds the table. When that process terminates, the table is automatically deleted by the OTP runtime. Only the owning actor should call `delete` on the table — other actors should request deletion by messaging the owner. A named table is public, so ETS does not stop another process deleting it; a `private:`/`protected:` table raises `access_denied` on a `delete` from any process but the owner. A `delete` of a table that is already gone raises `stale_table`, for named and unnamed tables alike. Call `delete` explicitly in the owner to release memory before the process exits.
+
+At the REPL and through MCP `evaluate`, every input runs in a short-lived worker process, so it would be the owner of a table it creates. A named table is instead inherited by the session when the worker exits (an ETS `heir`, BT-6225): `t := Ets new: #cache type: #set` in one input and `t at: "a" put: 1` in the next work, and the table is deleted when the session ends. A `private:`/`protected:` table is not handed on: its protection ties it to the evaluating process.
 
 ---
 
