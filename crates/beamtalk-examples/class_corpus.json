@@ -838,7 +838,7 @@
   {
     "name": "Behaviour",
     "superclass": "Object",
-    "doc": "Behaviour — Abstract superclass of all class-describing objects.\n\nProvides method dictionary access, hierarchy queries, and instance\ncreation protocol for class objects. Every class (Counter, Integer,\nActor subclasses, etc.) is an instance of Class, which inherits\nfrom Behaviour.\n\nIn Smalltalk terms, Behaviour defines the protocol shared by Class\nand Metaclass. In Beamtalk, class objects dispatch to Behaviour\nmethods via the class-side fallback chain.\n\nAll Behaviour methods are sealed — users cannot override the class\nprotocol. This limits the blast radius of class protocol changes.\n\n## Examples\n```beamtalk\nCounter superclass             // => Actor\nCounter subclasses             // => #()\nCounter canUnderstand: #class  // => true\nCounter methods                // => #(count, increment)\n```",
+    "doc": "Behaviour — Abstract superclass of all class-describing objects.\n\nProvides method dictionary access, hierarchy queries, and instance\ncreation protocol for class objects. Every class (Counter, Integer,\nActor subclasses, etc.) is an instance of Class, which inherits\nfrom Behaviour.\n\nIn Smalltalk terms, Behaviour defines the protocol shared by Class\nand Metaclass. In Beamtalk, class objects dispatch to Behaviour\nmethods via the class-side fallback chain.\n\nAll Behaviour methods are sealed — users cannot override the class\nprotocol. This limits the blast radius of class protocol changes.\n\n## Examples\n```beamtalk\nCounter superclass             // => Actor\nCounter subclasses             // => #()\nCounter canUnderstand: #class  // => true\nCounter methods                // => #(#count, #increment)\n```",
     "methods": [
       "name",
       ">>",
@@ -933,7 +933,7 @@
       {
         "selector": "methods",
         "signature": "methods",
-        "doc": "Return selectors defined on this class (not inherited).\n\n## Examples\n```beamtalk\nCounter methods   // => #(count, increment)\n```"
+        "doc": "Return selectors defined on this class (not inherited).\n\n## Examples\n```beamtalk\nCounter methods   // => #(#count, #increment)\n```"
       },
       {
         "selector": "allMethods",
@@ -958,12 +958,12 @@
       {
         "selector": "fieldNames",
         "signature": "fieldNames",
-        "doc": "Return the names of fields declared in this class (not inherited).\n\n## Examples\n```beamtalk\nCounter fieldNames   // => #(count)\n```"
+        "doc": "Return the names of fields declared in this class (not inherited).\n\n## Examples\n```beamtalk\nCounter fieldNames   // => #(#count)\n```"
       },
       {
         "selector": "allFieldNames",
         "signature": "allFieldNames",
-        "doc": "Return all field names including inherited, in slot order.\n\n## Examples\n```beamtalk\nCounter allFieldNames   // => #(count)\n```"
+        "doc": "Return all field names including inherited, in slot order.\n\n## Examples\n```beamtalk\nCounter allFieldNames   // => #(#count)\n```"
       },
       {
         "selector": "fieldKinds",
@@ -1018,12 +1018,12 @@
       {
         "selector": "protocols",
         "signature": "protocols",
-        "doc": "Return the list of protocols this class conforms to.\n\nReturns a list of protocol name symbols, sorted alphabetically.\n\n## Examples\n```beamtalk\nInteger protocols   // => #(Comparable, Printable)\n```"
+        "doc": "Return the list of protocols this class conforms to.\n\nReturns a list of protocol name symbols, sorted alphabetically.\n\n## Examples\n```beamtalk\nInteger protocols   // => #(#Comparable, #Printable)\n```"
       },
       {
         "selector": "usedProtocols",
         "signature": "usedProtocols",
-        "doc": "Return the protocols this class directly composes via `uses:`\n(ADR 0127 §12), in declaration order.\n\nDistinct from `protocols`, which answers *structural* conformance\n(ADR 0068) — a class can structurally conform to a protocol it never\n`uses:`, and a class that `uses:` a protocol with no provided methods\nstill appears here even though it composes nothing to flatten. Empty\nfor a class with no `uses:` lines.\n\n## Examples\n```beamtalk\nDateTime usedProtocols   // => #(Comparable)\n```"
+        "doc": "Return the protocols this class directly composes via `uses:`\n(ADR 0127 §12), in declaration order.\n\nDistinct from `protocols`, which answers *structural* conformance\n(ADR 0068) — a class can structurally conform to a protocol it never\n`uses:`, and a class that `uses:` a protocol with no provided methods\nstill appears here even though it composes nothing to flatten. Empty\nfor a class with no `uses:` lines.\n\n## Examples\n```beamtalk\nDateTime usedProtocols   // => #(#Comparable)\n```"
       },
       {
         "selector": "allUsedProtocols",
@@ -1190,7 +1190,7 @@
       {
         "selector": "toBytes",
         "signature": "toBytes",
-        "doc": "Convert this binary to a list of byte integers (0-255).\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(104, 101)) toBytes   // => he  // a list of printable code points is displayed as a string\n```"
+        "doc": "Convert this binary to a list of byte integers (0-255).\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(104, 101)) toBytes   // => #(104, 101)\n```"
       },
       {
         "selector": "asString",
@@ -1292,7 +1292,7 @@
   {
     "name": "BindingsView",
     "superclass": "Object",
-    "doc": "BindingsView — a live, Dictionary-protocol view over session or workspace\nbindings (ADR 0081).\n\nReturned by `Session current bindings` (the session-locals layer) and by\n`Workspace bindings` (the workspace singletons + `bind:as:` layer). Both\nshare this one type so the two binding layers expose a single, familiar\nDictionary protocol.\n\nA `BindingsView` is a *live* handle: reads reflect current state and\n`at:put:` / `removeKey:` write through to the backing layer. It follows the\n`FileHandle` / `Port` representation pattern — a `sealed typed Object\nsubclass` with no declared fields, minted by a primitive as a tagged map\ncarrying per-instance scope and identity. It is `native:`\n`beamtalk_session_primitives`, so each Dictionary-protocol method is a\n`self delegate` to the same-named backing function (ADR 0101 / BT-2731).\n\nUnlike `Dictionary`, mutation is in-place (write-through), not copy-on-write:\n`at:put:` returns the *value put* and `removeKey:` returns `nil`, rather than\na new collection.\n\nOne documented asymmetry between the two layers (ADR 0081): session-local\nwrites are deferred to end of eval (not read back within the same\nexpression), while workspace-global writes hit shared state synchronously.\n\n## Examples\n```beamtalk\nview := Session current bindings\nview at: #x put: 99          // => 99  // session-local write, deferred\nview at: #x                  // => 99\nview includesKey: #x         // => true\nview keys                    // => #(x, view)  // `view` is bound in this session too\nview removeKey: #x           // => nil\nWorkspace bindings at: #Transcript   // => nil  // only user-registered bindings\n```",
+    "doc": "BindingsView — a live, Dictionary-protocol view over session or workspace\nbindings (ADR 0081).\n\nReturned by `Session current bindings` (the session-locals layer) and by\n`Workspace bindings` (the workspace singletons + `bind:as:` layer). Both\nshare this one type so the two binding layers expose a single, familiar\nDictionary protocol.\n\nA `BindingsView` is a *live* handle: reads reflect current state and\n`at:put:` / `removeKey:` write through to the backing layer. It follows the\n`FileHandle` / `Port` representation pattern — a `sealed typed Object\nsubclass` with no declared fields, minted by a primitive as a tagged map\ncarrying per-instance scope and identity. It is `native:`\n`beamtalk_session_primitives`, so each Dictionary-protocol method is a\n`self delegate` to the same-named backing function (ADR 0101 / BT-2731).\n\nUnlike `Dictionary`, mutation is in-place (write-through), not copy-on-write:\n`at:put:` returns the *value put* and `removeKey:` returns `nil`, rather than\na new collection.\n\nOne documented asymmetry between the two layers (ADR 0081): session-local\nwrites are deferred to end of eval (not read back within the same\nexpression), while workspace-global writes hit shared state synchronously.\n\n## Examples\n```beamtalk\nview := Session current bindings\nview at: #x put: 99          // => 99  // session-local write, deferred\nview at: #x                  // => 99\nview includesKey: #x         // => true\nview keys                    // => #(#x, #view)  // `view` is bound in this session too\nview removeKey: #x           // => nil\nWorkspace bindings at: #Transcript   // => nil  // only user-registered bindings\n```",
     "methods": [
       "at:",
       "at:put:",
@@ -4297,7 +4297,7 @@
       {
         "selector": "path",
         "signature": "path",
-        "doc": "The breadcrumb of drilled names from the root to this cursor (for UI).\n`#()` at the root.\n\n## Examples\n```beamtalk\nchild := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap\nchild path   // => #(x)\n```"
+        "doc": "The breadcrumb of drilled names from the root to this cursor (for UI).\n`#()` at the root.\n\n## Examples\n```beamtalk\nchild := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap\nchild path   // => #(#x)\n```"
       },
       {
         "selector": "refresh",
@@ -4963,7 +4963,7 @@
       {
         "selector": "sort",
         "signature": "sort",
-        "doc": "Sort the list in ascending order, as the elements' `<` orders them.\n\nA list of only numbers, only Strings or only Symbols sorts natively.\nAnything else sends `<`, so a user type's `<` is honoured and an\nelement that cannot be ordered raises, as `max` and `3 < nil` do:\n`#(3, nil) sort` raises, and so does a list of Lists, Tuples or\nBooleans, which have no `<`. The sort is stable. To order by anything\nelse, use `sort:` with a block (`pairs sort: [:a :b | a first <= b first]`).\n\n## Examples\n```beamtalk\n#(3, 1, 2) sort          // => #(1, 2, 3)\n#(\"pear\", \"fig\") sort    // => #(fig, pear)\n```"
+        "doc": "Sort the list in ascending order, as the elements' `<` orders them.\n\nA list of only numbers, only Strings or only Symbols sorts natively.\nAnything else sends `<`, so a user type's `<` is honoured and an\nelement that cannot be ordered raises, as `max` and `3 < nil` do:\n`#(3, nil) sort` raises, and so does a list of Lists, Tuples or\nBooleans, which have no `<`. The sort is stable. To order by anything\nelse, use `sort:` with a block (`pairs sort: [:a :b | a first <= b first]`).\n\n## Examples\n```beamtalk\n#(3, 1, 2) sort          // => #(1, 2, 3)\n#(\"pear\", \"fig\") sort    // => #(\"fig\", \"pear\")\n```"
       },
       {
         "selector": "sort:",
@@ -4983,7 +4983,7 @@
       {
         "selector": "withoutDuplicatesBy:",
         "signature": "withoutDuplicatesBy: block",
-        "doc": "Remove elements whose key duplicates an earlier element's key.\n\nEvaluates `block` once per element to get its key, and keeps the first\nelement for each key, in the original order. Keys are compared with\n`=:=`, as in `unique`, `Set` and `Dictionary` keys. Unlike `unique`, the\nresult is not sorted. This is Elixir's `Enum.uniq_by/2`.\n\nLike any message outside the compiler-known collection messages,\n`block` may read captured variables but not assign them (ADR 0133).\n\n## Examples\n```beamtalk\n#(3, 1, 2, 1, 3) withoutDuplicatesBy: [:x | x]      // => #(3, 1, 2)\n#(\"bb\", \"a\", \"cc\", \"d\") withoutDuplicatesBy: [:s | s size]\n// => #(bb, a)\n```"
+        "doc": "Remove elements whose key duplicates an earlier element's key.\n\nEvaluates `block` once per element to get its key, and keeps the first\nelement for each key, in the original order. Keys are compared with\n`=:=`, as in `unique`, `Set` and `Dictionary` keys. Unlike `unique`, the\nresult is not sorted. This is Elixir's `Enum.uniq_by/2`.\n\nLike any message outside the compiler-known collection messages,\n`block` may read captured variables but not assign them (ADR 0133).\n\n## Examples\n```beamtalk\n#(3, 1, 2, 1, 3) withoutDuplicatesBy: [:x | x]      // => #(3, 1, 2)\n#(\"bb\", \"a\", \"cc\", \"d\") withoutDuplicatesBy: [:s | s size]\n// => #(\"bb\", \"a\")\n```"
       },
       {
         "selector": "detect:",
@@ -5083,7 +5083,7 @@
       {
         "selector": "zip:",
         "signature": "zip: other",
-        "doc": "Combine two lists element-wise into a list of pairs.\n\n## Examples\n```beamtalk\n#(1, 2) zip: #(\"a\", \"b\")        // => #(#(1, a), #(2, b))\n```"
+        "doc": "Combine two lists element-wise into a list of pairs.\n\n## Examples\n```beamtalk\n#(1, 2) zip: #(\"a\", \"b\")        // => #(#(1, \"a\"), #(2, \"b\"))\n```"
       },
       {
         "selector": "groupBy:",
@@ -5113,7 +5113,7 @@
       {
         "selector": "addFirst:",
         "signature": "addFirst: item",
-        "doc": "Prepend an item to the front of the list in O(1) time (returns a new list).\n\n## Examples\n```beamtalk\n#(2, 3) addFirst: 1              // => #(1, 2, 3)\n#() addFirst: \"x\"               // => #(x)\n```"
+        "doc": "Prepend an item to the front of the list in O(1) time (returns a new list).\n\n## Examples\n```beamtalk\n#(2, 3) addFirst: 1              // => #(1, 2, 3)\n#() addFirst: \"x\"               // => #(\"x\")\n```"
       },
       {
         "selector": "add:",
@@ -5376,7 +5376,7 @@
       {
         "selector": "localClassMethods",
         "signature": "localClassMethods",
-        "doc": "Return class-side selectors defined locally in the described class.\n\n## Examples\n```beamtalk\nCounter class class localClassMethods   // => #(supervisionSpec)\n```"
+        "doc": "Return class-side selectors defined locally in the described class.\n\n## Examples\n```beamtalk\nCounter class class localClassMethods   // => #(#supervisionSpec)\n```"
       },
       {
         "selector": "classIncludesSelector:",
@@ -6415,7 +6415,7 @@
       {
         "selector": "requiredMethods:",
         "signature": "requiredMethods: protocolName",
-        "doc": "Return the required method selectors for a protocol.\n\nReturns a list of selector symbols. Includes methods from extended\nprotocols. Returns an empty list if the protocol is not registered.\n\n## Examples\n```beamtalk\nProtocol requiredMethods: #Printable   // => #(asString, printString)\n```",
+        "doc": "Return the required method selectors for a protocol.\n\nReturns a list of selector symbols. Includes methods from extended\nprotocols. Returns an empty list if the protocol is not registered.\n\n## Examples\n```beamtalk\nProtocol requiredMethods: #Printable   // => #(#asString, #printString)\n```",
         "class_side": true
       },
       {
@@ -6433,7 +6433,7 @@
       {
         "selector": "providedMethods:",
         "signature": "providedMethods: protocolName",
-        "doc": "Return the provided (trait) method selectors for a protocol (ADR 0127).\n\nA protocol with no provided methods (every protocol predating ADR 0127,\nor a pure interface with only required signatures) returns an empty\nlist — its `uses:` still checks requirements structurally (ADR 0068),\nthere is simply nothing to flatten in. Returns an empty list if the\nprotocol is not registered.\n\n## Examples\n```beamtalk\nProtocol providedMethods: #Comparable   // => #(>, <=, >=, between:and:, min:, max:)\n```",
+        "doc": "Return the provided (trait) method selectors for a protocol (ADR 0127).\n\nA protocol with no provided methods (every protocol predating ADR 0127,\nor a pure interface with only required signatures) returns an empty\nlist — its `uses:` still checks requirements structurally (ADR 0068),\nthere is simply nothing to flatten in. Returns an empty list if the\nprotocol is not registered.\n\n## Examples\n```beamtalk\nProtocol providedMethods: #Comparable   // => #(#>, #<=, #>=, #between:and:, #min:, #max:)\n```",
         "class_side": true
       },
       {
@@ -7504,12 +7504,12 @@
       {
         "selector": "split:",
         "signature": "split: separator",
-        "doc": "Split the string by a separator.\n\n## Examples\n```beamtalk\n\"a,b,c\" split: \",\"          // => #(a, b, c)\n```"
+        "doc": "Split the string by a separator.\n\n## Examples\n```beamtalk\n\"a,b,c\" split: \",\"          // => #(\"a\", \"b\", \"c\")\n```"
       },
       {
         "selector": "splitOn:",
         "signature": "splitOn: pattern",
-        "doc": "Split the string by a pattern.\n\n## Examples\n```beamtalk\n\"a::b::c\" splitOn: \"::\"     // => #(a, b, c)\n```"
+        "doc": "Split the string by a pattern.\n\n## Examples\n```beamtalk\n\"a::b::c\" splitOn: \"::\"     // => #(\"a\", \"b\", \"c\")\n```"
       },
       {
         "selector": "repeat:",
@@ -7519,12 +7519,12 @@
       {
         "selector": "lines",
         "signature": "lines",
-        "doc": "Split the string into lines.\n\n## Examples\n```beamtalk\n\"a\\nb\\nc\" lines             // => #(a, b, c)\n```"
+        "doc": "Split the string into lines.\n\n## Examples\n```beamtalk\n\"a\\nb\\nc\" lines             // => #(\"a\", \"b\", \"c\")\n```"
       },
       {
         "selector": "words",
         "signature": "words",
-        "doc": "Split the string into words (whitespace-separated).\n\nSplits on ASCII whitespace only (space, tab, newline, carriage return,\n...); other Unicode spaces such as U+00A0 stay inside a word, while\n`trim` removes Unicode whitespace at the ends. Intended: a word\nsplitter that does not guess at locale-dependent separators (BT-5030).\n\n## Examples\n```beamtalk\n\"hello world\" words         // => #(hello, world)\n```"
+        "doc": "Split the string into words (whitespace-separated).\n\nSplits on ASCII whitespace only (space, tab, newline, carriage return,\n...); other Unicode spaces such as U+00A0 stay inside a word, while\n`trim` removes Unicode whitespace at the ends. Intended: a word\nsplitter that does not guess at locale-dependent separators (BT-5030).\n\n## Examples\n```beamtalk\n\"hello world\" words         // => #(\"hello\", \"world\")\n```"
       },
       {
         "selector": "replaceAll:with:",
@@ -7614,12 +7614,12 @@
       {
         "selector": "asList",
         "signature": "asList",
-        "doc": "Convert the string to a list of grapheme cluster strings.\n\n## Examples\n```beamtalk\n\"abc\" asList                // => #(a, b, c)\n```"
+        "doc": "Convert the string to a list of grapheme cluster strings.\n\n## Examples\n```beamtalk\n\"abc\" asList                // => #(\"a\", \"b\", \"c\")\n```"
       },
       {
         "selector": "asCharlist",
         "signature": "asCharlist",
-        "doc": "Convert the string to an Erlang charlist: a `List` of Unicode code\npoints, one `Integer` per code point.\n\nThis is the OTP charlist convention (`unicode:characters_to_list/2` with `utf8`)\nand the same conversion the FFI proxy applies when it retries a call\nwith a `String` coerced to a charlist, so `\"café\" asCharlist` names\nthe same file as passing `\"café\"` straight to `file:` or `filename:`.\nUse it for Erlang functions that take charlists, e.g.\n`inet:parse_address/1`. Code points, not UTF-8 bytes: `\"é\" asCharlist`\nis `#(233)`; use `toBytes` for the bytes (`#(195, 169)`).\n`String fromCodePoints:` is the exact inverse. `String fromIolist:`\nalso reads it back, except that it tries bytes first: a charlist\nwhose code points are all below 256 *and* happen to spell valid\nUTF-8 (`\"Ã©\" asCharlist` is `#(195, 169)`) reads back as `\"é\"`.\n\n## Examples\n```beamtalk\n\"hello\" asCharlist          // => hello  // a list of printable code points is displayed as a string\n\"café\" asCharlist           // => café\n```"
+        "doc": "Convert the string to an Erlang charlist: a `List` of Unicode code\npoints, one `Integer` per code point.\n\nThis is the OTP charlist convention (`unicode:characters_to_list/2` with `utf8`)\nand the same conversion the FFI proxy applies when it retries a call\nwith a `String` coerced to a charlist, so `\"café\" asCharlist` names\nthe same file as passing `\"café\"` straight to `file:` or `filename:`.\nUse it for Erlang functions that take charlists, e.g.\n`inet:parse_address/1`. Code points, not UTF-8 bytes: `\"é\" asCharlist`\nis `#(233)`; use `toBytes` for the bytes (`#(195, 169)`).\n`String fromCodePoints:` is the exact inverse. `String fromIolist:`\nalso reads it back, except that it tries bytes first: a charlist\nwhose code points are all below 256 *and* happen to spell valid\nUTF-8 (`\"Ã©\" asCharlist` is `#(195, 169)`) reads back as `\"é\"`.\n\n## Examples\n```beamtalk\n\"hello\" asCharlist          // => #(104, 101, 108, 108, 111)\n\"café\" asCharlist           // => #(99, 97, 102, 233)\n```"
       },
       {
         "selector": "do:",
@@ -7644,7 +7644,7 @@
       {
         "selector": "stream",
         "signature": "stream",
-        "doc": "Return a lazy Stream over the characters (grapheme clusters).\n\n## Examples\n```beamtalk\n(\"hello\" stream) take: 3         // => #(h, e, l)\n```"
+        "doc": "Return a lazy Stream over the characters (grapheme clusters).\n\n## Examples\n```beamtalk\n(\"hello\" stream) take: 3         // => #(\"h\", \"e\", \"l\")\n```"
       },
       {
         "selector": "matchesRegex:",
@@ -7664,7 +7664,7 @@
       {
         "selector": "allMatches:",
         "signature": "allMatches: pattern",
-        "doc": "Find all regex matches, returning a List of Strings.\n\n## Examples\n```beamtalk\n\"a1b2c3\" allMatches: \"[0-9]+\"              // => #(1, 2, 3)\n```"
+        "doc": "Find all regex matches, returning a List of Strings.\n\n## Examples\n```beamtalk\n\"a1b2c3\" allMatches: \"[0-9]+\"              // => #(\"1\", \"2\", \"3\")\n```"
       },
       {
         "selector": "replaceRegex:with:",
@@ -7679,7 +7679,7 @@
       {
         "selector": "splitRegex:",
         "signature": "splitRegex: pattern",
-        "doc": "Split the string by a regex pattern.\n\n## Examples\n```beamtalk\n\"a,,b,,,c\" splitRegex: \",+\"                // => #(a, b, c)\n```"
+        "doc": "Split the string by a regex pattern.\n\n## Examples\n```beamtalk\n\"a,,b,,,c\" splitRegex: \",+\"                // => #(\"a\", \"b\", \"c\")\n```"
       },
       {
         "selector": "printString",
