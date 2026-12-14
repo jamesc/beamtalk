@@ -1230,7 +1230,11 @@ candidate_site_map({Owner, IsClassSide, Method}) ->
                                 span => #{start => MStart, 'end' => MEnd}
                             }}
                     end;
+                %% Candidate sites are for review, never rewritten, so a method
+                %% whose span cannot be resolved is left off the list.
                 not_found ->
+                    false;
+                {error, _Reason, _Message} ->
                     false
             end
     end.

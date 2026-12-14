@@ -419,23 +419,41 @@ fn read_skip_budget(file: &str) -> Result<BTreeMap<String, usize>> {
     Ok(budget)
 }
 
+/// Lexically normalise a requested path to the form the budget keys use: no `./` prefix,
+/// no `//`, no trailing `/`; an empty result is `.` (everything).
+fn normalise_path(path: &str) -> String {
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
 /// Compare each page's not-run count with its budget line; both directions fail,
 /// so the budget file can only shrink in the change that removes a marker.
 fn check_skip_budget(
     pages: &[Page],
     budget: &BTreeMap<String, usize>,
     requested: &[String],
+    full_run: bool,
 ) -> Vec<String> {
     let mut problems = Vec::new();
     // A line for a page that was not run (renamed, deleted, or with no blocks left)
     // would otherwise sit in the file forever, silently allowing nothing. Only lines under
     // a requested path are judged: running one file must not flag every other file's line.
+    // A full run (the recipe that owns the budget file) judges every line, so a line for a
+    // page that is no longer requested or no longer exists fails too.
+    let requested: Vec<String> = requested.iter().map(|r| normalise_path(r)).collect();
     for key in budget.keys() {
         let path = key.strip_suffix(UNASSERTED_SUFFIX).unwrap_or(key);
-        let requested_here = requested.iter().any(|r| {
-            let r = r.trim_end_matches('/');
-            r == "." || path == r || path.starts_with(&format!("{r}/"))
-        });
+        let requested_here = full_run
+            || requested
+                .iter()
+                .any(|r| r == "." || path == r || path.starts_with(&format!("{r}/")));
         if requested_here && !pages.iter().any(|p| p.md.as_str() == path) {
             problems.push(format!(
                 "{path}: the skip budget has a line for a page that was not run (renamed, \
@@ -490,6 +508,7 @@ pub fn run_tests(
     env: &Env,
     paths: &[String],
     skip_budget: Option<&str>,
+    full_budget: bool,
     doc_comments: bool,
     fixtures_dir: Option<&str>,
     opts: &TestRunOptions,
@@ -587,7 +606,7 @@ pub fn run_tests(
     }
     if let Some(file) = skip_budget {
         let budget = read_skip_budget(file)?;
-        problems.extend(check_skip_budget(&pages, &budget, paths));
+        problems.extend(check_skip_budget(&pages, &budget, paths, full_budget));
     }
 
     println!(
@@ -875,17 +894,17 @@ mod tests {
     #[test]
     fn test_budget_fails_when_count_goes_up_or_is_stale() {
         let budget: BTreeMap<String, usize> = [("docs/x.md".to_string(), 2)].into();
-        assert!(check_skip_budget(&[page_with_not_run(2)], &budget, &req()).is_empty());
+        assert!(check_skip_budget(&[page_with_not_run(2)], &budget, &req(), false).is_empty());
         assert_eq!(
-            check_skip_budget(&[page_with_not_run(3)], &budget, &req()).len(),
+            check_skip_budget(&[page_with_not_run(3)], &budget, &req(), false).len(),
             1
         );
         assert_eq!(
-            check_skip_budget(&[page_with_not_run(1)], &budget, &req()).len(),
+            check_skip_budget(&[page_with_not_run(1)], &budget, &req(), false).len(),
             1
         );
         assert_eq!(
-            check_skip_budget(&[page_with_not_run(1)], &BTreeMap::new(), &req()).len(),
+            check_skip_budget(&[page_with_not_run(1)], &BTreeMap::new(), &req(), false).len(),
             1,
             "a page missing from the file has a budget of 0"
         );
@@ -894,17 +913,36 @@ mod tests {
             ("docs/gone.md".to_string(), 4),
         ]
         .into();
-        let problems = check_skip_budget(&[page_with_not_run(1)], &stale, &req());
+        let problems = check_skip_budget(&[page_with_not_run(1)], &stale, &req(), false);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("docs/gone.md"), "{problems:?}");
         assert!(
-            check_skip_budget(&[page_with_not_run(1)], &stale, &["docs/x.md".to_string()])
-                .is_empty(),
+            check_skip_budget(
+                &[page_with_not_run(1)],
+                &stale,
+                &["docs/x.md".to_string()],
+                false
+            )
+            .is_empty(),
             "a line outside the requested paths is out of scope for the run"
         );
+        assert!(
+            check_skip_budget(
+                &[page_with_not_run(1)],
+                &stale,
+                &["./docs/x.md".to_string()],
+                false
+            )
+            .is_empty(),
+            "a `./`-prefixed path is normalised"
+        );
+        let scoped = ["docs/other.md".to_string()];
+        let p = check_skip_budget(&[page_with_not_run(1)], &stale, &scoped, true);
+        assert_eq!(p.len(), 1, "a full run judges every line: {p:?}");
+        assert!(p[0].starts_with("docs/gone.md"), "{p:?}");
         let mut page = page_with_not_run(0);
         page.plan.unasserted = 1;
-        let problems = check_skip_budget(&[page], &BTreeMap::new(), &req());
+        let problems = check_skip_budget(&[page], &BTreeMap::new(), &req(), false);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(
             problems[0].starts_with("docs/x.md#unasserted"),

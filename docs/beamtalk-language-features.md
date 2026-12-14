@@ -2952,10 +2952,10 @@ A type argument that does not conform to its bound warns (`Type argument Integer
 => false
 
 > Integer protocols
-=> #(Comparable, Printable)
+=> #(#Comparable, #Printable)
 
 > Protocol requiredMethods: #Printable
-=> #(asString, printString)
+=> #(#asString, #printString)
 
 > Protocol conformingClasses: #Printable
 => #(Array, Bag, Binary, Block, Boolean, Character, ...)

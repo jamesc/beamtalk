@@ -287,7 +287,7 @@ structured_file_errors_non_compile_error_test() ->
 structured_file_errors_beamtalk_string_message_test() ->
     %% BT-4332: #beamtalk_error{} messages are Beamtalk Strings
     %% ({beamtalk_string, Bin}); the wire map must carry binaries or the
-    %% raw json:encode in encode_load_project fails the whole load.
+    %% raw json:encode in the load-project reply fails the whole load.
     Err = beamtalk_error:with_message(
         beamtalk_error:new(internal_error, 'Workspace'),
         {beamtalk_string, <<"boom">>}
@@ -1553,7 +1553,7 @@ parity_assert(Proj) ->
     ok = file:write_file(
         Path, <<"Object subclass: HttpResponse\n\n  ok -> Boolean => true\n">>
     ),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
     %% The atom the live registry records for the loaded class.
     RegistryPid = beamtalk_class_registry:whereis_class('HttpResponse'),
@@ -2043,7 +2043,7 @@ setup_project_class(ClassName, Src) ->
         %% a hypothetical.
         mode => run
     }),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
     {Proj, Path}.
 

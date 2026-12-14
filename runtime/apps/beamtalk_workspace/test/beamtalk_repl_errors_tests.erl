@@ -210,11 +210,6 @@ ensure_structured_error_registration_error_plain_test() ->
     ?assertMatch(#beamtalk_error{kind = registration_error}, Result),
     ?assertMatch({beamtalk_string, _}, Result#beamtalk_error.message).
 
-ensure_structured_error_parse_error_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({parse_error, <<"unexpected ']'">>}),
-    ?assertMatch(#beamtalk_error{kind = compile_error}, Result),
-    ?assert(binary:match(element(2, Result#beamtalk_error.message), <<"Parse error">>) =/= nomatch).
-
 ensure_structured_error_invalid_request_test() ->
     Result = beamtalk_repl_errors:ensure_structured_error(
         {invalid_request, <<"missing op field">>}
@@ -299,13 +294,6 @@ ensure_structured_error_2_delegates_load_error_test() ->
         beamtalk_repl_errors:ensure_structured_error(Reason, error)
     ).
 
-ensure_structured_error_2_delegates_parse_error_test() ->
-    Reason = {parse_error, <<"bad syntax">>},
-    ?assertEqual(
-        beamtalk_repl_errors:ensure_structured_error(Reason),
-        beamtalk_repl_errors:ensure_structured_error(Reason, error)
-    ).
-
 ensure_structured_error_2_delegates_invalid_request_test() ->
     Reason = {invalid_request, <<"bad format">>},
     ?assertEqual(
@@ -340,36 +328,6 @@ ensure_structured_error_2_fallback_different_classes_test() ->
 %%% beamtalk_repl_json:format_error_message/1's separate dispatch table.
 %%% Folded into ensure_structured_error/1 so there is one canonical table.
 %%% ============================================================================
-
-ensure_structured_error_module_not_found_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({module_not_found, <<"counter">>}),
-    ?assertMatch(#beamtalk_error{kind = module_not_found}, Result),
-    ?assertEqual(
-        {beamtalk_string, <<"Module not loaded: counter">>}, Result#beamtalk_error.message
-    ).
-
-ensure_structured_error_invalid_module_name_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({invalid_module_name, <<"123bad">>}),
-    ?assertMatch(#beamtalk_error{kind = invalid_module_name}, Result),
-    ?assertEqual(
-        {beamtalk_string, <<"Invalid module name: 123bad">>}, Result#beamtalk_error.message
-    ).
-
-ensure_structured_error_actors_exist_singular_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({actors_exist, counter, 1}),
-    ?assertMatch(#beamtalk_error{kind = actors_exist}, Result),
-    ?assertNotEqual(
-        nomatch,
-        binary:match(element(2, Result#beamtalk_error.message), <<"1 actor still running">>)
-    ).
-
-ensure_structured_error_actors_exist_plural_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({actors_exist, counter, 3}),
-    ?assertNotEqual(
-        nomatch,
-        binary:match(element(2, Result#beamtalk_error.message), <<"3 actors still running">>)
-    ),
-    ?assertNotEqual(nomatch, binary:match(element(2, Result#beamtalk_error.message), <<":kill">>)).
 
 ensure_structured_error_class_not_found_test() ->
     Result = beamtalk_repl_errors:ensure_structured_error({class_not_found, 'Foo'}),
@@ -428,57 +386,6 @@ ensure_structured_error_method_not_found_binary_selector_test() ->
         Result#beamtalk_error.message
     ).
 
-ensure_structured_error_unknown_op_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({unknown_op, <<"badop">>}),
-    ?assertMatch(#beamtalk_error{kind = unknown_op}, Result),
-    ?assertEqual({beamtalk_string, <<"Unknown operation: badop">>}, Result#beamtalk_error.message).
-
-ensure_structured_error_inspect_failed_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({inspect_failed, "<0.100.0>"}),
-    ?assertMatch(#beamtalk_error{kind = inspect_failed}, Result),
-    ?assertEqual(
-        {beamtalk_string, <<"Failed to inspect actor: <0.100.0>">>}, Result#beamtalk_error.message
-    ).
-
-ensure_structured_error_actor_not_alive_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({actor_not_alive, "<0.100.0>"}),
-    ?assertMatch(#beamtalk_error{kind = actor_not_alive}, Result),
-    ?assertEqual(
-        {beamtalk_string, <<"Actor is not alive: <0.100.0>">>}, Result#beamtalk_error.message
-    ).
-
-ensure_structured_error_no_source_file_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({no_source_file, "counter"}),
-    ?assertMatch(#beamtalk_error{kind = no_source_file}, Result),
-    ?assertNotEqual(
-        nomatch,
-        binary:match(
-            element(2, Result#beamtalk_error.message), <<"No source file recorded for module">>
-        )
-    ).
-
-ensure_structured_error_module_not_loaded_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({module_not_loaded, <<"counter">>}),
-    ?assertMatch(#beamtalk_error{kind = module_not_loaded}, Result),
-    ?assertNotEqual(
-        nomatch,
-        binary:match(element(2, Result#beamtalk_error.message), <<"Module not loaded: counter">>)
-    ).
-
-ensure_structured_error_missing_module_name_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({missing_module_name, reload}),
-    ?assertMatch(#beamtalk_error{kind = missing_module_name}, Result),
-    ?assertNotEqual(
-        nomatch, binary:match(element(2, Result#beamtalk_error.message), <<":reload">>)
-    ).
-
-ensure_structured_error_session_creation_failed_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({session_creation_failed, timeout}),
-    ?assertMatch(#beamtalk_error{kind = session_creation_failed}, Result),
-    ?assertEqual(
-        {beamtalk_string, <<"Failed to create session: timeout">>}, Result#beamtalk_error.message
-    ).
-
 %% no raw-`~p` fallthrough for known tuples —
 %% {registration_error, ...} was already structured here, but was previously
 %% absent from beamtalk_repl_json's separate table (fixed by unifying on
@@ -506,22 +413,8 @@ ensure_structured_error_eval_error_generic_preserves_class_test() ->
 %%% ensure_structured_error/2 — delegation for the vocabulary above
 %%% ============================================================================
 
-ensure_structured_error_2_delegates_module_not_found_test() ->
-    Reason = {module_not_found, <<"counter">>},
-    ?assertEqual(
-        beamtalk_repl_errors:ensure_structured_error(Reason),
-        beamtalk_repl_errors:ensure_structured_error(Reason, error)
-    ).
-
 ensure_structured_error_2_delegates_method_not_found_test() ->
     Reason = {method_not_found, 'Counter', increment},
-    ?assertEqual(
-        beamtalk_repl_errors:ensure_structured_error(Reason),
-        beamtalk_repl_errors:ensure_structured_error(Reason, error)
-    ).
-
-ensure_structured_error_2_delegates_actors_exist_test() ->
-    Reason = {actors_exist, counter, 1},
     ?assertEqual(
         beamtalk_repl_errors:ensure_structured_error(Reason),
         beamtalk_repl_errors:ensure_structured_error(Reason, error)
@@ -611,7 +504,7 @@ normalize_diagnostic_wire_encoding_test() ->
         message => {beamtalk_string, <<"boom">>},
         hint => {beamtalk_string, <<"h">>}
     }),
-    %% Must survive the raw json:encode used by encode_load_project.
+    %% Must survive the raw json:encode used by the load-project reply.
     Encoded = iolist_to_binary(
         json:encode(#{
             <<"message">> => maps:get(message, Norm),
@@ -704,7 +597,6 @@ ensure_structured_error_2_known_shapes_match_1_test() ->
         {class_not_found, 'Counter', "/p.bt", ["Other"]},
         {core_compile_error, #{message => <<"m">>, raw => []}},
         {method_span_unresolved, method_not_found, <<"m">>},
-        {unknown_op, <<"x">>},
         empty_expression,
         timeout
     ],

@@ -802,13 +802,13 @@ LANG = {
                     "✅ Metamorphic tests complete"),
     # BT-6175: the learning guide plus every published page with Beamtalk blocks; an unmarked
     # block is run, a `<!-- btskip: reason -->` one is counted against the skip budget.
-    "learn": ("test-docs", ".", [*DOC_PAGES, "--skip-budget", "scripts/ci/doc-skip-budget.txt"],
+    "learn": ("test-docs", ".", [*DOC_PAGES, "--skip-budget", "scripts/ci/doc-skip-budget.txt", "--full-budget"],
               "📚 Running learning guide and reference page doctests...",
               "✅ Learning guide and reference page tests complete"),
     # BT-6176: every `///` example with a `// =>` in stdlib/src, same marker and display as `learn`;
     # the receivers they need come from stdlib/doc-fixtures.
     "stdlib-docs": ("test-docs", ".", ["--doc-comments", "--fixtures", "stdlib/doc-fixtures",
-                                       "--skip-budget", "scripts/ci/stdlib-doc-skip-budget.txt", "stdlib/src"],
+                                       "--skip-budget", "scripts/ci/stdlib-doc-skip-budget.txt", "--full-budget", "stdlib/src"],
                     "📖 Running stdlib /// doc-comment examples...",
                     "✅ Stdlib doc-comment examples complete"),
 }

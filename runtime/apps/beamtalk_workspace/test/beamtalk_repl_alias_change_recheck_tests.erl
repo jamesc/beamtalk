@@ -94,7 +94,7 @@ live_alias_redefinition_invalidates_a_matchexhaustive_proof_test_() ->
                 %% dependent's matchExhaustive: below covers exactly
                 %% these three, so it is sound (no exhaustiveness error)
                 %% at the moment the dependent compiles.
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 State1 = declare_alias(
                     <<"AliasChangeDirection">>,
                     <<"#north | #south | #east">>,
@@ -193,7 +193,7 @@ live_alias_redefinition_to_same_expansion_does_not_produce_findings_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
             ?_test(begin
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 State1 = declare_alias(
                     <<"AliasChangeDirection">>,
                     <<"#north | #south | #east">>,
@@ -248,7 +248,7 @@ live_alias_redefinition_back_to_sound_expansion_announces_clearing_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
             ?_test(begin
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 State1 = declare_alias(
                     <<"AliasChangeDirection">>,
                     <<"#north | #south | #east">>,
@@ -327,7 +327,7 @@ compile_method_patch_registers_alias_dependency_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
             ?_test(begin
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 _State1 = declare_alias(
                     <<"AliasChangeMethodPatchDirection">>,
                     <<"#north | #south">>,
@@ -389,7 +389,7 @@ compile_method_patch_preserves_file_local_alias_dependency_test_() ->
                     ])
                 ),
                 ok = file:write_file(FilePath, FileSource),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, _State1} = beamtalk_repl_loader:handle_load(FilePath, State0),
                 ?assertEqual(
                     [<<"AliasChangeMethodPatchFileLocalUser">>],
@@ -462,7 +462,7 @@ live_redefinition_of_a_deeply_transitive_alias_triggers_recheck_test_() ->
                 %% Turn 1-3: build the 3-level chain
                 %% C -> B -> A, innermost first so each declaration's RHS
                 %% resolves against an already-known name.
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 State1 = declare_alias(
                     <<"AliasChangeDeepA">>,
                     <<"#north | #south | #east">>,
@@ -586,7 +586,7 @@ protocol_definition_registers_alias_dependency_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
             ?_test(begin
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 State1 = declare_alias(
                     <<"AliasChangeProtocolDirection">>,
                     <<"#north | #south | #east">>,
@@ -650,7 +650,7 @@ protocol_definition_repl_inline_recompile_preserves_alias_dependency_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
             ?_test(begin
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 State1 = declare_alias(
                     <<"AliasChangeProtocolClobberDirection">>,
                     <<"#north | #south | #east">>,
@@ -723,7 +723,7 @@ class_definition_repl_inline_registers_alias_dependency_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
             ?_test(begin
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 State1 = declare_alias(
                     <<"AliasChangeInlineClassDirection">>,
                     <<"#north | #south | #east">>,
@@ -759,7 +759,7 @@ protocol_definition_repl_inline_registers_alias_dependency_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
             ?_test(begin
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 State1 = declare_alias(
                     <<"AliasChangeInlineProtocolDirection">>,
                     <<"#north | #south | #east">>,
@@ -821,7 +821,7 @@ class_definition_repl_inline_redefinition_preserves_file_local_alias_dependency_
                     ])
                 ),
                 ok = file:write_file(FilePath, FileSource),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, _State1} = beamtalk_repl_loader:handle_load(FilePath, State0),
                 ?assertEqual(
                     [<<"AliasChangeFileLocalUser">>],
@@ -877,7 +877,7 @@ protocol_definition_repl_inline_redefinition_preserves_file_local_alias_dependen
                     ])
                 ),
                 ok = file:write_file(FilePath, FileSource),
-                State0 = beamtalk_repl_state:new(undefined, 0),
+                State0 = beamtalk_repl_state:new(),
                 {ok, _, _State1} = beamtalk_repl_loader:handle_load(FilePath, State0),
                 ?assertEqual(
                     [<<"AliasChangeProtocolFileLocalDirectional">>],

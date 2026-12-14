@@ -56,6 +56,43 @@ pub enum DocExtractError {
     NoClass,
 }
 
+/// The tag that introduces a not-run reason inside a doc-example marker comment
+/// (`<!-- btskip: reason -->`). The doc-example runners read it from source; display
+/// surfaces strip it with [`strip_skip_markers`].
+pub const SKIP_TAG: &str = "btskip";
+
+/// The reason of a not-run marker line (`<!-- btskip: reason -->`, any `///` prefix
+/// already removed); `None` if `text` is not a marker. The reason is empty for a
+/// malformed marker with none.
+#[must_use]
+pub fn skip_marker_reason(text: &str) -> Option<&str> {
+    let inner = text
+        .trim()
+        .strip_prefix("<!--")?
+        .strip_suffix("-->")?
+        .trim();
+    let rest = inner.strip_prefix(SKIP_TAG)?;
+    if !rest.is_empty() && !rest.starts_with(':') {
+        return None; // `btskipper`, not our tag
+    }
+    Some(rest.strip_prefix(':').unwrap_or("").trim())
+}
+
+/// A doc string as displayed (`beamtalk doc`, `:help`, MCP, the builtins table):
+/// every `<!-- btskip: reason -->` line removed. The marker only tells the
+/// doc-example runner to skip the next fence, so it stays in the source.
+#[must_use]
+pub fn strip_skip_markers(doc: &str) -> std::borrow::Cow<'_, str> {
+    if !doc.lines().any(|l| skip_marker_reason(l).is_some()) {
+        return std::borrow::Cow::Borrowed(doc);
+    }
+    let kept: Vec<&str> = doc
+        .lines()
+        .filter(|l| skip_marker_reason(l).is_none())
+        .collect();
+    std::borrow::Cow::Owned(kept.join("\n"))
+}
+
 /// Extract the first class of `source` (one compilation unit per class; a
 /// same-file extension is folded into its class, BT-4721).
 ///
@@ -75,7 +112,10 @@ pub fn extract_doc_class(source: &str) -> Result<DocClass, DocExtractError> {
     let make = |m: &MethodDefinition| DocMethod {
         selector: m.selector.name().to_string(),
         signature: format_signature(&m.selector, &m.parameters),
-        doc_comment: m.doc_comment.clone(),
+        doc_comment: m
+            .doc_comment
+            .as_deref()
+            .map(|d| strip_skip_markers(d).into_owned()),
         line_number: Some(source[..m.span.start() as usize].lines().count()),
         is_sealed: class.is_method_sealed(m),
         is_internal: m.is_internal,
@@ -87,7 +127,10 @@ pub fn extract_doc_class(source: &str) -> Result<DocClass, DocExtractError> {
         is_sealed: class.is_sealed,
         is_abstract: class.is_abstract,
         is_internal: class.is_internal,
-        doc_comment: class.doc_comment.clone(),
+        doc_comment: class
+            .doc_comment
+            .as_deref()
+            .map(|d| strip_skip_markers(d).into_owned()),
         methods: class.methods.iter().map(make).collect(),
         class_methods: class.class_methods.iter().map(make).collect(),
     })
@@ -128,6 +171,33 @@ pub fn format_signature(selector: &MessageSelector, parameters: &[ParameterDefin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_marker_lines_are_stripped_from_displayed_docs() {
+        let doc = "Intro.\n<!-- btskip: illustrative -->\n```beamtalk\n1 // => 1\n```";
+        let shown = strip_skip_markers(doc);
+        assert!(!shown.contains("btskip"), "{shown}");
+        assert_eq!(shown, "Intro.\n```beamtalk\n1 // => 1\n```");
+        assert!(matches!(
+            strip_skip_markers("no marker <!-- btskipper: x -->"),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert_eq!(skip_marker_reason("<!-- btskipper: x -->"), None);
+    }
+
+    #[test]
+    fn extracted_class_and_method_docs_carry_no_skip_marker() {
+        let src = "/// Doc.\n/// <!-- btskip: why -->\n/// ```beamtalk\n/// 1 // => 1\n/// ```\nObject subclass: Foo\n  /// M.\n  /// <!-- btskip: BUG: x -->\n  bar => 1\n";
+        let c = extract_doc_class(src).unwrap();
+        assert!(!c.doc_comment.unwrap().contains("btskip"));
+        assert!(
+            !c.methods[0]
+                .doc_comment
+                .as_ref()
+                .unwrap()
+                .contains("btskip")
+        );
+    }
 
     #[test]
     fn extracts_class_and_methods() {

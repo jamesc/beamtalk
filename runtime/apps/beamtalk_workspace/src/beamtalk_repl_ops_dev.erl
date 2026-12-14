@@ -429,139 +429,106 @@ handle_show_codegen(Params, SessionPid) ->
 
 -spec handle_list_classes(map()) -> beamtalk_repl_ops:op_result().
 handle_list_classes(Params) ->
-    %% List all available classes with one-line descriptions.
-    %% Also returns `source_file` and `actor_count` so editors
-    %% (VS Code, LSP) can drive class navigation without the deprecated
-    %% `modules` op. `source_file` is resolved from workspace metadata;
-    %% `actor_count` is a registry lookup for modules in workspace metadata's
-    %% loaded set (ADR 0157), so it does not depend on a session.
-    RawFilter = maps:get(<<"filter">>, Params, undefined),
-    %% Validate filter upfront: resolve superclass name to atom if needed
-    Filter = validate_list_classes_filter(RawFilter),
-    case Filter of
+    %% List all available classes with one-line descriptions, built on the System
+    %% Browser's `beamtalk_repl_ops_browse:class_row/2` (the same reflection).
+    %% `source_file` / `actor_count` let editors (VS Code, LSP) drive class
+    %% navigation without the deprecated `modules` op. `source_file` is resolved
+    %% from workspace metadata; `actor_count` is a registry lookup for modules in
+    %% workspace metadata's loaded set (ADR 0157), so it does not depend on a session.
+    %% Validate the filter upfront: resolve a superclass name to an atom if needed.
+    case validate_list_classes_filter(maps:get(<<"filter">>, Params, undefined)) of
         {error, BadFilter} ->
-            Error = #beamtalk_error{
-                kind = argument_error,
-                class = 'Object',
-                selector = undefined,
-                message = beamtalk_primitive:string_from_binary(
+            {error,
+                beamtalk_repl_errors:make(
+                    argument_error,
+                    'Object',
                     iolist_to_binary([
                         <<"Unknown filter: '">>,
                         BadFilter,
                         <<"'. Use 'stdlib', 'user', or a class name like 'Value' or 'Actor'.">>
                     ])
-                ),
-                hint = undefined,
-                details = #{}
-            },
-            {error, Error};
-        _ ->
-            case
-                try
-                    {ok, beamtalk_runtime_api:all_classes()}
-                catch
-                    _:AllClassesErr ->
-                        {error, #beamtalk_error{
-                            kind = runtime_error,
-                            class = 'Object',
-                            selector = undefined,
-                            message = beamtalk_primitive:string_from_binary(
-                                beamtalk_error:chars_to_binary(
-                                    io_lib:format("Failed to list classes: ~tp", [AllClassesErr])
+                )};
+        Filter ->
+            try beamtalk_runtime_api:all_classes() of
+                ClassPids ->
+                    Loaded = beamtalk_repl_modules:loaded(),
+                    Rows = lists:filtermap(
+                        fun(Pid) -> list_classes_row(Pid, Loaded, Filter) end, ClassPids
+                    ),
+                    {class_list,
+                        lists:sort(
+                            fun(A, B) -> maps:get(<<"name">>, A) =< maps:get(<<"name">>, B) end,
+                            Rows
+                        )}
+            catch
+                _:AllClassesErr ->
+                    {error,
+                        beamtalk_repl_errors:make(
+                            runtime_error,
+                            'Object',
+                            beamtalk_error:chars_to_binary(
+                                io_lib:format("Failed to list classes: ~tp", [AllClassesErr])
+                            ),
+                            <<"Is the runtime started?">>
+                        )}
+            end
+    end.
+
+%% One `list-classes` row: the browser's `class_row/2` narrowed to the fields
+%% list-classes has always carried (`comment` is its `doc`). `source_file` and
+%% `source_origin` are list-classes' own, resolved from the class's raw module:
+%% the browser's row resolves them from `origin_module/2`, which differs for a
+%% protocol class, and this op's response must not change. Falls back to an
+%% empty `Loaded` tracker via `beamtalk_repl_modules:get_actor_count/2`.
+-spec list_classes_row(pid(), term(), term()) -> {true, map()} | false.
+list_classes_row(Pid, Loaded, Filter) ->
+    case beamtalk_repl_ops_browse:class_row(Pid, sets:new()) of
+        false ->
+            false;
+        {true, Row} ->
+            try
+                Name = binary_to_existing_atom(maps:get(<<"name">>, Row), utf8),
+                ModName = beamtalk_runtime_api:module_name(Pid),
+                case should_include_class(Name, none, ModName, Filter) of
+                    false ->
+                        false;
+                    true ->
+                        SourceFile = list_classes_source_file(ModName),
+                        {true, (maps:with(
+                            [
+                                <<"name">>,
+                                <<"superclass">>,
+                                <<"sealed">>,
+                                <<"abstract">>,
+                                <<"internal">>
+                            ],
+                            Row
+                        ))#{
+                            <<"doc">> => maps:get(<<"comment">>, Row),
+                            <<"source_file">> => SourceFile,
+                            <<"actor_count">> => beamtalk_repl_modules:get_actor_count(
+                                ModName, Loaded
+                            ),
+                            %% stdlib/project/dependency classification for the VS Code
+                            %% Workspace Explorer's class filter (ADR 0096).
+                            <<"source_origin">> =>
+                                beamtalk_repl_ops_browse_origin:source_origin_of(
+                                    ModName, SourceFile
                                 )
-                            ),
-                            hint = beamtalk_primitive:string_from_binary(
-                                <<"Is the runtime started?">>
-                            ),
-                            details = #{}
                         }}
                 end
-            of
-                {error, Error} ->
-                    {error, Error};
-                {ok, ClassPids} ->
-                    %% Fetch session-scoped data once for all classes.
-                    %% Falls back to an empty tracker when SessionPid is undefined
-                    %% or the session is gone, so list-classes still answers in
-                    %% editor / non-session contexts (actor_count = 0).
-                    Loaded = beamtalk_repl_modules:loaded(),
-                    ClassInfos = lists:filtermap(
-                        fun(Pid) ->
-                            try
-                                Name = beamtalk_runtime_api:class_name(Pid),
-                                Super = beamtalk_runtime_api:superclass(Pid),
-                                Doc =
-                                    case gen_server:call(Pid, get_doc, 5000) of
-                                        none -> null;
-                                        D when is_binary(D) -> beamtalk_repl_row:first_line(D);
-                                        _ -> null
-                                    end,
-                                IsSealed = beamtalk_runtime_api:is_sealed(Pid),
-                                IsAbstract = beamtalk_runtime_api:is_abstract(Pid),
-                                ModName = beamtalk_runtime_api:module_name(Pid),
-                                %% ADR 0071 Phase 5: Include visibility in class listing
-                                IsInternal =
-                                    try
-                                        beamtalk_runtime_api:is_internal(Pid)
-                                    catch
-                                        _:_ -> false
-                                    end,
-                                case should_include_class(Name, Super, ModName, Filter) of
-                                    true ->
-                                        SourceFile = list_classes_source_file(ModName),
-                                        ActorCount = beamtalk_repl_modules:get_actor_count(
-                                            ModName, Loaded
-                                        ),
-                                        {true, #{
-                                            <<"name">> => atom_to_binary(Name, utf8),
-                                            <<"superclass">> =>
-                                                case Super of
-                                                    none -> null;
-                                                    S -> atom_to_binary(S, utf8)
-                                                end,
-                                            <<"doc">> => Doc,
-                                            <<"sealed">> => IsSealed,
-                                            <<"abstract">> => IsAbstract,
-                                            <<"internal">> => IsInternal,
-                                            <<"source_file">> => SourceFile,
-                                            <<"actor_count">> => ActorCount,
-                                            %% stdlib/project/dependency
-                                            %% classification for the VS Code
-                                            %% Workspace Explorer's class filter.
-                                            %% Reuses the System Browser's
-                                            %% `browse-classes` classifier
-                                            %% (ADR 0096) rather than
-                                            %% re-deriving it from `SourceFile`
-                                            %% client-side.
-                                            <<"source_origin">> =>
-                                                beamtalk_repl_ops_browse_origin:source_origin_of(
-                                                    ModName, SourceFile
-                                                )
-                                        }};
-                                    false ->
-                                        false
-                                end
-                            catch
-                                exit:{noproc, _} ->
-                                    false;
-                                exit:{timeout, _} ->
-                                    false;
-                                Class:Reason ->
-                                    ?LOG_WARNING(
-                                        "list-classes: skipping class ~p: ~p:~p",
-                                        [Pid, Class, Reason],
-                                        #{domain => [beamtalk, runtime]}
-                                    ),
-                                    false
-                            end
-                        end,
-                        ClassPids
+            catch
+                exit:{noproc, _} ->
+                    false;
+                exit:{timeout, _} ->
+                    false;
+                Class:Reason ->
+                    ?LOG_WARNING(
+                        "list-classes: skipping class ~p: ~p:~p",
+                        [Pid, Class, Reason],
+                        #{domain => [beamtalk, runtime]}
                     ),
-                    Sorted = lists:sort(
-                        fun(A, B) -> maps:get(<<"name">>, A) =< maps:get(<<"name">>, B) end,
-                        ClassInfos
-                    ),
-                    {class_list, Sorted}
+                    false
             end
     end.
 

@@ -1231,7 +1231,7 @@ What differs from a Markdown page:
   the next, and every example is written to be copy-pasteable on its own. Say what it needs: define the
   variables it uses (`aCounter := Counter spawn`).
 - **Receivers come from named fixtures.** The `.bt` files of `stdlib/doc-fixtures/` are loaded into every
-  session: `Counter` (an `Actor` with `count`, `increment`, `count`) and `Point` (a `Value` with `x`, `y`).
+  session: `Counter` (an `Actor` with a `count` state, an `increment` method and a `count` getter) and `Point` (a `Value` with `x`, `y`).
   Use them instead of inventing a placeholder receiver (`counter`, `WebApp`, `worker`); add a fixture
   there only when several files need the same receiver.
 - **The marker is `/// <!-- btskip: reason -->`** on the line before the fence. The reason is required.
@@ -1247,10 +1247,21 @@ What differs from a Markdown page:
 
 The not-run count is printed (`not-run blocks: N`) and is a ratchet in
 `scripts/ci/stdlib-doc-skip-budget.txt`, one `<file><TAB><count>` line per `stdlib/src` file, with the same
-both-directions rule as `doc-skip-budget.txt` (a stale line is only judged for files under the paths you ran, so a
-single-file run with `--skip-budget` works). A failure prints `file:line`, the expression, the expected
+both-directions rule as `doc-skip-budget.txt` (the recipes pass `--full-budget`, which judges every line, so a line for
+a page or file that is gone or no longer requested fails; without it only lines under the paths you ran are judged, so a
+single-file run with `--skip-budget` works; paths are normalised, `./stdlib/src` is `stdlib/src`). A failure prints `file:line`, the expression, the expected
 text and the REPL's display. Run one file with
 `target/debug/beamtalk test-docs --doc-comments --fixtures stdlib/doc-fixtures stdlib/src/integer.bt`.
+
+**After changing `///` text in `stdlib/src`.** Doc strings are embedded in two generated files, and CI checks both. The
+`<!-- btskip: reason -->` marker lines are stripped from every displayed doc string (`beamtalk doc`, `:help`, MCP,
+the builtins table) but stay in the source, so editing a marker changes neither file; any other `///` edit does.
+- `just build-stdlib` regenerates `crates/beamtalk-core/src/semantic_analysis/class_hierarchy/generated_builtins.rs`
+  (checked by `just verify-generated-builtins`).
+- `just build-corpus` regenerates `crates/beamtalk-examples/class_corpus.json` (checked by the test
+  `class_corpus_is_up_to_date`; a stale corpus also makes the version test fail with a `.dirty` suffix).
+
+Run both and commit both files.
 
 ## CI Pipeline
 

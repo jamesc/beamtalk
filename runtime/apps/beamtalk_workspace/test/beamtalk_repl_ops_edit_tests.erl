@@ -120,7 +120,7 @@ request(Op, Params) ->
 define_class(Name) ->
     Source = iolist_to_binary(["Value subclass: ", Name, "\n  v => 1"]),
     {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
-        binary_to_list(Source), beamtalk_repl_state:new(undefined, 0)
+        binary_to_list(Source), beamtalk_repl_state:new()
     ),
     ok = beamtalk_workspace_meta:set_class_source(Name, Source),
     ok.
@@ -128,13 +128,13 @@ define_class(Name) ->
 %% The value `Name new v` answers right now.
 current_v(Name) ->
     Code = binary_to_list(iolist_to_binary([Name, " new v"])),
-    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Code, beamtalk_repl_state:new(undefined, 0)),
+    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Code, beamtalk_repl_state:new()),
     Value.
 
 %% The value `Name motto` (a class-side send) answers right now.
 class_motto(Name) ->
     Code = binary_to_list(iolist_to_binary([Name, " motto"])),
-    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Code, beamtalk_repl_state:new(undefined, 0)),
+    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Code, beamtalk_repl_state:new()),
     Value.
 
 %%% Tests
@@ -159,7 +159,7 @@ save_method_class_side() ->
     Name = <<"EditOpsClassSide">>,
     Source = <<"Value subclass: EditOpsClassSide\n  class motto => 1">>,
     {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
-        binary_to_list(Source), beamtalk_repl_state:new(undefined, 0)
+        binary_to_list(Source), beamtalk_repl_state:new()
     ),
     ok = beamtalk_workspace_meta:set_class_source(Name, Source),
     ?assertEqual(1, class_motto(Name)),

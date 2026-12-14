@@ -271,3 +271,79 @@ fn corpus_every_method_resolves() {
         unresolved.iter().cloned().collect::<Vec<_>>().join("\n")
     );
 }
+
+/// BT-6248: `renameTo:` refuses a method whose text has a parse error in the
+/// synthetic method scope ([`ParsedMethodSource`]). That is only safe if every
+/// valid method, sliced out by its resolved span, parses cleanly there; this
+/// pins the invariant over the whole corpus so a parser or wrapper change
+/// cannot make renames fail on valid code.
+///
+/// The one known artefact: a selector that is also a class-header clause
+/// (`native:`, `shapeVersion:`) reads as the clause at the start of the
+/// wrapped text. Those fail in the wrapper, and the rename refusal passes them
+/// through because they mention no class (see `find_class_reference_spans`).
+/// The set is pinned exactly: a new failure is a regression, and a fixed one
+/// should leave this list.
+#[test]
+fn every_corpus_method_slice_parses_cleanly_in_the_method_scope() {
+    use crate::method_source_parse::ParsedMethodSource;
+
+    const KNOWN_HEADER_CLAUSE_SELECTORS: [(&str, &str); 2] = [
+        ("ClassBuilder", "native:"),
+        ("ClassBuilder", "shapeVersion:"),
+    ];
+
+    if !corpus_present() {
+        return;
+    }
+    let mut total_methods = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+    let mut known_seen: BTreeSet<(String, String)> = BTreeSet::new();
+
+    for path in &corpus_files() {
+        let source = read_corpus_file(path);
+        let (module, _diags) = parse(lex_with_eof(&source));
+        for target in enumerate_methods(&module) {
+            let Ok(span) = resolve_in_module(
+                &module,
+                &source,
+                &target.class,
+                &target.selector,
+                target.side,
+            ) else {
+                continue; // `corpus_round_trip_is_byte_identical` owns resolve failures.
+            };
+            total_methods += 1;
+            let parsed = ParsedMethodSource::parse(&source[span.as_range()]);
+            if let Some(message) = parsed.first_error() {
+                if KNOWN_HEADER_CLAUSE_SELECTORS.contains(&(&*target.class, &*target.selector)) {
+                    known_seen.insert((target.class.clone(), target.selector.clone()));
+                    continue;
+                }
+                failures.push(format!(
+                    "{}: {}.{} ({}): {message}",
+                    path.display(),
+                    target.class,
+                    target.selector,
+                    target.side.as_str()
+                ));
+            }
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} of {total_methods} method slice(s) do not parse cleanly:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(
+        known_seen.len(),
+        KNOWN_HEADER_CLAUSE_SELECTORS.len(),
+        "a known header-clause selector now parses cleanly: drop it from the list ({known_seen:?})"
+    );
+    assert!(
+        total_methods > 100,
+        "expected the corpus to contain >100 methods, found {total_methods}"
+    );
+}

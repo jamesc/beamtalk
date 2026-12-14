@@ -16,7 +16,7 @@
 //! `CompiledMethod source` returns a bare method definition — the signature
 //! and body, but no class header. The parser does not accept a method
 //! definition at the top level, so this module wraps the input in a synthetic
-//! class definition (`Object subclass: __SyntheticSendersScope\n` plus the
+//! class definition (`Object subclass: __SyntheticMethodScope\n` plus the
 //! method source) before invoking the existing lexer/parser. Line numbers
 //! are then translated back to the input's coordinate space by subtracting
 //! the prefix line count.
@@ -29,15 +29,7 @@
 
 use super::selector_line;
 use beamtalk_core::ast_walker::walk_sends;
-use beamtalk_core::source_analysis::{lex_with_eof, parse};
-
-/// Number of newlines in the synthetic class header that wraps the input.
-/// Used to translate line numbers from wrapped-source to input-source space.
-const PREFIX_LINES: u32 = 1;
-
-/// The synthetic class header used to make a bare method definition parseable.
-/// The single newline at the end is counted by [`PREFIX_LINES`].
-const SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticSendersScope\n";
+use beamtalk_core::method_source_parse::ParsedMethodSource;
 
 /// Find the 1-based line numbers within `method_source` where messages with
 /// `selector_name` are sent.
@@ -51,9 +43,9 @@ const SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticSendersScope\n";
 /// parsed at all.
 #[must_use]
 pub fn find_senders_in_source(method_source: &str, selector_name: &str) -> Vec<u32> {
-    let wrapped = format!("{SYNTHETIC_PREFIX}{method_source}");
-    let tokens = lex_with_eof(&wrapped);
-    let (module, _diags) = parse(tokens);
+    let ParsedMethodSource {
+        wrapped, module, ..
+    } = ParsedMethodSource::parse(method_source);
 
     let mut wrapped_lines = Vec::new();
 
@@ -73,7 +65,7 @@ pub fn find_senders_in_source(method_source: &str, selector_name: &str) -> Vec<u
     // Translate from wrapped-source line numbers back to input-source space.
     wrapped_lines
         .into_iter()
-        .map(|line| line.saturating_sub(PREFIX_LINES).max(1))
+        .map(ParsedMethodSource::input_line)
         .collect()
 }
 

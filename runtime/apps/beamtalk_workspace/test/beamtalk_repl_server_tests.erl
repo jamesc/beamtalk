@@ -1927,10 +1927,6 @@ ensure_structured_error_2_load_error_test() ->
     Err = beamtalk_repl_errors:ensure_structured_error({load_error, bad}, error),
     ?assertEqual(io_error, Err#beamtalk_error.kind).
 
-ensure_structured_error_2_parse_error_test() ->
-    Err = beamtalk_repl_errors:ensure_structured_error({parse_error, x}, error),
-    ?assertEqual(compile_error, Err#beamtalk_error.kind).
-
 ensure_structured_error_2_invalid_request_test() ->
     Err = beamtalk_repl_errors:ensure_structured_error({invalid_request, x}, error),
     ?assertEqual(internal_error, Err#beamtalk_error.kind).

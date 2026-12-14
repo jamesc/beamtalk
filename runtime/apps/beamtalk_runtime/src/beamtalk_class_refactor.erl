@@ -926,15 +926,33 @@ method_body_rewrite_sites(Owner, IsClassSide, Method, OldNameBin, NewNameBin) ->
                             span => #{start => MStart + LStart, 'end' => MStart + LEnd},
                             new_text => NewNameBin
                         }
-                     || {LStart, LEnd} <- class_reference_spans(MethodText, OldNameBin)
+                     || {LStart, LEnd} <- class_reference_spans(
+                            MethodText, OldNameBin, {OwnerBin, Side, SelectorBin}
+                        )
                     ];
                 not_found ->
-                    []
+                    [];
+                {error, Reason, Message} ->
+                    %% A method the index says mentions the class, whose span
+                    %% cannot be resolved (compiler down, transport error,
+                    %% ambiguous definition), is refused: skipping it would
+                    %% leave the old name in that method (BT-6248).
+                    raise_references_unresolved(
+                        OldNameBin, {OwnerBin, Side, SelectorBin}, Reason, Message
+                    )
             end
     end.
 
+%% The byte span of `OwnerBin>>SelectorBin` in `Source`. `not_found` only when
+%% the compiler answered that the class or selector is not in `Source`; a
+%% compiler that cannot answer at all (not loaded, not running, a transport
+%% failure) or an ambiguous definition is `{error, Reason, Message}`, never
+%% `not_found`, so a caller that rewrites source does not read "could not
+%% ask" as "nothing to rewrite" (BT-6248).
 -spec method_token_span(binary(), binary(), binary(), instance | class) ->
-    {ok, {non_neg_integer(), non_neg_integer()}} | not_found.
+    {ok, {non_neg_integer(), non_neg_integer()}}
+    | not_found
+    | {error, atom(), binary()}.
 method_token_span(Source, OwnerBin, SelectorBin, ClassSide) ->
     try
         erlang:apply(beamtalk_compiler, resolve_method_span, [
@@ -942,20 +960,24 @@ method_token_span(Source, OwnerBin, SelectorBin, ClassSide) ->
         ])
     of
         {ok, #{start := S, 'end' := E}, _PrevSource} -> {ok, {S, E}};
-        {error, _Reason, _Message} -> not_found
+        {error, class_not_found, _Message} -> not_found;
+        {error, selector_not_found, _Message} -> not_found;
+        {error, Reason, Message} -> {error, Reason, Message}
     catch
-        error:undef -> not_found
+        error:undef -> {error, workspace_unavailable, <<"the compiler is not available">>}
     end.
 
 %% Every reference to the class `ClassNameBin` in `MethodText`, as `{Start,
 %% End}` byte offsets relative to `MethodText`'s own start, taken from the
 %% compiler (`beamtalk_compiler:find_class_reference_spans/2`). A failure of
-%% this call refuses the rename, naming the reason, with nothing changed. It
-%% does not cover a compiler that is down before it: `method_token_span/4`
-%% (`resolve_method_span`) runs first and reads every failure as "not found",
-%% as it did before this call existed, so such a method is skipped.
--spec class_reference_spans(binary(), binary()) -> [{non_neg_integer(), non_neg_integer()}].
-class_reference_spans(MethodText, ClassNameBin) ->
+%% this call refuses the rename, naming the reason, with nothing changed: a
+%% compiler that is down, and a method that does not parse
+%% (`method_parse_error`), are failures, not "no references" (BT-6248). The
+%% same holds one step earlier, for `method_token_span/4`.
+-spec class_reference_spans(
+    binary(), binary(), {binary(), instance | class, binary()}
+) -> [{non_neg_integer(), non_neg_integer()}].
+class_reference_spans(MethodText, ClassNameBin, Method) ->
     Result =
         try
             erlang:apply(beamtalk_compiler, find_class_reference_spans, [MethodText, ClassNameBin])
@@ -966,21 +988,35 @@ class_reference_spans(MethodText, ClassNameBin) ->
         {ok, Spans} ->
             [{S, E} || #{start := S, 'end' := E} <- Spans];
         {error, Reason, Message} ->
-            beamtalk_error:raise(
-                beamtalk_error:with_message(
-                    beamtalk_error:new(
-                        runtime_error, binary_to_atom(ClassNameBin, utf8), 'renameTo:'
-                    ),
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format(
-                            "Cannot rename: the compiler could not find the references to ~ts "
-                            "(~tp: ~ts). Nothing was changed.",
-                            [ClassNameBin, Reason, Message]
-                        )
-                    )
+            raise_references_unresolved(ClassNameBin, Method, Reason, Message)
+    end.
+
+%% Refuse `renameTo:` because the references to `ClassNameBin` in
+%% `Owner>>Selector` could not be found, naming the method and the reason.
+%% The one refusal for every way that lookup fails (BT-6248).
+-spec raise_references_unresolved(
+    binary(), {binary(), instance | class, binary()}, atom(), binary()
+) -> no_return().
+raise_references_unresolved(ClassNameBin, {OwnerBin, Side, SelectorBin}, Reason, Message) ->
+    SideText =
+        case Side of
+            instance -> <<>>;
+            class -> <<" class">>
+        end,
+    beamtalk_error:raise(
+        beamtalk_error:with_message(
+            beamtalk_error:new(
+                runtime_error, binary_to_atom(ClassNameBin, utf8), 'renameTo:'
+            ),
+            beamtalk_error:chars_to_binary(
+                io_lib:format(
+                    "Cannot rename: the references to ~ts in ~ts~ts>>~ts could not be "
+                    "found (~tp: ~ts). Nothing was changed.",
+                    [ClassNameBin, OwnerBin, SideText, SelectorBin, Reason, Message]
                 )
             )
-    end.
+        )
+    ).
 
 %% `ClassNameBin`'s CURRENT tracked source (`beamtalk_workspace_meta:
 %% get_class_source/1` — the in-memory-merged text `rewrite_sites/2` itself

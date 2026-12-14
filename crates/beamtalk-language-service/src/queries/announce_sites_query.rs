@@ -52,15 +52,8 @@ use super::selector_line;
 use beamtalk_core::announce_selectors::is_announce_selector;
 use beamtalk_core::ast::{Expression, MessageSelector};
 use beamtalk_core::ast_walker::walk_sends;
-use beamtalk_core::source_analysis::{Span, lex_with_eof, parse};
-
-/// Number of newlines in the synthetic class header that wraps the input.
-/// Used to translate line numbers from wrapped-source to input-source space.
-const PREFIX_LINES: u32 = 1;
-
-/// The synthetic class header used to make a bare method definition parseable.
-/// The single newline at the end is counted by [`PREFIX_LINES`].
-const SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticAnnounceSitesScope\n";
+use beamtalk_core::method_source_parse::ParsedMethodSource;
+use beamtalk_core::source_analysis::Span;
 
 /// A single `announce:` emission site discovered while walking a method's AST.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +82,9 @@ pub struct AnnounceHit {
 /// parsed at all.
 #[must_use]
 pub fn find_announce_sites_in_source(method_source: &str) -> Vec<AnnounceHit> {
-    let wrapped = format!("{SYNTHETIC_PREFIX}{method_source}");
-    let tokens = lex_with_eof(&wrapped);
-    let (module, _diags) = parse(tokens);
+    let ParsedMethodSource {
+        wrapped, module, ..
+    } = ParsedMethodSource::parse(method_source);
 
     let mut hits = Vec::new();
 
@@ -116,7 +109,7 @@ pub fn find_announce_sites_in_source(method_source: &str) -> Vec<AnnounceHit> {
 
     // Translate from wrapped-source line numbers back to input-source space.
     for hit in &mut hits {
-        hit.line = hit.line.saturating_sub(PREFIX_LINES).max(1);
+        hit.line = ParsedMethodSource::input_line(hit.line);
     }
     hits
 }

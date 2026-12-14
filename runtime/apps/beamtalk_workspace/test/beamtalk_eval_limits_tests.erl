@@ -278,7 +278,7 @@ an_evaluation_over_its_output_limit_answers_the_error_on_its_input_state_test() 
     spawn(fun() ->
         ok = beamtalk_eval_limits:start_output_budget(1),
         ok = beamtalk_eval_limits:mark_output_exceeded(),
-        State0 = beamtalk_repl_state:new(undefined, 0),
+        State0 = beamtalk_repl_state:new(),
         Done = beamtalk_repl_state:set_bindings(#{x => 42}, State0),
         Self !
             {result,

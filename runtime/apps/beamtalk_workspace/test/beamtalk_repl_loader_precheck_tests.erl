@@ -56,7 +56,7 @@ precheck_teardown(_) ->
     ok.
 
 state0() ->
-    beamtalk_repl_state:new(undefined, 0).
+    beamtalk_repl_state:new().
 
 %% Real class-definition compile + install (not a hand-rolled ambient-meta
 %% double) — the changed class, with a real `size -> Integer => 42` method.

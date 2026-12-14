@@ -81,7 +81,7 @@ See `docs/ADR/0096-system-browser-data-source.md`.
 %% VS Code Workspace Explorer sidebar's method-list channel — can badge/hover a
 %% compiler-generated method the same honest way the LiveView IDE method list
 %% already does, instead of a second `source_status`-shaping implementation.
--export([info_fields/1, row_doc_signature/4, side_to_binary/1]).
+-export([info_fields/1, row_doc_signature/4, side_to_binary/1, class_row/2]).
 
 -ifdef(TEST).
 %% Pure helpers exercised directly in EUnit: the class-definition skeleton
@@ -89,7 +89,6 @@ See `docs/ADR/0096-system-browser-data-source.md`.
 %% The native / alias / origin helpers are exported by their own modules.
 -export([
     class_definition_text/7,
-    class_row/2,
     state_slots/2
 ]).
 -endif.
