@@ -551,10 +551,8 @@ impl CoreErlangGenerator {
         // otherwise a send of it is "defined nowhere" and
         // `SystemNavigation unimplementedSelectors` flags it (BT-6196). It is
         // attributed to the first slot's declaration line.
-        if let Some(kw_sel) = &auto.keyword_constructor {
-            if let Some(slot) = class.state.first() {
-                entries.push(self.build_synthetic_accessor_entry(kw_sel, slot, class, true));
-            }
+        if let (Some(kw_sel), Some(slot)) = (&auto.keyword_constructor, class.state.first()) {
+            entries.push(self.build_synthetic_accessor_entry(kw_sel, slot, class, true));
         }
 
         entries
