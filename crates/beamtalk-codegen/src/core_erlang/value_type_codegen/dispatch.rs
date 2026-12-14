@@ -17,6 +17,16 @@ use beamtalk_cerl_doc::form::{self, Layout, case_of, clause, let_in, try_of_catc
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{ClassDefinition, ClassKind};
 
+/// Where a primitive class's `dispatch/3` `fieldNames` answer comes from (BT-6195).
+enum FieldNamesSource {
+    /// The class declares its own non-intrinsic `fieldNames`.
+    Own,
+    /// A non-`Object` ancestor declares it; the default arm delegates up.
+    Inherited,
+    /// Only `Object`'s: the reflection arm answers.
+    Default,
+}
+
 /// A Core Erlang variable document.
 fn var(name: &str) -> Document<'static> {
     leaf::var(name.to_string())
@@ -109,8 +119,16 @@ impl CoreErlangGenerator {
         // underlying map and support read-only reflection via fieldAt: and fieldNames.
         // Stdlib primitive types (ClassKind::Object) have no map slots — block both.
         let is_value_class = class.class_kind == ClassKind::Value;
-        let (field_names_branch, field_at_branch) =
-            Self::generate_dispatch_reflection_branches(&class_name, is_value_class);
+        // BT-6195: a class that declares its own (non-intrinsic) `fieldNames`
+        // — `Behaviour>>fieldNames` — must answer through it, not through the
+        // hard-coded reflection arm, which would shadow it with `[]`.
+        let field_names_source = self.field_names_source(class, &class_name);
+        let (field_names_branch, field_at_branch) = Self::generate_dispatch_reflection_branches(
+            &class_name,
+            is_value_class,
+            &field_names_source,
+            &mod_name,
+        );
         let has_field_branch = Self::generate_dispatch_has_field_branch();
 
         // fieldAt:put: hint — suggest with*: for value objects, assignment for primitives
@@ -167,7 +185,8 @@ impl CoreErlangGenerator {
             "    case Selector of\n",
             // class, respondsTo:
             Document::Vec(reflection_head),
-            // fieldNames — delegates to beamtalk_reflection for value objects
+            // fieldNames — the class's own method, beamtalk_reflection (value
+            // objects), `[]`, or omitted when an ancestor declares it (BT-6195)
             field_names_branch,
             // fieldAt: — reads from map for value objects, error for primitives
             field_at_branch,
@@ -316,6 +335,56 @@ impl CoreErlangGenerator {
             .collect()
     }
 
+    /// Which `fieldNames` a primitive class's `dispatch/3` must answer with
+    /// (BT-6195). An ancestor below `Object` that declares one
+    /// (`Behaviour>>fieldNames`, reached by `Class` and `Metaclass`) must not
+    /// be shadowed by the hard-coded `[]` reflection arm.
+    fn field_names_source(&self, class: &ClassDefinition, class_name: &str) -> FieldNamesSource {
+        if Self::own_field_names_method(class) {
+            return FieldNamesSource::Own;
+        }
+        // `generate_module` always seeds a hierarchy with the builtins; only a
+        // generator constructed without one (`class_hierarchy: None`) has
+        // nothing to inherit from, so the reflection arm answers there. The
+        // same fallback applies to an ancestor missing from the hierarchy
+        // (e.g. an unloaded cross-package superclass): today only stdlib's
+        // `Behaviour` overrides the sealed `Object>>fieldNames`, so it is
+        // harmless, but a new override must be visible to this lookup.
+        let inherited = self
+            .class_hierarchy
+            .as_ref()
+            .and_then(|h| h.find_method(class_name, "fieldNames"))
+            .is_some_and(|m| {
+                m.defined_in != class_name
+                    && !matches!(m.defined_in.as_str(), "Object" | "ProtoObject")
+            });
+        if inherited {
+            FieldNamesSource::Inherited
+        } else {
+            FieldNamesSource::Default
+        }
+    }
+
+    /// Does `class` declare its own `fieldNames` whose body is real code
+    /// (a `@primitive "..."` or Beamtalk body), as opposed to the
+    /// `@intrinsic fieldNames` placeholder `Object` carries (BT-6195)?
+    fn own_field_names_method(class: &ClassDefinition) -> bool {
+        use beamtalk_core::ast::Expression;
+        class
+            .methods
+            .iter()
+            .filter(|m| m.selector.name() == "fieldNames")
+            .any(|m| {
+                !matches!(
+                    m.body.as_slice(),
+                    [stmt] if matches!(
+                        &stmt.expression,
+                        Expression::Primitive { is_intrinsic: true, .. }
+                    )
+                )
+            })
+    }
+
     /// Generates the `fieldNames` and `fieldAt:` dispatch arms.
     ///
     /// Value objects (`ClassKind::Value`) support reflective field access via
@@ -323,19 +392,28 @@ impl CoreErlangGenerator {
     fn generate_dispatch_reflection_branches(
         class_name: &str,
         is_value_class: bool,
+        field_names_source: &FieldNamesSource,
+        mod_name: &str,
     ) -> (Document<'static>, Document<'static>) {
-        let field_names_branch: Document<'static> = if is_value_class {
-            docvec![
+        let field_names_branch: Document<'static> = match field_names_source {
+            FieldNamesSource::Own => docvec![
+                "        <'fieldNames'> when 'true' ->\n",
+                "            ",
+                form::call(mod_name.to_string(), "fieldNames", [var("Self")]),
+                "\n",
+            ],
+            // No arm: the default arm delegates to the ancestor that defines it.
+            FieldNamesSource::Inherited => Document::Str(""),
+            FieldNamesSource::Default if is_value_class => docvec![
                 "        <'fieldNames'> when 'true' ->\n",
                 "            ",
                 super::super::primitives::field_names_doc("Self"),
                 "\n",
-            ]
-        } else {
-            docvec![
+            ],
+            FieldNamesSource::Default => docvec![
                 "        <'fieldNames'> when 'true' ->\n",
                 "            []\n",
-            ]
+            ],
         };
 
         let field_at_branch: Document<'static> = if is_value_class {
@@ -1010,10 +1088,24 @@ impl CoreErlangGenerator {
             .map(|m| m.selector.name().to_string())
             .collect();
 
+        // BT-6195: `dispatch/3` omits the `fieldNames` arm when an ancestor
+        // declares it, so `has_method/1` must not claim it either (the
+        // superclass delegation below answers it).
+        let class_name = self.class_name().clone();
+        let inherits_field_names = matches!(
+            self.field_names_source(class, &class_name),
+            FieldNamesSource::Inherited
+        );
+        let reflection: Vec<&str> = PRIMITIVE_HAS_METHOD_REFLECTION
+            .iter()
+            .copied()
+            .filter(|s| !(inherits_field_names && *s == "fieldNames"))
+            .collect();
+
         dispatch_spec::generate_has_method_from_spec(
             &own_methods,
             &DispatchSpec {
-                reflection: PRIMITIVE_HAS_METHOD_REFLECTION,
+                reflection: &reflection,
                 superclass: superclass_mod.as_deref().map(SuperclassDelegation::Static),
                 dnu: false,
                 auto_slots: auto_methods,

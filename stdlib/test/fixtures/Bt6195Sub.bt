@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6195: subclass adding one field to Bt6195Base.
+
+Bt6195Base subclass: Bt6195Sub
+  field: b = 0

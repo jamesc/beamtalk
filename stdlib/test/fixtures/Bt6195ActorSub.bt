@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6195: actor subclass adding one state slot.
+
+Bt6195Actor subclass: Bt6195ActorSub
+  state: m = 0
