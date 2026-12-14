@@ -1467,7 +1467,8 @@ sealed typed Object subclass: SystemNavigation
   /// migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
   /// Returns `#()` when the registry is clean (modulo the documented
-  /// exclusions). Source-less methods contribute neither sends nor flags,
+  /// exclusions); it comes back clean on the stock stdlib, which a BUnit test
+  /// enforces (BT-6196). Source-less methods contribute neither sends nor flags,
   /// exactly as in `sendersOf:`.
   ///
   /// ## Examples
