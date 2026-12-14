@@ -78,7 +78,7 @@ _replRenameClassEntry := (Workspace changes select: [:e | e className =:= #ReplR
 // => _
 
 _replRenameClassEntry kind
-// => #rename-class
+// => #'rename-class'
 
 // The REPL sends no author, so the entry is the connection's own: a human's.
 _replRenameClassEntry authorKind
@@ -115,7 +115,7 @@ _replRenameMethodEntry := (Workspace changes select: [:e | e className =:= #Repl
 // => _
 
 _replRenameMethodEntry kind
-// => #rename-method
+// => #'rename-method'
 
 _replRenameMethodEntry authorKind
 // => #human

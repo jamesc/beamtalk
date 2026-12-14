@@ -53,7 +53,7 @@ sealed typed Value subclass: Node native: beamtalk_node
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Node named: #'worker@localhost') unwrap name  // => #worker@localhost
+  /// (Node named: #'worker@localhost') unwrap name  // => #'worker@localhost'
   /// (Node named: #nohost) error kind              // => #invalid_node_name
   /// ```
   class named: aName :: Symbol -> Result(Node, Error) => self delegate

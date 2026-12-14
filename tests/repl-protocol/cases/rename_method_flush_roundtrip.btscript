@@ -152,7 +152,7 @@ _renameEntry := (Workspace changes select: [:e | e className =:= #Bt3273Counter]
 // => _
 
 _renameEntry kind
-// => #rename-method
+// => #'rename-method'
 
 _renameEntry isFlushable
 // => true
