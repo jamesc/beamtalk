@@ -280,7 +280,9 @@ fn find_hover_in_declarations(
                 hover.contents = format!("{}\n\n{chain}", hover.contents).into();
             }
             if let Some(doc) = &class.doc_comment {
-                hover = hover.with_documentation(doc.clone());
+                hover = hover.with_documentation(
+                    beamtalk_core::doc_extract::strip_skip_markers(doc).into_owned(),
+                );
             }
             return Some(hover);
         }
@@ -384,7 +386,7 @@ fn alias_definition_hover_info(alias: &beamtalk_core::ast::TypeAliasDefinition) 
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        doc_parts.push(doc.to_string());
+        doc_parts.push(beamtalk_core::doc_extract::strip_skip_markers(doc).into_owned());
     }
     doc_parts.push("_type alias_".to_string());
     hover = hover.with_documentation(doc_parts.join("\n\n"));
@@ -475,7 +477,7 @@ fn method_declaration_selector_hover_info(
         .map(str::trim)
         .filter(|doc| !doc.is_empty())
     {
-        doc_parts.push(doc_comment.to_string());
+        doc_parts.push(beamtalk_core::doc_extract::strip_skip_markers(doc_comment).into_owned());
     } else {
         doc_parts.push(format!(
             "Selector: `{}` (arity: {})",
@@ -596,7 +598,7 @@ fn state_declaration_hover_info(state: &StateDeclaration) -> HoverInfo {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        doc_parts.push(doc.to_string());
+        doc_parts.push(beamtalk_core::doc_extract::strip_skip_markers(doc).into_owned());
     }
     let variable_label = if state.slot_kind == SlotKind::Late {
         "_late state variable_"
@@ -1280,7 +1282,11 @@ fn resolved_selector_hover_info(
         meta.push_str(", internal");
     }
     let meta_line = format!("_{meta}_");
-    let doc = match method.doc.as_deref() {
+    let existing_doc = method
+        .doc
+        .as_deref()
+        .map(beamtalk_core::doc_extract::strip_skip_markers);
+    let doc = match existing_doc.as_deref() {
         Some(existing) => format!("{existing}\n\n{resolution_context}\n\n{meta_line}"),
         None => format!("{resolution_context}\n\n{meta_line}"),
     };
@@ -2495,6 +2501,40 @@ mod tests {
             "Unexpected return type hover: {}",
             return_type_hover.contents
         );
+    }
+
+    #[test]
+    fn hover_docs_carry_no_skip_marker() {
+        // BT-6252: class, method and state hovers show docs without `btskip` markers.
+        let source = "/// Class doc.\n/// <!-- btskip: illustrative -->\n/// ```beamtalk\n/// 1 // => 1\n/// ```\nObject subclass: Counter\n  /// State doc.\n  /// <!-- btskip: state reason -->\n  state: n :: Integer = 0\n\n  /// Increments.\n  /// <!-- btskip: BUG: method reason -->\n  /// ```beamtalk\n  /// 1 // => 1\n  /// ```\n  increment -> Integer => 1";
+        let (module, _) = parse(lex_with_eof(source));
+        let hierarchy = ClassHierarchy::build(&module).0;
+        for (needle, expect) in [
+            ("Counter\n", "Class doc."),
+            ("increment ->", "Increments."),
+            ("n ::", "State doc."),
+        ] {
+            let pos = pos_at(source, source.find(needle).unwrap());
+            let hover = compute_hover(&module, source, pos, &hierarchy, None, None, None)
+                .unwrap_or_else(|| panic!("no hover for {needle}"));
+            let doc = hover.documentation.as_deref().unwrap_or_default();
+            assert!(doc.contains(expect), "{needle}: {doc}");
+            assert!(!doc.contains("btskip"), "{needle}: {doc}");
+        }
+    }
+
+    #[test]
+    fn hover_strips_marker_line_inside_code_fence_too() {
+        // BT-6252 decision: `strip_skip_markers` is line-based, so a marker line inside
+        // a fence is removed as well. Pinned so a change to the shared helper is deliberate.
+        let source = "Object subclass: Counter\n  /// Doc.\n  /// ```text\n  /// <!-- btskip: in fence -->\n  /// ```\n  increment -> Integer => 1";
+        let (module, _) = parse(lex_with_eof(source));
+        let hierarchy = ClassHierarchy::build(&module).0;
+        let pos = pos_at(source, source.find("increment ->").unwrap());
+        let hover = compute_hover(&module, source, pos, &hierarchy, None, None, None).unwrap();
+        let doc = hover.documentation.as_deref().unwrap_or_default();
+        assert!(!doc.contains("btskip"), "{doc}");
+        assert!(doc.contains("```text"), "{doc}");
     }
 
     #[test]
