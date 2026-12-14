@@ -13,8 +13,8 @@ strings, etc.) and tagged maps. Enables reflection like `42 class` → `'Integer
 
 See also: docs/internal/design-self-as-object.md Section 3.3
 """.
-%% BT-6181: the largest Integer `**` result, in bits (about 2 MB).
--define(POWER_MAX_BITS, 16777216).
+%% BT-6181: the largest Integer `**` result, in bits (about 500 KB, under the VM bignum limit of about 4.19M bits).
+-define(POWER_MAX_BITS, 4000000).
 
 -export([
     class_of/1,
@@ -212,7 +212,7 @@ the exponent is non-negative (`2 ** 10` is `1024`, `3 ** 40` is
 `2.5 ** 2` is `6.25`, `2 ** 0.5` is `1.4142135623730951`); the result is never
 truncated. Raises `type_error` for a non-number operand, for a negative base
 with a fractional exponent, for zero to a negative exponent, for an Integer
-result too large to build (over 2^24 bits), and for a Float result outside
+result too large to build (roughly over 4 million bits), and for a Float result outside
 the Float range.
 """.
 -spec power(number(), number()) -> number().
@@ -233,6 +233,11 @@ power(Base, Exp) when is_number(Base), is_number(Exp) ->
     try
         math:pow(float(Base), float(Exp))
     catch
+        error:badarg ->
+            %% `float/1` on an Integer outside the Float range.
+            beamtalk_error:raise_type_error(
+                'Number', '**', <<"The result is outside the Float range">>
+            );
         error:badarith when Base == 0, Exp < 0 ->
             beamtalk_error:raise_type_error(
                 'Number', '**', <<"Zero cannot be raised to a negative exponent">>
@@ -251,12 +256,16 @@ power(Base, Exp) when is_number(Base), is_number(Exp) ->
 power(_Base, _Exp) ->
     beamtalk_error:raise_type_error('Number', '**', <<"Expected a Number">>).
 
+%% Exact bit length in one linear pass (the byte size of the unsigned encoding,
+%% plus the bits used in the top byte); a shift loop would be quadratic.
 -spec bit_length(pos_integer()) -> pos_integer().
-bit_length(N) -> bit_length(N, 0).
+bit_length(N) ->
+    Bin = binary:encode_unsigned(N),
+    8 * (byte_size(Bin) - 1) + top_byte_bits(binary:first(Bin), 0).
 
--spec bit_length(non_neg_integer(), non_neg_integer()) -> pos_integer().
-bit_length(0, Acc) -> Acc;
-bit_length(N, Acc) -> bit_length(N bsr 1, Acc + 1).
+-spec top_byte_bits(non_neg_integer(), non_neg_integer()) -> non_neg_integer().
+top_byte_bits(0, Acc) -> Acc;
+top_byte_bits(B, Acc) -> top_byte_bits(B bsr 1, Acc + 1).
 
 -spec integer_power(integer(), non_neg_integer()) -> integer().
 integer_power(_Base, 0) ->

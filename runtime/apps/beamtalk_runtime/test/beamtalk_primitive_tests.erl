@@ -1965,6 +1965,28 @@ power_huge_exponent_refused_test() ->
     ?assertEqual(0, beamtalk_primitive:power(0, 100000000000)),
     ?assertEqual(-1, beamtalk_primitive:power(-1, 100000000001)).
 
+power_largest_allowed_result_builds_test() ->
+    %% The cap sits under the VM bignum limit, so an allowed result is built,
+    %% not a raw system_limit.
+    R = beamtalk_primitive:power(2, 1999990),
+    ?assert(is_integer(R)).
+
+power_operand_outside_float_range_test() ->
+    Huge = beamtalk_primitive:power(10, 400),
+    ?assertBtError(type_error, beamtalk_primitive:power(Huge, -1)),
+    ?assertBtError(type_error, beamtalk_primitive:power(Huge, 0.5)),
+    ?assertBtError(type_error, beamtalk_primitive:power(2.0, Huge)).
+
+power_bit_length_exact_at_the_cap_test() ->
+    %% 2 has 2 bits, so Exp * 2 =< 4000000 builds and one more is refused.
+    ?assert(is_integer(beamtalk_primitive:power(2, 2000000))),
+    ?assertBtError(type_error, beamtalk_primitive:power(2, 2000001)).
+
+power_large_base_size_check_is_linear_test() ->
+    %% A 3M-bit base with exponent 1 must not stall in the size guard.
+    Big = 1 bsl 3000000,
+    ?assertEqual(Big, beamtalk_primitive:power(Big, 1)).
+
 power_zero_negative_exponent_test() ->
     ?assertBtError(type_error, beamtalk_primitive:power(0, -1)),
     ?assertBtError(type_error, beamtalk_primitive:power(0.0, -1)).
