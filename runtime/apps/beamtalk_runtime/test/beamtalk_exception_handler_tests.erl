@@ -515,11 +515,19 @@ dispatch_signal_colon_raises_test() ->
     Ex = make_test_exception(),
     ?assertBtErrorMessage(
         does_not_understand,
-        'RuntimeError',
+        'Integer',
         _,
         {beamtalk_string, <<"custom msg">>},
         beamtalk_exception_handler:dispatch('signal:', [<<"custom msg">>], Ex)
-    ).
+    ),
+    %% BT-6198: the exception class tag still names the hierarchy class.
+    Raised =
+        try
+            beamtalk_exception_handler:dispatch('signal:', [<<"custom msg">>], Ex)
+        catch
+            error:R -> R
+        end,
+    ?assertEqual('RuntimeError', maps:get(?BT_CLASS_TAG_KEY, Raised)).
 
 dispatch_unknown_selector_raises_test() ->
     Ex = make_test_exception(),
