@@ -889,13 +889,10 @@ finish_recompiled_method(
             beamtalk_repl_loader_recheck:rollback_signature_generation(
                 ClassNameBin, SelectorBin, Side, CaptureOutcome
             ),
-            ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(Classes),
-            case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
-                [{_ClassName, StructuredError} | _] ->
-                    {error, StructuredError, <<>>, AllWarnings, State};
-                [] ->
-                    {error, {load_error, LoadReason}, <<>>, AllWarnings, State}
-            end
+            Reason = beamtalk_repl_loader_support:load_failure(
+                Classes, LoadReason, fun(R) -> {load_error, R} end
+            ),
+            {error, Reason, <<>>, AllWarnings, State}
     end.
 
 %% Reply warnings for a ChangeLog emit that did not record its entry (BT-5013).

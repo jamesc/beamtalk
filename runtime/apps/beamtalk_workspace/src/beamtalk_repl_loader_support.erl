@@ -28,6 +28,9 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     load_binary_scoped/4,
     load_class_binary/4,
     load_class_binary/5,
+    install_step/2,
+    install_protocol/3,
+    load_failure/3,
     store_class_source/2,
     class_keys/1,
     module_class_keys/1,
@@ -91,6 +94,109 @@ load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
     case load_binary_scoped(ModuleName, LoadPath, Binary, Classes) of
         {module, ModuleName} -> {ok, NewlyNonLeafSuperclasses};
         {error, Reason} -> {error, Reason}
+    end.
+
+-type install_opts() :: #{
+    %% How the module is loaded. `class` (default): `load_class_binary/5`, which
+    %% notes the superclasses losing leaf status before the load. `scoped`:
+    %% `load_binary_scoped/4` alone (a protocol has no superclass link).
+    load => class | scoped,
+    %% The error for a load that failed with a reason nothing parked in the
+    %% pending-load-error table. Default: `{load_error, Reason}`.
+    on_load_error => fun((term()) -> term())
+}.
+
+-doc """
+The one journaled install of a loaded module: `Step`'s load, activation, source
+store and ChangeLog entry run under `beamtalk_workspace_install_journal:install/2`
+(ADR 0157 A1b), and the three-way outcome maps to `{ok, Warnings}` or
+`{error, Reason}`. Every loader install that does not carry its own tail between
+the journal's last marker and its close goes through here: file and inline
+class load, protocol load, reload, `newClass:at:`.
+
+`Step` is the journal's step; it also carries the load arguments (`module`,
+`classes`, `binary`, and `source_path` where the loader has one).
+
+The differences between callers are options, not copies of the body (`install_opts()`):
+`load` (a class or a protocol module) and `on_load_error` (what a load that
+parked no structured error answers). An activation failure is the activation's
+own `{error, _}`. A load failure is the structured error the module's `on_load`
+parked for these classes, else `on_load_error`'s answer (`load_failure/3`).
+""".
+-spec install_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
+    {ok, [binary()]} | {error, term()}.
+install_step(#{module := Module, classes := Classes, binary := Binary} = Step, Opts) ->
+    LoadPath = source_path_or_empty(maps:get(source_path, Step, undefined)),
+    %% Remote calls (`?MODULE:`): the loader tests gate these two with `meck`,
+    %% which only sees a call that goes through the module's external entry.
+    Load =
+        case maps:get(load, Opts, class) of
+            class ->
+                fun(Journal) ->
+                    ?MODULE:load_class_binary(Module, LoadPath, Binary, Classes, Journal)
+                end;
+            scoped ->
+                fun(_Journal) ->
+                    case ?MODULE:load_binary_scoped(Module, LoadPath, Binary, Classes) of
+                        {module, Module} -> {ok, []};
+                        {error, _} = LoadError -> LoadError
+                    end
+                end
+        end,
+    case beamtalk_workspace_install_journal:install(Step, Load) of
+        {ok, _Warnings} = Ok ->
+            Ok;
+        {activation_failed, {error, _} = ActivateError} ->
+            ActivateError;
+        {load_error, Reason} ->
+            OnLoadError = maps:get(on_load_error, Opts, fun(R) -> {load_error, R} end),
+            {error, load_failure(Classes, Reason, OnLoadError)}
+    end.
+
+-doc """
+Load a protocol module as one journaled install. `Opts` is `#{source => Source}`
+when the protocol source is to be tracked once the module is live (the journal
+tracks it with the load, ADR 0157 A1b), or `#{}` when the caller has tracked it
+already. `Path` is the protocol's file, or `undefined` for one defined inline.
+The one protocol install: `beamtalk_repl_loader:load_protocol_module/3` (session)
+and the reload path (`beamtalk_repl_loader_reload:install_reload_result/2`) both
+call it.
+""".
+-spec install_protocol(map(), string() | undefined, #{source => string()}) ->
+    {ok, [map()]} | {error, term()}.
+install_protocol(
+    #{binary := Binary, module_name := ModuleName, protocols := Protocols} = Info, Path, Opts
+) ->
+    ProtocolClassNames = [#{name => binary_to_list(P), superclass => "Object"} || P <- Protocols],
+    Step0 = #{
+        module => ModuleName,
+        classes => ProtocolClassNames,
+        binary => Binary,
+        source_path => Path,
+        sources => []
+    },
+    Step =
+        case maps:find(source, Opts) of
+            {ok, Source} ->
+                Step0#{track => fun() -> track_protocol_source(Info, Source, Path) end};
+            error ->
+                Step0
+        end,
+    case install_step(Step, #{load => scoped}) of
+        {ok, _Warnings} -> {ok, ProtocolClassNames};
+        {error, _} = Error -> Error
+    end.
+
+-doc """
+The error for a load that failed with `Reason` (BT-3722): the structured refusal
+(e.g. `abi_mismatch`) parked for `Classes` during the module's `-on_load`, which
+this drains, else `OnLoadError(Reason)`.
+""".
+-spec load_failure([map()], term(), fun((term()) -> term())) -> term().
+load_failure(Classes, Reason, OnLoadError) ->
+    case beamtalk_runtime_api:drain_pending_load_errors_by_names(class_name_atoms(Classes)) of
+        [{_ClassName, StructuredError} | _] -> StructuredError;
+        [] -> OnLoadError(Reason)
     end.
 
 -doc """
@@ -440,6 +546,9 @@ track_protocol_source(ProtocolInfo, Source) ->
 %% BT-4828: also records the protocol file's path (`undefined` for a
 %% REPL-defined protocol) so it can ride to codegen beside the source.
 -spec track_protocol_source(map(), string(), string() | undefined) -> ok.
+track_protocol_source(ProtocolInfo, Source, "") ->
+    %% No backing file (a protocol defined inline).
+    track_protocol_source(ProtocolInfo, Source, undefined);
 track_protocol_source(#{protocols := ProtocolNameBins}, Source, Path) ->
     lists:foreach(
         fun(NameBin) -> beamtalk_workspace_meta:set_protocol_source(NameBin, Source, Path) end,

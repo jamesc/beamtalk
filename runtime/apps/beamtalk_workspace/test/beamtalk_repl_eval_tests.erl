@@ -71,7 +71,9 @@ do_eval_no_compiler_error_test() ->
 
 handle_load_file_not_found_test() ->
     State = beamtalk_repl_state:new(),
-    Result = beamtalk_repl_loader:handle_load("/nonexistent/file.bt", State),
+    Result = beamtalk_repl_loader:handle_load(
+        "/nonexistent/file.bt", State, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ?assertMatch({error, {file_not_found, _}, _}, Result).
 
 %%% Additional do_eval tests
@@ -183,7 +185,9 @@ rebuild_bindings_from_steps_empty_steps_test() ->
 handle_load_read_error_directory_test() ->
     %% Already covered by handle_load_directory_test, but let's be explicit
     State = beamtalk_repl_state:new(),
-    Result = beamtalk_repl_loader:handle_load(".", State),
+    Result = beamtalk_repl_loader:handle_load(
+        ".", State, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% Loading current directory should fail with read_error
     ?assertMatch({error, {read_error, _}, _}, Result).
 
@@ -564,7 +568,9 @@ handle_load_empty_file_test() ->
     ),
     ok = file:write_file(TempFile, <<>>),
     State = beamtalk_repl_state:new(),
-    Result = beamtalk_repl_loader:handle_load(TempFile, State),
+    Result = beamtalk_repl_loader:handle_load(
+        TempFile, State, beamtalk_repl_compiler:build_class_indexes()
+    ),
     file:delete(TempFile),
     %% Should fail with compile error
     case Result of
@@ -663,7 +669,9 @@ handle_load_valid_file_no_compiler_test() ->
     ),
     ok = file:write_file(TempFile, <<"Object subclass: MyTest [\n]\n">>),
     State = beamtalk_repl_state:new(),
-    Result = beamtalk_repl_loader:handle_load(TempFile, State),
+    Result = beamtalk_repl_loader:handle_load(
+        TempFile, State, beamtalk_repl_compiler:build_class_indexes()
+    ),
     file:delete(TempFile),
     case Result of
         {error, {compile_error, _}, _} -> ok;
@@ -1254,7 +1262,7 @@ handle_protocol_definition_load_failure_returns_structured_error_test() ->
         module_name => '__bt_test_bad_protocol',
         protocols => [<<"BadProto">>]
     },
-    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], State),
+    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
     ?assertMatch({error, #beamtalk_error{}, <<>>, [], _}, Result),
     {error, Err, _, _, _} = Result,
     ?assertEqual(io_error, Err#beamtalk_error.kind).
@@ -1281,7 +1289,7 @@ handle_protocol_definition_register_class_failure_returns_structured_error_test(
         module_name => ModuleName,
         protocols => [<<"FailProto">>]
     },
-    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], State),
+    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
     ?assertMatch({error, #beamtalk_error{}, <<>>, [], _}, Result),
     {error, Err, _, _, _} = Result,
     ?assertEqual(registration_error, Err#beamtalk_error.kind),
@@ -1318,7 +1326,7 @@ handle_protocol_definition_register_class_returns_error_tuple_test() ->
         module_name => ModuleName,
         protocols => [<<"DeclineProto">>]
     },
-    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], State),
+    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
     ?assertMatch({error, #beamtalk_error{}, <<>>, [], _}, Result),
     {error, Err, _, _, _} = Result,
     ?assertEqual(registration_error, Err#beamtalk_error.kind),
@@ -1353,7 +1361,7 @@ handle_protocol_definition_success_test() ->
         module_name => ModuleName,
         protocols => [<<"GoodProto">>]
     },
-    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], State),
+    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
     ?assertMatch({ok, <<"Protocol GoodProto defined">>, <<>>, [], _}, Result),
     %% Verify register_class/0 was actually called
     ?assertEqual(true, erlang:get('__bt_test_register_called')),
@@ -1376,7 +1384,7 @@ handle_protocol_definition_no_register_class_test() ->
         module_name => ModuleName,
         protocols => [<<"NoRegProto">>]
     },
-    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], State),
+    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
     ?assertMatch({ok, <<"Protocol NoRegProto defined">>, <<>>, [], _}, Result),
     %% Cleanup
     beamtalk_test_module:unload(ModuleName).
@@ -1420,7 +1428,7 @@ handle_protocol_definition_surfaces_structured_load_refusal_test() ->
         protocols => [list_to_binary(ProtoName)]
     },
     try
-        Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], State),
+        Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
         ?assertMatch({error, #beamtalk_error{kind = stdlib_shadowing}, <<>>, [], _}, Result)
     after
         beamtalk_test_module:unload(ModuleName)

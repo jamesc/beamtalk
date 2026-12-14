@@ -68,7 +68,9 @@ start_fixture(Prefix, Files) ->
         fun({FileName, Source}) ->
             Path = filename:join(ProjDir, FileName),
             ok = file:write_file(Path, Source),
-            {ok, _Classes, _State} = beamtalk_repl_loader:handle_load(Path, State0)
+            {ok, _Classes, _State} = beamtalk_repl_loader:handle_load(
+                Path, State0, beamtalk_repl_compiler:build_class_indexes()
+            )
         end,
         Files
     ),
@@ -542,7 +544,9 @@ setup_read_only_override() ->
     ok = filelib:ensure_path(DepDir),
     DepPath = filename:join(DepDir, "bt5888_ro_sub.bt"),
     ok = file:write_file(DepPath, readonly_override_sub_source()),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(DepPath, beamtalk_repl_state:new()),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        DepPath, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
     start_changelog(Fixture#{dep_dir => DepDir}).
 
 teardown_read_only_override(Fixture) ->
@@ -1130,9 +1134,13 @@ setup_trait() ->
         <<"Value subclass: Bt5832TraitUser\n  uses: Bt5832Pinger\n  ping -> Integer => 7\n">>
     ),
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        ProtoPath, beamtalk_repl_state:new()
+        ProtoPath,
+        beamtalk_repl_state:new(),
+        beamtalk_repl_compiler:build_class_indexes()
     ),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(UserPath, State1),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Fixture.
 
 rename_selector_sent_from_a_trait_method_test_() ->
@@ -1192,9 +1200,13 @@ setup_trait_override() ->
         <<"Bt5888TrBase subclass: Bt5888TrSub\n  uses: Bt5888TrPinger overriding: #(#ping)\n">>
     ),
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        ProtoPath, beamtalk_repl_state:new()
+        ProtoPath,
+        beamtalk_repl_state:new(),
+        beamtalk_repl_compiler:build_class_indexes()
     ),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(SubPath, State1),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        SubPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     start_changelog(Fixture).
 
 rename_selector_protocol_provided_override_test_() ->

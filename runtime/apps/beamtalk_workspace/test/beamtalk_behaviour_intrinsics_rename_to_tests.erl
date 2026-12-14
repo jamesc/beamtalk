@@ -10,7 +10,7 @@ Integration tests for `beamtalk_class_refactor:classRenameTo/2` (ADR
 Mirrors `beamtalk_repl_loader_rewrite_sites_tests.erl`'s fixture pattern
 exactly (its own test module for the shared rewrite mechanism this
 primitive calls): real `.bt` files on disk, loaded through the real
-file-compile path (`beamtalk_repl_loader:handle_load/2`), with
+file-compile path (`beamtalk_repl_loader:handle_load/3`), with
 `beamtalk_workspace_meta`'s `project_path` set to the fixture directory so
 `classify_source_file/1` classifies these files as in-project/flushable
 rather than "dependency" — the one classification `stdlib/test/
@@ -117,9 +117,15 @@ setup() ->
     }),
     beamtalk_compiler_server:clear_classes(),
     State0 = beamtalk_repl_state:new(),
-    {ok, _WidgetClasses, _State1} = beamtalk_repl_loader:handle_load(WidgetPath, State0),
-    {ok, _WidgetSubClasses, _State2} = beamtalk_repl_loader:handle_load(WidgetSubPath, State0),
-    {ok, _WidgetUserClasses, _State3} = beamtalk_repl_loader:handle_load(WidgetUserPath, State0),
+    {ok, _WidgetClasses, _State1} = beamtalk_repl_loader:handle_load(
+        WidgetPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _WidgetSubClasses, _State2} = beamtalk_repl_loader:handle_load(
+        WidgetSubPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _WidgetUserClasses, _State3} = beamtalk_repl_loader:handle_load(
+        WidgetUserPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     #{
         proj_dir => ProjDir,
         widget_path => WidgetPath,
@@ -399,7 +405,9 @@ setup_dynamic_with_reference() ->
     beamtalk_compiler_server:clear_classes(),
     {ClassObj, _Pid} = register_dynamic_class('Bt3278DynSource'),
     State0 = beamtalk_repl_state:new(),
-    {ok, _UserClasses, _State1} = beamtalk_repl_loader:handle_load(UserPath, State0),
+    {ok, _UserClasses, _State1} = beamtalk_repl_loader:handle_load(
+        UserPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     #{proj_dir => ProjDir, user_path => UserPath, class_obj => ClassObj}.
 
 teardown_dynamic_with_reference(_Fixture) ->
@@ -575,7 +583,9 @@ dynamic_class_rename_discovers_sites_under_lock(#{class_obj := ClassObj, proj_di
     ),
     try
         Loader = spawn_tagged(bt5798_loaded, fun() ->
-            beamtalk_repl_loader:handle_load(LatePath, beamtalk_repl_state:new())
+            beamtalk_repl_loader:handle_load(
+                LatePath, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+            )
         end),
         ok = await_queued(Loader),
         Renamer = spawn_tagged(bt5798_renamed, fun() ->
@@ -766,7 +776,9 @@ ordinary_class_rename_discovers_sites_under_lock(#{proj_dir := ProjDir}) ->
     ),
     try
         Loader = spawn_tagged(bt5824_loaded, fun() ->
-            beamtalk_repl_loader:handle_load(LatePath, beamtalk_repl_state:new())
+            beamtalk_repl_loader:handle_load(
+                LatePath, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+            )
         end),
         ok = await_queued(Loader),
         Renamer = spawn_tagged(bt5824_renamed, fun() ->
@@ -819,7 +831,9 @@ rename_refuses_a_class_loaded_under_the_new_name_meanwhile(#{proj_dir := ProjDir
     ok = file:write_file(ZedPath, <<"Value subclass: Bt5829WidgetZed\n  zed => 1">>),
     try
         Loader = spawn_tagged(bt5829_loaded, fun() ->
-            beamtalk_repl_loader:handle_load(ZedPath, beamtalk_repl_state:new())
+            beamtalk_repl_loader:handle_load(
+                ZedPath, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+            )
         end),
         ok = await_queued(Loader),
         Renamer = spawn_tagged(bt5829_renamed, fun() ->

@@ -26,6 +26,7 @@ single-site class paths share; the loader modules call into this module from
 
 -export([
     reload_protocol_fanout/3,
+    has_users/1,
     reload_protocol_fanout/4,
     is_protocol_name/1,
     patch_protocol_provision/6,
@@ -161,6 +162,17 @@ reload_protocol_fanout(
                 fun(Refusal) -> {error, Refusal} end
             )
     end.
+
+-doc """
+Whether a protocol (`ProtocolInfo`, as the compiler returns it) has loaded users
+a reload would have to recompile (or warn about): the test for an inline
+definition at the REPL to fan out as a file reload does. A protocol loaded for
+the first time has none.
+""".
+-spec has_users(map()) -> boolean().
+has_users(ProtocolInfo) ->
+    {Targets, Skipped} = discover_fanout_targets(protocol_atoms_from_info(ProtocolInfo)),
+    Targets =/= [] orelse Skipped =/= [].
 
 -doc """
 The protocol sources a class load compiles against: pass it to the compile
@@ -471,13 +483,18 @@ fanout_users(
     ),
     %% BT-4828: this reload's protocol(s) live at `Path`; every other
     %% tracked protocol keeps the path it was loaded from.
-    ProtocolSourcePaths = maps:merge(
-        beamtalk_workspace_meta:all_protocol_source_paths(),
-        maps:from_list([
-            {atom_to_binary(ProtocolAtom, utf8), Path}
-         || ProtocolAtom <- ProtocolAtoms
-        ])
-    ),
+    %% A protocol defined inline (`Path` = "") has no file to name.
+    ProtocolNames = [atom_to_binary(ProtocolAtom, utf8) || ProtocolAtom <- ProtocolAtoms],
+    ProtocolSourcePaths =
+        case Path of
+            "" ->
+                maps:without(ProtocolNames, beamtalk_workspace_meta:all_protocol_source_paths());
+            _ ->
+                maps:merge(
+                    beamtalk_workspace_meta:all_protocol_source_paths(),
+                    maps:from_list([{Name, Path} || Name <- ProtocolNames])
+                )
+        end,
     FanoutOpts = BatchOpts#{protocol_source_paths => ProtocolSourcePaths},
     warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins),
     case compile_fanout_users(TargetAtoms, ProtocolSources, FanoutOpts) of

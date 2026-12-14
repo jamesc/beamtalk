@@ -1554,7 +1554,9 @@ parity_assert(Proj) ->
         Path, <<"Object subclass: HttpResponse\n\n  ok -> Boolean => true\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% The atom the live registry records for the loaded class.
     RegistryPid = beamtalk_class_registry:whereis_class('HttpResponse'),
     LiveModule = beamtalk_object_class:module_name(RegistryPid),
@@ -2044,7 +2046,9 @@ setup_project_class(ClassName, Src) ->
         mode => run
     }),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     {Proj, Path}.
 
 teardown_project_class(Proj) ->

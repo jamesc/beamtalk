@@ -158,9 +158,13 @@ hot_reload_scan_test_() ->
                                     Dir, io_lib:format("hs_child_~s.bt", [Id]), child_src()
                                 ),
                                 {ok, _, S1} = beamtalk_repl_loader:handle_load(
-                                    ParentPath, state0()
+                                    ParentPath,
+                                    state0(),
+                                    beamtalk_repl_compiler:build_class_indexes()
                                 ),
-                                {ok, _, S2} = beamtalk_repl_loader:handle_load(ChildPath, S1),
+                                {ok, _, S2} = beamtalk_repl_loader:handle_load(
+                                    ChildPath, S1, beamtalk_repl_compiler:build_class_indexes()
+                                ),
 
                                 %% Instances before the reload: plain, named, and a descendant.
                                 P1 = spawn_instance("HotScanParent"),
@@ -196,7 +200,9 @@ hot_reload_scan_test_() ->
                                 %% Reload the parent with a new field: one scan, all migrated.
                                 ok = file:write_file(ParentPath, parent_src(["extra"])),
                                 Calls = trace_scans(['HotScanParent', 'HotScanChild'], fun() ->
-                                    {ok, _, _} = beamtalk_repl_loader:handle_load(ParentPath, S2)
+                                    {ok, _, _} = beamtalk_repl_loader:handle_load(
+                                        ParentPath, S2, beamtalk_repl_compiler:build_class_indexes()
+                                    )
                                 end),
                                 ?assertEqual([{scan_marked_classes, 1}], Calls),
                                 ?assert(migrated(P1, extra)),
@@ -218,7 +224,9 @@ hot_reload_scan_test_() ->
                                 %% ...and by the next reload, which migrates old and new alike.
                                 ok = file:write_file(ParentPath, parent_src(["extra", "more"])),
                                 Calls2 = trace_scans(['HotScanParent', 'HotScanChild'], fun() ->
-                                    {ok, _, _} = beamtalk_repl_loader:handle_load(ParentPath, S2)
+                                    {ok, _, _} = beamtalk_repl_loader:handle_load(
+                                        ParentPath, S2, beamtalk_repl_compiler:build_class_indexes()
+                                    )
                                 end),
                                 ?assertEqual([{scan_marked_classes, 1}], Calls2),
                                 lists:foreach(

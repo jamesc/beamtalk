@@ -16,7 +16,7 @@ Mirrors `beamtalk_repl_loader_leaf_change_recheck_tests.erl`'s structure —
 same fixture shape, same real-compiler-port/real-class-hierarchy philosophy
 — but exercises a dependent that a real lookup (`beamtalk_alias_xref`) finds,
 not a whole-image sweep: the dependent class is actually loaded/compiled
-(`beamtalk_repl_loader:handle_load/2`), not just registered via
+(`beamtalk_repl_loader:handle_load/3`), not just registered via
 `beamtalk_workspace_meta:set_class_source/2`, because populating
 `beamtalk_alias_xref`'s index requires a real compile (see
 `beamtalk_repl_compiler:register_alias_xref_for_classes/3`).
@@ -125,7 +125,9 @@ live_alias_redefinition_invalidates_a_matchexhaustive_proof_test_() ->
                     ])
                 ),
                 ok = file:write_file(UserPath, user_source()),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 ?assertEqual(
                     [<<"AliasChangeRecheckUser">>],
@@ -207,7 +209,9 @@ live_alias_redefinition_to_same_expansion_does_not_produce_findings_test_() ->
                     ])
                 ),
                 ok = file:write_file(UserPath, user_source()),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 beamtalk_test_recheck_fixtures:subscribe_self_to_reload_check(),
                 %% Same expansion, verbatim — no new staleness.
@@ -262,7 +266,9 @@ live_alias_redefinition_back_to_sound_expansion_announces_clearing_test_() ->
                     ])
                 ),
                 ok = file:write_file(UserPath, user_source()),
-                {ok, _, State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
+                {ok, _, State2} = beamtalk_repl_loader:handle_load(
+                    UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 beamtalk_test_recheck_fixtures:subscribe_self_to_reload_check(),
 
@@ -316,7 +322,7 @@ live_alias_redefinition_back_to_sound_expansion_announces_clearing_test_() ->
 %% (`beamtalk_repl_compiler:compile_method_reload/3`, the structured
 %% single-method compile backing IDE save / `compile:source:` / REPL `>>`)
 %% must populate `beamtalk_alias_xref` exactly like a fresh class load does
-%% — only `handle_load/2`'s path (a full file compile) was covered above;
+%% — only `handle_load/3`'s path (a full file compile) was covered above;
 %% a class whose alias-typed method arrives via a *patch* instead is a
 %% materially different code path (`compile_method_reload/3` ->
 %% `register_alias_xref_for_classes/2`, not `compile_file_core/4`) that
@@ -390,7 +396,9 @@ compile_method_patch_preserves_file_local_alias_dependency_test_() ->
                 ),
                 ok = file:write_file(FilePath, FileSource),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(FilePath, State0),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    FilePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ?assertEqual(
                     [<<"AliasChangeMethodPatchFileLocalUser">>],
                     beamtalk_alias_xref:dependents_of(
@@ -501,7 +509,9 @@ live_redefinition_of_a_deeply_transitive_alias_triggers_recheck_test_() ->
                     ])
                 ),
                 ok = file:write_file(UserPath, deep_chain_user_source()),
-                {ok, _, State4} = beamtalk_repl_loader:handle_load(UserPath, State3),
+                {ok, _, State4} = beamtalk_repl_loader:handle_load(
+                    UserPath, State3, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% The class only ever wrote `:: AliasChangeDeepC`, but
                 %% the innermost name of the chain, `AliasChangeDeepA`,
@@ -566,7 +576,7 @@ live_redefinition_of_a_deeply_transitive_alias_triggers_recheck_test_() ->
 %% A protocol's own method-signature
 %% annotation registers the same `beamtalk_alias_xref` dependency edge a
 %% class-defining compile gets — exercised through the file-compile
-%% (`handle_load/2` -> `protocol_definition`) path, the protocol-shaped
+%% (`handle_load/3` -> `protocol_definition`) path, the protocol-shaped
 %% sibling of `compile_method_patch_registers_alias_dependency_test_` above.
 %%
 %% Unlike a class, a protocol has no live source tracked in
@@ -605,7 +615,9 @@ protocol_definition_registers_alias_dependency_test_() ->
                     ])
                 ),
                 ok = file:write_file(ProtocolPath, ProtocolSource),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(ProtocolPath, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    ProtocolPath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% The protocol itself gets the same alias-xref
                 %% dependency edge a class-defining compile gets.
@@ -672,7 +684,9 @@ protocol_definition_repl_inline_recompile_preserves_alias_dependency_test_() ->
                     ])
                 ),
                 ok = file:write_file(ProtocolPath, ProtocolSource),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(ProtocolPath, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    ProtocolPath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ?assertEqual(
                     [<<"AliasChangeProtocolClobberDirectional">>],
                     beamtalk_alias_xref:dependents_of(
@@ -822,7 +836,9 @@ class_definition_repl_inline_redefinition_preserves_file_local_alias_dependency_
                 ),
                 ok = file:write_file(FilePath, FileSource),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(FilePath, State0),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    FilePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ?assertEqual(
                     [<<"AliasChangeFileLocalUser">>],
                     beamtalk_alias_xref:dependents_of(<<"AliasChangeFileLocalDirection">>)
@@ -878,7 +894,9 @@ protocol_definition_repl_inline_redefinition_preserves_file_local_alias_dependen
                 ),
                 ok = file:write_file(FilePath, FileSource),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(FilePath, State0),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    FilePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ?assertEqual(
                     [<<"AliasChangeProtocolFileLocalDirectional">>],
                     beamtalk_alias_xref:dependents_of(

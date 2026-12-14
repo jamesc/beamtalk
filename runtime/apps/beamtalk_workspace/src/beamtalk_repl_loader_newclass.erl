@@ -298,13 +298,20 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
             no_log ->
                 Step0
         end,
-    case
-        beamtalk_workspace_install_journal:install(Step, fun(Journal) ->
-            beamtalk_repl_loader_support:load_class_binary(
-                ModuleName, AbsPath, Binary, ClassNames, Journal
+    OnLoadError = fun
+        %% A load error that explains itself (BT-5724).
+        (LoadReason) when is_record(LoadReason, beamtalk_error) ->
+            LoadReason;
+        (LoadReason) ->
+            new_class_error(
+                new_class_load_failed,
+                beamtalk_error:chars_to_binary(
+                    io_lib:format("Could not load new class: ~tp", [LoadReason])
+                ),
+                TargetPath
             )
-        end)
-    of
+    end,
+    case beamtalk_repl_loader_support:install_step(Step, #{on_load_error => OnLoadError}) of
         {ok, Warnings} ->
             case Mode of
                 {log, _} ->
@@ -323,26 +330,8 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
                     ok
             end,
             {ok, loaded_class_objects(ClassNames)};
-        {activation_failed, {error, _} = ActivateError} ->
-            ActivateError;
-        {load_error, LoadReason} ->
-            ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(ClassNames),
-            case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
-                [{_ClassName, StructuredError} | _] ->
-                    {error, StructuredError};
-                [] when is_record(LoadReason, beamtalk_error) ->
-                    %% A load error that explains itself (BT-5724).
-                    {error, LoadReason};
-                [] ->
-                    {error,
-                        new_class_error(
-                            new_class_load_failed,
-                            beamtalk_error:chars_to_binary(
-                                io_lib:format("Could not load new class: ~tp", [LoadReason])
-                            ),
-                            TargetPath
-                        )}
-            end
+        {error, _} = Error ->
+            Error
     end.
 
 %% Validate (a) the path does not already exist and (b) it is inside the project

@@ -11,7 +11,7 @@ Tests for the shared multi-site rewrite mechanism (ADR 0114):
 Integration tests against the real compiler port + a real
 `beamtalk_workspace_meta`, mirroring `beamtalk_repl_loader_precheck_tests.erl`'s
 fixture pattern — real `.bt` files on disk, loaded through the real
-file-compile path (`beamtalk_repl_loader:handle_load/2`), so `rewrite_sites/2`
+file-compile path (`beamtalk_repl_loader:handle_load/3`), so `rewrite_sites/2`
 exercises its actual `compile_reload_source/4` / `install_reload_result/2`
 call chain rather than a hand-rolled double.
 
@@ -117,8 +117,12 @@ setup() ->
     }),
     beamtalk_compiler_server:clear_classes(),
     State0 = beamtalk_repl_state:new(),
-    {ok, _CounterClasses, _State1} = beamtalk_repl_loader:handle_load(CounterPath, State0),
-    {ok, _SubCounterClasses, _State2} = beamtalk_repl_loader:handle_load(SubCounterPath, State0),
+    {ok, _CounterClasses, _State1} = beamtalk_repl_loader:handle_load(
+        CounterPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _SubCounterClasses, _State2} = beamtalk_repl_loader:handle_load(
+        SubCounterPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     #{proj_dir => ProjDir, counter_path => CounterPath, sub_counter_path => SubCounterPath}.
 
 teardown(_) ->
@@ -284,8 +288,12 @@ rewrite_sites_cross_file_protocol_uses(#{proj_dir := ProjDir}) ->
         "Value subclass: RwGreeterUser\n  uses: RwGreeter\n  ping -> Integer => 1\n"
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
-    {ok, _, _State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+        UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UserSource = unicode:characters_to_binary(
         beamtalk_workspace_meta:get_class_source(<<"RwGreeterUser">>)
     ),

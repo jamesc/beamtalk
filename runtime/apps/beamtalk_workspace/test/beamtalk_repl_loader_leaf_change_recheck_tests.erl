@@ -5,7 +5,7 @@
 
 -moduledoc """
 End-to-end wiring tests for ADR 0107 Phase A: a real class-body
-load (`beamtalk_repl_loader:handle_load/2`) that gives a previously-leaf
+load (`beamtalk_repl_loader:handle_load/3`) that gives a previously-leaf
 class its first subclass, through `superclasses_losing_leaf_status/1`'s
 detection, `beamtalk_recheck:trigger_leaf_change/1`'s re-check, and the same
 publish path other reload-triggered re-checks established
@@ -85,7 +85,9 @@ superclasses_losing_leaf_status_dedupes_test_() ->
                 ),
                 ok = file:write_file(ShapePath, <<"Object subclass: LeafHelperShape\n">>),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    ShapePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% Two classes declaring the SAME superclass in one
                 %% `Classes` list (as if compiled from the same file) —
@@ -102,7 +104,7 @@ superclasses_losing_leaf_status_dedupes_test_() ->
         ]}}.
 
 %% `superclass` arriving as a `binary()` (as it does on the real
-%% `load_class_module/3` -> `handle_load/2` path) must not badarg
+%% `load_class_module/3` -> `handle_load/3` path) must not badarg
 %% `unicode:characters_to_binary/1` the way a naive `list_to_binary/1` would
 %% — this is a regression pin for exactly that bug (found via this feature's
 %% own end-to-end test failing with `{error, badarg, [{erlang, list_to_binary, ...`).
@@ -120,7 +122,9 @@ superclasses_losing_leaf_status_accepts_binary_superclass_test_() ->
                     ShapePath, <<"Object subclass: LeafHelperBinaryShape\n">>
                 ),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    ShapePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Classes = [
                     #{
@@ -187,7 +191,9 @@ gaining_a_first_subclass_does_not_flag_a_plain_type_pattern_dependent_test_() ->
                 ),
                 ok = file:write_file(ShapePath, shape_source()),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    ShapePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% `LeafRecheckUser` — the dependent, compiles clean while
                 %% `LeafRecheckShape` is still leaf. Its live source is
@@ -213,7 +219,9 @@ gaining_a_first_subclass_does_not_flag_a_plain_type_pattern_dependent_test_() ->
                     ])
                 ),
                 ok = file:write_file(CirclePath, circle_source()),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(CirclePath, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    CirclePath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% The sweep ran (the worker is drained) and found
                 %% nothing: the dependent's arm is subclass-aware, so a
@@ -244,7 +252,9 @@ reloading_the_same_subclass_again_does_not_refire_test_() ->
                 ),
                 ok = file:write_file(ShapePath, <<"Object subclass: LeafRecheckShape2\n">>),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    ShapePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 CirclePath = filename:join(
                     beamtalk_test_fs:base_dir(),
@@ -255,7 +265,9 @@ reloading_the_same_subclass_again_does_not_refire_test_() ->
                 ok = file:write_file(
                     CirclePath, <<"LeafRecheckShape2 subclass: LeafRecheckCircle2\n">>
                 ),
-                {ok, _, State2} = beamtalk_repl_loader:handle_load(CirclePath, State1),
+                {ok, _, State2} = beamtalk_repl_loader:handle_load(
+                    CirclePath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
                 wait_for_leaf_change_worker(),
 
                 %% Second install of the *same* subclass file (e.g. a
@@ -264,7 +276,9 @@ reloading_the_same_subclass_again_does_not_refire_test_() ->
                 %% `superclasses_losing_leaf_status/1` must find nothing
                 %% and no second re-check/announcement fires.
                 beamtalk_test_recheck_fixtures:subscribe_self_to_reload_check(),
-                {ok, _, _State3} = beamtalk_repl_loader:handle_load(CirclePath, State2),
+                {ok, _, _State3} = beamtalk_repl_loader:handle_load(
+                    CirclePath, State2, beamtalk_repl_compiler:build_class_indexes()
+                ),
                 wait_for_leaf_change_worker(),
 
                 ?assertError(
@@ -305,7 +319,9 @@ clean_leaf_change_recheck_does_not_announce_test_() ->
                     ShapePath, <<"Object subclass: LeafRecheckCleanShape\n">>
                 ),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    ShapePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 CirclePath = filename:join(
                     beamtalk_test_fs:base_dir(),
@@ -317,7 +333,9 @@ clean_leaf_change_recheck_does_not_announce_test_() ->
                     CirclePath,
                     <<"LeafRecheckCleanShape subclass: LeafRecheckCleanCircle\n">>
                 ),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(CirclePath, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    CirclePath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
                 wait_for_leaf_change_worker(),
 
                 ?assertError(
@@ -439,7 +457,9 @@ gaining_a_first_subclass_invalidates_a_matchexhaustive_proof_test_() ->
                 ),
                 ok = file:write_file(ShapePath, exhaustive_source()),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(ShapePath, State0),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    ShapePath, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% Sanity: the dependent's `matchExhaustive:` compiles
                 %% clean while the shape is still leaf — no findings, no
@@ -462,7 +482,9 @@ gaining_a_first_subclass_invalidates_a_matchexhaustive_proof_test_() ->
                     ])
                 ),
                 ok = file:write_file(CirclePath, exhaustive_circle_source()),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(CirclePath, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    CirclePath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Event = beamtalk_test_recheck_fixtures:receive_reload_check_announcement(),
                 ?assertEqual(

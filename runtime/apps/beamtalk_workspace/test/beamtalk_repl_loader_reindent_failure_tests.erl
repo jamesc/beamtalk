@@ -64,7 +64,9 @@ setup() ->
     }),
     beamtalk_compiler_server:clear_classes(),
     State0 = beamtalk_repl_state:new(),
-    {ok, _Classes, State1} = beamtalk_repl_loader:handle_load(GadgetPath, State0),
+    {ok, _Classes, State1} = beamtalk_repl_loader:handle_load(
+        GadgetPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     #{
         proj_dir => ProjDir,
         gadget_path => GadgetPath,

@@ -5,7 +5,7 @@
 
 -moduledoc """
 End-to-end wiring tests for ADR 0105 Phase 2: a real class-body
-reload (`beamtalk_repl_loader:handle_load/2`, twice against the same file
+reload (`beamtalk_repl_loader:handle_load/3`, twice against the same file
 path) through `beamtalk_workspace_shape_store`'s two-phase capture,
 `beamtalk_recheck:trigger_shape/2`'s dependent lookup, and the same
 publish/clearing path other reload-triggered re-checks built
@@ -59,20 +59,20 @@ receive_shape_reload_findings_announcement() ->
 
 state0() -> beamtalk_repl_state:new().
 
-%% BT-4272: `handle_load/2` returns before the shape store has captured the
+%% BT-4272: `handle_load/3` returns before the shape store has captured the
 %% just-installed generation. `activate_module/4` only *casts* the capture
 %% (`spawn_shape_recheck/1` -> `beamtalk_workspace_shape_recheck_worker:
 %% enqueue/1`), and for a class's first install `prime/1` has recorded
 %% `undefined`, so until the worker runs `capture/1`,
 %% `beamtalk_workspace_shape_store:previous/1` answers `undefined` and
 %% `precheck_class_shape/2` returns `{ok, []}` ("no baseline"). A test that
-%% prechecks straight after `handle_load/2` therefore raced the worker; it
+%% prechecks straight after `handle_load/3` therefore raced the worker; it
 %% lost whenever the worker was slow to be scheduled (a loaded machine).
 %%
 %% This is the sync point: the cast was sent from this process, and messages
 %% between one pair of processes arrive in order, so a `sys:get_state/1`
 %% round trip returns only after the worker has handled every cast queued
-%% ahead of it, including the capture for every `handle_load/2` above. The
+%% ahead of it, including the capture for every `handle_load/3` above. The
 %% assertion makes a missed baseline fail here, by name, instead of as an
 %% empty findings list (or a vacuous pass) further down.
 wait_for_shape_capture(ClassNameBin) ->
@@ -124,7 +124,9 @@ removing_a_state_slot_flags_the_real_dependent_test_() ->
                 %% diff against yet, so this must NOT publish anything.
                 ok = file:write_file(Path, counter_source_gen1()),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% Register the dependent AFTER generation 1 installs (so
                 %% its own source/xref registration is not itself part of
@@ -146,7 +148,9 @@ removing_a_state_slot_flags_the_real_dependent_test_() ->
                 %% dependent re-check against the newly-installed ambient
                 %% hierarchy (no name slot).
                 ok = file:write_file(Path, counter_source_gen2()),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(Path, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Event = beamtalk_test_recheck_fixtures:receive_reload_check_announcement(),
                 ?assertEqual(<<"LoaderShapeCounter">>, maps:get(changedClass, Event)),
@@ -234,7 +238,9 @@ adding_an_unrelated_field_with_no_stale_dependents_still_announces_test_() ->
                 %% nothing published (same reasoning as the sibling test).
                 ok = file:write_file(Path, clean_counter_source_gen1()),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 ok = beamtalk_xref:register_class(
                     'LoaderShapeCleanDashboard', clean_dashboard_spawn_with_xref()
@@ -249,7 +255,9 @@ adding_an_unrelated_field_with_no_stale_dependents_still_announces_test_() ->
                 %% included) and re-checks clean — checked_owners is
                 %% non-empty, findings is empty.
                 ok = file:write_file(Path, clean_counter_source_gen2()),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(Path, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Event = beamtalk_test_recheck_fixtures:receive_reload_check_announcement(),
                 ?assertEqual(<<"LoaderShapeCleanCounter">>, maps:get(changedClass, Event)),
@@ -332,7 +340,9 @@ skipped_candidate_shape_change_marks_existing_finding_stale_test_() ->
                 %% nothing to diff against yet.
                 ok = file:write_file(Path, skipped_counter_source_gen1()),
                 State0 = beamtalk_repl_state:new(),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, State0, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% Register the dependent via xref only — no
                 %% `set_class_source/2`, so it stays a `skipped` outcome
@@ -369,7 +379,9 @@ skipped_candidate_shape_change_marks_existing_finding_stale_test_() ->
                 %% `skipped`, not `ok` — it must never reach
                 %% `checked_owners`.
                 ok = file:write_file(Path, skipped_counter_source_gen2()),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(Path, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 %% The shape re-check runs asynchronously on
                 %% `beamtalk_workspace_shape_recheck_worker`'s single-cast
@@ -413,7 +425,7 @@ skipped_candidate_shape_change_marks_existing_finding_stale_test_() ->
 %% End-to-end: ADR 0123 §4 shape-reload findings (BT-3538)
 %%
 %% One test per row of the findings table, each driving a real class-body
-%% reload through `beamtalk_repl_loader:handle_load/2` twice and asserting
+%% reload through `beamtalk_repl_loader:handle_load/3` twice and asserting
 %% on the `'ShapeReloadFindingsCompleted'` push (`beamtalk_repl_loader:
 %% publish_reload_findings/2`) — the workspace-level counterpart to
 %% `beamtalk_shape_diff_tests`' pure per-row unit tests.
@@ -448,9 +460,13 @@ row1_dropped_without_bump_test_() ->
                         "  state: count :: Integer = 0\n"
                     >>,
                 ok = file:write_file(Path, Gen1),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = file:write_file(Path, Gen2),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(Path, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Event = receive_shape_reload_findings_announcement(),
                 ?assertEqual(<<"LoaderShapeRow1Counter">>, maps:get(class, Event)),
@@ -485,9 +501,13 @@ row2_added_only_test_() ->
                         "  state: name :: String = \"\"\n"
                     >>,
                 ok = file:write_file(Path, Gen1),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = file:write_file(Path, Gen2),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(Path, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Event = receive_shape_reload_findings_announcement(),
                 Finding = find_finding(added_only, maps:get(findings, Event)),
@@ -521,9 +541,13 @@ row3_bumped_without_migration_test_() ->
                         "  state: count :: Integer = 0\n"
                     >>,
                 ok = file:write_file(Path, Gen1),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = file:write_file(Path, Gen2),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(Path, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Event = receive_shape_reload_findings_announcement(),
                 Finding = find_finding(bumped_without_migration, maps:get(findings, Event)),
@@ -557,9 +581,13 @@ row4_version_decreased_test_() ->
                         "  state: count :: Integer = 0\n"
                     >>,
                 ok = file:write_file(Path, Gen1),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = file:write_file(Path, Gen2),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(Path, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Event = receive_shape_reload_findings_announcement(),
                 Finding = find_finding(version_decreased, maps:get(findings, Event)),
@@ -602,7 +630,9 @@ row5_instances_suspended_test_() ->
                         "    old bogusPrecheckSelector\n"
                     >>,
                 ok = file:write_file(Path, Gen1),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
                     "LoaderShapeRow5Counter spawn", state0()
@@ -610,7 +640,9 @@ row5_instances_suspended_test_() ->
                 [Pid] = beamtalk_runtime_api:all_instances('LoaderShapeRow5Counter'),
 
                 ok = file:write_file(Path, Gen2),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(Path, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
 
                 Event = receive_shape_reload_findings_announcement(),
                 ?assertEqual(<<"LoaderShapeRow5Counter">>, maps:get(class, Event)),
@@ -645,11 +677,13 @@ precheck_class_shape_flags_dropped_field_before_install_test_() ->
                         "  state: name :: String = \"\"\n"
                     >>,
                 ok = file:write_file(Path, Gen1),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = wait_for_shape_capture(<<"LoaderShapePrecheckCounter">>),
 
                 %% A pending edit that would drop `name` without bumping
-                %% shapeVersion — never installed via handle_load/2 at
+                %% shapeVersion — never installed via handle_load/3 at
                 %% all, unlike every other test in this module.
                 PendingSource =
                     <<
@@ -680,7 +714,7 @@ precheck_class_shape_flags_dropped_field_before_install_test_() ->
         ]}}.
 
 %% BT-3945: the product race behind the flaky precheck test above.
-%% `handle_load/2` only *casts* the install's shape capture to
+%% `handle_load/3` only *casts* the install's shape capture to
 %% `beamtalk_workspace_shape_recheck_worker`, so a precheck issued right
 %% after the load used to read `previous/1` before the capture ran and
 %% report `{ok, []}` ("no baseline"). This forces that interleaving
@@ -709,7 +743,9 @@ precheck_class_shape_waits_for_pending_capture_test_() ->
                 Worker = whereis(beamtalk_workspace_shape_recheck_worker),
                 ok = sys:suspend(Worker),
                 try
-                    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                        Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                    ),
                     %% Let the worker run again shortly: the precheck
                     %% below must block on the drain until then rather
                     %% than report "no baseline".
@@ -761,7 +797,9 @@ precheck_class_shape_reports_nothing_for_a_clean_edit_test_() ->
                         "  state: count :: Integer = 0\n"
                     >>,
                 ok = file:write_file(Path, Source),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = wait_for_shape_capture(<<"LoaderShapePrecheckCleanCounter">>),
 
                 {ok, Findings} = beamtalk_repl_loader_methods:precheck_class_shape(
@@ -793,7 +831,9 @@ precheck_class_shape_does_not_leak_atoms_test_() ->
                         "  state: name :: String = \"\"\n"
                     >>,
                 ok = file:write_file(Path, Source),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = wait_for_shape_capture(<<"LoaderShapePrecheckLeakCounter">>),
 
                 PendingSource =
@@ -852,7 +892,9 @@ precheck_class_shape_leaves_the_live_class_untouched_test_() ->
                         "  count -> Integer => self.count\n"
                     >>,
                 ok = file:write_file(Path, Source),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = wait_for_shape_capture(<<"LoaderShapePrecheckLiveCounter">>),
                 ClassName = 'LoaderShapePrecheckLiveCounter',
                 ClassPid = beamtalk_class_registry:whereis_class(ClassName),
@@ -918,7 +960,9 @@ concurrent_prechecks_each_see_their_own_pending_source_test_() ->
                         "  state: name :: String = \"\"\n"
                     >>,
                 ok = file:write_file(Path, Source),
-                {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, state0()),
+                {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = wait_for_shape_capture(<<"LoaderShapePrecheckConcurrent">>),
                 Dropping =
                     <<
@@ -1010,13 +1054,17 @@ precheck_class_shape_does_not_false_positive_on_shadowed_ancestor_field_test_() 
                         "  state: count :: Integer = 0\n"
                     >>,
                 ok = file:write_file(SuperPath, SuperSource),
-                {ok, _, State1} = beamtalk_repl_loader:handle_load(SuperPath, state0()),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    SuperPath, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = file:write_file(SubPath, SubSource),
-                {ok, _, _State2} = beamtalk_repl_loader:handle_load(SubPath, State1),
+                {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                    SubPath, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
                 ok = wait_for_shape_capture(<<"LoaderShapeAncestorSub">>),
 
                 %% Pending edit: drop the subclass's own `count` override
-                %% entirely — never installed via handle_load/2.
+                %% entirely — never installed via handle_load/3.
                 PendingSource =
                     <<"LoaderShapeAncestorSuper subclass: LoaderShapeAncestorSub\n">>,
                 {ok, Findings} = beamtalk_repl_loader_methods:precheck_class_shape(

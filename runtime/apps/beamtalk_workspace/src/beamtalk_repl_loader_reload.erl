@@ -77,65 +77,6 @@ verify_class_present(ExpectedClassName, ClassNames, Path) ->
         false -> {error, {class_not_found, ExpectedClassName, Path, DefinedNames}}
     end.
 
-%% Load a protocol module without session state (stateless path).
-%% Used by reload_compile_and_load for load_files_stateless.
-%% `Opts` is `install_reload_result/3`'s: `source` is the protocol source
-%% tracked once the module is live.
--spec load_protocol_module_stateless(map(), string(), map()) -> {ok, [map()]} | {error, term()}.
-load_protocol_module_stateless(ProtocolInfo, Path, Opts) ->
-    #{binary := Binary, module_name := ModuleName, protocols := Protocols} = ProtocolInfo,
-    ProtocolClassNames = [
-        #{name => binary_to_list(P), superclass => "Object"}
-     || P <- Protocols
-    ],
-    %% ADR 0157 A1b: the load, activation and protocol-source tracking are one
-    %% journaled install.
-    Step0 = #{
-        module => ModuleName,
-        classes => ProtocolClassNames,
-        binary => Binary,
-        source_path => Path,
-        sources => []
-    },
-    Step =
-        case maps:find(source, Opts) of
-            {ok, Source} ->
-                Step0#{
-                    track => fun() ->
-                        beamtalk_repl_loader_support:track_protocol_source(
-                            ProtocolInfo, Source, Path
-                        )
-                    end
-                };
-            error ->
-                Step0
-        end,
-    case
-        beamtalk_workspace_install_journal:install(Step, fun(_Journal) ->
-            case
-                beamtalk_repl_loader_support:load_binary_scoped(
-                    ModuleName, Path, Binary, ProtocolClassNames
-                )
-            of
-                {module, ModuleName} -> {ok, []};
-                {error, _} = LoadError -> LoadError
-            end
-        end)
-    of
-        {ok, _Warnings} ->
-            {ok, ProtocolClassNames};
-        {activation_failed, {error, _} = ActivateError} ->
-            ActivateError;
-        {load_error, Reason} ->
-            ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(ProtocolClassNames),
-            case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
-                [{_ClassName, StructuredError} | _] ->
-                    {error, StructuredError};
-                [] ->
-                    {error, {load_error, Reason}}
-            end
-    end.
-
 %% Reload a class file without REPL session state.
 %% `BatchOpts` is `reload_class_file/3`'s batch compile option (or `#{}`).
 -spec reload_class_file_impl(string(), atom() | undefined, map()) ->
@@ -202,7 +143,7 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
     %% `Workspace load:` whose `uses:` names a protocol defined in a
     %% *different*, already-loaded file reported "unknown protocol" even
     %% though the exact same two files load fine one after another via
-    %% `:load`/`beamtalk_repl_loader:handle_load/2`. `compile_reload_source/5`
+    %% `:load`/`beamtalk_repl_loader:handle_load/3`. `compile_reload_source/5`
     %% already carries this merge for the reload-fanout's own recompile of a
     %% protocol's users (see that arity's doc); this reuses it for every
     %% caller instead of only that one.
@@ -368,7 +309,7 @@ install_reload_result(Compiled, Path) ->
 -spec install_compiled(compiled_reload(), string(), #{source => string()}) ->
     {ok, [map()]} | {error, term()}.
 install_compiled({ok, protocol_definition, ProtocolInfo}, Path, Opts) ->
-    load_protocol_module_stateless(ProtocolInfo, Path, Opts);
+    beamtalk_repl_loader_support:install_protocol(ProtocolInfo, Path, Opts);
 install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
     %% ADR 0105 Phase 2: see load_class_module/3's identical
     %% comment. Covers every caller of this helper: reload_class_file_impl/2
@@ -390,28 +331,9 @@ install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
             {ok, Source} <- [maps:find(source, Opts)]
         ]
     },
-    case
-        beamtalk_workspace_install_journal:install(Step, fun(Journal) ->
-            beamtalk_repl_loader_support:load_class_binary(
-                ModuleName, Path, Binary, ClassNames, Journal
-            )
-        end)
-    of
-        {ok, _Warnings} ->
-            {ok, ClassNames};
-        {activation_failed, {error, _} = ActivateError} ->
-            ActivateError;
-        {load_error, Reason} ->
-            %% BT-3722: surface a structured refusal (e.g. `abi_mismatch`)
-            %% parked during the module's `-on_load` instead of `on_load_failure`.
-            case
-                beamtalk_runtime_api:drain_pending_load_errors_by_names(
-                    beamtalk_repl_loader_support:class_name_atoms(ClassNames)
-                )
-            of
-                [{_ClassName, StructuredError} | _] -> {error, StructuredError};
-                [] -> {error, {load_error, Reason}}
-            end
+    case beamtalk_repl_loader_support:install_step(Step, #{}) of
+        {ok, _Warnings} -> {ok, ClassNames};
+        {error, _} = Error -> Error
     end.
 
 %% `compile_reload_source/4,5` under the module name `compute_package_module_name/1`
