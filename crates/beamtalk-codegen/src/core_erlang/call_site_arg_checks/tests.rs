@@ -192,6 +192,19 @@ fn a_non_literal_receiver_is_named_by_its_class_not_block() {
                 "{body}: names Block for a non-block receiver:\n{code}"
             );
         }
+        // The loop's body is checked at entry, as the callee would, before
+        // the condition runs: a zero-iteration loop still reports it.
+        let code = compile("x whileTrue: y");
+        // The loop sits in the `true` clause of the check's `case`, whose
+        // `false` clause raises: the test precedes the loop.
+        let loop_start = code.find("letrec").expect("loop");
+        let raise = code.find("'raise_arg_type'(").expect("raise");
+        let before = &code[..loop_start];
+        assert!(
+            before.contains("'is_function'(") && before.ends_with("<'true'> when 'true' -> "),
+            "loop is not guarded at entry:\n{code}"
+        );
+        assert!(loop_start < raise, "{code}");
         // A literal block receiver is exactly a `Block`, named directly.
         let code = compile("[1] ensure: y");
         assert!(
