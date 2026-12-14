@@ -2381,7 +2381,7 @@ fn bare_equals_is_not_an_operator() {
     assert_eq!(
         diag.hint.as_deref(),
         Some(
-            "'=' is not an operator in Beamtalk; use '=:=' for value equality or '==' for reference equality"
+            "'=' is not an operator in Beamtalk; use '=:=' for strict equality or '==' for loose (numeric-coercing) equality"
         )
     );
 }

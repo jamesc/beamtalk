@@ -927,7 +927,7 @@ Each item says what changed and what to do. The raw entries further down carry t
   - Do: use the named constructors (`DateTime now`, `DateTime fromString:`, …).
 - **The bare `=` equality alias is gone.**
   - Changed: `x = y` is a parse error (the `state: n = 0` default separator is unaffected).
-  - Do: use `=:=` for value equality or `==` for reference equality.
+  - Do: use `=:=` for strict equality or `==` for loose (numeric-coercing) equality.
 - **`inspect` answers an `Inspector`, not a `String`.**
   - Changed: `anObject inspect` is now a navigable `Inspector`; the debug string is `printString`.
   - Do: replace `inspect` used as a string (`++`, interpolation) with `printString`; the `inspect_in_string_position` lint finds these.

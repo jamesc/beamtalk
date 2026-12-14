@@ -37,7 +37,7 @@ nil class
 // IDENTITY COMPARISON (==)
 // ===========================================================================
 //
-// `==` tests object identity (reference equality)
+// `==` is loose equality (`5 == 5.0` is true); `=:=` is strict equality
 // For primitives, this is value equality since they're immutable
 
 // Integer identity

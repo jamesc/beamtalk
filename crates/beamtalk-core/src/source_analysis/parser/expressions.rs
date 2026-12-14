@@ -1411,7 +1411,7 @@ impl Parser {
                 let message: EcoString = "Unexpected token: expected expression, found =".into();
                 self.diagnostics.push(
                     Diagnostic::error(message.clone(), span).with_hint(
-                        "'=' is not an operator in Beamtalk; use '=:=' for value equality or '==' for reference equality",
+                        "'=' is not an operator in Beamtalk; use '=:=' for strict equality or '==' for loose (numeric-coercing) equality",
                     ),
                 );
                 Expression::Error { message, span }
