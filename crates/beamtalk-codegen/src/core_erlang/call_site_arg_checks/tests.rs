@@ -56,10 +56,6 @@ const EMITTERS: &[(&str, &str)] = &[
         "'raise_arg_type'('Integer', '%', 1, 'other', 'Number', ",
     ),
     (
-        "x ** y",
-        "'raise_arg_type'('Float', '**', 1, 'other', 'Number', ",
-    ),
-    (
         "x ++ y",
         "'raise_arg_type'('List', '++', 1, 'other', 'List', ",
     ),
@@ -83,10 +79,14 @@ const EMITTERS: &[(&str, &str)] = &[
 
 #[test]
 fn an_empty_allowlist_emits_no_check() {
-    for (body, _) in EMITTERS {
-        let code = compile(body);
-        assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");
-    }
+    // An explicit empty list, not the shipped one: `Integer` and `Float` are
+    // on the shipped allowlist now (BT-6188), so `%` would check there.
+    crate::core_erlang::fault::with_argument_guard_classes(&[], || {
+        for (body, _) in EMITTERS {
+            let code = compile(body);
+            assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");
+        }
+    });
 }
 
 #[test]
@@ -119,12 +119,18 @@ fn unchecked_and_unused_parameters_get_no_call_site_check() {
         let code = compile("x detect: [:e | e] ifNone: y");
         assert!(!code.contains("raise_arg_type"), "{code}");
         // `respondsTo:`, `hasField:` and equality are unchecked (Rule B, §9).
+        //
+        // `Integer`/`Float` `**` is `@unchecked` until its wording pass
+        // (BT-6189, ADR 0160 decision 10): its hand-written check keeps its
+        // message and frame line. Remove it from this list, and put the
+        // `Float ** ` row back in `EMITTERS`, when that marker goes.
         for body in [
             "x respondsTo: y",
             "x hasField: y",
             "x =:= y",
             "x =/= y",
             "x /= y",
+            "x ** y",
         ] {
             let code = compile(body);
             assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");

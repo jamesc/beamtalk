@@ -250,9 +250,10 @@ mod registry {
     /// Runs `body` with `classes` standing in for the compiled-in
     /// `argument_guard_classes.txt`, restoring the previous list afterwards.
     ///
-    /// The shipped allowlist is empty and no real class may be put on it by
-    /// a test, so the prologue's shape and behaviour are proved on a test
-    /// class named here. Only this thread sees it.
+    /// A test never edits the shipped allowlist: the prologue's shape and
+    /// behaviour are proved on the classes named here, whatever the shipped
+    /// list holds (an empty list proves "no class guarded"). Only this thread
+    /// sees it.
     pub fn with_argument_guard_classes<T>(classes: &[&str], body: impl FnOnce() -> T) -> T {
         struct Restore(Option<Vec<String>>);
         impl Drop for Restore {

@@ -5,8 +5,8 @@
 //!
 //! The prologue is emitted from the method-head emitters, outside `ThreadedIr`,
 //! so ADR 0111's `verify()` does not see it; this module is its own check. The
-//! shipped allowlist is empty, so every test puts a test class on the list with
-//! [`fault::with_argument_guard_classes`].
+//! shipped allowlist is not a test input: every test puts its own class on the
+//! list with [`fault::with_argument_guard_classes`].
 //!
 //! * `.core` shape: a prologue is a chain of `case`s over total tests, each
 //!   failing arm one `raise_arg_type/6`, and **removing exactly that text gives
