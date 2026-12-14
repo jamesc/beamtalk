@@ -538,8 +538,8 @@ follows a compiled `has_method/1`'s own superclass delegation.
 `has_method/1`, which — for an actor class
 (`SuperclassDelegation::Dynamic`) — itself walks the live hierarchy and
 answers `true` for any *inherited* selector too, not just one this exact
-class defines. That breaks `beamtalk_dispatch:class_chain_step/6`'s
-per-node-probe contract: `class_chain_step` does its own node-by-node
+class defines. That breaks `beamtalk_dispatch:compute_step/2`'s
+per-node-probe contract: `compute_step` does its own node-by-node
 ancestor walk on top of the per-level answer, and expects that answer to mean
 "does *this* class define `Selector`" so it can attribute `MethodOwner`
 correctly and invoke the right class's `dispatch/4`. Calling `has_method/2`
@@ -1520,27 +1520,6 @@ ownership when there is no session context to fall back to (tier 1).
 %% (`beamtalk_class_dispatch:try_class_chain_fallthrough/3`), so the send
 %% raises does_not_understand like any selector the class does not understand.
 dispatch_class_method(Selector, Args, From, State, Restore) ->
-    dispatch_class_method_lookup(Selector, Args, From, State, Restore).
-
--doc """
-Is `Selector` an instance-field reflection selector (`hasField:`,
-`clearField:`, `fieldAt:`, `fieldAt:put:`)? A class has no fields (ADR 0153
-decision 7), so a class object does not understand these unless it defines a
-class method of that name: the `Class` protocol fallthrough
-(`beamtalk_class_dispatch:try_class_chain_fallthrough/3`) and `respondsTo:`
-(`beamtalk_primitive:class_responds_to/2`) refuse them.
-""".
--spec is_field_reflection_selector(atom()) -> boolean().
-is_field_reflection_selector('hasField:') -> true;
-is_field_reflection_selector('clearField:') -> true;
-is_field_reflection_selector('fieldAt:') -> true;
-is_field_reflection_selector('fieldAt:put:') -> true;
-is_field_reflection_selector(_Selector) -> false.
-
--spec dispatch_class_method_lookup(
-    atom(), list(), {pid(), term()} | term(), #class_state{}, fun(() -> ok)
-) -> {reply, term(), #class_state{}} | {noreply, #class_state{}}.
-dispatch_class_method_lookup(Selector, Args, From, State, Restore) ->
     #class_state{
         class_methods = ClassMethods,
         instance_methods = InstanceMethods,
@@ -1566,6 +1545,21 @@ dispatch_class_method_lookup(Selector, Args, From, State, Restore) ->
         beamtalk_class_session:restore_dict_key(beamtalk_dispatch_caller_pid, PrevCaller),
         Restore()
     end.
+
+-doc """
+Is `Selector` an instance-field reflection selector (`hasField:`,
+`clearField:`, `fieldAt:`, `fieldAt:put:`)? A class has no fields (ADR 0153
+decision 7), so a class object does not understand these unless it defines a
+class method of that name: the `Class` protocol fallthrough
+(`beamtalk_class_dispatch:try_class_chain_fallthrough/3`) and `respondsTo:`
+(`beamtalk_primitive:class_responds_to/2`) refuse them.
+""".
+-spec is_field_reflection_selector(atom()) -> boolean().
+is_field_reflection_selector('hasField:') -> true;
+is_field_reflection_selector('clearField:') -> true;
+is_field_reflection_selector('fieldAt:') -> true;
+is_field_reflection_selector('fieldAt:put:') -> true;
+is_field_reflection_selector(_Selector) -> false.
 
 -spec caller_pid({pid(), term()} | term()) -> pid() | undefined.
 caller_pid({CallerPid, _Tag}) when is_pid(CallerPid) -> CallerPid;
