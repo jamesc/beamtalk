@@ -257,7 +257,9 @@ TestCase subclass: JsonMappingTest
     self assert: kind equals: #user_error
 
   testConverterErrorKeepsCustomErrorClassAndKind =>
-    rawKind := [JsonMappedConverterError signal: "bad"] on: Error do: [:e | e kind]
+    rawKind := [
+      JsonMappedConverterError signal: "bad"
+    ] on: Error do: [:e | e kind]
     m := JsonMapping new
       |> mapField: #seq
          to: "n"
