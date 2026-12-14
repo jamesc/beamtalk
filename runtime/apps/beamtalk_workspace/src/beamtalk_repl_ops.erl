@@ -497,21 +497,15 @@ route(Op, Params, Msg, SessionPid) ->
     end.
 
 %% The one required-param check (BT-6243): each op's required params are the
-%% table's `params`. A param is missing when its key is absent or `null`
-%% (`undefined` from a dist-attached caller); an empty or wrongly typed value is
-%% present, and the handler judges it.
+%% table's `params`. A param is missing when its key is absent; a value that is
+%% empty, `null` or of the wrong type is present, and the handler judges it.
 -spec check_required(binary(), map()) -> ok | {error, #beamtalk_error{}}.
 check_required(Op, Params) ->
     {ok, Required} = beamtalk_repl_op_table:required(Op),
-    case [Key || Key <- Required, is_missing(maps:get(Key, Params, undefined))] of
+    case beamtalk_repl_params:absent(Params, Required) of
         [] -> ok;
         [Key | _] -> {error, missing_parameter(Op, Key)}
     end.
-
--spec is_missing(term()) -> boolean().
-is_missing(undefined) -> true;
-is_missing(null) -> true;
-is_missing(_Value) -> false.
 
 -doc """
 The one `missing_parameter` error (BT-6243): op `Op` was sent without its

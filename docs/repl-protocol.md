@@ -1423,7 +1423,7 @@ refusal.
 ### Missing required parameters
 
 Each op declares its required params in the op table (`params` in the
-`describe` reply). A request that omits one, or sends it as `null`, is refused
+`describe` reply). A request that omits one is refused
 before the op runs, with one error kind for every op, `missing_parameter` (BT-6243).
 The reply names the op and the parameter as fields, so a client does not parse
 the text:

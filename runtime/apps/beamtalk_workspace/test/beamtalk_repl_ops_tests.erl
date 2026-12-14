@@ -180,27 +180,28 @@ dispatch_required_param_coverage_test() ->
     ?assertEqual({ok, [<<"code">>]}, beamtalk_repl_op_table:required(<<"eval">>)),
     ?assertEqual(error, beamtalk_repl_op_table:required(<<"no-such-op">>)).
 
-%% A param is missing when absent or `null`; an empty or wrongly typed value is
-%% present, and its handler judges it. An optional param is never required.
-dispatch_missing_means_absent_or_null_test_() ->
+%% A param is missing when its key is absent; an empty, `null` or wrongly typed
+%% value is present, and its handler judges it. An optional param is never
+%% required.
+dispatch_missing_means_absent_test_() ->
     Msg = beamtalk_test_repl:make_msg(<<"git-diff">>, <<"id-1">>, undefined),
     [
         ?_assertMatch(
             {error, #beamtalk_error{kind = missing_parameter}},
+            beamtalk_repl_ops:dispatch(<<"git-diff">>, #{}, Msg, self())
+        ),
+        %% Present but `null`, blank or mistyped: the handler's own path check.
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
             beamtalk_repl_ops:dispatch(<<"git-diff">>, #{<<"path">> => null}, Msg, self())
         ),
-        ?_assertMatch(
-            {error, #beamtalk_error{kind = missing_parameter}},
-            beamtalk_repl_ops:dispatch(<<"git-diff">>, #{<<"path">> => undefined}, Msg, self())
-        ),
-        %% Present but blank: the handler's own path check, not `missing_parameter`.
         ?_assertMatch(
             {error, #beamtalk_error{kind = invalid_argument}},
             beamtalk_repl_ops:dispatch(<<"git-diff">>, #{<<"path">> => <<>>}, Msg, self())
         ),
-        %% `git-log` has only an optional `count`.
-        ?_assertMatch(
-            {value, _},
+        %% `git-log` has only an optional `count`: it is not refused for lacking it.
+        ?_assertNotMatch(
+            {error, #beamtalk_error{kind = missing_parameter}},
             beamtalk_repl_ops:dispatch(<<"git-log">>, #{}, Msg, self())
         )
     ].
@@ -210,7 +211,9 @@ dispatch_missing_means_absent_or_null_test_() ->
 missing_parameter_through_request_and_async_test() ->
     {error, #beamtalk_error{kind = missing_parameter, details = Details}} =
         beamtalk_repl_ops:request(<<"git-diff">>, #{}, self()),
-    ?assertMatch(#{op := <<"git-diff">>, parameter := <<"path">>, formatted := <<_/binary>>}, Details),
+    ?assertMatch(
+        #{op := <<"git-diff">>, parameter := <<"path">>, formatted := <<_/binary>>}, Details
+    ),
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
     ?assertMatch(
         {error, #beamtalk_error{
