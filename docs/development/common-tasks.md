@@ -244,7 +244,7 @@ instance someMethod
 42 class
 // => Integer
 
-'hello' == 'hello'
+"hello" == "hello"
 // => true
 
 // ⚠️ NON-DETERMINISTIC - Can't match exact PID
