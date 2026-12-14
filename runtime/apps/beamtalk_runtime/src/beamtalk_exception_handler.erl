@@ -995,6 +995,9 @@ dispatch('pass', [], #{erlang_class := Class} = Self) ->
 dispatch('pass', [], Self) ->
     %% Never caught (e.g. a fresh `Exception new`) — behaves exactly like signal.
     signal_instance(Self);
+dispatch('signal:', [Message], #{error := #beamtalk_error{} = Error}) ->
+    %% BT-6198: re-signalling a caught exception keeps its kind and class.
+    resignal_message(Message, Error);
 dispatch('signal:', [Message], #{?BT_CLASS_TAG_KEY := ClassName}) ->
     %% Preserve exception class name from the signaling object
     signal_message(Message, ClassName).
@@ -1289,25 +1292,42 @@ signal_message(Message, ExceptionClass) ->
     signal_message(Message, ExceptionClass, #{}).
 
 -spec signal_message(term(), atom(), map()) -> no_return().
-signal_message({beamtalk_string, _} = Message, ExceptionClass, Details) ->
-    %% BT-4170: a `String` message stores tagged, as-is.
+signal_message(Message, ExceptionClass, Details) ->
     Error = #beamtalk_error{
         kind = class_to_kind(ExceptionClass),
         class = ExceptionClass,
         selector = undefined,
-        message = Message,
+        message = to_message(Message),
         hint = undefined,
         details = Details
     },
-    raise_signal(Error);
-signal_message(Message, ExceptionClass, Details) when is_binary(Message) ->
-    signal_message(beamtalk_primitive:string_from_binary(Message), ExceptionClass, Details);
-signal_message(Message, ExceptionClass, Details) when is_atom(Message) ->
-    signal_message(atom_to_binary(Message, utf8), ExceptionClass, Details);
-signal_message(Message, ExceptionClass, Details) ->
-    signal_message(
-        beamtalk_error:chars_to_binary(io_lib:format("~tp", [Message])), ExceptionClass, Details
-    ).
+    raise_signal(Error).
+
+-doc """
+Normalise a signal message to the tagged `String` a `#beamtalk_error{}` stores
+(BT-4170): a tagged string as-is, a binary or atom converted, anything else
+rendered with `~tp`.
+""".
+-spec to_message(term()) -> {beamtalk_string, binary()}.
+to_message({beamtalk_string, _} = Message) ->
+    Message;
+to_message(Message) when is_binary(Message) ->
+    beamtalk_primitive:string_from_binary(Message);
+to_message(Message) when is_atom(Message) ->
+    to_message(atom_to_binary(Message, utf8));
+to_message(Message) ->
+    to_message(beamtalk_error:chars_to_binary(io_lib:format("~tp", [Message]))).
+
+-doc """
+Re-signal a caught exception with a new message (`e signal: msg`, BT-6198).
+
+The caught `#beamtalk_error{}` is kept whole (kind, class, selector, hint,
+details), so a handler for the original error still matches. Rebuilding it
+from the class name alone would lose any kind `class_to_kind/1` cannot derive.
+""".
+-spec resignal_message(term(), #beamtalk_error{}) -> no_return().
+resignal_message(Message, #beamtalk_error{} = Error) ->
+    raise_signal(Error#beamtalk_error{message = to_message(Message)}).
 
 -doc """
 Raise a new exception from a class instance without a message.

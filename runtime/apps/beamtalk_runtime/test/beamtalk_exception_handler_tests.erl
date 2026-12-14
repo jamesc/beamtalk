@@ -749,6 +749,25 @@ class_to_kind_runtime_error_falls_back_to_signal_test() ->
     ?assertEqual(signal, beamtalk_exception_handler:class_to_kind('RuntimeError')).
 
 %%% ===================================================================
+%%% dispatch signal: on a caught exception keeps its kind (BT-6198)
+%%% ===================================================================
+
+resignal_keeps_kind_that_class_to_kind_cannot_derive_test() ->
+    Error = beamtalk_error:new(user_error, 'Error'),
+    Wrapped = beamtalk_exception_handler:ensure_wrapped(error, Error, []),
+    ?assertEqual(signal, beamtalk_exception_handler:class_to_kind('Error')),
+    Caught =
+        try
+            beamtalk_exception_handler:dispatch('signal:', [<<"again">>], Wrapped)
+        catch
+            error:Raised -> Raised
+        end,
+    #{error := Resignalled} = Caught,
+    ?assertEqual(user_error, Resignalled#beamtalk_error.kind),
+    ?assertEqual('Error', Resignalled#beamtalk_error.class),
+    ?assertEqual({beamtalk_string, <<"again">>}, Resignalled#beamtalk_error.message).
+
+%%% ===================================================================
 %%% ensure_wrapped/3 — future_rejected unwrapping
 %%% ===================================================================
 

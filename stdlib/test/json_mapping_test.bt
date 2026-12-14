@@ -242,6 +242,34 @@ TestCase subclass: JsonMappingTest
     ] on: Error do: [:e | e kind]
     self assert: kind equals: rawKind
 
+  // BT-6198: `self error:` is a `user_error`, which the runtime cannot derive
+  // from the class name alone; re-signalling must keep the caught kind.
+  testConverterErrorKeepsUserErrorKind =>
+    rawKind := [self error: "boom"] on: Error do: [:e | e kind]
+    m := JsonMapping new
+      |> mapField: #seq
+         to: "n"
+         using: [:v | self error: "boom"]
+    kind := [
+      m encode: (JsonMappedEvent eventType: #x seq: 1)
+    ] on: Error do: [:e | e kind]
+    self assert: kind equals: rawKind
+    self assert: kind equals: #user_error
+
+  testConverterErrorKeepsCustomErrorClassAndKind =>
+    rawKind := [JsonMappedConverterError signal: "bad"] on: Error do: [:e | e kind]
+    m := JsonMapping new
+      |> mapField: #seq
+         to: "n"
+         using: [:v | JsonMappedConverterError signal: "bad"]
+    caught := [
+      m encode: (JsonMappedEvent eventType: #x seq: 1)
+    ] on: JsonMappedConverterError do: [:e | e]
+    self assert: caught class equals: JsonMappedConverterError
+    self assert: caught kind equals: rawKind
+    self assert: (caught message includesSubstring: "bad") equals: true
+    self assert: (caught message includesSubstring: "converter for field") equals: true
+
   testSymbolWireKeyStillEncodes =>
     m := JsonMapping new withEntries: #(#{
       #field => #seq,
