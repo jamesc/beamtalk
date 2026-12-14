@@ -375,8 +375,7 @@ live_registry_test_() ->
                 ?assertMatch(<<"== Integer class ==", _/binary>>, H),
                 ?assertEqual(nomatch, binary:match(H, <<"== Integer < ">>))
             end},
-            {"help:selector: on a metaclass object looks at the class side only (BT-6184)",
-                fun() ->
+            {"help:selector: on a metaclass object looks at the class side only (BT-6184)", fun() ->
                     Pid = beamtalk_class_registry:whereis_class('Integer'),
                     Meta = beamtalk_class_object:new_meta('Integer', Pid),
                     %% `+` is an instance method of Integer, not a class method.
