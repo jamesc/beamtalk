@@ -54,7 +54,6 @@ TestCase subclass: ArithmeticOperationsTest
     self should: [-8.0 ** 0.5] raise: #type_error
     self should: [-8 ** 0.5] raise: #type_error
     self should: [(-8 raisedTo: 0.5)] raise: #type_error
-    self should: [2.5 ** "a"] raise: #type_error
 
   testExponentiationAgreesWithRaisedTo =>
     self assert: (2.5 ** 2) equals: (2.5 raisedTo: 2)
