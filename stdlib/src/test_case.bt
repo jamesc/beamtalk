@@ -270,6 +270,7 @@ Value subclass: TestCase
   /// assertion.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// value := self assertOk: (Result ok: 42)
   /// self assert: value equals: 42

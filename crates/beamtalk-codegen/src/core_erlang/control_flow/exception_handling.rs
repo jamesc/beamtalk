@@ -624,10 +624,24 @@ impl CoreErlangGenerator {
             handler_apply,
         );
 
+        // ADR 0160 §2a: the handler is checked, once bound, before the
+        // protected block runs. The receiver is the block being protected,
+        // so the check keys on `Block`.
+        let catch_boundary = if Self::extract_block_literal(handler).is_none() {
+            self.with_call_site_arg_checks(
+                "Block",
+                "on:do:",
+                None,
+                &[(1, &handler_var)],
+                catch_boundary,
+            )
+        } else {
+            catch_boundary
+        };
         Ok(Lowered::Value(docvec![
             form::let_prefix(leaf::var(block_var.clone()), receiver_code),
             form::let_prefix(leaf::var(ex_class_term.clone()), ex_class_code),
-            form::let_prefix(leaf::var(handler_var), handler_code),
+            form::let_prefix(leaf::var(handler_var.clone()), handler_code),
             catch_boundary
         ]))
     }

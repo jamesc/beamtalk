@@ -7,10 +7,12 @@
 //! **DDD Context:** CLI / Test System
 //!
 //! One definition of "a documented example" serves every doc surface that is
-//! run as a test. `beamtalk test-docs` uses it for Markdown pages; the stdlib
-//! `///` doc-comment examples (BT-6176) are meant to reuse
-//! [`extract_blocks`], [`SkipMarker`] and [`parse_units`] unchanged, which is
-//! why the helpers accept a leading `///` or `//!` on every line.
+//! run as a test. `beamtalk test-docs` uses it for Markdown pages and, with
+//! `--doc-comments`, for the stdlib `///` examples (BT-6176): the same
+//! [`extract_blocks`], [`SkipMarker`] and [`parse_units`], with a leading `///`
+//! or `//!` removed from every line first ([`Source::DocComments`]). In a doc
+//! comment the marker is `/// <!-- btskip: reason -->` on the line before the
+//! fence.
 //!
 //! ## What a block is
 //!
@@ -37,6 +39,7 @@
 
 use crate::commands::util::find_assertion_marker_pos;
 use beamtalk_core::source_analysis::{entry_line, is_input_complete, leaves_string_open};
+use miette::Result;
 
 /// The tag that introduces a not-run reason inside the marker comment.
 const SKIP_TAG: &str = "btskip";
@@ -72,14 +75,8 @@ pub(crate) enum Source {
     /// inside a ` ```text ` fence is not mistaken for a block.
     Markdown,
     /// Doc comments in a `.bt` file: every line carries a `///` or `//!` prefix
-    /// that is removed first (BT-6176).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the stdlib `///` example runner (BT-6176) constructs it"
-        )
-    )]
+    /// that is removed first (BT-6176). A line without the prefix ends the
+    /// comment, so a fence still open there is unterminated.
     DocComments,
 }
 
@@ -110,14 +107,30 @@ fn is_beamtalk_fence(line: &str, source: Source) -> bool {
     t == "```beamtalk" || t == "``` beamtalk"
 }
 
+/// `true` when `line` is a `///` or `//!` doc-comment line.
+fn is_doc_line(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("///") || t.starts_with("//!")
+}
+
 /// Extract every ` ```beamtalk ` block of `content`, with its not-run marker.
 ///
-/// The marker is the last non-blank line before the fence.
-pub(crate) fn extract_blocks(content: &str, source: Source) -> Vec<DocBlock> {
+/// The marker is the last non-blank line before the fence. A fence that is
+/// never closed (end of file, or for doc comments the end of the comment) is an
+/// error naming `file` and the fence's line, so a stray fence can never silently
+/// drop an example.
+pub(crate) fn extract_blocks(content: &str, source: Source, file: &str) -> Result<Vec<DocBlock>> {
     let mut blocks = Vec::new();
     let mut current: Option<DocBlock> = None;
     let mut prev_nonblank = "";
     for (idx, line) in content.lines().enumerate() {
+        if source == Source::DocComments
+            && current.is_some()
+            && !is_doc_line(line)
+            && !line.trim().is_empty()
+        {
+            break; // the comment ended inside the fence: reported below
+        }
         let stripped = strip_doc_prefix(line, source);
         if let Some(block) = current.as_mut() {
             if stripped.starts_with("```") {
@@ -126,7 +139,9 @@ pub(crate) fn extract_blocks(content: &str, source: Source) -> Vec<DocBlock> {
                 block.text.push_str(stripped_code_line(line, source));
                 block.text.push('\n');
             }
-        } else if is_beamtalk_fence(line, source) {
+        } else if (source == Source::Markdown || is_doc_line(line))
+            && is_beamtalk_fence(line, source)
+        {
             current = Some(DocBlock {
                 first_line: idx + 2,
                 text: String::new(),
@@ -137,7 +152,14 @@ pub(crate) fn extract_blocks(content: &str, source: Source) -> Vec<DocBlock> {
             prev_nonblank = line;
         }
     }
-    blocks
+    if let Some(open) = current {
+        miette::bail!(
+            "{file}:{}: unterminated ```beamtalk fence: the closing ``` is missing, so the block \
+             would be silently dropped",
+            open.first_line - 1
+        );
+    }
+    Ok(blocks)
 }
 
 /// A code line inside a block, minus a `/// ` doc-comment prefix for doc comments.
@@ -359,7 +381,7 @@ mod tests {
     #[test]
     fn extract_blocks_attaches_the_marker_to_the_next_fence() {
         let md = "<!-- btskip: why -->\n\n```beamtalk\n1\n```\n\n```beamtalk\n2\n```\n";
-        let blocks = extract_blocks(md, Source::Markdown);
+        let blocks = extract_blocks(md, Source::Markdown, "t.md").unwrap();
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].skip.as_ref().unwrap().reason, "why");
         assert!(blocks[1].skip.is_none());
@@ -368,20 +390,64 @@ mod tests {
 
     #[test]
     fn extract_blocks_ignores_other_languages() {
-        assert!(extract_blocks("```erlang\nfoo.\n```\n", Source::Markdown).is_empty());
+        assert!(
+            extract_blocks("```erlang\nfoo.\n```\n", Source::Markdown, "t.md")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
     fn extract_blocks_strips_doc_comment_prefix() {
         let src = "/// ```beamtalk\n/// 1 + 1  // => 2\n/// ```\n";
-        let blocks = extract_blocks(src, Source::DocComments);
+        let blocks = extract_blocks(src, Source::DocComments, "t.bt").unwrap();
         assert_eq!(blocks[0].text, "1 + 1  // => 2\n");
     }
 
     #[test]
     fn extract_blocks_in_markdown_ignores_a_doc_comment_example_in_a_text_fence() {
         let md = "```text\n/// ```beamtalk\n/// 1 + 1  // => 2\n/// ```\n```\n";
-        assert!(extract_blocks(md, Source::Markdown).is_empty());
+        assert!(
+            extract_blocks(md, Source::Markdown, "t.md")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unterminated_fence_is_an_error_naming_file_and_line() {
+        let err = extract_blocks("text\n```beamtalk\n1 + 1\n", Source::Markdown, "p.md")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("p.md:2"), "{err}");
+        assert!(err.contains("unterminated"), "{err}");
+    }
+
+    #[test]
+    fn doc_comment_fence_open_at_the_end_of_the_comment_is_an_error() {
+        let src = "/// ```beamtalk\n/// 1 + 1  // => 2\nObject subclass: Foo\n/// ```\n";
+        let err = extract_blocks(src, Source::DocComments, "foo.bt")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("foo.bt:1"), "{err}");
+    }
+
+    #[test]
+    fn doc_comment_mode_ignores_a_fence_outside_a_doc_comment() {
+        let src = "// ```beamtalk\n// 1\n// ```\n";
+        assert!(
+            extract_blocks(src, Source::DocComments, "t.bt")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn doc_comment_marker_precedes_the_fence() {
+        let src = "  /// <!-- btskip: BUG: x -->\n  /// ```beamtalk\n  /// 1  // => 2\n  /// ```\n";
+        let b = extract_blocks(src, Source::DocComments, "t.bt").unwrap();
+        assert_eq!(b[0].skip.as_ref().unwrap().reason, "BUG: x");
+        assert_eq!(b[0].first_line, 3);
     }
 
     #[test]

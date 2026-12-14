@@ -110,6 +110,7 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   /// Read one line from stdout. Blocks until a line is available. Returns nil at EOF.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `agent` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// line := agent readLine.   // => "hello" or nil
   /// ```
@@ -118,6 +119,7 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   /// Read one line from stdout with a timeout in milliseconds. Returns nil on timeout or EOF.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `agent` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// line := agent readLine: 5000.   // => String or nil
   /// ```
@@ -160,6 +162,7 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   /// Get the exit code. Returns nil if the subprocess is still running.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `agent` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// agent exitCode.   // => 0
   /// ```

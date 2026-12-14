@@ -67,6 +67,7 @@ impl CoreErlangGenerator {
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::Reject.selector(), 1)?;
         let wrapper_var = self.fresh_temp_var("temp");
+        let checked = Self::extract_block_literal(body).is_none();
 
         Ok(Lowered::Value(docvec![
             "let ",
@@ -79,17 +80,30 @@ impl CoreErlangGenerator {
             body_code,
             " in case call 'erlang':'is_list'(",
             leaf::var(list_var.clone()),
-            ") of <'true'> when 'true' -> let ",
-            leaf::var(wrapper_var.clone()),
-            " = fun (X) -> call 'erlang':'not'(",
-            // BT-4366: nested in the wrapper fun, so the apply carries the
-            // send's line itself.
-            self.annotate_current_send_call(docvec!["apply ", leaf::var(body_var.clone()), " (X)"]),
-            ") in call 'lists':'filter'(",
-            leaf::var(wrapper_var),
-            ", ",
-            leaf::var(list_var.clone()),
-            ") <'false'> when 'true' -> ",
+            ") of <'true'> when 'true' -> ",
+            self.list_arm_arg_checks(
+                Construct::Reject.selector(),
+                &body_var,
+                checked,
+                docvec![
+                    "let ",
+                    leaf::var(wrapper_var.clone()),
+                    " = fun (X) -> call 'erlang':'not'(",
+                    // BT-4366: nested in the wrapper fun, so the apply carries the
+                    // send's line itself.
+                    self.annotate_current_send_call(docvec![
+                        "apply ",
+                        leaf::var(body_var.clone()),
+                        " (X)"
+                    ]),
+                    ") in call 'lists':'filter'(",
+                    leaf::var(wrapper_var),
+                    ", ",
+                    leaf::var(list_var.clone()),
+                    ")"
+                ]
+            ),
+            " <'false'> when 'true' -> ",
             // BT-4366: the fallback send is nested in the list-type `case`, so the
             // call node carries the send's line itself.
             self.runtime_send_call(

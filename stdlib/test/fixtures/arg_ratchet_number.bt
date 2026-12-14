@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6209 (ADR 0160 decision 6, valid-value ratchet) fixture: a user numeric type
+// that implements the ADR 0116 reflected hooks. It stands in for `Number` in the
+// generated valid-value tests, so a generated argument check must not reject it.
+
+Value subclass: ArgRatchetNumber
+  field: amount :: Number = 0
+
+  /// The wrapped amount.
+  amount -> Number => self.amount
+
+  /// `5 + aNumber` (ADR 0116 reflected hook).
+  plusFromNumber: n :: Number -> ArgRatchetNumber =>
+    (ArgRatchetNumber new) withAmount: n + self.amount
+
+  /// `5 - aNumber`.
+  minusFromNumber: n :: Number -> ArgRatchetNumber =>
+    (ArgRatchetNumber new) withAmount: n - self.amount
+
+  /// `5 * aNumber`.
+  timesFromNumber: n :: Number -> ArgRatchetNumber =>
+    (ArgRatchetNumber new) withAmount: n * self.amount
+
+  /// `5 / aNumber`.
+  divFromNumber: n :: Number -> ArgRatchetNumber =>
+    (ArgRatchetNumber new) withAmount: n / self.amount

@@ -28,18 +28,19 @@
 /// ## Examples
 /// ```beamtalk
 /// view := Session current bindings
-/// view at: #x put: 99          // => 99  (session-local write, deferred)
-/// view at: #x                  // => the current value, or nil if absent
+/// view at: #x put: 99          // => 99  // session-local write, deferred
+/// view at: #x                  // => 99
 /// view includesKey: #x         // => true
-/// view keys                    // => #(#x)
+/// view keys                    // => #(x, view)  // `view` is bound in this session too
 /// view removeKey: #x           // => nil
-/// Workspace bindings at: #Transcript   // => the Transcript singleton
+/// Workspace bindings at: #Transcript   // => nil  // only user-registered bindings
 /// ```
 sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
 
   /// Return the value bound to `key`, or `nil` if absent.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on bindings (`x := 42`) set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current bindings at: #x              // => 42
   /// ```
@@ -78,6 +79,7 @@ sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
   /// `at:` for any key the latter accepts.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on bindings (`x := 42`) set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current bindings includesKey: #x     // => true
   /// ```
@@ -86,6 +88,7 @@ sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
   /// Return a list of all bound names (Symbols).
   ///
   /// ## Examples
+  /// <!-- btskip: depends on bindings (`x := 42`) set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current bindings keys                // => #(#x, #y)
   /// ```
@@ -94,6 +97,7 @@ sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
   /// Return a list of all bound values.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on bindings (`x := 42`) set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current bindings values              // => #(42, 99)
   /// ```
@@ -102,6 +106,7 @@ sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
   /// Return the number of bindings in this view.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on bindings (`x := 42`) set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current bindings size                // => 2
   /// ```
@@ -127,6 +132,7 @@ sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
   /// its `printString`, producing the same `#{#k => v}` syntax.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on bindings (`x := 42`) set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current bindings printString         // => "#{#x => 42}"
   /// ```

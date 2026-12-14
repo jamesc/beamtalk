@@ -15,6 +15,7 @@ HEADER = re.compile(
     r"^(?:(?:sealed|abstract|typed|internal|final|native)\s+)*"
     r"(?P<super>[A-Za-z_]\w*)(?:\([^)]*\))?\s+subclass:\s+(?P<name>\w+)"
 )
+UNCHECKED = re.compile(r"@unchecked\(\s*([A-Za-z_]\w*)\s*\)")
 MODS = {"class", "sealed", "internal", "private", "final", "abstract", "native"}
 
 
@@ -35,6 +36,8 @@ class Method:
     internal: bool = False
     file: str = ""
     line: int = 0
+    # parameters named by a method-level `@unchecked(param)` marker (ADR 0160 decision 9)
+    unchecked: frozenset = frozenset()
 
 
 def split_top(s, sep):
@@ -140,14 +143,17 @@ def parse_file(path):
                         if words[0] in ("internal", "private"):
                             internal = True
                         words.pop(0)
-                    parsed = parse_sig(" ".join(words))
+                    head_text = " ".join(words)
+                    unchecked = frozenset(UNCHECKED.findall(head_text))
+                    parsed = parse_sig(UNCHECKED.sub("", head_text).strip())
                     if parsed:
                         sel, params, ret = parsed
                         body = body.strip()
                         if not body and j + 1 < len(text):
                             body = text[j + 1].strip()
                         methods.append(
-                            Method(cls, sel, class_side, params, ret, body.startswith("@primitive"), internal, path.name, start + 1)
+                            Method(cls, sel, class_side, params, ret, body.startswith("@primitive"), internal, path.name, start + 1,
+                                   unchecked)
                         )
             i = j
         i += 1

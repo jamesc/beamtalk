@@ -21,6 +21,7 @@
 /// `Value`.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: `PriceChanged` is a placeholder class, not defined in the example -->
 /// ```beamtalk
 /// node := (AnnouncementNavigation default subscribersOf: PriceChanged) first
 /// node announcementClass   // => PriceChanged
@@ -46,6 +47,7 @@ sealed typed Value subclass: SubscriptionNode
   /// selector to a receiver, rather than evaluating a block).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node isSend   // => false
   /// ```
@@ -58,6 +60,7 @@ sealed typed Value subclass: SubscriptionNode
   /// `#SubscriptionNode<ActorSpawned #doOnce #Pid<0.200.0>>`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node printString
   ///   // => "#SubscriptionNode<PriceChanged #do #Pid<0.132.0>>"

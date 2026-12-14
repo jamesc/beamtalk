@@ -41,6 +41,7 @@ sealed typed Value subclass: ChangeEntry
   /// The monotonic sequence number assigned when the entry was logged.
   ///
   /// ## Examples
+  /// <!-- btskip: needs entries recorded in the workspace change log -->
   /// ```beamtalk
   /// (Workspace changes select: [:e | true]) first seq   // => _
   /// ```
@@ -52,6 +53,7 @@ sealed typed Value subclass: ChangeEntry
   /// responds to `class` (returning the metaclass).
   ///
   /// ## Examples
+  /// <!-- btskip: needs entries recorded in the workspace change log -->
   /// ```beamtalk
   /// (Workspace changes select: [:e | true]) first className   // => _
   /// ```
@@ -60,6 +62,7 @@ sealed typed Value subclass: ChangeEntry
   /// The patched selector (Symbol), or nil for new-class entries.
   ///
   /// ## Examples
+  /// <!-- btskip: needs entries recorded in the workspace change log -->
   /// ```beamtalk
   /// (Workspace changes select: [:e | true]) first selector   // => _
   /// ```
@@ -206,6 +209,7 @@ sealed typed Value subclass: ChangeEntry
   /// "Counter>>increment -> incrementBy (rename-method)".
   ///
   /// ## Examples
+  /// <!-- btskip: needs entries recorded in the workspace change log -->
   /// ```beamtalk
   /// (Workspace changes select: [:e | true]) first printString   // => _
   /// ```

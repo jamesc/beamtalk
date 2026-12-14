@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Doc-example fixture (BT-6176): the `Counter` actor the `///` examples in `stdlib/src` use as a
+// receiver. Loaded into every example's session by `just test-stdlib-docs`.
+Actor subclass: Counter
+  state: count :: Integer = 0
+
+  increment => self.count := self.count + 1
+  count => self.count

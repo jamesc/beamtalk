@@ -10,6 +10,7 @@
 /// Beamtalk blocks compile to Erlang funs.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: an endless loop, and a block that needs `self` -->
 /// ```beamtalk
 /// [2 + 3] value                // => 5
 /// [:x | x * 2] value: 3       // => 6
@@ -164,6 +165,7 @@ sealed typed Object subclass: Block
   /// `forkLinked` — compose `fork` + `monitor` instead.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// pid := [self stop] fork   // => Pid; the block runs in a new process
   /// ```

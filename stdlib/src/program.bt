@@ -49,6 +49,7 @@ sealed typed Object subclass: Program native: beamtalk_program
   /// `.app` is not on the code path (run `beamtalk build`).
   ///
   /// ## Examples
+  /// <!-- btskip: needs a program with a root package -->
   /// ```beamtalk
   /// Program package name
   /// // => "my_app"

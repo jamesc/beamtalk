@@ -76,6 +76,7 @@ Object subclass: Value
   /// cycle guard.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `ValuePoint` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// ValuePoint x: 3 y: 4        printString   // => "ValuePoint(x: 3, y: 4)"
   /// ValuePoint new              printString   // => "ValuePoint(x: 0, y: 0)"
