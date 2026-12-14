@@ -146,7 +146,7 @@ superclasses_losing_leaf_status_accepts_binary_superclass_test_() ->
 %% round trip only returns once every message enqueued ahead of it
 %% (including our `{leaf_change, _}` cast) has already been processed.
 wait_for_leaf_change_worker() ->
-    _ = sys:get_state(beamtalk_workspace_shape_recheck_worker),
+    ok = beamtalk_test_wait:sync(beamtalk_workspace_shape_recheck_worker),
     ok.
 
 %%====================================================================

@@ -54,7 +54,7 @@ refute_change(Pid) ->
 %% Block until the server has processed all casts up to this point (the cast
 %% queue is drained in order, so a sync call flushes prior casts).
 sync(_) ->
-    _ = sys:get_state(beamtalk_object_watch),
+    ok = beamtalk_test_wait:sync(beamtalk_object_watch),
     ok.
 
 %% Poll (bounded) until `Actor` leaves the watched table. Death cleanup is

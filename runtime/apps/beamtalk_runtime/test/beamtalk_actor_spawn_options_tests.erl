@@ -174,7 +174,7 @@ spawn_paths() ->
         {safe_spawn_monitored_async, fun() ->
             {ok, {Pid, MonRef}} = beamtalk_actor:safe_spawn_monitored_async(?CLASS_MOD, #{}),
             %% Wait until init has run so the process is an actor.
-            _ = sys:get_state(Pid),
+            ok = beamtalk_test_wait:sync(Pid),
             {Pid, fun() -> stop(Pid, MonRef) end}
         end},
         {safe_spawn_linked, fun() ->

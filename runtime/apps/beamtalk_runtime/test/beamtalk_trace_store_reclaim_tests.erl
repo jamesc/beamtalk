@@ -61,7 +61,7 @@ heir_exits_during_reclaim() ->
     {started, First} = beamtalk_test_boot:ensure_server(beamtalk_trace_store, [], #{unlink => true}),
     %% The first store dies: every table passes to the heir.
     ok = gen_server:stop(First),
-    _ = sys:get_state(Heir),
+    ok = beamtalk_test_wait:sync(Heir),
     ?assertEqual([{T, Heir} || T <- ?TABLES], [{T, ets:info(T, owner)} || T <- ?TABLES]),
     %% A second store starts while the heir cannot answer, so its first
     %% reclaim waits in the heir's mailbox; the heir then exits, as it does

@@ -83,7 +83,7 @@ wait_for_shape_capture(ClassNameBin) ->
 %% Block until `beamtalk_workspace_shape_recheck_worker` has handled every
 %% cast this process sent it (see `wait_for_shape_capture/1`).
 drain_shape_recheck_worker() ->
-    _ = sys:get_state(beamtalk_workspace_shape_recheck_worker),
+    ok = beamtalk_test_wait:sync(beamtalk_workspace_shape_recheck_worker),
     ok.
 
 %%====================================================================
