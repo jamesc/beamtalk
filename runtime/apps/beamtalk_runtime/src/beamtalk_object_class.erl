@@ -750,10 +750,9 @@ says (`beamtalk_class_instantiation:is_constructible/2`).
 """.
 -spec is_constructible(pid()) -> boolean().
 is_constructible(ClassPid) ->
-    IsAbstract = is_abstract(ClassPid),
-    not IsAbstract andalso
+    not is_abstract(ClassPid) andalso
         beamtalk_class_instantiation:is_constructible(
-            class_name(ClassPid), module_name(ClassPid)
+            beamtalk_object_class_read:class_name_safe(ClassPid), module_name_safe(ClassPid)
         ).
 
 -doc """
@@ -1128,6 +1127,13 @@ call_rename_class(
     %% still this process's. After the unregister below a class registered
     %% under `OldName` would answer these reads with its own row.
     Facts = renamed_class_facts(OldName),
+    %% The explicit `isConstructible:` value lives in the row, which a rename
+    %% rebuilds, so it moves with the class.
+    ExplicitConstructible =
+        case beamtalk_class_metadata:lookup_is_constructible(OldName) of
+            {ok, Value} -> Value;
+            unknown -> undefined
+        end,
     true = erlang:unregister(OldRegName),
     %% TOCTOU guard (review feedback on PR #3523): `rename/2`'s own
     %% `erlang:whereis/1` check happens before this call is even sent, so a
@@ -1154,6 +1160,7 @@ call_rename_class(
                 reflection_view(State#class_state{name = NewName}),
                 renamed_class_meta(Facts)
             ),
+            ok = beamtalk_class_metadata:put_is_constructible(NewName, ExplicitConstructible),
             beamtalk_class_registry:record_class_pid(self(), NewName),
             %% BT-4552: kept dead incarnations follow the rename, so a class
             %% object taken before both recovers to this class, and none is

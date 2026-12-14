@@ -19,7 +19,7 @@ restores the previous values.
 * `seed_session_context_from/1` seeds from the context carried in the
   class-method-call message and adopts the entry group leader.
 
-It mutates the process dictionary and group leader of `self()`, so they must
+It mutates the process dictionary and group leader of `self()`, so it must
 only be called from the class gen_server's own process.
 """.
 

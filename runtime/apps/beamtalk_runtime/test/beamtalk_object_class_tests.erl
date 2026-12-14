@@ -102,6 +102,8 @@ teardown(_) ->
             beamtalk_class_ConstructibleDefaultTest,
             beamtalk_class_ConstructibleExplicitFalse,
             beamtalk_class_ConstructibleExplicitTrue,
+            beamtalk_class_ConstructibleRenameNew,
+            beamtalk_class_ConstructibleRenameOld,
             beamtalk_class_HandleInfoTest,
             beamtalk_class_InstanceMethodsTest,
             %% Additional coverage
@@ -1646,6 +1648,30 @@ crash_recovery_restart_group() ->
                 end,
                 [{'ConstructibleExplicitFalse', false}, {'ConstructibleExplicitTrue', true}]
             )
+        end),
+        %% A rename rebuilds the class's row; the explicit flag moves with it.
+        ?_test(begin
+            ClassInfo = #{
+                name => 'ConstructibleRenameOld',
+                module => test_class,
+                superclass => 'Object',
+                instance_methods => #{},
+                class_methods => #{},
+                is_constructible => true
+            },
+            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+            ?assertEqual(
+                {ok, true},
+                beamtalk_class_metadata:lookup_is_constructible('ConstructibleRenameOld')
+            ),
+            {ok, Pid} = beamtalk_object_class:rename(
+                'ConstructibleRenameOld', 'ConstructibleRenameNew'
+            ),
+            ?assertEqual(
+                {ok, true},
+                beamtalk_class_metadata:lookup_is_constructible('ConstructibleRenameNew')
+            ),
+            ?assertEqual(true, beamtalk_object_class:is_constructible(Pid))
         end),
         %%% ============================================================================
         %%% handle_info ignores unknown messages
