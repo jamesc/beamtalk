@@ -203,18 +203,26 @@ string_from_binary(_) ->
 `Base ** Exponent` / `Base raisedTo: Exponent` for `Integer` and `Float` (BT-6181).
 
 The one implementation behind every lowering of `**` and `raisedTo:`. Answers
-an `Integer` when both operands are Integers and the exponent is non-negative
-(`2 ** 10` is `1024`), and a `Float` otherwise (`2 ** -1` is `0.5`,
+an exact `Integer` (arbitrary precision) when both operands are Integers and
+the exponent is non-negative (`2 ** 10` is `1024`, `3 ** 40` is
+`12157665459056928801`), and a `Float` otherwise (`2 ** -1` is `0.5`,
 `2.5 ** 2` is `6.25`, `2 ** 0.5` is `1.4142135623730951`); the result is never
 truncated. Raises `type_error` for a non-number operand, for a negative base
-with a fractional exponent, and for a result outside the Float range.
+with a fractional exponent, for zero to a negative exponent, and for a Float
+result outside the Float range.
 """.
 -spec power(number(), number()) -> number().
+power(Base, Exp) when is_integer(Base), is_integer(Exp), Exp >= 0 ->
+    %% Exact: bignum arithmetic, so `3 ** 40` and `10 ** 400` are right.
+    integer_power(Base, Exp);
 power(Base, Exp) when is_number(Base), is_number(Exp) ->
-    try math:pow(float(Base), float(Exp)) of
-        Pow when is_integer(Base), is_integer(Exp), Exp >= 0 -> round(Pow);
-        Pow -> Pow
+    try
+        math:pow(float(Base), float(Exp))
     catch
+        error:badarith when Base == 0, Exp < 0 ->
+            beamtalk_error:raise_type_error(
+                'Number', '**', <<"Zero cannot be raised to a negative exponent">>
+            );
         error:badarith when Base < 0, Exp /= trunc(Exp) ->
             beamtalk_error:raise_type_error(
                 'Number',
@@ -228,6 +236,15 @@ power(Base, Exp) when is_number(Base), is_number(Exp) ->
     end;
 power(_Base, _Exp) ->
     beamtalk_error:raise_type_error('Number', '**', <<"Expected a Number">>).
+
+-spec integer_power(integer(), non_neg_integer()) -> integer().
+integer_power(_Base, 0) ->
+    1;
+integer_power(Base, Exp) when Exp rem 2 =:= 0 ->
+    Half = integer_power(Base, Exp div 2),
+    Half * Half;
+integer_power(Base, Exp) ->
+    Base * integer_power(Base, Exp - 1).
 
 -doc """
 Unwrap a `String` value to its raw bytes (BT-4170).

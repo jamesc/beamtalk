@@ -1952,6 +1952,15 @@ power_integer_exponent_test() ->
     ?assertEqual(1, beamtalk_primitive:power(0, 0)),
     ?assert(is_integer(beamtalk_primitive:power(2, 10))).
 
+power_integer_exact_for_large_results_test() ->
+    ?assertEqual(12157665459056928801, beamtalk_primitive:power(3, 40)),
+    ?assertEqual(1000, beamtalk_primitive:power(10, 3)),
+    ?assertEqual(401, length(integer_to_list(beamtalk_primitive:power(10, 400)))).
+
+power_zero_negative_exponent_test() ->
+    ?assertBtError(type_error, beamtalk_primitive:power(0, -1)),
+    ?assertBtError(type_error, beamtalk_primitive:power(0.0, -1)).
+
 power_float_never_truncated_test() ->
     ?assertEqual(6.25, beamtalk_primitive:power(2.5, 2)),
     ?assertEqual(2.5, beamtalk_primitive:power(6.25, 0.5)),

@@ -55,6 +55,11 @@ TestCase subclass: ArithmeticOperationsTest
     self should: [-8 ** 0.5] raise: #type_error
     self should: [(-8 raisedTo: 0.5)] raise: #type_error
 
+  // Integer results are exact beyond 2^53 (not routed through a Float).
+  testIntegerExponentiationExact =>
+    self assert: (3 ** 40) equals: 12157665459056928801
+    self assert: (2 ** 100) equals: 1267650600228229401496703205376
+
   testExponentiationAgreesWithRaisedTo =>
     self assert: (2.5 ** 2) equals: (2.5 raisedTo: 2)
     self assert: (2 ** 0.5) equals: (2 raisedTo: 0.5)
