@@ -296,7 +296,7 @@ restart_limit_test_() ->
                     methodSpecs => #{}
                 }),
             ?assertEqual({class_not_found, Name}, {Kind, Class}),
-            ?assertNotEqual(nomatch, binary:match(Message, <<"restart limit">>)),
+            ?assert(beamtalk_test_assert:contains(Message, <<"restart limit">>)),
             ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Sub))
         end},
         {"BT-6254: the rename collision check reports the restart limit", fun() ->
