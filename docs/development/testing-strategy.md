@@ -712,8 +712,20 @@ shared helpers:
   `ets:insert/delete` on a runtime-owned table (listed in
   `scripts/ci/runtime-owned-ets-tables.txt`). `just lint-test-hygiene` enforces this, the
   `ensure_server` rule and the `%% sleep:` note rule below; existing sites are counted in
-  `scripts/ci/test-hygiene-allowlist.txt`, which only shrinks. `sys:get_state` as a sync
-  barrier is fine.
+  `scripts/ci/test-hygiene-allowlist.txt`, which only shrinks.
+- **Say why a test reaches into runtime internals (BT-6140).** Every `sys:get_state` /
+  `sys:replace_state`, `ets:insert` / `ets:lookup` / `ets:delete` on a runtime-owned table,
+  and process-dictionary access (`put` / `get` / `erase` of a key the runtime also uses,
+  or `process_info(Pid, dictionary)`) in `runtime/apps/*/test` and
+  `beamtalk_test_support/src` is one of: a sync barrier, written
+  `beamtalk_test_wait:sync/1` (never a bare `_ = sys:get_state(Pid)`); a call to the public
+  API or a `beamtalk_test_support` helper; or white-box on purpose, marked with
+  `%% White-box: <what representation it pins>` on the line, in the comment block directly
+  above it, or anywhere in the enclosing function (one comment above a helper or a
+  generator covers its sites). A bare mention of "white-box" without `White-box:` and a
+  reason does not count. `just lint-test-hygiene` fails on an unmarked site, naming the
+  file, line and these forms, and runs its self-test first (`escript
+  scripts/ci/lint-test-hygiene.escript --self-test` runs only that). No allowlist.
 - **Waiting (ADR 0159 decision 4).** `beamtalk_test_wait` is the one way a test waits:
   `until/1,2,3` and `value/2` for a condition, `sync/1` for a process to drain its
   mailbox, `dead/1,2` for a process to die, `class/1,2` for a class to register. Extend

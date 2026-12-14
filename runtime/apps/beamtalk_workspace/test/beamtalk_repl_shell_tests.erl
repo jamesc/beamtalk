@@ -137,7 +137,7 @@ show_codegen_returns_core_erlang() ->
     ?assert(is_list(Warnings)),
     beamtalk_repl_shell:stop(Pid).
 
-%% White-box helpers. The shell's state is the tuple `{SessionId, ReplState,
+%% White-box: helpers. The shell's state is the tuple `{SessionId, ReplState,
 %% Worker}` with `Worker = {Pid, MonitorRef, Reply} | undefined`; the tests
 %% below pin that shape, the pending-mutation queue inside `ReplState`, and
 %% that a state-preserving message leaves the tuple untouched. None of it has a

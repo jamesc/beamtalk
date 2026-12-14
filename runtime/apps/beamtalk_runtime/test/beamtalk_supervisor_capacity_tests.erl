@@ -38,7 +38,7 @@ live remote node and are not covered here.
 %% Table + monitor both alive: existing state returned unchanged (baseline).
 init_child_capacity_alive_returns_existing_state_test() ->
     {Tid, MonPid} = beamtalk_supervisor_capacity:init_child_capacity(5),
-    %% White-box plants the `?MAX_CHILDREN_STATE_KEY` process-dictionary entry that `init_child_capacity/1` reads back.
+    %% White-box: plants the `?MAX_CHILDREN_STATE_KEY` process-dictionary entry that `init_child_capacity/1` reads back.
     put(?MAX_CHILDREN_STATE_KEY, {Tid, MonPid}),
     Result = beamtalk_supervisor_capacity:init_child_capacity(5),
     ?assertEqual({Tid, MonPid}, Result),
@@ -51,7 +51,7 @@ init_child_capacity_dead_monitor_reuses_table_test() ->
     true = ets:insert(Tid, {count, 7}),
     {DeadMon, MRef} = spawn_monitor(fun() -> ok end),
     ?awaitMessage({'DOWN', MRef, process, DeadMon, _}),
-    %% White-box plants the `?MAX_CHILDREN_STATE_KEY` process-dictionary entry that `init_child_capacity/1` reads back.
+    %% White-box: plants the `?MAX_CHILDREN_STATE_KEY` process-dictionary entry that `init_child_capacity/1` reads back.
     put(?MAX_CHILDREN_STATE_KEY, {Tid, DeadMon}),
     {NewTid, NewMonPid} = beamtalk_supervisor_capacity:init_child_capacity(10),
     ?assertEqual(Tid, NewTid),
@@ -72,7 +72,7 @@ init_child_capacity_dead_table_pid_monitor_creates_fresh_state_test() ->
         end
     end),
     ets:delete(Tid),
-    %% White-box plants the `?MAX_CHILDREN_STATE_KEY` process-dictionary entry that `init_child_capacity/1` reads back.
+    %% White-box: plants the `?MAX_CHILDREN_STATE_KEY` process-dictionary entry that `init_child_capacity/1` reads back.
     put(?MAX_CHILDREN_STATE_KEY, {Tid, MonPid}),
     {NewTid, NewMonPid} = beamtalk_supervisor_capacity:init_child_capacity(10),
     ?assertNotEqual(Tid, NewTid),
@@ -88,7 +88,7 @@ init_child_capacity_dead_table_pid_monitor_creates_fresh_state_test() ->
 init_child_capacity_dead_table_non_pid_monitor_creates_fresh_state_test() ->
     Tid = ets:new(beamtalk_sup_child_capacity, [public, set]),
     ets:delete(Tid),
-    %% White-box plants the `?MAX_CHILDREN_STATE_KEY` process-dictionary entry that `init_child_capacity/1` reads back.
+    %% White-box: plants the `?MAX_CHILDREN_STATE_KEY` process-dictionary entry that `init_child_capacity/1` reads back.
     put(?MAX_CHILDREN_STATE_KEY, {Tid, not_a_pid}),
     {NewTid, NewMonPid} = beamtalk_supervisor_capacity:init_child_capacity(10),
     ?assertNotEqual(Tid, NewTid),

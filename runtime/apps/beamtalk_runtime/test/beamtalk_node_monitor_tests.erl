@@ -27,7 +27,7 @@ and are exercised by `beamtalk_dist_shape_skew_tests`.
 %% Setup / teardown
 %%====================================================================
 
-%% White-box accessors for `#state{}` (not exported; addressed positionally):
+%% White-box: accessors for `#state{}` (not exported; addressed positionally):
 %% own_name (2), class_subs (3), skew tally (4). `skew_count/1` only counts
 %% skewed classes, so entry presence, the self-identity and the subscription
 %% refs have no public reader, and a connected peer cannot be faked without
