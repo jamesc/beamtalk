@@ -1452,7 +1452,7 @@ safe_which_children(Pid) ->
 class_object(nil) ->
     nil;
 class_object(ClassName) when is_atom(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined -> nil;
         Pid when is_pid(Pid) -> beamtalk_class_registry:class_object_from_pid(Pid)
     end;

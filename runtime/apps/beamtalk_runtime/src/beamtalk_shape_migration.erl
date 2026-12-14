@@ -233,7 +233,7 @@ the same tolerant-degrade convention `read_meta/1` uses.
 warn_migrations_outside_table(Class, Migrations) ->
     TableSelectors = sets:from_list(maps:values(Migrations), [{version, 2}]),
     try
-        case beamtalk_class_registry:whereis_class(Class) of
+        case beamtalk_class_registry:ensure_class(Class) of
             undefined ->
                 ok;
             ClassPid ->
@@ -297,7 +297,7 @@ and turns it into a step failure — this function does not catch.
 """.
 -spec invoke_hook(atom(), atom(), map()) -> map() | {error, term()}.
 invoke_hook(Class, Selector, Fields) ->
-    case beamtalk_class_registry:whereis_class(Class) of
+    case beamtalk_class_registry:ensure_class(Class) of
         undefined ->
             {error, {class_not_registered, Class}};
         ClassPid ->

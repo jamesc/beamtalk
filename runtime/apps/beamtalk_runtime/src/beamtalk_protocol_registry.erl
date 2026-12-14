@@ -912,7 +912,7 @@ hot reload (class already exists).
 maybe_create_protocol_class(Name, Info) ->
     %% Only create if the Protocol class exists (not during early bootstrap)
     %% and this protocol doesn't already have a class object (idempotent).
-    case beamtalk_class_registry:whereis_class('Protocol') of
+    case beamtalk_class_registry:ensure_class('Protocol') of
         undefined ->
             %% Protocol class not loaded yet — skip (early bootstrap).
             ok;

@@ -96,7 +96,7 @@ supervisorClass(#{?BT_CLASS_TAG_KEY := 'Package', name := PkgName}) ->
         {ok, AppName} ->
             case application:get_env(AppName, supervisor) of
                 {ok, ClassName} when is_atom(ClassName) ->
-                    case beamtalk_class_registry:whereis_class(ClassName) of
+                    case beamtalk_class_registry:ensure_class(ClassName) of
                         undefined ->
                             nil;
                         ClassPid ->

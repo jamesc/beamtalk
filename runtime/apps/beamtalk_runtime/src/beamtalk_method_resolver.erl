@@ -70,7 +70,7 @@ resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) whe
     ),
     beamtalk_error:raise(Error2);
 resolve(ClassName, Selector) when is_atom(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             Error1 = beamtalk_error:new(does_not_understand, ClassName, '>>'),
             Error2 = beamtalk_error:with_hint(Error1, <<"Class not found. Is it loaded?">>),
@@ -235,7 +235,7 @@ superclass_pid(ClassPid) ->
         none ->
             none;
         SuperName ->
-            case beamtalk_class_registry:whereis_class(SuperName) of
+            case beamtalk_class_registry:ensure_class(SuperName) of
                 undefined -> none;
                 SuperPid -> SuperPid
             end

@@ -986,7 +986,7 @@ lookup_user_binding(Name) ->
 %% explanation.
 -spec lookup_class_object(atom()) -> {ok, tuple()} | error.
 lookup_class_object(Name) ->
-    case beamtalk_runtime_api:whereis_class(Name) of
+    case beamtalk_runtime_api:ensure_class(Name) of
         undefined ->
             error;
         ClassPid ->

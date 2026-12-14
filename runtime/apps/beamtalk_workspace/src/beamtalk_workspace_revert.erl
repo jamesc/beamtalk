@@ -694,7 +694,7 @@ class_object_for(ClassNameBin) ->
         undefined ->
             nil;
         Atom ->
-            case beamtalk_runtime_api:whereis_class(Atom) of
+            case beamtalk_runtime_api:ensure_class(Atom) of
                 undefined ->
                     nil;
                 ClassPid ->

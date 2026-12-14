@@ -1371,7 +1371,7 @@ remove_class_by_name_recorded(ClassName, Author) ->
 -spec remove_from_system_locked(atom(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_from_system_locked(ClassName, Author) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             Error0 = beamtalk_error:new(class_not_found, ClassName),
             Error1 = beamtalk_error:with_message(
@@ -1965,7 +1965,7 @@ walk_hierarchy(none, _Fun, Acc) ->
     Acc;
 walk_hierarchy(ClassName, Fun, Acc) ->
     StepFun = fun({CurrentClassName, CurrentAcc}, _Depth) ->
-        case beamtalk_class_registry:whereis_class(CurrentClassName) of
+        case beamtalk_class_registry:ensure_class(CurrentClassName) of
             undefined ->
                 {found, {result, CurrentAcc}};
             ClassPid ->

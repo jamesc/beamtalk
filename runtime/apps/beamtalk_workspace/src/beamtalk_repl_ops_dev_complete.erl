@@ -570,7 +570,7 @@ side_receiver(ClassName, class) -> {class, ClassName}.
 
 -spec superclass_name(atom()) -> {ok, atom()} | none.
 superclass_name(ClassName) ->
-    try beamtalk_runtime_api:whereis_class(ClassName) of
+    try beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             none;
         Pid ->
@@ -603,7 +603,7 @@ classify_receiver_token(<<H, _/binary>> = Receiver, Bindings) when H >= $A, H =<
         {ok, ClassName} ->
             case
                 try
-                    beamtalk_runtime_api:whereis_class(ClassName)
+                    beamtalk_runtime_api:ensure_class(ClassName)
                 catch
                     _:_ -> undefined
                 end
@@ -639,7 +639,7 @@ classify_receiver_token(Receiver, Bindings) ->
                 {ok, ClassName} ->
                     case
                         try
-                            beamtalk_runtime_api:whereis_class(ClassName)
+                            beamtalk_runtime_api:ensure_class(ClassName)
                         catch
                             _:_ -> undefined
                         end
@@ -674,7 +674,7 @@ classify_by_binding(VarAtom, Bindings) ->
 maybe_class(ClassName) ->
     case
         try
-            beamtalk_runtime_api:whereis_class(ClassName)
+            beamtalk_runtime_api:ensure_class(ClassName)
         catch
             _:_ -> undefined
         end
@@ -725,7 +725,7 @@ collect_methods_with_fun(ClassName, _Depth, Fun) ->
     StepFun = fun({CurrentClassName, AccMap}, _WalkDepth) ->
         case
             try
-                beamtalk_runtime_api:whereis_class(CurrentClassName)
+                beamtalk_runtime_api:ensure_class(CurrentClassName)
             catch
                 _:_ -> undefined
             end

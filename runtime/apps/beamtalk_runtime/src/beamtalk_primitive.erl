@@ -433,7 +433,7 @@ so probing arbitrary names cannot grow the table.
 """.
 -spec resolve_class_object(atom()) -> {cache | nocache, tuple() | atom()}.
 resolve_class_object(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {nocache, ClassName};
         Pid when is_pid(Pid) ->

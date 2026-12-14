@@ -139,7 +139,7 @@ classesNamed(Names) when is_list(Names) ->
     lists:filtermap(
         fun
             (Name) when is_atom(Name) ->
-                case beamtalk_class_registry:whereis_class(Name) of
+                case beamtalk_class_registry:ensure_class(Name) of
                     Pid when is_pid(Pid) ->
                         %% Skip a class still inside `init/1` (no reverse-index
                         %% row yet), as `allClasses/0` does, so resolving it
@@ -756,7 +756,7 @@ handle_class_named(ClassName) when is_binary(ClassName) ->
             resolve_metaclass_tag(ClassName)
     end;
 handle_class_named(ClassName) when is_atom(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             resolve_metaclass_tag(ClassName);
         Pid when is_pid(Pid) ->
@@ -832,7 +832,7 @@ Accepts an atom or binary. A binary is parsed without interning the full
 resolve_metaclass_tag(Tag) ->
     case beamtalk_class_registry:class_side_key_parse(Tag) of
         {BaseClass, true} ->
-            case beamtalk_class_registry:whereis_class(BaseClass) of
+            case beamtalk_class_registry:ensure_class(BaseClass) of
                 undefined -> nil;
                 Pid when is_pid(Pid) -> beamtalk_class_object:new_meta(BaseClass, Pid)
             end;
@@ -845,7 +845,7 @@ resolve_metaclass_tag(Tag) ->
 %% BT-6184: `Beamtalk help: Counter class` receives the metaclass object, and
 %% answers the class-side protocol (`:help Counter class`).
 handle_help({?BT_METACLASS_OBJECT_TAG, ClassName, _Pid}) when is_atom(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {error, make_class_not_found_error(ClassName)};
         ClassPid ->
@@ -861,7 +861,7 @@ handle_help(ClassArg) ->
         {error, Err} ->
             {error, Err};
         {ok, ClassName} ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
+            case beamtalk_class_registry:ensure_class(ClassName) of
                 undefined ->
                     {error, make_class_not_found_error(ClassName)};
                 ClassPid ->
@@ -894,7 +894,7 @@ If none match, returns method_not_found.
 handle_help_selector({?BT_METACLASS_OBJECT_TAG, ClassName, _Pid}, SelectorArg) when
     is_atom(ClassName)
 ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {error, make_class_not_found_error(ClassName)};
         ClassPid ->
@@ -924,7 +924,7 @@ handle_help_selector(ClassArg, SelectorArg) ->
                     handle_metaclass_help_selector(SelectorAtom)
             end;
         {ok, ClassName} ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
+            case beamtalk_class_registry:ensure_class(ClassName) of
                 undefined ->
                     {error, make_class_not_found_error(ClassName)};
                 ClassPid ->

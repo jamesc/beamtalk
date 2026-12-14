@@ -255,7 +255,7 @@ calling; this is a defensive double-check, not the primary guard.
 """.
 -spec rename(class_name(), class_name()) -> {ok, pid()} | {error, term()}.
 rename(OldName, NewName) ->
-    case beamtalk_class_registry:whereis_class(OldName) of
+    case beamtalk_class_registry:ensure_class(OldName) of
         undefined ->
             {error, {class_not_found, OldName}};
         Pid ->

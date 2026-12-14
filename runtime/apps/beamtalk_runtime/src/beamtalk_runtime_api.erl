@@ -31,6 +31,7 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 -export([
     all_classes/0,
     whereis_class/1,
+    ensure_class/1,
     user_classes/0,
     inherits_from/2,
     class_object_tag/1,
@@ -166,6 +167,11 @@ all_classes() ->
 -spec whereis_class(atom()) -> pid() | undefined.
 whereis_class(ClassName) ->
     beamtalk_class_registry:whereis_class(ClassName).
+
+%% The recovering lookup (BT-6250): restarts a crashed class whose row survives.
+-spec ensure_class(atom()) -> pid() | undefined.
+ensure_class(ClassName) ->
+    beamtalk_class_registry:ensure_class(ClassName).
 
 -spec user_classes() -> [beamtalk_class_registry:user_class_entry()].
 user_classes() ->

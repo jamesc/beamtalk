@@ -63,7 +63,7 @@ Native-module browsing for the system browser (ADR 0096, ADR 0056): native modul
 %% is editable in a future R/W phase, stdlib/dependency never).
 -spec browse_native_source(atom(), atom() | undefined) -> beamtalk_repl_ops:op_result().
 browse_native_source(ClassName, Selector) ->
-    case beamtalk_runtime_api:whereis_class(ClassName) of
+    case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-native-source">>, ClassName);
         ClassPid ->
@@ -518,7 +518,7 @@ delegate_callers_of_native_module(Module) when is_atom(Module) ->
 -spec delegate_rows_for_class_name(atom(), atom()) -> [beamtalk_xref:native_caller_row()].
 delegate_rows_for_class_name(ClassName, Module) ->
     try
-        case beamtalk_runtime_api:whereis_class(ClassName) of
+        case beamtalk_runtime_api:ensure_class(ClassName) of
             undefined ->
                 [];
             Pid ->

@@ -170,7 +170,9 @@ super(increment, [], Self, State, 'LoggingCounter')
 -spec super(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 super(Selector, Args, Self, State, CurrentClass) ->
     %% Look up the current class to get its superclass
-    case beamtalk_class_registry:whereis_class(CurrentClass) of
+    %% BT-6250: a crashed class is restarted; from inside a class process the
+    %% resolver never restarts (it answers `undefined`, as before).
+    case beamtalk_class_registry:ensure_class(CurrentClass) of
         undefined ->
             %% Class not found - return error
             {error, beamtalk_error:new(class_not_found, CurrentClass, Selector)};
@@ -503,7 +505,7 @@ when the class does not define the selector, as before.
 -spec probe_class(class_name(), selector()) ->
     unregistered | {defines, pid()} | {inherits, class_name() | none}.
 probe_class(ClassName, Selector) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             unregistered;
         ClassPid ->
