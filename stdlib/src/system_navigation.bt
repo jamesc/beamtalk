@@ -1467,7 +1467,8 @@ sealed typed Object subclass: SystemNavigation
   /// migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
   /// Returns `#()` when the registry is clean (modulo the documented
-  /// exclusions). Source-less methods contribute neither sends nor flags,
+  /// exclusions); it comes back clean on the stock stdlib, which a BUnit test
+  /// enforces (BT-6196). Source-less methods contribute neither sends nor flags,
   /// exactly as in `sendersOf:`.
   ///
   /// ## Examples
@@ -1500,7 +1501,10 @@ sealed typed Object subclass: SystemNavigation
           innerAcc add: sel
         ]
       ]
-    excludedSet := self runtimeProvidedSelectors inject: withFallbackDefined into: [:acc :sel |
+    withProtocolDefined := self protocolRequiredSelectors inject: withFallbackDefined into: [:acc :sel |
+      acc add: sel
+    ]
+    excludedSet := self runtimeProvidedSelectors inject: withProtocolDefined into: [:acc :sel |
       acc add: sel
     ]
     // The coarse DNU heuristic suppresses `self`/`super` sends in a class that
@@ -1644,6 +1648,27 @@ sealed typed Object subclass: SystemNavigation
             }
             existing := acc at: sentSel ifAbsent: [List new]
             acc at: sentSel put: (existing add: site)
+          ]
+      ]
+
+  /// Every selector a registered protocol requires, instance- and class-side
+  /// (BT-6196). A protocol's required signature has no body, so it is in no
+  /// method table, yet a send of it through a conforming receiver
+  /// (`aClass jsonMapping` where `aClass` uses `JsonMappable`) is legitimate:
+  /// the protocol declares the selector. The registry spells a class-side
+  /// requirement `#'class foo'`; the prefix is dropped because the defined set is
+  /// selector-only.
+  class protocolRequiredSelectors -> List(Symbol) =>
+    Protocol allProtocols
+      inject: List new
+      into: [:acc :protocol |
+        (Protocol requiredMethods: protocol)
+          inject: acc
+          into: [:inner :sel |
+            name := sel asString
+            (name startsWith: "class ") ifTrue: [
+              inner add: (name drop: 6) asAtom
+            ] ifFalse: [inner add: sel]
           ]
       ]
 
