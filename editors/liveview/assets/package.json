@@ -9,7 +9,7 @@
     "@codemirror/language": "^6.13.1",
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.5.0",
-    "@codemirror/view": "^6.44.2"
+    "@codemirror/view": "^6.44.3"
   },
   "devDependencies": {
     "playwright": "1.65.2"
