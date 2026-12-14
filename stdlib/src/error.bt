@@ -1,9 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// Error — Non-resumable exceptions.
+/// Error — the base class for errors.
 ///
-/// Subclass of Exception for errors that cannot be resumed.
+/// Subclass of Exception for errors.
 /// Maps to Erlang's `error` class in try/catch.
 ///
 /// ## Examples
@@ -11,6 +11,6 @@
 /// [1 / 0] on: Error do: [:e | e message]
 /// ```
 ///
-/// @see Exception (for resumable exceptions)
+/// @see Exception (the root of the exception hierarchy)
 /// @see Result (for expected success/failure without exceptions)
 Exception subclass: Error

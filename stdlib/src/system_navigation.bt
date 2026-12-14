@@ -46,7 +46,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => [Integer]
+  /// SystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)
   /// ```
   class classesNamed: names :: List(Symbol) -> List(Behaviour) =>
     self registeredClassesNamed: names
@@ -125,7 +125,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// Includes `Actor` itself (the abstract root); callers wanting only concrete
   /// actors can filter it out. Iterates `allClasses`, so stdlib and
-  /// user-defined actor classes are both in scope. Returns `[]` if `Actor` is
+  /// user-defined actor classes are both in scope. Returns `#()` if `Actor` is
   /// not in the loaded image (defensive).
   ///
   /// Sorted alphabetically by class name for a stable, snapshot-friendly order.
@@ -134,7 +134,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation actorClasses  // => [Actor, ClassBuilder, ...]
+  /// SystemNavigation actorClasses  // => #(Actor, ClassBuilder, ...)
   /// ```
   class actorClasses -> List(Behaviour) =>
     actorClass := self findClass: #Actor
@@ -165,7 +165,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation dnuHandlers  // => [ErlangModule, ProtoObject, ...]
+  /// SystemNavigation dnuHandlers  // => #(Erlang, ErlangModule, ProtoObject, TimeoutProxy)
   /// ```
   class dnuHandlers -> List(Behaviour) =>
     handlers := self liveClassesIn: self allClasses select: [:c |
@@ -185,7 +185,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation usersOf: #Comparable   // => [DateTime, Money, ...]
+  /// SystemNavigation usersOf: #Comparable   // => #(DateTime, Money, ...)
   /// ```
   class usersOf: aProtocolName :: Symbol -> List(Behaviour) =>
     Protocol usersOf: aProtocolName
@@ -225,12 +225,12 @@ sealed typed Object subclass: SystemNavigation
   /// Delegates to `Package classes:` (which returns class-name Symbols) and
   /// resolves each to a class object via `findClass:`. The package argument may
   /// be a Symbol or String. Raises a typed error if the package is not loaded
-  /// (so a typo surfaces rather than silently returning `[]`); returns `[]` if
+  /// (so a typo surfaces rather than silently returning `#()`); returns `#()` if
   /// the package exists but is empty.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation classesInPackage: #stdlib  // => [Actor, Array, ...]
+  /// SystemNavigation classesInPackage: #stdlib  // => #(Actor, Array, ...)
   /// ```
   class classesInPackage: aPackageName :: Symbol | String -> List(Behaviour) =>
     pkgName := self requirePackage: aPackageName
@@ -246,13 +246,13 @@ sealed typed Object subclass: SystemNavigation
   /// (ADR 0070) — `allSubclasses` filtered by package.
   ///
   /// The package argument may be a Symbol or String. Raises a typed error if
-  /// the package is not loaded; returns `[]` if no subclasses live in that
+  /// the package is not loaded; returns `#()` if no subclasses live in that
   /// package. A class's package is read via `Package packageNameFor:` (the same
   /// authority behind metaclass `packageName`).
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation subclassesOf: Number in: #stdlib  // => [Float, Integer]
+  /// SystemNavigation subclassesOf: Number in: #stdlib  // => #(Character, Float, Integer)
   /// ```
   class subclassesOf: aClass :: Behaviour in: aPackageName :: Symbol | String -> List(Behaviour) =>
     self requireClassName: aClass selector: "subclassesOf:in:"
@@ -309,9 +309,9 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation implementorsOf: #asString    // => [Integer, Float, String, ...]
-  /// SystemNavigation implementorsOf: #new         // => [..., Counter class, ...]
-  /// SystemNavigation implementorsOf: #nonExistent // => []
+  /// SystemNavigation implementorsOf: #asString    // => #(Integer, Float, String, ...)
+  /// SystemNavigation implementorsOf: #new         // => #(..., Counter class, ...)
+  /// SystemNavigation implementorsOf: #nonExistent // => #()
   /// ```
   class implementorsOf: aSelector :: Symbol -> List(Behaviour) =>
     (aSelector isKindOf: Symbol) ifFalse: [
@@ -388,13 +388,13 @@ sealed typed Object subclass: SystemNavigation
   /// `aMethod` must be a `CompiledMethod` (the value returned by
   /// `aClass >> #selector`). Passing anything else raises a typed error.
   /// A method whose `source` is `nil` (a primitive / intrinsic registered
-  /// without source text) returns `[]`.
+  /// without source text) returns `#()`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// method := Counter >> #increment
   /// SystemNavigation messagesSentBy: method
-  /// // => [#{#selector => #+, #line => 2}, ...]
+  /// // => #(#{#selector => #+, #line => 2}, ...)
   /// ```
   class messagesSentBy: aMethod :: CompiledMethod -> List(Dictionary) =>
     (aMethod isKindOf: CompiledMethod)
@@ -453,8 +453,8 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation sendersOf: #asString  // => [#{#class => Counter, #selector => ..., #line => 7}, ...]
-  /// SystemNavigation sendersOf: #neverCalledXyzzy  // => []
+  /// SystemNavigation sendersOf: #asString  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)
+  /// SystemNavigation sendersOf: #neverCalledXyzzy  // => #()
   /// ```
   class sendersOf: aSelector :: Symbol -> List(Dictionary) =>
     (aSelector isKindOf: Symbol) ifFalse: [
@@ -620,7 +620,7 @@ sealed typed Object subclass: SystemNavigation
   /// classes does `aClass` *publish*" by mining the `announce:` /
   /// `announceAndWait:` / `announceAndWait:timeout:` call sites out of
   /// `aClass`'s own method bodies (instance side + class side). The result is the distinct set of resolved
-  /// announcement classes, sorted by name for a stable snapshot; `[]` when
+  /// announcement classes, sorted by name for a stable snapshot; `#()` when
   /// `aClass` emits nothing statically resolvable.
   ///
   /// ## Advisory, not a complete contract
@@ -640,8 +640,8 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation announcementsSentBy: PriceTracker  // => [PriceChanged, ...]
-  /// SystemNavigation announcementsSentBy: SilentClass    // => []
+  /// SystemNavigation announcementsSentBy: PriceTracker  // => #(PriceChanged, ...)
+  /// SystemNavigation announcementsSentBy: SilentClass    // => #()
   /// ```
   class announcementsSentBy: aClass :: Behaviour -> List(Behaviour) =>
     distinct := (self announcementSitesSentBy: aClass)
@@ -685,8 +685,8 @@ sealed typed Object subclass: SystemNavigation
   /// ## Examples
   /// ```beamtalk
   /// SystemNavigation announcementSitesSentBy: PriceTracker
-  ///   // => [#{#class => PriceTracker, #selector => #notify, #line => 4,
-  ///   //      #announcementClass => PriceChanged}, ...]
+  ///   // => #(#{#class => PriceTracker, #selector => #notify, #line => 4,
+  ///   //      #announcementClass => PriceChanged}, ...)
   /// ```
   class announcementSitesSentBy: aClass :: Behaviour -> List(Dictionary) =>
     self requireClassName: aClass selector: "announcementSitesSentBy:"
@@ -820,8 +820,8 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation referencesTo: Integer  // => [#{#class => Counter, #selector => ..., #line => 7}, ...]
-  /// SystemNavigation referencesTo: NeverUsedClass  // => []
+  /// SystemNavigation referencesTo: Integer  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)
+  /// SystemNavigation referencesTo: NeverUsedClass  // => #()
   /// ```
   class referencesTo: aClass :: Behaviour -> List(Dictionary) =>
     (aClass isKindOf: Symbol)
@@ -944,14 +944,14 @@ sealed typed Object subclass: SystemNavigation
   /// `aSym` must be a Symbol naming the slot; passing anything else raises a
   /// typed error. The slot must be declared on `aClass` — if `aSym` is not in
   /// `aClass allFieldNames` (inherited included), a typed error is raised so a
-  /// typo surfaces rather than silently returning `[]`. A declared-but-untouched
-  /// slot returns `[]`.
+  /// typo surfaces rather than silently returning `#()`. A declared-but-untouched
+  /// slot returns `#()`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// SystemNavigation fieldReadersOf: #value in: Counter
-  ///   // => [#{#class => Counter, #selector => getValue, #line => 5}, ...]
-  /// SystemNavigation fieldReadersOf: #neverReadSlot in: Counter  // => []
+  ///   // => #(#{#class => Counter, #selector => #getValue, #line => 5}, ...)
+  /// SystemNavigation fieldReadersOf: #neverReadSlot in: Counter  // => #()
   /// ```
   class fieldReadersOf: aSym :: Symbol in: aClass :: Behaviour -> List(Dictionary) =>
     self
@@ -975,14 +975,14 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// Scope and validation are identical to `fieldReadersOf:in:`: walks the
   /// instance side of `aClass` plus `aClass allSubclasses`, requires `aSym` to
-  /// be a declared Symbol slot, and returns `[]` for a declared-but-never-written
+  /// be a declared Symbol slot, and returns `#()` for a declared-but-never-written
   /// slot.
   ///
   /// ## Examples
   /// ```beamtalk
   /// SystemNavigation fieldWritersOf: #value in: Counter
-  ///   // => [#{#class => Counter, #selector => increment, #line => 3}, ...]
-  /// SystemNavigation fieldWritersOf: #neverWrittenSlot in: Counter  // => []
+  ///   // => #(#{#class => Counter, #selector => #increment, #line => 3}, ...)
+  /// SystemNavigation fieldWritersOf: #neverWrittenSlot in: Counter  // => #()
   /// ```
   class fieldWritersOf: aSym :: Symbol in: aClass :: Behaviour -> List(Dictionary) =>
     self
@@ -997,7 +997,7 @@ sealed typed Object subclass: SystemNavigation
   /// + `aClass allSubclasses`), walks the instance side of each scope, then
   /// applies slot validation: `aSym` must be a declared field of `aClass`
   /// (`allFieldNames`, inherited included). An undeclared name raises a typed
-  /// error (typo guard); a real-but-untouched slot returns `[]`.
+  /// error (typo guard); a real-but-untouched slot returns `#()`.
   class collectFieldAccessesOf: aSym :: Symbol in: aClass :: Behaviour readers: wantReaders :: Boolean -> List(Dictionary) =>
     selector := wantReaders ifTrue: [
       "fieldReadersOf:in:"
@@ -1103,10 +1103,10 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation ffiSitesFor: "lists:reverse"
-  ///   // => [#{#class => SystemNavigation, #selector => ..., #line => 7}, ...]
-  /// SystemNavigation ffiSitesFor: "lists:reverse/1"   // arity-qualified
-  /// SystemNavigation ffiSitesFor: "lists:noSuchFunctionXyzzy"  // => []
+  /// SystemNavigation ffiSitesFor: "beamtalk_actor_ffi:doSpawn"
+  ///   // => #(#{#class => Actor class, #line => 13, #selector => #spawn})
+  /// SystemNavigation ffiSitesFor: "beamtalk_actor_ffi:doSpawn/1"   // arity-qualified
+  /// SystemNavigation ffiSitesFor: "lists:noSuchFunctionXyzzy"  // => #()
   /// ```
   class ffiSitesFor: aSpec :: String -> List(Dictionary) =>
     (aSpec isKindOf: String)
@@ -1255,10 +1255,12 @@ sealed typed Object subclass: SystemNavigation
   /// ```beamtalk
   /// pat := (Regex from: "ifTrue:") unwrap
   /// SystemNavigation methodsMatching: pat
-  ///   // => [#{#class => Counter, #selector => increment}, ...]
+  ///   // => #(#{#class => String, #selector => #min:}, ...)
+  /// // The pattern is built from two halves so that this comment, which is part
+  /// // of the method source being searched, does not match it:
   /// SystemNavigation methodsMatching:
-  ///   (Regex from: "xyzzyNeverAppearsInAnyMethodBody") unwrap
-  ///   // => []
+  ///   (Regex from: "xyzzy" ++ "NeverAppearsInAnyMethodBody") unwrap
+  ///   // => #()
   /// ```
   class methodsMatching: aRegex :: Regex -> List(Dictionary) =>
     (aRegex isKindOf: Regex) ifFalse: [
@@ -1338,16 +1340,16 @@ sealed typed Object subclass: SystemNavigation
   /// empty (an empty pattern would match every selector and is almost
   /// certainly a programming error).
   ///
-  /// Returns `[]` when no selectors match.
+  /// Returns `#()` when no selectors match.
   ///
   /// ## Examples
   /// ```beamtalk
   /// SystemNavigation selectorsMatching: "append"
-  ///   // => [#appendBinary:contents:, ...]
+  ///   // => #(#appendBinary:contents:, ...)
   /// SystemNavigation selectorsMatching: "AppEnd"
-  ///   // => [#appendBinary:contents:, ...]   (case-insensitive)
+  ///   // => #(#appendBinary:contents:, ...)   (case-insensitive)
   /// SystemNavigation selectorsMatching: "noSelectorContainsThisXyzzy"
-  ///   // => []
+  ///   // => #()
   /// ```
   class selectorsMatching: aPattern :: String -> List(Symbol) =>
     (aPattern isKindOf: String) ifFalse: [
@@ -1441,7 +1443,7 @@ sealed typed Object subclass: SystemNavigation
   ///   only suppresses `self`/`super` sends in the defining class, not sends to
   ///   other instances of it. Proper receiver-type analysis is out of scope.
   /// - **`perform:`** — the dynamic selector argument to `perform:` /
-  ///   `perform:with:` is a Symbol *literal*, never an AST send, so it is never
+  ///   `perform:withArguments:` is a Symbol *literal*, never an AST send, so it is never
   ///   collected in the first place (no special-casing needed). `perform:`
   ///   itself is defined on Object, so it is in the defined set and never
   ///   flagged.
@@ -1464,14 +1466,14 @@ sealed typed Object subclass: SystemNavigation
   /// in place of the former per-call AST walk over every method source (same
   /// migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
-  /// Returns `[]` when the registry is clean (modulo the documented
+  /// Returns `#()` when the registry is clean (modulo the documented
   /// exclusions). Source-less methods contribute neither sends nor flags,
   /// exactly as in `sendersOf:`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// SystemNavigation unimplementedSelectors
-  ///   // => [#{#selector => #printOnStream:, #sites => [#{#class => Foo, #selector => bar, #line => 3}]}]
+  ///   // => #(#{#selector => #printOnStream:, #sites => #(#{#class => Foo, #selector => #bar, #line => 3})})
   /// ```
   class unimplementedSelectors -> List(Dictionary) =>
     // ADR 0087: the runtime applies the miss policy and hands back the indexed
@@ -1654,9 +1656,8 @@ sealed typed Object subclass: SystemNavigation
   /// running `unimplementedSelectors` against the live stdlib and confirming
   /// each entry is inlined / registered under a different name.
   ///
-  /// (Currently empty: the stdlib comes back clean after the structural
-  /// `doesNotUnderstand:` and `perform:` exclusions. Entries are added here
-  /// with a comment explaining the runtime mechanism that provides them.)
+  /// (Currently empty. Entries are added here with a comment explaining the
+  /// runtime mechanism that provides them.)
   class runtimeProvidedSelectors -> List(Symbol) => #()
 
   /// Append unimplemented-send sites found in any method of `aScope` (a class
@@ -1821,7 +1822,7 @@ sealed typed Object subclass: SystemNavigation
   ///   `@primitive` / `@intrinsic` annotation text in the method source rather
   ///   than a structural AST flag.
   /// - **`perform:` is invisible.** A selector reached only via
-  ///   `self perform: #foo` / `perform:with:` is a Symbol *literal*, never an AST
+  ///   `self perform: #foo` / `perform:withArguments:` is a Symbol *literal*, never an AST
   ///   send, so it is never added to the sent set — such a method WILL appear as
   ///   a false positive. This is an inherent limit of a static scan; no special
   ///   casing is attempted.
@@ -1832,14 +1833,14 @@ sealed typed Object subclass: SystemNavigation
   /// plus the reflective defined-candidate walk, in place of the former per-call AST walk over every method source
   /// (same migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
-  /// Returns `[]` when nothing qualifies. Note that a real stdlib has many
+  /// Returns `#()` when nothing qualifies. Note that a real stdlib has many
   /// public selectors that are part of the API surface but sent nowhere in the
   /// library itself, so the live result is expected to be non-empty.
   ///
   /// ## Examples
   /// ```beamtalk
   /// SystemNavigation unusedSelectors
-  ///   // => [#{#class => Foo, #selector => #neverCalledHelper}, ...]
+  ///   // => #(#{#class => Foo, #selector => #neverCalledHelper}, ...)
   /// ```
   class unusedSelectors -> List(Dictionary) =>
     classList := self allClasses

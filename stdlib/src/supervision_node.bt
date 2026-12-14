@@ -81,7 +81,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// node children   // => #(a SupervisionNode, ...)
+  /// node children   // => #(#SupervisionNode<...>, ...)
   /// ```
   children -> List(SupervisionNode) => self delegate
 
@@ -90,7 +90,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// node parent   // => a SupervisionNode | nil
+  /// node parent   // => #SupervisionNode<...> | nil
   /// ```
   parent -> SupervisionNode | Nil => self delegate
 

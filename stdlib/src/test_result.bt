@@ -12,7 +12,7 @@
 /// result := TestRunner runAll
 /// result hasPassed    // => true or false
 /// result summary      // => "5 tests, 5 passed (0.1s)"
-/// result failures     // => [] or [#{ name => ..., error => ... }, ...]
+/// result failures     // => #() or #(#{ name => ..., error => ... }, ...)
 /// ```
 typed Object subclass: TestResult native: beamtalk_test_runner
 
@@ -61,7 +61,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   ///
   /// ## Examples
   /// ```beamtalk
-  /// result failures    // => []
+  /// result failures    // => #()
   /// ```
   failures -> List => self delegate
 
@@ -87,6 +87,6 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   ///
   /// ## Examples
   /// ```beamtalk
-  /// result printString // => "TestResult(5/5 passed)"
+  /// result printString // => "TestResult(5 tests, 5 passed (0.1s))"
   /// ```
   printString -> String => self delegate

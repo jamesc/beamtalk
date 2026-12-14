@@ -348,7 +348,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
 
   /// True if this DateTime represents the same instant as `other`, regardless
   /// of offsetMinutes. A plain named method, not an operator override — `=:=`
-  /// cannot be overridden (see the comment above); use this instead for
+  /// cannot be overridden (see the class comment); use this instead for
   /// instant-based equality.
   ///
   /// ## Examples

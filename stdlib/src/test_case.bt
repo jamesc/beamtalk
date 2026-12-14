@@ -244,13 +244,13 @@ Value subclass: TestCase
 
   /// Skip the current test with a reason.
   ///
-  /// The test is counted as skipped, not failed. Use `^` to exit the test
-  /// method early after calling `skip:`.
+  /// The test is counted as skipped, not failed. `skip:` ends the test
+  /// immediately; nothing after it runs.
   ///
   /// ## Examples
   /// ```beamtalk
   /// testUnixOnlyFeature =>
-  ///   System osFamily =:= "unix" ifFalse: [^self skip: "Unix only"]
+  ///   System osFamily =:= "unix" ifFalse: [self skip: "Unix only"]
   ///   // ... test body
   /// ```
   skip: reason :: String -> Nil => (Erlang beamtalk_test_case) skipTest: reason
@@ -258,7 +258,7 @@ Value subclass: TestCase
   /// Skip the current test with no reason.
   ///
   /// Equivalent to `self skip: ""`. The test is counted as skipped, not
-  /// failed. Use `^` to exit the test method early after calling this.
+  /// failed. Like `skip:`, it ends the test immediately; nothing after it runs.
   skip -> Nil => self skip: ""
 
   // === Result assertions ===

@@ -47,7 +47,7 @@ typed Value subclass: SupervisionTree
   ///
   /// ## Examples
   /// ```beamtalk
-  /// tree nodes   // => #(a SupervisionNode, ...)
+  /// tree nodes   // => #(#SupervisionNode<...>, ...)
   /// ```
   nodes -> List(SupervisionNode) =>
     (Erlang beamtalk_process_navigation) enrich: self flatNodes
@@ -62,7 +62,7 @@ typed Value subclass: SupervisionTree
   ///
   /// ## Examples
   /// ```beamtalk
-  /// tree root   // => a SupervisionNode | nil
+  /// tree root   // => #SupervisionNode<...> | nil
   /// ```
   root -> SupervisionNode | Nil =>
     (Erlang beamtalk_process_navigation) rootOf: self flatNodes
@@ -185,7 +185,7 @@ typed Value subclass: SupervisionTree
   /// ## Examples
   /// ```beamtalk
   /// ProcessNavigation default tree asDictionaries
-  /// // => #(#{#pid => "<0.200.0>", #kind => #beamtalkSupervisor, ...}, ...)
+  /// // => #(#{#pid => "#Pid<0.200.0>", #kind => #beamtalkSupervisor, ...}, ...)
   /// ```
   asDictionaries -> List(Dictionary) => self asDictionariesUpTo: self size
 
@@ -198,7 +198,7 @@ typed Value subclass: SupervisionTree
   /// ## Examples
   /// ```beamtalk
   /// ProcessNavigation system tree asDictionariesUpTo: 2
-  /// // => #(#{#pid => "<0.200.0>", ...}, #{#pid => "<0.201.0>", ...})
+  /// // => #(#{#pid => "#Pid<0.200.0>", ...}, #{#pid => "#Pid<0.201.0>", ...})
   /// ```
   asDictionariesUpTo: limit :: Integer -> List(Dictionary) =>
     // A row reads only a node's own fields, so the nodes need no sibling

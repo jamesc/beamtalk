@@ -14,7 +14,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// sub := announcer when: PriceChanged do: [:e | e printNl]
+/// sub := announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
 /// sub isActive     // => true
 /// sub unsubscribe
 /// sub isActive     // => false

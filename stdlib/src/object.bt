@@ -4,8 +4,10 @@
 /// Object — Base class for all Beamtalk objects.
 ///
 /// Object inherits from ProtoObject and adds the standard protocol that
-/// almost all objects need: instantiation, reflection, nil testing, and
-/// debugging. Both value types and actors inherit from Object.
+/// almost all objects need: reflection, nil testing, and debugging. Both
+/// value types and actors inherit from Object. Object itself is not
+/// instantiable: instantiation is added by `Value` (`new`) and `Actor`
+/// (`spawn`).
 ///
 /// ## Examples
 /// ```beamtalk

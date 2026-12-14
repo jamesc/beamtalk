@@ -13,10 +13,10 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// Protocol requiredMethods: #Printable    // => [#asString, #printString]
-/// Protocol conformingClasses: #Printable  // => [Integer, String, ...]
+/// Protocol requiredMethods: #Printable    // => #(#asString, #printString)
+/// Protocol conformingClasses: #Printable  // => #(Array, Bag, ...)
 /// Protocol isProtocol: #Printable         // => true
-/// Protocol allProtocols                   // => [#Printable, #Comparable, ...]
+/// Protocol allProtocols                   // => #(#JsonRepresentable, #Comparable, ...)
 /// ```
 sealed typed Object subclass: Protocol
 
@@ -27,7 +27,7 @@ sealed typed Object subclass: Protocol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Protocol requiredMethods: #Printable   // => [#asString, #printString]
+  /// Protocol requiredMethods: #Printable   // => #(#asString, #printString)
   /// ```
   class requiredMethods: protocolName :: Symbol -> List(Symbol) =>
     @primitive "protocolRequiredMethods"
@@ -40,7 +40,7 @@ sealed typed Object subclass: Protocol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Protocol conformingClasses: #Printable   // => [Integer, String, ...]
+  /// Protocol conformingClasses: #Printable   // => #(Array, Bag, ...)
   /// ```
   class conformingClasses: protocolName :: Symbol -> List(Behaviour) =>
     @primitive "protocolConformingClasses"
@@ -64,7 +64,7 @@ sealed typed Object subclass: Protocol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Protocol providedMethods: #Comparable   // => [#between:and:, #min:, #max:]
+  /// Protocol providedMethods: #Comparable   // => #(#>, #<=, #>=, #between:and:, #min:, #max:)
   /// ```
   class providedMethods: protocolName :: Symbol -> List(Symbol) =>
     @primitive "protocolProvidedMethods"
@@ -78,7 +78,7 @@ sealed typed Object subclass: Protocol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Protocol usersOf: #Comparable   // => [DateTime, Money, ...]
+  /// Protocol usersOf: #Comparable   // => #(DateTime, Duration, String, Uuid)
   /// ```
   class usersOf: protocolName :: Symbol -> List(Behaviour) =>
     @primitive "protocolUsersOf"
@@ -87,6 +87,6 @@ sealed typed Object subclass: Protocol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Protocol allProtocols   // => [#Printable, #Comparable, ...]
+  /// Protocol allProtocols   // => #(#JsonRepresentable, #Comparable, ...)
   /// ```
   class allProtocols -> List(Symbol) => @primitive "protocolAllProtocols"

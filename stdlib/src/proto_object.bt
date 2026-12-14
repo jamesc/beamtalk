@@ -9,7 +9,8 @@
 ///
 /// ProtoObject is abstract — it cannot be instantiated directly.
 /// All useful objects inherit from Object (or Actor) which adds
-/// instantiation, nil testing, and display protocols.
+/// nil testing, reflection, and display protocols. Instantiation is added by
+/// `Value` (`new`) and `Actor` (`spawn`).
 ///
 /// All methods are compiler intrinsics dispatched at the call site.
 abstract nil subclass: ProtoObject

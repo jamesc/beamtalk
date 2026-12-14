@@ -345,7 +345,7 @@ Object subclass: Actor
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Actor allRegistered  // => #(an Actor(Counter), an Actor(Logger))
+  /// Actor allRegistered  // => #(Actor(TranscriptStream, registered, Transcript))
   /// ```
   class sealed allRegistered -> List(Actor) =>
     (Erlang beamtalk_actor_ffi) allRegistered: self
@@ -381,8 +381,11 @@ Object subclass: Actor
   ///
   /// Same contract as `spawn`, except the actor process starts on `node`
   /// instead of here — `initialize`, reserved-name checks, and
-  /// `ActorSpawned` all fire there. See "Remote spawn and lookup" above for
-  /// the idempotency and linking caveats.
+  /// `ActorSpawned` all fire there.
+  ///
+  /// Remote spawn is **not idempotent** (a timeout after the far-side spawn
+  /// succeeded leaves an unowned actor running on `node`) and creates **no
+  /// link and no local tracking** (`ActorSpawned` fires on `node`, not here).
   ///
   /// Error cases:
   /// - `node_down` — `node` is unreachable
@@ -401,8 +404,8 @@ Object subclass: Actor
   /// there.
   ///
   /// Same contract as `spawnAs:`, except the actor process (and its
-  /// registration) both happen on `node` instead of here. See "Remote
-  /// spawn and lookup" above for the idempotency and linking caveats.
+  /// registration) both happen on `node` instead of here. Like `spawnOn:`,
+  /// it is **not idempotent** and creates **no link and no local tracking**.
   ///
   /// Error cases: as `spawnAs:`, plus `node_down` (`node` is unreachable)
   /// and `class_not_found` (the class is not loaded on `node`).
@@ -425,8 +428,8 @@ Object subclass: Actor
   /// before crossing the node boundary — a `Value` nested inside it is
   /// enveloped and version-checked like any other cross-node argument; a
   /// `HandleScoped` value (e.g. `Ets`) is rejected here, in the sender,
-  /// before the `erpc` call. See "Remote spawn and lookup" above for the
-  /// idempotency and linking caveats.
+  /// before the `erpc` call. Remote spawn is **not idempotent** and creates
+  /// **no link and no local tracking** (see `spawnOn:`).
   ///
   /// Error cases: as `spawnOn:`, plus `not_serialisable` (`initArgs`
   /// contains a node-scoped handle).
@@ -496,7 +499,7 @@ Object subclass: Actor
   /// ## Examples
   /// ```beamtalk
   /// worker := (Node named: #'worker@localhost') unwrap
-  /// (Actor allRegisteredOn: worker) unwrap  // => #(an Actor(Counter), ...)
+  /// (Actor allRegisteredOn: worker) unwrap  // => #(Actor(Counter, 0.200.0), ...)
   /// ```
   class sealed allRegisteredOn: node :: Node -> Result(List(Actor), Error) =>
     (Erlang beamtalk_actor_ffi) doAllRegisteredOn: self on: node

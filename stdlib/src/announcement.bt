@@ -32,7 +32,7 @@
 ///   field: buttonId :: String = ""
 ///
 /// // Subscribe to UIEvent, receive ButtonClicked (MRO matching):
-/// announcer when: UIEvent do: [:e | e inspect printNl]
+/// announcer when: UIEvent do: [:e | Transcript showCr: e inspect printString]
 /// announcer announce: (ButtonClicked buttonId: "submit")
 /// ```
 abstract Value subclass: Announcement
