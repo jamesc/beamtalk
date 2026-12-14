@@ -935,7 +935,7 @@ impl LanguageServer for Backend {
                             )
                             .await;
                     }
-                    let pretty = response.display_value();
+                    let pretty = response.value_json_string();
                     let value = response.value.unwrap_or(serde_json::Value::Null);
                     // The INFO line would repeat a ChangeLog-recording value's
                     // warnings, already logged above.

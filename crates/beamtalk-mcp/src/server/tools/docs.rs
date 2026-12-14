@@ -272,7 +272,7 @@ impl BeamtalkMcp {
         check_response!(response, "No documentation found");
 
         let text = {
-            let v = response.display_value();
+            let v = response.value_json_string();
             if v.is_empty() {
                 "No documentation available".to_string()
             } else {
@@ -526,7 +526,7 @@ impl BeamtalkMcp {
 
         check_response!(names_response, "Failed to list packages");
 
-        let value = names_response.display_value();
+        let value = names_response.value_json_string();
         if value.is_empty() || value == "nil" {
             return timer.ok_text("No packages loaded");
         }
@@ -554,7 +554,7 @@ impl BeamtalkMcp {
         } else {
             // The detail expression yields a String, one line per package. The
             // REPL displays strings quoted with `\n` escaped (BT-4167).
-            let detail = detail_response.display_value();
+            let detail = detail_response.value_json_string();
             detail
                 .strip_prefix('"')
                 .and_then(|d| d.strip_suffix('"'))
@@ -600,7 +600,7 @@ impl BeamtalkMcp {
 
         check_response!(response, "Failed to get package classes");
 
-        let text = response.display_value();
+        let text = response.value_json_string();
         if text.is_empty() || text == "#()" || text == "nil" {
             return timer.ok_text(format!(
                 "No classes found in package '{pkg}' (package may not be loaded)"
