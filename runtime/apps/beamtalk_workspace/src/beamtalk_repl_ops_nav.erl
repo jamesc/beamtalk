@@ -181,11 +181,6 @@ validate_params(Params) ->
             with_module(Params);
         <<"keyword_selector">> ->
             with_editor_context(Params);
-        undefined ->
-            {error, <<
-                "missing required parameter `kind` (one of senders/implementors/"
-                "references/required_methods/conforming_classes/callers_of_native_module/keyword_selector)"
-            >>};
         Other when is_binary(Other) ->
             {error,
                 iolist_to_binary([

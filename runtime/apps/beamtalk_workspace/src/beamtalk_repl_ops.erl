@@ -124,7 +124,8 @@ dist-attached clients consume the live terms directly without any JSON step.
     session_bindings/1,
     session_alive/1,
     session_count/0,
-    with_warnings/2
+    with_warnings/2,
+    missing_parameter/2
 ]).
 
 -export_type([op_result/0]).
@@ -424,6 +425,12 @@ Every op is first checked against the node's capabilities
 compiles source is refused with `release_mode_no_compiler` and one that
 mutates the workspace with `release_mode_no_workspace`, before its handler
 runs.
+
+Then the op's required params are checked, once, against the op table
+(`beamtalk_repl_op_table:required/1`): the first one that is absent (or `null`)
+is refused with `missing_parameter`, naming the op and the parameter in
+`details` (`op`, `parameter`) as well as in the message (BT-6243). A handler
+never checks for presence; it still checks the type and value of what is there.
 """.
 -spec dispatch(binary(), map(), protocol_msg(), pid()) -> op_result().
 dispatch(Op, Params, Msg, SessionPid) ->
@@ -458,8 +465,13 @@ route_async(Op, Params, Msg, SessionPid, Subscriber) ->
             %% `function_exported/3` is false for a module not yet loaded.
             _ = code:ensure_loaded(Handler),
             case erlang:function_exported(Handler, handle_async, 5) of
-                true -> Handler:handle_async(Op, Params, Msg, SessionPid, Subscriber);
-                false -> unknown_op(Op)
+                true ->
+                    case check_required(Op, Params) of
+                        ok -> Handler:handle_async(Op, Params, Msg, SessionPid, Subscriber);
+                        {error, _} = Err -> Err
+                    end;
+                false ->
+                    unknown_op(Op)
             end;
         error ->
             unknown_op(Op)
@@ -476,10 +488,45 @@ route(Op, Params, Msg, SessionPid) ->
         {ok, beamtalk_ws_handler} ->
             unknown_op(Op);
         {ok, Handler} ->
-            Handler:handle_term(Op, Params, Msg, SessionPid);
+            case check_required(Op, Params) of
+                ok -> Handler:handle_term(Op, Params, Msg, SessionPid);
+                {error, _} = Err -> Err
+            end;
         error ->
             unknown_op(Op)
     end.
+
+%% The one required-param check (BT-6243): each op's required params are the
+%% table's `params`. A param is missing when its key is absent or `null`
+%% (`undefined` from a dist-attached caller); an empty or wrongly typed value is
+%% present, and the handler judges it.
+-spec check_required(binary(), map()) -> ok | {error, #beamtalk_error{}}.
+check_required(Op, Params) ->
+    {ok, Required} = beamtalk_repl_op_table:required(Op),
+    case [Key || Key <- Required, is_missing(maps:get(Key, Params, undefined))] of
+        [] -> ok;
+        [Key | _] -> {error, missing_parameter(Op, Key)}
+    end.
+
+-spec is_missing(term()) -> boolean().
+is_missing(undefined) -> true;
+is_missing(null) -> true;
+is_missing(_Value) -> false.
+
+-doc """
+The one `missing_parameter` error (BT-6243): op `Op` was sent without its
+required param `Key`. Both are in `details` (`op`, `parameter`), so a client
+reads them as fields; the message and hint name them for a person.
+""".
+-spec missing_parameter(binary(), binary()) -> #beamtalk_error{}.
+missing_parameter(Op, Key) ->
+    Err = beamtalk_repl_errors:make(
+        missing_parameter,
+        'REPL',
+        iolist_to_binary([Op, <<" requires parameter `">>, Key, <<"`">>]),
+        iolist_to_binary([<<"Pass `">>, Key, <<"` in the ">>, Op, <<" request.">>])
+    ),
+    beamtalk_error:with_details(Err, #{op => Op, parameter => Key}).
 
 -doc """
 Every access class: what a WebSocket client holding the workspace cookie gets

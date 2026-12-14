@@ -144,6 +144,98 @@ dispatch_load_source_empty_returns_error_term_test() ->
     Result = beamtalk_repl_ops:dispatch(<<"load-source">>, #{<<"source">> => <<>>}, Msg, self()),
     ?assertMatch({error, #beamtalk_error{}}, Result).
 
+%% BT-6243: the one required-param check. For every op the table routes through
+%% `dispatch/4`, dropping each declared required param in turn is refused with
+%% `missing_parameter`, naming that op and that param as fields (not only in the
+%% message), before the handler runs. The other required params are present, so
+%% the param named is the one dropped.
+dispatch_refuses_each_missing_required_param_test_() ->
+    [
+        {iolist_to_binary([Op, <<" without ">>, Key]), fun() ->
+            Others = maps:from_list([{K, <<"x">>} || K <- Required, K =/= Key]),
+            Msg = beamtalk_test_repl:make_msg(Op, <<"id-1">>, undefined),
+            ?assertMatch(
+                {error, #beamtalk_error{
+                    kind = missing_parameter,
+                    details = #{op := Op, parameter := Key}
+                }},
+                beamtalk_repl_ops:dispatch(Op, Others, Msg, self())
+            )
+        end}
+     || #{op := Op, handler := Handler, params := Required} <- beamtalk_repl_op_table:ops(),
+        Handler =/= beamtalk_ws_handler,
+        Key <- Required
+    ].
+
+%% The table has required params to check (the test above is not vacuous), and
+%% the WebSocket-served ops, which `dispatch/4` does not route, are left out.
+dispatch_required_param_coverage_test() ->
+    Routed = [
+        {Op, Required}
+     || #{op := Op, handler := Handler, params := Required} <- beamtalk_repl_op_table:ops(),
+        Handler =/= beamtalk_ws_handler,
+        Required =/= []
+    ],
+    ?assert(length(Routed) >= 30),
+    ?assertEqual({ok, [<<"code">>]}, beamtalk_repl_op_table:required(<<"eval">>)),
+    ?assertEqual(error, beamtalk_repl_op_table:required(<<"no-such-op">>)).
+
+%% A param is missing when absent or `null`; an empty or wrongly typed value is
+%% present, and its handler judges it. An optional param is never required.
+dispatch_missing_means_absent_or_null_test_() ->
+    Msg = beamtalk_test_repl:make_msg(<<"git-diff">>, <<"id-1">>, undefined),
+    [
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = missing_parameter}},
+            beamtalk_repl_ops:dispatch(<<"git-diff">>, #{<<"path">> => null}, Msg, self())
+        ),
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = missing_parameter}},
+            beamtalk_repl_ops:dispatch(<<"git-diff">>, #{<<"path">> => undefined}, Msg, self())
+        ),
+        %% Present but blank: the handler's own path check, not `missing_parameter`.
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            beamtalk_repl_ops:dispatch(<<"git-diff">>, #{<<"path">> => <<>>}, Msg, self())
+        ),
+        %% `git-log` has only an optional `count`.
+        ?_assertMatch(
+            {value, _},
+            beamtalk_repl_ops:dispatch(<<"git-log">>, #{}, Msg, self())
+        )
+    ].
+
+%% `request/3` (the dist-attached entry) answers the same error, with its
+%% formatted text, and the streaming entry refuses the same way.
+missing_parameter_through_request_and_async_test() ->
+    {error, #beamtalk_error{kind = missing_parameter, details = Details}} =
+        beamtalk_repl_ops:request(<<"git-diff">>, #{}, self()),
+    ?assertMatch(#{op := <<"git-diff">>, parameter := <<"path">>, formatted := <<_/binary>>}, Details),
+    Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = missing_parameter, details = #{op := <<"eval">>, parameter := <<"code">>}
+        }},
+        beamtalk_repl_ops:dispatch_async(<<"eval">>, #{}, Msg, self(), self())
+    ).
+
+%% On the wire the reply carries `error_kind` plus `op` and `parameter` fields.
+encode_missing_parameter_has_structured_fields_test() ->
+    Msg = beamtalk_test_repl:make_msg(<<"git-diff">>, <<"id-1">>, undefined),
+    Json = json:decode(
+        beamtalk_repl_ops:encode(
+            {error, beamtalk_repl_ops:missing_parameter(<<"git-diff">>, <<"path">>)}, Msg
+        )
+    ),
+    ?assertMatch(
+        #{
+            <<"error_kind">> := <<"missing_parameter">>,
+            <<"op">> := <<"git-diff">>,
+            <<"parameter">> := <<"path">>
+        },
+        Json
+    ).
+
 dispatch_nav_query_missing_kind_returns_error_term_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"nav-query">>, <<"id-1">>, undefined),
     Result = beamtalk_repl_ops:dispatch(<<"nav-query">>, #{}, Msg, self()),

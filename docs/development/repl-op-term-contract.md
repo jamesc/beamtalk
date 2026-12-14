@@ -78,6 +78,9 @@ matches on the `beamtalk_error` record tag, so no shared `.hrl` is required.
   A reply from `request/3,4` carries its full display text in
   `details.formatted` (`beamtalk_error:format/1`, computed on the workspace;
   BT-5801), so a distribution-attached client renders it without a remote call.
+  A request that omits a required param (the op table's `params`) is refused by
+  `dispatch/4` with kind `missing_parameter` and `details` holding `op` and
+  `parameter` (BT-6243), before the handler runs.
   Every handler **returns** `{error, #beamtalk_error{}}` for user-facing
   failures — handlers never raise them across the seam. (The tracing ops'
   internal filter/export helpers raise a structured `#beamtalk_error{}`, but

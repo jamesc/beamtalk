@@ -37,6 +37,7 @@ both. It is pure data: it never calls a handler module.
     ops/0,
     lookup/1,
     handler/1,
+    required/1,
     capability/1,
     access/1,
     describe/0,
@@ -548,6 +549,17 @@ op_map() ->
 handler(Op) ->
     case lookup(Op) of
         {ok, #{handler := Handler}} -> {ok, Handler};
+        error -> error
+    end.
+
+-doc """
+The required params of `Op`, in declaration order (`beamtalk_repl_ops:dispatch/4`
+refuses a request that lacks one), or `error` if the op is unknown.
+""".
+-spec required(binary()) -> {ok, [binary()]} | error.
+required(Op) ->
+    case lookup(Op) of
+        {ok, #{params := Params}} -> {ok, Params};
         error -> error
     end.
 

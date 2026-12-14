@@ -1417,6 +1417,36 @@ does not recognise has the generic kind `internal_error`. A server older than
 this field sends none, so such a client sees an absent selector as a plain
 refusal.
 
+### Missing required parameters
+
+Each op declares its required params in the op table (`params` in the
+`describe` reply). A request that omits one, or sends it as `null`, is refused
+before the op runs, with one error kind for every op, `missing_parameter` (BT-6243).
+The reply names the op and the parameter as fields, so a client does not parse
+the text:
+
+```json
+{
+  "id": "msg-002",
+  "error": "git-diff requires parameter `path`\nHint: Pass `path` in the git-diff request.",
+  "error_kind": "missing_parameter",
+  "op": "git-diff",
+  "parameter": "path",
+  "status": ["done", "error"]
+}
+```
+
+`op` and `parameter` appear only on a `missing_parameter` reply. When several
+params are missing, `parameter` is the first in the op's declared order. A param
+that is present but empty or of the wrong type is not missing: the op judges it
+and answers its own error (`invalid_argument`, `invalid_pid`, `empty_expression`,
+…). Over distribution the term is `{error, #beamtalk_error{kind = missing_parameter,
+details = #{op, parameter, formatted}}}`. Ops that need one of several params
+(`show-codegen`, `browse-native-source`) or a param that depends on another
+(`nav-query`'s per-`kind` params) keep their own error; the table cannot
+express them. The WebSocket-served ops (`stdin`, `run-entry`) do not pass
+through `dispatch/4` and are not covered.
+
 Error types include:
 - **Parse errors** — Invalid Beamtalk syntax with source location
 - **Runtime errors** — Exceptions during evaluation with formatted `#beamtalk_error{}` messages
