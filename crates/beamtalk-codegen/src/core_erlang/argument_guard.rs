@@ -22,8 +22,8 @@
 //! Core Erlang funs have no head guards, so the test is a `case` in the body.
 //! It is emitted from the method-head emitters with `form::case_of` and the
 //! typed leaves (ADR 0089). It is **not** lowered through `ThreadedIr`, so
-//! ADR 0111's `verify()` does not cover it; `tests::argument_guard_prologue`
-//! holds its own conformance test (a prologue is a chain of `case`s over total
+//! ADR 0111's `verify()` does not cover it; the tests in `argument_guard/tests.rs`
+//! hold its own conformance test (a prologue is a chain of `case`s over total
 //! tests, and a body that passes is unchanged).
 //!
 //! * The check table is [`routing::argument_check_for_param`] (phase 1a): one
