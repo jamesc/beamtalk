@@ -2214,7 +2214,38 @@ fn test_cast_send_in_actor_method_compiles() {
     assert_has(
         "Cast send should be wrapped in let to discard its result.",
         &code,
-        &["let _Unit = call 'beamtalk_message_dispatch':'cast'("],
+        &["let _Unit = let _ = call 'beamtalk_message_dispatch':'cast'("],
+    );
+    // BT-6186: the cast itself evaluates to `nil`, not the runtime's `ok`.
+    assert_has(
+        "A cast evaluates to nil.",
+        &code,
+        &["'increment', []) in 'nil' in"],
+    );
+}
+
+#[test]
+fn test_cast_as_last_statement_of_method_answers_nil() {
+    // BT-6186: a cast is a statement; the last statement of a method body is
+    // the method's value, so the method answers `nil`, never `ok`.
+    let src = "Actor subclass: Sender\n  state: target = nil\n\n  fire => target increment!\n";
+    let code = codegen_named(src, "sender");
+    assert_has(
+        "Trailing cast answers nil.",
+        &code,
+        &["'increment', []) in 'nil'"],
+    );
+}
+
+#[test]
+fn test_cast_as_last_statement_of_block_answers_nil() {
+    // BT-6186: a block ending in a cast answers `nil`, as an empty block does.
+    let src = "Actor subclass: Sender\n  state: target = nil\n\n  fire => [target increment!] value\n";
+    let code = codegen_named(src, "sender");
+    assert_has(
+        "Block ending in a cast answers nil.",
+        &code,
+        &["'increment', []) in 'nil'"],
     );
 }
 

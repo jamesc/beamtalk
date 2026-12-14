@@ -1926,7 +1926,7 @@ impl Parser {
 
     /// The "cast in expression" error for `!` after a statement that is not a
     /// plain `MessageSend`.
-    fn cast_in_expression_diagnostic(span: Span) -> Diagnostic {
+    pub(super) fn cast_in_expression_diagnostic(span: Span) -> Diagnostic {
         Diagnostic::error(
             "Cast (!) has no return value and cannot be used in an expression. Use . for a synchronous call.",
             span,
