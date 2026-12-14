@@ -1,0 +1,60 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6213: a `binding :: Class` pattern matches an instance of the class or
+// of any subclass at the REPL top level, exactly as it does inside a compiled
+// method. At the top level it used to compile as an exact class-tag test, so
+// `3 match: [n :: Number -> 1; _ -> 0]` answered the fallback arm.
+
+// Exact class
+3 match: [n :: Integer -> 1; _ -> 0]
+// => 1
+
+// Superclass of a primitive
+3 match: [n :: Number -> 1; _ -> 0]
+// => 1
+
+2.5 match: [n :: Number -> 1; _ -> 0]
+// => 1
+
+// Superclass of a collection
+#(1 2 3) match: [c :: Collection -> 1; _ -> 0]
+// => 1
+
+// Non-match
+"s" match: [n :: Number -> 1; _ -> 0]
+// => 0
+
+3 match: [c :: Collection -> 1; _ -> 0]
+// => 0
+
+// User class and subclass
+Object subclass: Bt6213Shape
+  area -> Integer => 0
+// => "Bt6213Shape"
+
+Bt6213Shape subclass: Bt6213Circle
+  area -> Integer => 3
+// => "Bt6213Circle"
+
+Object subclass: Bt6213Unrelated
+// => "Bt6213Unrelated"
+
+Bt6213Shape new match: [s :: Bt6213Shape -> 1; _ -> 0]
+// => 1
+
+Bt6213Circle new match: [s :: Bt6213Shape -> 1; _ -> 0]
+// => 1
+
+Bt6213Circle new match: [s :: Bt6213Circle -> 1; _ -> 0]
+// => 1
+
+Bt6213Shape new match: [s :: Bt6213Circle -> 1; _ -> 0]
+// => 0
+
+Bt6213Unrelated new match: [s :: Bt6213Shape -> 1; _ -> 0]
+// => 0
+
+// The binding is the matched value
+Bt6213Circle new match: [s :: Bt6213Shape -> s area; _ -> 0]
+// => 3

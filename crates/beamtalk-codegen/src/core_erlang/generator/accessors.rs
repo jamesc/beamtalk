@@ -319,6 +319,18 @@ impl CoreErlangGenerator {
             DirectCallTable::eager(Self::compute_direct_call_eligible(hierarchy, self));
     }
 
+    /// Gives REPL expression codegen the class hierarchy module codegen has
+    /// (`driver.rs`), so a `Pattern::Type` arm on a class with subclasses
+    /// (`n :: Number`) lowers to the same subclass-aware `isKindOf:` test as in
+    /// a compiled method, instead of an exact class-tag test that an
+    /// `Integer` never satisfies (BT-6213).
+    pub fn set_class_hierarchy(
+        &mut self,
+        hierarchy: &beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy,
+    ) {
+        self.class_hierarchy = Some(hierarchy.clone());
+    }
+
     /// Records which classes in `hierarchy` are `Supervisor` / `DynamicSupervisor`
     /// subclasses, so REPL expression codegen (which carries no
     /// `class_hierarchy`) lowers `Sup spawn` / `Sup spawnWith:` to the
