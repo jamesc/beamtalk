@@ -1269,8 +1269,10 @@ lint-duplicate-erlang-modules:
 # Guard (BT-6052): Erlang tests (a) never hand-write a "start the named server if it
 # is not running" block (use beamtalk_test_boot:ensure_server/1,2,3), and (b) do not
 # add `sys:replace_state` or `ets:insert/delete` on a runtime-owned table (existing
-# sites are counted in scripts/ci/test-hygiene-allowlist.txt, which only shrinks).
-# Unix-only; Linux CI covers it.
+# sites are counted in scripts/ci/test-hygiene-allowlist.txt, which only shrinks), and
+# (c, BT-6140) every `sys:get_state`/`sys:replace_state`, runtime-table `ets:insert/lookup/delete`
+# and runtime process-dictionary access is `beamtalk_test_wait:sync/1` or carries a
+# `%% White-box: <reason>` comment. Runs its own self-test first. Unix-only; Linux CI covers it.
 lint-test-hygiene:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-test-hygiene escript scripts/ci/lint-test-hygiene.escript
 

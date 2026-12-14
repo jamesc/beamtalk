@@ -50,12 +50,38 @@
 %%    Existing un-noted sites are counted per file as kind `sleep` in
 %%    `test-hygiene-allowlist.txt`; that list only shrinks, like the others.
 
+%% 5. Every site in a test that reaches into runtime internals is the named sync helper
+%%    or says why (BT-6140; the classification itself is BT-6066). Sites, in
+%%    `runtime/apps/*/test` and `beamtalk_test_support/src`: `sys:get_state/1,2`,
+%%    `sys:replace_state/2,3`, `ets:insert/2`, `ets:lookup/2` and `ets:delete/1,2` on a
+%%    runtime-owned table (decided as in rule 2), a process-dictionary call
+%%    (`put/get/erase`, `erlang:` qualified or not) whose key is a literal atom, or a
+%%    macro defined as one, that runtime `src/` also uses as a process-dictionary key (a
+%%    tuple key counts by its first atom), `get_keys`, and `process_info(Pid, dictionary)`.
+%%    A key held in a variable cannot be decided statically and is not seen. A site passes
+%%    when
+%%      * it is inside `beamtalk_test_wait:sync/1`, the sync helper itself, or
+%%      * a comment carries `White-box: <reason>` (`White-box on purpose: <reason>` too;
+%%        any case, anywhere in the comment line, the reason non-empty) on the site's
+%%        line, in the unbroken comment block directly above it, or anywhere in the
+%%        enclosing function (its leading block included). A bare "white-box" in prose,
+%%        or `White-box:` with nothing after it, does not count.
+%%    Otherwise it fails with file and line and the accepted forms: use
+%%    `beamtalk_test_wait:sync/1` for a barrier (never a bare `_ = sys:get_state(Pid)`),
+%%    the public API or a test_support helper, or mark it. No allowlist: the count is zero.
+%%    A site that rule 2 also counts must satisfy both. `escript lint-test-hygiene.escript
+%%    --self-test` runs only the self-test of this rule, which also runs ahead of every
+%%    lint.
+
 -mode(compile).
 
 -define(TABLES_FILE, "scripts/ci/runtime-owned-ets-tables.txt").
 -define(ALLOWLIST_FILE, "scripts/ci/test-hygiene-allowlist.txt").
 
+main(["--self-test"]) ->
+    self_test();
 main(_) ->
+    self_test(),
     TestFiles = lists:append([
         filelib:wildcard("runtime/apps/*/test/**/*.{erl,hrl}"),
         filelib:wildcard("runtime/apps/beamtalk_test_support/src/*.erl")
@@ -68,8 +94,10 @@ main(_) ->
     {Owned, Known} = read_tables(),
     Allow = read_allowlist(),
     Hits = lists:append([scan(F, Owned) ++ sleeps(F) || F <- lists:sort(TestFiles)]),
+    Internals = internals(lists:sort(TestFiles), SrcFiles, Owned),
     Errors =
         server_errors(Hits) ++
+            internal_errors(Internals) ++
             allowlist_errors(Hits, Allow) ++
             drift_errors(SrcFiles, Known),
     case Errors of
@@ -82,6 +110,230 @@ main(_) ->
             [io:format("~s~n", [E]) || E <- Errors],
             halt(1)
     end.
+
+%% ---- Rule 5: reaching into runtime internals needs the sync helper or a reason ----
+
+-define(SYNC_MODULE_FILE, "runtime/apps/beamtalk_test_support/src/beamtalk_test_wait.erl").
+-define(SYNC_FUN, sync).
+-define(MARKER_MIN_REASON, 3).
+
+internal_errors(Sites) ->
+    [
+        io_lib:format(
+            "~s:~b: ~s reaches into runtime internals with no recorded reason. Accepted "
+            "forms: (1) a sync barrier is beamtalk_test_wait:sync/1, not sys:get_state; "
+            "(2) use the public API or a beamtalk_test_support helper; (3) if the test is "
+            "about the internal representation, add `%% White-box: <reason>` saying what it pins, on the "
+            "line, in the comment block directly above it, or anywhere in the enclosing function",
+            [F, L, D]
+        )
+     || {F, L, D} <- Sites
+    ].
+
+%% [{File, Line, Description}] for every unmarked site.
+internals(TestFiles, SrcFiles, Owned) ->
+    Macros = global_macros(SrcFiles ++ TestFiles),
+    PdKeys = runtime_pd_keys(SrcFiles, Macros),
+    lists:append([internal_sites(F, Owned, PdKeys, Macros) || F <- TestFiles]).
+
+internal_sites(File, Owned, PdKeys, Macros) ->
+    Forms = parse(File),
+    Notes = marker_lines(File),
+    lists:append([
+        [
+            {File, L, D}
+         || {L, D} <- site_forms(Form, Owned, PdKeys, Macros),
+            not exempt(File, Form),
+            not marked(L, Notes),
+            not marked(form_line(Form), Notes),
+            not marker_within(Form, Notes)
+        ]
+     || Form <- Forms
+    ]).
+
+form_line(Form) -> erl_syntax:get_pos(Form).
+
+%% A marker anywhere between the function's first and last line (its leading comment block
+%% is checked separately, through `marked(form_line(Form), Notes)`).
+marker_within(Form, Notes) ->
+    First = erl_syntax:get_pos(Form),
+    Last = last_line(Form),
+    lists:any(fun({L, true}) -> L >= First andalso L =< Last; (_) -> false end, maps:to_list(Notes)).
+
+last_line(Tree) ->
+    lists:max([erl_syntax:get_pos(Tree) | [last_line(C) || G <- erl_syntax:subtrees(Tree), C <- G]]).
+
+%% The sync helper's own implementation.
+exempt(File, Form) ->
+    File =:= ?SYNC_MODULE_FILE andalso
+        erl_syntax:type(Form) =:= function andalso
+        is_atom_named(erl_syntax:function_name(Form), ?SYNC_FUN).
+
+site_forms(Tree, Owned, PdKeys, Macros) ->
+    Here =
+        case erl_syntax:type(Tree) of
+            application -> internal_call(Tree, Owned, PdKeys, Macros);
+            _ -> []
+        end,
+    Here ++ lists:append([site_forms(C, Owned, PdKeys, Macros) || G <- erl_syntax:subtrees(Tree), C <- G]).
+
+internal_call(App, Owned, PdKeys, Macros) ->
+    Line = erl_syntax:get_pos(App),
+    Args = erl_syntax:application_arguments(App),
+    case call_name(App) of
+        {sys, Fun} when Fun =:= get_state; Fun =:= replace_state ->
+            [{Line, io_lib:format("sys:~s", [Fun])}];
+        {ets, Fun} when Fun =:= insert; Fun =:= lookup; Fun =:= delete ->
+            case Args of
+                [T | _] ->
+                    case key_atom(T, Macros) of
+                        {ok, Tab} ->
+                            case lists:member(Tab, Owned) of
+                                true -> [{Line, io_lib:format("ets:~s on ~s", [Fun, Tab])}];
+                                false -> []
+                            end;
+                        error ->
+                            []
+                    end;
+                _ ->
+                    []
+            end;
+        {erlang, process_info} ->
+            case Args of
+                [_, D] ->
+                    case is_atom_named(D, dictionary) of
+                        true -> [{Line, "process_info(Pid, dictionary)"}];
+                        false -> []
+                    end;
+                _ ->
+                    []
+            end;
+        {erlang, get_keys} ->
+            [{Line, "process-dictionary get_keys"}];
+        {erlang, Fun} when Fun =:= put; Fun =:= get; Fun =:= erase ->
+            case Args of
+                [K | _] ->
+                    case key_atom(K, Macros) of
+                        {ok, Key} ->
+                            case lists:member(Key, PdKeys) of
+                                true -> [{Line, io_lib:format("process-dictionary ~s of ~p", [Fun, Key])}];
+                                false -> []
+                            end;
+                        error ->
+                            []
+                    end;
+                _ ->
+                    []
+            end;
+        _ ->
+            []
+    end.
+
+%% {Mod, Fun} for `Mod:Fun(...)`; `{erlang, Fun}` for a local call of an auto-imported
+%% process-dictionary / process_info BIF or `erlang:Fun(...)`; `none` otherwise.
+call_name(App) ->
+    Op = erl_syntax:application_operator(App),
+    case erl_syntax:type(Op) of
+        atom ->
+            F = erl_syntax:atom_value(Op),
+            case lists:member(F, [put, get, erase, get_keys, process_info]) of
+                true -> {erlang, F};
+                false -> none
+            end;
+        module_qualifier ->
+            M = erl_syntax:module_qualifier_argument(Op),
+            F = erl_syntax:module_qualifier_body(Op),
+            case erl_syntax:type(M) =:= atom andalso erl_syntax:type(F) =:= atom of
+                true -> {erl_syntax:atom_value(M), erl_syntax:atom_value(F)};
+                false -> none
+            end;
+        _ ->
+            none
+    end.
+
+%% A key that is a literal atom, a macro defined as one, or a tuple led by one.
+key_atom(A, Macros) ->
+    case erl_syntax:type(A) of
+        atom ->
+            {ok, erl_syntax:atom_value(A)};
+        macro ->
+            case macro_name(erl_syntax:macro_name(A)) of
+                undefined -> error;
+                M -> case maps:find(M, Macros) of {ok, V} -> {ok, V}; error -> error end
+            end;
+        tuple ->
+            case erl_syntax:tuple_elements(A) of
+                [H | _] -> key_atom(H, Macros);
+                [] -> error
+            end;
+        _ ->
+            error
+    end.
+
+%% `-define(NAME, atom)` in any scanned file (src, include, test): #{Name => atom}.
+global_macros(Files) ->
+    lists:foldl(
+        fun(F, Acc) ->
+            lists:foldl(
+                fun({N, V}, A) -> maps:put(list_to_atom(N), V, A) end,
+                Acc,
+                defs(parse(F))
+            )
+        end,
+        #{},
+        Files ++ filelib:wildcard("runtime/apps/*/include/*.hrl")
+    ).
+
+%% Atoms the runtime itself uses as process-dictionary keys.
+runtime_pd_keys(SrcFiles, Macros) ->
+    Files = SrcFiles ++ filelib:wildcard("runtime/apps/*/include/*.hrl"),
+    lists:usort(lists:append([pd_keys(parse(F), Macros) || F <- Files])).
+
+pd_keys(Forms, Macros) -> lists:append([pd_keys_in(T, Macros) || T <- Forms]).
+
+pd_keys_in(Tree, Macros) ->
+    Here =
+        case erl_syntax:type(Tree) of
+            application ->
+                case {call_name(Tree), erl_syntax:application_arguments(Tree)} of
+                    {{erlang, Fun}, [K | _]} when Fun =:= put; Fun =:= get; Fun =:= erase ->
+                        case key_atom(K, Macros) of
+                            {ok, Key} -> [Key];
+                            error -> []
+                        end;
+                    _ ->
+                        []
+                end;
+            _ ->
+                []
+        end,
+    Here ++ lists:append([pd_keys_in(C, Macros) || G <- erl_syntax:subtrees(Tree), C <- G]).
+
+%% #{Line => IsMarker} for every comment line of the file (false = a comment without a
+%% marker, so the walk up a comment block continues).
+marker_lines(File) ->
+    maps:from_list([
+        {L, is_marker(Text)}
+     || {L0, _Col, _Ind, Lines} <- erl_comment_scan:file(File),
+        {L, Text} <- lists:zip(lists:seq(L0, L0 + length(Lines) - 1), Lines)
+    ]).
+
+is_marker(Text) ->
+    case string:find(string:lowercase(Text), "white-box") of
+        nomatch ->
+            false;
+        Found ->
+            Rest = strip_on_purpose(string:slice(Found, length("white-box"))),
+            case Rest of
+                ":" ++ Reason -> length(string:trim(Reason)) >= ?MARKER_MIN_REASON;
+                _ -> false
+            end
+    end.
+
+strip_on_purpose(" on purpose" ++ R) -> R;
+strip_on_purpose(R) -> R.
+
+marked(Line, Notes) -> maps:get(Line, Notes, false) orelse above(Line - 1, Notes).
 
 server_errors(Hits) ->
     [
@@ -465,3 +717,96 @@ receive_sleep(Tree) ->
 is_zero(T) -> erl_syntax:type(T) =:= integer andalso erl_syntax:integer_value(T) =:= 0.
 
 is_ok_atom(T) -> is_atom_named(T, ok).
+
+%% ---- Self-test of rule 5 (BT-6140) ----
+%% Each fixture is a module; a line tagged `%% <-- site` must be reported, every other
+%% line must not. Owned table `fx_table`, runtime process-dictionary key `'$fx_key'`.
+
+self_test() ->
+    Dir = string:trim(os:cmd("mktemp -d")),
+    try
+        Results = [self_test_case(Dir, Name, Src) || {Name, Src} <- self_test_cases()],
+        self_test_message(Dir),
+        case [R || R <- Results, R =/= ok] of
+            [] ->
+                io:format("lint-test-hygiene: self-test ok (~b cases)~n", [length(Results)]);
+            Bad ->
+                [io:format("lint-test-hygiene: self-test FAILED: ~s~n", [B]) || B <- Bad],
+                halt(1)
+        end
+    after
+        _ = os:cmd("rm -rf " ++ Dir)
+    end.
+
+self_test_case(Dir, Name, Src) ->
+    File = filename:join(Dir, "fx.erl"),
+    ok = file:write_file(File, "-module(fx).\n-compile(export_all).\n" ++ Src),
+    Lines = string:split(unicode:characters_to_list(Src), "\n", all),
+    Expected = [
+        N + 2
+     || {N, L} <- lists:zip(lists:seq(1, length(Lines)), Lines),
+        string:find(L, "<-- site") =/= nomatch
+    ],
+    Got = lists:sort([L || {_, L, _} <- internal_sites(File, [fx_table], ['$fx_key'], #{})]),
+    case Got =:= Expected of
+        true -> ok;
+        false -> io_lib:format("~s: reported lines ~w, expected ~w", [Name, Got, Expected])
+    end.
+
+%% The error names the file, the line and every accepted form.
+self_test_message(Dir) ->
+    Text = lists:flatten(internal_errors([{filename:join(Dir, "fx.erl"), 42, "sys:get_state"}])),
+    [
+        case string:find(Text, Needle) of
+            nomatch ->
+                io:format("lint-test-hygiene: self-test FAILED: message lacks ~s~n", [Needle]),
+                halt(1);
+            _ ->
+                ok
+        end
+     || Needle <- ["fx.erl:42", "beamtalk_test_wait:sync/1", "public API", "White-box: <reason>"]
+    ],
+    ok.
+
+self_test_cases() ->
+    [
+        {"an unmarked sys:get_state fails", "f(P) ->\n    sys:get_state(P). %% <-- site\n"},
+        {"an unmarked sys:replace_state fails",
+         "f(P) ->\n    sys:replace_state(P, fun(S) -> S end). %% <-- site\n"},
+        {"a marker on the line passes",
+         "f(P) ->\n    sys:get_state(P). %% White-box: pins the state map\n"},
+        {"a marker in the comment block directly above passes",
+         "f(P) ->\n    %% White-box: pins the state map,\n    %% which has no public reader.\n    sys:get_state(P).\n"},
+        {"a marker anywhere in the enclosing function passes",
+         "f(P) ->\n    %% White-box: pins the state map\n    ok,\n    ok,\n    sys:get_state(P).\n"},
+        {"a marker in the function's leading comment passes",
+         "%% White-box: pins the state map\nf(P) ->\n    sys:get_state(P).\n"},
+        {"a marker in the middle of a comment line passes",
+         "f(P) ->\n    %% Pins the state map. White-box: no public reader\n    sys:get_state(P).\n"},
+        {"`White-box on purpose:` passes",
+         "f(P) ->\n    %% White-box on purpose: pins the state map\n    sys:get_state(P).\n"},
+        {"the marker is case-insensitive",
+         "f(P) ->\n    %% WHITE-BOX: pins the state map\n    sys:get_state(P).\n"},
+        {"a marker in another function does not cover the site",
+         "g(P) ->\n    %% White-box: pins the state map\n    sys:get_state(P).\n\nf(P) ->\n    sys:get_state(P). %% <-- site\n"},
+        {"a bare `white-box` in prose fails",
+         "f(P) ->\n    %% A white-box look at the state\n    sys:get_state(P). %% <-- site\n"},
+        {"`White-box:` with no reason fails",
+         "f(P) ->\n    %% White-box:\n    sys:get_state(P). %% <-- site\n"},
+        {"`White-box` without the colon fails",
+         "f(P) ->\n    %% White-box plants the state\n    sys:get_state(P). %% <-- site\n"},
+        {"ets:insert, lookup and delete on a runtime-owned table fail",
+         "f() ->\n    ets:insert(fx_table, {k, v}), %% <-- site\n    ets:lookup(fx_table, k), %% <-- site\n    ets:delete(fx_table, k). %% <-- site\n"},
+        {"a marked ets site passes",
+         "f() ->\n    %% White-box: plants a stale row\n    ets:insert(fx_table, {k, v}).\n"},
+        {"ets on a table the test owns is not a site",
+         "f() ->\n    ets:insert(fx_own_table, {k, v}),\n    ets:lookup(fx_own_table, k).\n"},
+        {"put, get and erase of a runtime process-dictionary key fail",
+         "f() ->\n    put('$fx_key', 1), %% <-- site\n    get('$fx_key'), %% <-- site\n    erlang:erase('$fx_key'). %% <-- site\n"},
+        {"a process-dictionary key the runtime does not use is not a site",
+         "f() ->\n    put(fx_test_counter, 1),\n    get(fx_test_counter).\n"},
+        {"process_info(Pid, dictionary) fails unmarked and passes marked",
+         "f(P) ->\n    process_info(P, dictionary). %% <-- site\n\ng(P) ->\n    %% White-box: reads the ancestors marker\n    process_info(P, dictionary).\n"},
+        {"a process-dictionary key held in a variable is not seen",
+         "f(K) ->\n    put(K, 1),\n    get(K).\n"}
+    ].
