@@ -141,7 +141,9 @@ recovery_test_() ->
             RegName = beamtalk_class_registry:registry_name(Name),
             true = unregister(RegName),
             try
-                ?assertEqual({error, unregistered_alive}, beamtalk_class_registry:recover_class(Name)),
+                ?assertEqual(
+                    {error, unregistered_alive}, beamtalk_class_registry:recover_class(Name)
+                ),
                 ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name))
             after
                 true = register(RegName, Pid)
@@ -306,5 +308,5 @@ bt_error_message(Fun) ->
         "no error"
     catch
         error:#{error := #beamtalk_error{message = {beamtalk_string, Msg}}} ->
-        binary_to_list(Msg)
+            binary_to_list(Msg)
     end.
