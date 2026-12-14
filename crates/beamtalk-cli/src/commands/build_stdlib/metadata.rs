@@ -228,7 +228,10 @@ fn method_def_to_meta(
             names.sort();
             names
         },
-        doc: m.doc_comment.clone(),
+        doc: m
+            .doc_comment
+            .as_deref()
+            .map(|d| beamtalk_core::doc_extract::strip_skip_markers(d).into_owned()),
         primitive: m.quoted_primitive_name().map(ToString::to_string),
         constant_value: MethodInfo::recorded_constant(m, class_side),
         answers_receiver: m.answers_receiver(),

@@ -41,9 +41,6 @@ use crate::commands::util::find_assertion_marker_pos;
 use beamtalk_core::source_analysis::{entry_line, is_input_complete, leaves_string_open};
 use miette::Result;
 
-/// The tag that introduces a not-run reason inside the marker comment.
-const SKIP_TAG: &str = "btskip";
-
 /// A parsed not-run marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkipMarker {
@@ -56,12 +53,8 @@ impl SkipMarker {
     /// leading `///` / `//!` for doc comments. `None` if the line is not a marker.
     pub(crate) fn parse(line: &str, source: Source) -> Option<Self> {
         let text = strip_doc_prefix(line, source);
-        let inner = text.strip_prefix("<!--")?.strip_suffix("-->")?.trim();
-        let rest = inner.strip_prefix(SKIP_TAG)?;
-        let reason = rest.strip_prefix(':').unwrap_or("").trim();
-        if !rest.is_empty() && !rest.starts_with(':') {
-            return None; // `btskipper`, not our tag
-        }
+        // The one recognizer, shared with the display surfaces that strip the marker.
+        let reason = beamtalk_core::doc_extract::skip_marker_reason(text)?;
         Some(Self {
             reason: reason.to_string(),
         })

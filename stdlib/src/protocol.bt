@@ -14,7 +14,7 @@
 /// ## Examples
 /// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
 /// ```beamtalk
-/// Protocol requiredMethods: #Printable    // => #(asString, printString)
+/// Protocol requiredMethods: #Printable    // => #(#asString, #printString)
 /// Protocol conformingClasses: #Printable  // => #(Array, Bag, ...)
 /// Protocol isProtocol: #Printable         // => true
 /// Protocol allProtocols                   // => #(#JsonRepresentable, #Comparable, ...)
