@@ -471,7 +471,11 @@ fn build_signature_help(method: &MethodInfo, active_parameter: u32) -> Signature
     // and hand the composer the text it contracts for.
     let param_type_texts = signature_text::param_type_texts(&method.param_types);
     let defined_in = format!("Defined in `{}`", method.defined_in);
-    let documentation = match method.doc.as_deref() {
+    let doc = method
+        .doc
+        .as_deref()
+        .map(beamtalk_core::doc_extract::strip_skip_markers);
+    let documentation = match doc.as_deref() {
         Some(doc) if !doc.trim().is_empty() => format!("{doc}\n\n{defined_in}"),
         _ => defined_in,
     };
@@ -968,6 +972,26 @@ mod tests {
             signature.parameters[1].documentation.as_deref(),
             Some("Type: List(FetchOption)")
         );
+    }
+
+    /// BT-6255: a `btskip` marker line in a user-source method's doc is not
+    /// shown in the signature documentation.
+    #[test]
+    fn signature_help_documentation_strips_skip_markers() {
+        let source = concat!(
+            "Object subclass: Fetcher\n",
+            "  /// Fetch a URL.\n",
+            "  /// <!-- btskip: needs network -->\n",
+            "  class fetch: url :: String -> String => url\n",
+            "  run => Fetcher fetch: 1\n",
+        );
+        let help = sig_help_at(source, Position::new(4, 24)).expect("signature help");
+        let doc = help.signatures[0]
+            .documentation
+            .as_deref()
+            .unwrap_or_default();
+        assert!(doc.contains("Fetch a URL."), "{doc}");
+        assert!(!doc.contains("btskip"), "{doc}");
     }
 
     /// An undocumented method's signature documentation stays just the
