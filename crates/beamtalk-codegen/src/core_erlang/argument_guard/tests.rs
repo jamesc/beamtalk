@@ -503,7 +503,7 @@ Cast = fun(Sel) ->
     {beamtalk_object, _, _, P} = Obj = Spawn(),
     Mon = erlang:monitor(process, P),
     ok = beamtalk_message_dispatch:cast(Obj, Sel, [<<"x">>]),
-    receive {'DOWN', Mon, _, _, {Ex, _Stack}} -> Shape(Ex); {'DOWN', Mon, _, _, Why} -> {raw, Why} end
+    receive {'DOWN', Mon, _, _, {Ex, _Stack}} -> Shape(Ex); {'DOWN', Mon, _, _, Why} -> {raw, Why} after 5000 -> {raw, no_exit} end
 end,
 Bad = <<"x">>,
 A = Spawn(),

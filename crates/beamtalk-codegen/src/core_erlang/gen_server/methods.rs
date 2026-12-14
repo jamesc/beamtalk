@@ -81,7 +81,8 @@ impl CoreErlangGenerator {
         Ok(Document::Vec(docs))
     }
 
-    /// Generates a single method dispatch case clause of `class`. An allowlisted stdlib class (ADR 0160) gets its argument prologue inside
+    /// Generates a single method dispatch case clause of `class`. An allowlisted
+    /// stdlib class (ADR 0160) gets its argument prologue inside
     /// the arity clause, ahead of the body and so before any state access.
     pub(in crate::core_erlang) fn generate_method_dispatch_in(
         &mut self,
