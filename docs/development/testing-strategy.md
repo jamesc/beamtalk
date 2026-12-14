@@ -1225,7 +1225,8 @@ CI's `test-integration-a` runs it as `just run-test-stdlib-docs` under the same 
 What differs from a Markdown page:
 
 - **Only a block with a `// =>` line is an example.** A block that merely shows a class definition or a
-  call has nothing to check; it is neither run nor counted.
+  call has nothing to check and is not run. Those blocks are counted per file under `<file>#unasserted` in
+  the budget, so deleting an example's `// =>` to make it pass fails the ratchet instead of dropping it unseen.
 - **Each block gets a session of its own** on the file's node, so one example's variables never leak into
   the next, and every example is written to be copy-pasteable on its own. Say what it needs: define the
   variables it uses (`aCounter := Counter spawn`).
@@ -1245,7 +1246,8 @@ What differs from a Markdown page:
 
 The not-run count is printed (`not-run blocks: N`) and is a ratchet in
 `scripts/ci/stdlib-doc-skip-budget.txt`, one `<file><TAB><count>` line per `stdlib/src` file, with the same
-both-directions rule as `doc-skip-budget.txt`. A failure prints `file:line`, the expression, the expected
+both-directions rule as `doc-skip-budget.txt` (a stale line is only judged for files under the paths you ran, so a
+single-file run with `--skip-budget` works). A failure prints `file:line`, the expression, the expected
 text and the REPL's display. Run one file with
 `target/debug/beamtalk test-docs --doc-comments --fixtures stdlib/doc-fixtures stdlib/src/integer.bt`.
 

@@ -3,6 +3,8 @@
 # `/// <!-- btskip: reason -->` in that file's `///` comments. `beamtalk test-docs --doc-comments
 # --skip-budget` fails a file whose count differs from its line here, and a line for a file that has no
 # such blocks (stale), so a new marker needs a line change in the same PR and a removed one lowers it.
+# `<path>#unasserted` lines count blocks with no `// =>` line, which are not run (they show a definition or a
+# call): deleting an example's assertion would otherwise drop it from the suite unseen, so the count is ratcheted too.
 # A file not listed has a budget of 0. Prefer making the example run (a fixture in stdlib/doc-fixtures,
 # a setup line, a corrected expectation) over raising a number. Same ratchet as doc-skip-budget.txt.
 
@@ -58,3 +60,84 @@ stdlib/src/tuple.bt	10
 stdlib/src/uuid.bt	2
 stdlib/src/value.bt	1
 stdlib/src/workspace.bt	8
+stdlib/src/actor.bt#unasserted	21
+stdlib/src/actor_spawned.bt#unasserted	1
+stdlib/src/actor_stopped.bt#unasserted	1
+stdlib/src/announcement.bt#unasserted	1
+stdlib/src/announcement_navigation.bt#unasserted	4
+stdlib/src/announcer.bt#unasserted	7
+stdlib/src/array.bt#unasserted	1
+stdlib/src/atomic_counter.bt#unasserted	5
+stdlib/src/bag.bt#unasserted	1
+stdlib/src/beamerror.bt#unasserted	1
+stdlib/src/beamtalk.bt#unasserted	10
+stdlib/src/binary.bt#unasserted	1
+stdlib/src/binding_changed.bt#unasserted	1
+stdlib/src/bindings_view.bt#unasserted	1
+stdlib/src/block.bt#unasserted	7
+stdlib/src/change_entry.bt#unasserted	5
+stdlib/src/change_log.bt#unasserted	4
+stdlib/src/character.bt#unasserted	1
+stdlib/src/class.bt#unasserted	1
+stdlib/src/class_builder.bt#unasserted	25
+stdlib/src/class_loaded.bt#unasserted	1
+stdlib/src/class_removed.bt#unasserted	1
+stdlib/src/collection.bt#unasserted	2
+stdlib/src/compiled_method.bt#unasserted	3
+stdlib/src/date_time.bt#unasserted	1
+stdlib/src/dictionary.bt#unasserted	5
+stdlib/src/dynamic_supervisor.bt#unasserted	4
+stdlib/src/error.bt#unasserted	1
+stdlib/src/ets.bt#unasserted	14
+stdlib/src/exception.bt#unasserted	12
+stdlib/src/exit_error.bt#unasserted	1
+stdlib/src/file.bt#unasserted	16
+stdlib/src/file_handle.bt#unasserted	7
+stdlib/src/flush_completed.bt#unasserted	1
+stdlib/src/inspector.bt#unasserted	2
+stdlib/src/instantiation_error.bt#unasserted	1
+stdlib/src/integer.bt#unasserted	3
+stdlib/src/interval.bt#unasserted	1
+stdlib/src/json.bt#unasserted	2
+stdlib/src/json_mappable.bt#unasserted	1
+stdlib/src/list.bt#unasserted	2
+stdlib/src/logger.bt#unasserted	10
+stdlib/src/node_down.bt#unasserted	1
+stdlib/src/node_shape_skew.bt#unasserted	1
+stdlib/src/node_up.bt#unasserted	1
+stdlib/src/node_version_skew.bt#unasserted	1
+stdlib/src/object.bt#unasserted	8
+stdlib/src/object_state_changed.bt#unasserted	1
+stdlib/src/persistent_term.bt#unasserted	1
+stdlib/src/process_navigation.bt#unasserted	4
+stdlib/src/proto_object.bt#unasserted	1
+stdlib/src/queue.bt#unasserted	3
+stdlib/src/reactive_subprocess.bt#unasserted	7
+stdlib/src/regex.bt#unasserted	2
+stdlib/src/reply_to.bt#unasserted	2
+stdlib/src/runtime_error.bt#unasserted	1
+stdlib/src/server.bt#unasserted	3
+stdlib/src/set.bt#unasserted	5
+stdlib/src/stack_frame.bt#unasserted	1
+stdlib/src/stream.bt#unasserted	1
+stdlib/src/string.bt#unasserted	1
+stdlib/src/subprocess.bt#unasserted	11
+stdlib/src/supervision_child_added.bt#unasserted	1
+stdlib/src/supervision_child_crashed.bt#unasserted	1
+stdlib/src/supervision_child_name_held.bt#unasserted	1
+stdlib/src/supervision_spec.bt#unasserted	4
+stdlib/src/supervision_tree.bt#unasserted	5
+stdlib/src/supervisor.bt#unasserted	5
+stdlib/src/symbol.bt#unasserted	1
+stdlib/src/system_announcer.bt#unasserted	1
+stdlib/src/system_navigation.bt#unasserted	1
+stdlib/src/test_case.bt#unasserted	18
+stdlib/src/throw_error.bt#unasserted	1
+stdlib/src/time.bt#unasserted	2
+stdlib/src/timeout_proxy.bt#unasserted	1
+stdlib/src/transcript.bt#unasserted	6
+stdlib/src/transcript_stream.bt#unasserted	7
+stdlib/src/tuple.bt#unasserted	1
+stdlib/src/type_error.bt#unasserted	1
+stdlib/src/value.bt#unasserted	2
+stdlib/src/workspace.bt#unasserted	7

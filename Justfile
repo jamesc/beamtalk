@@ -241,6 +241,7 @@ ci-group-lang:
     just --no-deps run-test-examples
     just --no-deps run-build-examples
     just --no-deps run-test-learn
+    just --no-deps run-test-stdlib-docs
     just --no-deps verify-threaded-ir
 
 # ci group (BT-6047): everything that uses runtime/_build (rebar3), serially. `lint`
@@ -305,6 +306,7 @@ ci-changed:
     just test-examples
     just build-examples
     just test-learn
+    just test-stdlib-docs
 
     merge_base="$(git merge-base HEAD origin/main 2>/dev/null || true)"
     if [[ -n "$merge_base" ]]; then

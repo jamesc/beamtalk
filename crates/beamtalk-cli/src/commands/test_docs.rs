@@ -122,6 +122,10 @@ struct PagePlan {
     groups: Vec<Vec<doc_blocks::Unit>>,
     /// `(line, reason)` of every block excluded by a marker.
     not_run: Vec<(usize, String)>,
+    /// Doc comments only: blocks with no `// =>` line, which are neither run nor in `not_run`.
+    /// Counted so that deleting an example's assertion cannot drop it from the suite unseen;
+    /// ratcheted under the budget key `<file>#unasserted`.
+    unasserted: usize,
     /// Blocks run through the `BUnit` path instead (counted as run).
     testcase_blocks: usize,
     /// Run blocks, including `BUnit` ones.
@@ -150,11 +154,14 @@ fn plan_page(blocks: &[DocBlock], page: &Utf8Path, source: doc_blocks::Source) -
             }
             if !per_block || has_assertion(&block.text) {
                 plan.not_run.push((block.first_line, marker.reason.clone()));
+            } else {
+                plan.unasserted += 1;
             }
             continue;
         }
         if per_block && !has_assertion(&block.text) {
-            continue; // shows a definition or a call, nothing to check
+            plan.unasserted += 1; // shows a definition or a call, nothing to check
+            continue;
         }
         plan.run_blocks += 1;
         if !per_block && is_testcase_block(&block.text) {
@@ -385,6 +392,9 @@ fn generate_bunit_wrappers(
     Ok(())
 }
 
+/// Budget key suffix for the count of blocks without a `// =>` line (doc comments).
+const UNASSERTED_SUFFIX: &str = "#unasserted";
+
 /// The not-run budget: `path<TAB>count` per line, `#` comments.
 ///
 /// A page missing from the file has a budget of 0.
@@ -411,12 +421,22 @@ fn read_skip_budget(file: &str) -> Result<BTreeMap<String, usize>> {
 
 /// Compare each page's not-run count with its budget line; both directions fail,
 /// so the budget file can only shrink in the change that removes a marker.
-fn check_skip_budget(pages: &[Page], budget: &BTreeMap<String, usize>) -> Vec<String> {
+fn check_skip_budget(
+    pages: &[Page],
+    budget: &BTreeMap<String, usize>,
+    requested: &[String],
+) -> Vec<String> {
     let mut problems = Vec::new();
     // A line for a page that was not run (renamed, deleted, or with no blocks left)
-    // would otherwise sit in the file forever, silently allowing nothing.
-    for path in budget.keys() {
-        if !pages.iter().any(|p| p.md.as_str() == path) {
+    // would otherwise sit in the file forever, silently allowing nothing. Only lines under
+    // a requested path are judged: running one file must not flag every other file's line.
+    for key in budget.keys() {
+        let path = key.strip_suffix(UNASSERTED_SUFFIX).unwrap_or(key);
+        let requested_here = requested.iter().any(|r| {
+            let r = r.trim_end_matches('/');
+            r == "." || path == r || path.starts_with(&format!("{r}/"))
+        });
+        if requested_here && !pages.iter().any(|p| p.md.as_str() == path) {
             problems.push(format!(
                 "{path}: the skip budget has a line for a page that was not run (renamed, \
                  deleted or without examples): remove the line."
@@ -424,21 +444,32 @@ fn check_skip_budget(pages: &[Page], budget: &BTreeMap<String, usize>) -> Vec<St
         }
     }
     for page in pages {
-        let have = page.plan.not_run.len();
-        let allowed = budget.get(page.md.as_str()).copied().unwrap_or(0);
-        if have > allowed {
-            problems.push(format!(
-                "{}: {have} blocks are marked `btskip` but the budget allows {allowed}. Make the \
-                 example run, or raise the budget in the skip-budget file in this change and say \
-                 why in review.",
-                page.md
-            ));
-        } else if have < allowed {
-            problems.push(format!(
-                "{}: only {have} blocks are marked `btskip` but the budget says {allowed}: lower \
-                 the budget to {have}.",
-                page.md
-            ));
+        let counts = [
+            (
+                page.plan.not_run.len(),
+                page.md.to_string(),
+                "marked `btskip`",
+            ),
+            (
+                page.plan.unasserted,
+                format!("{}{UNASSERTED_SUFFIX}", page.md),
+                "without a `// =>` line (not run)",
+            ),
+        ];
+        for (have, key, what) in counts {
+            let allowed = budget.get(&key).copied().unwrap_or(0);
+            if have > allowed {
+                problems.push(format!(
+                    "{key}: {have} blocks are {what} but the budget allows {allowed}. Make the \
+                     example run, or raise the budget in the skip-budget file in this change and \
+                     say why in review.",
+                ));
+            } else if have < allowed {
+                problems.push(format!(
+                    "{key}: only {have} blocks are {what} but the budget says {allowed}: lower \
+                     the budget to {have}.",
+                ));
+            }
         }
     }
     problems
@@ -505,7 +536,7 @@ pub fn run_tests(
     let (pages, bunit_fixtures) = plan_pages(&md_files, &stage_dir, source, &doc_fixtures)?;
     let pages: Vec<Page> = pages
         .into_iter()
-        .filter(|p| p.plan.run_blocks + p.plan.not_run.len() > 0)
+        .filter(|p| p.plan.run_blocks + p.plan.not_run.len() + p.plan.unasserted > 0)
         .collect();
 
     let mut problems: Vec<String> = Vec::new();
@@ -556,7 +587,7 @@ pub fn run_tests(
     }
     if let Some(file) = skip_budget {
         let budget = read_skip_budget(file)?;
-        problems.extend(check_skip_budget(&pages, &budget));
+        problems.extend(check_skip_budget(&pages, &budget, paths));
     }
 
     println!(
@@ -826,6 +857,10 @@ mod tests {
 
     // ── skip budget ────────────────────────────────────────────────────────
 
+    fn req() -> Vec<String> {
+        vec!["docs".to_string()]
+    }
+
     fn page_with_not_run(n: usize) -> Page {
         Page {
             md: Utf8PathBuf::from("docs/x.md"),
@@ -840,11 +875,17 @@ mod tests {
     #[test]
     fn test_budget_fails_when_count_goes_up_or_is_stale() {
         let budget: BTreeMap<String, usize> = [("docs/x.md".to_string(), 2)].into();
-        assert!(check_skip_budget(&[page_with_not_run(2)], &budget).is_empty());
-        assert_eq!(check_skip_budget(&[page_with_not_run(3)], &budget).len(), 1);
-        assert_eq!(check_skip_budget(&[page_with_not_run(1)], &budget).len(), 1);
+        assert!(check_skip_budget(&[page_with_not_run(2)], &budget, &req()).is_empty());
         assert_eq!(
-            check_skip_budget(&[page_with_not_run(1)], &BTreeMap::new()).len(),
+            check_skip_budget(&[page_with_not_run(3)], &budget, &req()).len(),
+            1
+        );
+        assert_eq!(
+            check_skip_budget(&[page_with_not_run(1)], &budget, &req()).len(),
+            1
+        );
+        assert_eq!(
+            check_skip_budget(&[page_with_not_run(1)], &BTreeMap::new(), &req()).len(),
             1,
             "a page missing from the file has a budget of 0"
         );
@@ -853,8 +894,21 @@ mod tests {
             ("docs/gone.md".to_string(), 4),
         ]
         .into();
-        let problems = check_skip_budget(&[page_with_not_run(1)], &stale);
+        let problems = check_skip_budget(&[page_with_not_run(1)], &stale, &req());
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("docs/gone.md"), "{problems:?}");
+        assert!(
+            check_skip_budget(&[page_with_not_run(1)], &stale, &["docs/x.md".to_string()])
+                .is_empty(),
+            "a line outside the requested paths is out of scope for the run"
+        );
+        let mut page = page_with_not_run(0);
+        page.plan.unasserted = 1;
+        let problems = check_skip_budget(&[page], &BTreeMap::new(), &req());
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with("docs/x.md#unasserted"),
+            "{problems:?}"
+        );
     }
 }
