@@ -13,7 +13,7 @@ bank/
 │   ├── transaction.bt       # Transaction value type (immutable record)
 │   ├── transfer_agent.bt    # TransferAgent actor (coordinates two accounts)
 │   └── typed_account.bt     # TypedAccount variant
-├── test/                # BUnit tests (add your own)
+├── test/                # BUnit tests (account, bank, transaction, transfer)
 ├── AGENTS.md            # This file
 ├── .mcp.json            # MCP server config
 ├── .github/
@@ -28,14 +28,8 @@ cd examples/bank
 beamtalk repl
 ```
 
-## Loading the Example
-
-```
-> Workspace load: "account.bt"
-> Workspace load: "transaction.bt"
-> Workspace load: "bank.bt"
-> Workspace load: "transfer_agent.bt"
-```
+All source files in `src/` load automatically when you start the REPL.
+To run the tests: `:test`
 
 ## Key Concepts
 

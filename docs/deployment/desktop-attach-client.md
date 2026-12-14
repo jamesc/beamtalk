@@ -18,24 +18,26 @@ URL to remember or a terminal to keep open. Design: [ADR
 
 **Current status:** the CI release lane
 (`.github/workflows/desktop-release.yml`) builds Linux/macOS/Windows
-installers but is `workflow_dispatch`-only — it is not yet wired into the
-project's tagged-release pipeline, and no development sandbox to date has had
-a working Tauri/webview toolchain to run it end to end (see
+installers, and `release.yml`'s `desktop-app` job attaches them, with `.sha256`
+files, to each GitHub (pre-)release. Every leg has been run end to end via
+`workflow_dispatch`. Still unverified (see
 [`desktop/README.md`](../../desktop/README.md)'s "What was and wasn't
-verified"). Until that lane is confirmed and wired in, there are two ways to
-get the app:
+verified"): macOS signing and notarization with real Apple secrets, and the
+installed app on Linux and Windows; Windows installers are never code-signed.
+There are three ways to get the app:
 
-1. **Trigger the release workflow manually** (`gh workflow run
+1. **Download the installer** from the GitHub release page.
+2. **Trigger the release workflow manually** (`gh workflow run
    "Desktop App Release"` or the Actions tab) and download the resulting
    `beamtalk-desktop-<version>-<platform>` artifact — a 7-day-retention CI
-   artifact, not (yet) a GitHub Release asset.
-2. **Build it yourself**, on a machine with the [Tauri
+   artifact.
+3. **Build it yourself**, on a machine with the [Tauri
    prerequisites](https://v2.tauri.app/start/prerequisites/) installed:
 
    ```bash
    # from the repo root
    cargo install tauri-cli --version "^2.0.0"
-   just dist-liveview                # from editors/liveview/, produces dist-liveview/
+   just dist-liveview                # builds editors/liveview into dist-liveview/ at the repo root
    just dist-desktop-platform appimage,deb   # Linux — see Justfile for the macOS/Windows bundle-target names
    ```
 

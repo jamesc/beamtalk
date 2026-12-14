@@ -8,10 +8,14 @@ This workspace contains a minimal Scheme interpreter written in Beamtalk, inspir
 sicp/
 ├── beamtalk.toml        # Package manifest
 ├── src/
+│   ├── main.bt             # Main — binds `eval` in the REPL workspace
 │   └── scheme/
+│       ├── scheme_reader.bt    # SchemeReader — tokeniser and parser
+│       ├── scheme_printer.bt   # SchemePrinter — values back to Scheme notation
+│       ├── scheme_symbol.bt    # SchemeSymbol — symbol value type
 │       ├── scheme_lambda.bt    # SchemeLambda — Scheme closure value type
-│       ├── scheme_env.bt       # SchemeEnv — lexical environment (immutable-update)
-│       └── scheme_eval.bt      # SchemeEval — tokeniser, parser, and evaluator
+│       ├── scheme_env.bt       # SchemeEnv — mutable lexical environment (an actor)
+│       └── scheme_eval.bt      # SchemeEval — the evaluator
 ├── test/
 │   └── scheme_test.bt   # BUnit tests for SchemeEval
 ├── AGENTS.md            # This file
@@ -26,17 +30,19 @@ sicp/
 The interpreter supports:
 - **Data types**: integers, floats, booleans (`#t`/`#f`), symbols, lists
 - **Primitives**: `+`, `-`, `*`, `/`, `=`, `<`, `>`
-- **Special forms**: `lambda`, `if`, `quote`
+- **Special forms**: `quote`, `define`, `lambda`, `if`, `cond`, `let`, `and`, `or`
 - **Error handling**: clear "Not a procedure: X" errors instead of raw BEAM crashes
 
 ### Usage
 
 ```beamtalk
-eval := SchemeEval new.
-eval eval: "(+ 1 2)"               // => "3"
-eval eval: "(* 3 (+ 1 2))"        // => "9"
-eval eval: "(lambda (x) (* x x))" // => "<procedure>"
-eval eval: "(if #t 1 2)"           // => "1"
+reader := SchemeReader new
+eval := SchemeEval new
+env := eval defaultEnv
+eval eval: (reader read: "(+ 1 2)") in: env               // => 3
+eval eval: (reader read: "(* 3 (+ 1 2))") in: env         // => 9
+eval eval: (reader read: "(if #t 1 2)") in: env           // => 1
+SchemePrinter new print: (eval eval: (reader read: "(lambda (x) (* x x))") in: env)  // => "#<lambda>"
 ```
 
 ### Running Tests
