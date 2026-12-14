@@ -151,7 +151,7 @@ fn a_literal_block_argument_is_not_checked() {
 fn the_check_runs_before_the_inlined_body() {
     with_test_allowlist(ALL, || {
         let code = compile("x collect: y");
-        let test = code.find("is_function'(_temp@5)").expect("block test");
+        let test = code.find("'is_function'(_temp").expect("block test");
         let body = code.find("'lists':'map'").expect("inlined map");
         assert!(test < body, "{code}");
     });

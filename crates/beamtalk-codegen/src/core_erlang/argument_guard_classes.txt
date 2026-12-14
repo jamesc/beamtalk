@@ -4,4 +4,4 @@
 # ignored. A class PR adds its class here; nothing is listed yet, so no
 # generated check is emitted and the generated Core Erlang is unchanged.
 #
-# Read in one place: `is_guarded_class` in `call_site_arg_checks.rs`.
+# Read in one place: `is_guarded_class` in `call_site_arg_checks/mod.rs`.

@@ -271,7 +271,7 @@ impl CoreErlangGenerator {
         // wrong body raises before the loop runs, as the callee would; any
         // other expression is evaluated per iteration, so it is checked there,
         // once bound, before it is applied.
-        let body_is_checked = !matches!(body, Expression::Block(_))
+        let body_is_checked = Self::extract_block_literal(body).is_none()
             && self.call_site_checks_active("Block", construct, &[0]);
         let body_is_identifier = matches!(body, Expression::Identifier(..));
         let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {

@@ -842,7 +842,7 @@ impl CoreErlangGenerator {
         let run_time_blocks: Vec<(usize, &str)> = blocks
             .iter()
             .enumerate()
-            .filter(|(_, (arg, _))| !matches!(arg, Expression::Block(_)))
+            .filter(|(_, (arg, _))| Self::extract_block_literal(arg).is_none())
             .map(|(i, _)| (i, vars[i + 1].as_str()))
             .collect();
         let nil_branch = self.with_call_site_arg_checks(

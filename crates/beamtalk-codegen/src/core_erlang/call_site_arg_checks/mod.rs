@@ -266,8 +266,9 @@ impl CoreErlangGenerator {
     /// arm in turn: the first arm that matches runs its checks, then
     /// `build(left_var, right_var)`; a left operand no arm proves runs
     /// `build` unchecked, as before (the callee's own guard covers a receiver
-    /// that reaches it by dispatch). An arm with no `test` is proven by the
-    /// AST and ends the chain.
+    /// that reaches it by dispatch). An arm with `static_proof` is proven by the
+    /// AST and replaces the chain built from the arms after it, so it must be
+    /// the last arm (or the only one).
     pub(in crate::core_erlang) fn with_operand_arm_checks(
         &mut self,
         selector: &str,
