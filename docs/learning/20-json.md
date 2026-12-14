@@ -90,8 +90,8 @@ Json generate: nil      // => null
 Collections:
 
 ```beamtalk
-Json generate: #(1, 2, 3)  // => "[1,2,3]"
-Json generate: #()         // => "[]"
+Json generate: #(1, 2, 3)  // => [1,2,3]
+Json generate: #()         // => []
 ```
 
 ## Custom classes: `asJson` and `JsonMappable`

@@ -19,7 +19,6 @@ SAMPLES = {
     "trace-cr": ('Transcript traceCr: "x"', 'Transcript show: "x"'),
     "class-state": ("classState: n = 0", "state: n = 0"),
     "dnu-no-args": ("doesNotUnderstand: msg =>\n  nil", "doesNotUnderstand: sel args: args =>\n  nil"),
-    "list-echo": ("#(1, 2) reverse  // => [2, 1]", "#(1, 2) reverse  // => #(2, 1)"),
     "object-state": ("Object subclass: Foo\n  state: n = 0", "Actor subclass: Foo\n  state: n = 0"),
 }
 
@@ -90,8 +89,9 @@ class Precision(unittest.TestCase):
         for lang in ("erlang", "text", "smalltalk", ""):
             self.assertEqual(lint.scan_markdown("a.md", fenced("s := 'x'", lang)), [])
 
-    def test_list_echo_needs_the_arrow_comment(self):
-        self.quiet("xs := [1, 2]")
+    def test_list_echo_in_brackets_is_what_the_repl_prints(self):
+        # `// => ["a","b"]` is the real echo (tests/learn checks it); not a retired form.
+        self.quiet('"a,b" split: ","  // => ["a","b"]')
 
 
 class Exemptions(unittest.TestCase):

@@ -86,7 +86,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation liveClassesIn: #(Integer) select: [:c | true]  // => #(Integer)
+  /// SystemNavigation liveClassesIn: #(Integer) select: [:c | true]  // => [Integer]
   /// ```
   class liveClassesIn: aScope :: List(Behaviour) select: aBlock :: Block(Behaviour, Boolean) -> List(Behaviour) =>
     self

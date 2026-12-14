@@ -110,10 +110,6 @@ def _dnu_override(code):
     return bool(m) and "args:" not in m.group(0)
 
 
-def _list_echo(comment):
-    return re.match(r"//\s*=>\s*\[.*\]\s*$", comment) is not None
-
-
 RULES = [
     Rule("list-no-commas", "list literal needs commas: `#(1, 2, 3)`, not `#(1 2 3)`", ("code", _list_no_commas)),
     Rule("single-quote-string", "strings are double-quoted: `\"text\"`, not `'text'`", ("code", _single_quoted)),
@@ -125,7 +121,6 @@ RULES = [
     Rule("trace-cr", "write with `Transcript show: \"…\"`, not `traceCr:`", ("code", _line_pat(r"\btraceCr:"))),
     Rule("class-state", "a class has no state of its own (ADR 0153): drop `classState:`; keep state in an actor or a `Value`", ("code", _line_pat(r"\bclassState:"))),
     Rule("dnu-no-args", "override `doesNotUnderstand: selector args: args =>`, not `doesNotUnderstand: x =>`", ("code", _dnu_override)),
-    Rule("list-echo", "a list echoes as `#(1, 2, 3)`, not `[1, 2, 3]`", ("comment", _list_echo)),
 ]
 
 

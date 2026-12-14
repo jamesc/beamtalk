@@ -28,7 +28,6 @@ docs/ADR/0064-runtime-logging-control-and-observability-api.md | ADR is a dated 
 docs/ADR/0066-open-class-extension-methods.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0067-separate-state-field-keywords-by-class-kind.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0068-parametric-types-and-protocols.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
-docs/ADR/0069-actor-observability-and-tracing.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0070-package-namespaces-and-dependencies.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0075-erlang-ffi-type-definitions.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0082-method-level-edit-save-and-changelog.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
@@ -39,7 +38,6 @@ docs/ADR/0112-method-level-removal-language-primitive.md | ADR is a dated record
 docs/ADR/0122-threaded-ir-storage-family-generalization-scope.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0123-versioned-state-migration.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0124-slots-late-assignment-definite-assignment.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
-docs/ADR/0127-traits-for-behavioural-reuse.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0130-class-variables-live-in-the-class-process.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0132-callee-side-threaded-entry-points-for-higher-order-methods.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
 docs/ADR/0137-actor-closures-see-live-state.md | ADR is a dated record; its examples use syntax since retired or removed by a later ADR
