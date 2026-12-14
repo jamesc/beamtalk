@@ -40,19 +40,19 @@ Actor subclass: KeyValueStore
     (Erlang beamtalk_kv_store) spawn: #{"name" => name}
 
   get: key -> Object =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'get:' args: #(key)
+    (Erlang beamtalk_kv_store) dispatch: self selector: #get: args: #(key)
 
   put: key :: Object value: value :: Object -> Nil =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'put:value:' args: #(key, value)
+    (Erlang beamtalk_kv_store) dispatch: self selector: #put:value: args: #(key, value)
 
   delete: key -> Nil =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'delete:' args: #(key)
+    (Erlang beamtalk_kv_store) dispatch: self selector: #delete: args: #(key)
 
   keys -> List =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'keys' args: #()
+    (Erlang beamtalk_kv_store) dispatch: self selector: #keys args: #()
 
   size -> Integer =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'size' args: #()
+    (Erlang beamtalk_kv_store) dispatch: self selector: #size args: #()
 ```
 
 Until Phase 1 ships, use `(Erlang module)` FFI calls. The Erlang module must export `spawn/1` and `dispatch/3` as the facade entry points (see below).
@@ -212,19 +212,19 @@ Actor subclass: KeyValueStore
     (Erlang beamtalk_kv_store) spawn: #{"name" => name}
 
   get: key -> Object =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'get:' args: #(key)
+    (Erlang beamtalk_kv_store) dispatch: self selector: #get: args: #(key)
 
   put: key :: Object value: value :: Object -> Nil =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'put:value:' args: #(key, value)
+    (Erlang beamtalk_kv_store) dispatch: self selector: #put:value: args: #(key, value)
 
   delete: key -> Nil =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'delete:' args: #(key)
+    (Erlang beamtalk_kv_store) dispatch: self selector: #delete: args: #(key)
 
   keys -> List =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'keys' args: #()
+    (Erlang beamtalk_kv_store) dispatch: self selector: #keys args: #()
 
   size -> Integer =>
-    (Erlang beamtalk_kv_store) dispatch: self selector: 'size' args: #()
+    (Erlang beamtalk_kv_store) dispatch: self selector: #size args: #()
 ```
 
 ### `beamtalk_kv_store.erl`
