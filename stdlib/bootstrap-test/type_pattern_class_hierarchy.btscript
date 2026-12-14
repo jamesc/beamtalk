@@ -1,0 +1,30 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6221: a `binding :: Class` pattern matches an instance of the class or
+// of any subclass in a bootstrap test expression (`beamtalk test-stdlib`), as
+// it does in a compiled method (BT-6213) and at the REPL top level. These
+// expressions compile without a session class hierarchy, so the type-pattern
+// lowering must fall back to the built-in one.
+
+// Exact class
+3 match: [n :: Integer -> 1; _ -> 0]
+// => 1
+
+// Superclass of a primitive
+3 match: [n :: Number -> 1; _ -> 0]
+// => 1
+
+2.5 match: [n :: Number -> 1; _ -> 0]
+// => 1
+
+// Superclass of a collection
+#(1, 2, 3) match: [c :: Collection -> 1; _ -> 0]
+// => 1
+
+// Non-match
+"s" match: [n :: Number -> 1; _ -> 0]
+// => 0
+
+3 match: [c :: Collection -> 1; _ -> 0]
+// => 0

@@ -20,4 +20,5 @@ mod repl_nested_conditional_size;
 mod repl_repeat_binding;
 mod repl_return_taken_marker;
 mod repl_while_condition_binding;
+mod type_pattern_entry_points;
 mod value_position_assignment_agreement;
