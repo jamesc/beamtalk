@@ -1130,7 +1130,7 @@ revert_remove_method_entry_on_eval_defined_class_has_no_source_to_recover_from(#
         iolist_to_binary([<<"Actor subclass: ">>, ClassName, <<"\n  greeting => 1\n">>])
     ),
     {ok, _ClassNameOut, _DefOutput, _DefWarnings, State1} =
-        beamtalk_repl_eval:do_eval(ClassSrc, beamtalk_repl_state:new(undefined, 0)),
+        beamtalk_repl_eval:do_eval(ClassSrc, beamtalk_repl_state:new()),
     RemoveExpr = binary_to_list(
         iolist_to_binary([ClassName, <<" removeSelector: #greeting">>])
     ),

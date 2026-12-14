@@ -116,7 +116,7 @@ setup() ->
         mode => run
     }),
     beamtalk_compiler_server:clear_classes(),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _WidgetClasses, _State1} = beamtalk_repl_loader:handle_load(WidgetPath, State0),
     {ok, _WidgetSubClasses, _State2} = beamtalk_repl_loader:handle_load(WidgetSubPath, State0),
     {ok, _WidgetUserClasses, _State3} = beamtalk_repl_loader:handle_load(WidgetUserPath, State0),
@@ -213,7 +213,7 @@ rename_to_success(_Fixture) ->
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
                 "Bt3278WidgetUser new makeWidget class name",
-                beamtalk_repl_state:new(undefined, 0)
+                beamtalk_repl_state:new()
             )
         )
     ].
@@ -304,7 +304,7 @@ rename_to_revert(_Fixture) ->
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
                 "Bt3278WidgetUser new makeWidget class name",
-                beamtalk_repl_state:new(undefined, 0)
+                beamtalk_repl_state:new()
             )
         )
     ].
@@ -398,7 +398,7 @@ setup_dynamic_with_reference() ->
     }),
     beamtalk_compiler_server:clear_classes(),
     {ClassObj, _Pid} = register_dynamic_class('Bt3278DynSource'),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     {ok, _UserClasses, _State1} = beamtalk_repl_loader:handle_load(UserPath, State0),
     #{proj_dir => ProjDir, user_path => UserPath, class_obj => ClassObj}.
 
@@ -575,7 +575,7 @@ dynamic_class_rename_discovers_sites_under_lock(#{class_obj := ClassObj, proj_di
     ),
     try
         Loader = spawn_tagged(bt5798_loaded, fun() ->
-            beamtalk_repl_loader:handle_load(LatePath, beamtalk_repl_state:new(undefined, 0))
+            beamtalk_repl_loader:handle_load(LatePath, beamtalk_repl_state:new())
         end),
         ok = await_queued(Loader),
         Renamer = spawn_tagged(bt5798_renamed, fun() ->
@@ -766,7 +766,7 @@ ordinary_class_rename_discovers_sites_under_lock(#{proj_dir := ProjDir}) ->
     ),
     try
         Loader = spawn_tagged(bt5824_loaded, fun() ->
-            beamtalk_repl_loader:handle_load(LatePath, beamtalk_repl_state:new(undefined, 0))
+            beamtalk_repl_loader:handle_load(LatePath, beamtalk_repl_state:new())
         end),
         ok = await_queued(Loader),
         Renamer = spawn_tagged(bt5824_renamed, fun() ->
@@ -819,7 +819,7 @@ rename_refuses_a_class_loaded_under_the_new_name_meanwhile(#{proj_dir := ProjDir
     ok = file:write_file(ZedPath, <<"Value subclass: Bt5829WidgetZed\n  zed => 1">>),
     try
         Loader = spawn_tagged(bt5829_loaded, fun() ->
-            beamtalk_repl_loader:handle_load(ZedPath, beamtalk_repl_state:new(undefined, 0))
+            beamtalk_repl_loader:handle_load(ZedPath, beamtalk_repl_state:new())
         end),
         ok = await_queued(Loader),
         Renamer = spawn_tagged(bt5829_renamed, fun() ->
@@ -850,7 +850,7 @@ rename_refuses_a_class_loaded_under_the_new_name_meanwhile(#{proj_dir := ProjDir
         ?_assertMatch(
             {ok, 1, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Bt5829WidgetZed new zed", beamtalk_repl_state:new(undefined, 0)
+                "Bt5829WidgetZed new zed", beamtalk_repl_state:new()
             )
         ),
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
@@ -929,7 +929,7 @@ class_builder_registration_refused_while_a_rename_holds_the_name(_Fixture) ->
             ok = await_queued(Renamer),
             beamtalk_repl_eval:do_eval(
                 "Object classBuilder name: #Bt3278WidgetAaa; register",
-                beamtalk_repl_state:new(undefined, 0)
+                beamtalk_repl_state:new()
             )
         after
             Holder ! release
@@ -946,7 +946,7 @@ class_builder_registration_refused_while_a_rename_holds_the_name(_Fixture) ->
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Bt3278WidgetAaa new greet", beamtalk_repl_state:new(undefined, 0)
+                "Bt3278WidgetAaa new greet", beamtalk_repl_state:new()
             )
         )
     ].
@@ -1160,7 +1160,7 @@ dynamic_class_rename_revert_orders_identity_move_before_reference_rewrite(#{clas
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
                 "Bt3278DynUser new makeThing class name",
-                beamtalk_repl_state:new(undefined, 0)
+                beamtalk_repl_state:new()
             )
         ),
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries()),

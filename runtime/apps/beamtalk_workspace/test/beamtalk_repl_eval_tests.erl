@@ -46,7 +46,7 @@ format_formatted_diagnostics_multiple_test() ->
 do_eval_increments_counter_test() ->
     ok = beamtalk_test_boot:no_compiler(),
     %% Test that do_eval increments the eval counter
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     InitialCounter = beamtalk_repl_state:get_eval_counter(State),
 
     %% Without compiler server running, compilation will fail
@@ -59,7 +59,7 @@ do_eval_increments_counter_test() ->
 do_eval_no_compiler_error_test() ->
     ok = beamtalk_test_boot:no_compiler(),
     %% Without a running compiler server (port backend), should get compile_error
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:do_eval("1 + 1", State),
     ?assertMatch({error, #beamtalk_error{kind = compile_error}, _, _, _}, Result),
 
@@ -70,7 +70,7 @@ do_eval_no_compiler_error_test() ->
 %%% File loading tests
 
 handle_load_file_not_found_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_loader:handle_load("/nonexistent/file.bt", State),
     ?assertMatch({error, {file_not_found, _}, _}, Result).
 
@@ -79,7 +79,7 @@ handle_load_file_not_found_test() ->
 do_eval_compile_error_no_server_test() ->
     ok = beamtalk_test_boot:no_compiler(),
     %% Compilation fails without compiler server - load_binary is never reached
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     {error, #beamtalk_error{}, _, _, NewState} = beamtalk_repl_eval:do_eval("1 + 1", State),
     %% Counter should still increment even on error
     ?assertEqual(1, beamtalk_repl_state:get_eval_counter(NewState)).
@@ -87,20 +87,20 @@ do_eval_compile_error_no_server_test() ->
 wrap_load_err_returns_structured_error_test() ->
     %% wrap_load_err/3 normalises a raw load reason to a structured #beamtalk_error{}.
     %% load_error maps to kind=io_error via ensure_structured_error.
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:wrap_load_err(bad_module, [], State),
     ?assertMatch({error, #beamtalk_error{kind = io_error}, <<>>, [], _}, Result).
 
 wrap_load_err_message_contains_reason_test() ->
     %% The error message should describe the load failure reason.
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     {error, #beamtalk_error{message = Msg}, <<>>, [], _} =
         beamtalk_repl_eval:wrap_load_err(bad_module, [], State),
     ?assert(binary:match(element(2, Msg), <<"bad_module">>) =/= nomatch).
 
 wrap_load_err_preserves_warnings_test() ->
     %% wrap_load_err/3 passes Warnings through to the result tuple.
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Warnings = [<<"unused variable x">>, <<"deprecated function">>],
     {error, #beamtalk_error{}, <<>>, ReturnedWarnings, _} =
         beamtalk_repl_eval:wrap_load_err(bad_module, Warnings, State),
@@ -109,7 +109,7 @@ wrap_load_err_preserves_warnings_test() ->
 do_eval_preserves_bindings_on_error_test() ->
     ok = beamtalk_test_boot:no_compiler(),
     %% Verify that existing bindings are preserved when eval fails
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     InitialBindings = #{x => 42, y => 100},
     StateWithBindings = beamtalk_repl_state:set_bindings(InitialBindings, State),
 
@@ -128,7 +128,7 @@ do_eval_preserves_bindings_on_error_test() ->
 inject_output_script_exit_test() ->
     %% inject_output/3 threads captured output + warnings into the script_exit
     %% shape so the shell can report the exit status (ADR 0099 §3 / Phase 5).
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:inject_output({script_exit, 7, State}, <<"out">>, [<<"w">>]),
     ?assertEqual({script_exit, 7, <<"out">>, [<<"w">>], State}, Result).
 
@@ -182,7 +182,7 @@ rebuild_bindings_from_steps_empty_steps_test() ->
 
 handle_load_read_error_directory_test() ->
     %% Already covered by handle_load_directory_test, but let's be explicit
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_loader:handle_load(".", State),
     %% Loading current directory should fail with read_error
     ?assertMatch({error, {read_error, _}, _}, Result).
@@ -540,13 +540,13 @@ format_formatted_diagnostics_single_binary_with_newlines_test() ->
 
 do_eval_empty_expression_test() ->
     %% Empty expression should still attempt compilation (and fail without compiler)
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:do_eval("", State),
     ?assertMatch({error, #beamtalk_error{kind = compile_error}, _, _, _}, Result).
 
 do_eval_counter_increments_on_each_call_test() ->
     %% Verify counter increments independently on each call
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     ?assertEqual(0, beamtalk_repl_state:get_eval_counter(State0)),
     {error, _, _, _, State1} = beamtalk_repl_eval:do_eval("1", State0),
     ?assertEqual(1, beamtalk_repl_state:get_eval_counter(State1)),
@@ -563,7 +563,7 @@ handle_load_empty_file_test() ->
         io_lib:format("test_empty_~s.bt", [UniqueId])
     ),
     ok = file:write_file(TempFile, <<>>),
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_loader:handle_load(TempFile, State),
     file:delete(TempFile),
     %% Should fail with compile error
@@ -662,7 +662,7 @@ handle_load_valid_file_no_compiler_test() ->
         io_lib:format("test_valid_~s.bt", [UniqueId])
     ),
     ok = file:write_file(TempFile, <<"Object subclass: MyTest [\n]\n">>),
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_loader:handle_load(TempFile, State),
     file:delete(TempFile),
     case Result of
@@ -675,7 +675,7 @@ handle_load_valid_file_no_compiler_test() ->
 
 do_eval_no_compiler_test() ->
     ok = beamtalk_test_boot:no_compiler(),
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     {error, #beamtalk_error{}, _, _, NewState} = beamtalk_repl_eval:do_eval("1 + 2", State),
     ?assertEqual(1, beamtalk_repl_state:get_eval_counter(NewState)).
 
@@ -749,7 +749,7 @@ handle_class_definition_load_error_test() ->
         module_name => '__bt_test_bad_class',
         classes => [#{name => <<"BadClass">>}]
     },
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:handle_class_definition(
         ClassInfo, [], "test", #{}, State, undefined
     ),
@@ -764,7 +764,7 @@ handle_class_definition_empty_classes_test() ->
         module_name => '__bt_test_empty_cls',
         classes => []
     },
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     %% Load will fail, hitting the error branch
     Result = beamtalk_repl_eval:handle_class_definition(
         ClassInfo, [<<"warn">>], "test", #{}, State, undefined
@@ -778,14 +778,14 @@ handle_class_definition_empty_classes_test() ->
 handle_method_definition_no_source_test() ->
     %% Test the 'undefined' branch when class has no stored source (line 237-240)
     MethodInfo = #{class_name => <<"NonexistentClass">>, selector => <<"foo">>},
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:handle_method_definition(MethodInfo, [], "foo [] := 42", State),
     ?assertMatch({error, {compile_error, _}, <<>>, [], _}, Result).
 
 handle_method_definition_no_source_with_warnings_test() ->
     %% Same but with warnings to verify they pass through
     MethodInfo = #{class_name => <<"Missing">>, selector => <<"bar">>},
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:handle_method_definition(MethodInfo, [<<"w1">>], "bar", State),
     ?assertMatch({error, {compile_error, _}, <<>>, [<<"w1">>], _}, Result).
 
@@ -807,7 +807,7 @@ handle_method_definition_with_source_compile_fail_test() ->
         created_at => erlang:system_time(second)
     }),
     ok = beamtalk_workspace_meta:set_class_source(<<"TestClass">>, "Object subclass: TestClass"),
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     MethodInfo = #{class_name => <<"TestClass">>, selector => <<"doStuff">>},
     Result = beamtalk_repl_eval:handle_method_definition(
         MethodInfo, [], "doStuff [] := 42", State
@@ -1205,7 +1205,7 @@ verify_class_present_empty_classes_test() ->
 
 do_eval_trace_increments_counter_test() ->
     %% do_eval_trace should increment the eval counter even on compile error
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     InitialCounter = beamtalk_repl_state:get_eval_counter(State),
     {error, _, _, _, NewState} = beamtalk_repl_eval:do_eval_trace("1 + 2", State),
     ?assertEqual(InitialCounter + 1, beamtalk_repl_state:get_eval_counter(NewState)).
@@ -1213,25 +1213,25 @@ do_eval_trace_increments_counter_test() ->
 do_eval_trace_compile_error_without_server_test() ->
     ok = beamtalk_test_boot:no_compiler(),
     %% Without compiler server, compile_expression_trace returns a structured compile_error
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:do_eval_trace("1 + 2", State),
     ?assertMatch({error, #beamtalk_error{kind = compile_error}, _, _, _}, Result).
 
 do_eval_trace_compile_error_includes_empty_output_test() ->
     %% Output should be <<>> when compilation fails before IO capture starts
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     {error, _, Output, _, _} = beamtalk_repl_eval:do_eval_trace("1 + 2", State),
     ?assertEqual(<<>>, Output).
 
 do_eval_trace_compile_error_includes_empty_warnings_test() ->
     %% Warnings should be [] when compilation fails
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     {error, _, _, Warnings, _} = beamtalk_repl_eval:do_eval_trace("1 + 2", State),
     ?assertEqual([], Warnings).
 
 do_eval_trace_preserves_existing_bindings_on_error_test() ->
     %% Existing bindings must be preserved when trace eval fails
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Bindings = #{x => 10, y => 20},
     StateWithBindings = beamtalk_repl_state:set_bindings(Bindings, State),
     {error, _, _, _, NewState} = beamtalk_repl_eval:do_eval_trace(
@@ -1248,7 +1248,7 @@ do_eval_trace_preserves_existing_bindings_on_error_test() ->
 
 -doc "Test that code:load_binary failure returns a structured #beamtalk_error{}.".
 handle_protocol_definition_load_failure_returns_structured_error_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     ProtocolInfo = #{
         binary => <<"not valid beam binary">>,
         module_name => '__bt_test_bad_protocol',
@@ -1261,7 +1261,7 @@ handle_protocol_definition_load_failure_returns_structured_error_test() ->
 
 -doc "Test that register_class/0 failure surfaces as a structured #beamtalk_error{}.".
 handle_protocol_definition_register_class_failure_returns_structured_error_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     %% Dynamically compile a module whose register_class/0 throws an error
     ModuleName = '__bt_test_failing_register_protocol',
     Forms = [
@@ -1301,7 +1301,7 @@ throwing) is a distinct branch from the exception path above — same
 structured-error contract, no exception ever raised.
 """.
 handle_protocol_definition_register_class_returns_error_tuple_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     ModuleName = '__bt_test_error_return_register_protocol',
     Forms = [
         {attribute, 1, module, ModuleName},
@@ -1329,7 +1329,7 @@ handle_protocol_definition_register_class_returns_error_tuple_test() ->
 
 -doc "Test that successful protocol definition calls register_class/0.".
 handle_protocol_definition_success_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     %% Dynamically compile a module whose register_class/0 sets a process flag
     %% to prove it was actually called (not just skipped).
     ModuleName = '__bt_test_good_protocol',
@@ -1363,7 +1363,7 @@ handle_protocol_definition_success_test() ->
 
 -doc "Test protocol definition success when register_class/0 is not exported.".
 handle_protocol_definition_no_register_class_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     %% Dynamically compile a module without register_class/0
     ModuleName = '__bt_test_no_register_protocol',
     Forms = [
@@ -1387,7 +1387,7 @@ the load (the `stdlib_shadowing` path) must surface that refusal. A bare
 `code:load_binary/3` only saw `on_load_failure` and never drained it.
 """.
 handle_protocol_definition_surfaces_structured_load_refusal_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Suffix = beamtalk_test_unique:id(),
     ModuleName = list_to_atom("__bt_test_shadow_protocol" ++ Suffix),
     ProtoName = "Bt4864Shadow" ++ Suffix,
@@ -1459,7 +1459,7 @@ run_entry_selector_matches_shared_corpus_test() ->
 
 -doc "handle_type_alias_definition/3 registers the alias and echoes its name.".
 handle_type_alias_definition_success_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     AliasInfo = #{
         alias_name => <<"Direction">>,
         expansion => <<"#north | #south | #east | #west">>,
@@ -1479,7 +1479,7 @@ handle_type_alias_definition_success_test() ->
 
 -doc "handle_type_alias_definition/3 overwrites an existing entry on redefinition.".
 handle_type_alias_definition_redefine_overwrites_test() ->
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     First = #{
         alias_name => <<"Direction">>,
         expansion => <<"#north | #south">>,
@@ -1546,7 +1546,7 @@ format_alias_help_stdlib_declared_in_test() ->
 
 -doc "maybe_help_for_alias/2 answers a bare `Beamtalk help: <Alias>` for a known alias.".
 maybe_help_for_alias_found_test() ->
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     Entry = #{
         expansion => <<"#north | #south">>, doc_comment => undefined, declared_in => <<"REPL">>
     },
@@ -1562,7 +1562,7 @@ that exact shape answers as Transcript output (value `nil`), and do_eval/2 turns
 it into one.
 """.
 maybe_help_for_alias_transcript_wrapped_test() ->
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     Entry = #{
         expansion => <<"#north | #south">>, doc_comment => undefined, declared_in => <<"REPL">>
     },
@@ -1589,7 +1589,7 @@ maybe_help_for_alias_transcript_wrapped_test() ->
 
 -doc "maybe_help_for_alias/2 falls through for a name that is not a session alias.".
 maybe_help_for_alias_not_an_alias_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     ?assertEqual(
         not_found, beamtalk_repl_eval:maybe_help_for_alias("Beamtalk help: Integer", State)
     ).
@@ -1601,7 +1601,7 @@ have no methods to introspect — falls through to the ordinary eval path,
 which will report the usual does-not-understand/not-found error).
 """.
 maybe_help_for_alias_ignores_selector_and_class_forms_test() ->
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     Entry = #{
         expansion => <<"#north | #south">>, doc_comment => undefined, declared_in => <<"REPL">>
     },
@@ -1785,7 +1785,7 @@ eval_success_test_() ->
     ]}.
 
 state0() ->
-    beamtalk_repl_state:new(undefined, 0).
+    beamtalk_repl_state:new().
 
 do_eval_arithmetic_value() ->
     {ok, Value, Output, Warnings, _State} = beamtalk_repl_eval:do_eval("1 + 1", state0()),
@@ -2744,7 +2744,7 @@ is_keyword_selector_malformed_interior_colon_test() ->
 %% A class that is not loaded resolves to a structured class_not_found error,
 %% never a raise — so the connecting client gets a clean message + exit 1.
 do_dispatch_class_not_found_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:do_dispatch(
         <<"NoSuchClassBT2691">>, <<"main:">>, [<<"a">>], undefined, State
     ),

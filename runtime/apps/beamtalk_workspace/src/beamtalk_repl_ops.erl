@@ -568,6 +568,13 @@ unknown_op(Op) ->
 
 %%% Encode — term result → protocol JSON (WebSocket transport edge only)
 
+%% The op_result tags whose reply is one `key => Value` plus `status: done`.
+-define(KEYED_TAGS, #{
+    docs => <<"docs">>,
+    completions => <<"completions">>,
+    class_list => <<"class_list">>,
+    inherited_methods => <<"methods">>
+}).
 -doc """
 Encode an `op_result()` term to the protocol JSON binary. This is the only
 place JSON is produced for the curated op layer; dist-attached clients never
@@ -593,7 +600,7 @@ encode({script_exit, Code, Output, Warnings}, Msg) ->
     %% terminated by the time this reply is encoded.
     beamtalk_repl_protocol:encode_script_exit(Code, Msg, Output, Warnings);
 encode({actors, Actors}, Msg) ->
-    beamtalk_repl_protocol:encode_actors(Actors, Msg, fun beamtalk_repl_json:term_to_json/1);
+    beamtalk_repl_protocol:encode_actors(Actors, Msg);
 encode({children, Result}, Msg) ->
     %% Rows hold live `{beamtalk_supervisor | beamtalk_object, ...}` handles for
     %% a distribution client; JSON cannot carry them, so each becomes its stable
@@ -602,7 +609,7 @@ encode({children, Result}, Msg) ->
 encode({inspect, Map}, Msg) when is_map(Map) ->
     beamtalk_repl_protocol:encode_inspect(Map, Msg, fun beamtalk_repl_json:term_to_json/1);
 encode({inspect, Bin}, Msg) when is_binary(Bin) ->
-    beamtalk_repl_protocol:encode_inspect(Bin, Msg);
+    beamtalk_repl_protocol:encode_keyed(Msg, #{<<"state">> => Bin}, []);
 encode({status, ok}, Msg) ->
     beamtalk_repl_protocol:encode_status(ok, Msg, fun beamtalk_repl_json:term_to_json/1);
 encode({value, JsonValue}, Msg) ->
@@ -610,35 +617,42 @@ encode({value, JsonValue}, Msg) ->
     %% encode with identity so term_to_json does not stringify it.
     beamtalk_repl_protocol:encode_result(JsonValue, Msg, fun(V) -> V end);
 encode({loaded, Classes, Warnings}, Msg) ->
-    beamtalk_repl_protocol:encode_loaded(
-        Classes, Msg, fun beamtalk_repl_json:term_to_json/1, Warnings
-    );
+    beamtalk_repl_protocol:encode_loaded(Classes, Msg, Warnings);
 encode({load_project, Classes, Errors, Summary, Warnings}, Msg) ->
-    beamtalk_repl_protocol:encode_load_project(Classes, Errors, Summary, Warnings, Msg);
-encode({sessions, Sessions}, Msg) ->
-    beamtalk_repl_protocol:encode_sessions(
-        Sessions, Msg, fun beamtalk_repl_json:term_to_json/1
+    beamtalk_repl_protocol:encode_keyed(
+        Msg,
+        #{<<"classes">> => Classes, <<"errors">> => Errors, <<"summary">> => Summary},
+        Warnings
     );
+encode({sessions, Sessions}, Msg) ->
+    beamtalk_repl_protocol:encode_sessions(Sessions, Msg);
 encode({health, WorkspaceId, Nonce}, Msg) ->
-    beamtalk_repl_protocol:encode_health(WorkspaceId, Nonce, Msg);
-encode({completions, Completions}, Msg) ->
-    beamtalk_repl_protocol:encode_completions(Completions, Msg);
+    beamtalk_repl_protocol:encode_keyed(
+        Msg, #{<<"workspace_id">> => WorkspaceId, <<"nonce">> => Nonce}, []
+    );
 encode({diagnostics, Diagnostics}, Msg) ->
     beamtalk_repl_protocol:encode_diagnostics(Diagnostics, Msg);
-encode({docs, DocText}, Msg) ->
-    beamtalk_repl_protocol:encode_docs(DocText, Msg);
 encode({codegen, CoreErlang, Warnings}, Msg) ->
-    beamtalk_repl_protocol:encode_codegen(CoreErlang, Warnings, Msg);
+    beamtalk_repl_protocol:encode_keyed(Msg, #{<<"core_erlang">> => CoreErlang}, Warnings);
 encode({methods, Methods, StateVars}, Msg) ->
-    beamtalk_repl_protocol:encode_methods(Methods, StateVars, Msg);
-encode({inherited_methods, Methods}, Msg) ->
-    beamtalk_repl_protocol:encode_inherited_methods(Methods, Msg);
-encode({class_list, ClassList}, Msg) ->
-    beamtalk_repl_protocol:encode_class_list(ClassList, Msg);
+    beamtalk_repl_protocol:encode_keyed(
+        Msg, #{<<"methods">> => Methods, <<"state_vars">> => StateVars}, []
+    );
+encode({Tag, Value}, Msg) when is_map_key(Tag, ?KEYED_TAGS) ->
+    beamtalk_repl_protocol:encode_keyed(Msg, #{map_get(Tag, ?KEYED_TAGS) => Value}, []);
 encode({test_results, TestResult}, Msg) ->
     beamtalk_repl_protocol:encode_test_results(TestResult, Msg);
 encode({describe, Ops, Versions}, Msg) ->
-    beamtalk_repl_protocol:encode_describe(Ops, Versions, Msg);
+    beamtalk_repl_protocol:encode_keyed(
+        Msg,
+        #{
+            <<"ops">> => Ops,
+            <<"versions">> => Versions,
+            %% BT-5933 (W8): what this server offers an `auth` message to opt in to.
+            <<"capabilities">> => #{<<"request_jobs">> => true}
+        },
+        []
+    );
 encode({error, Err}, Msg) ->
     beamtalk_repl_json:encode_error(Err, Msg);
 encode({error, Err, Output, Warnings}, Msg) ->

@@ -66,7 +66,7 @@ setup() ->
             Path = filename:join(ProjDir, File),
             ok = file:write_file(Path, Source),
             {ok, _, _} = beamtalk_repl_loader:handle_load(
-                Path, beamtalk_repl_state:new(undefined, 0)
+                Path, beamtalk_repl_state:new()
             )
         end,
         sources()

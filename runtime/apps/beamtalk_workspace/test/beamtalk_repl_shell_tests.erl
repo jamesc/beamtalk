@@ -43,10 +43,7 @@ shell_test_() ->
         fun handle_cast_ignored/0,
         fun handle_info_ignored/0,
         fun code_change_preserves_state/0,
-        fun multiple_sessions_independent/0,
-        fun unload_module_purges_code/0,
-        fun unload_module_not_loaded_returns_error/0,
-        fun unload_module_not_in_workspace_meta/0
+        fun multiple_sessions_independent/0
     ]}.
 
 %% BT-5729: the shell joins `beamtalk_repl_shells` in pg's default scope, and
@@ -100,16 +97,15 @@ get_session_id_returns_started_id() ->
     ),
     beamtalk_repl_shell:stop(Pid).
 
+%% A queued `clear` mutation (what `Session current clear` enqueues) empties the
+%% session locals when the running eval is interrupted.
 clear_bindings() ->
-    {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-clear-1">>),
-    %% Clear on empty bindings should be ok
-    ok = beamtalk_repl_shell:clear_bindings(Pid),
-    {ok, Bindings} = beamtalk_repl_shell:get_bindings(Pid),
-    %% ADR 0019: Workspace bindings re-injected after clear
-    UserBindings = maps:without(
-        ['Transcript', 'Workspace'], Bindings
+    {Pid, _FakeWorker} = setup_shell_with_mutations(
+        <<"test-clear-1">>, #{existing => 5}, [{clear, undefined, undefined}]
     ),
-    ?assertEqual(#{}, UserBindings),
+    ok = beamtalk_repl_shell:interrupt(Pid),
+    {ok, Bindings} = beamtalk_repl_shell:get_bindings(Pid),
+    ?assertEqual(#{}, Bindings),
     beamtalk_repl_shell:stop(Pid).
 
 %%====================================================================
@@ -225,61 +221,6 @@ multiple_sessions_independent() ->
     ?assertEqual(#{}, UserB2),
     beamtalk_repl_shell:stop(Pid1),
     beamtalk_repl_shell:stop(Pid2).
-
-%%====================================================================
-%% Unload Module Tests
-%%====================================================================
-
-unload_module_purges_code() ->
-    {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-unload-1">>),
-    %% Create a dummy module in the code server
-    DummyMod = 'bt519_test_dummy',
-    Forms = [
-        {attribute, 1, module, DummyMod},
-        {attribute, 2, export, [{hello, 0}]},
-        {function, 3, hello, 0, [{clause, 3, [], [], [{atom, 3, world}]}]}
-    ],
-    ok = beamtalk_test_module:load(DummyMod, Forms),
-    try
-        %% Unload the module
-        ok = beamtalk_repl_shell:unload_module(Pid, DummyMod),
-        %% Verify module is no longer loaded in code server
-        ?assertEqual(false, code:is_loaded(DummyMod))
-    after
-        _ = code:soft_purge(DummyMod),
-        _ = code:delete(DummyMod),
-        beamtalk_repl_shell:stop(Pid)
-    end.
-
-unload_module_not_loaded_returns_error() ->
-    {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-unload-2">>),
-    try
-        Result = beamtalk_repl_shell:unload_module(Pid, 'nonexistent_module_xyz'),
-        ?assertMatch({error, #beamtalk_error{kind = module_not_loaded}}, Result)
-    after
-        beamtalk_repl_shell:stop(Pid)
-    end.
-
-unload_module_not_in_workspace_meta() ->
-    {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-unload-3">>),
-    %% Create and load a module that workspace_meta never registered
-    DummyMod = 'bt519_test_untracked',
-    Forms = [
-        {attribute, 1, module, DummyMod},
-        {attribute, 2, export, [{hello, 0}]},
-        {function, 3, hello, 0, [{clause, 3, [], [], [{atom, 3, world}]}]}
-    ],
-    ok = beamtalk_test_module:load(DummyMod, Forms),
-    try
-        %% Unload succeeds even though the module isn't registered anywhere
-        ok = beamtalk_repl_shell:unload_module(Pid, DummyMod),
-        %% Module is purged from code server
-        ?assertEqual(false, code:is_loaded(DummyMod))
-    after
-        _ = code:soft_purge(DummyMod),
-        _ = code:delete(DummyMod),
-        beamtalk_repl_shell:stop(Pid)
-    end.
 
 %% ADR 0157: the session holds no module state, so the runtime's
 %% {class_removed, ClassName, Module} broadcast has nothing to update. It must
@@ -563,17 +504,16 @@ pending_clear_then_put_ordering() ->
 %% Build a worker-result state record carrying the given locals map.  The worker
 %% always returns pending_mutations = [] (it never enqueues into its own snapshot).
 worker_state_with_bindings(Bindings) ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     beamtalk_repl_state:set_bindings(Bindings, State).
 
 %%====================================================================
 %% Connected-session Program exit: (ADR 0099 §3 / Phase 5)
 %%====================================================================
 
-shell_exit_and_unload_test_() ->
+shell_exit_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        fun script_exit_replies_and_terminates_session/0,
-        fun unload_module_in_use_returns_error/0
+        fun script_exit_replies_and_terminates_session/0
     ]}.
 
 %% A {script_exit, Code, Output, Warnings} eval result surfaces the exit status to
@@ -606,39 +546,3 @@ script_exit_replies_and_terminates_session() ->
     ?assertNot(is_process_alive(Pid)),
     %% Tidy up the stand-in worker (harmless if already gone).
     exit(FakeWorkerPid, kill).
-
-unload_module_in_use_returns_error() ->
-    {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-unload-4">>),
-    %% Create a module with a long-running function
-    DummyMod = 'bt519_test_in_use',
-    Forms = [
-        {attribute, 1, module, DummyMod},
-        {attribute, 2, export, [{loop, 0}]},
-        {function, 3, loop, 0, [
-            {clause, 3, [], [], [{call, 3, {atom, 3, receive_loop}, []}]}
-        ]},
-        {function, 4, receive_loop, 0, [
-            {clause, 4, [], [], [
-                {'receive', 4, [{clause, 4, [{atom, 4, stop}], [], [{atom, 4, ok}]}]}
-            ]}
-        ]}
-    ],
-    {DummyMod, Binary} = beamtalk_test_module:compile(Forms),
-    ok = beamtalk_test_module:load_binary(DummyMod, Binary),
-    %% Spawn a process running old code, then load new version
-    %% so soft_purge will fail (old code still in use)
-    LoopPid = spawn(DummyMod, loop, []),
-    %% Load a new version to make the running process use "old" code
-    ok = beamtalk_test_module:load_binary(DummyMod, Binary),
-    try
-        %% Now soft_purge should fail because LoopPid runs old code
-        Result = beamtalk_repl_shell:unload_module(Pid, DummyMod),
-        ?assertMatch({error, #beamtalk_error{kind = module_in_use}}, Result)
-    after
-        LoopPid ! stop,
-        beamtalk_test_wait:dead(LoopPid),
-        _ = code:soft_purge(DummyMod),
-        _ = code:delete(DummyMod),
-        _ = code:soft_purge(DummyMod),
-        beamtalk_repl_shell:stop(Pid)
-    end.

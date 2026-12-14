@@ -88,19 +88,16 @@ decode_new_format_shutdown_test() ->
     ?assertEqual(<<"shutdown">>, beamtalk_repl_protocol:get_op(Msg)),
     ?assertEqual(#{<<"cookie">> => <<"secret123">>}, beamtalk_repl_protocol:get_params(Msg)).
 
-%%% Raw expression decode
+%%% Non-JSON decode (BT-6235: the raw-line-as-eval fallback is gone)
 
-decode_raw_expression_test() ->
-    {ok, Msg} = beamtalk_repl_protocol:decode(<<"1 + 2">>),
-    ?assertEqual(<<"eval">>, element(2, Msg)),
-    ?assertEqual(undefined, element(3, Msg)),
-    ?assertEqual(undefined, element(4, Msg)),
-    ?assertEqual(#{<<"code">> => <<"1 + 2">>}, element(5, Msg)).
+decode_non_json_line_is_invalid_request_test() ->
+    ?assertEqual(
+        {error, {invalid_request, not_json}}, beamtalk_repl_protocol:decode(<<"1 + 2">>)
+    ).
 
-%% Raw non-JSON eval responses use the standard op-protocol shape;
 %% base_response omits id/session when undefined.
-decode_raw_expression_response_shape_test() ->
-    {ok, Msg} = beamtalk_repl_protocol:decode(<<"1 + 2">>),
+response_shape_without_id_or_session_test() ->
+    Msg = beamtalk_test_repl:make_msg(<<"eval">>, undefined, undefined),
     Result = beamtalk_repl_protocol:encode_result(3, Msg, fun identity/1),
     Decoded = json:decode(Result),
     ?assertEqual(3, maps:get(<<"value">>, Decoded)),
@@ -177,7 +174,7 @@ frame_fixture_fields() ->
 
 encode_error_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-002">>, <<"bob">>),
-    Result = beamtalk_repl_protocol:encode_error(some_error, Msg, fun format_err/1),
+    Result = encode_error(some_error, Msg, <<>>, []),
     Decoded = json:decode(Result),
     ?assertEqual(<<"msg-002">>, maps:get(<<"id">>, Decoded)),
     ?assertEqual(<<"bob">>, maps:get(<<"session">>, Decoded)),
@@ -196,7 +193,7 @@ encode_status_new_format_test() ->
 encode_loaded_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"load-file">>, <<"msg-005">>, undefined),
     Classes = [#{name => "Counter"}, #{name => "Logger"}],
-    Result = beamtalk_repl_protocol:encode_loaded(Classes, Msg, fun identity/1),
+    Result = beamtalk_repl_protocol:encode_loaded(Classes, Msg, []),
     Decoded = json:decode(Result),
     ?assertEqual([<<"done">>], maps:get(<<"status">>, Decoded)),
     ?assertEqual([<<"Counter">>, <<"Logger">>], maps:get(<<"classes">>, Decoded)).
@@ -204,7 +201,7 @@ encode_loaded_new_format_test() ->
 encode_sessions_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"sessions">>, <<"msg-006">>, undefined),
     Sessions = [#{id => <<"s1">>}, #{id => <<"s2">>, created_at => 12345}],
-    Result = beamtalk_repl_protocol:encode_sessions(Sessions, Msg, fun identity/1),
+    Result = beamtalk_repl_protocol:encode_sessions(Sessions, Msg),
     Decoded = json:decode(Result),
     ?assertEqual([<<"done">>], maps:get(<<"status">>, Decoded)),
     SessionList = maps:get(<<"sessions">>, Decoded),
@@ -235,7 +232,7 @@ encode_script_exit_with_output_test() ->
 
 encode_result_with_output_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-010">>, <<"alice">>),
-    Result = beamtalk_repl_protocol:encode_result(42, Msg, fun identity/1, <<"Hello\n">>),
+    Result = encode_result(42, Msg, <<"Hello\n">>, []),
     Decoded = json:decode(Result),
     ?assertEqual(<<"msg-010">>, maps:get(<<"id">>, Decoded)),
     ?assertEqual(42, maps:get(<<"value">>, Decoded)),
@@ -244,7 +241,7 @@ encode_result_with_output_new_format_test() ->
 
 encode_result_with_empty_output_omitted_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-011">>, undefined),
-    Result = beamtalk_repl_protocol:encode_result(42, Msg, fun identity/1, <<>>),
+    Result = encode_result(42, Msg, <<>>, []),
     Decoded = json:decode(Result),
     ?assertEqual(42, maps:get(<<"value">>, Decoded)),
     %% Empty output should NOT appear in response
@@ -252,9 +249,7 @@ encode_result_with_empty_output_omitted_test() ->
 
 encode_error_with_output_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-012">>, <<"alice">>),
-    Result = beamtalk_repl_protocol:encode_error(
-        some_error, Msg, fun(R) -> list_to_binary(io_lib:format("~p", [R])) end, <<"Captured\n">>
-    ),
+    Result = encode_error(some_error, Msg, <<"Captured\n">>, []),
     Decoded = json:decode(Result),
     ?assertEqual(<<"msg-012">>, maps:get(<<"id">>, Decoded)),
     ?assert(maps:is_key(<<"error">>, Decoded)),
@@ -263,9 +258,7 @@ encode_error_with_output_new_format_test() ->
 
 encode_error_with_empty_output_omitted_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-013">>, undefined),
-    Result = beamtalk_repl_protocol:encode_error(
-        some_error, Msg, fun(R) -> list_to_binary(io_lib:format("~p", [R])) end, <<>>
-    ),
+    Result = encode_error(some_error, Msg, <<>>, []),
     Decoded = json:decode(Result),
     ?assertEqual(error, maps:find(<<"output">>, Decoded)).
 
@@ -284,6 +277,15 @@ roundtrip_new_format_test() ->
 %%% Helpers
 
 identity(X) -> X.
+
+%% The widest encoders, with the test-default term/format funs.
+encode_result(Value, Msg, Output, Warnings) ->
+    beamtalk_repl_protocol:encode_result(
+        Value, Msg, fun identity/1, Output, Warnings, fun(_) -> undefined end
+    ).
+
+encode_error(Reason, Msg, Output, Warnings) ->
+    beamtalk_repl_protocol:encode_error(Reason, Msg, fun format_err/1, Output, Warnings, #{}).
 
 format_err(Reason) ->
     iolist_to_binary(io_lib:format("~p", [Reason])).
@@ -321,8 +323,8 @@ get_session_undefined_test() ->
 
 encode_result_with_warnings_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-w1">>, <<"alice">>),
-    Result = beamtalk_repl_protocol:encode_result(
-        42, Msg, fun identity/1, <<"out">>, [<<"warn1">>, <<"warn2">>]
+    Result = encode_result(
+        42, Msg, <<"out">>, [<<"warn1">>, <<"warn2">>]
     ),
     Decoded = json:decode(Result),
     ?assertEqual(42, maps:get(<<"value">>, Decoded)),
@@ -332,15 +334,13 @@ encode_result_with_warnings_new_format_test() ->
 
 encode_result_with_empty_warnings_omitted_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-w2">>, undefined),
-    Result = beamtalk_repl_protocol:encode_result(1, Msg, fun identity/1, <<>>, []),
+    Result = encode_result(1, Msg, <<>>, []),
     Decoded = json:decode(Result),
     ?assertEqual(error, maps:find(<<"warnings">>, Decoded)).
 
 encode_error_with_warnings_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-e1">>, <<"bob">>),
-    Result = beamtalk_repl_protocol:encode_error(
-        bad, Msg, fun format_err/1, <<"captured">>, [<<"w1">>]
-    ),
+    Result = encode_error(bad, Msg, <<"captured">>, [<<"w1">>]),
     Decoded = json:decode(Result),
     ?assert(is_binary(maps:get(<<"error">>, Decoded))),
     ?assertEqual(<<"captured">>, maps:get(<<"output">>, Decoded)),
@@ -349,7 +349,7 @@ encode_error_with_warnings_new_format_test() ->
 
 encode_error_with_empty_warnings_omitted_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-e2">>, undefined),
-    Result = beamtalk_repl_protocol:encode_error(err, Msg, fun format_err/1, <<>>, []),
+    Result = encode_error(err, Msg, <<>>, []),
     Decoded = json:decode(Result),
     ?assertEqual(error, maps:find(<<"warnings">>, Decoded)).
 
@@ -359,8 +359,8 @@ structured_warning_messages_stay_plain_strings_test() ->
     %% `warnings' stays a list of message strings (old clients keep working);
     %% hint-less port warnings add no `warning_details'.
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-h0">>, undefined),
-    Result = beamtalk_repl_protocol:encode_result(
-        1, Msg, fun identity/1, <<>>, [#{message => <<"plain">>}, <<"runtime">>]
+    Result = encode_result(
+        1, Msg, <<>>, [#{message => <<"plain">>}, <<"runtime">>]
     ),
     Decoded = json:decode(Result),
     ?assertEqual([<<"plain">>, <<"runtime">>], maps:get(<<"warnings">>, Decoded)),
@@ -372,7 +372,7 @@ structured_warning_hint_goes_to_warning_details_test() ->
         #{message => <<"X class does not conform to P class">>, hint => <<"missing: class m">>},
         <<"collision">>
     ],
-    Result = beamtalk_repl_protocol:encode_result(1, Msg, fun identity/1, <<>>, Warnings),
+    Result = encode_result(1, Msg, <<>>, Warnings),
     Decoded = json:decode(Result),
     ?assertEqual(
         [<<"X class does not conform to P class">>, <<"collision">>],
@@ -391,8 +391,8 @@ structured_warning_hint_goes_to_warning_details_test() ->
 
 structured_warning_hint_on_error_response_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"msg-h2">>, undefined),
-    Result = beamtalk_repl_protocol:encode_error(
-        bad, Msg, fun format_err/1, <<>>, [#{message => <<"m">>, hint => <<"h">>}]
+    Result = encode_error(
+        bad, Msg, <<>>, [#{message => <<"m">>, hint => <<"h">>}]
     ),
     Decoded = json:decode(Result),
     ?assertEqual([<<"m">>], maps:get(<<"warnings">>, Decoded)),
@@ -403,8 +403,8 @@ structured_warning_hint_on_error_response_test() ->
 
 structured_warning_hint_on_codegen_response_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"show-codegen">>, <<"msg-h3">>, undefined),
-    Result = beamtalk_repl_protocol:encode_codegen(
-        <<"core">>, [#{message => <<"m">>, hint => <<"h">>}], Msg
+    Result = beamtalk_repl_ops:encode(
+        {codegen, <<"core">>, [#{message => <<"m">>, hint => <<"h">>}]}, Msg
     ),
     Decoded = json:decode(Result),
     ?assertEqual([<<"m">>], maps:get(<<"warnings">>, Decoded)),
@@ -452,7 +452,7 @@ encode_error_with_empty_metadata_test() ->
 
 encode_inspect_binary_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"inspect">>, <<"msg-i1">>, <<"s1">>),
-    Result = beamtalk_repl_protocol:encode_inspect(<<"state_str">>, Msg),
+    Result = beamtalk_repl_ops:encode({inspect, <<"state_str">>}, Msg),
     Decoded = json:decode(Result),
     ?assertEqual(<<"msg-i1">>, maps:get(<<"id">>, Decoded)),
     ?assertEqual(<<"state_str">>, maps:get(<<"state">>, Decoded)),
@@ -471,11 +471,11 @@ encode_inspect_map_new_format_test() ->
     ?assertEqual(<<"foo">>, maps:get(<<"name">>, StateMap)),
     ?assertEqual([<<"done">>], maps:get(<<"status">>, Decoded)).
 
-%%% encode_docs/2
+%%% docs reply (via encode/2)
 
 encode_docs_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"docs">>, <<"msg-d1">>, <<"s1">>),
-    Result = beamtalk_repl_protocol:encode_docs(<<"Integer: A whole number">>, Msg),
+    Result = beamtalk_repl_ops:encode({docs, <<"Integer: A whole number">>}, Msg),
     Decoded = json:decode(Result),
     ?assertEqual(<<"msg-d1">>, maps:get(<<"id">>, Decoded)),
     ?assertEqual(<<"Integer: A whole number">>, maps:get(<<"docs">>, Decoded)),
@@ -486,7 +486,7 @@ encode_docs_new_format_test() ->
 encode_actors_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"actors">>, <<"msg-a1">>, undefined),
     Actors = [#{pid => self(), class => 'Counter', module => counter, spawned_at => 12345}],
-    Result = beamtalk_repl_protocol:encode_actors(Actors, Msg, fun identity/1),
+    Result = beamtalk_repl_protocol:encode_actors(Actors, Msg),
     Decoded = json:decode(Result),
     ?assertEqual([<<"done">>], maps:get(<<"status">>, Decoded)),
     ActorList = maps:get(<<"actors">>, Decoded),
@@ -532,7 +532,7 @@ decode_json_number_returns_error_test() ->
     Result = beamtalk_repl_protocol:decode(<<"42">>),
     ?assertMatch({error, {invalid_request, non_object_json}}, Result).
 
-%%% encode_describe tests
+%%% describe reply (via encode/2)
 
 encode_describe_new_format_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"describe">>, <<"msg-040">>, undefined),
@@ -541,7 +541,7 @@ encode_describe_new_format_test() ->
         <<"describe">> => #{<<"params">> => []}
     },
     Versions = #{<<"protocol">> => <<"1.0">>, <<"beamtalk">> => <<"0.1.0">>},
-    Result = beamtalk_repl_protocol:encode_describe(Ops, Versions, Msg),
+    Result = beamtalk_repl_ops:encode({describe, Ops, Versions}, Msg),
     Decoded = json:decode(Result),
     ?assertEqual(<<"msg-040">>, maps:get(<<"id">>, Decoded)),
     ?assertEqual([<<"done">>], maps:get(<<"status">>, Decoded)),
@@ -843,10 +843,8 @@ encode_diagnostics_empty_list_test() ->
 response_keys_fixture() ->
     beamtalk_test_corpus:load_json_fixture(["tests", "repl-protocol", "response_keys.json"]).
 
-%% One decoded response per encoder family, called at its widest arity with its
-%% optional fields populated so their keys appear. Shorter arities delegate to
-%% the widest one, except encode_inspect/2 and /3, which are independent bodies
-%% and are both called.
+%% One decoded response per encoder family, called with its optional fields populated so
+%% their keys appear. Keyed op_results go through `beamtalk_repl_ops:encode/2`.
 all_encoder_responses() ->
     Msg = beamtalk_test_repl:make_msg(<<"x">>, <<"id-1">>, <<"sess-1">>),
     TJ = fun identity/1,
@@ -870,23 +868,23 @@ all_encoder_responses() ->
         beamtalk_repl_protocol:encode_status(ok, Msg, TJ),
         beamtalk_repl_protocol:encode_out(<<"chunk">>, Msg, <<"out">>),
         beamtalk_repl_protocol:encode_need_input(<<"prompt">>, Msg),
-        beamtalk_repl_protocol:encode_loaded([#{name => "Counter"}], Msg, TJ, Warn),
-        beamtalk_repl_protocol:encode_actors([], Msg, TJ),
-        beamtalk_repl_protocol:encode_sessions([], Msg, TJ),
-        beamtalk_repl_protocol:encode_inspect(<<"state">>, Msg),
+        beamtalk_repl_protocol:encode_loaded([#{name => "Counter"}], Msg, Warn),
+        beamtalk_repl_protocol:encode_actors([], Msg),
+        beamtalk_repl_protocol:encode_sessions([], Msg),
+        beamtalk_repl_ops:encode({inspect, <<"state">>}, Msg),
         beamtalk_repl_protocol:encode_inspect(#{x => 1}, Msg, TJ),
-        beamtalk_repl_protocol:encode_docs(<<"docs">>, Msg),
-        beamtalk_repl_protocol:encode_describe(#{}, #{}, Msg),
+        beamtalk_repl_ops:encode({docs, <<"docs">>}, Msg),
+        beamtalk_repl_ops:encode({describe, #{}, #{}}, Msg),
         beamtalk_repl_protocol:encode_test_results(Results, Msg),
         beamtalk_repl_protocol:encode_trace_result([{<<"1">>, 1}], Msg, TJ, <<"out">>, Warn),
-        beamtalk_repl_protocol:encode_completions([<<"c">>], Msg),
+        beamtalk_repl_ops:encode({completions, [<<"c">>]}, Msg),
         beamtalk_repl_protocol:encode_diagnostics([], Msg),
-        beamtalk_repl_protocol:encode_codegen(<<"core">>, Warn, Msg),
-        beamtalk_repl_protocol:encode_methods([], [], Msg),
-        beamtalk_repl_protocol:encode_inherited_methods([], Msg),
-        beamtalk_repl_protocol:encode_class_list([], Msg),
-        beamtalk_repl_protocol:encode_health(<<"ws">>, <<"nonce">>, Msg),
-        beamtalk_repl_protocol:encode_load_project([], [], <<"summary">>, Warn, Msg)
+        beamtalk_repl_ops:encode({codegen, <<"core">>, Warn}, Msg),
+        beamtalk_repl_ops:encode({methods, [], []}, Msg),
+        beamtalk_repl_ops:encode({inherited_methods, []}, Msg),
+        beamtalk_repl_ops:encode({class_list, []}, Msg),
+        beamtalk_repl_ops:encode({health, <<"ws">>, <<"nonce">>}, Msg),
+        beamtalk_repl_ops:encode({load_project, [], [], <<"summary">>, Warn}, Msg)
     ],
     [json:decode(E) || E <- Encoded].
 

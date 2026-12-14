@@ -63,7 +63,7 @@ start_fixture(Prefix, Files) ->
         mode => run
     }),
     beamtalk_compiler_server:clear_classes(),
-    State0 = beamtalk_repl_state:new(undefined, 0),
+    State0 = beamtalk_repl_state:new(),
     lists:foreach(
         fun({FileName, Source}) ->
             Path = filename:join(ProjDir, FileName),
@@ -242,7 +242,7 @@ rename_selector_success(_Fixture) ->
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Bt3279HappySub new extra", beamtalk_repl_state:new(undefined, 0)
+                "Bt3279HappySub new extra", beamtalk_repl_state:new()
             )
         )
     ].
@@ -291,7 +291,7 @@ rename_selector_revert(_Fixture) ->
         ?_assertMatch(
             {ok, _, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Bt3279HappySub new extra", beamtalk_repl_state:new(undefined, 0)
+                "Bt3279HappySub new extra", beamtalk_repl_state:new()
             )
         )
     ].
@@ -542,7 +542,7 @@ setup_read_only_override() ->
     ok = filelib:ensure_path(DepDir),
     DepPath = filename:join(DepDir, "bt5888_ro_sub.bt"),
     ok = file:write_file(DepPath, readonly_override_sub_source()),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(DepPath, beamtalk_repl_state:new(undefined, 0)),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(DepPath, beamtalk_repl_state:new()),
     start_changelog(Fixture#{dep_dir => DepDir}).
 
 teardown_read_only_override(Fixture) ->
@@ -967,7 +967,7 @@ rename_selector_refuses_resolver_miss(_Fixture) ->
         ?assertMatch(
             {ok, {beamtalk_string, <<"pong">>}, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Bt5728ResolverMissClass new callPing", beamtalk_repl_state:new(undefined, 0)
+                "Bt5728ResolverMissClass new callPing", beamtalk_repl_state:new()
             )
         ),
         ?assertEqual(Before, tracked_source(<<"Bt5728ResolverMissClass">>))
@@ -1017,7 +1017,7 @@ rename_selector_refuses_send_miss(_Fixture) ->
         ?assertMatch(
             {ok, {beamtalk_string, <<"pong">>}, _, _, _},
             beamtalk_repl_eval:do_eval(
-                "Bt5819SendMissClass new callPing", beamtalk_repl_state:new(undefined, 0)
+                "Bt5819SendMissClass new callPing", beamtalk_repl_state:new()
             )
         ),
         ?assertEqual(Before, tracked_source(<<"Bt5819SendMissClass">>))
@@ -1130,7 +1130,7 @@ setup_trait() ->
         <<"Value subclass: Bt5832TraitUser\n  uses: Bt5832Pinger\n  ping -> Integer => 7\n">>
     ),
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        ProtoPath, beamtalk_repl_state:new(undefined, 0)
+        ProtoPath, beamtalk_repl_state:new()
     ),
     {ok, _, _} = beamtalk_repl_loader:handle_load(UserPath, State1),
     Fixture.
@@ -1165,7 +1165,7 @@ rename_selector_sent_from_a_trait_method_test_() ->
                 ?_assertMatch(
                     {ok, 7, _, _, _},
                     beamtalk_repl_eval:do_eval(
-                        "Bt5832TraitUser new callPing", beamtalk_repl_state:new(undefined, 0)
+                        "Bt5832TraitUser new callPing", beamtalk_repl_state:new()
                     )
                 )
             ]
@@ -1192,7 +1192,7 @@ setup_trait_override() ->
         <<"Bt5888TrBase subclass: Bt5888TrSub\n  uses: Bt5888TrPinger overriding: #(#ping)\n">>
     ),
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        ProtoPath, beamtalk_repl_state:new(undefined, 0)
+        ProtoPath, beamtalk_repl_state:new()
     ),
     {ok, _, _} = beamtalk_repl_loader:handle_load(SubPath, State1),
     start_changelog(Fixture).

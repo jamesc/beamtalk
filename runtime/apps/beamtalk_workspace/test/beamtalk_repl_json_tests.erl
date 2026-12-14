@@ -70,11 +70,6 @@ format_error_file_not_found_test() ->
     {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
     ?assertMatch(<<"File not found: ", _/binary>>, maps:get(<<"message">>, Decoded)).
 
-format_error_unknown_op_test() ->
-    Result = beamtalk_repl_json:format_error({unknown_op, <<"badop">>}),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertMatch(<<"Unknown operation: ", _/binary>>, maps:get(<<"message">>, Decoded)).
-
 format_error_fallback_test() ->
     Result = beamtalk_repl_json:format_error(some_unknown_thing),
     {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
@@ -367,10 +362,6 @@ format_error_message_invalid_request_test() ->
     Result = beamtalk_repl_json:format_error_message({invalid_request, <<"bad">>}),
     ?assertEqual(<<"Invalid request: bad">>, Result).
 
-format_error_message_parse_error_test() ->
-    Result = beamtalk_repl_json:format_error_message({parse_error, <<"unexpected token">>}),
-    ?assertEqual(<<"Parse error: unexpected token">>, Result).
-
 format_error_message_eval_error_test() ->
     Result = beamtalk_repl_json:format_error_message({eval_error, error, badarg}),
     ?assertMatch(<<"Evaluation error: ", _/binary>>, Result).
@@ -394,18 +385,6 @@ format_error_message_read_error_test() ->
     Result = beamtalk_repl_json:format_error_message({read_error, enoent}),
     ?assertMatch(<<"Failed to read file: ", _/binary>>, Result).
 
-format_error_message_module_not_found_test() ->
-    Result = beamtalk_repl_json:format_error_message({module_not_found, <<"counter">>}),
-    ?assertEqual(<<"Module not loaded: counter">>, Result).
-
-format_error_message_actors_exist_singular_test() ->
-    Result = beamtalk_repl_json:format_error_message({actors_exist, counter, 1}),
-    ?assert(binary:match(Result, <<"1 actor">>) =/= nomatch).
-
-format_error_message_actors_exist_plural_test() ->
-    Result = beamtalk_repl_json:format_error_message({actors_exist, counter, 3}),
-    ?assert(binary:match(Result, <<"3 actors">>) =/= nomatch).
-
 format_error_message_class_not_found_test() ->
     Result = beamtalk_repl_json:format_error_message({class_not_found, 'Foo'}),
     ?assertMatch(<<"Unknown class: ", _/binary>>, Result).
@@ -415,34 +394,6 @@ format_error_message_method_not_found_test() ->
         {method_not_found, 'Counter', <<"increment">>}
     ),
     ?assert(binary:match(Result, <<"does not understand">>) =/= nomatch).
-
-format_error_message_session_creation_failed_test() ->
-    Result = beamtalk_repl_json:format_error_message({session_creation_failed, timeout}),
-    ?assertMatch(<<"Failed to create session: ", _/binary>>, Result).
-
-format_error_message_missing_module_name_test() ->
-    Result = beamtalk_repl_json:format_error_message({missing_module_name, reload}),
-    ?assert(binary:match(Result, <<":reload">>) =/= nomatch).
-
-format_error_message_inspect_failed_test() ->
-    Result = beamtalk_repl_json:format_error_message({inspect_failed, "<0.100.0>"}),
-    ?assertMatch(<<"Failed to inspect actor: ", _/binary>>, Result).
-
-format_error_message_actor_not_alive_test() ->
-    Result = beamtalk_repl_json:format_error_message({actor_not_alive, "<0.100.0>"}),
-    ?assertMatch(<<"Actor is not alive: ", _/binary>>, Result).
-
-format_error_message_no_source_file_test() ->
-    Result = beamtalk_repl_json:format_error_message({no_source_file, "counter"}),
-    ?assertMatch(<<"No source file recorded for module: ", _/binary>>, Result).
-
-format_error_message_module_not_loaded_test() ->
-    Result = beamtalk_repl_json:format_error_message({module_not_loaded, <<"counter">>}),
-    ?assertMatch(<<"Module not loaded: ", _/binary>>, Result).
-
-format_error_message_invalid_module_name_test() ->
-    Result = beamtalk_repl_json:format_error_message({invalid_module_name, <<"123bad">>}),
-    ?assertMatch(<<"Invalid module name: ", _/binary>>, Result).
 
 %%% format_error additional tests
 
@@ -654,59 +605,9 @@ term_to_json_fallback_reference_test() ->
 
 %%% format_error_message additional tests
 
-format_error_message_module_not_found_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({module_not_found, <<"counter">>}),
-    ?assert(binary:match(Msg, <<"Module not loaded">>) =/= nomatch).
-
-format_error_message_invalid_module_name_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({invalid_module_name, <<"123bad">>}),
-    ?assert(binary:match(Msg, <<"Invalid module name">>) =/= nomatch).
-
-format_error_message_actors_exist_singular_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({actors_exist, counter, 1}),
-    ?assert(binary:match(Msg, <<"1 actor still running">>) =/= nomatch),
-    ?assert(binary:match(Msg, <<":kill">>) =/= nomatch).
-
-format_error_message_actors_exist_plural_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({actors_exist, counter, 3}),
-    ?assert(binary:match(Msg, <<"3 actors still running">>) =/= nomatch).
-
-format_error_message_unknown_op_test() ->
-    Msg = beamtalk_repl_json:format_error_message({unknown_op, <<"badop">>}),
-    ?assert(binary:match(Msg, <<"Unknown operation">>) =/= nomatch),
-    ?assert(binary:match(Msg, <<"badop">>) =/= nomatch).
-
-format_error_message_inspect_failed_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({inspect_failed, "<0.1.0>"}),
-    ?assert(binary:match(Msg, <<"Failed to inspect actor">>) =/= nomatch).
-
-format_error_message_actor_not_alive_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({actor_not_alive, "<0.1.0>"}),
-    ?assert(binary:match(Msg, <<"Actor is not alive">>) =/= nomatch).
-
-format_error_message_reload_module_not_loaded_test() ->
-    Msg = beamtalk_repl_json:format_error_message({module_not_loaded, "counter"}),
-    ?assert(binary:match(Msg, <<"Module not loaded">>) =/= nomatch).
-
-format_error_message_no_source_file_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({no_source_file, "Counter"}),
-    ?assert(binary:match(Msg, <<"No source file recorded">>) =/= nomatch).
-
-format_error_message_missing_module_name_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({missing_module_name, reload}),
-    ?assert(binary:match(Msg, <<"Usage">>) =/= nomatch).
-
-format_error_message_session_creation_failed_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({session_creation_failed, max_children}),
-    ?assert(binary:match(Msg, <<"Failed to create session">>) =/= nomatch).
-
 format_error_message_invalid_request_v2_test() ->
     Msg = beamtalk_repl_json:format_error_message({invalid_request, bad_format}),
     ?assert(binary:match(Msg, <<"Invalid request">>) =/= nomatch).
-
-format_error_message_parse_error_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({parse_error, syntax}),
-    ?assert(binary:match(Msg, <<"Parse error">>) =/= nomatch).
 
 format_error_message_compile_error_structured_diagnostics_test() ->
     %% structured diagnostic maps extract first message

@@ -112,7 +112,7 @@ with_changelog_warnings_stops_collecting_on_raise_test() ->
     ?assertEqual([], beamtalk_refactor_support:take_changelog_warnings()).
 
 eval_reply_carries_primitive_changelog_warning_test() ->
-    State = beamtalk_repl_state:new(undefined, 0),
+    State = beamtalk_repl_state:new(),
     Result = beamtalk_repl_eval:with_changelog_warnings(fun() ->
         ok = beamtalk_refactor_support:note_changelog_result({warning, <<"w">>}),
         {ok, 1, <<>>, [<<"existing">>], State}

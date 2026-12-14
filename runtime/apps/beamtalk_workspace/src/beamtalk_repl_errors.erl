@@ -39,23 +39,12 @@ Used by protocol handlers and op modules.
     {read_error, 2},
     {load_error, 2},
     {registration_error, 2},
-    {parse_error, 2},
     {invalid_request, 2},
-    {module_not_found, 2},
-    {invalid_module_name, 2},
-    {actors_exist, 3},
     {class_not_found, 2},
     {class_not_found, 4},
     {method_not_found, 3},
     {method_span_unresolved, 3},
-    {core_compile_error, 2},
-    {unknown_op, 2},
-    {inspect_failed, 2},
-    {actor_not_alive, 2},
-    {no_source_file, 2},
-    {module_not_loaded, 2},
-    {missing_module_name, 2},
-    {session_creation_failed, 2}
+    {core_compile_error, 2}
 ]).
 
 -export([
@@ -333,8 +322,6 @@ ensure_structured_error({registration_error, Reason}) ->
         'Runtime',
         iolist_to_binary([<<"Class registration failed: ">>, format_name(Reason)])
     );
-ensure_structured_error({parse_error, Details}) ->
-    make(compile_error, 'Compiler', iolist_to_binary([<<"Parse error: ">>, format_name(Details)]));
 ensure_structured_error({invalid_request, Reason}) ->
     make(internal_error, 'REPL', iolist_to_binary([<<"Invalid request: ">>, format_name(Reason)]));
 %% the remaining clauses below were previously only handled by
@@ -343,37 +330,6 @@ ensure_structured_error({invalid_request, Reason}) ->
 %% (silently dropping the vocabulary, e.g. `{registration_error, ...}` was
 %% the reverse case: handled here but absent from the JSON table). Folding
 %% them into this one canonical table closes both gaps.
-ensure_structured_error({module_not_found, ModuleName}) ->
-    make(
-        module_not_found,
-        'Module',
-        iolist_to_binary([<<"Module not loaded: ">>, format_name(ModuleName)])
-    );
-ensure_structured_error({invalid_module_name, ModuleName}) ->
-    make(
-        invalid_module_name,
-        'Module',
-        iolist_to_binary([<<"Invalid module name: ">>, format_name(ModuleName)])
-    );
-ensure_structured_error({actors_exist, ModuleName, Count}) ->
-    ActorWord =
-        case Count of
-            1 -> <<"actor">>;
-            _ -> <<"actors">>
-        end,
-    make(
-        actors_exist,
-        'Module',
-        iolist_to_binary([
-            <<"Cannot unload ">>,
-            format_name(ModuleName),
-            <<": ">>,
-            integer_to_binary(Count),
-            <<" ">>,
-            ActorWord,
-            <<" still running. Kill them first with :kill">>
-        ])
-    );
 ensure_structured_error({class_not_found, ClassName}) ->
     class_not_found(ClassName, repl);
 ensure_structured_error({method_not_found, ClassName, Selector}) ->
@@ -444,52 +400,6 @@ ensure_structured_error({method_span_unresolved, _Reason, Message}) ->
         runtime_error,
         'REPL',
         iolist_to_binary([<<"Cannot locate the method to remove: ">>, format_name(Message)])
-    );
-ensure_structured_error({unknown_op, Op}) ->
-    make(unknown_op, 'REPL', iolist_to_binary([<<"Unknown operation: ">>, format_name(Op)]));
-ensure_structured_error({inspect_failed, PidStr}) ->
-    make(
-        inspect_failed,
-        'Actor',
-        iolist_to_binary([<<"Failed to inspect actor: ">>, format_name(PidStr)])
-    );
-ensure_structured_error({actor_not_alive, PidStr}) ->
-    make(
-        actor_not_alive,
-        'Actor',
-        iolist_to_binary([<<"Actor is not alive: ">>, format_name(PidStr)])
-    );
-ensure_structured_error({no_source_file, Module}) ->
-    make(
-        no_source_file,
-        'Module',
-        iolist_to_binary([
-            <<"No source file recorded for module: ">>,
-            format_name(Module),
-            <<". Try :load <path> to load it first.">>
-        ])
-    );
-ensure_structured_error({module_not_loaded, Module}) ->
-    make(
-        module_not_loaded,
-        'Module',
-        iolist_to_binary([
-            <<"Module not loaded: ">>,
-            format_name(Module),
-            <<". Use :load <path> to load it first.">>
-        ])
-    );
-ensure_structured_error({missing_module_name, reload}) ->
-    make(
-        missing_module_name,
-        'REPL',
-        <<"Usage: :reload <ModuleName> or :reload (to reload last file)">>
-    );
-ensure_structured_error({session_creation_failed, Reason}) ->
-    make(
-        session_creation_failed,
-        'REPL',
-        iolist_to_binary([<<"Failed to create session: ">>, format_name(Reason)])
     );
 ensure_structured_error(empty_expression) ->
     make(empty_expression, 'REPL', <<"Empty expression">>);
