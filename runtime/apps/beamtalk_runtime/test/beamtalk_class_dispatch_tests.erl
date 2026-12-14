@@ -2326,26 +2326,32 @@ class_object_understands_non_class_values_test_() ->
 %%% ============================================================================
 
 %% Count calls to `find_class_side_method/3` (the one class-side walk) made by
-%% this process while `Fun` runs.
+%% this process while `Fun` runs. A process cannot be its own call tracer, so a
+%% collector process receives the trace events.
 count_class_side_walks(Fun) ->
     MFA = {beamtalk_class_dispatch, find_class_side_method, 3},
+    Collector = spawn_link(fun() -> walk_collector(0) end),
     1 = erlang:trace_pattern(MFA, true, [local]),
-    1 = erlang:trace(self(), true, [call]),
+    1 = erlang:trace(self(), true, [call, {tracer, Collector}]),
     try
         Result = Fun(),
         erlang:trace(self(), false, [call]),
-        {Result, drain_walk_calls(0)}
+        Collector ! {done, self()},
+        ?awaitMessage({walks, Count}),
+        {Result, Count}
     after
         _ = erlang:trace(self(), false, [call]),
         _ = erlang:trace_pattern(MFA, false, [local])
     end.
 
-drain_walk_calls(N) ->
+walk_collector(N) ->
     receive
         {trace, _, call, {beamtalk_class_dispatch, find_class_side_method, _}} ->
-            drain_walk_calls(N + 1)
-    after 0 ->
-        N
+            walk_collector(N + 1);
+        {trace, _, _, _} ->
+            walk_collector(N);
+        {done, Pid} ->
+            Pid ! {walks, N}
     end.
 
 %% `Foo superclass` / `Foo name` are answered by the `Class` chain, not by a
@@ -2461,43 +2467,44 @@ test_class_and_metaclass_replies_agree() ->
 %% One `try` applies a runtime fun and a compiled export; the clauses are the
 %% same, only the `undef` rule and the log text differ.
 test_runtime_fun_and_compiled_outcomes_agree() ->
-    ClassName = 'BT6237Bodies',
-    {ok, Pid} = beamtalk_object_class:start_link(ClassName, #{
+    {ok, Compiled} = beamtalk_object_class:start_link('BT6237Compiled', #{
         superclass => none,
         module => beamtalk_class_dispatch_test_helper,
         class_methods => #{testScriptExit => <<>>, testNlrThrow => <<>>, testRaise => <<>>}
     }),
-    beamtalk_test_class:with_class(Pid, fun() ->
-        Compiled = [
-            {Sel, send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, Sel, []) end)}
-         || Sel <- [bt6237FunValue, bt6237FunExit, bt6237FunNlr, bt6237FunRaise]
-        ],
-        ?assertMatch([{_, {error, does_not_understand}} | _], Compiled),
-        ok = beamtalk_object_class:put_class_method(Pid, bt6237FunValue, fun(_) -> fun_value end),
-        ok = beamtalk_object_class:put_class_method(Pid, bt6237FunExit, fun(_) ->
-            throw({beamtalk_script_exit, 7})
-        end),
-        ok = beamtalk_object_class:put_class_method(Pid, bt6237FunNlr, fun(_) ->
-            throw({'$bt_nlr', bt3036_token, nlr_value, nlr_state})
-        end),
-        ok = beamtalk_object_class:put_class_method(Pid, bt6237FunRaise, fun(_) ->
-            error(test_deliberate_error)
-        end),
-        Run = fun(Sel) ->
-            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, Sel, []) end)
-        end,
-        ?assertEqual({ok, fun_value}, Run(bt6237FunValue)),
-        ?assertEqual({throw, {beamtalk_script_exit, 7}}, Run(bt6237FunExit)),
-        ?assertMatch({throw, {'$bt_nlr', bt3036_token, nlr_value, nlr_state}}, Run(bt6237FunNlr)),
-        %% The compiled export raises the same kinds for the same bodies.
-        ?assertEqual(
-            Run(bt6237FunExit),
-            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, testScriptExit, []) end)
-        ),
-        ?assertEqual(
-            Run(bt6237FunRaise),
-            send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, testRaise, []) end)
-        )
+    {ok, Funs} = beamtalk_object_class:start_link('BT6237Funs', #{
+        superclass => none,
+        module => beamtalk_class_dispatch_test_helper,
+        class_methods => #{}
+    }),
+    beamtalk_test_class:with_class(Compiled, fun() ->
+        beamtalk_test_class:with_class(Funs, fun() ->
+            ok = beamtalk_object_class:put_class_method(Funs, bt6237FunValue, fun(_) ->
+                fun_value
+            end),
+            ok = beamtalk_object_class:put_class_method(Funs, bt6237FunExit, fun(_) ->
+                throw({beamtalk_script_exit, 7})
+            end),
+            ok = beamtalk_object_class:put_class_method(Funs, bt6237FunNlr, fun(_) ->
+                throw({'$bt_nlr', bt3036_token, nlr_value, nlr_state})
+            end),
+            ok = beamtalk_object_class:put_class_method(Funs, bt6237FunRaise, fun(_) ->
+                error(test_deliberate_error)
+            end),
+            Run = fun(Pid, Sel) ->
+                send_outcome(fun() -> beamtalk_class_dispatch:class_send(Pid, Sel, []) end)
+            end,
+            ?assertEqual({ok, fun_value}, Run(Funs, bt6237FunValue)),
+            ?assertEqual({throw, {beamtalk_script_exit, 7}}, Run(Funs, bt6237FunExit)),
+            ?assertMatch(
+                {throw, {'$bt_nlr', bt3036_token, nlr_value, nlr_state}},
+                Run(Funs, bt6237FunNlr)
+            ),
+            %% The compiled export gives the same outcome for the same body.
+            ?assertEqual(Run(Funs, bt6237FunExit), Run(Compiled, testScriptExit)),
+            ?assertEqual(Run(Funs, bt6237FunNlr), Run(Compiled, testNlrThrow)),
+            ?assertEqual(Run(Funs, bt6237FunRaise), Run(Compiled, testRaise))
+        end)
     end).
 
 %% The external send and the class-side self-send forward an unknown selector

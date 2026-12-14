@@ -149,11 +149,13 @@ in_caller_test_() ->
         {"an instance-field reflection selector a class does not define is DNU", fun() ->
             with_class('Bt4300Reflect', none, fun(Pid) ->
                 %% ADR 0153 decision 7 (BT-5155): a class has no fields; no
-                %% class method answers it, so the owner memo declines and
-                %% the `Class` protocol fallthrough refuses it.
+                %% class method answers it, so the owner memo's verdict is the
+                %% `Class` chain (BT-6237: not `decline`, which is for a selector
+                %% bound to the class process) and the `Class` protocol
+                %% fallthrough refuses it.
                 ?assertBtError(does_not_understand, send(Pid, 'hasField:', [count])),
                 ?assertEqual(
-                    decline,
+                    {class_chain, 'Bt4300Reflect'},
                     beamtalk_class_derived_cache:fetch(
                         {Pid, 'hasField:'}, fun() -> {nocache, miss} end
                     )
