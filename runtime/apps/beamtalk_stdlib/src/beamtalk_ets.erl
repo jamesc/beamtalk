@@ -124,7 +124,7 @@ Raises `type_error` if arguments are not atoms.
 new(Name, TableType) when is_atom(Name), is_atom(TableType) ->
     EtsType = map_table_type(TableType),
     try
-        ets:new(Name, [EtsType, named_table, public, {keypos, 1}]),
+        ets:new(Name, named_public_opts(EtsType)),
         make_ets(Name)
     catch
         error:badarg ->
@@ -188,7 +188,7 @@ Raises `type_error` if arguments are not atoms.
 newOrExisting(Name, TableType) when is_atom(Name), is_atom(TableType) ->
     EtsType = map_table_type_for('newOrExisting:type:', TableType),
     try
-        ets:new(Name, [EtsType, named_table, public, {keypos, 1}]),
+        ets:new(Name, named_public_opts(EtsType)),
         make_ets(Name)
     catch
         error:badarg ->
@@ -239,6 +239,22 @@ Raises `type_error` if `TableType` is not a table-type atom.
 """.
 -spec protected(Type :: atom()) -> t().
 protected(TableType) -> new_unnamed(protected, 'protected:', TableType).
+
+-doc """
+Options for a named public table. Inside a REPL/MCP eval worker (which seeds
+`beamtalk_session_pid`, ADR 0081) the session shell is made the table's `heir`
+(BT-6225): each evaluation runs in a short-lived worker that would otherwise own
+the table, deleting it when that evaluation ends. When the worker exits, the
+table passes to the long-lived session shell and lives until the session ends.
+Outside a session (run mode, actors) there is no heir and the creator owns it.
+""".
+-spec named_public_opts(atom()) -> [term()].
+named_public_opts(EtsType) ->
+    Base = [EtsType, named_table, public, {keypos, 1}],
+    case erlang:get(beamtalk_session_pid) of
+        Shell when is_pid(Shell), Shell =/= self() -> [{heir, Shell, session} | Base];
+        _ -> Base
+    end.
 
 -spec new_unnamed(private | protected, atom(), term()) -> t().
 new_unnamed(Access, Selector, TableType) when is_atom(TableType) ->

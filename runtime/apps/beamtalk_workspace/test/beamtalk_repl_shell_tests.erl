@@ -43,7 +43,8 @@ shell_test_() ->
         fun handle_cast_ignored/0,
         fun handle_info_ignored/0,
         fun code_change_preserves_state/0,
-        fun multiple_sessions_independent/0
+        fun multiple_sessions_independent/0,
+        fun named_ets_table_outlives_eval_worker_and_ends_with_session/0
     ]}.
 
 %% BT-5729: the shell joins `beamtalk_repl_shells` in pg's default scope, and
@@ -546,3 +547,32 @@ script_exit_replies_and_terminates_session() ->
     ?assertNot(is_process_alive(Pid)),
     %% Tidy up the stand-in worker (harmless if already gone).
     exit(FakeWorkerPid, kill).
+
+%% BT-6225: a named Ets table made in one eval worker is still usable in the
+%% next evaluation, and goes away when the session ends. The worker is
+%% simulated by seeding `beamtalk_session_pid` exactly as
+%% `beamtalk_repl_shell:seed_session_context/3` does.
+named_ets_table_outlives_eval_worker_and_ends_with_session() ->
+    {ok, Shell} = beamtalk_repl_shell:start_link(<<"test-ets-heir">>),
+    Name = beamtalk_test_unique:atom("ets_heir"),
+    Run = fun(Fun) ->
+        Parent = self(),
+        {Pid, Ref} = spawn_monitor(fun() ->
+            %% White-box: seeds the key `beamtalk_repl_shell:seed_session_context/3` puts in a real eval worker
+            put(beamtalk_session_pid, Shell),
+            Parent ! {result, self(), Fun()}
+        end),
+        receive
+            {result, Pid, R} ->
+                receive
+                    {'DOWN', Ref, process, Pid, _} -> R
+                end
+        end
+    end,
+    %% Evaluation 1 creates the table and exits; evaluation 2 uses it.
+    Run(fun() -> beamtalk_ets:insert(beamtalk_ets:new(Name, set), a, 1) end),
+    ?assertEqual(Shell, ets:info(Name, owner)),
+    ?assertEqual(1, Run(fun() -> beamtalk_ets:lookup(beamtalk_ets:named(Name), a) end)),
+    %% Ending the session deletes the table.
+    beamtalk_repl_shell:stop(Shell),
+    beamtalk_test_wait:until(fun() -> ets:whereis(Name) =:= undefined end).

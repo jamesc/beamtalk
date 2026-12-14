@@ -108,7 +108,7 @@ impl CoreErlangGenerator {
             let subject = leaf::var(var.to_string());
             plan.push((
                 argument_guard_test(check, &subject),
-                raise_arg_type_doc(
+                self.annotate_current_send_call(raise_arg_type_doc(
                     receiver.map_or_else(
                         || leaf::atom(proven_class.to_string()),
                         |recv| {
@@ -124,7 +124,7 @@ impl CoreErlangGenerator {
                     name,
                     expected,
                     subject,
-                ),
+                )),
             ));
         }
         plan

@@ -21,6 +21,9 @@
 %% tuple at a run-time index (the compiler cannot know its type) and whose loop
 %% functions are exported (no specialisation on the caller):
 %%   plus_bare_o / plus_guard_o / at_bare_o / at_guard_o
+%% BT-6210 adds the shapes the String/Binary/Symbol class PR introduces, over the same
+%% opaque argument and a `is_reference` body: tag_bare_o (no guard), str_guard_o (`is_record(B, beamtalk_string, 2)`),
+%% bin_guard_o (`is_binary(B) or is_record(...)`), sym_guard_o (`is_atom(B)` and not true/false/nil).
 %% Both sides of each pair pay for the same `element/2`, so the difference is
 %% the guard alone.
 %%
@@ -31,7 +34,8 @@
 %% through `dispatch/3` with an opaque argument. The `Ebin` paths put the
 %% runtime on the code path (the module's `on_load` registers its class).
 -mode(compile).
--export([main/1, plus_bare_o/4, plus_guard_o/4, at_bare_o/4, at_guard_o/4]).
+-export([main/1, plus_bare_o/4, plus_guard_o/4, at_bare_o/4, at_guard_o/4,
+         tag_bare_o/3, str_guard_o/3, bin_guard_o/3, bin_guard_sc_o/3, sym_guard_o/3]).
 
 -define(N, 20000000).
 -define(RUNS, 7).
@@ -40,6 +44,9 @@ main(["generated", OffDir, OnDir | Ebins]) ->
     generated(OffDir, OnDir, Ebins);
 main(_) ->
     L = lists:seq(1, 10),
+    Strs = {{beamtalk_string, <<"ab">>}, {beamtalk_string, <<"cd">>}, {beamtalk_string, <<"e">>}, {beamtalk_string, <<>>}},
+    Bins = {<<"ab">>, <<"cd">>, <<"e">>, <<>>},
+    Syms = {abc, def, ghi, jkl},
     Results = [
         {plus_bare, best(fun() -> plus_bare(?N, 3, 4, 0) end)},
         {plus_guard, best(fun() -> plus_guard(?N, 3, 4, 0) end)},
@@ -50,14 +57,26 @@ main(_) ->
         {plus_bare_o, best(fun() -> plus_bare_o(?N, 3, {4, 5, 6, 7}, 0) end)},
         {plus_guard_o, best(fun() -> plus_guard_o(?N, 3, {4, 5, 6, 7}, 0) end)},
         {at_bare_o, best(fun() -> at_bare_o(?N, L, {2, 3, 4, 5}, 0) end)},
-        {at_guard_o, best(fun() -> at_guard_o(?N, L, {2, 3, 4, 5}, 0) end)}
+        {at_guard_o, best(fun() -> at_guard_o(?N, L, {2, 3, 4, 5}, 0) end)},
+        {tag_bare_o_s, best(fun() -> tag_bare_o(?N, Strs, 0) end)},
+        {str_guard_o, best(fun() -> str_guard_o(?N, Strs, 0) end)},
+        {tag_bare_o_b, best(fun() -> tag_bare_o(?N, Bins, 0) end)},
+        {bin_guard_o_s, best(fun() -> bin_guard_o(?N, Strs, 0) end)},
+        {bin_guard_o_b, best(fun() -> bin_guard_o(?N, Bins, 0) end)},
+        {bin_guard_sc_s, best(fun() -> bin_guard_sc_o(?N, Strs, 0) end)},
+        {bin_guard_sc_b, best(fun() -> bin_guard_sc_o(?N, Bins, 0) end)},
+        {tag_bare_o_y, best(fun() -> tag_bare_o(?N, Syms, 0) end)},
+        {sym_guard_o, best(fun() -> sym_guard_o(?N, Syms, 0) end)}
     ],
     [io:format("~-12s ~8.2f ns/op~n", [K, V * 1000 / ?N]) || {K, V} <- Results],
     Base = fun(K) -> proplists:get_value(K, Results) end,
     io:format("~nExtra cost per call vs bare (ns):~n"),
     [io:format("  ~-12s ~6.2f~n", [K, (Base(K) - Base(B)) * 1000 / ?N])
      || {K, B} <- [{plus_guard, plus_bare}, {plus_call, plus_bare}, {at_guard, at_bare}, {at_call, at_bare},
-                   {plus_guard_o, plus_bare_o}, {at_guard_o, at_bare_o}]].
+                   {plus_guard_o, plus_bare_o}, {at_guard_o, at_bare_o},
+                   {str_guard_o, tag_bare_o_s}, {bin_guard_o_s, tag_bare_o_s}, {bin_guard_o_b, tag_bare_o_b},
+                   {bin_guard_sc_s, tag_bare_o_s}, {bin_guard_sc_b, tag_bare_o_b},
+                   {sym_guard_o, tag_bare_o_y}]].
 
 %% best-of-RUNS wall time in microseconds
 best(F) ->
@@ -120,6 +139,56 @@ at_guard_o(I, L, T, Acc) ->
     N = element((I band 3) + 1, T),
     case is_integer(N) of
         true -> at_guard_o(I - 1, L, T, Acc bxor lists:nth(N, L));
+        false -> error(type_error)
+    end.
+
+%% BT-6210: the String / Binary / Symbol guard shapes. The body (`use_/1`, one cheap BIF) is shared
+%% by the bare and guarded loops, so the difference is the guard.
+use_(B) ->
+    case erlang:is_reference(B) of
+        true -> 1;
+        false -> 0
+    end.
+
+tag_bare_o(0, _, Acc) -> Acc;
+tag_bare_o(I, T, Acc) ->
+    B = element((I band 3) + 1, T),
+    tag_bare_o(I - 1, T, Acc bxor use_(B)).
+
+str_guard_o(0, _, Acc) -> Acc;
+str_guard_o(I, T, Acc) ->
+    B = element((I band 3) + 1, T),
+    case is_record(B, beamtalk_string, 2) of
+        true -> str_guard_o(I - 1, T, Acc bxor use_(B));
+        false -> error(type_error)
+    end.
+
+bin_guard_o(0, _, Acc) -> Acc;
+bin_guard_o(I, T, Acc) ->
+    B = element((I band 3) + 1, T),
+    case is_binary(B) or is_record(B, beamtalk_string, 2) of
+        true -> bin_guard_o(I - 1, T, Acc bxor use_(B));
+        false -> error(type_error)
+    end.
+
+%% Short-circuit form of the Binary test: a bare binary costs one test.
+bin_guard_sc_o(0, _, Acc) -> Acc;
+bin_guard_sc_o(I, T, Acc) ->
+    B = element((I band 3) + 1, T),
+    case is_binary(B) of
+        true -> bin_guard_sc_o(I - 1, T, Acc bxor use_(B));
+        false ->
+            case is_record(B, beamtalk_string, 2) of
+                true -> bin_guard_sc_o(I - 1, T, Acc bxor use_(B));
+                false -> error(type_error)
+            end
+    end.
+
+sym_guard_o(0, _, Acc) -> Acc;
+sym_guard_o(I, T, Acc) ->
+    B = element((I band 3) + 1, T),
+    case is_atom(B) and (B =/= true) and (B =/= false) and (B =/= nil) of
+        true -> sym_guard_o(I - 1, T, Acc bxor use_(B));
         false -> error(type_error)
     end.
 

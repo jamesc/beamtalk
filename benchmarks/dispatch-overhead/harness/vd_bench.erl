@@ -55,6 +55,11 @@ rows() ->
         {"f4", ffi, "FFI, untyped argument: erlang:phash2", 100000, 'ffiIntUntyped:a:', [int]},
         {"f5", ffi, "FFI, untyped binary argument: iolist_size", 100000, 'ffiSizeUntyped:a:', [string]},
         {"f6", ffi, "FFI, two untyped args: lists:member/2", 100000, 'ffiTwoArgUntyped:a:', [int]},
+        {"k1", keyword, "untyped String at:", 100000, 'strAt:s:', [str]},
+        {"k2", keyword, "untyped String startsWith:", 100000, 'strStartsWith:s:', [str]},
+        {"k3", keyword, "untyped String padLeft:", 100000, 'strPadLeft:s:', [str]},
+        {"k4", keyword, "untyped String take:", 100000, 'strTake:s:', [str]},
+        {"k5", keyword, "untyped Binary at:", 100000, 'binAt:s:', [bin]},
         {"e1", exceptions, "on: Error do: without a raise", 100000, 'onDoNoRaise:', []},
         {"e2", exceptions, "ensure: without a raise", 100000, 'ensureNoRaise:', []},
         {"r1", nlr, "`^` in an inlined ifTrue:", 100000, 'retInlinedIf:', []},
@@ -72,6 +77,8 @@ fixture(tuple) -> ?BT:class_tuple(vd());
 fixture(dict) -> ?BT:class_dict(vd());
 fixture(list10) -> ?BT:class_list10(vd());
 fixture(open_math) -> ?BT:class_openMath(vd());
+fixture(str) -> ?BT:class_str(vd());
+fixture(bin) -> ?BT:class_bin(vd());
 fixture(string) -> <<"hello world">>;
 fixture(int) -> 42.
 

@@ -750,10 +750,13 @@ mod tests {
                 "no stdlib `{sel}` takes an Integer"
             );
         }
+        // BT-6210: `startsWith:`, `endsWith:` and `splitOn:` are declared `Binary`
+        // (a `String` is a `Binary`; the runtime already took a bare binary), so a
+        // string-literal selector may be declared with either.
         for sel in STRING_ARG_SELECTORS {
             assert!(
-                takes(sel, None, "String"),
-                "no stdlib `{sel}` takes a String"
+                takes(sel, None, "String") || takes(sel, None, "Binary"),
+                "no stdlib `{sel}` takes a String or a Binary"
             );
         }
         // The type-aware selectors are declared `Object` in the stdlib (they are

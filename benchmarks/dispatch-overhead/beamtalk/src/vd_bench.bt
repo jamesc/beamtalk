@@ -26,6 +26,10 @@ sealed Object subclass: VdBench
 
   class list10 -> List(Integer) => (1 to: 10) asList
 
+  class str -> String => "hello world"
+
+  class bin -> Binary => Binary fromBytes: #(104, 101, 108, 108, 111)
+
   class openMath => VdOpenMath
 
   class baseline: n :: Integer -> Integer =>
@@ -119,6 +123,33 @@ sealed Object subclass: VdBench
   class classInVariable: n :: Integer c: c -> Integer =>
     last := 0
     n timesRepeat: [last := c double: 21]
+    last
+
+  // === String / Binary keyword primitives (BT-6210): untyped receiver, so the call
+  // goes through dispatch/3 into the argument-guarded callee ===
+  class strAt: n :: Integer s: s -> Object =>
+    last := 0
+    n timesRepeat: [last := s at: 3]
+    last
+
+  class strStartsWith: n :: Integer s: s -> Object =>
+    last := 0
+    n timesRepeat: [last := s startsWith: "he"]
+    last
+
+  class strPadLeft: n :: Integer s: s -> Object =>
+    last := 0
+    n timesRepeat: [last := s padLeft: 20]
+    last
+
+  class strTake: n :: Integer s: s -> Object =>
+    last := 0
+    n timesRepeat: [last := s take: 3]
+    last
+
+  class binAt: n :: Integer s: s -> Object =>
+    last := 0
+    n timesRepeat: [last := s at: 3]
     last
 
   // === FFI calls ===
