@@ -787,7 +787,9 @@ references the LSP class rename rewrites
 returned spans into file offsets.
 
 Returns `{ok, Spans}' — `Spans' a list of `#{start := S, 'end' := E}' maps in
-source order, empty when the method has no reference or does not parse.
+source order, empty when the method has no reference. A method that does not
+parse and mentions `ClassName' returns `{error, method_parse_error, Message}'
+(BT-6248): the tree is missing parts of it, so "no references" would be a guess.
 Transport failures return `{error, port_error | noproc | timeout, Message}'.
 """.
 -spec find_class_reference_spans(port(), binary(), atom() | binary()) ->
