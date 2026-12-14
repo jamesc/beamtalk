@@ -155,8 +155,8 @@ String operations respect Unicode grapheme clusters (user-perceived characters):
 **Regular expressions are code-point-based on Strings (BT-5030).** A `String` pattern (`matchesRegex:`, `allMatches:`, `replaceAllRegex:with:`, `Regex from:`, ...) compiles in Unicode mode, so indexes and lengths inside a match count code points, not bytes (`.` matches one code point, not one grapheme: use `\X` for a whole grapheme such as `e` plus a combining accent):
 
 ```beamtalk
-"héllo" allMatches: "."                    // => #(h, é, l, l, o)
-"héllo wörld" allMatches: "\\w+"            // => #(héllo, wörld)
+"héllo" allMatches: "."                    // => #("h", "é", "l", "l", "o")
+"héllo wörld" allMatches: "\\w+"            // => #("héllo", "wörld")
 "ÉCOLE" matchesRegex: "école" options: #(#caseless)  // => true
 ```
 
@@ -3169,10 +3169,10 @@ item, tracked in BT-3595.
 ### Reflection
 
 ```beamtalk
-DateTime usedProtocols                        // => #(Comparable)
+DateTime usedProtocols                        // => #(#Comparable)
 DateTime usesProtocol: #Comparable             // => true
 DateTime usesProtocol: #Printable              // => false
-Protocol providedMethods: #Comparable          // => #(>, <=, >=, between:and:, min:, max:)
+Protocol providedMethods: #Comparable          // => #(#>, #<=, #>=, #between:and:, #min:, #max:)
 Protocol usersOf: #Comparable                  // => #(DateTime, Duration, String, Uuid)
 (DateTime >> #between:and:) origin             // => Comparable
 (DateTime >> #<) origin                        // => nil  // class's own method
@@ -5672,7 +5672,7 @@ v := 4660
 <<v:16/little>> toBytes                       // => #(52, 18)
 <<-2:16/signed>> toBytes                      // => #(255, 254)
 <<1.5:32/float>> toBytes                      // => #(63, 192, 0, 0)
-<<"é">> toBytes                               // => #(195, 169) (UTF-8 bytes)
+<<"é">> toBytes                               // => #(195, 169)   // UTF-8 bytes
 <<"hi"/utf16>> toBytes                        // => #(0, 104, 0, 105)
 name := "hé"
 <<name/binary>> toBytes                       // => #(104, 195, 169)
@@ -9625,7 +9625,7 @@ File open: "data.csv" do: [:handle |
 File writeAll: "output.txt" contents: "hello"
 (File readAll: "output.txt") unwrap     // => "hello"
 File mkdirAll: "target/data/logs"
-(File listDirectory: "target/data") unwrap  // => #(logs)
+(File listDirectory: "target/data") unwrap  // => #("logs")
 File rename: "output.txt" to: "target/data/output.txt"
 File delete: "target/data/output.txt"
 File deleteAll: "target/data"
@@ -9906,6 +9906,7 @@ The promise is checked when the stdlib is built (`beamtalk build-stdlib` fails o
 
 **`@unchecked(param)` (stdlib only, ADR 0160 §9).** The stdlib's typed parameters get a generated argument type check at method entry and at the call sites that bypass the callee. `@unchecked(param)` opts one parameter out of that check while its declared type stays for the compile-time checker and block inference. There is **one spelling for both body kinds**: it is a property of the method head, written after the return type (if any) and before `=>`, so a `@primitive` body and a Beamtalk body write it the same way:
 
+<!-- btskip: method-head syntax shown without a class: not an expression the REPL can run -->
 ```beamtalk
 // A primitive body: `5 + aMoney` reaches `Money>>plusFromNumber:` (ADR 0116)
 /// unchecked(other): the reflected `*FromNumber:` hooks accept user numeric types (ADR 0116)
