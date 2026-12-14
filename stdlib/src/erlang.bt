@@ -9,6 +9,7 @@
 /// as Erlang function calls.
 ///
 /// ## Examples
+/// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
 /// ```beamtalk
 /// Erlang lists reverse: #(3, 2, 1)    // => #(1, 2, 3)
 /// Erlang erlang node                   // => the current node atom

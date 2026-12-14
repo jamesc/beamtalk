@@ -46,6 +46,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// Current UTC time.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// DateTime now                                   // => DateTime(...)
   /// ```
@@ -229,8 +230,8 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (DateTime year: 2026 month: 7 day: 25 hour: 14 minute: 30 second: 0)
-  ///   format: "yyyy-MM-dd HH:mm:ss"
+  /// ((DateTime year: 2026 month: 7 day: 25 hour: 14 minute: 30 second: 0)
+  ///   format: "yyyy-MM-dd HH:mm:ss")
   /// // => "2026-07-25 14:30:00"
   /// ```
   format: pattern :: String -> String => self delegate
@@ -352,6 +353,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// instant-based equality.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `dt` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// dt sameInstant: dt    // => true
   /// (DateTime fromString: "2026-07-25T12:00:00Z")
@@ -365,8 +367,8 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (DateTime year: 2026 month: 1 day: 1)
-  ///   differentInstant: (DateTime year: 2026 month: 1 day: 2)
+  /// ((DateTime year: 2026 month: 1 day: 1)
+  ///   differentInstant: (DateTime year: 2026 month: 1 day: 2))
   /// // => true
   /// ```
   differentInstant: other :: DateTime -> Boolean =>

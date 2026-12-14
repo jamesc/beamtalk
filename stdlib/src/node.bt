@@ -24,10 +24,11 @@
 /// raw `net_kernel` calls through `Erlang` bypass it. There is no cookie API.
 ///
 /// ## Examples
+/// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
 /// ```beamtalk
 /// Node current                                    // => Node(nonode@nohost)
 /// worker := (Node named: #'worker@localhost') unwrap
-/// worker name                                     // => #'worker@localhost'
+/// worker name                                     // => worker@localhost
 /// (Node named: #nohost) isError                   // => true
 /// Node connected                                  // => #()
 /// ```
@@ -52,8 +53,8 @@ sealed typed Value subclass: Node native: beamtalk_node
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Node named: #'worker@localhost') unwrap name  // => #'worker@localhost'
-  /// (Node named: #nohost) error kind              // => #invalid_node_name
+  /// (Node named: #'worker@localhost') unwrap name  // => worker@localhost
+  /// (Node named: #nohost) error kind              // => invalid_node_name
   /// ```
   class named: aName :: Symbol -> Result(Node, Error) => self delegate
 
@@ -75,6 +76,7 @@ sealed typed Value subclass: Node native: beamtalk_node
   /// not distributed).
   ///
   /// ## Examples
+  /// <!-- btskip: needs a second node -->
   /// ```beamtalk
   /// (Node named: #'worker@localhost') unwrap connect   // => Result ok: Node(worker@localhost)
   /// ```
@@ -147,6 +149,7 @@ sealed typed Value subclass: Node native: beamtalk_node
   /// actor, but most live actors are unnamed.
   ///
   /// ## Examples
+  /// <!-- btskip: needs a second node -->
   /// ```beamtalk
   /// Node current actors isOk                     // => true
   /// (Node named: #'worker@localhost') unwrap actors   // => Result ok: #()

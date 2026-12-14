@@ -16,6 +16,7 @@ type SupervisorChildStatus = #running | #restarting | #stopped
 /// supervisor again to observe change.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: `app` is a placeholder receiver, not bound in the example -->
 /// ```beamtalk
 /// info := app whichChildren first
 /// info id            // => #listener
@@ -44,6 +45,7 @@ sealed typed Value subclass: SupervisorChild
   /// Whether the child is running (`status` is `#running`).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `info` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// info isRunning   // => true
   /// ```
@@ -52,6 +54,7 @@ sealed typed Value subclass: SupervisorChild
   /// Whether the child is a supervisor (`type` is `#supervisor`).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `info` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// info isSupervisor   // => false
   /// ```

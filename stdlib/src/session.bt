@@ -24,6 +24,7 @@
 /// on it raises `cross_session_mutation_unsupported`.
 ///
 /// ## Examples
+/// <!-- btskip: depends on the session id and on bindings set earlier in the REPL session -->
 /// ```beamtalk
 /// Session current bindings keys                 // => #(#x, #y)
 /// Session current bindings at: #x put: 99       // => 99
@@ -42,7 +43,7 @@ sealed typed Object subclass: Session native: beamtalk_session_primitives
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Session current                               // => Session(repl: _) (in REPL)
+  /// Session current                               // => Session(repl: _)  // in the REPL
   /// ```
   class current -> Session | Nil => self delegate
 
@@ -51,6 +52,7 @@ sealed typed Object subclass: Session native: beamtalk_session_primitives
   /// access from tooling (LSP, VS Code).
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the session id and on bindings set earlier in the REPL session -->
   /// ```beamtalk
   /// Session withId: "user-repl-abc-123"           // => Session(repl: _) | nil
   /// ```
@@ -66,6 +68,7 @@ sealed typed Object subclass: Session native: beamtalk_session_primitives
   /// `Workspace bindings`.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the session id and on bindings set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current bindings keys                 // => #(#x)
   /// ```
@@ -78,7 +81,7 @@ sealed typed Object subclass: Session native: beamtalk_session_primitives
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Session current resolve: #Transcript          // => the Transcript singleton
+  /// Session current resolve: #Transcript          // => Transcript
   /// ```
   resolve: aName :: Symbol -> Object => self delegate
 
@@ -93,6 +96,7 @@ sealed typed Object subclass: Session native: beamtalk_session_primitives
   /// Stable session identifier (matches the protocol session id).
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the session id and on bindings set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current id                            // => "user-repl-abc-123"
   /// ```
@@ -117,6 +121,7 @@ sealed typed Object subclass: Session native: beamtalk_session_primitives
   /// The primary "what is this session?" introspection tool.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the session id and on bindings set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current info                          // => #{#id => "...", #kind => "repl", ...}
   /// ```
@@ -127,6 +132,7 @@ sealed typed Object subclass: Session native: beamtalk_session_primitives
   /// list of sessions (`Workspace sessions`) never raises if one has died.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the session id and on bindings set earlier in the REPL session -->
   /// ```beamtalk
   /// Session current printString                   // => "Session(repl: session_123_ab)"
   /// ```

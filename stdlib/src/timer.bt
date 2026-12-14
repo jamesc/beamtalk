@@ -69,6 +69,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// silently does nothing. The delay is at most 4294967295 ms.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// // inside a Server method
   /// t := Timer send: #tick to: self after: 1000
@@ -93,6 +94,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// Timer and `cancel` it, or it runs for as long as the target lives.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// // inside a Server method
   /// t := Timer send: #tick to: self every: 1000

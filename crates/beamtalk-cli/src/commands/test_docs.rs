@@ -10,8 +10,18 @@
 //! each `// =>` is compared with what the REPL prints. A block is excluded only
 //! by a `<!-- btskip: reason -->` marker on the line before its fence. The
 //! block rules (marker, units, assertions) live in [`super::doc_blocks`], the
-//! session in [`super::doc_repl`]; BT-6176 reuses the former for stdlib `///`
-//! examples.
+//! session in [`super::doc_repl`].
+//!
+//! ## Stdlib `///` examples (BT-6176)
+//!
+//! With `--doc-comments` the paths are `.bt` files (or directories of them) and the
+//! blocks are the ` ```beamtalk ` fences of their `///` comments, under the same
+//! rules: an unmarked block is run, `/// <!-- btskip: reason -->` on the line before
+//! the fence excludes it, `// =>` is the REPL display. Two things differ. Only a block
+//! with a `// =>` line is an example (a block that merely shows a definition has
+//! nothing to check). And each block gets a session of its own, so one example's
+//! bindings never leak into the next; the receivers an example needs come from the
+//! `.bt` files of `--fixtures DIR`, loaded into every session.
 //!
 //! The number of not-run blocks is printed per page and in total. With
 //! `--skip-budget FILE` it is also a ratchet: a page whose count differs from
@@ -107,18 +117,31 @@ pub(crate) fn extract_testcase_blocks(blocks: &[DocBlock]) -> Vec<(String, Strin
 /// What a page's blocks come to: the units to run, and the not-run blocks.
 #[derive(Debug, Default)]
 struct PagePlan {
-    /// Units of every run block, in document order.
-    units: Vec<doc_blocks::Unit>,
+    /// Units of every run block, in document order, grouped by session: one group for
+    /// the whole page, or (doc comments) one per block.
+    groups: Vec<Vec<doc_blocks::Unit>>,
     /// `(line, reason)` of every block excluded by a marker.
     not_run: Vec<(usize, String)>,
+    /// Doc comments only: blocks with no `// =>` line, which are neither run nor in `not_run`.
+    /// Counted so that deleting an example's assertion cannot drop it from the suite unseen;
+    /// ratcheted under the budget key `<file>#unasserted`.
+    unasserted: usize,
     /// Blocks run through the `BUnit` path instead (counted as run).
     testcase_blocks: usize,
     /// Run blocks, including `BUnit` ones.
     run_blocks: usize,
 }
 
+/// `true` when a block has a `// =>` line (inline or on its own line).
+fn has_assertion(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.trim_start().starts_with("// =>") || util::find_assertion_marker_pos(l).is_some()
+    })
+}
+
 /// Sort a page's blocks into run and not-run. A marker without a reason is an error.
-fn plan_page(blocks: &[DocBlock], page: &Utf8Path) -> Result<PagePlan> {
+fn plan_page(blocks: &[DocBlock], page: &Utf8Path, source: doc_blocks::Source) -> Result<PagePlan> {
+    let per_block = source == doc_blocks::Source::DocComments;
     let mut plan = PagePlan::default();
     for block in blocks {
         if let Some(marker) = &block.skip {
@@ -129,14 +152,27 @@ fn plan_page(blocks: &[DocBlock], page: &Utf8Path) -> Result<PagePlan> {
                     block.first_line.saturating_sub(2).max(1)
                 );
             }
-            plan.not_run.push((block.first_line, marker.reason.clone()));
+            if !per_block || has_assertion(&block.text) {
+                plan.not_run.push((block.first_line, marker.reason.clone()));
+            } else {
+                plan.unasserted += 1;
+            }
+            continue;
+        }
+        if per_block && !has_assertion(&block.text) {
+            plan.unasserted += 1; // shows a definition or a call, nothing to check
             continue;
         }
         plan.run_blocks += 1;
-        if is_testcase_block(&block.text) {
+        if !per_block && is_testcase_block(&block.text) {
             plan.testcase_blocks += 1;
+        } else if per_block {
+            plan.groups.push(doc_blocks::parse_units(block));
         } else {
-            plan.units.extend(doc_blocks::parse_units(block));
+            if plan.groups.is_empty() {
+                plan.groups.push(Vec::new());
+            }
+            plan.groups[0].extend(doc_blocks::parse_units(block));
         }
     }
     Ok(plan)
@@ -171,12 +207,16 @@ fn has_bunit_tests(content: &str) -> bool {
 // File discovery
 // ──────────────────────────────────────────────────────────────────────────
 
-/// Find all `.md` files under `path` (file or directory, non-recursive walk).
+/// Find all `.md` files (`.bt` for doc comments) under `path` (file or directory, non-recursive walk).
 ///
-/// If `path` is a single `.md` file, returns just that file.
-/// If `path` is a directory, returns all `.md` files directly inside it (sorted).
-fn find_md_files(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
-    util::find_files(path, &["md"])
+/// If `path` is a single such file, returns just that file.
+/// If `path` is a directory, returns all such files directly inside it (sorted).
+fn find_page_files(path: &Utf8Path, source: doc_blocks::Source) -> Result<Vec<Utf8PathBuf>> {
+    let ext = match source {
+        doc_blocks::Source::Markdown => "md",
+        doc_blocks::Source::DocComments => "bt",
+    };
+    util::find_files(path, &[ext])
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -203,6 +243,8 @@ struct Page {
 fn plan_pages(
     md_files: &[Utf8PathBuf],
     stage_dir: &Utf8Path,
+    source: doc_blocks::Source,
+    doc_fixtures: &[Utf8PathBuf],
 ) -> Result<(Vec<Page>, Vec<BunitFixture>)> {
     let mut pages = Vec::new();
     let mut bunit_fixtures: Vec<BunitFixture> = Vec::new();
@@ -211,10 +253,19 @@ fn plan_pages(
         let content = fs::read_to_string(md_file)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to read '{md_file}'"))?;
-        let blocks = doc_blocks::extract_blocks(&content, doc_blocks::Source::Markdown);
-        let plan = plan_page(&blocks, md_file)?;
+        let blocks = doc_blocks::extract_blocks(&content, source, md_file.as_str())?;
+        let plan = plan_page(&blocks, md_file, source)?;
         let md_dir = md_file.parent().unwrap_or(Utf8Path::new("."));
 
+        // Doc comments: the named fixtures are the page's only loads.
+        if source == doc_blocks::Source::DocComments {
+            pages.push(Page {
+                md: md_file.clone(),
+                plan,
+                loads: doc_fixtures.to_vec(),
+            });
+            continue;
+        }
         let mut loads: Vec<Utf8PathBuf> = Vec::new();
         for rel_path in extract_fixture_paths(&content) {
             let fixture_path = md_dir.join(&rel_path);
@@ -341,6 +392,9 @@ fn generate_bunit_wrappers(
     Ok(())
 }
 
+/// Budget key suffix for the count of blocks without a `// =>` line (doc comments).
+const UNASSERTED_SUFFIX: &str = "#unasserted";
+
 /// The not-run budget: `path<TAB>count` per line, `#` comments.
 ///
 /// A page missing from the file has a budget of 0.
@@ -367,24 +421,55 @@ fn read_skip_budget(file: &str) -> Result<BTreeMap<String, usize>> {
 
 /// Compare each page's not-run count with its budget line; both directions fail,
 /// so the budget file can only shrink in the change that removes a marker.
-fn check_skip_budget(pages: &[Page], budget: &BTreeMap<String, usize>) -> Vec<String> {
+fn check_skip_budget(
+    pages: &[Page],
+    budget: &BTreeMap<String, usize>,
+    requested: &[String],
+) -> Vec<String> {
     let mut problems = Vec::new();
+    // A line for a page that was not run (renamed, deleted, or with no blocks left)
+    // would otherwise sit in the file forever, silently allowing nothing. Only lines under
+    // a requested path are judged: running one file must not flag every other file's line.
+    for key in budget.keys() {
+        let path = key.strip_suffix(UNASSERTED_SUFFIX).unwrap_or(key);
+        let requested_here = requested.iter().any(|r| {
+            let r = r.trim_end_matches('/');
+            r == "." || path == r || path.starts_with(&format!("{r}/"))
+        });
+        if requested_here && !pages.iter().any(|p| p.md.as_str() == path) {
+            problems.push(format!(
+                "{path}: the skip budget has a line for a page that was not run (renamed, \
+                 deleted or without examples): remove the line."
+            ));
+        }
+    }
     for page in pages {
-        let have = page.plan.not_run.len();
-        let allowed = budget.get(page.md.as_str()).copied().unwrap_or(0);
-        if have > allowed {
-            problems.push(format!(
-                "{}: {have} blocks are marked `btskip` but the budget allows {allowed}. Make the \
-                 example run, or raise the budget in the skip-budget file in this change and say \
-                 why in review.",
-                page.md
-            ));
-        } else if have < allowed {
-            problems.push(format!(
-                "{}: only {have} blocks are marked `btskip` but the budget says {allowed}: lower \
-                 the budget to {have}.",
-                page.md
-            ));
+        let counts = [
+            (
+                page.plan.not_run.len(),
+                page.md.to_string(),
+                "marked `btskip`",
+            ),
+            (
+                page.plan.unasserted,
+                format!("{}{UNASSERTED_SUFFIX}", page.md),
+                "without a `// =>` line (not run)",
+            ),
+        ];
+        for (have, key, what) in counts {
+            let allowed = budget.get(&key).copied().unwrap_or(0);
+            if have > allowed {
+                problems.push(format!(
+                    "{key}: {have} blocks are {what} but the budget allows {allowed}. Make the \
+                     example run, or raise the budget in the skip-budget file in this change and \
+                     say why in review.",
+                ));
+            } else if have < allowed {
+                problems.push(format!(
+                    "{key}: only {have} blocks are {what} but the budget says {allowed}: lower \
+                     the budget to {have}.",
+                ));
+            }
         }
     }
     problems
@@ -405,9 +490,20 @@ pub fn run_tests(
     env: &Env,
     paths: &[String],
     skip_budget: Option<&str>,
+    doc_comments: bool,
+    fixtures_dir: Option<&str>,
     opts: &TestRunOptions,
 ) -> Result<()> {
     info!("Starting doctest run");
+    let source = if doc_comments {
+        doc_blocks::Source::DocComments
+    } else {
+        doc_blocks::Source::Markdown
+    };
+    let doc_fixtures = match fixtures_dir {
+        Some(dir) => find_doc_fixtures(Utf8Path::new(dir))?,
+        None => Vec::new(),
+    };
 
     let mut md_files: Vec<Utf8PathBuf> = Vec::new();
     for path in paths {
@@ -415,14 +511,14 @@ pub fn run_tests(
         if !test_path.exists() {
             miette::bail!("Path '{}' not found", test_path);
         }
-        for md in find_md_files(&test_path)? {
+        for md in find_page_files(&test_path, source)? {
             if !md_files.contains(&md) {
                 md_files.push(md);
             }
         }
     }
     if md_files.is_empty() {
-        println!("No .md files found in '{}'", paths.join("', '"));
+        println!("No doc pages found in '{}'", paths.join("', '"));
         return Ok(());
     }
 
@@ -437,10 +533,10 @@ pub fn run_tests(
         .into_diagnostic()
         .wrap_err("Failed to create staging directory")?;
 
-    let (pages, bunit_fixtures) = plan_pages(&md_files, &stage_dir)?;
+    let (pages, bunit_fixtures) = plan_pages(&md_files, &stage_dir, source, &doc_fixtures)?;
     let pages: Vec<Page> = pages
         .into_iter()
-        .filter(|p| p.plan.run_blocks + p.plan.not_run.len() > 0)
+        .filter(|p| p.plan.run_blocks + p.plan.not_run.len() + p.plan.unasserted > 0)
         .collect();
 
     let mut problems: Vec<String> = Vec::new();
@@ -449,7 +545,10 @@ pub fn run_tests(
 
     // Phase 1: evaluate every run block of a page on a node of its own, so a class one
     // page defines (a `Counter` of its own shape) never leaks into another page.
-    let runnable: Vec<&Page> = pages.iter().filter(|p| !p.plan.units.is_empty()).collect();
+    let runnable: Vec<&Page> = pages
+        .iter()
+        .filter(|p| p.plan.groups.iter().any(|g| !g.is_empty()))
+        .collect();
     if !runnable.is_empty() && !opts.quiet {
         println!(
             "Running the documentation examples of {} page(s) on workspace nodes...",
@@ -488,7 +587,7 @@ pub fn run_tests(
     }
     if let Some(file) = skip_budget {
         let budget = read_skip_budget(file)?;
-        problems.extend(check_skip_budget(&pages, &budget));
+        problems.extend(check_skip_budget(&pages, &budget, paths));
     }
 
     println!(
@@ -518,25 +617,45 @@ enum PageOutcome {
     Broken(String),
 }
 
-/// Run one page on a fresh node: start it, load the page's fixtures, evaluate its units.
+/// Run one page on a fresh node: start it, then evaluate each group of units in a session
+/// of its own (fresh bindings), with the page's fixtures loaded first.
 fn run_page(env: &Env, page: &Page) -> PageOutcome {
     let attempt = || -> Result<doc_repl::UnitResults> {
         let node = doc_repl::DocNode::start(env)?;
-        let mut client = node.session()?;
-        for load in &page.loads {
-            doc_repl::load_file(&mut client, load.as_str())
-                .wrap_err_with(|| format!("{}", page.md))?;
+        let mut total = doc_repl::UnitResults::default();
+        for group in page.plan.groups.iter().filter(|g| !g.is_empty()) {
+            let mut client = node.session()?;
+            for load in &page.loads {
+                doc_repl::load_file(&mut client, load.as_str())
+                    .wrap_err_with(|| format!("{}", page.md))?;
+            }
+            let results = doc_repl::run_units(&mut client, page.md.as_str(), group);
+            total.passed += results.passed;
+            total.failures.extend(results.failures);
         }
-        Ok(doc_repl::run_units(
-            &mut client,
-            page.md.as_str(),
-            &page.plan.units,
-        ))
+        Ok(total)
     };
     match attempt() {
         Ok(results) => PageOutcome::Ran(results),
         Err(e) => PageOutcome::Broken(format!("{}: {e:#}", page.md)),
     }
+}
+
+/// The `.bt` fixture files of `dir` (the named receivers of `--doc-comments` examples),
+/// absolute and sorted.
+fn find_doc_fixtures(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+    let files = util::find_files(dir, &["bt"])?;
+    if files.is_empty() {
+        miette::bail!("no fixture .bt files in '{dir}'");
+    }
+    files
+        .iter()
+        .map(|f| {
+            beamtalk_core::paths::canonicalize_utf8(f)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to canonicalise fixture '{f}'"))
+        })
+        .collect()
 }
 
 /// Run `pages` on up to four threads at once, answering outcomes in page order.
@@ -679,15 +798,16 @@ mod tests {
 
     fn plan(md: &str) -> Result<PagePlan> {
         plan_page(
-            &doc_blocks::extract_blocks(md, doc_blocks::Source::Markdown),
+            &doc_blocks::extract_blocks(md, doc_blocks::Source::Markdown, "t.md").unwrap(),
             Utf8Path::new("t.md"),
+            doc_blocks::Source::Markdown,
         )
     }
 
     #[test]
     fn test_extract_testcase_blocks_splits_classes_and_honours_skip() {
         let md = "```beamtalk\nValue subclass: Money\n  field: a = 0\n\nTestCase subclass: MoneyTest\n  testA => 1\n```\n\n<!-- btskip: sketch -->\n```beamtalk\nTestCase subclass: Sketch\n  testB => ...\n```\n\n```beamtalk\n1 + 1  // => 2\n```\n";
-        let blocks = doc_blocks::extract_blocks(md, doc_blocks::Source::Markdown);
+        let blocks = doc_blocks::extract_blocks(md, doc_blocks::Source::Markdown, "t.md").unwrap();
         let found = extract_testcase_blocks(&blocks);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["Money", "MoneyTest"]);
@@ -700,7 +820,7 @@ mod tests {
         let md = "```beamtalk\n1 + 1  // => 2\n```\n\n<!-- btskip: needs a second node -->\n```beamtalk\nNode connect\n```\n\n```beamtalk\nx := 3\n```\n";
         let p = plan(md).unwrap();
         assert_eq!(p.run_blocks, 2);
-        assert_eq!(p.units.len(), 2, "a block without `// =>` is still run");
+        assert_eq!(p.groups[0].len(), 2, "a block without `// =>` is still run");
         assert_eq!(p.not_run.len(), 1);
         assert_eq!(p.not_run[0].1, "needs a second node");
     }
@@ -716,10 +836,30 @@ mod tests {
         let p = plan("```beamtalk\nTestCase subclass: T\n  testA => 1\n```\n").unwrap();
         assert_eq!(p.run_blocks, 1);
         assert_eq!(p.testcase_blocks, 1);
-        assert!(p.units.is_empty());
+        assert!(p.groups.is_empty());
+    }
+
+    #[test]
+    fn test_doc_comment_plan_runs_only_blocks_with_an_assertion_one_session_each() {
+        let src = "/// ```beamtalk\n/// c := Counter spawn\n/// ```\n/// ```beamtalk\n/// 1 + 1  // => 2\n/// ```\n/// <!-- btskip: BUG: wrong -->\n/// ```beamtalk\n/// 2 + 2  // => 5\n/// ```\n/// <!-- btskip: shows a call -->\n/// ```beamtalk\n/// foo bar\n/// ```\n/// ```beamtalk\n/// 3\n/// // => 3\n/// ```\n";
+        let source = doc_blocks::Source::DocComments;
+        let blocks = doc_blocks::extract_blocks(src, source, "t.bt").unwrap();
+        let p = plan_page(&blocks, Utf8Path::new("t.bt"), source).unwrap();
+        assert_eq!(p.run_blocks, 2);
+        assert_eq!(p.groups.len(), 2, "one session per block");
+        assert_eq!(
+            p.not_run.len(),
+            1,
+            "a marked block with no `// =>` is not counted"
+        );
+        assert_eq!(p.not_run[0].1, "BUG: wrong");
     }
 
     // ── skip budget ────────────────────────────────────────────────────────
+
+    fn req() -> Vec<String> {
+        vec!["docs".to_string()]
+    }
 
     fn page_with_not_run(n: usize) -> Page {
         Page {
@@ -735,13 +875,40 @@ mod tests {
     #[test]
     fn test_budget_fails_when_count_goes_up_or_is_stale() {
         let budget: BTreeMap<String, usize> = [("docs/x.md".to_string(), 2)].into();
-        assert!(check_skip_budget(&[page_with_not_run(2)], &budget).is_empty());
-        assert_eq!(check_skip_budget(&[page_with_not_run(3)], &budget).len(), 1);
-        assert_eq!(check_skip_budget(&[page_with_not_run(1)], &budget).len(), 1);
+        assert!(check_skip_budget(&[page_with_not_run(2)], &budget, &req()).is_empty());
         assert_eq!(
-            check_skip_budget(&[page_with_not_run(1)], &BTreeMap::new()).len(),
+            check_skip_budget(&[page_with_not_run(3)], &budget, &req()).len(),
+            1
+        );
+        assert_eq!(
+            check_skip_budget(&[page_with_not_run(1)], &budget, &req()).len(),
+            1
+        );
+        assert_eq!(
+            check_skip_budget(&[page_with_not_run(1)], &BTreeMap::new(), &req()).len(),
             1,
             "a page missing from the file has a budget of 0"
+        );
+        let stale: BTreeMap<String, usize> = [
+            ("docs/x.md".to_string(), 1),
+            ("docs/gone.md".to_string(), 4),
+        ]
+        .into();
+        let problems = check_skip_budget(&[page_with_not_run(1)], &stale, &req());
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("docs/gone.md"), "{problems:?}");
+        assert!(
+            check_skip_budget(&[page_with_not_run(1)], &stale, &["docs/x.md".to_string()])
+                .is_empty(),
+            "a line outside the requested paths is out of scope for the run"
+        );
+        let mut page = page_with_not_run(0);
+        page.plan.unasserted = 1;
+        let problems = check_skip_budget(&[page], &BTreeMap::new(), &req());
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with("docs/x.md#unasserted"),
+            "{problems:?}"
         );
     }
 }

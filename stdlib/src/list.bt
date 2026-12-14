@@ -168,7 +168,7 @@ sealed typed Collection(E) subclass: List(E)
   /// ## Examples
   /// ```beamtalk
   /// #(1, 2, 2, 3) unique     // => #(1, 2, 3)
-  /// #(1, 1.0) unique         // => #(1, 1.0)  (strict — 1 and 1.0 differ)
+  /// #(1, 1.0) unique         // => #(1, 1.0)  // strict — 1 and 1.0 differ
   /// ```
   unique -> List(E) => @primitive
 
@@ -485,6 +485,7 @@ sealed typed Collection(E) subclass: List(E)
   /// Return a random element from the list.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// #(10, 20, 30) atRandom           // => one of 10, 20, 30
   /// ```
