@@ -345,21 +345,25 @@ activate_module_existing_module_test() ->
     ?assertEqual(ok, beamtalk_repl_loader_activate:activate_module(lists, [])).
 
 %%====================================================================
-%% handle_load/2 — error paths
+%% handle_load/3 — error paths
 %%====================================================================
 
 handle_load_not_found_test() ->
     State = beamtalk_repl_state:new(),
     ?assertMatch(
         {error, {file_not_found, _}, _},
-        beamtalk_repl_loader:handle_load("/nonexistent/x.bt", State)
+        beamtalk_repl_loader:handle_load(
+            "/nonexistent/x.bt", State, beamtalk_repl_compiler:build_class_indexes()
+        )
     ).
 
 handle_load_directory_test() ->
     State = beamtalk_repl_state:new(),
     ?assertMatch(
         {error, {read_error, _}, _},
-        beamtalk_repl_loader:handle_load(beamtalk_test_fs:base_dir(), State)
+        beamtalk_repl_loader:handle_load(
+            beamtalk_test_fs:base_dir(), State, beamtalk_repl_compiler:build_class_indexes()
+        )
     ).
 
 handle_load_compile_error_test() ->
@@ -369,7 +373,9 @@ handle_load_compile_error_test() ->
     ),
     ok = file:write_file(TempFile, <<"invalid syntax @@@">>),
     State = beamtalk_repl_state:new(),
-    Result = beamtalk_repl_loader:handle_load(TempFile, State),
+    Result = beamtalk_repl_loader:handle_load(
+        TempFile, State, beamtalk_repl_compiler:build_class_indexes()
+    ),
     file:delete(TempFile),
     ?assertMatch({error, {compile_error, _}, _}, Result).
 
@@ -875,7 +881,9 @@ t_install_method_keeps_package_and_source(_Proj) ->
         <<"Actor subclass: InstallPkg\n  state: v = 1\n\n  value -> Integer =>\n    self.v\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% Fresh load → package-qualified module WITH a beamtalk_source attribute.
     Mod0 = current_module_of('InstallPkg'),
     ?assertEqual('bt@loaderpkg@install_pkg', Mod0),
@@ -911,7 +919,9 @@ t_install_method_preserves_comments(_Proj) ->
         <<"Actor subclass: InstallDoc\n  state: v = 1\n\n  value -> Integer =>\n    self.v\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     MethodSrc =
         <<
             "// --- Section ---\n\n/// First doc line.\n/// Second doc line.\n"
@@ -957,7 +967,9 @@ t_install_method_records_signature(_Proj) ->
         <<"Actor subclass: SignatureCapture\n  state: v = 1\n\n  value -> Integer =>\n    self.v\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ?assertMatch(
         {ok, _, _, _, _},
         beamtalk_repl_loader_methods:install_method(
@@ -990,7 +1002,9 @@ t_install_method_chains_signature_generations(_Proj) ->
         <<"Actor subclass: SignatureChain\n  state: v = 1\n\n  value -> Integer =>\n    self.v\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ?assertMatch(
         {ok, _, _, _, _},
         beamtalk_repl_loader_methods:install_method(
@@ -1044,7 +1058,9 @@ t_disk_differs_reflects_live_disk(_Proj) ->
         <<"Actor subclass: DiskDiff\n  state: v = 1\n\n  value -> Integer => self.v\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% A fresh file load gives the module a `beamtalk_source` attribute, which is
     %% how `disk_differs` finds the file to re-read.
     ?assert(is_binary(beamtalk_reflection:source_file_from_module(current_module_of('DiskDiff')))),
@@ -1095,7 +1111,9 @@ t_install_method_concurrent_writers(_Proj) ->
         <<"Actor subclass: InstallRace\n  state: v = 1\n\n  base -> Integer =>\n    0\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Writers = 5,
     Per = 6,
     Parent = self(),
@@ -1162,7 +1180,11 @@ t_file_load_vs_save_method() ->
         load_binary_scoped,
         <<"LoadRace">>,
         fun() -> save_race_method(<<"LoadRace">>, State) end,
-        fun() -> beamtalk_repl_loader:handle_load(Path, State) end
+        fun() ->
+            beamtalk_repl_loader:handle_load(
+                Path, State, beamtalk_repl_compiler:build_class_indexes()
+            )
+        end
     ),
     ?assertMatch({ok, _, _, _, _}, Saved),
     ?assertMatch({ok, _, _}, Loaded),
@@ -1230,13 +1252,17 @@ t_two_protocol_reloads(Proj) ->
     end,
     ProtoPath = write_bt(Proj, ProtoName ++ ".bt", Proto("v0")),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UserPath = write_bt(
         Proj,
         UserName ++ ".bt",
         list_to_binary("Value subclass: " ++ UserName ++ "\n  uses: " ++ ProtoName ++ "\n")
     ),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(UserPath, State1),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ok = file:write_file(ProtoPath, Proto("v1")),
     {First, Second} = race(
         beamtalk_repl_loader_support,
@@ -1324,7 +1350,9 @@ t_first_load_vs_protocol_reload(Proj) ->
     end,
     ProtoPath = write_bt(Proj, ProtoName ++ ".bt", Proto("v0")),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UserPath = write_bt(
         Proj,
         UserName ++ ".bt",
@@ -1334,7 +1362,11 @@ t_first_load_vs_protocol_reload(Proj) ->
         beamtalk_repl_loader_activate,
         activate_module,
         list_to_binary(UserName),
-        fun() -> beamtalk_repl_loader:handle_load(UserPath, State1) end,
+        fun() ->
+            beamtalk_repl_loader:handle_load(
+                UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+            )
+        end,
         fun() ->
             ok = file:write_file(ProtoPath, Proto("v1")),
             beamtalk_repl_loader_reload:reload_class_file(ProtoPath)
@@ -1362,8 +1394,12 @@ t_first_load_recheck_clash_keeps_load(Proj) ->
     PPath = write_bt(Proj, PName ++ ".bt", Protocol(PName, "  hello -> String => \"v0\"\n")),
     QPath = write_bt(Proj, QName ++ ".bt", Protocol(QName, "  greet -> String => \"q\"\n")),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
-    {ok, _, State2} = beamtalk_repl_loader:handle_load(QPath, State1),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _, State2} = beamtalk_repl_loader:handle_load(
+        QPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UPath = write_bt(
         Proj,
         UName ++ ".bt",
@@ -1378,7 +1414,11 @@ t_first_load_recheck_clash_keeps_load(Proj) ->
         beamtalk_workspace_edit_executor,
         run,
         list_to_binary(UName),
-        fun() -> beamtalk_repl_loader:handle_load(UPath, State2) end,
+        fun() ->
+            beamtalk_repl_loader:handle_load(
+                UPath, State2, beamtalk_repl_compiler:build_class_indexes()
+            )
+        end,
         fun() ->
             ok = file:write_file(
                 PPath,
@@ -1436,13 +1476,19 @@ t_recheck_partial_install_rolls_back(Proj) ->
     end,
     PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
     APath = write_bt(Proj, AName ++ ".bt", User(AName)),
     BFile = BName ++ ".bt",
     BPath = write_bt(Proj, BFile, User(BName)),
-    {ok, AClasses, State2} = beamtalk_repl_loader:handle_load(APath, State1),
-    {ok, BClasses, _State3} = beamtalk_repl_loader:handle_load(BPath, State2),
+    {ok, AClasses, State2} = beamtalk_repl_loader:handle_load(
+        APath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, BClasses, _State3} = beamtalk_repl_loader:handle_load(
+        BPath, State2, beamtalk_repl_compiler:build_class_indexes()
+    ),
     AAtom = list_to_atom(AName),
     BAtom = list_to_atom(BName),
     ?assertNotEqual(nomatch, binary:match(stored_method_source(AAtom, greet), <<"v0">>)),
@@ -1496,14 +1542,20 @@ t_recheck_unrestored_class_is_named(Proj) ->
     end,
     PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
     AFile = AName ++ ".bt",
     BFile = BName ++ ".bt",
     APath = write_bt(Proj, AFile, User(AName)),
     BPath = write_bt(Proj, BFile, User(BName)),
-    {ok, AClasses, State2} = beamtalk_repl_loader:handle_load(APath, State1),
-    {ok, BClasses, _State3} = beamtalk_repl_loader:handle_load(BPath, State2),
+    {ok, AClasses, State2} = beamtalk_repl_loader:handle_load(
+        APath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, BClasses, _State3} = beamtalk_repl_loader:handle_load(
+        BPath, State2, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ok = beamtalk_workspace_meta:set_protocol_source(list_to_binary(PName), Proto("v1"), PPath),
     %% A installs against v1; its second install (the rollback) fails. B's
     %% first install (against v1) fails; its rollback succeeds.
@@ -1562,14 +1614,18 @@ t_recheck_skipped_for_refused_edit_warns(Proj) ->
     end,
     PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
     UPath = write_bt(
         Proj,
         UName ++ ".bt",
         list_to_binary("Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n")
     ),
-    {ok, Classes, State2} = beamtalk_repl_loader:handle_load(UPath, State1),
+    {ok, Classes, State2} = beamtalk_repl_loader:handle_load(
+        UPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Result = {ok, Classes, State2},
     Recheck = fun() ->
         beamtalk_refactor_support:collect_changelog_warnings(fun() ->
@@ -1608,13 +1664,17 @@ t_recheck_error_inside_edit_is_not_a_skip(Proj) ->
     end,
     PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
     UFile = UName ++ ".bt",
     UPath = write_bt(
         Proj, UFile, list_to_binary("Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n")
     ),
-    {ok, Classes, State2} = beamtalk_repl_loader:handle_load(UPath, State1),
+    {ok, Classes, State2} = beamtalk_repl_loader:handle_load(
+        UPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UAtom = list_to_atom(UName),
     UBin = list_to_binary(UName),
     ok = beamtalk_workspace_meta:set_protocol_source(list_to_binary(PName), Proto("v1"), PPath),
@@ -1672,8 +1732,12 @@ t_recheck_clash_warns_on_load_source(Proj) ->
         Proj, QName ++ ".bt", list_to_binary(Protocol(QName, "  greet -> String => \"q\"\n"))
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
-    {ok, _, _State2} = beamtalk_repl_loader:handle_load(QPath, State1),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+        QPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Stale = maps:put(
         list_to_binary(PName), PV0, beamtalk_repl_loader_protocol:protocol_snapshot()
     ),
@@ -1778,7 +1842,9 @@ t_protocol_edit_entry_points_busy_are_structured(Proj) ->
         list_to_binary("Protocol define: " ++ PName ++ "\n  greet -> String => \"v0\"\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Source = maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources()),
     with_refusing_executor(fun() ->
         ?assertMatch(
@@ -1807,7 +1873,9 @@ t_protocol_reload_busy_is_structured(Proj) ->
         list_to_binary("Protocol define: " ++ PName ++ "\n  greet -> String => \"v0\"\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     Source = maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources()),
     ok = file:write_file(
         PPath,
@@ -1886,7 +1954,9 @@ hold_edit(Key) ->
 load_race_class(Name) ->
     Path = write_bt_under(live_project_dir(), "src", Name ++ ".bt", race_source(Name, <<>>)),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     {Path, State1}.
 
 race_source(Name, Extra) ->
@@ -2028,7 +2098,9 @@ t_install_method_accumulation_preserves_siblings(_Proj) ->
         >>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% Patch methodOne (with a leading banner), then patch methodTwo.
     ?assertMatch(
         {ok, _, _, _, _},
@@ -2110,7 +2182,9 @@ t_install_method_test_dir_keeps_package(_Proj) ->
         <<"Actor subclass: InstallSpec\n  state: v = 1\n\n  value -> Integer =>\n    self.v\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ?assertEqual('bt@loaderpkg@test@install_spec', current_module_of('InstallSpec')),
     ?assertMatch(
         {ok, _, _, _, _},
@@ -2175,7 +2249,12 @@ t_invalid_path_segment_is_load_error(Proj) ->
             {error, {compile_error, _}}, beamtalk_repl_loader_reload:reload_class_file(Path)
         ),
         State = beamtalk_repl_state:new(),
-        ?assertMatch({error, {compile_error, _}, _}, beamtalk_repl_loader:handle_load(Path, State))
+        ?assertMatch(
+            {error, {compile_error, _}, _},
+            beamtalk_repl_loader:handle_load(
+                Path, State, beamtalk_repl_compiler:build_class_indexes()
+            )
+        )
     after
         _ = file:delete(Path)
     end.
@@ -2197,7 +2276,7 @@ loader_integration_test_() ->
             {"an invalid path segment is a load error (BT-4868)", fun() ->
                 t_invalid_path_segment_is_load_error(Proj)
             end},
-            {"handle_load/2 success", fun() -> t_handle_load_success(Proj) end},
+            {"handle_load/3 success", fun() -> t_handle_load_success(Proj) end},
             {"handle_load/3 prebuilt indexes success", fun() ->
                 t_handle_load_prebuilt_success(Proj)
             end},
@@ -2314,7 +2393,7 @@ loader_integration_test_() ->
             end},
             {"new_class/2 multiple classes", fun() -> t_new_class_multiple_classes(Proj) end},
             {"new_class/2 agent author", fun() -> t_new_class_agent_author(Proj) end},
-            {"handle_load/2 protocol", fun() -> t_handle_load_protocol(Proj) end},
+            {"handle_load/3 protocol (default indexes)", fun() -> t_handle_load_protocol(Proj) end},
             {"handle_load/3 protocol", fun() -> t_handle_load_3_protocol(Proj) end},
             {"new_class/2 author_kind only", fun() -> t_new_class_author_kind_only(Proj) end},
             {"handle_load_source/3 protocol", fun() -> t_handle_load_source_protocol() end},
@@ -2322,6 +2401,10 @@ loader_integration_test_() ->
             %% ADR 0127 §11 / BT-3593: atomic protocol reload fan-out.
             {"protocol reload fans out to a loaded user", fun() ->
                 t_protocol_reload_fanout_reaches_user(Proj)
+            end},
+            %% BT-6236: a protocol defined at the REPL fans out as the file reload does.
+            {"inline protocol definition fans out like the stateless reload", fun() ->
+                t_inline_protocol_definition_fans_out(Proj)
             end},
             %% BT-4472: 1.7-2.0 s idle (three real compiles plus a meck
             %% proxy), so it passes EUnit's 5 s default under CPU load.
@@ -2424,7 +2507,9 @@ t_warm_up_compiler() ->
 t_handle_load_success(Proj) ->
     Path = write_bt(Proj, "LoaderOne.bt", <<"Object subclass: LoaderOne\n  value => 42\n">>),
     State = beamtalk_repl_state:new(),
-    {ok, ClassNames, NewState} = beamtalk_repl_loader:handle_load(Path, State),
+    {ok, ClassNames, NewState} = beamtalk_repl_loader:handle_load(
+        Path, State, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ?assertEqual([#{name => "LoaderOne", superclass => "Object"}], ClassNames),
     %% Module state is workspace state (ADR 0157): the load leaves the session as is.
     ?assertEqual(State, NewState).
@@ -2481,7 +2566,9 @@ t_reload_method_definition_success(Proj) ->
     %% load_recompiled_method, emit_change_entry and the flushability helpers.
     Path = write_bt(Proj, "LoaderMethod.bt", <<"Object subclass: LoaderMethod\n  v => 1\n">>),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     MethodInfo = #{
         class_name => <<"LoaderMethod">>,
         selector => <<"doubled">>,
@@ -2552,7 +2639,9 @@ t_kill_job_during_hot_reload(Proj) ->
         list_to_binary("Actor subclass: " ++ Name ++ "\n  state: v = 3\n\n  value => self.v\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ClassPid0 = beamtalk_class_registry:whereis_class(NameAtom),
     Actors = [beamtalk_class_dispatch:class_send(ClassPid0, spawn, []) || _ <- [1, 2]],
     MethodInfo = #{
@@ -2590,7 +2679,9 @@ t_kill_job_before_load_discards(Proj) ->
         Proj, Name ++ ".bt", list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     SourceBefore = beamtalk_workspace_meta:get_class_source(NameBin),
     EntriesBefore = class_changelog_entries(NameBin),
     MethodInfo = #{
@@ -2655,12 +2746,14 @@ kill_path_file_load(Proj, Point) ->
     {Name, NameBin, NameAtom} = path_class("KillFile"),
     Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     EntriesBefore = class_changelog_entries(NameBin),
     New = class_def(Name, "  v => 1\n  w => 2\n"),
     ok = file:write_file(Path, New),
     kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader:handle_load(Path, State1)
+        beamtalk_repl_loader:handle_load(Path, State1, beamtalk_repl_compiler:build_class_indexes())
     end),
     assert_recovered(NameBin, NameAtom, w, New),
     ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
@@ -2669,7 +2762,9 @@ kill_path_reload(Proj, Point) ->
     {Name, NameBin, NameAtom} = path_class("KillReload"),
     Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     EntriesBefore = class_changelog_entries(NameBin),
     New = class_def(Name, "  v => 1\n  w => 2\n"),
     ok = file:write_file(Path, New),
@@ -2685,7 +2780,9 @@ kill_path_inline_class(Proj, Point) ->
     {Name, NameBin, NameAtom} = path_class("KillInline"),
     Path = write_bt_under(Proj, "src", Name ++ ".bt", class_def(Name, "  v => 1\n")),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     EntriesBefore = class_changelog_entries(NameBin),
     New = class_def(Name, "  v => 1\n  w => 2\n"),
     {ok, Binary, ClassNames, ModuleName} = beamtalk_repl_compiler:compile_file(
@@ -2710,7 +2807,7 @@ kill_path_protocol_load(Proj, Point) ->
     Path = write_bt(Proj, Name ++ ".bt", Source),
     State0 = beamtalk_repl_state:new(),
     kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader:handle_load(Path, State0)
+        beamtalk_repl_loader:handle_load(Path, State0, beamtalk_repl_compiler:build_class_indexes())
     end),
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
     ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
@@ -2729,7 +2826,9 @@ kill_path_protocol_reload(Proj, Point) ->
     end,
     Path = write_bt(Proj, Name ++ ".bt", Proto("v0")),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     New = Proto("v1"),
     ok = file:write_file(Path, New),
     kill_at(Point, job, NameBin, NameAtom, fun() ->
@@ -2748,7 +2847,9 @@ kill_path_rewrite(Proj, Point) ->
     {Name, NameBin, NameAtom} = path_class("KillRewrite"),
     Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     EntriesBefore = class_changelog_entries(NameBin),
     Source = stored_source(NameBin),
     {Start, _} = binary:match(Source, <<"v =>">>),
@@ -2808,7 +2909,9 @@ kill_mid_install(Proj, Point, Victim) ->
         Proj, Name ++ ".bt", list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     SourceBefore = beamtalk_workspace_meta:get_class_source(NameBin),
     EntriesBefore = class_changelog_entries(NameBin),
     MethodInfo = #{
@@ -3025,7 +3128,9 @@ interrupt_install(Proj, Point) ->
         Proj, Name ++ ".bt", list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     MethodInfo = #{
         class_name => NameBin,
         selector => <<"doubled">>,
@@ -3115,7 +3220,9 @@ t_kill_before_store_each_site(Proj) ->
     N1 = "KillSiteFile" ++ Id,
     P1 = write_bt(Proj, N1 ++ ".bt", class_with_marker(N1, "fileMarker")),
     kill_site(N1, "fileMarker", fun() ->
-        beamtalk_repl_loader:handle_load(P1, beamtalk_repl_state:new())
+        beamtalk_repl_loader:handle_load(
+            P1, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+        )
     end),
     %% inline load of a new class
     N2 = "KillSiteInline" ++ Id,
@@ -3127,13 +3234,17 @@ t_kill_before_store_each_site(Proj) ->
     %% stateless reload of a changed file
     N3 = "KillSiteReload" ++ Id,
     P3 = write_bt(Proj, N3 ++ ".bt", class_with_marker(N3, "base")),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(P3, beamtalk_repl_state:new()),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        P3, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
     ok = file:write_file(P3, class_with_marker(N3, "reloadMarker")),
     kill_site(N3, "reloadMarker", fun() -> beamtalk_repl_loader_reload:reload_class_file(P3) end),
     %% method removal
     N4 = "KillSiteRemove" ++ Id,
     P4 = write_bt(Proj, N4 ++ ".bt", class_with_marker(N4, "doomed")),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(P4, beamtalk_repl_state:new()),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        P4, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
     kill_site(N4, {absent, "doomed"}, fun() ->
         beamtalk_repl_loader_methods:remove_method(list_to_binary(N4), doomed, instance)
     end),
@@ -3201,7 +3312,9 @@ t_reload_method_definition_compile_error(Proj) ->
     %% takes the {error, Reason} branch of install_method_with_source.
     Path = write_bt(Proj, "LoaderBadM.bt", <<"Object subclass: LoaderBadM\n  v => 1\n">>),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     MethodInfo = #{
         class_name => <<"LoaderBadM">>,
         selector => <<"broken">>,
@@ -3358,7 +3471,9 @@ t_handle_load_protocol(Proj) ->
         Proj, "GreetableProto.bt", <<"Protocol define: GreetableProto\n  greet -> String\n">>
     ),
     State = beamtalk_repl_state:new(),
-    {ok, ClassNames, NewState} = beamtalk_repl_loader:handle_load(Path, State),
+    {ok, ClassNames, NewState} = beamtalk_repl_loader:handle_load(
+        Path, State, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ?assertEqual([#{name => "GreetableProto", superclass => "Object"}], ClassNames),
     %% Module state is workspace state (ADR 0157): the load leaves the session as is.
     ?assertEqual(State, NewState).
@@ -3398,7 +3513,7 @@ t_handle_load_source_protocol() ->
     ?assertEqual([#{name => "InlineProto", superclass => "Object"}], ClassNames).
 
 t_reload_class_file_protocol(Proj) ->
-    %% Stateless reload of a protocol file → load_protocol_module_stateless/2.
+    %% Stateless reload of a protocol file → install_protocol/3.
     Path = write_bt(
         Proj, "ReloadProto.bt", <<"Protocol define: ReloadProto\n  ping -> Boolean\n">>
     ),
@@ -3420,13 +3535,17 @@ t_protocol_reload_fanout_reaches_user(Proj) ->
         list_to_binary("Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hello\"\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _ProtoClasses, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
+    {ok, _ProtoClasses, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UserPath = write_bt(
         Proj,
         UserName ++ ".bt",
         list_to_binary("Value subclass: " ++ UserName ++ "\n  uses: " ++ ProtoName ++ "\n")
     ),
-    {ok, _UserClasses, _State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
+    {ok, _UserClasses, _State2} = beamtalk_repl_loader:handle_load(
+        UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
 
     UserNameAtom = list_to_atom(UserName),
     SrcBefore = stored_method_source(UserNameAtom, greet),
@@ -3451,6 +3570,56 @@ t_protocol_reload_fanout_reaches_user(Proj) ->
     ?assert(binary:match(SrcAfter, <<"hi">>) =/= nomatch),
     ?assertEqual(nomatch, binary:match(SrcAfter, <<"hello">>)).
 
+%% BT-6236: the session path (a protocol defined at the REPL) and the stateless
+%% path (`reload_class_file/1` on the protocol's file) both recompile a loaded
+%% user against the new provisions: the user's own flattened method changes,
+%% the reply names the protocol and then the user, and nothing is left on the
+%% old code. Same user, same edit sequence, one step through each path.
+t_inline_protocol_definition_fans_out(Proj) ->
+    N = beamtalk_test_unique:id(),
+    ProtoName = "Bt6236Greeter" ++ N,
+    UserName = "Bt6236GreeterUser" ++ N,
+    ProtoPath = write_bt(
+        Proj,
+        ProtoName ++ ".bt",
+        list_to_binary("Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hello\"\n")
+    ),
+    State0 = beamtalk_repl_state:new(),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    UserPath = write_bt(
+        Proj,
+        UserName ++ ".bt",
+        list_to_binary("Value subclass: " ++ UserName ++ "\n  uses: " ++ ProtoName ++ "\n")
+    ),
+    {ok, _, State2} = beamtalk_repl_loader:handle_load(
+        UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    UserAtom = list_to_atom(UserName),
+    ?assert(binary:match(stored_method_source(UserAtom, greet), <<"hello">>) =/= nomatch),
+
+    %% Session path: the protocol is redefined at the REPL.
+    InlineSource =
+        "Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hey\"\n",
+    {ok, _, _, _, _State3} = beamtalk_repl_eval:do_eval(InlineSource, State2),
+    InlineSrc = stored_method_source(UserAtom, greet),
+    ?assert(binary:match(InlineSrc, <<"hey">>) =/= nomatch),
+    ?assertEqual(nomatch, binary:match(InlineSrc, <<"hello">>)),
+
+    %% Stateless path: the same edit through the protocol's file.
+    ok = file:write_file(
+        ProtoPath, "Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hi\"\n"
+    ),
+    {ok, Reloaded} = beamtalk_repl_loader_reload:reload_class_file(ProtoPath),
+    ?assertEqual(
+        [ProtoName, UserName],
+        [Name || #{name := Name} <- Reloaded]
+    ),
+    FileSrc = stored_method_source(UserAtom, greet),
+    ?assert(binary:match(FileSrc, <<"hi">>) =/= nomatch),
+    ?assertEqual(nomatch, binary:match(FileSrc, <<"hey">>)).
+
 %% BT-4394: a protocol reload inside a `load_project` batch
 %% (`reload_class_file/3`) tags every compile it issues — the protocol's own
 %% and each fan-out user's recompile — with the batch's `project_batch`, so
@@ -3465,13 +3634,17 @@ t_protocol_reload_fanout_carries_project_batch(Proj) ->
         list_to_binary("Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hello\"\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UserPath = write_bt(
         Proj,
         UserName ++ ".bt",
         list_to_binary("Value subclass: " ++ UserName ++ "\n  uses: " ++ ProtoName ++ "\n")
     ),
-    {ok, _, _State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
+    {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+        UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     ok = file:write_file(
         ProtoPath, "Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hi\"\n"
     ),
@@ -3511,13 +3684,17 @@ t_protocol_reload_rejected_names_failing_user(Proj) ->
         list_to_binary("Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hello\"\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UserPath = write_bt(
         Proj,
         UserName ++ ".bt",
         list_to_binary("Value subclass: " ++ UserName ++ "\n  uses: " ++ ProtoName ++ "\n")
     ),
-    {ok, _, _State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
+    {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+        UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
 
     UserNameAtom = list_to_atom(UserName),
     SrcBefore = stored_method_source(UserNameAtom, greet),
@@ -3558,13 +3735,17 @@ t_protocol_reload_skips_user_without_tracked_source(Proj) ->
         list_to_binary("Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hello\"\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UserPath = write_bt(
         Proj,
         UserName ++ ".bt",
         list_to_binary("Value subclass: " ++ UserName ++ "\n  uses: " ++ ProtoName ++ "\n")
     ),
-    {ok, _, _State2} = beamtalk_repl_loader:handle_load(UserPath, State1),
+    {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+        UserPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% Simulate "no workspace source" without a second, harder-to-construct
     %% loading path: drop the just-recorded tracked source directly.
     ok = beamtalk_workspace_meta:remove_class_source(list_to_binary(UserName)),
@@ -3592,7 +3773,9 @@ t_protocol_reload_refuses_stdlib(Proj) ->
         ProtoPath, "Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hello\"\n"
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
 
     ok = file:write_file(
         ProtoPath, "Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"hi\"\n"
@@ -3644,8 +3827,12 @@ t_protocol_reload_rollback_merges_ambient_protocol_sources(Proj) ->
         list_to_binary("Protocol define: " ++ P2Name ++ "\n  bar -> String => \"bar\"\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(P1Path, State0),
-    {ok, _, State2} = beamtalk_repl_loader:handle_load(P2Path, State1),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        P1Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _, State2} = beamtalk_repl_loader:handle_load(
+        P2Path, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     MultiPath = write_bt(
         Proj,
         MultiName ++ ".bt",
@@ -3654,13 +3841,17 @@ t_protocol_reload_rollback_merges_ambient_protocol_sources(Proj) ->
                 P2Name ++ "\n"
         )
     ),
-    {ok, _, State3} = beamtalk_repl_loader:handle_load(MultiPath, State2),
+    {ok, _, State3} = beamtalk_repl_loader:handle_load(
+        MultiPath, State2, beamtalk_repl_compiler:build_class_indexes()
+    ),
     SimplePath = write_bt(
         Proj,
         SimpleFile,
         list_to_binary("Value subclass: " ++ SimpleName ++ "\n  uses: " ++ P1Name ++ "\n")
     ),
-    {ok, _, _State4} = beamtalk_repl_loader:handle_load(SimplePath, State3),
+    {ok, _, _State4} = beamtalk_repl_loader:handle_load(
+        SimplePath, State3, beamtalk_repl_compiler:build_class_indexes()
+    ),
 
     MultiAtom = list_to_atom(MultiName),
     FooBefore = stored_method_source(MultiAtom, foo),
@@ -3707,13 +3898,17 @@ t_protocol_reload_fanout_bare_structured_error(Proj) ->
         list_to_binary("Protocol define: " ++ PName ++ "\n  foo -> String => \"old\"\n")
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UPath = write_bt(
         Proj,
         UFile,
         list_to_binary("Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n")
     ),
-    {ok, _, _State2} = beamtalk_repl_loader:handle_load(UPath, State1),
+    {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+        UPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
     UAtom = list_to_atom(UName),
     FooBefore = stored_method_source(UAtom, foo),
     ?assert(binary:match(FooBefore, <<"old">>) =/= nomatch),
@@ -3761,7 +3956,9 @@ t_reload_method_definition_existing(_Proj) ->
         <<"Object subclass: LoaderExisting\n  value => 1\n  doubled => self.value * 2\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     MethodInfo = #{
         class_name => <<"LoaderExisting">>,
         selector => <<"doubled">>,
@@ -3781,7 +3978,9 @@ t_reload_method_definition_autoflush(Proj) ->
             Proj, "LoaderFlush.bt", <<"Object subclass: LoaderFlush\n  value => 1\n">>
         ),
         State0 = beamtalk_repl_state:new(),
-        {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+        {ok, _, State1} = beamtalk_repl_loader:handle_load(
+            Path, State0, beamtalk_repl_compiler:build_class_indexes()
+        ),
         MethodInfo = #{
             class_name => <<"LoaderFlush">>,
             selector => <<"tripled">>,
@@ -3817,7 +4016,9 @@ t_new_method_appends_indented(_Proj) ->
         <<"Actor subclass: IndentAppend\n  state: v = 1\n\n  value -> Integer =>\n    self.v\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% `bumped' does not exist on disk → selector_not_found → new_method_entry/3.
     %% The structured install path carries a real method body (unlike the bare
     %% `>>' path), so the reshaped, appended source is non-empty.
@@ -3874,7 +4075,9 @@ t_load_class_module_redefinition_emits_class_def_entry(_Proj) ->
         Proj, "src", "DefRedefine.bt", <<"Actor subclass: DefRedefine\n  state: x = 0\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     NewSource = "Actor subclass: DefRedefine\n  state: x = 1\n",
     {ok, Binary, ClassNames, ModuleName} = beamtalk_repl_compiler:compile_file(
         NewSource, Path, false, undefined
@@ -3924,7 +4127,9 @@ t_load_class_module_redefinition_preserves_existing_methods(_Proj) ->
         >>,
     Path = write_bt_under(Proj, "src", "DefWithMethod.bt", Original),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% The `:def` tab's synthesized skeleton — header + state only, exactly
     %% like `beamtalk_repl_ops_browse:class_definition_text/7` produces —
     %% carries no methods.
@@ -3978,7 +4183,9 @@ t_load_class_module_redefinition_sealed_typed_round_trips(_Proj) ->
         >>,
     Path = write_bt_under(Proj, "src", "DefSealedTyped.bt", Original),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     NewState = [#{<<"name">> => <<"x">>, <<"default">> => <<"1">>, <<"type">> => <<"Integer">>}],
     NewDefinition = beamtalk_repl_ops_browse:class_definition_text(
         'DefSealedTyped', 'Value', NewState, true, true, false, #{kind => value}
@@ -4036,7 +4243,9 @@ t_load_class_module_redefinition_with_methods_in_source_not_flushable(_Proj) ->
         >>,
     Path = write_bt_under(Proj, "src", "DefFullBody.bt", Original),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% A raw REPL-typed redefinition — the whole class body, methods
     %% included — unlike the `:def` tab's own header+state-only skeleton.
     NewSource =
@@ -4088,7 +4297,9 @@ t_load_class_module_redefinition_with_leading_comment_not_flushable(_Proj) ->
     >>,
     Path = write_bt_under(Proj, "src", "DefLeadingComment.bt", Original),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     NewSource =
         "/// New doc.\n"
         "Actor subclass: DefLeadingComment\n"
@@ -4142,7 +4353,9 @@ t_load_class_module_redefinition_drops_default_not_flushable(_Proj) ->
     >>,
     Path = write_bt_under(Proj, "src", "DefDroppedDefault.bt", Original),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% Fetch the definition text the cockpit `:def` tab would actually show —
     %% the real browse-class-definition op, not a hand-built `State` list.
     {value, BrowseValue} = beamtalk_repl_ops_browse:handle_term(
@@ -4200,7 +4413,9 @@ t_load_class_module_redefinition_state_after_method_not_flushable(_Proj) ->
     >>,
     Path = write_bt_under(Proj, "src", "DefStateAfterMethod.bt", Original),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     %% Fetch the definition text the cockpit `:def` tab would actually show —
     %% the real browse-class-definition op, not a hand-built `State` list.
     {value, BrowseValue} = beamtalk_repl_ops_browse:handle_term(
@@ -4255,7 +4470,9 @@ t_load_class_module_redefinition_disk_read_failed_not_flushable(_Proj) ->
         <<"Actor subclass: DefDiskReadFailed\n  state: x = 0\n">>
     ),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     NewSource = "Actor subclass: DefDiskReadFailed\n  state: x = 1\n",
     {ok, Binary, ClassNames, ModuleName} = beamtalk_repl_compiler:compile_file(
         NewSource, Path, false, undefined

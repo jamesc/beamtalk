@@ -11,7 +11,7 @@ it stays as written. The LSP rename (`beamtalk-language-service`'s
 `plan_class_rename`) is the reference behaviour: a `#Name` symbol is never
 rewritten by a class rename.
 
-Real `.bt` files on disk, loaded through `beamtalk_repl_loader:handle_load/2`,
+Real `.bt` files on disk, loaded through `beamtalk_repl_loader:handle_load/3`,
 the same fixture shape as `beamtalk_behaviour_intrinsics_rename_to_tests`.
 The shared cases both rename implementations must agree on live in
 `rename_references_conformance.json` (see
@@ -55,8 +55,12 @@ setup() ->
     }),
     beamtalk_compiler_server:clear_classes(),
     State0 = beamtalk_repl_state:new(),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(WidgetPath, State0),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(UserPath, State0),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        WidgetPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        UserPath, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
     #{proj_dir => ProjDir}.
 
 teardown(_) ->

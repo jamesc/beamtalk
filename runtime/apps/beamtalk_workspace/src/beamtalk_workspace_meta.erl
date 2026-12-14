@@ -312,7 +312,7 @@ protocol name — the same shape `set_class_source/2` uses for classes.
 
 Recorded on every successful load or reload of a protocol file
 (`beamtalk_repl_loader:load_protocol_module/3`,
-`load_protocol_module_stateless/2`) so `all_protocol_sources/0` can hand a
+`beamtalk_repl_loader_support:install_protocol/3`) so `all_protocol_sources/0` can hand a
 full, ambient `protocol_sources` map (ADR 0127 §10a's `external_protocols`
 wire carrier) to `beamtalk_compiler:compile/2` for both an ordinary `:load`
 of a class in a DIFFERENT file from the protocol it `uses:`, and each fan-out

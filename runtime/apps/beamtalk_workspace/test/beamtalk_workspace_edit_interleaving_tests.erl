@@ -144,7 +144,9 @@ run_seed(#{proj_dir := ProjDir}, Seed) ->
     State = beamtalk_repl_state:new(),
     lists:foreach(
         fun(Key) ->
-            {ok, _, _} = beamtalk_repl_loader:handle_load(maps:get(Key, Paths), State)
+            {ok, _, _} = beamtalk_repl_loader:handle_load(
+                maps:get(Key, Paths), State, beamtalk_repl_compiler:build_class_indexes()
+            )
         end,
         [proto, a, b, rename, ref, user]
     ),
@@ -349,7 +351,14 @@ run_op({save, Class, Selector} = Op, _Names, _Paths, State) ->
 run_op({load, Class, Selector} = Op, Names, Paths, State) ->
     Path = path_of(Class, Names, Paths),
     write_file_atomically(Path, class_source(Class, Names, file_method(Selector))),
-    {Op, answer(guarded(fun() -> beamtalk_repl_loader:handle_load(Path, State) end))};
+    {Op,
+        answer(
+            guarded(fun() ->
+                beamtalk_repl_loader:handle_load(
+                    Path, State, beamtalk_repl_compiler:build_class_indexes()
+                )
+            end)
+        )};
 run_op({proto, Version} = Op, Names, Paths, _State) ->
     Path = maps:get(proto, Paths),
     write_file_atomically(Path, proto_source(Names, Version)),

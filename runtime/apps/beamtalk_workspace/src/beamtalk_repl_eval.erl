@@ -72,7 +72,7 @@ module loading to beamtalk_repl_loader.
     inject_output/3,
     handle_class_definition/6,
     handle_method_definition/4,
-    handle_protocol_definition/3,
+    handle_protocol_definition/4,
     handle_type_alias_definition/3,
     maybe_help_for_alias/2,
     format_alias_help/2,
@@ -213,7 +213,11 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
             );
         %% Protocol definition
         {ok, protocol_definition, ProtocolInfo, Warnings} ->
-            as_mode(Mode, Expression, handle_protocol_definition(ProtocolInfo, Warnings, NewState));
+            as_mode(
+                Mode,
+                Expression,
+                handle_protocol_definition(ProtocolInfo, Warnings, Expression, NewState)
+            );
         %% ADR 0108 Phase 8: type alias definition
         {ok, type_alias_definition, AliasInfo, Warnings} ->
             as_mode(Mode, Expression, handle_type_alias_definition(AliasInfo, Warnings, NewState));
@@ -1278,16 +1282,16 @@ handle_method_definition(MethodInfo, Warnings, Expression, State) ->
 
 -doc "Handle protocol definition: load module and register protocol.".
 -spec handle_protocol_definition(
-    map(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()
+    map(), [beamtalk_repl_protocol:warning()], string(), beamtalk_repl_state:state()
 ) ->
     {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
     | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
-handle_protocol_definition(ProtocolInfo, Warnings, State) ->
+handle_protocol_definition(ProtocolInfo, Warnings, Expression, State) ->
     #{module_name := ModuleName, protocols := Protocols} = ProtocolInfo,
     %% BT-4864: load through the loader's scoped load so a structured refusal
     %% (`abi_mismatch`, `stdlib_shadowing`) parked by the module's -on_load hook
     %% is drained, instead of a bare `code:load_binary/3` that never sees it.
-    case beamtalk_repl_loader:load_protocol_module(ProtocolInfo, undefined, State) of
+    case beamtalk_repl_loader:define_protocol_inline(ProtocolInfo, Expression, State) of
         {ok, _ProtocolClassNames, NewState} ->
             ProtocolNames = [binary_to_list(P) || P <- Protocols],
             DisplayStr =

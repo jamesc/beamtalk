@@ -14,11 +14,11 @@ Extracted from beamtalk_repl_eval.
 """.
 
 -export([
-    handle_load/2,
     handle_load/3,
     handle_load_source/3,
     load_class_module/3,
     load_protocol_module/3,
+    define_protocol_inline/3,
     reload_method_definition/4
 ]).
 
@@ -41,55 +41,10 @@ Extracted from beamtalk_repl_eval.
 
 %%% Public API
 
--doc "Load a Beamtalk file and register its classes.".
--spec handle_load(string(), beamtalk_repl_state:state()) ->
-    {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
-handle_load(Path, State) ->
-    case filelib:is_file(Path) of
-        false ->
-            {error, {file_not_found, Path}, State};
-        true ->
-            case file:read_file(Path) of
-                {error, Reason} ->
-                    {error, {read_error, Reason}, State};
-                {ok, SourceBin} ->
-                    Source = binary_to_list(SourceBin),
-                    StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(Path),
-                    %% ADR 0127 §10a / BT-3593: ambient `protocol_sources`
-                    %% context — see `with_ambient_protocol_sources/1`'s doc
-                    %% for why a same-file-only `uses:` isn't enough here.
-                    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
-                    PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                        beamtalk_repl_compiler:build_class_indexes(), Snapshot
-                    ),
-                    case compile_file_named(Source, Path, StdlibMode, PrebuiltIndexes) of
-                        %% Protocol definition from file compilation.
-                        %% Must be matched before the generic 4-tuple to avoid
-                        %% {ok, protocol_definition, Info, Warnings} binding to
-                        %% {ok, Binary, ClassNames, ModuleName}.
-                        {ok, protocol_definition, ProtocolInfo, _Warnings} ->
-                            install_protocol_source(ProtocolInfo, Source, Path, State);
-                        {ok, Binary, ClassNames, ModuleName} ->
-                            %% BT-5743: a protocol reload may have run since
-                            %% the compile read `Snapshot`.
-                            beamtalk_repl_loader_protocol:recheck_users(
-                                load_compiled_module(
-                                    Binary, ClassNames, ModuleName, Source, Path, State
-                                ),
-                                ClassNames,
-                                Snapshot
-                            );
-                        {error, Reason} ->
-                            {error, Reason, State}
-                    end
-            end
-    end.
-
 -doc """
-Load a Beamtalk file with pre-built class indexes.
-
-Like `handle_load/2' but accepts pre-built class indexes to avoid
-redundant class registry scans during batch loads (e.g. :load dir).
+Load a Beamtalk file and register its classes. `PrebuiltIndexes` is the class
+indexes the compile reads (`beamtalk_repl_compiler:build_class_indexes/0`; a
+batch load such as `:load dir` builds them once and passes them to every file).
 """.
 -spec handle_load(string(), beamtalk_repl_state:state(), map()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
@@ -113,7 +68,7 @@ handle_load(Path, State, PrebuiltIndexes) ->
                         {ok, protocol_definition, ProtocolInfo, _Warnings} ->
                             install_protocol_source(ProtocolInfo, Source, Path, State);
                         {ok, Binary, ClassNames, ModuleName} ->
-                            %% BT-5743: see handle_load/2.
+                            %% BT-5743: a protocol reload may have run since the compile read `Snapshot`.
                             beamtalk_repl_loader_protocol:recheck_users(
                                 load_compiled_module(
                                     Binary, ClassNames, ModuleName, Source, Path, State
@@ -141,7 +96,7 @@ handle_load_source(SourceBin, Label, State) ->
         {ok, protocol_definition, ProtocolInfo, _Warnings} ->
             install_protocol_source(ProtocolInfo, Source, undefined, State);
         {ok, Binary, ClassNames, ModuleName} ->
-            %% BT-5743: see handle_load/2.
+            %% BT-5743: a protocol reload may have run since the compile read `Snapshot`.
             beamtalk_repl_loader_protocol:recheck_users(
                 load_compiled_module(Binary, ClassNames, ModuleName, Source, undefined, State),
                 ClassNames,
@@ -202,13 +157,8 @@ load_class_module_locked(ClassInfo, Expression, State) ->
         sources => Sources
     },
     case
-        beamtalk_workspace_install_journal:install(
-            with_class_def_log(Step, Classes, Expression, PrevSources),
-            fun(Journal) ->
-                beamtalk_repl_loader_support:load_class_binary(
-                    ClassModName, "", Binary, Classes, Journal
-                )
-            end
+        beamtalk_repl_loader_support:install_step(
+            with_class_def_log(Step, Classes, Expression, PrevSources), #{}
         )
     of
         {ok, _Warnings} ->
@@ -223,16 +173,8 @@ load_class_module_locked(ClassInfo, Expression, State) ->
             end,
             TrailingInfo = extract_trailing_info(ClassInfo),
             {ok, ClassName, TrailingInfo, State};
-        {activation_failed, {error, ActivateError}} ->
-            {error, ActivateError, State};
-        {load_error, Reason} ->
-            ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(Classes),
-            case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
-                [{_ClassName, StructuredError} | _] ->
-                    {error, StructuredError, State};
-                [] ->
-                    {error, {load_error, Reason}, State}
-            end
+        {error, Reason} ->
+            {error, Reason, State}
     end.
 
 -doc "Recompile and reload a class after a standalone method definition.".
@@ -327,7 +269,7 @@ reload_class_method_definition(MethodInfo, Warnings, _Expression, State) ->
 %% Load a compiled module into BEAM, register its classes, and update REPL state.
 %%
 %% Deliberately does NOT emit a `'class-def'` ChangeLog entry, unlike
-%% `load_class_module/3`. Every caller of this function (`handle_load/2,3`,
+%% `load_class_module/3`. Every caller of this function (`handle_load/3`,
 %% `handle_load_source/3`) compiles `Source` from `SourcePath` itself — a
 %% `:load <file>` (or the initial project load) installs a class from the
 %% SAME file `Workspace flush` would otherwise write it back to, so the live
@@ -378,11 +320,6 @@ run_load_edit(Keys, Fun, OnRefused) ->
 ) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, State) ->
-    LoadPath =
-        case SourcePath of
-            undefined -> "";
-            _ -> SourcePath
-        end,
     %% ADR 0105 Phase 2: see load_class_module/3's identical comment.
     beamtalk_repl_loader_recheck:prime_shape_capture(ClassNames),
     %% ADR 0107 Phase A: see load_class_binary/4's doc. ADR 0157 A1b: the load,
@@ -394,25 +331,11 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
         source_path => SourcePath,
         sources => file_source_entries(ClassNames, Source)
     },
-    case
-        beamtalk_workspace_install_journal:install(Step, fun(Journal) ->
-            beamtalk_repl_loader_support:load_class_binary(
-                ModuleName, LoadPath, Binary, ClassNames, Journal
-            )
-        end)
-    of
+    case beamtalk_repl_loader_support:install_step(Step, #{}) of
         {ok, _Warnings} ->
             {ok, ClassNames, State};
-        {activation_failed, {error, ActivateError}} ->
-            {error, ActivateError, State};
-        {load_error, Reason} ->
-            ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(ClassNames),
-            case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
-                [{_ClassName, StructuredError} | _] ->
-                    {error, StructuredError, State};
-                [] ->
-                    {error, {load_error, Reason}, State}
-            end
+        {error, Reason} ->
+            {error, Reason, State}
     end.
 
 %% Record a protocol's source and load its module, under the protocol's edit
@@ -432,53 +355,39 @@ install_protocol_source(#{protocols := Protocols} = ProtocolInfo, Source, Path, 
     ).
 
 %% Load a protocol module into BEAM, register it, and update REPL state.
-%% Used by handle_load/2, handle_load/3, and handle_load_source.
+%% Used by handle_load/3 and handle_load_source. The protocol's
+%% source is tracked before it, by `install_protocol_source/4`.
 -spec load_protocol_module(map(), string() | undefined, beamtalk_repl_state:state()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 load_protocol_module(ProtocolInfo, Path, State) ->
-    #{binary := Binary, module_name := ModuleName, protocols := Protocols} = ProtocolInfo,
-    ProtocolClassNames = [
-        #{name => binary_to_list(P), superclass => "Object"}
-     || P <- Protocols
-    ],
-    LoadPath =
-        case Path of
-            undefined -> "";
-            _ -> Path
-        end,
-    %% ADR 0157 A1b: the load and activation are one journaled install (its
-    %% protocol source is tracked before it, by `install_protocol_source/4`).
-    %% activate_module calls register_class/0 which registers the protocol.
-    Step = #{
-        module => ModuleName,
-        classes => ProtocolClassNames,
-        binary => Binary,
-        source_path => Path,
-        sources => []
-    },
-    case
-        beamtalk_workspace_install_journal:install(Step, fun(_Journal) ->
+    case beamtalk_repl_loader_support:install_protocol(ProtocolInfo, Path, #{}) of
+        {ok, ProtocolClassNames} -> {ok, ProtocolClassNames, State};
+        {error, Reason} -> {error, Reason, State}
+    end.
+
+-doc """
+Define a protocol typed at the REPL (no file). A protocol with loaded users
+reloads as a file reload does: its users are recompiled against the new
+provisions and installed with it, all or nothing
+(`beamtalk_repl_loader_protocol:reload_protocol_fanout/3`, the same path the
+stateless reload takes). One without users loads alone, as the first load of a
+file does. `Source` is the text the REPL evaluated; it is tracked as the
+protocol's source when users are reloaded.
+""".
+-spec define_protocol_inline(map(), string(), beamtalk_repl_state:state()) ->
+    {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
+define_protocol_inline(ProtocolInfo, Source, State) ->
+    case beamtalk_repl_loader_protocol:has_users(ProtocolInfo) of
+        false ->
+            load_protocol_module(ProtocolInfo, undefined, State);
+        true ->
             case
-                beamtalk_repl_loader_support:load_binary_scoped(
-                    ModuleName, LoadPath, Binary, ProtocolClassNames
+                beamtalk_repl_loader_protocol:reload_protocol_fanout(
+                    {ok, protocol_definition, ProtocolInfo}, "", Source
                 )
             of
-                {module, ModuleName} -> {ok, []};
-                {error, _} = LoadError -> LoadError
-            end
-        end)
-    of
-        {ok, _Warnings} ->
-            {ok, ProtocolClassNames, State};
-        {activation_failed, {error, ActivateError}} ->
-            {error, ActivateError, State};
-        {load_error, Reason} ->
-            ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(ProtocolClassNames),
-            case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
-                [{_ClassName, StructuredError} | _] ->
-                    {error, StructuredError, State};
-                [] ->
-                    {error, {load_error, Reason}, State}
+                {ok, ClassNames} -> {ok, ClassNames, State};
+                {error, Reason} -> {error, Reason, State}
             end
     end.
 

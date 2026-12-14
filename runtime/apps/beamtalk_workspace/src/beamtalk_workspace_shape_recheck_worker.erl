@@ -137,7 +137,7 @@ ahead of it, so when this returns, the worker has processed each prior
 `enqueue/1`/`enqueue_leaf_change/1`/`enqueue_alias_change/1`, including
 the `capture/1` each one performs. `beamtalk_repl_loader:
 precheck_class_shape/2` uses this (best-effort, BT-3945) to close the race
-where a precheck issued right after `handle_load/2` returned read
+where a precheck issued right after `handle_load/3` returned read
 `beamtalk_workspace_shape_store:previous/1` before the install's own
 asynchronous capture had run and reported `{ok, []}` ("no baseline").
 
