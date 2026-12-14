@@ -514,12 +514,20 @@ dispatch_signal_raises_test() ->
 dispatch_signal_colon_raises_test() ->
     Ex = make_test_exception(),
     ?assertBtErrorMessage(
-        signal,
-        'RuntimeError',
+        does_not_understand,
+        'Integer',
         _,
         {beamtalk_string, <<"custom msg">>},
         beamtalk_exception_handler:dispatch('signal:', [<<"custom msg">>], Ex)
-    ).
+    ),
+    %% BT-6198: the exception class tag still names the hierarchy class.
+    Raised =
+        try
+            beamtalk_exception_handler:dispatch('signal:', [<<"custom msg">>], Ex)
+        catch
+            error:R -> R
+        end,
+    ?assertEqual('RuntimeError', maps:get(?BT_CLASS_TAG_KEY, Raised)).
 
 dispatch_unknown_selector_raises_test() ->
     Ex = make_test_exception(),
@@ -747,6 +755,25 @@ class_to_kind_error_falls_back_to_signal_test() ->
 
 class_to_kind_runtime_error_falls_back_to_signal_test() ->
     ?assertEqual(signal, beamtalk_exception_handler:class_to_kind('RuntimeError')).
+
+%%% ===================================================================
+%%% dispatch signal: on a caught exception keeps its kind (BT-6198)
+%%% ===================================================================
+
+resignal_keeps_kind_that_class_to_kind_cannot_derive_test() ->
+    Error = beamtalk_error:new(user_error, 'Error'),
+    Wrapped = beamtalk_exception_handler:ensure_wrapped(error, Error, []),
+    ?assertEqual(signal, beamtalk_exception_handler:class_to_kind('Error')),
+    Caught =
+        try
+            beamtalk_exception_handler:dispatch('signal:', [<<"again">>], Wrapped)
+        catch
+            error:Raised -> Raised
+        end,
+    #{error := Resignalled} = Caught,
+    ?assertEqual(user_error, Resignalled#beamtalk_error.kind),
+    ?assertEqual('Error', Resignalled#beamtalk_error.class),
+    ?assertEqual({beamtalk_string, <<"again">>}, Resignalled#beamtalk_error.message).
 
 %%% ===================================================================
 %%% ensure_wrapped/3 — future_rejected unwrapping

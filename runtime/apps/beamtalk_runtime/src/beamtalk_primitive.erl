@@ -13,11 +13,15 @@ strings, etc.) and tagged maps. Enables reflection like `42 class` → `'Integer
 
 See also: docs/internal/design-self-as-object.md Section 3.3
 """.
+%% BT-6181: the largest Integer `**` result, in bits (about 500 KB, under the VM bignum limit of about 4.19M bits).
+-define(POWER_MAX_BITS, 4000000).
+
 -export([
     class_of/1,
     ensure_class_module_loaded/2,
     string_from_binary/1,
     string_to_binary/1,
+    power/2,
     deep_unwrap_strings/1,
     deep_tag_strings/1,
     class_of_object/1,
@@ -197,6 +201,80 @@ string_from_binary(_) ->
     beamtalk_error:raise_type_error(
         'String', string_from_binary, <<"Expected a binary to wrap as String">>
     ).
+
+-doc """
+`Base ** Exponent` / `Base raisedTo: Exponent` for `Integer` and `Float` (BT-6181).
+
+The one implementation behind every lowering of `**` and `raisedTo:`. Answers
+an exact `Integer` (arbitrary precision) when both operands are Integers and
+the exponent is non-negative (`2 ** 10` is `1024`, `3 ** 40` is
+`12157665459056928801`), and a `Float` otherwise (`2 ** -1` is `0.5`,
+`2.5 ** 2` is `6.25`, `2 ** 0.5` is `1.4142135623730951`); the result is never
+truncated. Raises `type_error` for a non-number operand, for a negative base
+with a fractional exponent, for zero to a negative exponent, for an Integer
+result too large to build (roughly over 4 million bits), and for a Float result outside
+the Float range.
+""".
+-spec power(number(), number()) -> number().
+power(Base, Exp) when is_integer(Base), is_integer(Exp), Exp >= 0 ->
+    %% Exact: bignum arithmetic, so `3 ** 40` and `10 ** 400` are right.
+    %% Bases 0, 1 and -1 never grow; for any other base the result has about
+    %% `Exp * bit_length(Base)` bits, so a huge exponent is refused up front
+    %% rather than allocating until the VM's bignum limit.
+    case abs(Base) =< 1 orelse Exp * bit_length(abs(Base)) =< ?POWER_MAX_BITS of
+        true ->
+            integer_power(Base, Exp);
+        false ->
+            beamtalk_error:raise_type_error(
+                'Number', '**', <<"The result is too large">>
+            )
+    end;
+power(Base, Exp) when is_number(Base), is_number(Exp) ->
+    try
+        math:pow(float(Base), float(Exp))
+    catch
+        error:badarg ->
+            %% `float/1` on an Integer outside the Float range.
+            beamtalk_error:raise_type_error(
+                'Number', '**', <<"The result is outside the Float range">>
+            );
+        error:badarith when Base == 0, Exp < 0 ->
+            beamtalk_error:raise_type_error(
+                'Number', '**', <<"Zero cannot be raised to a negative exponent">>
+            );
+        error:badarith when Base < 0, Exp /= trunc(Exp) ->
+            beamtalk_error:raise_type_error(
+                'Number',
+                '**',
+                <<"A negative base cannot be raised to a fractional exponent">>
+            );
+        error:badarith ->
+            beamtalk_error:raise_type_error(
+                'Number', '**', <<"The result is outside the Float range">>
+            )
+    end;
+power(_Base, _Exp) ->
+    beamtalk_error:raise_type_error('Number', '**', <<"Expected a Number">>).
+
+%% Exact bit length in one linear pass (the byte size of the unsigned encoding,
+%% plus the bits used in the top byte); a shift loop would be quadratic.
+-spec bit_length(pos_integer()) -> pos_integer().
+bit_length(N) ->
+    Bin = binary:encode_unsigned(N),
+    8 * (byte_size(Bin) - 1) + top_byte_bits(binary:first(Bin), 0).
+
+-spec top_byte_bits(non_neg_integer(), non_neg_integer()) -> non_neg_integer().
+top_byte_bits(0, Acc) -> Acc;
+top_byte_bits(B, Acc) -> top_byte_bits(B bsr 1, Acc + 1).
+
+-spec integer_power(integer(), non_neg_integer()) -> integer().
+integer_power(_Base, 0) ->
+    1;
+integer_power(Base, Exp) when Exp rem 2 =:= 0 ->
+    Half = integer_power(Base, Exp div 2),
+    Half * Half;
+integer_power(Base, Exp) ->
+    Base * integer_power(Base, Exp - 1).
 
 -doc """
 Unwrap a `String` value to its raw bytes (BT-4170).

@@ -1,0 +1,33 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6195: `Behaviour>>fieldNames` answers the fields the class itself
+// declares (not inherited); `allFieldNames` adds the inherited ones.
+// Covers actors (`state:`) and value types (a plain `Object subclass:` cannot declare fields).
+
+TestCase subclass: ClassFieldNamesTest
+
+  testValueTypeOwnFields =>
+    self assert: Bt6195Base fieldNames equals: #(#a)
+    self assert: Bt6195Base allFieldNames equals: #(#a)
+
+  testValueSubclassListsOnlyNewField =>
+    self assert: Bt6195Sub fieldNames equals: #(#b)
+    self assert: Bt6195Sub allFieldNames equals: #(#a, #b)
+
+  testActorOwnState =>
+    self assert: Bt6195Actor fieldNames equals: #(#n)
+    self assert: Bt6195Actor allFieldNames equals: #(#n)
+
+  testActorSubclassListsOnlyNewState =>
+    self assert: Bt6195ActorSub fieldNames equals: #(#m)
+    self assert: Bt6195ActorSub allFieldNames equals: #(#n, #m)
+
+  testPerformAgreesWithDirectSend =>
+    self assert: (Bt6195Sub perform: #fieldNames) equals: Bt6195Sub fieldNames
+
+  testInstanceSideUnchanged =>
+    names := Bt6195Sub new fieldNames
+    self assert: names size equals: 2
+    self assert: (names includes: #a)
+    self assert: (names includes: #b)

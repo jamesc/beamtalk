@@ -241,3 +241,93 @@ fn gen_native_output_passes_erlc_syntax_check() {
         "erlc failed on generated .erl:\n{erlc_stderr}"
     );
 }
+
+/// BT-6183: the runtime sends every delegate call as
+/// `{Selector, Args, PropCtx}` (`beamtalk_actor_send:wire_sync_call/5`), so an
+/// unmodified skeleton must reach its generated clauses, not the
+/// `not_implemented` catch-all. Generates a skeleton with two delegate
+/// methods, compiles it, and calls each method through the runtime's own
+/// `beamtalk_actor:sync_send/3` and through the raw `gen_server` call shapes
+/// with and without propagated context.
+#[test]
+#[ignore = "requires beamtalk binary, erl/erlc and built runtime beams (just build)"]
+fn gen_native_skeleton_handles_runtime_delegate_calls() {
+    let tmp = tempfile::tempdir().expect("create tempdir");
+    let runtime_lib = cli_common::project_root().join("runtime/_build/default/lib");
+    assert!(
+        runtime_lib
+            .join("beamtalk_runtime/ebin/beamtalk_actor.beam")
+            .is_file(),
+        "runtime beams missing under {}; run `just build` first",
+        runtime_lib.display()
+    );
+
+    let bt_source = "Actor subclass: Probe native: probe_impl\n\
+                      \x20 getValue -> Integer => self delegate\n\
+                      \x20 add: n :: Integer -> Integer => self delegate\n";
+    std::fs::write(tmp.path().join("Probe.bt"), bt_source).expect("write .bt");
+
+    let generated = Command::new(cli_common::beamtalk_binary())
+        .args(["generate", "native", "Probe"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("run beamtalk generate native");
+    assert!(generated.status.success(), "generate native failed");
+
+    let erlc = Command::new("erlc")
+        .args(["-o", tmp.path().to_str().unwrap()])
+        .arg(tmp.path().join("probe_impl.erl"))
+        .output()
+        .expect("run erlc");
+    assert!(
+        erlc.status.success(),
+        "erlc failed:\n{}",
+        String::from_utf8_lossy(&erlc.stderr)
+    );
+
+    // Each line is `label=Result`. `todo` is the generated placeholder body,
+    // so it appears only if the generated clause ran; the catch-all answers
+    // `{error,not_implemented}` (and `sync_send` would raise on it).
+    let eval = "{ok, P} = probe_impl:start_link(#{}), \
+                Ctx = #{call_stack => []}, \
+                io:format(\"runtime_getValue=~p~n\", [beamtalk_actor:sync_send(P, 'getValue', [])]), \
+                io:format(\"runtime_add=~p~n\", [beamtalk_actor:sync_send(P, 'add:', [1])]), \
+                io:format(\"ctx_getValue=~p~n\", [gen_server:call(P, {'getValue', [], Ctx})]), \
+                io:format(\"ctx_add=~p~n\", [gen_server:call(P, {'add:', [1], Ctx})]), \
+                io:format(\"bare_getValue=~p~n\", [gen_server:call(P, {'getValue', []})]), \
+                io:format(\"bare_add=~p~n\", [gen_server:call(P, {'add:', [1]})]), \
+                io:format(\"unknown=~p~n\", [gen_server:call(P, {'nope', [], Ctx})]), \
+                halt().";
+    let run = Command::new("erl")
+        .args([
+            "-noshell",
+            "-pa",
+            tmp.path().to_str().unwrap(),
+            "-eval",
+            eval,
+        ])
+        .env("ERL_LIBS", &runtime_lib)
+        .output()
+        .expect("run erl");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.success(),
+        "erl failed:\nstdout: {stdout}\nstderr: {stderr}"
+    );
+
+    for expected in [
+        "runtime_getValue=todo",
+        "runtime_add=todo",
+        "ctx_getValue={ok,todo}",
+        "ctx_add={ok,todo}",
+        "bare_getValue={ok,todo}",
+        "bare_add={ok,todo}",
+        "unknown={error,not_implemented}",
+    ] {
+        assert!(
+            stdout.lines().any(|l| l == expected),
+            "expected line `{expected}` in:\n{stdout}\nstderr: {stderr}"
+        );
+    }
+}

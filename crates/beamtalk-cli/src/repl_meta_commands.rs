@@ -325,6 +325,60 @@ pub fn rename_method_for(arg: &str) -> Option<ReplRefactor> {
     })
 }
 
+/// What `:help <args>` asks the workspace for (BT-6184).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelpRequest {
+    /// `:help Erlang <module> [<function>]` → the `erlang-help` op.
+    Erlang {
+        module: String,
+        function: Option<String>,
+    },
+    /// Every other topic → evaluate this `Beamtalk help: ...` expression.
+    /// The REPL prints it through [`print_via_transcript`].
+    Eval(String),
+}
+
+/// Parse the argument of `:help` (already trimmed, non-empty).
+///
+/// Forms: `<Class>`, `<Class> <selector>`, `<Class> class`,
+/// `<Class> class <selector>`, `<Alias>`, `Erlang <module> [<function>]`.
+/// The class side is the metaclass receiver `Counter class` (a unary send binds
+/// tighter than the keyword `help:`, so the keyword takes it whole). This is
+/// the one parser: the `beamtalk` binary and the `tests/repl_protocol.rs`
+/// harness both call it.
+#[must_use]
+pub fn help_request_for(args: &str) -> HelpRequest {
+    let tokens: Vec<&str> = args.split_whitespace().collect();
+    if tokens.first() == Some(&"Erlang") && tokens.len() > 1 {
+        return HelpRequest::Erlang {
+            module: tokens[1].to_string(),
+            function: tokens.get(2).map(|f| (*f).to_string()),
+        };
+    }
+    let (receiver, selector) = match tokens.as_slice() {
+        [cls] => ((*cls).to_string(), None),
+        [cls, "class"] => (format!("{cls} class"), None),
+        [cls, "class", sel, ..] => (format!("{cls} class"), Some(*sel)),
+        [cls, sel, ..] => ((*cls).to_string(), Some(*sel)),
+        [] => (args.to_string(), None),
+    };
+    let sel = selector.map(|s| s.trim_start_matches('#'));
+    let help_expr = match sel {
+        Some(sel) => format!("Beamtalk help: {receiver} selector: #{sel}"),
+        None => format!("Beamtalk help: {receiver}"),
+    };
+    HelpRequest::Eval(help_expr)
+}
+
+/// The expression the REPL evaluates for a `help_expr` (BT-4167): help is
+/// documentation for people, so it goes through the Transcript instead of
+/// showing as a quoted, escaped value. The workspace recognises this exact
+/// shape for `:help <Alias>` (`beamtalk_repl_eval:maybe_help_for_alias/2`).
+#[must_use]
+pub fn print_via_transcript(help_expr: &str) -> String {
+    format!("Transcript show: ({help_expr}). nil")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -684,5 +738,45 @@ mod tests {
 
         let rs = rename_method_for("Counter #a #b").unwrap();
         assert_eq!(rs.summary(None), "Renamed Counter>>#a to #b in memory");
+    }
+
+    #[test]
+    fn help_request_covers_every_listed_form() {
+        let ev = |a: &str| match help_request_for(a) {
+            HelpRequest::Eval(e) => e,
+            other @ HelpRequest::Erlang { .. } => panic!("expected Eval, got {other:?}"),
+        };
+        assert_eq!(ev("Counter"), "Beamtalk help: Counter");
+        assert_eq!(
+            print_via_transcript(&ev("Counter")),
+            "Transcript show: (Beamtalk help: Counter). nil"
+        );
+        assert_eq!(
+            ev("Counter increment"),
+            "Beamtalk help: Counter selector: #increment"
+        );
+        assert_eq!(ev("Counter class"), "Beamtalk help: Counter class");
+        assert_eq!(
+            ev("Counter class spawn"),
+            "Beamtalk help: Counter class selector: #spawn"
+        );
+        assert_eq!(
+            ev("Counter class at:put:"),
+            "Beamtalk help: Counter class selector: #at:put:"
+        );
+        assert_eq!(
+            help_request_for("Erlang lists"),
+            HelpRequest::Erlang {
+                module: "lists".into(),
+                function: None
+            }
+        );
+        assert_eq!(
+            help_request_for("Erlang lists reverse"),
+            HelpRequest::Erlang {
+                module: "lists".into(),
+                function: Some("reverse".into())
+            }
+        );
     }
 }

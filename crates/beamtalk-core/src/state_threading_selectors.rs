@@ -743,7 +743,7 @@ fn is_loop_selector(name: &str) -> bool {
 pub enum StructuralBinary {
     /// `>>`: method lookup (`generate_message_send`).
     MethodLookup,
-    /// `**`: `math:pow` (`generate_power_op`).
+    /// `**`: `beamtalk_primitive:power/2` (`generate_power_op`).
     Power,
     /// `++`: list/string concatenation (`generate_concat_op`).
     Concat,

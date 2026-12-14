@@ -842,6 +842,20 @@ resolve_metaclass_tag(Tag) ->
 
 -doc "Format class documentation for help:.".
 -spec handle_help(term()) -> binary() | {error, #beamtalk_error{}}.
+%% BT-6184: `Beamtalk help: Counter class` receives the metaclass object, and
+%% answers the class-side protocol (`:help Counter class`).
+handle_help({?BT_METACLASS_OBJECT_TAG, ClassName, _Pid}) when is_atom(ClassName) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        undefined ->
+            {error, make_class_not_found_error(ClassName)};
+        ClassPid ->
+            try
+                format_class_side_help(ClassName, ClassPid)
+            catch
+                exit:{noproc, _} -> {error, make_class_not_found_error(ClassName)};
+                exit:{timeout, _} -> {error, make_class_not_found_error(ClassName)}
+            end
+    end;
 handle_help(ClassArg) ->
     case resolve_class_name(ClassArg) of
         {error, Err} ->
@@ -875,6 +889,27 @@ keeps working after that op was removed. The lookup order is:
 If none match, returns method_not_found.
 """.
 -spec handle_help_selector(term(), atom()) -> binary() | {error, #beamtalk_error{}}.
+%% BT-6184: `Beamtalk help: Counter class selector: #sel` — class side only, so
+%% an instance method of the same name is never reported for `Counter class`.
+handle_help_selector({?BT_METACLASS_OBJECT_TAG, ClassName, _Pid}, SelectorArg) when
+    is_atom(ClassName)
+->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        undefined ->
+            {error, make_class_not_found_error(ClassName)};
+        ClassPid ->
+            case ensure_atom(SelectorArg) of
+                {error, Err} ->
+                    {error, Err};
+                SelectorAtom ->
+                    try
+                        resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom)
+                    catch
+                        exit:{noproc, _} -> {error, make_class_not_found_error(ClassName)};
+                        exit:{timeout, _} -> {error, make_class_not_found_error(ClassName)}
+                    end
+            end
+    end;
 handle_help_selector(ClassArg, SelectorArg) ->
     case resolve_class_name(ClassArg) of
         {error, Err} ->
@@ -917,27 +952,29 @@ resolve_help_method(ClassName, ClassPid, SelectorAtom) ->
             DefiningClass = find_defining_class(ClassPid, SelectorAtom),
             format_method_help(ClassName, SelectorAtom, DefiningClass, MethodObj);
         nil ->
-            case gen_server:call(ClassPid, {class_method, SelectorAtom}, 5000) of
-                ClassMethodObj when is_map(ClassMethodObj) ->
-                    DefiningClass = find_defining_class_method(ClassPid, SelectorAtom),
-                    format_method_help(
-                        ClassName, SelectorAtom, DefiningClass, ClassMethodObj
-                    );
-                nil ->
-                    %% Final fallback: methods inherited from the `Class` class
-                    %% (the class object's protocol — e.g. `name`, `superclass`).
-                    case beamtalk_class_registry:whereis_class('Class') of
-                        undefined ->
-                            {error, make_method_not_found_error(ClassName, SelectorAtom)};
-                        _ ->
-                            case beamtalk_method_resolver:resolve('Class', SelectorAtom) of
-                                ProtoObj when is_map(ProtoObj) ->
-                                    format_method_help(
-                                        ClassName, SelectorAtom, 'Class', ProtoObj
-                                    );
-                                nil ->
-                                    {error, make_method_not_found_error(ClassName, SelectorAtom)}
-                            end
+            resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom)
+    end.
+
+%% Class-side table first, then the `Class` protocol (the class object's own
+%% methods — e.g. `name`, `superclass`). Shared by the instance-first walk above
+%% and by `Counter class selector:` (BT-6184).
+-spec resolve_class_side_help_method(atom(), pid(), atom()) ->
+    binary() | {error, #beamtalk_error{}}.
+resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom) ->
+    case gen_server:call(ClassPid, {class_method, SelectorAtom}, 5000) of
+        ClassMethodObj when is_map(ClassMethodObj) ->
+            DefiningClass = find_defining_class_method(ClassPid, SelectorAtom),
+            format_method_help(ClassName, SelectorAtom, DefiningClass, ClassMethodObj);
+        nil ->
+            case beamtalk_class_registry:whereis_class('Class') of
+                undefined ->
+                    {error, make_method_not_found_error(ClassName, SelectorAtom)};
+                _ ->
+                    case beamtalk_method_resolver:resolve('Class', SelectorAtom) of
+                        ProtoObj when is_map(ProtoObj) ->
+                            format_method_help(ClassName, SelectorAtom, 'Class', ProtoObj);
+                        nil ->
+                            {error, make_method_not_found_error(ClassName, SelectorAtom)}
                     end
             end
     end.
@@ -1134,6 +1171,29 @@ format_class_help(ClassName, ClassPid) ->
             lists:flatten(AllParts)
         )
     ).
+
+-doc """
+Class-side protocol help (`:help Counter class`, BT-6184): a `== Counter class ==`
+header, then the own class methods with signatures and the inherited ones
+summarised per defining class — the same sections `format_class_help/2` ends
+with, so the two never disagree.
+""".
+-spec format_class_side_help(atom(), pid()) -> binary().
+format_class_side_help(ClassName, ClassPid) ->
+    NameBin = atom_to_binary(ClassName, utf8),
+    {OwnClassDocs, InheritedClassGrouped} = class_side_methods(ClassName, ClassPid),
+    Parts =
+        [iolist_to_binary([<<"== ">>, NameBin, <<" class ==">>])] ++
+            [render_own_class_methods_part(OwnClassDocs)] ++
+            render_inherited_parts(<<"Inherited class methods from ">>, InheritedClassGrouped) ++
+            [
+                iolist_to_binary([
+                    <<"\nUse Beamtalk help: ">>,
+                    NameBin,
+                    <<" class selector: #method for method details.">>
+                ])
+            ],
+    iolist_to_binary([P || P <- Parts, P =/= <<>>]).
 
 -doc """
 Collect the class-side methods for `format_class_help/2`.

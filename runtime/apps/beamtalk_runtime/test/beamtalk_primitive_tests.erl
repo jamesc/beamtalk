@@ -1944,3 +1944,70 @@ ensure_utf8_result_is_always_valid_utf8_test() ->
 
 ensure_utf8_empty_binary_test() ->
     ?assertEqual(<<>>, beamtalk_primitive:ensure_utf8(<<>>)).
+
+%%% BT-6181: power/2 backs `**` and `raisedTo:` for Integer and Float.
+
+power_integer_exponent_test() ->
+    ?assertEqual(1024, beamtalk_primitive:power(2, 10)),
+    ?assertEqual(1, beamtalk_primitive:power(0, 0)),
+    ?assert(is_integer(beamtalk_primitive:power(2, 10))).
+
+power_integer_exact_for_large_results_test() ->
+    ?assertEqual(12157665459056928801, beamtalk_primitive:power(3, 40)),
+    ?assertEqual(1000, beamtalk_primitive:power(10, 3)),
+    ?assertEqual(401, length(integer_to_list(beamtalk_primitive:power(10, 400)))).
+
+power_huge_exponent_refused_test() ->
+    ?assertBtError(type_error, beamtalk_primitive:power(2, 100000000000)),
+    ?assertBtError(type_error, beamtalk_primitive:power(-3, 100000000000)),
+    %% Bases that never grow are exact whatever the exponent.
+    ?assertEqual(1, beamtalk_primitive:power(1, 100000000000)),
+    ?assertEqual(0, beamtalk_primitive:power(0, 100000000000)),
+    ?assertEqual(-1, beamtalk_primitive:power(-1, 100000000001)).
+
+power_largest_allowed_result_builds_test() ->
+    %% The cap sits under the VM bignum limit, so an allowed result is built,
+    %% not a raw system_limit.
+    R = beamtalk_primitive:power(2, 1999990),
+    ?assert(is_integer(R)).
+
+power_operand_outside_float_range_test() ->
+    Huge = beamtalk_primitive:power(10, 400),
+    ?assertBtError(type_error, beamtalk_primitive:power(Huge, -1)),
+    ?assertBtError(type_error, beamtalk_primitive:power(Huge, 0.5)),
+    ?assertBtError(type_error, beamtalk_primitive:power(2.0, Huge)).
+
+power_bit_length_exact_at_the_cap_test() ->
+    %% 2 has 2 bits, so Exp * 2 =< 4000000 builds and one more is refused.
+    ?assert(is_integer(beamtalk_primitive:power(2, 2000000))),
+    ?assertBtError(type_error, beamtalk_primitive:power(2, 2000001)).
+
+power_large_base_size_check_is_linear_test() ->
+    %% A 3M-bit base with exponent 1 must not stall in the size guard.
+    Big = 1 bsl 3000000,
+    ?assertEqual(Big, beamtalk_primitive:power(Big, 1)).
+
+power_zero_negative_exponent_test() ->
+    ?assertBtError(type_error, beamtalk_primitive:power(0, -1)),
+    ?assertBtError(type_error, beamtalk_primitive:power(0.0, -1)).
+
+power_float_never_truncated_test() ->
+    ?assertEqual(6.25, beamtalk_primitive:power(2.5, 2)),
+    ?assertEqual(2.5, beamtalk_primitive:power(6.25, 0.5)),
+    ?assertEqual(1.0, beamtalk_primitive:power(0.0, 0)),
+    ?assertEqual(math:sqrt(2), beamtalk_primitive:power(2, 0.5)),
+    ?assertEqual(0.5, beamtalk_primitive:power(2, -1)).
+
+power_negative_base_fractional_exponent_test() ->
+    ?assertBtError(
+        type_error,
+        beamtalk_primitive:power(-8.0, 0.5)
+    ),
+    ?assertBtError(type_error, beamtalk_primitive:power(-8, 0.5)).
+
+power_negative_base_integral_exponent_test() ->
+    ?assertEqual(-8.0, beamtalk_primitive:power(-2.0, 3)),
+    ?assertEqual(4, beamtalk_primitive:power(-2, 2)).
+
+power_non_number_test() ->
+    ?assertBtError(type_error, beamtalk_primitive:power(2, <<"a">>)).

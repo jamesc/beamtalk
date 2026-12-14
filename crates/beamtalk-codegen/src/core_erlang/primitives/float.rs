@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
-use super::{binary_bif, generate_ordering_comparison_bif, wrap_string_result};
+use super::{binary_bif, generate_ordering_comparison_bif, power_call, wrap_string_result};
 use crate::core_erlang::operators::OrderingKind;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -56,14 +56,8 @@ pub(crate) fn generate_float_bif(selector: &str, params: &[String]) -> Option<Do
         "log2" => Some(Document::Str("call 'math':'log2'(Self)")),
         "log10" => Some(Document::Str("call 'math':'log10'(Self)")),
         "exp" => Some(Document::Str("call 'math':'exp'(Self)")),
-        "raisedTo:" => {
-            let p0 = params.first()?;
-            Some(docvec![
-                "call 'math':'pow'(Self, call 'erlang':'float'(",
-                leaf::var(p0.clone()),
-                "))",
-            ])
-        }
+        // BT-6181: `**` is `raisedTo:`; one runtime implementation.
+        "raisedTo:" | "**" => power_call(params),
         // Class-side constants
         "pi" => Some(Document::Str("call 'math':'pi'()")),
         "e" => Some(Document::Str("call 'math':'exp'(1.0)")),

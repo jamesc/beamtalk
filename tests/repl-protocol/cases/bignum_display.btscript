@@ -1,0 +1,25 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6190: the REPL shows an integer above 2^53 exactly, as printString does.
+// It used to show `1e+20`: the wire carried a JSON number that clients parse
+// as an f64. E2E because the loss is on the wire/display path, not in the value.
+
+2 ** 100
+// => 1267650600228229401496703205376
+
+100000000000000000000
+// => 100000000000000000000
+
+100000000000000000000 + 1
+// => 100000000000000000001
+
+-100000000000000000000
+// => -100000000000000000000
+
+(100000000000000000000 + 1) class
+// => Integer
+
+// Small integers are unchanged.
+42
+// => 42

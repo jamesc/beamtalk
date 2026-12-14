@@ -232,8 +232,8 @@ _Note:_ `new` and `new:` have moved to `Value` (see below). Object subclasses wi
 
 **Class:** `Integer` — superclass: `Number` — `@sealed`
 **Methods:** 55/55 implemented (100%)
-**Note:** `**` is Integer-only (see [Pharo Comparison](#pharo-comparison-notable-gaps) below) — `Float` has the
-equivalent `raisedTo:` but no separate `**` operator.
+**Note (BT-6181):** `**` is `raisedTo:` (also defined on `Float`). It answers an Integer for a non-negative Integer
+exponent and a Float otherwise: `2 ** 10` is `1024`, `2 ** -1` is `0.5`, `2 ** 0.5` is `1.4142135623730951`.
 
 | Selector | Mechanism | Status | Pharo Equivalent |
 |----------|-----------|--------|-------------------|
@@ -243,7 +243,7 @@ equivalent `raisedTo:` but no separate `**` operator.
 | `/` | @primitive selector | ✅ | `Integer>>/` |
 | `div:` | @primitive selector | ✅ | `Integer>>//` |
 | `%` | @primitive selector | ✅ | `Integer>>\\` |
-| `**` | @primitive selector | ✅ | `Integer>>raisedTo:` |
+| `**` | @primitive selector | ✅ | `Number>>raisedTo:` (answers Integer or Float, as `raisedTo:`) |
 | `=:=` | @primitive selector | ✅ | `Integer>>=` |
 | `=/=` | @primitive selector | ✅ | `Integer>>~=` |
 | `/=` | @primitive selector | ✅ | `Integer>>~=` |
@@ -490,11 +490,11 @@ if it were the callable method name).
 ### Float (`stdlib/src/float.bt`)
 
 **Class:** `Float` — superclass: `Number` — `@sealed`
-**Methods:** 46/46 implemented (100%)
+**Methods:** 47/47 implemented (100%)
 **Correction (BT-2976):** the previous revision of this table (25 methods) predated the trigonometric and
 logarithmic methods below, and separately claimed some of them (`sqrt`, `log`/`ln`/`exp`, trig) as "missing" in
-the Pharo-comparison section further down — both are stale; all are implemented. `Float` does **not** define a
-separate `**` operator (unlike `Integer`) — use `raisedTo:`, which `**` desugars to on `Integer`.
+the Pharo-comparison section further down — both are stale; all are implemented. **Update (BT-6181):** `Float` now defines `**`
+(same as `raisedTo:`, always a Float): `2.5 ** 2` is `6.25`. A negative base with a fractional exponent raises a structured error.
 
 | Selector | Mechanism | Status | Pharo Equivalent |
 |----------|-----------|--------|-------------------|
@@ -505,6 +505,7 @@ separate `**` operator (unlike `Integer`) — use `raisedTo:`, which `**` desuga
 | `-` | @primitive selector | ✅ | `Float>>-` |
 | `*` | @primitive selector | ✅ | `Float>>*` |
 | `/` | @primitive selector | ✅ | `Float>>/` |
+| `**` | @primitive selector | ✅ | `Float>>raisedTo:` (BT-6181) |
 | `=:=` | @primitive selector | ✅ | `Float>>=` |
 | `=/=` | @primitive selector | ✅ | `Float>>~=` |
 | `/=` | @primitive selector | ✅ | `Float>>~=` |
@@ -1098,7 +1099,7 @@ Methods that Pharo users would expect but Beamtalk does **not** define or implem
 
 | Pharo Method | Beamtalk Equivalent | Priority |
 |-------------|---------------------|----------|
-| `**` (exponentiation) | ❌ Not defined (Integer has it) | Medium |
+| `**` (exponentiation) | ✅ `Float>>**` (BT-6181), same as `raisedTo:` | — |
 
 ### String
 

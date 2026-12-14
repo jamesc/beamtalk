@@ -276,4 +276,4 @@ Module {
 }
 
 Diagnostics:
-Diagnostic { severity: Error, message: "Unexpected token: expected expression, found =", span: Span { start: 623, end: 624 }, hint: Some("'=' is not an operator in Beamtalk; use '=:=' for value equality or '==' for reference equality"), category: None, notes: [], provision: None, subject: None }
+Diagnostic { severity: Error, message: "Unexpected token: expected expression, found =", span: Span { start: 623, end: 624 }, hint: Some("'=' is not an operator in Beamtalk; use '=:=' for strict equality or '==' for loose (numeric-coercing) equality"), category: None, notes: [], provision: None, subject: None }

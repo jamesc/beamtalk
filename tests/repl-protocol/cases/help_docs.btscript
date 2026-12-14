@@ -76,3 +76,36 @@
 // class header. The protocol provenance annotation is a follow-up.
 :help Printable
 // => "== Printable < Protocol ==_"
+
+// BT-6184: class-side forms. `:help <Class> class` shows the class-side
+// protocol, `:help <Class> class <selector>` one class-side method.
+:help HelpTestWidget class
+// => "== HelpTestWidget class ==_Class methods:_  create: name :: String -> HelpTestWidget__Inherited class methods from Object (1 methods): delegate_"
+
+:help HelpTestWidget class create:
+// => "== HelpTestWidget >> create: ==_  create: name :: String -> HelpTestWidget__Create a new widget with the given name."
+
+:help HelpTestSubWidget class
+// => "== HelpTestSubWidget class ==_Inherited class methods from HelpTestWidget (1 methods): create:_"
+
+// A class-side lookup never answers an instance method of the same name.
+:help HelpTestWidget class nonExistentMethod
+// => ERROR: HelpTestWidget does not understand 'nonExistentMethod'
+
+:help Integer class
+// => "== Integer class ==_Class methods:_  parse: text :: Binary radix: base :: Integer -> Result(Integer, Error) [sealed]_"
+
+// Short alias spelling reaches the same parser.
+:h HelpTestWidget class
+// => "== HelpTestWidget class ==_Class methods:_  create: name :: String -> HelpTestWidget__Inherited class methods from Object (1 methods): delegate_"
+
+// BT-6184: :help <Alias> through the same expression the CLI sends.
+type HelpTestDirection = #north | #south
+// => "HelpTestDirection"
+
+:help HelpTestDirection
+// => "type HelpTestDirection = #north | #south__Declared in: REPL"
+
+// A stdlib-declared alias.
+:help TlsVerify
+// => "type TlsVerify = #verify_peer | #verify_none__The verify policies_"
