@@ -505,7 +505,7 @@ when the class does not define the selector, as before.
 -spec probe_class(class_name(), selector()) ->
     unregistered | {defines, pid()} | {inherits, class_name() | none}.
 probe_class(ClassName, Selector) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
+    case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
             unregistered;
         ClassPid ->

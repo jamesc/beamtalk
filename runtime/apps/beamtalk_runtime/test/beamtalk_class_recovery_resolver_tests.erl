@@ -134,6 +134,20 @@ recovery_test_() ->
             ok = gen_server:stop(Pid),
             ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name))
         end},
+        {"a live class that is briefly unregistered is not restarted", fun() ->
+            Name = ?NAME('Unregistered'),
+            {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            RegName = beamtalk_class_registry:registry_name(Name),
+            true = unregister(RegName),
+            try
+                ?assertEqual({error, unregistered_alive}, beamtalk_class_registry:recover_class(Name)),
+                ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name))
+            after
+                true = register(RegName, Pid)
+            end,
+            ?assertEqual(Pid, beamtalk_class_registry:ensure_class(Name))
+        end},
         {"a class process never restarts a class from inside itself", fun() ->
             Name = ?NAME('Inside'),
             _ = crashed_class(Name),
@@ -291,5 +305,6 @@ bt_error_message(Fun) ->
         Fun(),
         "no error"
     catch
-        error:#{error := #beamtalk_error{message = Msg}} -> binary_to_list(iolist_to_binary(Msg))
+        error:#{error := #beamtalk_error{message = {beamtalk_string, Msg}}} ->
+        binary_to_list(Msg)
     end.

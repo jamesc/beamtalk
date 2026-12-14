@@ -134,7 +134,9 @@ Returns `{ok, Pid}` for a live or restarted class; `{error, not_registered}` whe
 there is no class of that name (no metadata row); `{error, in_class_process}`
 when the caller is itself a class process and the class is down (a class process
 must not start a class: `beamtalk_class_sup:start_child/2` blocks the supervisor
-for the whole of the new class's `init/1`, which can call back); or the
+for the whole of the new class's `init/1`, which can call back); 
+`{error, unregistered_alive}` when a live process still owns the class's row but
+holds no registered name (a rename or reload in flight, not a crash); or the
 `{error, _}` of `restart_class/1`, including `{restart_limit, ...}`.
 """.
 -spec recover_class(class_name()) -> {ok, pid()} | {error, term()}.
@@ -148,10 +150,25 @@ recover_class(ClassName) ->
                     {error, not_registered};
                 {ok, _Module} ->
                     case in_class_process() of
-                        true -> {error, in_class_process};
-                        false -> restart_class(ClassName)
+                        true ->
+                            {error, in_class_process};
+                        false ->
+                            case owner_alive(ClassName) of
+                                true -> {error, unregistered_alive};
+                                false -> restart_class(ClassName)
+                            end
                     end
             end
+    end.
+
+%% A live process wrote the class's row but holds no registered name: it is on
+%% its way out, or renamed, or reloading. It is not a crashed class, and a restart
+%% would start a second process under the name.
+-spec owner_alive(class_name()) -> boolean().
+owner_alive(ClassName) ->
+    case beamtalk_class_metadata:lookup_owner(ClassName) of
+        {ok, Owner} -> is_process_alive(Owner);
+        not_found -> false
     end.
 
 %% A class gen_server (and a supervisor running a class's `init`, which sets the
@@ -1379,32 +1396,23 @@ restart_compiled_class(ClassName, Module, Superclass, Meta) ->
     %% (`prune_dead_class_pids/1`), and a removal's `terminate/2`
     %% reclaims the rest (`forget_class_pids/2`).
     prune_dead_class_pids(ClassName),
-    %% BT-6250: the live-check and the limit are one step under a per-class
-    %% lock, so two callers (the eager monitor and a lazy caller, for one
-    %% crash) cannot both spend the last slot. The lock is NOT held across
-    %% `start/2`: that calls the monitor (`watch/2`, a `gen_server:call`), and
-    %% the monitor may itself be waiting on this lock.
-    Admitted = beamtalk_fifo_lock:with_lock(
-        {restart_class, ClassName},
-        beamtalk_fifo_lock:configured_timeout(restart_class, 5000),
-        fun() ->
-            case whereis_class(ClassName) of
-                Pid when is_pid(Pid) -> {alive, Pid};
-                undefined -> beamtalk_class_restart_limit:admit(ClassName)
+    %% BT-6250: one limit for every caller. A class already restarted by a
+    %% concurrent caller is returned and spends no slot (`start_restarted_class/3`).
+    case whereis_class(ClassName) of
+        Pid when is_pid(Pid) ->
+            {ok, Pid};
+        undefined ->
+            case beamtalk_class_restart_limit:check(ClassName) of
+                ok -> start_restarted_class(ClassName, Module, ClassInfo);
+                {error, _} = LimitErr -> LimitErr
             end
-        end
-    ),
-    case Admitted of
-        {ok, {alive, Pid}} -> {ok, Pid};
-        {ok, ok} -> start_restarted_class(ClassName, Module, ClassInfo);
-        {ok, {error, _} = LimitErr} -> LimitErr;
-        {error, LockReason} -> {error, {restart_lock_unavailable, ClassName, LockReason}}
     end.
 
 -spec start_restarted_class(class_name(), module(), map()) -> {ok, pid()} | {error, term()}.
 start_restarted_class(ClassName, Module, ClassInfo) ->
     case beamtalk_object_class:start(ClassName, ClassInfo) of
         {ok, NewPid} ->
+            ok = beamtalk_class_restart_limit:record(ClassName),
             ?LOG_WARNING(
                 "Class process for '~p' crashed and was auto-restarted "
                 "(hot-patched methods were lost)",
@@ -1419,11 +1427,11 @@ start_restarted_class(ClassName, Module, ClassInfo) ->
             {ok, NewPid};
         {error, {already_started, ExistingPid}} ->
             %% Another caller already restarted this class (concurrent race).
-            %% Return the existing process — no need to log an error. The
-            %% attempt did not restart anything, so it spends no slot.
-            ok = beamtalk_class_restart_limit:refund(ClassName),
+            %% Return the existing process — no need to log an error. Nothing
+            %% was started, so no slot of the restart limit is spent.
             {ok, ExistingPid};
         {error, Reason} = Err ->
+            ok = beamtalk_class_restart_limit:record(ClassName),
             ?LOG_ERROR(
                 "Failed to restart crashed class process for '~p': ~p",
                 [ClassName, Reason],
@@ -1469,7 +1477,9 @@ get_class_method_return_type(ClassName, Selector) ->
 %% `gen_server:call` into the class process (BT-3826): this runs inside class
 %% handlers (e.g. a class method the REPL type-checks against), and a blocking
 %% call into another class there deadlocks two busy classes against each other
-%% until the 5s timeout. A class with no metadata row is "not in this class"; as with
+%% until the 5s timeout. A class with no live process is "not in this class" and
+%% the walk continues to its superclass, as before; only local classes are
+%% reachable by `whereis_class/1`, so there is no remote-pid path here. As with
 %% `module_name_safe/1`, a class killed with an untrappable `kill` keeps its ETS
 %% row until the restart cleans it, so it is read as still declaring its types.
 -spec walk_return_type(
@@ -1480,11 +1490,10 @@ get_class_method_return_type(ClassName, Selector) ->
 walk_return_type(none, _Selector, _Lookup) ->
     {error, not_found};
 walk_return_type(ClassName, Selector, Lookup) ->
-    %% BT-6250: a row fact, not a liveness fact: a crashed class keeps its row.
-    case beamtalk_class_metadata:lookup_module(ClassName) of
-        not_found ->
+    case whereis_class(ClassName) of
+        undefined ->
             {error, not_found};
-        {ok, _Module} ->
+        _Pid ->
             case Lookup(ClassName, Selector) of
                 {ok, _} = Found ->
                     Found;
