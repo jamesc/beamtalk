@@ -69,7 +69,7 @@ Rust delivers **10-100x better performance** for these tasks than BEAM languages
 | Benefit | Explanation |
 |---------|-------------|
 | **No bootstrap problem** | Don't need Beamtalk to build Beamtalk |
-| **Single binary distribution** | No Erlang/OTP dependency for the compiler |
+| **Single binary distribution** | The front end (parse, analysis, Core Erlang generation) is one Rust binary; producing `.beam` needs Erlang/OTP |
 | **Cross-compilation** | Build for any platform from any platform |
 | **Memory safety** | Compiler bugs don't crash production systems |
 
@@ -125,7 +125,7 @@ For Beamtalk, self-hosting would delay shipping by 1+ years with no user-facing 
       │
       ▼
 ┌─────────────┐
-│   erlc     │  BEAM bytecode (.beam)
+│ compile:forms │  BEAM bytecode (.beam)
 └─────────────┘
       │
       ▼
@@ -140,7 +140,7 @@ queries; both are coarser, file-granularity caches:
 
 - **Language service (`SimpleLanguageService`, used by the LSP):** caches
   each file's source text, parsed AST, and diagnostics in a per-file
-  `FileData` map (`crates/beamtalk-core/src/language_service/mod.rs`), and
+  `FileData` map (`crates/beamtalk-language-service/src/lib.rs`), and
   merges cross-file class/alias/protocol info into a `ProjectIndex`.
   Editing a file reparses only that file and calls `ProjectIndex::update_file`
   (or `remove_file` on delete) to refresh the project-wide index —
@@ -153,7 +153,7 @@ queries; both are coarser, file-granularity caches:
   (codegen) compares each source file's content hash against the hash
   recorded (in a sidecar, `.beamtalk-beam-hashes.json`) for the content that
   produced its current `.beam` output, and recompiles only files whose hash
-  differs (`crates/beamtalk-cli/src/commands/build.rs`). Content hashing
+  differs (`crates/beamtalk-cli/src/commands/build/changes.rs`, `build/mod.rs`). Content hashing
   replaced mtime comparison because mtime lies under git operations (a
   branch switch restores old content under a fresh mtime) and under tools
   that preserve or backdate mtimes on write — either of which could make an
@@ -198,32 +198,26 @@ Target: **<50ms** for single-file change to loaded code.
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### 2. Hot Reload on Save
+### 2. Hot Reload
+
+The language server does not compile to BEAM or load code on save: `didSave` only clears the file's dirty flag and republishes diagnostics. Reload is a workspace operation. The workspace recompiles the file through its compiler port and loads the module (`:sync`, `Workspace sync`, `Counter reload`, or the `reload-file` / `load-source` REPL ops); live actors then pick up the new code.
 
 ```
-  Ctrl+S in VS Code
+  :sync  (or  Counter reload)
         │
         ▼
-  LSP Server compiles counter.bt
+  Workspace sends counter.bt to the compiler port
         │
         ▼
-  Produces bt@counter.beam
+  Core Erlang → compile:forms → bt@counter
         │
         ▼
-  Sends to BEAM node via:           ┌────────────────────────┐
-  - TCP connection, or              │    Running BEAM Node   │
-  - Unix socket, or         ────────►                        │
-  - File watch + signal             │  code:load_file(...)   │
-        │                           │         │              │
-        │                           │         ▼              │
-        │                           │  ┌─────────────────┐   │
-        │                           │  │ Counter actors  │   │
-        │                           │  │ now use new     │   │
-        │                           │  │ increment code  │   │
-        │                           │  └─────────────────┘   │
-        │                           └────────────────────────┘
+  Loader activates the module in the running BEAM node
+  (beamtalk_repl_loader_activate; code:load_binary)
         │
-  Total time: <100ms
+        ▼
+  beamtalk_hot_reload upgrades live instances
+  (sys:change_code → code_change/3)
 ```
 
 ### 3. REPL Interaction
@@ -269,9 +263,9 @@ beamtalk_compiler_server  ──ETF over length-prefixed frames──►  Rust c
 
 ### Port protocol
 
-Requests and replies are Erlang terms (ETF) in length-prefixed frames over the port's stdin/stdout, not JSON-RPC and not a socket. The port is stateless: source plus metadata in, Core Erlang or diagnostics out. Session state (class cache, known variables) lives in the Erlang gen_server and is injected per request.
+Requests and replies are Erlang terms (ETF) in length-prefixed frames over the port's stdin/stdout, not JSON-RPC and not a socket. The port is stateless: source plus metadata in, Core Erlang or diagnostics out. Session context is supplied from the Erlang side: the known variables of a REPL expression are passed with each request, and the ambient class, protocol and alias caches live in `beamtalk_compiler_server` (a single node-wide process) and are sent along when a request opts into them.
 
-For batch work (`beamtalk build`, `beamtalk check`, `beamtalk test`) the CLI calls the compiler crates directly and no port is involved.
+For batch work (`beamtalk build`, `beamtalk check`, `beamtalk test`) the CLI calls the compiler crates directly and does not use the compiler port; it compiles Core Erlang to `.beam` in a BEAM node running `beamtalk_build_worker`.
 
 ### Compiler State
 
@@ -297,39 +291,7 @@ struct CompilerState {
 
 ## BEAM Node Integration
 
-### Loader Process
-
-A small Erlang process runs in the BEAM node to receive hot reloads:
-
-```erlang
--module(beamtalk_loader).
--behaviour(gen_server).
-
-%% Illustrative sketch (no module named beamtalk_loader exists): receives
-%% compiled .beam files from the compiler
-handle_cast({load_module, Module, Binary}, State) ->
-    code:load_binary(Module, "", Binary),
-    {noreply, State};
-
-%% Receives expressions to evaluate (REPL)
-handle_call({eval, Binary}, _From, State) ->
-    code:load_binary('beamtalk_repl_temp', "", Binary),
-    Result = 'beamtalk_repl_temp':eval(),
-    {reply, Result, State}.
-```
-
-### Connection to Compiler
-
-Options for compiler-to-node communication:
-
-| Method | Pros | Cons |
-|--------|------|------|
-| **TCP socket** | Works across machines | Need to manage port |
-| **Unix socket** | Fast, local | Unix-only |
-| **Distributed Erlang** | Native, supports remote | Requires cookie setup |
-| **File watch** | Simple | Slower, polling |
-
-**Recommended**: TCP socket for simplicity, with Distributed Erlang for remote nodes.
+There is no compiler-to-node connection to manage: inside a workspace the compiler is a port owned by `beamtalk_compiler_server` in the node itself (see [Compiler Port](#compiler-port)), and no separate loader process exists. Loading a compiled module is done by the workspace loader (`beamtalk_repl_loader*`, activation in `beamtalk_repl_loader_activate`). Upgrading live instances is `beamtalk_hot_reload:try_change_code/4`, which calls `sys:change_code/5` on each instance.
 
 ---
 
@@ -345,12 +307,14 @@ my_project/
 │       └── agent.bt
 ├── test/
 │   └── counter_test.bt
-├── _build/                  # Compiler output
-│   ├── dev/
-│   │   ├── counter.beam
-│   │   └── agent.beam
-│   └── test/
-└── deps/                    # Hex dependencies
+├── native/                  # Optional Erlang sources
+└── _build/                  # Compiler output
+    ├── dev/
+    │   ├── ebin/
+    │   │   └── bt@my_project@counter.beam
+    │   └── native/ebin/     # Compiled native Erlang
+    └── deps/
+        └── <dep>/ebin/      # Dependencies
 ```
 
 ---
@@ -373,72 +337,53 @@ Every Beamtalk actor is a BEAM process running a `gen_server`. This section desc
 
 ### Process State Structure
 
-Each actor maintains state in a map:
+Each actor holds its state in a map, installed in the actor's state cell (a process-dictionary entry) while a method runs ([ADR 0156](ADR/0156-single-home-for-actor-state-in-compiled-methods.md)). Field reads and writes in compiled methods go through that cell, not a threaded `State` argument. The map holds the user-defined fields plus two bookkeeping keys:
 
 ```erlang
-%% Runtime state for a Counter actor
-#{
-  '__class__' => 'Counter',
-  '__methods__' => #{
-    increment => fun handle_increment/2,
-    decrement => fun handle_decrement/2,
-    getValue => fun handle_getValue/2,
-    'incrementBy:' => fun 'handle_incrementBy:'/2
-  },
-
-  %% User-defined state fields
-  value => 0
-}
+%% State of a Counter actor, as built by init/1 in the generated bt@counter
+~{
+  '__class_mod__' => 'bt@counter',
+  '__shape_version__' => 1,
+  'value' => 0
+}~
 ```
+
+There is no per-instance method table in the state: methods are clauses of the module's `dispatch/4`, and `method_table/0` is a module function.
 
 ### gen_server Callbacks
 
-Generated actors implement `gen_server`:
+A generated actor is a `gen_server` module named `bt@<file>` (here `bt@counter`). This is an abridged view of what `beamtalk build counter.bt` writes to `build/bt@counter.core`:
 
 ```erlang
--module(beamtalk_counter).
--behaviour(gen_server).
+module 'bt@counter' ['start_link'/1, 'init'/1, 'handle_cast'/2, 'handle_call'/3,
+                     'dispatch'/4, 'safe_dispatch'/3, 'method_table'/0, ...]
+  attributes ['behaviour' = ['gen_server'], 'beamtalk_class' = [{'Counter', 'Actor'}]]
 
-%% Start with initial state
-init(Args) ->
-    InitialState = #{
-        '__class__' => 'Counter',
-        '__methods__' => method_table(),
-        value => proplists:get_value(initial, Args, 0)
-    },
-    {ok, InitialState}.
+%% init/1 builds the default state and merges the spawn arguments
+'init'/1 = fun (InitArgs) -> ... {'ok', State}
 
-%% Async messages (cast) - returns future
-handle_cast({Selector, Args, FuturePid}, State) ->
-    case dispatch(Selector, Args, State) of
-        {reply, Result, NewState} ->
-            FuturePid ! {resolved, Result},
-            {noreply, NewState};
-        {noreply, NewState} ->
-            {noreply, NewState}
-    end.
+%% Synchronous send: the default for `counter increment`
+'handle_call'/3 = fun (Msg, From, State) ->
+    ... call 'bt@counter':'safe_dispatch'(Selector, Args, State) ...
 
-%% Sync messages (call) - blocks caller
-handle_call({Selector, Args}, _From, State) ->
-    case dispatch(Selector, Args, State) of
-        {reply, Result, NewState} ->
-            {reply, Result, NewState}
-    end.
+%% Fire-and-forget send: `counter increment!`
+'handle_cast'/2 = fun (Msg, State) ->
+    ... case Msg of <{'cast', Selector, Args, PropCtx}> -> call 'bt@counter':'safe_dispatch'(Selector, Args, State) ...
 ```
+
+Both callbacks install the state into the cell around the dispatch (`beamtalk_actor_state:install/1` and `uninstall/1`). A `!` cast has no caller and no future.
 
 ### Message Dispatch
 
-Message sends compile to `gen_server:cast` (async) or `gen_server:call` (sync):
+A message send compiles to a synchronous `gen_server:call` (via `beamtalk_actor:sync_send`) and evaluates to the method's result. A `!` send is a `gen_server:cast` and evaluates to `nil`:
 
 ```
 // Beamtalk
-counter increment
-
-// Compiles to (async, returns future)
-FuturePid = spawn_future(),
-gen_server:cast(CounterPid, {increment, [], FuturePid}),
-FuturePid
+counter increment      // synchronous: waits for the method, returns its value
+counter increment!     // cast: returns immediately
 ```
+
+Generated code never creates a future ([ADR 0043](ADR/0043-sync-by-default-actor-messaging.md)); see [Future/Promise Implementation](#futurepromise-implementation).
 
 Every compiled actor class generates its own `dispatch/4`: a `case` on the
 selector, one clause per method the class defines, and a final clause for any
@@ -463,19 +408,19 @@ Actor subclass: Proxy
 
   doesNotUnderstand: selector args: args =>
     // Forward to target
-    self.target perform: selector withArgs: args
+    self.target perform: selector withArguments: args
 ```
 
 The generated `dispatch/4` calls the class's `doesNotUnderstand:args:` method
 (found in the module's `method_table/0`) with `[Selector, Args]` when the
-lookup fails. Without one, the caller gets a `does_not_understand`
-`#beamtalk_error{}`; it does not crash the actor.
+lookup fails. Without one, the caller of a synchronous send gets a `does_not_understand`
+`#beamtalk_error{}` and the actor keeps running. For a `!` cast there is no caller to hand an error to, so an error in the method (a does-not-understand included) terminates the actor ([ADR 0134](ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)).
 
 ---
 
 ## Code Generation Details
 
-Beamtalk compiles to Core Erlang, which `erlc` then compiles to BEAM bytecode. This section shows concrete examples.
+Beamtalk compiles to Core Erlang, which a BEAM node then compiles to BEAM bytecode with `compile:forms` (`erlc` is used only for native `.erl` sources). This section shows concrete examples.
 
 ### Simple Actor
 
@@ -488,36 +433,30 @@ Actor subclass: Counter
   getValue => ^self.value
 ```
 
-**Generated Core Erlang:**
+**Generated Core Erlang** (abridged from `beamtalk build counter.bt`):
 ```erlang
-module 'beamtalk_counter' ['start_link'/1, 'init'/1,
-                           'handle_cast'/2, 'handle_call'/3]
-  attributes ['behaviour'='gen_server']
+module 'bt@counter' ['start_link'/1, 'init'/1, 'handle_cast'/2, 'handle_call'/3,
+                     'dispatch'/4, 'safe_dispatch'/3, 'method_table'/0, ...]
+  attributes ['behaviour' = ['gen_server'], 'beamtalk_class' = [{'Counter', 'Actor'}]]
 
-'start_link'/1 = fun (Args) ->
-    call 'gen_server':'start_link'('beamtalk_counter', Args, [])
+'init'/1 = fun (InitArgs) ->
+    ... let DefaultState = ~{'__class_mod__' => 'bt@counter',
+                            '__shape_version__' => 1,
+                            'value' => 0}~
+    in ... {'ok', State}
 
-'init'/1 = fun (Args) ->
-    let State = #{
-        '__class__' => 'Counter',
-        '__methods__' => #{
-            'increment' => fun 'handle_increment'/2,
-            'getValue' => fun 'handle_getValue'/2
-        },
-        'value' => 0
-    }
-    in {'ok', State}
-
-'handle_increment'/2 = fun (Args, State) ->
-    let Value = call 'maps':'get'('value', State)
-    in let NewValue = call 'erlang':'+'(Value, 1)
-    in let NewState = call 'maps':'put'('value', NewValue, State)
-    in {'noreply', NewState}
-
-'handle_getValue'/2 = fun (Args, State) ->
-    let Value = call 'maps':'get'('value', State)
-    in {'reply', Value, State}
+'dispatch'/4 = fun (Selector, Args, Self, State) ->
+    case Selector of
+        <'increment'> when 'true' -> ...   %% reads and writes 'value' in the state cell
+        <'getValue'> when 'true' ->
+            let _EntryStore = call 'beamtalk_actor_state':'store'(State) in
+            let _CellReply = call 'maps':'get'('value',
+                call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))) in ...
+        <OtherSelector> when 'true' -> ...  %% inherited method, then doesNotUnderstand:args:
+    end
 ```
+
+Methods are clauses of `dispatch/4`, reached from `handle_call/3` and `handle_cast/2` through `safe_dispatch`; there are no per-method `handle_increment/2` functions.
 
 ### Block Compilation
 
@@ -543,10 +482,10 @@ Keyword messages flatten to function calls:
 #{#x => 1} at: #x put: "hello"
 ```
 
-**Core Erlang:**
+**Core Erlang** (`:show-codegen` in the REPL):
 ```erlang
-%% Selector becomes 'at:put:'
-call 'dispatch'('at:put:', [#x, <<"hello">>], DictPid)
+%% A Dictionary is a map, not a process: the send goes through the message dispatcher
+call 'beamtalk_message_dispatch':'send'(~{'x'=>1}~, 'at:put:', ['x'|[{'beamtalk_string', ...}]])
 ```
 
 ### Binary Operations with Math Precedence
@@ -590,40 +529,21 @@ code_change(OldVsn, State, Extra) ->
     beamtalk_hot_reload:code_change(OldVsn, State, Extra).
 ```
 
-**Current behavior:** The `beamtalk_hot_reload` domain service preserves state unchanged. Future enhancements will support automatic field migration.
+### Field Migration
 
-### Explicit State Migration in Beamtalk
+`beamtalk_hot_reload:code_change/3` migrates each instance's state map to the new class shape (`beamtalk_shape_migration`, ADR 0123). The state's own `'__shape_version__'` decides whether anything is done.
 
-State migration during hot reload is handled by the `beamtalk_hot_reload` module. When the compiler/loader supplies new instance variable info via `code_change/3`, the module can add fields with defaults and remove obsolete fields. Without this info, state is preserved unchanged.
+| Change | Behaviour |
+|--------|-----------|
+| New field with a default | Added with its default value |
+| New field without a default | `nil` on an untyped class; a runtime `shape_migration_failed` error on a `typed` class (a `late` field stays absent) |
+| Removed field | Dropped from the state, with a `?LOG_WARNING` |
 
-### Automatic Field Migration
-
-When the compiler detects state schema changes:
-
-| Change | Automatic Behavior |
-|--------|-------------------|
-| New field with default | Add field with default value |
-| New field without default | Compilation error (must specify) |
-| Removed field | Keep in state (warn) unless explicit removal |
-| Type change | Compilation error (must specify migration) |
+None of these is a compile error. A failed migration leaves the actor suspended.
 
 ### Triggering Hot Reload
 
-```erlang
-%% In beamtalk_loader
-handle_cast({hot_reload, Module, Binary}, State) ->
-    %% Load new code
-    code:load_binary(Module, "", Binary),
-
-    %% Trigger code_change in all running instances
-    %% (BEAM does this automatically when process makes qualified call)
-
-    %% Optionally: force immediate migration via sys:change_code
-    [sys:change_code(Pid, Module, undefined, [])
-     || Pid <- find_actors_of_class(Module)],
-
-    {noreply, State}.
-```
+The workspace loader (`beamtalk_repl_loader_activate`) loads the new module, and `beamtalk_hot_reload:try_change_code/4` calls `sys:change_code/5` on each live instance of the class, which runs the module's `code_change/3` (above). BEAM also calls `code_change/3` on its own for a process that reaches the new code through a qualified call.
 
 ### Limitations and Safety
 
@@ -633,11 +553,11 @@ handle_cast({hot_reload, Module, Binary}, State) ->
 - Adding new methods
 
 **What's risky:**
-- Changing field types (need explicit migration)
-- Removing fields (data loss)
+- Changing field types (the existing value is kept as is)
+- Removing fields (data loss: the value is dropped)
 - Changing actor hierarchy
 
-**Safety mechanism:** Compiler warns about potentially unsafe migrations and requires explicit opt-in.
+**No opt-in step:** the compiler does not warn about unsafe migrations and asks for no opt-in; the runtime logs a warning when it drops an undeclared field and fails the migration (leaving the actor suspended) when a required field cannot be filled.
 
 ---
 
@@ -651,7 +571,7 @@ Each future is a lightweight BEAM process. Why?
 
 | Alternative | Pros | Cons |
 |-------------|------|------|
-| **Process per future** | Simple, isolated, GC'd naturally | Memory overhead (~2KB/process) |
+| **Process per future** | Simple, isolated, exits on its own idle timeout | Memory overhead (~2KB/process) |
 | **Ref + registry** | Less memory | Complex tracking, no isolation |
 | **ETS-based** | Fast lookup | Manual cleanup, no mailbox |
 
@@ -659,12 +579,14 @@ BEAM processes are cheap enough that process-per-future is the right default. Op
 
 ### Future Process Implementation
 
+Simplified from `beamtalk_future.erl` (the real loop also tracks a producer and a pending-cap timer):
+
 ```erlang
 -module(beamtalk_future).
 
-%% Spawn a new future
+%% Spawn a new future; the handle is a tagged tuple
 new() ->
-    spawn(fun() -> pending([]) end).
+    {beamtalk_future, spawn(fun() -> pending([]) end)}.
 
 %% Future states
 pending(Waiters) ->
@@ -695,6 +617,8 @@ resolved(Value) ->
             resolved(Value);
         {add_callback, rejected, _} ->
             resolved(Value)  % Ignore reject callback
+    after 300000 ->
+        ok                   % Exit after 5 minutes of inactivity
     end.
 
 rejected(Reason) ->
@@ -707,6 +631,8 @@ rejected(Reason) ->
             rejected(Reason);
         {add_callback, resolved, _} ->
             rejected(Reason)  % Ignore resolve callback
+    after 300000 ->
+        ok                    % Exit after 5 minutes of inactivity
     end.
 ```
 
@@ -715,42 +641,24 @@ rejected(Reason) ->
 No message sent to a future waits for it, and `x await` on a non-future raises `does_not_understand`. Code that needs a future's value calls the library directly:
 
 ```beamtalk
-future := (Erlang beamtalk_future) new
-(Erlang beamtalk_future) resolve: future with: 7
-(Erlang beamtalk_future) await: future   // => 7
+// In a method or script. At the REPL the pending future on line 1 is auto-awaited and times out.
+future := (Erlang beamtalk_future) new         // => _
+future class                                   // => Future
+(Erlang beamtalk_future) resolve: future with: 7   // => _
+(Erlang beamtalk_future) await: future         // => 7
 ```
 
 `beamtalk_future:await/1,2` blocks until the future resolves or rejects (a rejection raises), with a timeout. The REPL still auto-awaits a future handle it is given as a result.
 
 ### Future Cleanup
 
-Futures are garbage collected when:
-1. No references remain to the future pid
-2. The resolved/rejected value has been delivered to all waiters
-
-BEAM's per-process GC handles this naturally — no manual cleanup needed.
+The BEAM never collects a process just because nothing references it, so a future ends by timeout: a settled future's process exits after 5 minutes without a message, and a pending future that nobody settles is rejected after 1 hour (a producer registered with the future lifts that cap).
 
 ---
 
 ## Architecture: Next Steps
 
-The following areas need detailed specification in future iterations:
-
-### Supervision Tree Generation
-
-How declarative supervision compiles to OTP supervisor specs:
-- Child specification generation
-- Restart strategies (one_for_one, one_for_all, rest_for_one)
-- Dynamic vs static children
-- Supervision across language boundaries (Beamtalk + Elixir)
-
-### Error-Recovering Parser
-
-Tooling-first parsing architecture:
-- How partial/invalid code produces an AST
-- Error node insertion and recovery strategies
-- Preserving trivia (comments, whitespace) for formatting
-- Incremental re-parsing on edit
+The following area still needs detailed specification:
 
 ### Distribution Model
 
@@ -759,14 +667,6 @@ Actors across BEAM nodes:
 - Location discovery and registration
 - Failure detection across nodes
 - State migration during node handoff
-
-### Type System Architecture
-
-If/when optional types are implemented:
-- Where type checking fits in the pipeline
-- Dialyzer spec generation from type annotations
-- Type inference approach and limitations
-- Gradual typing semantics
 
 ---
 

@@ -2,6 +2,8 @@
 
 **Status:** Draft - Comprehensive domain model for compiler and runtime
 
+**Naming note:** Names listed under "Domain Services" and "Repositories" are conceptual roles. Where an entry gives a module (`beamtalk_...`) or a crate path it names real code; entries without one (for example `IntrinsicRegistry`, `StdlibCompiler`, `ClassKindResolver`, `ScopeGraph`, `ModuleFactory`, `ErrorFormatter`, `DispatchCodegen`, `StateCodegen`) describe a responsibility that no type of that name implements, and were not checked against the code one by one.
+
 This document presents a domain-driven design (DDD) analysis of the Beamtalk compiler and runtime system, identifying core domains, bounded contexts, domain entities, value objects, aggregates, and ubiquitous language.
 
 ---
@@ -64,14 +66,14 @@ The DDD model helps us understand the distinct problem spaces, maintain clear bo
 
 #### 2. Actor-Based Execution Domain (Core - Essential)
 
-**What it does:** Maps Smalltalk objects to BEAM processes with async message passing
+**What it does:** Maps Smalltalk objects to BEAM processes with sync-by-default message passing (`!` for fire-and-forget)
 
 **Why it matters:** Bridges Smalltalk's object model with BEAM's process model
 
 **Subdomains:**
 - Actor lifecycle management
-- Async-first message dispatch
-- Future/promise implementation
+- Sync-by-default message dispatch (ADR 0043), `!` casts
+- Future library (FFI-only, `beamtalk_future`)
 - Fault isolation and supervision
 
 #### 3. Language Compilation Domain (Supporting - Complex but not differentiating)
@@ -84,7 +86,7 @@ The DDD model helps us understand the distinct problem spaces, maintain clear bo
 - Lexical analysis and parsing
 - Semantic analysis and type checking
 - Core Erlang code generation
-- BEAM bytecode compilation (via `erlc`)
+- BEAM bytecode compilation (`compile:forms` in a BEAM node; `erlc` only for native `.erl` sources)
 
 #### 4. Developer Tooling Domain (Supporting - Enables adoption)
 
@@ -109,7 +111,7 @@ A bounded context is an explicit boundary within which a domain model is defined
 │  ┌───────────────────────────────────────────────────────────────┐  │
 │  │              LANGUAGE SERVICE CONTEXT (Rust)                   │  │
 │  │  - Queries: Completions, Hover, Diagnostics                   │  │
-│  │  - Incremental: File cache, Query cache                       │  │
+│  │  - Incremental: per-file FileData map, ProjectIndex           │  │
 │  │  - IDE Integration: LSP Protocol                              │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
@@ -142,14 +144,14 @@ A bounded context is an explicit boundary within which a domain model is defined
 │  ┌───────────────────────────┴───────────────────────────────────┐  │
 │  │              ACTOR SYSTEM CONTEXT (Erlang)                     │ │
 │  │  - Actor Lifecycle: spawn, init, terminate                     │ │
-│  │  - Message Dispatch: async/sync routing                       │  │
+│  │  - Message Dispatch: sync calls, `!` casts                    │  │
 │  │  - State Management: Field maps with migration                │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
 │                              │ uses                                 │
 │  ┌───────────────────────────┴───────────────────────────────────┐  │
 │  │              CONCURRENCY CONTEXT (Erlang)                      │ │
-│  │  - Future/Promise: Async result handling                       │ │
+│  │  - Future/Promise: FFI-only future library                     │ │
 │  │  - Process Monitors: Lifecycle tracking                        │ │
 │  │  - Supervision: Restart strategies                             │ │
 │  └───────────────────────────────────────────────────────────────┘  │
@@ -164,7 +166,7 @@ A bounded context is an explicit boundary within which a domain model is defined
 │  ┌───────────────────────────────────────────────────────────────┐  │
 │  │              WORKSPACE CONTEXT (Erlang)                        │ │
 │  │  - Lifecycle: detached BEAM node, idle cleanup                │  │
-│  │  - Supervision: ActorSupervisor, SessionSupervisor            │  │
+│  │  - Supervision: SessionSupervisor                              │  │
 │  │  - Metadata: workspace_id, project_path, last_activity        │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
@@ -177,10 +179,10 @@ A bounded context is an explicit boundary within which a domain model is defined
 │  └───────────────────────────────────────────────────────────────┘  │
 │                                                                     │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │              BEAMTALK GLOBAL CONTEXT (Erlang)                  │ │
-│  │  - Façade over Workspace + Object System for user code        │  │
-│  │  - Runtime introspection: actors, modules, sessions           │  │
-│  │  - Project metadata: version, nodeName, projectPath           │  │
+│  │              FACADE CONTEXT (Erlang)                           │ │
+│  │  - Beamtalk: classes, help, version                           │  │
+│  │  - Workspace: sessions, bindings, load, flush                 │  │
+│  │  - Node: actors                                               │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -244,7 +246,7 @@ A shared vocabulary used consistently across team, code, and documentation. Term
 | Term | Definition | Context |
 |------|------------|---------|
 | **Actor** | BEAM process representing a Beamtalk object | ACTOR SYSTEM |
-| **Message Send** | Async or sync communication between actors | ACTOR SYSTEM |
+| **Message Send** | Synchronous call (default) or `!` cast between actors | ACTOR SYSTEM |
 | **Selector** | Method identifier (atom like `increment` or `'at:put:'`) | ACTOR SYSTEM |
 | **State Map** | Actor's field storage (Erlang map) | ACTOR SYSTEM |
 | **Self** | Actor's own reference (#beamtalk_object record) | ACTOR SYSTEM |
@@ -268,18 +270,18 @@ A shared vocabulary used consistently across team, code, and documentation. Term
 | **State Migration** | Transforming state for new code version | HOT RELOAD |
 | **code_change/3** | OTP callback for state migration | HOT RELOAD |
 | **REPL** | Read-Eval-Print Loop | REPL SESSION |
-| **Binding** | Variable name to value association (session-local, not persisted across reconnects) | REPL SESSION |
+| **Binding** | Variable name to value association (session-local; kept while the session is detached and resumable) | REPL SESSION |
 | **Evaluation** | Compile + load + execute expression in REPL session | REPL SESSION |
-| **Session** | Single REPL connection with its own bindings and eval counter; ephemeral | REPL SESSION |
+| **Session** | Single REPL connection with its own bindings and eval counter; detached, not destroyed, on disconnect | REPL SESSION |
 | **EvalRequest** | Protocol message requesting expression evaluation | REPL SESSION |
 | **EvalResponse** | Protocol message with result value, stdout output, warnings, status | REPL SESSION |
 | **ProtocolMessage** | JSON WebSocket frame following nREPL-inspired op/id/session schema | REPL SESSION |
 | **Workspace** | Long-lived detached BEAM node providing shared actors, modules, metadata | WORKSPACE |
-| **WorkspaceId** | Unique identifier for a workspace (SHA256 of project path or explicit name) | WORKSPACE |
+| **WorkspaceId** | Unique identifier for a workspace (first 12 hex characters of the SHA256 of the project path, or an explicit name) | WORKSPACE |
 | **ProjectPath** | Filesystem path of the project this workspace belongs to | WORKSPACE |
 | **IdleTimeout** | Inactivity period after which a workspace self-terminates (default 4 hours) | WORKSPACE |
 | **ActivityTimestamp** | Unix timestamp of last REPL, actor, or code-reload activity in the workspace | WORKSPACE |
-| **Beamtalk Global** | Runtime global object (analogous to `Smalltalk`) accessible in all sessions | BEAMTALK GLOBAL |
+| **Beamtalk** | Ordinary sealed class with a class-side API (analogous to `Smalltalk`): `allClasses`, `classNamed:`, `help:`, `version` | FACADE |
 
 ### Shared Terms (Cross-Context)
 
@@ -313,7 +315,7 @@ A shared vocabulary used consistently across team, code, and documentation. Term
 - `Comment`: Documentation and inline comments
 
 **Value Objects:**
-- `Span`: (start: usize, end: usize) - immutable source location
+- `Span`: (start: u32, end: u32) - immutable source location
 - `Identifier`: (name: EcoString, span: Span)
 - `Literal`: Integer, Float, String, Symbol, Array, Map
 - `Token`: (type: TokenType, text: EcoString, span: Span)
@@ -376,8 +378,7 @@ impl Parser {
   ModuleName` map plus its inverse, replacing the ad hoc re-derivations
   previously scattered across `beamtalk-cli`/`beamtalk-codegen`/`beamtalk-repl`/
   `beamtalk-compiler-port`. `ModuleName` (`Generated`/`Native`) and `PackageId`
-  (`Stdlib`/`Package`/`SingleFile`) are its value objects. Phase 1 only — no
-  consumer is wired to it yet; see ADR 0119 for the full design.
+  (`Stdlib`/`Package`/`SingleFile`) are its value objects. See ADR 0119 for the full design.
 
 **Domain Services:**
 - `NameResolver`: Resolves identifiers to bindings
@@ -424,22 +425,23 @@ impl BlockContextClassifier {
 
 **Class Kind Routing** (see [ADR 0007](ADR/0007-compilable-stdlib-with-primitive-injection.md)):
 
-The code generator routes class definitions through one of three paths based on class kind:
+The code generator routes class definitions through one of two paths based on class kind (`cg/driver.rs`):
 
 | Class Kind | Routing | Generated Code |
 |------------|---------|----------------|
-| **Actor** | `generate_actor_module()` | gen_server with `init/1`, `handle_call/3`, `handle_cast/3`, `spawn/0` |
-| **Value Type** | `generate_value_type_module()` | Map-backed with `new/0`, `new/1`, pure function methods |
-| **Primitive Type** | `generate_primitive_module()` | Method table only — no `new`, no state management |
+| **Actor** | `generate_actor_module()` | gen_server with `init/1`, `handle_call/3`, `handle_cast/2`, `spawn/0` |
+| **Everything else** (Value types, primitives) | `generate_value_type_module()` | Map-backed with `new/0`, `new/1`, pure function methods |
 
-Class kind is determined from compiled stdlib metadata: Primitive Types match a known set (Integer, String, etc.), Actors inherit from Actor, everything else is a Value Type.
+Supervisor subclasses and `native:` actors branch inside `generate_actor_module()`.
+
+Actors are the classes that inherit from `Actor`; every other class goes through the value-type path.
 
 **Aggregates:**
 
 #### 1. CompilationUnit (Aggregate Root)
 
 **Invariants:**
-- Every class generates exactly two modules (class + instance)
+- Every class file generates exactly one module (`bt@<package>@<file>`)
 - Generated module names must be valid Erlang atoms
 - All method arities must match selector keyword count
 
@@ -462,42 +464,11 @@ Class kind is determined from compiled stdlib metadata: Primitive Types match a 
 - `SelectorMangler`: Converts Beamtalk selectors to Erlang atoms (`'at:put:'`)
 - `DispatchCodegen`: Generates method dispatch logic
 - `StateCodegen`: Generates state map initialization
-- `FutureCodegen`: Generates async message send with future
 
 **Key Patterns:**
-- **Two-Module Pattern:** Each class → `beamtalk_<class>_class` + `beamtalk_<class>` (following Flavors)
-- **Dispatch Table:** Method map in state enables dynamic dispatch
+- **One Module per Class:** each class → one module `bt@<package>@<file>` holding the gen_server callbacks, `dispatch/4`, class-side functions and `__beamtalk_meta/0`
+- **Dispatch Clauses:** methods are clauses of the module's `dispatch/4`; `method_table/0` is a module function
 - **Self Record:** `#beamtalk_object{}` bundles class + pid for reflection
-
-**Example Domain Logic:**
-
-```rust
-impl CoreErlangGenerator {
-    fn generate_async_send(&self, receiver: Expr, selector: Selector, args: Vec<Expr>) -> ErlangExpr {
-        // Future creation
-        let future = ErlangExpr::call("beamtalk_future", "new", vec![]);
-        
-        // Extract pid from #beamtalk_object
-        let pid = ErlangExpr::call("erlang", "element", vec![
-            ErlangExpr::literal(4), // pid is 4th field
-            receiver.clone(),
-        ]);
-        
-        // Async cast
-        let cast = ErlangExpr::call("gen_server", "cast", vec![
-            pid,
-            ErlangExpr::tuple(vec![
-                ErlangExpr::atom(selector.to_atom()),
-                ErlangExpr::list(args),
-                future.clone(),
-            ]),
-        ]);
-        
-        // Return future
-        ErlangExpr::let_binding("Future", future, ErlangExpr::seq(vec![cast, future]))
-    }
-}
-```
 
 ### Standard Library Context
 
@@ -516,13 +487,13 @@ impl CoreErlangGenerator {
 
 **Relationships:**
 - **Consumes from:** Source Analysis Context (parsed AST from `stdlib/src/*.bt` files)
-- **Feeds into:** Code Generation Context (class metadata, three-kind routing, intrinsic bindings)
+- **Feeds into:** Code Generation Context (class metadata, actor / non-actor routing, intrinsic bindings)
 - **Collaborates with:** Object System Context (runtime dispatch modules execute the primitives)
 
 **Domain Services:**
-- `IntrinsicRegistry`: Maps intrinsic names to code generation functions (~35 entries)
+- `IntrinsicRegistry`: Maps intrinsic names to code generation functions (conceptual; implemented by `crates/beamtalk-codegen/src/core_erlang/intrinsics/`)
 - `StdlibCompiler`: Compiles `stdlib/src/*.bt` through the normal pipeline, producing class metadata
-- `ClassKindResolver`: Determines Actor / Value Type / Primitive from class name and superclass
+- `ClassKindResolver`: Determines Actor / non-Actor from the superclass chain
 
 **Key Invariant:** Every intrinsic name must resolve to exactly one code generation function. Unknown names are compile errors.
 
@@ -554,8 +525,7 @@ impl CoreErlangGenerator {
 - `HoverInfo`: (contents, documentation, span)
 
 **Repositories:**
-- `FileCache`: Map of path → CachedFile
-- `QueryCache`: Memoized query results (Salsa-style)
+- `FileData` map: per-file source, AST and diagnostics (`SimpleLanguageService`); there is no query cache
 
 #### 2. ProjectIndex (Aggregate Root)
 
@@ -582,7 +552,6 @@ impl CoreErlangGenerator {
 
 **Key Patterns:**
 - **Incremental Parsing:** Only re-parse changed files
-- **Query Caching:** Memoize expensive analysis results
 - **Lazy Evaluation:** Don't compute until queried
 - **Error Recovery:** Never block IDE on parse errors
 
@@ -615,11 +584,10 @@ impl LanguageService {
 
 **Purpose:** Offline package analysis shared by tooling (CLI, MCP) without pulling in CLI-only dependencies (BT-4689)
 
-**Crate:** `beamtalk-package` — a leaf crate below `beamtalk-cli` and `beamtalk-mcp`; depends on `beamtalk-core`, `beamtalk-project`, `beamtalk-language-service`, `beamtalk-lint` and `beamtalk-env`, never on `beamtalk-cli`.
+**Crate:** `beamtalk-package` — a leaf crate below `beamtalk-cli` and `beamtalk-mcp`; depends on `beamtalk-core`, `beamtalk-project`, `beamtalk-workspace`, `beamtalk-language-service`, `beamtalk-lint` and `beamtalk-env`, never on `beamtalk-cli`.
 
 **Modules:**
 - `manifest`: `beamtalk.toml` parsing and validation
-- `build_layout`: `_build/` path conventions
 - `dependency_classes`: best-effort, offline dependency class resolution
 - `ffi_type_registry` / `native_type_specs`: ADR 0075 FFI type resolution
 - `lint_pipeline` / `erlang_lint`: the analysis behind `beamtalk lint` and the MCP `lint`/`diagnostic_summary` tools
@@ -641,7 +609,7 @@ impl LanguageService {
 #### 1. Actor (Aggregate Root)
 
 **Invariants:**
-- State map must contain `'__class__'` and `'__methods__'` keys
+- State map contains `'__class_mod__'` and `'__shape_version__'`; methods are clauses of the module's `dispatch/4`
 - Actor pid must be valid and alive
 - Method arity must match selector keyword count
 - Self reference must match actor's actual class and pid
@@ -666,7 +634,7 @@ impl LanguageService {
 **Domain Services:**
 - `MessageDispatcher`: Routes selector to method implementation
 - `SuperDispatcher`: Walks class chain for super method
-- `ErrorIsolator`: Catches errors, converts to future rejections (from Flavors)
+- `ErrorIsolator`: Catches errors in synchronous sends and returns them to the caller (from Flavors)
 - `NameRegistry` (`beamtalk_actor_registry`): Named registration over OTP's local registry and `global` (ADR 0079, ADR 0126 §4): `register_name/2`, `spawnAs/2,3`, `spawnAsGlobal/2,3`, the reserved-name policy, pid → class / name lookups, and the `global` partition-heal conflict resolver. Not the `beamtalk_actor_registry` *process* (a node-wide actor tracker, `beamtalk_repl_actors`, deleted by ADR 0150), which only shares its name
 - `RemoteSpawner` (`beamtalk_actor_remote`): Remote spawn and lookup (ADR 0126 §3): the `erpc` origin entry points and their `*_target` functions that run on the peer node
 - `ActorFfi` (`beamtalk_actor_ffi`): The `(Erlang beamtalk_actor_ffi)` shims behind `stdlib/src/actor.bt` (`doSpawn*`, `registerAs:`, `named:`, `spawnOn:` and friends). The deferred-reply shims (`takeDeferredCall`, `ReplyTo`) stay in `beamtalk_actor`, next to the call-from machinery they read
@@ -674,9 +642,9 @@ impl LanguageService {
 
 **Key Patterns:**
 - **Process-per-Actor:** Each Beamtalk object is a BEAM process
-- **Error Isolation:** Errors don't crash the instance, returned to caller (Flavors pattern)
+- **Error Isolation:** for a synchronous send, an error in a method is returned to the caller and the actor keeps running (Flavors pattern); an error in a `!` cast terminates the actor (ADR 0134)
 - **Self Record:** Pass `#beamtalk_object{}` to methods for reflection
-- **Dual Dispatch Modes:** Async (cast + future) vs. Sync (call)
+- **Dual Dispatch Modes:** sync (`gen_server:call`, the default) vs. `!` cast (`gen_server:cast`, no reply)
 
 **Example Domain Logic:**
 
@@ -696,7 +664,7 @@ dispatch(Selector, Args, Self, State) ->
 
 ### Concurrency Context
 
-**Purpose:** Manage async communication via futures
+**Purpose:** The future library (`beamtalk_future`): FFI-only, since message sends are synchronous (ADR 0043)
 
 **Aggregates:**
 
@@ -742,7 +710,7 @@ dispatch(Selector, Args, Self, State) ->
 - **Mailbox as State:** Future state = message handling behavior
 - **Callback Registration:** Store callbacks as waiters
 - **Timeout Handling:** Send timeout messages to waiters
-- **Natural GC:** Futures garbage collected when no references remain
+- **Idle Timeout:** a settled future exits after 5 minutes without a message; a pending future nobody settles is rejected after 1 hour
 
 **Example Domain Logic:**
 
@@ -797,7 +765,7 @@ resolved(Value) ->
 - `MethodArity`: Number of arguments
 
 **Repositories:**
-- `ClassRegistry`: gen_server holding class map
+- `ClassRegistry` (`beamtalk_class_registry`): stateless lookup and hierarchy functions over the ETS class row (`beamtalk_class_metadata`, the single store for class facts, ADR 0158) and `pg`; each class also has one `beamtalk_object_class` process
 - (none for instances: live actors are found by scanning for the process marker, `beamtalk_actor_scan`; ADR 0150)
 
 **Domain Services:**
@@ -807,31 +775,17 @@ resolved(Value) ->
 - `InstanceTracker`: Enumerate live instances by scanning for the actor marker (`beamtalk_actor_scan`)
 
 **Key Patterns:**
-- **Centralized Registry:** Single gen_server for all class metadata
+- **Single Store:** the ETS class row is the one store for class facts (ADR 0158); class objects are tagged tuples `{Tag, Name, Pid}`
 - **Marker Scan for Instances:** Every actor's `init/1` writes a `'$beamtalk_actor'` process-dictionary marker; `allInstances` scans for it on demand (ADR 0150)
 - **No Per-Start Registration:** Nothing is written to a table or sent to a server when an actor starts, so there is nothing to clean up on termination
 
 **Example Domain Logic:**
 
 ```erlang
-%% Super method dispatch - walks inheritance chain
-find_and_invoke_super_method(ServerRef, Superclass, Selector, Args, State) ->
-    case lookup(ServerRef, Superclass) of
-        {ok, ClassInfo} ->
-            Methods = maps:get(methods, ClassInfo),
-            case maps:find(Selector, Methods) of
-                {ok, MethodInfo} ->
-                    invoke_method(MethodInfo, Args, State);
-                error ->
-                    %% Not in this class, try its superclass
-                    case maps:get(superclass, ClassInfo) of
-                        none -> {error, {method_not_found, Superclass, Selector}};
-                        NextSuper -> find_and_invoke_super_method(ServerRef, NextSuper, Selector, Args, State)
-                    end
-            end;
-        undefined ->
-            {error, {class_not_found, Superclass}}
-    end.
+%% Super method dispatch: starts at the immediate superclass of CurrentClass
+%% (beamtalk_dispatch:super/5), walking the hierarchy via the ETS class row
+beamtalk_dispatch:super(Selector, Args, Self, State, CurrentClass)
+    %% => {reply, Result, NewState} | {error, #beamtalk_error{}}
 ```
 
 ### Hot Reload Context
@@ -909,7 +863,7 @@ code_change(_OldVsn, State, #{module := Module}) when is_map(State) ->
 #### 1. WorkspaceMeta (Aggregate Root)
 
 **Invariants:**
-- Workspace ID is immutable once assigned (SHA256 of project path or explicit name)
+- Workspace ID is immutable once assigned (first 12 hex characters of the SHA256 of the project path, or an explicit name)
 - `last_activity` must be updated on every user interaction (session connect, actor spawn, code reload)
 - The live actor set is not tracked here: it comes from the actor scan (`beamtalk_workspace_actors:list/0`); `ActorSpawned` only bumps `last_activity`
 - `loaded_modules` tracks only modules loaded through the workspace bootstrap or REPL load ops
@@ -930,20 +884,20 @@ code_change(_OldVsn, State, #{module := Module}) when is_map(State) ->
 
 **Domain Services:**
 - `IdleMonitor` (`beamtalk_idle_monitor`): Periodic timer; calls `init:stop/0` if idle time exceeds `max_idle_seconds`. Started only in `workspace` mode — never in `run` or `release` mode (ADR 0125 §1.4); `auto_cleanup => false` disables it.
-- `ActorSupervisor` (`beamtalk_actor_sup`): `simple_one_for_one` supervisor for all user actors in the workspace; actors are `temporary` (no restart on crash by default)
+- `ActorSupervisor` (`beamtalk_actor_sup`): a `simple_one_for_one` supervisor that is started with the workspace but currently has no children. Actors started with `spawn` are unlinked, unsupervised processes; they outlive the session because nothing links them to it.
 - `SessionSupervisor` (`beamtalk_session_sup`): `simple_one_for_one` supervisor for REPL session shell processes; sessions are `temporary`
-- `WorkspaceBootstrap` (`beamtalk_workspace_bootstrap`): Startup logic — reads config, starts stdlib, initialises metadata
+- `WorkspaceBootstrap` (`beamtalk_workspace_bootstrap`): Owns the `bind:as:` user-bindings ETS table and activates compiled project modules at startup (dependency ebins, then `_build/dev/ebin/bt@*.beam`)
 - `Workspace` (`bt@stdlib@workspace` + `beamtalk_workspace_facade`): sealed, stateless class-side facade over the running workspace (ADR 0129); each call is guarded by `beamtalk_capability:require_workspace/1`
 
 **Key Patterns:**
 - **Node-per-Workspace:** Each workspace is a separate BEAM node (isolated code path, separate port/cookie)
 - **Self-Terminating Idle Monitor:** No external daemon needed; each node watches itself and calls `init:stop/0` when idle
-- **Process Monitors for Actor Tracking:** `WorkspaceMeta` monitors each supervised actor PID; cleans up registry on `DOWN` messages
+- **Actor Scan, Not Monitors:** `WorkspaceMeta` does not monitor actors; live actors come from `beamtalk_workspace_actors:list/0` (the actor scan)
 - **Debounced Metadata Persistence:** Disk writes are coalesced with a 2-second timer to avoid write storms during high-activity periods
 
 **Runtime Boundary (Customer-Supplier with Object System & Hot Reload):**
 
-Workspace is a *customer* of the Object System context and the Hot Reload context. All cross-context calls from workspace source files to runtime modules are routed exclusively through `beamtalk_runtime_api` (implemented in BT-1106) — the sole approved entry point. Workspace source files must **never** call internal runtime modules directly.
+Workspace is a *customer* of the Object System context and the Hot Reload context. New cross-context calls from workspace source files to runtime modules should go through `beamtalk_runtime_api` (implemented in BT-1106), the approved entry point. This is a goal, not an enforced rule: existing workspace code still calls internal runtime modules directly in many places (for example `beamtalk_repl_docs`, `beamtalk_repl_loader_activate`), and those calls remain.
 
 See `docs/development/erlang-guidelines.md` § Approved Cross-Context API for the full function mapping table.
 
@@ -951,11 +905,13 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API for th
 
 ```erlang
 %% Domain service: beamtalk_idle_monitor
-%% Periodically checks idle time and self-terminates
+%% Periodically checks idle time and self-terminates (simplified: the real
+%% check also requires no attached or running session and no unflushed
+%% ChangeLog edit)
 handle_info(check_idle, #state{enabled = true, max_idle_seconds = Max} = State) ->
     LastActivity = beamtalk_workspace_meta:get_last_activity(),
     IdleSeconds = erlang:system_time(second) - LastActivity,
-    case IdleSeconds > Max of
+    case IdleSeconds > Max andalso no_session_attached_or_running() andalso no_unflushed_edit() of
         true ->
             ?LOG_INFO("Workspace idle for ~p seconds, shutting down", [IdleSeconds]),
             init:stop();
@@ -982,7 +938,7 @@ handle_info(check_idle, #state{enabled = true, max_idle_seconds = Max} = State) 
 - Each session has a unique session ID assigned at connection time
 - Bindings map is consistent: variable names map to live values (dead PIDs are not automatically removed — this is intentional, matching Erlang shell semantics)
 - `eval_counter` is monotonically increasing; used to generate unique temp module names (`beamtalk_repl_eval_{N}`)
-- Sessions are ephemeral: when the WebSocket closes, the session process terminates and bindings are lost
+- When the last client disconnects the session is detached, not terminated: it stays resumable, bindings included, for the session idle period (default 4 hours). A client resumes it with `resume`, or joins with `join` (REPL `:join`, `beamtalk workspace attach --session`)
 
 **Entities:**
 - `SessionProcess` (`beamtalk_repl_shell`): gen_server owning session bindings, eval counter, module tracker, class source cache
@@ -996,30 +952,35 @@ handle_info(check_idle, #state{enabled = true, max_idle_seconds = Max} = State) 
 - `ClassSource`: `{ClassName :: binary(), Source :: string()}` — cached inline class source for method patching (BT-571)
 
 **Repositories:**
-- (None — sessions are ephemeral processes; bindings live only in process memory)
+- (None — bindings live in the session process's memory, which outlives a disconnect until the idle period ends)
 
 **Domain Services:**
 - `Evaluator` (`beamtalk_repl_eval`): Core domain service. Compiles expression via compiler port, loads bytecode, executes, captures stdout. Handles class definitions, method patches, and module lifecycle separately from plain expression evaluation.
 - `BindingManager` (`beamtalk_repl_state`, `beamtalk_repl_ops_session`): Get/set/clear bindings. Injects bindings into compiled module before execution; extracts new bindings after.
-- `ProtocolHandler` (`beamtalk_repl_protocol`): Encodes/decodes JSON WebSocket frames. Detects legacy vs. nREPL-style format. Routes ops to operation handlers.
+- `ProtocolHandler` (`beamtalk_repl_protocol`): Encodes/decodes JSON WebSocket frames in the nREPL-style op/id/session format (the pre-0.5.0 legacy format is gone). Routes ops to operation handlers via `beamtalk_repl_op_table`.
 - `IoCapture` (`beamtalk_io_capture`): Intercepts `io:format` and `io:put_chars` calls during evaluation; forwards chunks to streaming subscriber for real-time output delivery (BT-696).
-- `ModuleTracker` (`beamtalk_repl_modules`): Tracks which modules were loaded in this session, their source files, and load timestamps. Used by `modules` and `unload` ops.
+- `ModuleTracker` (`beamtalk_repl_modules`): Tracks which modules were loaded in this session, their source files, and load timestamps. Used by the `unload` op.
 - `ActorScan` (`beamtalk_actor_scan`): Finds the live actors by scanning processes for the actor marker (pid → class). Used by `actors`, `inspect`, `kill` ops. There is no actor registry process (ADR 0150).
 
 **Operation Handlers (Domain Services):**
-- `OpsEval` (`beamtalk_repl_ops_eval`): `eval`, `show-codegen`, `stdin`
-- `OpsSession` (`beamtalk_repl_ops_session`): `close`, `health`, `sessions`, `shutdown`
-- `OpsLoad` (`beamtalk_repl_ops_load`): `load-file`, `load-source`, `reload`
-- `OpsActors` (`beamtalk_repl_ops_actors`): `actors`, `inspect`, `kill`
-- `OpsDev` (`beamtalk_repl_ops_dev`): `test`, `test-all`, `describe`, `health`, `shutdown`
-- `Docs` (`beamtalk_repl_docs`): `info`, `complete`, `docs`
+`beamtalk_repl_op_table` is the authoritative list of ops; this is a summary by handler module:
+- `OpsEval` (`beamtalk_repl_ops_eval`): `eval`
+- `WsHandler` (`beamtalk_ws_handler`): `stdin`, `run-entry`, `subscribe-logs`, `unsubscribe-logs`
+- `OpsSession` (`beamtalk_repl_ops_session`): `sessions`, `close`, `health`, `shutdown`
+- `OpsLoad` (`beamtalk_repl_ops_load`): `load-source`, `load-project`, `unload`, `save-native-source`, `save-section`
+- `OpsEdit` (`beamtalk_repl_ops_edit`): `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` (edits go through the single owner of live-image edits, ADR 0157)
+- `OpsState` (`beamtalk_repl_ops_state`): `flush`, `changes`, `info`
+- `OpsActors` (`beamtalk_repl_ops_actors`): `interrupt`, `actors`, `inspect`, `kill`
+- `OpsDev` (`beamtalk_repl_ops_dev`): `complete`, `hover`, `diagnostics`, `show-codegen`, `test`, `test-all`, `describe`, `methods`, `list-classes`, and others
+- Further handlers for `browse-*`, `git-*`, process, navigation and performance ops
+- `Docs` (`beamtalk_repl_docs`): formatting helpers only (`format_class_docs/1`, `format_method_doc/2`, ...); there is no `docs` op
 
 **Key Patterns:**
-- **Ephemeral Sessions:** Session process dies when WebSocket closes; actors spawned during session continue in `ActorSupervisor`
+- **Detached Sessions:** the session survives a WebSocket close and can be resumed; actors spawned during the session are unlinked processes and continue regardless
 - **Eval Counter Isolation:** Each expression compiles to a unique temp module name, preventing collisions across concurrent sessions
 - **Streaming Output:** IoCapture intercepts stdout during eval and forwards chunks to the WebSocket handler before the final response (BT-696)
 - **Stdin Blocking:** Eval can suspend waiting for `stdin` op from client; handled via process mailbox (BT-698)
-- **Anti-Corruption Layer:** REPL never calls `gen_server:cast/call` on actor PIDs directly; routes through workspace-level ActorSupervisor and class registry APIs
+- **Anti-Corruption Layer:** REPL never calls `gen_server:cast/call` on actor PIDs directly; routes through the workspace actor scan and class registry APIs
 
 **Example Domain Logic:**
 
@@ -1080,7 +1041,7 @@ do_eval(Expression, State, Subscriber) ->
 | `Beamtalk version` | Version string | Runtime app env |
 | `Beamtalk releaseInfo` | Release provenance Dictionary | `beamtalk_release` |
 | `Workspace isAvailable` | Boolean | `beamtalk_capability` |
-| `Node current actors` | `Result` of live actors | Runtime actor registry (node facts live on `Node`, not `Beamtalk`) |
+| `Node current actors` | `Result` of live actors | The actor scan (`beamtalk_actor_scan`; node facts live on `Node`, not `Beamtalk`) |
 
 **Key Patterns:**
 - **Façade over Multiple Contexts:** the facades hide the Workspace, Object System and Actor System contexts behind a few classes; callers don't need to know which gen_server to query
@@ -1092,7 +1053,7 @@ do_eval(Expression, State, Subscriber) ->
 ```beamtalk
 Beamtalk allClasses           // => #(Counter, Logger, Actor, Object, ...)
 Beamtalk classNamed: #Counter // => Counter
-Beamtalk version              // => '0.8.0'
+Beamtalk version              // => "0.9.0"
 Workspace isAvailable         // => true (in a workspace), false under `beamtalk test`
 ```
 
@@ -1110,8 +1071,8 @@ These concerns span multiple bounded contexts:
 |---------|----------|-----------|
 | COMPILER | Result types (`Result<T, E>`) | Rust idiomatic, explicit error handling |
 | LANGUAGE SERVICE | Diagnostic collection | IDE needs all errors, not just first |
-| ACTOR SYSTEM | Error isolation + rejection | Actors don't crash, errors returned to caller |
-| FUTURE | Rejection state | Async errors propagate via future rejection |
+| ACTOR SYSTEM | Error isolation | Synchronous sends return errors to the caller and the actor lives; an error in a `!` cast terminates the actor |
+| FUTURE | Rejection state | FFI futures reject with the error reason |
 
 **Domain Service:** `ErrorFormatter` - consistent error messages across contexts
 
@@ -1123,8 +1084,8 @@ These concerns span multiple bounded contexts:
 |---------|-----------|-------------|
 | COMPILER | `tracing` crate | Parse errors, codegen steps |
 | LANGUAGE SERVICE | `tracing` | Query times, cache hits/misses |
-| ACTOR SYSTEM | `error_logger` | Actor crashes, DNU calls |
-| HOT RELOAD | `error_logger` | Code upgrades, migration failures |
+| ACTOR SYSTEM | OTP `logger` | Actor crashes, DNU calls |
+| HOT RELOAD | OTP `logger` | Code upgrades, migration failures |
 
 **Domain Event:** `CodeUpgradeCompleted` - notify observers of successful reload
 
@@ -1136,7 +1097,6 @@ These concerns span multiple bounded contexts:
 - REPL Expression: < 100ms (REPL → COMPILER → ACTOR)
 
 **Metrics:**
-- Query cache hit rate (LANGUAGE SERVICE)
 - Parse time per file size (COMPILER)
 - Actor spawn rate (ACTOR SYSTEM)
 - Future completion rate (CONCURRENCY)
@@ -1151,10 +1111,10 @@ These concerns span multiple bounded contexts:
 | SEMANTIC ANALYSIS | Example tests | Name resolution, type checking |
 | CODE GENERATION | Snapshot tests | Core Erlang output stability |
 | ACTOR SYSTEM | Unit tests (EUnit) | Message dispatch, error isolation |
-| CONCURRENCY | Property tests (PropEr) | Future state machine invariants |
+| CONCURRENCY | EUnit | Future state machine invariants |
 | HOT RELOAD | Integration tests | State migration correctness |
 
-**Snapshot Testing:** `test-package-compiler/` directory contains expected Core Erlang outputs
+**Snapshot Testing:** `test-package-compiler/` contains parser and semantic snapshots and targeted assertions on individual generated functions (no whole-file Core Erlang snapshots, BT-6050)
 
 ---
 
@@ -1188,7 +1148,7 @@ Domain events represent significant occurrences in the system. They enable loose
 | `WorkspaceStarted` | WorkspaceId, ProjectPath, Port | Node startup complete | Monitoring |
 | `WorkspaceStopped` | WorkspaceId, Reason | `init:stop/0` called | Monitoring |
 | `WorkspaceIdleTimeout` | WorkspaceId, IdleSeconds | Idle limit exceeded | (triggers WorkspaceStopped) |
-| `ModuleLoaded` | ModuleName, SourcePath | `load-file` or `load-source` op | WORKSPACE (register module) |
+| `ModuleLoaded` | ModuleName, SourcePath | `load-source`, `load-project` or `reload-file` op | WORKSPACE (register module) |
 | `ModuleUnloaded` | ModuleName | `unload` op or class redefinition | WORKSPACE (deregister module) |
 
 **Event Flow Example: File Save → Hot Reload**
@@ -1223,25 +1183,19 @@ Domain events represent significant occurrences in the system. They enable loose
 
 **Status:** Accepted
 
-### ADR-2: Two Modules per Class (Flavors Pattern)
+### ADR-2: Two Modules per Class (Flavors Pattern) — Superseded
 
 **Context:** Need to decide module generation strategy
 
-**Decision:** Generate two modules per class:
-- `beamtalk_<class>_class` - Class metadata (superclass, methods, ivars)
-- `beamtalk_<class>` - Instance gen_server implementation
+**Original decision:** two modules per class, `beamtalk_<class>_class` (metadata) and `beamtalk_<class>` (instance gen_server).
 
-**Rationale:**
-- Separates class-level (static) from instance-level (dynamic) concerns
-- Abstract classes skip instance module generation (optimization)
-- Follows proven LFE Flavors pattern
-- Enables class introspection without spawning instance
+**Current state:** superseded. One module per class file is generated, named `bt@<file>` / `bt@<package>@<path>` / `bt@stdlib@<name>` (`ClassModuleRegistry`); it holds the gen_server callbacks, `dispatch/4`, class-side functions and `__beamtalk_meta/0`. Class facts live in the ETS class row (ADR 0158).
 
-**Status:** Accepted
+**Status:** Superseded
 
 ### ADR-3: Process-per-Future
 
-**Context:** Need async result representation for async-first message sending
+**Context:** Need a result handle for the FFI future library (message sends themselves are synchronous, ADR 0043)
 
 **Decision:** Each future is a lightweight BEAM process (~2KB)
 
@@ -1251,7 +1205,7 @@ Domain events represent significant occurrences in the system. They enable loose
 
 **Rationale:**
 - BEAM processes are cheap enough (millions possible)
-- Natural garbage collection (future dies when unreferenced)
+- Idle timeout ends a future (a settled future exits after 5 minutes without a message)
 - Isolation (future crash doesn't affect actors)
 - Simple implementation (state machine via receive loop)
 
@@ -1261,7 +1215,7 @@ Domain events represent significant occurrences in the system. They enable loose
 
 **Context:** Should actor crashes propagate to caller?
 
-**Decision:** Actors catch errors and return them to caller via future rejection or error tuple
+**Decision:** For a synchronous send, the actor catches the error and returns it to the caller; for a `!` cast there is no caller, so the error terminates the actor (ADR 0134)
 
 **Rationale:**
 - Prevents cascading failures
@@ -1319,7 +1273,7 @@ Domain events represent significant occurrences in the system. They enable loose
 - Single code path for compilation and IDE queries
 - Incremental parsing and caching built-in from day one
 - Error recovery is mandatory, not optional
-- Query-based architecture (Salsa-style)
+- Query-based architecture (Salsa-style) is not implemented; the language service uses per-file caching
 - Sub-100ms response times feasible
 
 **Status:** Accepted (see Principle 13 in beamtalk-principles.md)
@@ -1340,7 +1294,7 @@ This DDD model provides:
 
 - **Live Programming** is the core differentiator (not just compilation)
 - **Actor System** bridges Smalltalk objects and BEAM processes elegantly
-- **Futures/Concurrency** enable async-first without blocking actors
+- **Futures/Concurrency** are an FFI-only library; message sends are synchronous by default
 - **Object System** provides Smalltalk semantics on BEAM primitives
 - **Hot Reload** leverages BEAM's native code upgrade capabilities
 - **Two subsystems** (Rust compiler + Erlang runtime) with clear boundaries
