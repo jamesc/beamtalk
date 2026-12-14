@@ -26,6 +26,7 @@ use beamtalk_core::ast::{
     ClassDefinition, Expression, Literal, MessageSelector, MethodDefinition, Module,
     ParameterDefinition, ProtocolMethodSignature, TypeAnnotation, WellKnownSelector,
 };
+use beamtalk_core::doc_extract::strip_skip_markers;
 use beamtalk_core::unparse::unparse_method_display_signature;
 
 impl CoreErlangGenerator {
@@ -190,20 +191,24 @@ impl CoreErlangGenerator {
 
             // Class-level doc comment
             let class_doc_value: Document<'static> = if let Some(ref doc) = class.doc_comment {
-                leaf::binary_lit(doc)
+                leaf::binary_lit(strip_skip_markers(doc))
             } else {
                 Document::Str("'none'")
             };
 
             // Method-level doc comments
             let method_docs_doc = Self::build_selector_map_filtered(&instance_methods, |m| {
-                m.doc_comment.as_ref().map(|doc| leaf::binary_lit(doc))
+                m.doc_comment
+                    .as_ref()
+                    .map(|doc| leaf::binary_lit(strip_skip_markers(doc)))
             });
 
             // Class method doc comments
             let class_method_docs_doc =
                 Self::build_selector_map_filtered(&class_method_refs, |m| {
-                    m.doc_comment.as_ref().map(|doc| leaf::binary_lit(doc))
+                    m.doc_comment
+                        .as_ref()
+                        .map(|doc| leaf::binary_lit(strip_skip_markers(doc)))
                 });
 
             // Value-type auto-accessors (slot getters, `with*:` copy-
@@ -786,7 +791,7 @@ impl CoreErlangGenerator {
 
             // Build doc value — propagate doc comments to runtime for protocol class objects
             let doc_doc: Document<'static> = if let Some(ref doc) = protocol.doc_comment {
-                leaf::binary_lit(doc)
+                leaf::binary_lit(strip_skip_markers(doc))
             } else {
                 Document::Str("'none'")
             };

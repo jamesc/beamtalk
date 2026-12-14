@@ -368,6 +368,11 @@ enum Command {
         #[arg(long)]
         skip_budget: Option<String>,
 
+        /// Judge every line of the skip budget, not only those under the given paths: for the
+        /// full run that owns the budget file, so a line for a page no longer run fails
+        #[arg(long, requires = "skip_budget")]
+        full_budget: bool,
+
         /// Read the `///` doc comments of `.bt` files instead of Markdown pages (BT-6176):
         /// only blocks with a `// =>` line are examples, each in a session of its own
         #[arg(long)]
@@ -888,6 +893,7 @@ fn dispatch_command(
         Command::TestDocs {
             paths,
             skip_budget,
+            full_budget,
             doc_comments,
             fixtures,
             flags,
@@ -895,6 +901,7 @@ fn dispatch_command(
             env,
             &paths,
             skip_budget.as_deref(),
+            full_budget,
             doc_comments,
             fixtures.as_deref(),
             &flags.into(),
