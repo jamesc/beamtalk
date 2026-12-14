@@ -69,11 +69,15 @@ TestCase subclass: WritingFoldDnuOverrideTest
   // while Integer is the one stdlib class defining these. If this fails, the
   // loop must stand in for the new method (see BT-5235).
   testOnlyIntegerDefinesCountedLoopSelectors =>
+    // BT-6157: test the cheap selector membership first. `sourceFile` resolves
+    // the class's source path against the filesystem, so asking it of every
+    // loaded class (hundreds in a full BUnit run) blew the 30 s test timeout on
+    // a loaded macOS runner. Only the few definers need the `sourceFile` check.
     definers := Object allSubclasses
       select: [:c |
-        c sourceFile isNil and: [
-          (c includesSelector: #to:do:) or: [c includesSelector: #to:by:do:]
-        ]
+        ((c includesSelector: #to:do:) or: [
+          c includesSelector: #to:by:do:
+        ]) and: [c sourceFile isNil]
       ]
     self assert: (definers reject: [:c |
       c == Integer or: [c inheritsFrom: Integer]
