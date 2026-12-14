@@ -151,11 +151,9 @@ ADR 0032: Returns a proper #beamtalk_object{} instead of a bare atom,
 fixing the inconsistency where `Counter class` returned an object but
 `Counter superclass` returned an atom.
 
-Uses __beamtalk_meta/0 when available; falls back to the
-deadlock-safe metadata lookup (`beamtalk_object_class_read:superclass_safe/1`)
-for dynamic classes created via beamtalk_class_builder — the same
-ETS source `beamtalk_class_dispatch` reads, instead of a separate
-`gen_server:call` that could disagree with it mid-reload.
+Reads the class row (`row_fact/2`, ADR 0158) — the same ETS source
+`beamtalk_class_dispatch` reads, with no `gen_server:call` that could disagree
+with it mid-reload. Not `__beamtalk_meta/0`, which is frozen at compile time.
 """.
 -spec classSuperclass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 classSuperclass(Self) ->
@@ -216,8 +214,8 @@ Return the local method selectors of the receiver (non-inherited).
 Returns only methods defined directly in this class, not inherited ones.
 Full chain walk for all methods is implemented in Behaviour.methods (pure Beamtalk).
 
-Uses __beamtalk_meta/0 when available; falls back to the published class metadata (no class-process call, BT-3826)
-for dynamic classes created via beamtalk_class_builder.
+Reads the class row (`row_fact/2`, ADR 0158), so a method installed or removed
+on the live class is seen (BT-6234); `__beamtalk_meta/0` is not consulted.
 
 When called on a metaclass object (Foo class methods), returns
 user-defined class methods instead of instance methods.
@@ -284,8 +282,7 @@ classAllSuperclasses(Self) ->
 -doc """
 Return all method selectors understood by instances (full inheritance chain).
 
-Uses __beamtalk_meta/0 at each hierarchy level when available;
-falls back to the published class metadata for dynamic classes (BT-3826).
+Reads the class row (`row_fact/2`) at each hierarchy level (BT-6234).
 
 When called on a metaclass object (Foo class allMethods), walks
 the hierarchy collecting user-defined class methods at each level instead
@@ -573,8 +570,7 @@ reached_through_collection(ClassName, Selector) ->
 -doc """
 Return all field names including inherited, in slot order.
 
-Uses __beamtalk_meta/0 at each hierarchy level when available;
-falls back to the published class metadata for dynamic classes (BT-3826).
+Reads the class row (`row_fact/2`) at each hierarchy level (BT-6234).
 """.
 -spec classAllFieldNames(beamtalk_class_object:t()) -> [atom()].
 classAllFieldNames(Self) ->
@@ -708,11 +704,9 @@ Full chain walk for `canUnderstand:` is implemented in pure Beamtalk
 When called on a metaclass object, checks class methods instead
 of instance methods.
 
-Uses __beamtalk_meta/0 fast path when available — mirrors the
-fast path already in `classLocalMethods/1` and avoids a gen_server
-round-trip per call, which matters for the bulk iteration done by
-`SystemNavigation implementorsOf:`. Falls back to the published class metadata for dynamic
-classes built via ClassBuilder.
+Reads the class row (`row_fact/2`): message-free, which matters for the bulk
+iteration done by `SystemNavigation implementorsOf:`, and current after a live
+install or removal (BT-6234).
 """.
 -spec classIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
 classIncludesSelector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
@@ -720,26 +714,39 @@ classIncludesSelector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
     %% and the row's class selectors list it.
     lists:member(Selector, row_fact(class_selectors, ClassPid));
 classIncludesSelector(Self, Selector) ->
-    compiled_includes_selector(Self, Selector).
+    lists:member(Selector, row_fact(instance_selectors, beamtalk_class_object:pid(Self))).
 
-%% The class's local method table, read from the row (`row_fact/2`). Excludes a
-%% class-side runtime fun (ADR 0084): the refactor operations use this to ask
-%% whether there is a compiled method to recompile away, which a runtime fun is
-%% not.
+%% Does the class's *compiled source* define `Selector`? The refactor operations
+%% (`removeSelector:`, `renameSelector:to:`) ask this to decide whether there is a
+%% method to recompile away, which a runtime fun (ADR 0084 `put_class_method`,
+%% `put_method`) is not: it has no source. So the answer is the row (a selector
+%% the class no longer lists is not compiled, whatever a stale module meta says)
+%% narrowed to what the module's `__beamtalk_meta/0` lists. A class with no meta
+%% (ClassBuilder) has no compiled source on the class side, where a runtime fun is
+%% the only way in, so it answers from the row minus runtime funs.
 -spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
 compiled_includes_selector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
     lists:member(Selector, row_fact(class_selectors, ClassPid)) andalso
-        not beamtalk_refactor_support:has_runtime_class_fun(
-            beamtalk_object_class_read:class_name_safe(ClassPid), Selector
-        );
+        case meta_for_module(beamtalk_object_class:module_name_safe(ClassPid)) of
+            {ok, Meta} ->
+                maps:is_key(Selector, maps:get(class_method_info, Meta, #{}));
+            not_available ->
+                not beamtalk_refactor_support:has_runtime_class_fun(
+                    beamtalk_object_class_read:class_name_safe(ClassPid), Selector
+                )
+        end;
 compiled_includes_selector(Self, Selector) ->
-    lists:member(Selector, row_fact(instance_selectors, beamtalk_class_object:pid(Self))).
+    ClassPid = beamtalk_class_object:pid(Self),
+    lists:member(Selector, row_fact(instance_selectors, ClassPid)) andalso
+        case meta_for_module(beamtalk_object_class:module_name_safe(ClassPid)) of
+            {ok, Meta} -> maps:is_key(Selector, maps:get(method_info, Meta));
+            not_available -> true
+        end.
 
 -doc """
 Return the names of fields declared in this class (not inherited).
 
-Uses __beamtalk_meta/0 when available; falls back to the published class metadata (BT-3826)
-for dynamic classes created via beamtalk_class_builder.
+Reads the class row (`row_fact/2`, ADR 0158).
 """.
 -spec classFieldNames(beamtalk_class_object:t()) -> [atom()].
 classFieldNames(Self) ->

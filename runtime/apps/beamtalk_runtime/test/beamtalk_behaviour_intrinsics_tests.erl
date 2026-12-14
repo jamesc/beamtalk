@@ -1658,6 +1658,42 @@ reflection_agrees_with_row_test_() ->
                 end
             )
         end),
+        %% The refactor operations ask "is there compiled source for this
+        %% selector?": a runtime fun is not, a compiled method shadowed by a
+        %% runtime fun still is, a selector the row dropped is not.
+        ?_test(begin
+            with_meta_class(
+                'BTAgreeCompiled',
+                bt_agree_compiled_mod,
+                #{
+                    method_info => #{'inst' => #{arity => 0}},
+                    class_method_info => #{'shadowed' => #{arity => 0}}
+                },
+                #{'inst' => #{arity => 0}},
+                none,
+                fun(Pid, Obj, _Name) ->
+                    Meta = beamtalk_class_object:to_meta(Obj),
+                    ok = beamtalk_object_class:put_method(Pid, 'runtimeInst', fun(_, _) -> 1 end),
+                    ok = beamtalk_object_class:put_class_method(Pid, 'runtimeCls', fun(_) -> 2 end),
+                    ok = beamtalk_object_class:put_class_method(Pid, 'shadowed', fun(_) -> 3 end),
+                    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, 'inst')),
+                    ?assertNot(
+                        beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, 'runtimeInst')
+                    ),
+                    ?assert(
+                        beamtalk_behaviour_intrinsics:compiled_includes_selector(Meta, 'shadowed')
+                    ),
+                    ?assertNot(
+                        beamtalk_behaviour_intrinsics:compiled_includes_selector(Meta, 'runtimeCls')
+                    ),
+                    %% ... while reflection sees every one of them.
+                    ?assert(
+                        beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, 'runtimeInst')
+                    ),
+                    ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, 'runtimeCls'))
+                end
+            )
+        end),
         %% A runtime class-side fun shows on the metaclass in every view.
         ?_test(begin
             with_meta_class(
