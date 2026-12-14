@@ -478,11 +478,17 @@ on:
 permissions:
   contents: write
 
+# One release at a time per repository; a second waits rather than cancels.
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
   release:
     uses: jamesc/beamtalk/.github/workflows/package-release.yml@package-release-v1
     with:
-      ref: ${{ inputs.ref }}
+      # Empty on a push, so name the pushed commit explicitly.
+      ref: ${{ inputs.ref || github.sha }}
       dry-run: ${{ inputs.dry-run == true }}
       resume: ${{ inputs.resume == true }}
       tooling-ref: package-release-v1
