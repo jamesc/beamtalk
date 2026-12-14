@@ -45,7 +45,7 @@ abstract nil subclass: ProtoObject
   /// ## Examples
   /// ```beamtalk
   /// 1 =:= 1             // => true
-  /// 1 =:= 1.0           // => false (strict — different types)
+  /// 1 =:= 1.0           // => false  // strict — different types
   /// (Dictionary new) =:= #{}   // => true
   /// ```
   =:= other :: ProtoObject -> Boolean => @intrinsic "=:="
@@ -54,7 +54,7 @@ abstract nil subclass: ProtoObject
   ///
   /// ## Examples
   /// ```beamtalk
-  /// 1 =/= 1.0           // => true (strict — different types)
+  /// 1 =/= 1.0           // => true  // strict — different types
   /// 1 =/= 1             // => false
   /// ```
   =/= other :: ProtoObject -> Boolean => @intrinsic "=/="

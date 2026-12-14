@@ -8,6 +8,7 @@
 /// Instances are created by TestRunner — not constructed directly by users.
 ///
 /// ## Examples
+/// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
 /// ```beamtalk
 /// result := TestRunner runAll
 /// result hasPassed    // => true or false
@@ -19,6 +20,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// Number of test methods that passed.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result passed      // => 5
   /// ```
@@ -27,6 +29,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// Number of test methods that failed or raised an error.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result failed      // => 0
   /// ```
@@ -35,6 +38,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// Number of test methods that were skipped.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result skipped     // => 0
   /// ```
@@ -43,6 +47,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// Total number of test methods that were run.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result total       // => 5
   /// ```
@@ -51,6 +56,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// Wall-clock duration of the test run in seconds.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result duration    // => 0.123
   /// ```
@@ -60,6 +66,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// `name` (String) and `error` (String).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result failures    // => #()
   /// ```
@@ -70,6 +77,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// True if all tests passed (i.e. `failed` is zero).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result hasPassed   // => true
   /// ```
@@ -78,6 +86,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// Human-readable summary line.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result summary     // => "5 tests, 5 passed (0.1s)"
   /// ```
@@ -86,6 +95,7 @@ typed Object subclass: TestResult native: beamtalk_test_runner
   /// Developer-readable representation of the result.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `result` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// result printString // => "TestResult(5 tests, 5 passed (0.1s))"
   /// ```

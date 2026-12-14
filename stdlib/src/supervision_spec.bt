@@ -31,6 +31,7 @@ type ShutdownTimeout = Integer | #infinity | #brutalKill
 /// See ADR 0059 for the full design.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: `DatabasePool` is a placeholder class, not defined in the example -->
 /// ```beamtalk
 /// DatabasePool supervisionSpec
 ///     // => SupervisionSpec(id: nil, actorClass: DatabasePool, restart: #temporary, args: nil)

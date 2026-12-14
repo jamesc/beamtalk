@@ -137,5 +137,6 @@ recipes = [
   "run-test-examples",
   "run-build-examples",
   "run-test-learn",
+  "run-test-stdlib-docs",
   "run-test-hermetic-home",
 ]

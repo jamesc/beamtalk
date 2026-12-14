@@ -68,6 +68,7 @@ sealed typed Object subclass: AnnouncementNavigation
   /// as immutable `SubscriptionNode` records. Re-call to refresh.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
   /// ```beamtalk
   /// AnnouncementNavigation default subscriptions   // => #(#SubscriptionNode<...>, ...)
   /// ```

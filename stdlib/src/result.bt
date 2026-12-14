@@ -10,9 +10,9 @@
 ///
 /// ## Constructors
 /// ```beamtalk
-/// Result ok: 42               // => a successful Result holding 42
-/// Result error: #file_not_found   // => a failed Result
-/// Result tryDo: [expr]         // => wraps exception-raising code
+/// Result ok: 42               // => Result ok: 42
+/// Result error: #file_not_found   // => Result error: #file_not_found
+/// // Result tryDo: [expr] wraps exception-raising code
 /// ```
 ///
 /// ## Combinators
@@ -76,8 +76,8 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// Result tryDo: [42]                          // => Result ok: 42
-  /// Result tryDo: [Exception signal: "oops"]   // => Result error: <Exception>
-  /// Result tryDo: [(File readAll: "missing.txt") unwrap] // => Result error: <Exception>
+  /// Result tryDo: [Exception signal: "oops"]   // => Result error: oops
+  /// Result tryDo: [(File readAll: "missing.txt") unwrap] // => Result error: File 'readAll:': file not found_  // _ is the rest: a hint line
   /// ```
   class tryDo: block :: Block(T) -> Result(T, Exception) => self delegate
 
@@ -89,7 +89,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// Result fromTuple: {#ok, 42}       // => Result ok: 42
-  /// Result fromTuple: {#error, #oops} // => Result error: ...
+  /// Result fromTuple: {#error, #oops} // => Result error: oops
   /// ```
   class fromTuple: tuple :: Tuple -> Result(T, E) => self delegate
 
@@ -122,7 +122,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// (Result ok: 42) value     // => 42
-  /// (Result error: #x) value  // => Error: Cannot access 'value' on Result error — use valueOr:, ifOk:ifError:, or unwrap
+  /// (Result error: #x) value  // => ERROR: Cannot access 'value' on Result error — use valueOr:, ifOk:ifError:, or unwrap
   /// ```
   value -> T =>
     self.isOk
@@ -137,8 +137,8 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Result error: #x) error  // => #x
-  /// (Result ok: 42) error     // => Error: Cannot access 'error' on Result ok — use ifOk:ifError: or mapError:
+  /// (Result error: #x) error  // => x
+  /// (Result ok: 42) error     // => ERROR: Cannot access 'error' on Result ok — use ifOk:ifError: or mapError:
   /// ```
   error -> E =>
     self.isOk
@@ -177,7 +177,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// (Result ok: 42) unwrap         // => 42
-  /// (Result error: #x) unwrap      // => Error: unwrap called on Result error: #x
+  /// (Result error: #x) unwrap      // => ERROR: unwrap called on Result error: #x
   /// ```
   unwrap -> T =>
     self.isOk ifTrue: [self.okValue] ifFalse: [self unwrapError: self.errReason]
@@ -243,7 +243,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// (Result ok: 42) ifError: [:e | 0]             // => Result ok: 42
-  /// (Result error: #oops) ifError: [:e | e]        // => #oops
+  /// (Result error: #oops) ifError: [:e | e]        // => oops
   /// chain := (Result ok: 1) andThen: [:v | Result error: #fail].
   /// chain ifError: [:_ | "handled"]                // => "handled"
   /// ```
