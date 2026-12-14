@@ -240,9 +240,10 @@ term_to_json_number_list_test() ->
     ?assertEqual([1, 2, 3], beamtalk_repl_json:term_to_json([1, 2, 3])).
 
 term_to_json_string_test() ->
-    %% Printable lists are converted to binaries
-    Result = beamtalk_repl_json:term_to_json("hello"),
-    ?assertEqual(<<"hello">>, Result).
+    %% BT-6223: an Erlang list is a Beamtalk List, never text; only a binary
+    %% is a String. A printable-range List of Integers stays a List.
+    ?assertEqual([104, 101, 108, 108, 111], beamtalk_repl_json:term_to_json("hello")),
+    ?assertEqual(<<"\"hello\"">>, beamtalk_repl_json:term_to_json(<<"hello">>)).
 
 term_to_json_pid_alive_test() ->
     Pid = spawn(fun() ->
