@@ -31,7 +31,7 @@
 /// view at: #x put: 99          // => 99  // session-local write, deferred
 /// view at: #x                  // => 99
 /// view includesKey: #x         // => true
-/// view keys                    // => #(x, view)  // `view` is bound in this session too
+/// view keys                    // => #(#x, #view)  // `view` is bound in this session too
 /// view removeKey: #x           // => nil
 /// Workspace bindings at: #Transcript   // => nil  // only user-registered bindings
 /// ```
