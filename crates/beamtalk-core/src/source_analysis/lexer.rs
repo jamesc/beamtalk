@@ -2424,6 +2424,39 @@ mod tests {
         );
     }
 
+    /// BT-6247: the Erlang runtime prints a Symbol as `#foo` or `#'foo bar'`
+    /// (`beamtalk_primitive:print_string/1`). This asserts the same fixture, so
+    /// its spelling always lexes back as that one symbol, and a name is marked
+    /// bare exactly when its bare spelling does.
+    #[test]
+    fn symbol_spelling_matches_runtime_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../runtime/apps/beamtalk_runtime/test/fixtures/symbol_spelling_conformance.json",
+        );
+        let raw = std::fs::read_to_string(&path).expect("read fixture");
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(&raw).expect("fixture is an array");
+        assert!(!cases.is_empty());
+        let reads_back = |src: &str, name: &str| {
+            let kinds = lex_kinds(src);
+            kinds == vec![TokenKind::Symbol(name.into())]
+        };
+        for case in &cases {
+            let name = case["name"].as_str().expect("name");
+            let spelling = case["spelling"].as_str().expect("spelling");
+            let bare = case["bare"].as_bool().expect("bare");
+            assert!(
+                reads_back(spelling, name),
+                "{spelling:?} must lex as the one symbol {name:?}"
+            );
+            assert_eq!(
+                reads_back(&format!("#{name}"), name),
+                bare,
+                "bare spelling of {name:?}"
+            );
+        }
+    }
+
     #[test]
     fn lex_keyword_symbols() {
         assert_eq!(

@@ -1,0 +1,21 @@
+[
+  {"name": "foo", "spelling": "#foo", "bare": true},
+  {"name": "foo_bar1", "spelling": "#foo_bar1", "bare": true},
+  {"name": "Foo", "spelling": "#Foo", "bare": true},
+  {"name": "_x", "spelling": "#_x", "bare": true},
+  {"name": "at:put:", "spelling": "#at:put:", "bare": true},
+  {"name": "setValue:", "spelling": "#setValue:", "bare": true},
+  {"name": "a:b", "spelling": "#a:b", "bare": true},
+  {"name": "+", "spelling": "#+", "bare": true},
+  {"name": ">=", "spelling": "#>=", "bare": true},
+  {"name": "foo bar", "spelling": "#'foo bar'", "bare": false},
+  {"name": "rename-class", "spelling": "#'rename-class'", "bare": false},
+  {"name": "w1@localhost", "spelling": "#'w1@localhost'", "bare": false},
+  {"name": "Foo class", "spelling": "#'Foo class'", "bare": false},
+  {"name": "1abc", "spelling": "#'1abc'", "bare": false},
+  {"name": "a::b", "spelling": "#'a::b'", "bare": false},
+  {"name": "a:=", "spelling": "#'a:='", "bare": false},
+  {"name": "café", "spelling": "#'café'", "bare": false},
+  {"name": "it's", "spelling": "#'it''s'", "bare": false},
+  {"name": "", "spelling": "#''", "bare": false}
+]
