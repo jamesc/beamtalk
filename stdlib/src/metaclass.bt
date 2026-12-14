@@ -32,7 +32,7 @@ sealed typed Class subclass: Metaclass
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Metaclass new   // => Error: new   (hint: Use x class class to obtain a metaclass)
+  /// Metaclass new   // => Error: Cannot call 'new' on Metaclass   (hint: Use x class class to obtain a metaclass)
   /// ```
   class new => @primitive "metaclassNew"
 

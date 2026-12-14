@@ -146,7 +146,7 @@ sealed Class subclass: Metaclass
 
 // Cannot construct a Metaclass directly
 >> Metaclass new
-=> Error: 'Use x class class to obtain a metaclass'
+=> Error: Cannot call 'new' on Metaclass   (hint: Use x class class to obtain a metaclass)
 ```
 
 ### 4. Parallel Hierarchy Invariant
