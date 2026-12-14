@@ -266,14 +266,24 @@ impl CoreErlangGenerator {
                     )
                 }
             };
-        // ADR 0160 §2a: a non-literal body is checked (`Block`, the
-        // receiver's class). A variable is read again at loop entry, so a
-        // wrong body raises before the loop runs, as the callee would; any
-        // other expression is evaluated per iteration, so it is checked there,
-        // once bound, before it is applied.
+        // ADR 0160 §2a: a non-literal body is checked, naming the receiver's
+        // class (decision 4). One rule:
+        // - A variable body, with a literal-block or variable condition, is
+        //   checked once at loop entry, as the callee would, so a zero-iteration
+        //   loop still reports it. A variable condition is read there too, so a
+        //   non-block receiver is named by its class; a literal block is
+        //   exactly a `Block`.
+        // - Any other condition expression is evaluated only per iteration, so
+        //   its class is unknown at entry. The body (a variable, or any other
+        //   expression) is checked per iteration, once bound, before it is
+        //   applied, after the condition applied as a function, so `Block` is
+        //   its true class. Known divergence from the callee for this shape: a
+        //   loop that runs zero times does not report a bad body.
         let body_is_checked = Self::extract_block_literal(body).is_none()
             && self.call_site_checks_active("Block", construct, &[0]);
-        let body_is_identifier = matches!(body, Expression::Identifier(..));
+        let body_is_identifier = matches!(body, Expression::Identifier(..))
+            && (Self::extract_block_literal(condition).is_some()
+                || matches!(condition, Expression::Identifier(..)));
         let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {
             docvec![" let _ = ", expr, " in"]
         } else {
@@ -331,10 +341,29 @@ impl CoreErlangGenerator {
         ];
 
         if body_is_checked && body_is_identifier {
+            // The entry check names the receiver's class (ADR 0160 decision
+            // 4): a literal-block condition is exactly a `Block`; a variable
+            // condition is read here too (a read has no effect).
             let entry_var = self.fresh_temp_var("BodyChk");
             let entry_read = self.expression_doc(body)?;
-            let checked =
-                self.with_call_site_arg_checks("Block", construct, None, &[(0, &entry_var)], doc);
+            let receiver_bind = if matches!(condition, Expression::Identifier(..)) {
+                let var = self.fresh_temp_var("CondChk");
+                let read = self.expression_doc(condition)?;
+                Some((var, read))
+            } else {
+                None
+            };
+            let checked = self.with_call_site_arg_checks(
+                "Block",
+                construct,
+                receiver_bind.as_ref().map(|(var, _)| var.as_str()),
+                &[(0, &entry_var)],
+                doc,
+            );
+            let checked = match receiver_bind {
+                Some((var, read)) => docvec!["let ", leaf::var(var), " = ", read, " in ", checked],
+                None => checked,
+            };
             return Ok(docvec![
                 "let ",
                 leaf::var(entry_var),

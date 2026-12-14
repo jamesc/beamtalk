@@ -2,10 +2,11 @@
 # argument type check. One class name per line; `#` starts a comment.
 #
 # A class PR adds its class here once the probe
-# (scripts/probes/stdlib_bad_args) and its valid-value pass cover the class's
+# (`scripts/probes/stdlib_bad_args`) and its valid-value pass cover the class's
 # parameters (decision 8a). The file is compiled in (include_str!), is read in
-# one place (`argument_guard.rs`), and is permanent: classes the probe does not
-# cover stay off it indefinitely.
+# one place (`class_is_guarded` in `argument_guard.rs`, next to this
+# file), and is permanent: classes the probe does not cover stay off it
+# indefinitely.
 #
 # It ships EMPTY (BT-6207): no class is guarded, so generated `.core` is
 # unchanged. `native:` actors (Subprocess, ReactiveSubprocess) are out of v1

@@ -136,12 +136,13 @@ impl CoreErlangGenerator {
         ];
         // ADR 0160 §2a: the cleanup block is checked, once bound, before the
         // protected block runs (a callee guard would run at entry too). The
-        // receiver is the block being protected, so the check keys on `Block`.
+        // check keys on `Block`; the error names `class_of(receiver)`, so a
+        // non-block receiver is not reported as a `Block`.
         let protected = if Self::extract_block_literal(cleanup).is_none() {
             self.with_call_site_arg_checks(
                 "Block",
                 "ensure:",
-                None,
+                Self::receiver_name_for_check(receiver, &block_var),
                 &[(0, &cleanup_var)],
                 protected,
             )

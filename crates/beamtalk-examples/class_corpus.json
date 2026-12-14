@@ -6387,12 +6387,12 @@
       },
       {
         "selector": "perform:withArguments:",
-        "signature": "perform: selector withArguments: arguments",
+        "signature": "perform: selector withArguments: args",
         "doc": "Send a message dynamically with an arguments list.\n\nSent to a class, the class method runs in the caller's process, exactly\nas the same send written out would, for every selector that is not\nprocess-bound (`new`, `spawn`, `startLink`, ...; ADR 0142, ADR 0153).\n\n## Examples\n```beamtalk\n42 perform: #abs withArguments: #()   // => 42\n```"
       },
       {
         "selector": "perform:withArguments:timeout:",
-        "signature": "perform: selector withArguments: arguments timeout: timeoutMs",
+        "signature": "perform: selector withArguments: args timeout: timeoutMs",
         "doc": "Send a message dynamically with an arguments list and explicit timeout.\n\nThe timeout (in milliseconds or `#infinity`) applies to the gen_server:call\nwhen the receiver is an actor. For value types, timeout is ignored.\n\n## Examples\n```beamtalk\nactor perform: #query withArguments: #(sql) timeout: 30000\n```"
       }
     ],
