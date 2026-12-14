@@ -150,6 +150,7 @@ remove_registration(ClassName, ForgetPidRows) ->
     beamtalk_class_publish:announce_class_lifecycle('ClassRemoved', ClassName),
     %% BT-6250: a removed class is not a crash loop; a redefinition of the name
     %% starts with a full restart allowance (as the monitor's `unwatch/1` does).
+    %% A reload is a deliberate stop too, so it also gives the class a fresh allowance.
     ok = beamtalk_class_restart_limit:forget(ClassName),
     teardown_registration(ClassName, ForgetPidRows).
 

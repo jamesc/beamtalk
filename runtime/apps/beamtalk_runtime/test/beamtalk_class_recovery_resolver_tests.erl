@@ -177,19 +177,32 @@ recovery_test_() ->
                 beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
             ),
             Name = ?NAME('Forget'),
-            _ = crashed_class(Name),
-            mock_init_always_crashes(),
-            ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
+            {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            ok = beamtalk_class_restart_limit:record(Name),
             ?assertMatch(
-                {error, {restart_limit, _, _, _}}, beamtalk_class_registry:restart_class(Name)
+                {error, {restart_limit, _, _, _}}, beamtalk_class_restart_limit:check(Name)
             ),
-            ok = beamtalk_object_class_teardown:remove_class_registration(Name),
+            %% A real deliberate stop: terminate/2 runs the removal teardown.
+            ok = gen_server:stop(Pid),
             ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
         end},
         {"the shared limit defaults to the monitor's own budget", fun() ->
             %% White-box: the monitor's default budget is private to its state record.
-            {ok, {state, Max, Window, _, _, _}} = beamtalk_class_monitor:init(#{}),
-            ?assertEqual({Max, Window}, beamtalk_class_restart_limit:limit())
+            %% `init/1` monitors every live class from its caller, so run it in a
+            %% throwaway process and keep those monitors out of this test's mailbox.
+            Parent = self(),
+            {Pid, Ref} = spawn_monitor(fun() ->
+                {ok, {state, Max, Window, _, _, _}} = beamtalk_class_monitor:init(#{}),
+                Parent ! {budget, self(), {Max, Window}}
+            end),
+            Budget =
+                receive
+                    {budget, Pid, B} -> B;
+                    {'DOWN', Ref, process, Pid, Reason} -> error({init_failed, Reason})
+                after 5000 -> error(timeout)
+                end,
+            ?assertEqual(Budget, beamtalk_class_restart_limit:limit())
         end},
         {"a class process never restarts a class from inside itself", fun() ->
             Name = ?NAME('Inside'),
