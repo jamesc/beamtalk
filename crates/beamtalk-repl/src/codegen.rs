@@ -58,6 +58,48 @@ fn peeled(expressions: &[Expression]) -> (Cow<'_, [Expression]>, PeeledParens) {
     }
 }
 
+/// The one constructor every eval entry point builds its generator through
+/// (BT-6221): the REPL expression, traced and test-expression paths, and the
+/// convenience wrappers over them. A new entry point that builds its generator
+/// here cannot miss the class hierarchy a `Pattern::Type` arm is lowered
+/// against (BT-6213).
+///
+/// `session` is the REPL's class module index and the hierarchy of the
+/// session's analysis, when the caller has one. With a hierarchy the
+/// generator also gets direct-call eligibility and supervisor classes
+/// (ADR 0142, ADR 0129). Without one (no analysis, a stale one, or a test
+/// expression) type-pattern lowering still answers class queries from the
+/// built-in hierarchy, so `n :: Number` matches an `Integer` on every path.
+fn new_eval_generator(
+    module_name: &str,
+    peeled_parens: PeeledParens,
+    pipeline_sends: &PipelineSends,
+    literal_comments: &LiteralComments,
+    session: Option<(
+        std::collections::HashMap<String, String>,
+        Option<&ClassHierarchy>,
+    )>,
+) -> CoreErlangGenerator {
+    let mut generator = CoreErlangGenerator::new(module_name);
+    generator.set_peeled_parens(peeled_parens);
+    generator.set_pipeline_sends(pipeline_sends.clone());
+    generator.set_literal_comments(literal_comments.clone());
+    let mut hierarchy = None;
+    if let Some((class_module_index, session_hierarchy)) = session {
+        generator.set_class_module_index(class_module_index);
+        hierarchy = session_hierarchy;
+    }
+    match hierarchy {
+        Some(hierarchy) => {
+            generator.set_direct_call_eligible_from_hierarchy(hierarchy);
+            generator.set_supervisor_classes_from_hierarchy(hierarchy);
+            generator.set_pattern_class_hierarchy(hierarchy);
+        }
+        None => generator.set_pattern_class_hierarchy(&ClassHierarchy::with_builtins()),
+    }
+    generator
+}
+
 /// Generates Core Erlang for a REPL expression.
 ///
 /// This creates a simple module that evaluates a single expression and
@@ -76,8 +118,13 @@ fn peeled(expressions: &[Expression]) -> (Cow<'_, [Expression]>, PeeledParens) {
 /// Returns [`CodeGenError`] if code generation fails.
 pub fn generate_repl_expression(expression: &Expression, module_name: &str) -> Result<String> {
     let (expression, peeled_parens) = peeled(std::slice::from_ref(expression));
-    let mut generator = CoreErlangGenerator::new(module_name);
-    generator.set_peeled_parens(peeled_parens);
+    let mut generator = new_eval_generator(
+        module_name,
+        peeled_parens,
+        &PipelineSends::default(),
+        &LiteralComments::default(),
+        None,
+    );
     let mut assembler = ReplAssembler::new(&mut generator);
     let doc = assembler.generate_repl_module(&expression[0])?;
     Ok(doc.to_pretty_string())
@@ -186,16 +233,13 @@ fn generate_repl_expressions_impl(
         });
     }
     let (expressions, peeled_parens) = peeled(expressions);
-    let mut generator = CoreErlangGenerator::new(module_name);
-    generator.set_peeled_parens(peeled_parens);
-    generator.set_pipeline_sends(pipeline_sends.clone());
-    generator.set_literal_comments(literal_comments.clone());
-    generator.set_class_module_index(class_module_index);
-    if let Some(hierarchy) = hierarchy {
-        generator.set_direct_call_eligible_from_hierarchy(hierarchy);
-        generator.set_supervisor_classes_from_hierarchy(hierarchy);
-        generator.set_pattern_class_hierarchy(hierarchy);
-    }
+    let mut generator = new_eval_generator(
+        module_name,
+        peeled_parens,
+        pipeline_sends,
+        literal_comments,
+        Some((class_module_index, hierarchy)),
+    );
     let mut assembler = ReplAssembler::new(&mut generator);
     let doc = assembler.generate_repl_module_multi(&expressions)?;
     let code = doc.to_pretty_string();
@@ -370,16 +414,13 @@ fn generate_repl_expressions_traced_impl(
         .collect();
 
     let (expressions, peeled_parens) = peeled(expressions);
-    let mut generator = CoreErlangGenerator::new(module_name);
-    generator.set_peeled_parens(peeled_parens);
-    generator.set_pipeline_sends(pipeline_sends.clone());
-    generator.set_literal_comments(literal_comments.clone());
-    generator.set_class_module_index(class_module_index);
-    if let Some(hierarchy) = hierarchy {
-        generator.set_direct_call_eligible_from_hierarchy(hierarchy);
-        generator.set_supervisor_classes_from_hierarchy(hierarchy);
-        generator.set_pattern_class_hierarchy(hierarchy);
-    }
+    let mut generator = new_eval_generator(
+        module_name,
+        peeled_parens,
+        pipeline_sends,
+        literal_comments,
+        Some((class_module_index, hierarchy)),
+    );
     let mut assembler = ReplAssembler::new(&mut generator);
     let doc = assembler.generate_repl_module_multi_traced(&expressions, &source_texts)?;
     let code = doc.to_pretty_string();
@@ -433,10 +474,13 @@ pub fn generate_test_expression_surfacing_verifier(
     module_name: &str,
 ) -> Result<(String, Vec<Diagnostic>)> {
     let (expression, peeled_parens) = peeled(std::slice::from_ref(expression));
-    let mut generator = CoreErlangGenerator::new(module_name);
-    generator.set_peeled_parens(peeled_parens);
-    generator.set_pipeline_sends(pipeline_sends.clone());
-    generator.set_literal_comments(literal_comments.clone());
+    let mut generator = new_eval_generator(
+        module_name,
+        peeled_parens,
+        pipeline_sends,
+        literal_comments,
+        None,
+    );
     let mut assembler = ReplAssembler::new(&mut generator);
     let doc = assembler.generate_test_module(&expression[0])?;
     let code = doc.to_pretty_string();

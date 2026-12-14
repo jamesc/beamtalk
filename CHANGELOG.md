@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Tooling: `beamtalk deps outdated` and a weekly dependency bump workflow for packages (BT-6217).** `deps outdated` lists each direct registry dependency whose index has a newer release than the exact pin (git and path dependencies are "not checked"); `--format json` prints one array, and `--check` exits 3 when something is outdated (0 otherwise; 1 is a failure such as an unreachable index). The reusable workflow `.github/workflows/package-deps-bump.yml` runs it with the latest release, bumps the pin in `beamtalk.toml`, refreshes `beamtalk.lock` with `beamtalk deps update <name>`, and opens one PR per dependency on a `deps/<name>-<version>` branch, skipping a dependency that already has an open bump PR, closing an older one it supersedes, and never merging. Pins stay exact. See `docs/beamtalk-packages.md` § Dependency bump bot.
+
 - **Fix: Ctrl-C interrupts a running evaluation in the Windows release REPL (BT-5971, #6396).** The REPL took Ctrl-C only through the C runtime's signal emulation, which the release `beamtalk.exe` never saw fire, so an evaluation that never ends could not be stopped. On Windows it now also takes the console's own Ctrl-C event. Other platforms are unchanged.
 
 - **Fix: a flood of pre-auth WebSocket connections no longer refuses a socket while the cap evicts older ones (BT-6133, #6379).** The pre-auth budget is now the set of connection rows itself, so the count and the rows cannot disagree under concurrent eviction. The authenticated budget is unchanged.
