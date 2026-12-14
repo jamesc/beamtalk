@@ -1,7 +1,7 @@
 # ADR 0081: First-Class Session Object — Walkable Binding Layers
 
 ## Status
-Accepted (2026-06-01), Implemented — all 7 phases shipped (BT-2365–BT-2369); amended 2026-12-02 (BT-5733: shells attached to one workspace keep per-session bindings); amended 2026-12-08 (BT-5768: `workspace attach --session <id>` joins an existing session)
+Implemented — all 7 phases shipped (BT-2365–BT-2369). Accepted 2026-06-01; amended 2026-12-02 (BT-5733: shells attached to one workspace keep per-session bindings); amended 2026-12-08 (BT-5768: `workspace attach --session <id>` joins an existing session)
 
 ## Context
 
