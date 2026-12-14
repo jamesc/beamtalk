@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Fix: Ctrl-C interrupts a running evaluation in the Windows release REPL (BT-5971, #6396).** The REPL took Ctrl-C only through the C runtime's signal emulation, which the release `beamtalk.exe` never saw fire, so an evaluation that never ends could not be stopped. On Windows it now also takes the console's own Ctrl-C event. Other platforms are unchanged.
+
+- **Fix: a flood of pre-auth WebSocket connections no longer refuses a socket while the cap evicts older ones (BT-6133, #6379).** The pre-auth budget is now the set of connection rows itself, so the count and the rows cannot disagree under concurrent eviction. The authenticated budget is unchanged.
+
+- **Performance: `self new: #{#a => x, ...}` with atom-literal keys skips the per-object init-args check when the class is known to declare every key (BT-6058, #6392).** An undeclared key still raises the same `unknown_field` error; every other `new:` shape is unchanged.
+
+- **Performance: in an actor method (cell mode), the condition and body of a `whileTrue:`, `whileFalse:` or `repeat` loop that runs in place no longer build a closure per iteration (BT-6094, #6371; BT-6136, #6388).** Behaviour is unchanged; blocks that are stored or passed to a send keep the closure form.
+
+- **Tooling: `beamtalk test --optimize` resolves dependencies once, optimised, instead of resolving them unoptimised and rebuilding (BT-6045, #6403).** In the same change `lint` and the MCP `lint` tool read a dependency's sources the way `build` does (BT-6045, #6409): dependency classes now count as belonging to the dependency, so the `E0401`/`E0402` visibility checks agree with `build`, and classes of a dependency file with parse errors are treated as open receivers, which gives fewer false hints.
+
 - **Fix: `Subprocess open:` finds an installed `beamtalk-exec` without `PATH` (BT-6159).** On a release install the CLI never told the nodes it starts where the helper is, so they relied on `PATH` (a workspace node gets a cleared environment) and, on Windows, every `Subprocess open:` raised `exec_not_found`. The CLI now sets `BEAMTALK_EXEC_PORT_BIN` to the helper beside its own executable for every node (`run`, `test`, the REPL, the workspace); a value you set yourself still wins.
 
 - **Diagnostics: a type alias collision is reported once, in the file that declares the alias (BT-6135).** When two files declare `type Foo` differently, or an alias is named like a class or protocol, `beamtalk check` used to print the collision once for every file that does not declare `Foo`, and the language server showed it in every such open file, each time against whichever file saw it first. `lint`, `build`, `check` and the language server now each report it once, in the declaring file, at the alias's own line. When a project alias clashes with a dependency's, the report is on the project's alias and names the dependency's file. `beamtalk build` still stops on it before compiling.
