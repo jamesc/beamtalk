@@ -22,10 +22,10 @@ d := (Dictionary new at: #x put: 1) at: #y put: 2
 // `y` is not declared yet: both the class and its subclass reject it
 // (and the rejection fills the memo for both).
 [(Bt4281Pt new: d) x] on: RuntimeError do: [:e | e kind]
-// => unknown_field
+// => #unknown_field
 
 [(Bt4281SubPt new: d) z] on: RuntimeError do: [:e | e kind]
-// => unknown_field
+// => #unknown_field
 
 // ---------------------------------------------------------------------------
 // Redefine the parent with a new field `y`
@@ -52,7 +52,7 @@ Value subclass: Bt4281Pt
 // => "Bt4281Pt"
 
 [(Bt4281Pt new: d) x] on: RuntimeError do: [:e | e kind]
-// => unknown_field
+// => #unknown_field
 
 [(Bt4281SubPt new: d) z] on: RuntimeError do: [:e | e kind]
-// => unknown_field
+// => #unknown_field

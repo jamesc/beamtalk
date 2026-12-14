@@ -78,23 +78,23 @@ upgraded := st withWebsock: #sock |>
 // => _
 
 upgraded websock
-// => sock
+// => #sock
 
 upgraded websockState
-// => open
+// => #open
 
 upgraded websocketOptions
 // => #{#compress => true}
 
 upgraded respState
-// => upgraded
+// => #upgraded
 
 // A leading-`|>` layout must be wrapped in parentheses at the REPL, so the
 // line above is not run on its own.
 (st withWebsock: #sock
   |> withWebsockState: #open
   |> withRespState: #upgraded) respState
-// => upgraded
+// => #upgraded
 
 // The same chain written as a cascade keeps only the last update.
 (st withWebsock: #sock; withWebsockState: #open; withRespState: #upgraded) websock
@@ -115,7 +115,7 @@ upgraded respState
 // => ["#a","#b"]
 
 #{#b => 2, #a => 1} |> keys sort |> at: 1
-// => a
+// => #a
 
 #(3, 1, 2) |> size + 1
 // => 4
@@ -173,7 +173,7 @@ Bt4519Host >> smallestKey: d => d keys |> sort at: 1
 // => 10
 
 Bt4519Host new smallestKey: #{#b => 2, #a => 1}
-// => a
+// => #a
 
 (Bt4519Host >> #shifted:) source
 // => "shifted: q => q withX: 5 |> withY: 10"

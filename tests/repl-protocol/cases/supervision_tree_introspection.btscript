@@ -50,7 +50,7 @@ counters isEmpty
 
 // The Counter node is classified as a Beamtalk actor.
 counters first kind
-// => beamtalkActor
+// => #beamtalkActor
 
 counters first isBeamtalk
 // => true

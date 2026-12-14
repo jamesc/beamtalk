@@ -64,7 +64,7 @@ DateTime usedProtocols includes: #Comparable
 // => true
 
 (DateTime >> #between:and:) origin
-// => Comparable
+// => #Comparable
 
 (DateTime >> #<) origin
 // => nil
@@ -148,7 +148,7 @@ Bt3594GreeterActor usesProtocol: #Bt3594Greetable
 // => true
 
 (Bt3594GreeterValue >> #greetingPlusOne) origin
-// => Bt3594Greetable
+// => #Bt3594Greetable
 
 (Bt3594GreeterValue >> #greeting) origin
 // => nil

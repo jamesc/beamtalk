@@ -19,26 +19,26 @@
 // => Loaded: Bt5060LiveLeaf
 
 Bt5060LiveBase new perform: #greet
-// => compiledV1
+// => #compiledV1
 
 Bt5060LiveMid new perform: #greet
-// => compiledV1
+// => #compiledV1
 
 Bt5060LiveLeaf new perform: #greet
-// => compiledV1
+// => #compiledV1
 
 // Hot reload of the owner is seen by the direct child and the grandchild.
 :load tests/repl-protocol/fixtures/bt5060_live_base_v2.bt
 // => Loaded: Bt5060LiveBase
 
 Bt5060LiveBase new perform: #greet
-// => compiledV2
+// => #compiledV2
 
 Bt5060LiveMid new perform: #greet
-// => compiledV2
+// => #compiledV2
 
 Bt5060LiveLeaf new perform: #greet
-// => compiledV2
+// => #compiledV2
 
 // A live `Foo >> sel` definition at the prompt replaces the owner's method and
 // is seen below it. (The same line in a file that does not define the class is
@@ -47,13 +47,13 @@ Bt5060LiveBase >> greet => #livePatched
 // => "Bt5060LiveBase>>greet"
 
 Bt5060LiveBase new perform: #greet
-// => livePatched
+// => #livePatched
 
 Bt5060LiveMid new perform: #greet
-// => livePatched
+// => #livePatched
 
 Bt5060LiveLeaf new perform: #greet
-// => livePatched
+// => #livePatched
 
 // The owner's method removed: does-not-understand below it.
 Bt5060LiveBase removeSelector: #greet
@@ -70,7 +70,7 @@ Bt5060LiveBase removeSelector: #greet
 // => Loaded: Bt5060LiveBase
 
 Bt5060LiveLeaf new perform: #greet
-// => compiledV2
+// => #compiledV2
 
 :load tests/repl-protocol/fixtures/bt5060_live_base_v3.bt
 // => Loaded: Bt5060LiveBase
@@ -95,13 +95,13 @@ Bt5060LiveLeaf new perform: #greet
 // => Loaded: Bt5062LiveActorLeaf
 
 Bt5062LiveActorLeaf spawn perform: #greet
-// => compiled
+// => #compiled
 
 Bt5062LiveActorMid spawn perform: #greet
-// => compiled
+// => #compiled
 
 Bt5062LiveActorBase spawn perform: #greet
-// => compiled
+// => #compiled
 
 Bt5062LiveActorBase removeSelector: #greet
 // => Bt5062LiveActorBase

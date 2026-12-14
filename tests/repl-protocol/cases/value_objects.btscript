@@ -146,8 +146,8 @@ reflPt fieldNames size
 
 // class returns ValuePoint, not an actor class
 (ValuePoint x: 1 y: 2) class name
-// => ValuePoint
+// => #ValuePoint
 
 // ValuePoint is a subclass of Value
 ValuePoint superclass name
-// => Value
+// => #Value

@@ -16,7 +16,7 @@
 
 // _error should be bound to the Exception object
 _error kind
-// => does_not_understand
+// => #does_not_understand
 
 // _error message contains the error description
 _error message
@@ -36,7 +36,7 @@ _error class
 
 // _error selector should be the failed method name
 _error selector
-// => badMethod
+// => #badMethod
 
 // ===========================================================================
 // _error PERSISTS UNTIL NEXT ERROR
@@ -48,7 +48,7 @@ _error selector
 
 // _error still holds the last error
 _error kind
-// => does_not_understand
+// => #does_not_understand
 
 // Trigger a new error (division by zero)
 // (BT-2707: raw badarith is classified as a type_error with a readable message)
@@ -57,4 +57,4 @@ _error kind
 
 // _error now holds the new error
 _error kind
-// => type_error
+// => #type_error

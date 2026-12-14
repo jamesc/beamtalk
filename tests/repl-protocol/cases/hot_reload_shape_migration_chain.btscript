@@ -68,7 +68,7 @@ hc getStep
 // ADR 0092 §5, the same primitive SupervisionNode>>status uses): the
 // process is alive but suspended, not resumed on the old shape.
 ((Erlang beamtalk_process_navigation) status: hc pid) at: #sysState
-// => suspended
+// => #suspended
 
 // `sys:get_state` still works for inspection (ADR 0123 §3) — called
 // directly via the Erlang FFI gateway, not through `anActor inspect`: the
@@ -102,7 +102,7 @@ hc getStep
 // => Loaded: HotCounter
 
 ((Erlang beamtalk_process_navigation) status: hc pid) at: #sysState
-// => running
+// => #running
 
 hc getValue
 // => 1

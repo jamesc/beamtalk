@@ -3407,7 +3407,7 @@ fn e2e_session_join() {
     std::thread::sleep(Duration::from_millis(200));
     let from_b = b.eval("x").expect("B's queued eval must not be refused");
     let (a, from_a) = slow.join().expect("A's thread");
-    assert_eq!(from_a, "fromA", "A got its own result");
+    assert_eq!(from_a, "#fromA", "A got its own result");
     assert_eq!(from_b, "100", "B ran after A's eval, in arrival order");
 
     // A peer leaving is announced; the session lives on without the first shell.

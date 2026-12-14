@@ -71,20 +71,20 @@ n displayString
 // => "42"
 
 r stop
-// => ok
+// => #ok
 
 n stop
-// => ok
+// => #ok
 
 // ---------------------------------------------------------------------------
 // Dead actor: falls back to Actor(Class, pid), even with an override
 // ---------------------------------------------------------------------------
 
 t stop
-// => ok
+// => #ok
 
 t
 // => Actor(LabelledTicker, _)
 
 c stop
-// => ok
+// => #ok
