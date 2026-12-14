@@ -31,7 +31,7 @@
 //!   parameters, `@unchecked` parameters, `Number` parameters carrying the
 //!   ADR 0116 hooks).
 //! * The class switch is `argument_guard_classes.txt`, compiled in and read
-//!   only here ([`class_is_guarded`]). It ships empty.
+//!   only here ([`class_is_guarded`]). It lists the migrated classes.
 //! * The error is `beamtalk_error:raise_arg_type/6` with the class the method
 //!   is defined on (`List`, and `List class` for a class-side method), so the
 //!   wording is the one the call-site emitters (BT-6208) raise.
@@ -65,8 +65,8 @@ fn allowlisted_classes() -> impl Iterator<Item = &'static str> {
 /// emitters (BT-6208) both ask here.
 ///
 /// In a test build a list installed by [`fault::with_argument_guard_classes`]
-/// stands in for the file, so the prologue is proved on a test class while the
-/// shipped list stays empty.
+/// stands in for the file, so the prologue is proved on a test class without
+/// depending on which classes the shipped list names.
 pub(in crate::core_erlang) fn class_is_guarded(name: &str) -> bool {
     #[cfg(any(test, feature = "test"))]
     if let Some(classes) = super::fault::argument_guard_classes_override() {

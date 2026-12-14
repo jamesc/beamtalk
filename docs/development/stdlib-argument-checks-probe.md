@@ -31,8 +31,8 @@ Typed parameters probed: **343** (of 1082 typed parameters in `stdlib/src`).
 
 | Outcome | Count |
 |---|---:|
-| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 19 |
-| Structured error, any other wording | 224 |
+| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 17 |
+| Structured error, any other wording | 226 |
 | &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 145 |
 | Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 51 |
 | Silently accepted (a result came back) | 49 |
@@ -47,12 +47,12 @@ The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' o
 
 | Outcome | callee-reachable | call-site lowered | Exempt (of both) |
 |---|---:|---:|---:|
-| correct | 18 | 1 | 0 |
-| inconsistent | 165 | 59 | 40 |
+| correct | 16 | 1 | 1 |
+| inconsistent | 167 | 59 | 41 |
 | raw | 23 | 28 | 1 |
 | accepted | 23 | 26 | 24 |
 | crash | 0 | 0 | 0 |
-| **all** | 229 | 114 | 65 |
+| **all** | 229 | 114 | 67 |
 
 ## Raw Erlang errors a user can reach
 
@@ -207,18 +207,17 @@ Structured errors, message normalised (quoted selectors → `'<sel>'`, class nam
 | Count | Kind | Wording | Example (class selector) | Example message |
 |---:|---|---|---|---|
 | 145 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
-| 59 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
+| 61 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
 | 14 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Float `roundTo:` | Argument 1 of 'roundTo:' on Float expects Number, got String |
 | 3 | `#immutable_value` | `<Class> call '<sel>' on <Class> (immutable value)` | Object `fieldAt:` | Cannot call 'fieldAt:' on Integer (immutable value) |
 | 2 | `#type_error` | `<Class>>><: cannot order a <Class> against <Class>` | Bag `add:withCount:` | String>><: cannot order a String against Integer |
 | 2 | `#type_error` | `<Class>>>>: cannot order a <Class> against <Class>` | Collection `parallelCollect:maxConcurrency:` | String>>>: cannot order a String against Integer |
 | 2 | `#type_error` | `<Class> limit must be a number` | Integer `to:do:` | Interval limit must be a number |
-| 2 | `#type_error` | `<Class> 3 of '<sel>' on <Class> expects <Class>, got <Class>` | Integer `to:by:do:` | Argument 3 of 'to:by:do:' on Integer expects Block, got Integer |
 | 2 | `#type_error` | `<Class> limit must be an <Class>` | Integer `to:` | Interval limit must be an Integer |
 | 2 | `#type_error` | `<Class>>>>=: cannot order a <Class> against <Class>` | Interval `at:` | String>>>=: cannot order a String against Integer |
 | 1 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Integer `parse:radix:` | Argument 1 of 'parse:radix:' on Integer class expects Binary, got Integer |
 | 1 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class>, got <Class>` | Integer `parse:radix:` | Argument 2 of 'parse:radix:' on Integer class expects Integer, got String |
-| 1 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Integer `to:do:` | Argument 2 of 'to:do:' on Integer expects Block, got Integer |
+| 1 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Integer `to:do:` | Argument 2 of 'runTo:do:' on Integer expects Block, got Integer |
 | 1 | `#type_error` | `<Class> step must be a number` | Integer `to:by:do:` | Interval step must be a number |
 | 1 | `#type_error` | `<Class> step must be an <Class>` | Integer `to:by:` | Interval step must be an Integer |
 | 1 | `#runtime_error` | `{bad_generator,42}` | List `++` | {bad_generator,42} |
@@ -277,13 +276,13 @@ The ADR counts 44 methods and 40 raw probe rows. The probe has **40 raw rows** f
 |---|---:|---|
 | raw | 39 | a raw Erlang error today (the 40 rows) |
 | not probed | 2 | skipped by the probe, so no row (`Block ensure:` and `Block on:do:` show `{badfun, 42}`, ADR 0160 decision 2a) |
-| does_not_understand | 9 | a non-block reaches `value`: structured, but names the internal selector (counted as wording-inconsistent) |
+| does_not_understand | 10 | a non-block reaches `value`: structured, but names the internal selector (counted as wording-inconsistent) |
 | accepted | 4 | the argument is not evaluated on the probed path (lazy or unused `_` parameter) |
-| type_error | 10 | already a `type_error` (wording only) |
+| type_error | 9 | already a `type_error` (wording only) |
 
 **not probed** (2): Block `ensure:`, Block `on:do:`
 
-**does_not_understand** (9): Collection `do:separatedBy:`, Collection `eachWithIndex:`, Collection `parallelCollect:`, Collection `parallelCollect:maxConcurrency:`, Dictionary `collect:`, Dictionary `reject:`, Dictionary `select:`, List `withoutDuplicatesBy:`, Tuple `unwrapOrElse:`
+**does_not_understand** (10): Collection `do:separatedBy:`, Collection `eachWithIndex:`, Collection `parallelCollect:`, Collection `parallelCollect:maxConcurrency:`, Dictionary `collect:`, Dictionary `reject:`, Dictionary `select:`, Interval `do:`, List `withoutDuplicatesBy:`, Tuple `unwrapOrElse:`
 
 **accepted** (4): Collection `detect:ifNone:`, List `detect:ifNone:`, Object `ifNil:`, UndefinedObject `ifNotNil:`
 
@@ -524,8 +523,10 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer | `to:by:` | step | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval step must be an Integer |
 | Integer | `to:by:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be a number |
 | Integer | `to:by:do:` | step | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval step must be a number |
+| Integer | `to:by:do:` | block | `Block(Number, Object)` | Integer 42 | inconsistent | callee-reachable | unchecked | `#does_not_understand` | Integer does not understand 'value:' |
 | Integer | `to:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be a number |
 | Interval | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>>>=: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
+| Interval | `do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Json class | `parse:` | jsonString | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'parse:' on Json |
 | List | `++` | other | `List(E)` | Integer 42 | inconsistent | call-site lowered |  | `#runtime_error` | {bad_generator,42} — reason `{#bad_generator, 42}` |
 | List | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at:' on List |
@@ -633,10 +634,8 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer class | `parse:radix:` | base | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'parse:radix:' on Integer class expects Integer, got St… |
 | Integer | `roundTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'roundTo:' on Integer expects Number, got String |
 | Integer | `timesRepeat:` | block | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'timesRepeat:' on Integer expects Block, got Integer |
-| Integer | `to:by:do:` | block | `Block(Number, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 3 of 'to:by:do:' on Integer expects Block, got Integer |
-| Integer | `to:do:` | block | `Block(Integer, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'to:do:' on Integer expects Block, got Integer |
+| Integer | `to:do:` | block | `Block(Integer, Object)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 2 of 'runTo:do:' on Integer expects Block, got Integer |
 | Integer | `truncateTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'truncateTo:' on Integer expects Number, got String |
-| Interval | `do:` | block | `Block(Integer, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 3 of 'to:by:do:' on Integer expects Block, got Integer |
 
 ## Skipped
 

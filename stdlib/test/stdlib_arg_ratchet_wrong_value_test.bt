@@ -1082,23 +1082,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     out := self kindOf: call
     self assert: out equals: #type_error
 
-  /// Integer `to:by:do:`, parameter `block` :: `Block(Number, Object)`, passed Integer 42.
-  testIntegerToByDoP3 =>
-    recv := self id: 5
-    x0 := self id: 10
-    x1 := self id: 10
-    x2 := self id: 42
-    call := [
-      recv
-        to: x0
-        by: x1
-        do: x2
-    ]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// Integer `to:`, parameter `stop` :: `Integer`, passed String "bad".
   testIntegerToP1 =>
     recv := self id: 5
@@ -1192,16 +1175,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv raisedTo: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
-
-  /// Interval `do:`, parameter `block` :: `Block(Integer, Object)`, passed Integer 42.
-  testIntervalDoP1 =>
-    recv := self id: (1 to: 5)
-    x0 := self id: 42
-    call := [recv do: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Interval `at:`, parameter `index` :: `Integer`, passed String "bad".
   testIntervalAtP1 =>

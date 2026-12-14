@@ -7,8 +7,8 @@
 # one place (`argument_guard.rs`), and is permanent: classes the probe does not
 # cover stay off it indefinitely.
 #
-# It ships EMPTY (BT-6207): no class is guarded, so generated `.core` is
-# unchanged. `native:` actors (Subprocess, ReactiveSubprocess) are out of v1
+# It lists the migrated classes (Integer and Float: BT-6188); a class not
+# listed generates no check, so its `.core` is unchanged. `native:` actors (Subprocess, ReactiveSubprocess) are out of v1
 # and must not be listed.
 Integer
 Float

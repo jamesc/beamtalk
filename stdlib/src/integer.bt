@@ -350,7 +350,8 @@ sealed typed Number subclass: Integer
   /// `to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both
   /// the pure and the inlined counted-loop path (BT-5235, BT-5215).
   /// unchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
-  to: end :: Integer do: block :: Block(Integer, Object) -> Nil @unchecked(end) =>
+  /// unchecked(block): its hand-written behaviour is kept until the Integer/Float wording pass (BT-6212): Interval `do:` forwards its block here, and the error must name the selector the caller sent.
+  to: end :: Integer do: block :: Block(Integer, Object) -> Nil @unchecked(end) @unchecked(block) =>
     (end isKindOf: Number) ifFalse: [
       ^TypeError signal: "Interval limit must be a number"
     ]
@@ -388,7 +389,8 @@ sealed typed Number subclass: Integer
   /// on both the pure and the inlined counted-loop path (BT-5235, BT-5215).
   /// unchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
   /// unchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
-  to: end :: Integer by: step :: Number do: block :: Block(Number, Object) -> Nil @unchecked(end) @unchecked(step) =>
+  /// unchecked(block): its hand-written behaviour is kept until the Integer/Float wording pass (BT-6212): Interval `do:` forwards its block here, and the error must name the selector the caller sent.
+  to: end :: Integer by: step :: Number do: block :: Block(Number, Object) -> Nil @unchecked(end) @unchecked(step) @unchecked(block) =>
     (step isKindOf: Number) ifFalse: [
       ^TypeError signal: "Interval step must be a number"
     ]

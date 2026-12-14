@@ -673,9 +673,9 @@
    "status": "error"
   },
   "Integer>>to:by:do: #2 on 5 ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
+   "class": "UndefinedObject",
+   "display": "nil",
+   "status": "ok"
   },
   "Integer>>to:do: #1 on 5 ~ user object implementing value": {
    "form": "arg",
@@ -693,9 +693,9 @@
    "status": "error"
   },
   "Interval>>do: #0 on 1 to: 5 ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
+   "class": "UndefinedObject",
+   "display": "nil",
+   "status": "ok"
   },
   "Interval>>reject: #0 on 1 to: 5 ~ user object implementing value": {
    "form": "other",
@@ -2310,8 +2310,8 @@
    "status": "error"
   },
   "Integer>>to:by:do: #2 on 5": {
-   "form": "arg",
-   "kind": "#type_error",
+   "form": "other",
+   "kind": "#does_not_understand",
    "status": "error"
   },
   "Integer>>to:do: #0 on 5": {
@@ -2340,8 +2340,8 @@
    "status": "error"
   },
   "Interval>>do: #0 on 1 to: 5": {
-   "form": "arg",
-   "kind": "#type_error",
+   "form": "other",
+   "kind": "#does_not_understand",
    "status": "error"
   },
   "Interval>>reject: #0 on 1 to: 5": {
