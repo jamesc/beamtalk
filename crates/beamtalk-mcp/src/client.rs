@@ -1547,6 +1547,55 @@ mod tests {
         Ok(())
     }
 
+    /// BT-6182: `list_packages` against a real workspace returns each
+    /// package's version and class count (the detail query once sent `at:`,
+    /// which `Package` does not understand, so only names came back).
+    #[tokio::test]
+    #[ignore = "integration test"]
+    async fn test_list_packages_returns_version_and_class_count()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::server::{BeamtalkMcp, PathPolicy};
+        use std::sync::Arc;
+
+        let (port, cookie) = test_port_and_cookie()?;
+        let client = Arc::new(ReplClient::connect(port, &cookie, None).await?);
+        // Ground truth, read through the selectors `Package` defines.
+        let version = client
+            .eval("(Package named: \"stdlib\") version")
+            .await?
+            .value_string();
+        let class_count = client
+            .eval("(Package named: \"stdlib\") classes size printString")
+            .await?
+            .value_string();
+        let version = version.trim_matches('"');
+        let class_count = class_count.trim_matches('"');
+        assert!(
+            class_count.parse::<usize>()? > 0,
+            "stdlib should have classes"
+        );
+
+        let mcp = BeamtalkMcp::new(Arc::clone(&client), PathPolicy::Unconfined);
+        let result = mcp.list_packages().await.map_err(|e| e.message)?;
+        let text = result
+            .content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let expected = format!("stdlib v{version} ({class_count} classes) deps: none");
+        assert!(
+            text.lines().any(|l| l == expected),
+            "expected line `{expected}` in list_packages output, got: {text}"
+        );
+        assert!(
+            !text.contains("unavailable"),
+            "must not be the names-only fallback: {text}"
+        );
+        client.close().await;
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "integration test"]
     async fn test_eval_string() -> Result<(), Box<dyn std::error::Error>> {

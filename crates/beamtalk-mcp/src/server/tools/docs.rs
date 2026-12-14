@@ -29,6 +29,14 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::client::ReplClient;
 
+/// One line per loaded package: `name vVERSION (N classes) deps: a, b`.
+/// Uses the selectors `Package` defines (`version`, `classes`,
+/// `dependencies`; `stdlib/src/package.bt`), not `at:` (BT-6182).
+const PACKAGE_DETAIL_EXPR: &str = "(Package all collect: [:name | \
+    pkg := Package named: name. \
+    deps := pkg dependencies isEmpty ifTrue: [\"none\"] ifFalse: [pkg dependencies join: \", \"]. \
+    name ++ \" v\" ++ pkg version ++ \" (\" ++ pkg classes size printString ++ \" classes) deps: \" ++ deps]) join: \"\\n\"";
+
 /// Discover package corpus files from the working directory's project.
 ///
 /// Looks for `corpus.json` and `class_corpus.json` in the root package's
@@ -499,7 +507,7 @@ impl BeamtalkMcp {
 
     /// List all loaded Beamtalk packages with metadata.
     #[tool(
-        description = "List the loaded Beamtalk packages by name.",
+        description = "List all loaded Beamtalk packages with their versions, class counts, and dependencies, one package per line. If the detail query fails, the reply is the bare list of package names and says so.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_packages(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -519,25 +527,29 @@ impl BeamtalkMcp {
             return timer.ok_text("No packages loaded");
         }
 
-        // For each package, get detailed info via a single Beamtalk expression
         let detail_response = self
             .client
-            .evaluate_with_options(
-                "Package all collect: [:name | \
-                    pkg := Package named: name. \
-                    name ++ \" v\" ++ (pkg at: #version) ++ \
-                    \" (\" ++ (pkg at: #classes) size printString ++ \" classes)\"\
-                ]",
-                false,
-            )
+            .evaluate_with_options(PACKAGE_DETAIL_EXPR, false)
             .await
             .internal_err()?;
 
         let text = if detail_response.is_error() {
-            // Fall back to just listing names
-            value
+            let why = detail_response
+                .error_message()
+                .unwrap_or("unknown error")
+                .to_string();
+            format!(
+                "Package details unavailable (detail query failed: {why}); \
+                 returning package names only:\n{value}"
+            )
         } else {
-            detail_response.value_string()
+            // The detail expression yields a String, one line per package. The
+            // REPL displays strings quoted with `\n` escaped (BT-4167).
+            let detail = detail_response.value_string();
+            detail
+                .strip_prefix('"')
+                .and_then(|d| d.strip_suffix('"'))
+                .map_or_else(|| detail.clone(), |d| d.replace("\\n", "\n"))
         };
 
         timer.ok_text(text)
