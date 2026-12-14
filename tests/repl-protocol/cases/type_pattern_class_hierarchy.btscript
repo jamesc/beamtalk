@@ -29,7 +29,7 @@
 // => 0
 
 // User class and subclass
-Object subclass: Bt6213Shape
+Value subclass: Bt6213Shape
   area -> Integer => 0
 // => "Bt6213Shape"
 
@@ -37,7 +37,7 @@ Bt6213Shape subclass: Bt6213Circle
   area -> Integer => 3
 // => "Bt6213Circle"
 
-Object subclass: Bt6213Unrelated
+Value subclass: Bt6213Unrelated
 // => "Bt6213Unrelated"
 
 Bt6213Shape new match: [s :: Bt6213Shape -> 1; _ -> 0]
