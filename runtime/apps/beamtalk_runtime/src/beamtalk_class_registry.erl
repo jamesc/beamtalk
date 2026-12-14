@@ -139,7 +139,7 @@ for the whole of the new class's `init/1`, which can call back); or the
 """.
 -spec recover_class(class_name()) -> {ok, pid()} | {error, term()}.
 recover_class(ClassName) ->
-    case ensure_class(ClassName) of
+    case whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             {ok, Pid};
         undefined ->
@@ -309,7 +309,7 @@ of the same name here, never a reference into the sending node.
 """.
 -spec resolve_class_object(class_name()) -> beamtalk_class_object:class_object() | undefined.
 resolve_class_object(ClassName) when is_atom(ClassName) ->
-    case whereis_class(ClassName) of
+    case ensure_class(ClassName) of
         undefined ->
             undefined;
         ClassPid ->
