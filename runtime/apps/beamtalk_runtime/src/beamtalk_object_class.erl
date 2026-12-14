@@ -47,6 +47,7 @@ and join the `beamtalk_classes` pg group for enumeration.
     is_typed/1,
     is_abstract/1,
     is_internal/1,
+    is_constructible/1,
     shape_version/1,
     class_name/1,
     module_name/1,
@@ -740,6 +741,22 @@ is_abstract(ClassPid) ->
     end.
 
 -doc """
+Check if a class can be instantiated via new/new:. Returns false for actors
+(use spawn), abstract classes and sealed primitives.
+
+Answered on demand, nothing cached (BT-6237): the explicit
+`ClassBuilder isConstructible:` value in the class row, else what the module
+says (`beamtalk_class_instantiation:is_constructible/2`).
+""".
+-spec is_constructible(pid()) -> boolean().
+is_constructible(ClassPid) ->
+    IsAbstract = is_abstract(ClassPid),
+    not IsAbstract andalso
+        beamtalk_class_instantiation:is_constructible(
+            class_name(ClassPid), module_name(ClassPid)
+        ).
+
+-doc """
 Read a class flag from the metadata row its owner publishes (`beamtalk_class_publish:publish_class/3`),
 falling back to `gen_server:call(ClassPid, CallMsg)` only when there is no row to
 read -- a remote pid (the node-local ETS cannot name it; the cross-node call path is
@@ -820,6 +837,9 @@ init({ClassName, ClassInfo}) ->
     ok = join_class_registry(),
     register_class_indexes(ClassName, Meta),
     publish_init_state(State, ClassInfo, Meta),
+    ok = beamtalk_class_metadata:put_is_constructible(
+        ClassName, maps:get(is_constructible, ClassInfo, undefined)
+    ),
     {ok, State}.
 
 %% Create the shared registry tables (idempotent).
@@ -1978,6 +1998,10 @@ apply_class_info(State, ClassInfo) ->
     %% class and every descendant once the row is visible (ADR 0142 §2, BT-4299,
     %% BT-4301: that flag folds in the published superclass links).
     beamtalk_class_publish:publish_class(reload, reflection_view(NewState), Meta),
+    %% Disk wins: a reload that carries no explicit `isConstructible:` clears it.
+    ok = beamtalk_class_metadata:put_is_constructible(
+        NewState#class_state.name, maps:get(is_constructible, ClassInfo, undefined)
+    ),
     %% Reconcile the backing-module reverse index on reload too — a
     %% recompile can add, change, or drop a class's `native:` backing module
     %% (ADR 0056), and `record_backing_module_entry/3` unconditionally clears

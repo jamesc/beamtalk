@@ -163,6 +163,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     chain_has_user_new1/1,
     %% BT-4479: the unary counterpart.
     put_defines_user_class_new0/2,
+    put_is_constructible/2,
+    lookup_is_constructible/1,
     lookup_defines_user_class_new0/1,
     chain_has_user_new0/1,
     inherits_user_class_new/1,
@@ -278,6 +280,9 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% classes and modules compiled before the key existed, which
     %% `chain_has_user_new0/1` reads as "no user `new`" (today's behaviour).
     defines_user_class_new0 :: boolean() | undefined,
+    %% The explicit `ClassBuilder isConstructible:` value, `undefined` when the
+    %% builder set none (BT-6237). Written only by `put_is_constructible/2`.
+    is_constructible :: boolean() | undefined,
     %% ADR 0142 §1 rule 3 (BT-4299): `process_bound_class_selectors` from the
     %% compiled module's `__beamtalk_meta/0`, the class-side selectors that
     %% keep their class-process routing. Rust owns the list
@@ -1748,6 +1753,25 @@ put_defines_user_class_new0(Name, Defines) when is_boolean(Defines); Defines =:=
             beamtalk_class_shadow_flags:invalidate(Name)
         end
     ).
+
+-doc """
+Record the explicit `ClassBuilder isConstructible:` value (`undefined` when none
+was set) in `Name`'s row. Read only when a `new:` with a non-map argument, or
+`beamtalk_object_class:is_constructible/1`, asks; nothing is derived from it, so
+no cache is dropped. A no-op without a row.
+""".
+-spec put_is_constructible(class_name(), boolean() | undefined) -> ok.
+put_is_constructible(Name, Value) when is_boolean(Value); Value =:= undefined ->
+    new(),
+    set_field(Name, #class_metadata.is_constructible, Value).
+
+-doc "The explicit `isConstructible:` value in `Name`'s row, or `unknown` when none was set.".
+-spec lookup_is_constructible(class_name()) -> {ok, boolean()} | unknown.
+lookup_is_constructible(Name) ->
+    case field(Name, #class_metadata.is_constructible) of
+        B when is_boolean(B) -> {ok, B};
+        _ -> unknown
+    end.
 
 -doc """
 Whether `Name` itself defines a user class-side `new`: the fact

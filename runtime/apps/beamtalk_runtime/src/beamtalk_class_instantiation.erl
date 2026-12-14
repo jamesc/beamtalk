@@ -53,6 +53,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     class_self_spawn_monitored_async/4,
     class_self_spawn_as/4,
     class_self_spawn_with/5,
+    is_constructible/2,
     compute_is_constructible/1,
     abstract_class_error/2,
     resolve_is_abstract_or_raise/2,
@@ -663,7 +664,7 @@ handle_new_compiled(Args, ClassName, Module) ->
                     %% `new:` with a non-map argument. Whether the class can be
                     %% built at all picks the error, so it is asked here, on this
                     %% rare path, and not on every `new`.
-                    case compute_is_constructible(Module) of
+                    case is_constructible(ClassName, Module) of
                         false ->
                             erlang:apply(Module, new, []);
                         true ->
@@ -1104,6 +1105,15 @@ do_class_self_named_spawn_checked(ClassName, Module, IsAbstract, InitArgs, Name,
 %% Constructibility
 %%====================================================================
 
+%% The explicit builder value in the class row (`ClassBuilder isConstructible:`),
+%% else what the module says.
+-spec is_constructible(class_name(), atom()) -> boolean().
+is_constructible(ClassName, Module) ->
+    case beamtalk_class_metadata:lookup_is_constructible(ClassName) of
+        {ok, Explicit} -> Explicit;
+        unknown -> compute_is_constructible(Module)
+    end.
+
 -doc """
 Compute whether a class is constructible via new/new:.
 
@@ -1118,7 +1128,9 @@ Returns false for:
 Returns true for:
 - Classes that export new/0 but not spawn/0 AND new/0 succeeds (value types)
 
-Abstract classes never get here: `handle_call({new, _}, ...)` rejects them first.
+Abstract classes are normally rejected before this (`handle_call({new, _}, ...)`);
+on the in-process `class_self_new/3` path an abstract class's raising `new/0`
+makes this answer `false`.
 """.
 -spec compute_is_constructible(atom()) -> boolean().
 compute_is_constructible(Module) ->

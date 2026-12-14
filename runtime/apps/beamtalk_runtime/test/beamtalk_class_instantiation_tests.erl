@@ -47,6 +47,8 @@ instantiation_test_() ->
                 fun test_new_compiled_multi_args_constructible/0},
             %% compute_is_constructible tests
             {"actor class (has spawn/0) is not constructible", fun test_compute_actor/0},
+            {"an explicit isConstructible: value in the class row wins over the module",
+                fun test_explicit_constructible_flag_wins/0},
             {"value type (has new/0, no spawn/0) is constructible", fun test_compute_value_type/0},
             %% Compiler-inferred non-constructibility tests
             {"Actor class is registered as non-constructible (compiler-inferred)",
@@ -500,45 +502,53 @@ test_compute_value_type() ->
         beamtalk_class_instantiation:compute_is_constructible('bt@stdlib@dictionary')
     ).
 
+%% `ClassBuilder isConstructible:` is kept in the class row and read where
+%% `new:` with a non-map argument picks its error, and by
+%% `beamtalk_object_class:is_constructible/1`; with none set the module decides.
+test_explicit_constructible_flag_wins() ->
+    code:ensure_loaded('bt@stdlib@dictionary'),
+    Name = 'BtciExplicitConstructible',
+    beamtalk_class_metadata:insert(Name, 'bt@stdlib@dictionary', undefined, undefined, false),
+    try
+        ?assertEqual(
+            true, beamtalk_class_instantiation:is_constructible(Name, 'bt@stdlib@dictionary')
+        ),
+        ok = beamtalk_class_metadata:put_is_constructible(Name, false),
+        ?assertEqual(
+            false, beamtalk_class_instantiation:is_constructible(Name, 'bt@stdlib@dictionary')
+        ),
+        ok = beamtalk_class_metadata:put_is_constructible(Name, true),
+        ?assertEqual(true, beamtalk_class_instantiation:is_constructible(Name, erlang)),
+        ok = beamtalk_class_metadata:put_is_constructible(Name, undefined),
+        ?assertEqual(false, beamtalk_class_instantiation:is_constructible(Name, erlang))
+    after
+        beamtalk_class_metadata:delete(Name)
+    end.
+
 %%====================================================================
 %% Compiler-inferred non-constructibility tests
 %%====================================================================
 
 test_actor_registered_non_constructible() ->
-    %% Actor has `new => self error: "..."` — the runtime derivation must
-    %% agree: not constructible.
+    %% Actor has `new => self error: "..."` — compiler should have set
+    %% isConstructible to false during registration.
     ActorPid = beamtalk_class_registry:whereis_class('Actor'),
     ?assertNotEqual(undefined, ActorPid),
-    ?assertEqual(
-        false,
-        beamtalk_class_instantiation:compute_is_constructible(
-            beamtalk_object_class:module_name(ActorPid)
-        )
-    ).
+    ?assertEqual(false, beamtalk_object_class:is_constructible(ActorPid)).
 
 test_counter_inherits_non_constructible() ->
     %% Counter is a subclass of Actor — should inherit non-constructible
     ok = beamtalk_test_class:ensure_counter_loaded(),
     CounterPid = beamtalk_class_registry:whereis_class('Counter'),
     ?assertNotEqual(undefined, CounterPid),
-    ?assertEqual(
-        false,
-        beamtalk_class_instantiation:compute_is_constructible(
-            beamtalk_object_class:module_name(CounterPid)
-        )
-    ).
+    ?assertEqual(false, beamtalk_object_class:is_constructible(CounterPid)).
 
 test_dictionary_registered_constructible() ->
     %% Dictionary is a value type (Object subclass) — should be constructible
     code:ensure_loaded('bt@stdlib@dictionary'),
     DictPid = beamtalk_class_registry:whereis_class('Dictionary'),
     ?assertNotEqual(undefined, DictPid),
-    ?assertEqual(
-        true,
-        beamtalk_class_instantiation:compute_is_constructible(
-            beamtalk_object_class:module_name(DictPid)
-        )
-    ).
+    ?assertEqual(true, beamtalk_object_class:is_constructible(DictPid)).
 
 %%====================================================================
 %% abstract_class_error tests

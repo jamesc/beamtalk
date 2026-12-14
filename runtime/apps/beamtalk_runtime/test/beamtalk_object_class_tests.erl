@@ -1607,6 +1607,22 @@ crash_recovery_restart_group() ->
             ?assertEqual(<<"Does something.">>, maps:get('__doc__', Result))
         end),
         %%% ============================================================================
+        %%% is_constructible Tests
+        %%% ============================================================================
+        ?_test(begin
+            ClassInfo = #{
+                name => 'ConstructibleDefaultTest',
+                module => test_class,
+                superclass => 'Object',
+                instance_methods => #{},
+                class_methods => #{}
+            },
+            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+            %% Default is_constructible is undefined, resolved lazily
+            Result = beamtalk_object_class:is_constructible(Pid),
+            ?assert(is_boolean(Result))
+        end),
+        %%% ============================================================================
         %%% handle_info ignores unknown messages
         %%% ============================================================================
         ?_test(begin
