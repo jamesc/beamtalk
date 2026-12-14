@@ -14,7 +14,7 @@
 // ADDED TO THE CLASS ITSELF (instance side)
 // ===========================================================================
 
-Object subclass: ReflAgreeParent
+Value subclass: ReflAgreeParent
   base => 1
 // => "ReflAgreeParent"
 
@@ -138,8 +138,8 @@ ReflAgreeChild new respondsTo: #inherited
 // CLASS SIDE
 // ===========================================================================
 
-ReflAgreeChild class compile: #made source: "made => 5"
-// => ReflAgreeChild class
+ReflAgreeChild class >> made => 5
+// => _
 
 (ReflAgreeChild class methods) includes: #made
 // => true
@@ -157,7 +157,7 @@ ReflAgreeChild respondsTo: #made
 // => true
 
 ReflAgreeChild class removeSelector: #made
-// => ReflAgreeChild class
+// => _
 
 (ReflAgreeChild class methods) includes: #made
 // => false

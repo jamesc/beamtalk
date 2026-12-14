@@ -160,16 +160,10 @@ ETS source `beamtalk_class_dispatch` reads, instead of a separate
 -spec classSuperclass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 classSuperclass(Self) ->
     ClassPid = beamtalk_class_object:pid(Self),
-    Module = beamtalk_object_class:module_name_safe(ClassPid),
     SuperclassName =
-        case meta_for_module(Module) of
-            {ok, Meta} ->
-                maps:get(superclass, Meta);
-            not_available ->
-                case beamtalk_object_class_read:superclass_safe(ClassPid) of
-                    none -> nil;
-                    Name -> Name
-                end
+        case row_fact(superclass, ClassPid) of
+            none -> nil;
+            Name -> Name
         end,
     case SuperclassName of
         nil -> nil;
@@ -231,16 +225,9 @@ user-defined class methods instead of instance methods.
 -spec classLocalMethods(beamtalk_class_object:t()) -> [atom()].
 classLocalMethods({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}) ->
     %% Metaclass receiver — return user-defined class methods.
-    beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid);
+    row_fact(class_selectors, ClassPid);
 classLocalMethods(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    Module = beamtalk_object_class:module_name_safe(ClassPid),
-    case meta_for_module(Module) of
-        {ok, Meta} ->
-            maps:keys(maps:get(method_info, Meta));
-        not_available ->
-            beamtalk_object_class_read:instance_methods_safe(ClassPid)
-    end.
+    row_fact(instance_selectors, beamtalk_class_object:pid(Self)).
 
 -doc """
 Return all superclasses of the receiver in order (immediate parent to root).
@@ -311,8 +298,7 @@ classMethods({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}) ->
     Acc = walk_hierarchy(
         ClassName,
         fun(_CN, CPid, A) ->
-            ClassMethods = beamtalk_object_class_read:local_class_method_selectors_safe(CPid),
-            {cont, ordsets:union(A, ordsets:from_list(ClassMethods))}
+            {cont, ordsets:union(A, ordsets:from_list(row_fact(class_selectors, CPid)))}
         end,
         ordsets:new()
     ),
@@ -323,15 +309,7 @@ classMethods(Self) ->
     Acc = walk_hierarchy(
         ClassName,
         fun(_CN, CPid, A) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
-            Methods =
-                case meta_for_module(Module) of
-                    {ok, Meta} ->
-                        maps:keys(maps:get(method_info, Meta));
-                    not_available ->
-                        beamtalk_object_class_read:instance_methods_safe(CPid)
-                end,
-            {cont, ordsets:union(A, ordsets:from_list(Methods))}
+            {cont, ordsets:union(A, ordsets:from_list(row_fact(instance_selectors, CPid)))}
         end,
         ordsets:new()
     ),
@@ -617,15 +595,7 @@ classAllFieldNamesByName(ClassName) ->
     walk_hierarchy(
         ClassName,
         fun(_CN, CPid, Acc) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
-            IVars =
-                case meta_for_module(Module) of
-                    {ok, Meta} ->
-                        maps:get(fields, Meta);
-                    not_available ->
-                        beamtalk_object_class_read:instance_variables_safe(CPid)
-                end,
-            {cont, IVars ++ Acc}
+            {cont, row_fact(fields, CPid) ++ Acc}
         end,
         []
     ).
@@ -650,19 +620,7 @@ contribute no entries at their level (same `not_available` degrade as
 """.
 -spec classAllFieldTypesByName(atom()) -> #{atom() => atom()}.
 classAllFieldTypesByName(ClassName) ->
-    walk_hierarchy(
-        ClassName,
-        fun(_CN, CPid, Acc) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
-            FieldTypes =
-                case meta_for_module(Module) of
-                    {ok, Meta} -> maps:get(field_types, Meta, #{});
-                    not_available -> #{}
-                end,
-            {cont, maps:merge(FieldTypes, Acc)}
-        end,
-        #{}
-    ).
+    flattened_meta_map(ClassName, field_types, fun(_Pid) -> #{} end).
 
 -doc """
 Return the flattened field name → has-default boolean map, including
@@ -677,19 +635,7 @@ still absent after the chain) from "declared with a default" (falls back to
 """.
 -spec classAllFieldHasDefaultByName(atom()) -> #{atom() => boolean()}.
 classAllFieldHasDefaultByName(ClassName) ->
-    walk_hierarchy(
-        ClassName,
-        fun(_CN, CPid, Acc) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
-            HasDefault =
-                case meta_for_module(Module) of
-                    {ok, Meta} -> maps:get(field_has_default, Meta, #{});
-                    not_available -> #{}
-                end,
-            {cont, maps:merge(HasDefault, Acc)}
-        end,
-        #{}
-    ).
+    flattened_meta_map(ClassName, field_has_default, fun(_Pid) -> #{} end).
 
 -doc """
 Return the field name -> kind (`'eager'` | `'late'`) map declared in this
@@ -750,22 +696,7 @@ A dynamic level with no `__beamtalk_meta/0` (ClassBuilder-built) contributes
 """.
 -spec classAllFieldKindsByName(atom()) -> #{atom() => eager | late}.
 classAllFieldKindsByName(ClassName) ->
-    walk_hierarchy(
-        ClassName,
-        fun(_CN, CPid, Acc) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
-            FieldKinds =
-                case meta_for_module(Module) of
-                    {ok, Meta} ->
-                        maps:get(field_kinds, Meta, #{});
-                    not_available ->
-                        Fields = beamtalk_object_class_read:instance_variables_safe(CPid),
-                        maps:from_list([{F, eager} || F <- Fields])
-                end,
-            {cont, maps:merge(FieldKinds, Acc)}
-        end,
-        #{}
-    ).
+    flattened_meta_map(ClassName, field_kinds, fun eager_field_kinds/1).
 
 -doc """
 Test whether the selector is defined locally in this class.
@@ -784,45 +715,25 @@ round-trip per call, which matters for the bulk iteration done by
 classes built via ClassBuilder.
 """.
 -spec classIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
-classIncludesSelector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid} = Self, Selector) ->
-    %% BT-4438: a class-side ADR 0084 runtime fun is a local class method too
-    %% (and `removeSelector:` removes it), even when the compiled module has
-    %% no method of that name.
-    compiled_includes_selector(Self, Selector) orelse
-        beamtalk_refactor_support:has_runtime_class_fun(
-            beamtalk_object_class_read:class_name_safe(ClassPid), Selector
-        );
+classIncludesSelector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
+    %% BT-4438: a class-side ADR 0084 runtime fun is a local class method too,
+    %% and the row's class selectors list it.
+    lists:member(Selector, row_fact(class_selectors, ClassPid));
 classIncludesSelector(Self, Selector) ->
     compiled_includes_selector(Self, Selector).
 
-%% The class's local method table as compiled (or as a builder class
-%% published it): `__beamtalk_meta/0` when available, else the published
-%% selectors. Excludes a class-side runtime fun installed over a compiled
-%% class -- `classIncludesSelector/2` adds that.
+%% The class's local method table, read from the row (`row_fact/2`). Excludes a
+%% class-side runtime fun (ADR 0084): the refactor operations use this to ask
+%% whether there is a compiled method to recompile away, which a runtime fun is
+%% not.
 -spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
 compiled_includes_selector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
-    %% Metaclass receiver — check class methods.
-    %% Use __beamtalk_meta/0 fast path when available, matching the
-    %% instance-side clause below. Avoids per-call gen_server hops during the
-    %% bulk iteration done by `SystemNavigation implementorsOf:`.
-    Module = beamtalk_object_class:module_name_safe(ClassPid),
-    case meta_for_module(Module) of
-        {ok, Meta} ->
-            maps:is_key(Selector, maps:get(class_method_info, Meta, #{}));
-        not_available ->
-            ClassMethods = beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid),
-            lists:member(Selector, ClassMethods)
-    end;
+    lists:member(Selector, row_fact(class_selectors, ClassPid)) andalso
+        not beamtalk_refactor_support:has_runtime_class_fun(
+            beamtalk_object_class_read:class_name_safe(ClassPid), Selector
+        );
 compiled_includes_selector(Self, Selector) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    Module = beamtalk_object_class:module_name_safe(ClassPid),
-    case meta_for_module(Module) of
-        {ok, Meta} ->
-            maps:is_key(Selector, maps:get(method_info, Meta));
-        not_available ->
-            LocalMethods = beamtalk_object_class_read:instance_methods_safe(ClassPid),
-            lists:member(Selector, LocalMethods)
-    end.
+    lists:member(Selector, row_fact(instance_selectors, beamtalk_class_object:pid(Self))).
 
 -doc """
 Return the names of fields declared in this class (not inherited).
@@ -832,14 +743,7 @@ for dynamic classes created via beamtalk_class_builder.
 """.
 -spec classFieldNames(beamtalk_class_object:t()) -> [atom()].
 classFieldNames(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    Module = beamtalk_object_class:module_name_safe(ClassPid),
-    case meta_for_module(Module) of
-        {ok, Meta} ->
-            maps:get(fields, Meta);
-        not_available ->
-            beamtalk_object_class_read:instance_variables_safe(ClassPid)
-    end.
+    row_fact(fields, beamtalk_class_object:pid(Self)).
 
 -doc "Return the name of the class as a Symbol (atom).".
 -spec className(beamtalk_class_object:t()) -> atom().
@@ -1883,15 +1787,7 @@ metaclassAllMethods(Self) ->
     BehaviourMethodsOrdset = walk_hierarchy(
         'Class',
         fun(_CN, CPid, A) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
-            Methods =
-                case meta_for_module(Module) of
-                    {ok, Meta} ->
-                        maps:keys(maps:get(method_info, Meta));
-                    not_available ->
-                        beamtalk_object_class_read:instance_methods_safe(CPid)
-                end,
-            {cont, ordsets:union(A, ordsets:from_list(Methods))}
+            {cont, ordsets:union(A, ordsets:from_list(row_fact(instance_selectors, CPid)))}
         end,
         ordsets:new()
     ),
@@ -1961,6 +1857,31 @@ metaclassNew() ->
 %%% ============================================================================
 
 -doc """
+The one read of a class's own reflection facts for the hierarchy intrinsics
+(BT-6234).
+
+The class row is the source of truth (ADR 0158): `publish_reflection/1` rewrites
+it on every install, removal and reload, while the compiled module's
+`__beamtalk_meta/0` is frozen at compile time and so omits a method put on a
+live class, or still lists one taken off. `methods`, `allMethods`,
+`includesSelector:` and `canUnderstand:`/`respondsTo:` therefore all read through
+here rather than each choosing between the two sources. A class with no row yet
+falls back to the class process, as the `beamtalk_object_class_read` readers do.
+`__beamtalk_meta/0` stays the source only for what the row does not carry
+(`field_types`, `field_kinds`, the override flags).
+""".
+-spec row_fact(instance_selectors | class_selectors | fields | superclass, pid()) ->
+    [atom()] | atom().
+row_fact(instance_selectors, ClassPid) ->
+    beamtalk_object_class_read:instance_methods_safe(ClassPid);
+row_fact(class_selectors, ClassPid) ->
+    beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid);
+row_fact(fields, ClassPid) ->
+    beamtalk_object_class_read:instance_variables_safe(ClassPid);
+row_fact(superclass, ClassPid) ->
+    beamtalk_object_class_read:superclass_safe(ClassPid).
+
+-doc """
 Try to retrieve reflection metadata from a compiled module's __beamtalk_meta/0.
 
 Returns `{ok, Meta}` if the module exports `__beamtalk_meta/0` and
@@ -1974,6 +1895,34 @@ atom `none`. Callers must normalize both to Beamtalk `nil`.
 -spec meta_for_module(atom()) -> {ok, map()} | not_available.
 meta_for_module(Module) ->
     beamtalk_class_metadata:read_meta(Module).
+
+%% A flattened per-field map (`field_types`, `field_has_default`, `field_kinds`):
+%% each level's own map from its `__beamtalk_meta/0` (`Fallback(ClassPid)` for a
+%% level with none), the ancestors' merged by
+%% `beamtalk_class_metadata:flatten_ancestor_map/2` -- the one ancestor
+%% walk-and-merge -- with the class's own map merged over them (a more-derived
+%% entry wins). `#{}` for an unregistered class.
+-spec flattened_meta_map(atom(), atom(), fun((pid()) -> map())) -> map().
+flattened_meta_map(ClassName, Key, Fallback) ->
+    ReadOwn = fun(Name) ->
+        case beamtalk_class_registry:whereis_class(Name) of
+            undefined ->
+                #{};
+            ClassPid ->
+                case meta_for_module(beamtalk_object_class:module_name_safe(ClassPid)) of
+                    {ok, Meta} -> maps:get(Key, Meta, #{});
+                    not_available -> Fallback(ClassPid)
+                end
+        end
+    end,
+    maps:merge(
+        beamtalk_class_metadata:flatten_ancestor_map(ClassName, ReadOwn), ReadOwn(ClassName)
+    ).
+
+%% ClassBuilder has no `late` slots: a level with no meta reports every field eager.
+-spec eager_field_kinds(pid()) -> #{atom() => eager}.
+eager_field_kinds(ClassPid) ->
+    maps:from_list([{F, eager} || F <- row_fact(fields, ClassPid)]).
 
 -doc """
 Generic fold over the superclass chain starting from ClassName.

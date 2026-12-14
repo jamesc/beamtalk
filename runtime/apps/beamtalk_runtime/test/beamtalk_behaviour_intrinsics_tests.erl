@@ -1609,6 +1609,149 @@ meta_fast_path_reflection_test_() ->
     ]}.
 
 %%% ============================================================================
+%%% BT-6234 -- reflection agrees after a runtime install or removal
+%%% ============================================================================
+
+%% The compiled module's `__beamtalk_meta/0` does not know about a method
+%% installed (or removed) after it was compiled; the class row does (ADR 0158).
+%% `methods`, `allMethods`, `includesSelector:` and `canUnderstand:`/`respondsTo:`
+%% (`classCanUnderstandFromName/2`) must give one answer, read from the row.
+reflection_agrees_with_row_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        %% A method put on the live class shows in every view.
+        ?_test(begin
+            with_meta_class(
+                'BTAgreeAdded',
+                bt_agree_added_mod,
+                #{method_info => #{'compiled' => #{arity => 0}}, class_method_info => #{}},
+                #{'compiled' => #{arity => 0}},
+                none,
+                fun(Pid, Obj, Name) ->
+                    ok = beamtalk_object_class:put_method(Pid, 'added', fun(_, _) -> 1 end),
+                    assert_instance_agree(Obj, Name, 'added', true),
+                    assert_instance_agree(Obj, Name, 'compiled', true),
+                    assert_instance_agree(Obj, Name, 'bogus', false)
+                end
+            )
+        end),
+        %% A runtime class-side fun that is put and then removed is gone from
+        %% every view of the metaclass.
+        ?_test(begin
+            with_meta_class(
+                'BTAgreeRemoved',
+                bt_agree_removed_mod,
+                #{method_info => #{}, class_method_info => #{}},
+                #{},
+                none,
+                fun(Pid, Obj, _Name) ->
+                    Meta = beamtalk_class_object:to_meta(Obj),
+                    ok = beamtalk_object_class:put_class_method(Pid, 'gone', fun(_) -> 4 end),
+                    ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, 'gone')),
+                    removed = beamtalk_object_class:remove_class_method(Pid, 'gone'),
+                    ?assertNot(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, 'gone')),
+                    ?assertNot(
+                        lists:member('gone', beamtalk_behaviour_intrinsics:classLocalMethods(Meta))
+                    ),
+                    ?assertNot(
+                        lists:member('gone', beamtalk_behaviour_intrinsics:classMethods(Meta))
+                    )
+                end
+            )
+        end),
+        %% A runtime class-side fun shows on the metaclass in every view.
+        ?_test(begin
+            with_meta_class(
+                'BTAgreeClassSide',
+                bt_agree_cls_mod,
+                #{method_info => #{}, class_method_info => #{'made' => #{arity => 0}}},
+                #{},
+                none,
+                fun(Pid, Obj, _Name) ->
+                    ok = beamtalk_object_class:put_class_method(Pid, 'built', fun(_) -> 2 end),
+                    Meta = beamtalk_class_object:to_meta(Obj),
+                    lists:foreach(
+                        fun(Sel) ->
+                            ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, Sel)),
+                            ?assert(
+                                lists:member(
+                                    Sel, beamtalk_behaviour_intrinsics:classLocalMethods(Meta)
+                                )
+                            ),
+                            ?assert(
+                                lists:member(
+                                    Sel, beamtalk_behaviour_intrinsics:classMethods(Meta)
+                                )
+                            )
+                        end,
+                        ['built']
+                    )
+                end
+            )
+        end),
+        %% A method put on a superclass is understood by the subclass, and is
+        %% not one of the subclass's own.
+        ?_test(begin
+            with_meta_class(
+                'BTAgreeParent',
+                bt_agree_parent_mod,
+                #{method_info => #{}, class_method_info => #{}},
+                #{},
+                none,
+                fun(ParentPid, _ParentObj, _ParentName) ->
+                    with_meta_class(
+                        'BTAgreeChild',
+                        bt_agree_child_mod,
+                        #{method_info => #{}, class_method_info => #{}},
+                        #{},
+                        'BTAgreeParent',
+                        fun(_ChildPid, ChildObj, ChildName) ->
+                            ok = beamtalk_object_class:put_method(
+                                ParentPid, 'inherited', fun(_, _) -> 3 end
+                            ),
+                            assert_instance_agree(ChildObj, ChildName, 'inherited', inherited)
+                        end
+                    )
+                end
+            )
+        end)
+    ]}.
+
+%% Start a class backed by a meta module and run Fun(Pid, ClassObj, Name).
+with_meta_class(Name, ModAtom, Meta0, InstanceMethods, Super, Fun) ->
+    MetaMod = load_meta_module(ModAtom, Meta0#{superclass => nil, fields => []}),
+    ClassInfo = #{
+        name => Name,
+        module => MetaMod,
+        superclass => Super,
+        instance_methods => InstanceMethods,
+        class_methods => #{}
+    },
+    {ok, Pid} = beamtalk_object_class:start(Name, ClassInfo),
+    Obj = {?BT_CLASS_OBJECT_TAG, Name, Pid},
+    try
+        Fun(Pid, Obj, Name)
+    after
+        beamtalk_test_proc:stop(Pid),
+        purge_meta_module(MetaMod)
+    end.
+
+%% `Expected` is true | false (local and understood), or `inherited`
+%% (understood, not local).
+assert_instance_agree(Obj, Name, Sel, Expected) ->
+    {Local, Understood} =
+        case Expected of
+            true -> {true, true};
+            false -> {false, false};
+            inherited -> {false, true}
+        end,
+    ?assertEqual(Local, lists:member(Sel, beamtalk_behaviour_intrinsics:classLocalMethods(Obj))),
+    ?assertEqual(Local, beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel)),
+    ?assertEqual(Understood, lists:member(Sel, beamtalk_behaviour_intrinsics:classMethods(Obj))),
+    ?assertEqual(
+        Understood, beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel)
+    ).
+
+%%% ============================================================================
 %%% Helpers for coverage additions
 %%% ============================================================================
 
