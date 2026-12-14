@@ -217,7 +217,7 @@ Two symbols with the same name are the same object (identity equality).
 They are commonly used as dictionary keys, method selectors, and enum-like values.
 
 ```beamtalk
-#hello          // => hello
+#hello          // => #hello
 #hello class    // => Symbol
 ```
 

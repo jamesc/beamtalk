@@ -332,7 +332,7 @@ SystemNavigation sendersOf: #neverCalledByAnybodyXyzzy
 
 // Symbol argument is required — passing a String raises a useful error.
 [SystemNavigation sendersOf: "+"] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // BT-2195: Class-side method bodies participate. `SystemNavigation class
 // >> #default` is a class-side method that sends `new`, so the senders of
@@ -404,11 +404,11 @@ navRefs := SystemNavigation referencesTo: Regex
 // Class object argument is required — passing a Symbol raises a useful error.
 // This is the most common mistake since `sendersOf:` takes a Symbol.
 [SystemNavigation referencesTo: #Integer] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // Passing a String also raises.
 [SystemNavigation referencesTo: "Integer"] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // ===========================================================================
 // SYSTEMNAVIGATION ANNOUNCEMENTSSENTBY: — static emission analysis (BT-2475)
@@ -498,11 +498,11 @@ siteEvents includes: AnnounceEventB
 
 // Argument validation parity with sendersOf: / referencesTo:: a Symbol raises.
 [SystemNavigation announcementsSentBy: #AnnounceEmitter] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // A String argument also raises (the common sendersOf:-takes-a-Symbol mistake).
 [SystemNavigation announcementsSentBy: "AnnounceEmitter"] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // ===========================================================================
 // SYSTEMNAVIGATION FIELDREADERSOF:IN: / FIELDWRITERSOF:IN: (BT-2208)
@@ -626,10 +626,10 @@ SystemNavigation fieldWritersOf: #untouched in: FieldFixture
 // A name that is not a declared slot raises (typo guard) rather than silently
 // returning [].
 [SystemNavigation fieldReadersOf: #notARealSlotXyzzy in: FieldFixture] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 [SystemNavigation fieldWritersOf: #notARealSlotXyzzy in: FieldFixture] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // --- Symbol slot name required ---
 
@@ -638,7 +638,7 @@ SystemNavigation fieldWritersOf: #untouched in: FieldFixture
 // time. (perform args must be a literal #(...) array, which can't hold a class
 // reference, so the scope stays #FieldFixture; the slot-name guard runs first.)
 [SystemNavigation perform: #fieldReadersOf:in: withArguments: #(42, #FieldFixture)] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // ===========================================================================
 // SYSTEMNAVIGATION METHODSMATCHING: — source-text grep (BT-2205)
@@ -690,7 +690,7 @@ SystemNavigation methodsMatching: (Regex from: absent) unwrap
 // Regex argument is required — passing a String (raw pattern) raises a
 // useful error, mirroring sendersOf:'s Symbol-only contract.
 [SystemNavigation methodsMatching: "ifTrue:"] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // BT-2195: Class-side method bodies participate. `SystemNavigation class
 // >> #allClasses` body contains the literal `beamtalk_interface`, so a regex
@@ -759,11 +759,11 @@ SystemNavigation selectorsMatching: "ZzZxYwQpPpNoSuchSelectorXyzzy"
 
 // Empty pattern is rejected with a typed error.
 [SystemNavigation selectorsMatching: ""] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // Non-String argument is rejected with a typed error.
 [SystemNavigation selectorsMatching: #notAString] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 // ===========================================================================
 // SYSTEMNAVIGATION UNIMPLEMENTEDSELECTORS — typo-finder lint (BT-2206)
@@ -1079,10 +1079,10 @@ SystemNavigation ffiSitesFor: "lists:noSuchFunctionXyzzy"
 // A spec that does not match the module:function[/arity] shape raises (kind
 // #user_error), so a typo surfaces rather than silently returning [].
 [SystemNavigation ffiSitesFor: "nocolon"] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 [SystemNavigation ffiSitesFor: "a:b:c"] on: Error do: [:e | #ok]
-// => ok
+// => #ok
 
 [SystemNavigation ffiSitesFor: "lists:reverse/x"] on: Error do: [:e | #ok]
-// => ok
+// => #ok

@@ -3,7 +3,8 @@
 
 //! ADR 0082 Phase 1 method-source-span commands:
 //! `resolve_method_span`, `reindent_method_source`,
-//! `find_selector_send_spans`, and `find_definition_selector_spans`.
+//! `find_selector_send_spans`, `find_definition_selector_spans`, and
+//! `find_class_reference_spans`.
 
 use beamtalk_etf::{
     atom, binary_from_str as binary, int_term, map_get, term_to_atom, term_to_string,
@@ -197,6 +198,56 @@ pub(crate) fn handle_find_selector_send_spans(request: &Map) -> Term {
             atom("occurrences"),
             Term::from(List::from(occurrence_terms)),
         ),
+    ]))
+}
+
+/// Handle a `find_class_reference_spans` request (BT-6233).
+///
+/// Backs `Behaviour>>renameTo:`'s reference-site rewrite: given one owning
+/// method's source text (a slice already resolved via `resolve_method_span`)
+/// and a class name, return the byte span of every reference to that class
+/// in the method, taken from the syntax tree rather than a text match. A
+/// name inside a string literal, a comment or a `#Name` symbol is not a
+/// reference. See
+/// [`beamtalk_language_service::queries::references_provider::find_class_reference_spans`].
+///
+/// Request fields:
+/// - `method_source` (binary): the method source text to search
+/// - `class_name` (binary): the class being renamed
+///
+/// Response: `#{status => ok, spans => [#{start => S, end => E}, ...]}`, in
+/// source order, empty when the method has no reference or does not parse.
+pub(crate) fn handle_find_class_reference_spans(request: &Map) -> Term {
+    let Some(method_source) = map_get(request, "method_source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'method_source' field".to_string()]);
+    };
+    let Some(class_name) = map_get(request, "class_name").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'class_name' field".to_string()]);
+    };
+
+    let spans = beamtalk_language_service::queries::references_provider::find_class_reference_spans(
+        &method_source,
+        &class_name,
+    );
+    let span_terms: Vec<Term> = spans
+        .iter()
+        .map(|span| {
+            Term::from(Map::from([
+                (
+                    atom("start"),
+                    int_term(i32::try_from(span.start()).unwrap_or(i32::MAX)),
+                ),
+                (
+                    atom("end"),
+                    int_term(i32::try_from(span.end()).unwrap_or(i32::MAX)),
+                ),
+            ]))
+        })
+        .collect();
+
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("spans"), Term::from(List::from(span_terms))),
     ]))
 }
 

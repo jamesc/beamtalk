@@ -53,7 +53,7 @@
 // => "type SupervisionStrategy = #oneForOne | #oneForAll | #restForOne__OTP supervisor restart strategy__Declared in: stdlib"
 
 sup :: SupervisionStrategy := #oneForOne
-// => oneForOne
+// => #oneForOne
 
 // ===========================================================================
 // Declaring a type alias directly at the REPL echoes its name.
@@ -73,7 +73,7 @@ type Direction = #north | #south | #east | #west
 // ===========================================================================
 
 d :: Direction := #north
-// => north
+// => #north
 
 // ===========================================================================
 // `matchExhaustive:` over an alias-typed scrutinee behaves identically to

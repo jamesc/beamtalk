@@ -50,4 +50,4 @@ cw
 
 // A receiver that writes nothing is unchanged: `^` still ends it.
 [^#done] repeat
-// => done
+// => #done

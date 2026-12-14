@@ -124,16 +124,16 @@ Transcript recent includes: "SelfTicker#1"
 // => true
 
 t stop
-// => ok
+// => #ok
 
 c stop
-// => ok
+// => #ok
 
 r stop
-// => ok
+// => #ok
 
 w stop
-// => ok
+// => #ok
 
 s stop
-// => ok
+// => #ok

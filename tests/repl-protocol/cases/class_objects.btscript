@@ -83,7 +83,7 @@ cls := Beamtalk classNamed: #Point
 // => Point
 
 cls name
-// => Point
+// => #Point
 
 // ===========================================================================
 // DYNAMIC CLASS DISPATCH — ACTORS

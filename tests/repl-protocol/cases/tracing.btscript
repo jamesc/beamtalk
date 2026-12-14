@@ -234,7 +234,7 @@ Tracing clear
 // => true
 
 c stop
-// => ok
+// => #ok
 
 Tracing disableStats
 // => nil

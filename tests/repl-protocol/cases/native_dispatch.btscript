@@ -55,4 +55,4 @@ NativeCounter description
 
 // Trigger error from backing gen_server — should raise beamtalk_error
 [c failWith: "test failure"] on: Error do: [:e | e kind]
-// => runtime_error
+// => #runtime_error

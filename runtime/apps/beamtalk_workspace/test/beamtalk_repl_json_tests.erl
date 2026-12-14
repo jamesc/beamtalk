@@ -130,7 +130,7 @@ term_to_json_boolean_test() ->
 
 term_to_json_atom_test() ->
     ?assertEqual(<<"nil">>, beamtalk_repl_json:term_to_json(nil)),
-    ?assertEqual(<<"ok">>, beamtalk_repl_json:term_to_json(ok)).
+    ?assertEqual(<<"#ok">>, beamtalk_repl_json:term_to_json(ok)).
 
 term_to_json_binary_test() ->
     %% BT-4167: Strings display quoted (ADR 0138 spelling).
@@ -460,7 +460,7 @@ format_error_beamtalk_error_with_hint_test() ->
 %%% term_to_json additional tests
 
 term_to_json_known_atom_test() ->
-    ?assertEqual(<<"hello">>, beamtalk_repl_json:term_to_json(hello)).
+    ?assertEqual(<<"#hello">>, beamtalk_repl_json:term_to_json(hello)).
 
 term_to_json_invalid_utf8_binary_test() ->
     Result = beamtalk_repl_json:term_to_json(<<255, 254>>),

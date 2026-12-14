@@ -22,14 +22,14 @@ stringClass := Beamtalk classNamed: #String
 
 // Workspace variable persists — name is accessible in next turn
 stringClass name
-// => String
+// => #String
 
 // Lookup of a loaded actor class
 counterClass := Beamtalk classNamed: #Counter
 // => Counter
 
 counterClass name
-// => Counter
+// => #Counter
 
 // ===========================================================================
 // NIL RETURN FOR UNKNOWN CLASS
@@ -48,7 +48,7 @@ intClass := Beamtalk classNamed: #Integer
 // => Integer
 
 intClass name
-// => Integer
+// => #Integer
 
 // ===========================================================================
 // DYNAMIC (VARIABLE) SYMBOL ARGUMENT (BT-3622)
@@ -56,7 +56,7 @@ intClass name
 
 // A variable holding a symbol works with classNamed: via the Beamtalk binding
 counterSymbol := #Counter
-// => Counter
+// => #Counter
 
 Beamtalk classNamed: counterSymbol
 // => Counter

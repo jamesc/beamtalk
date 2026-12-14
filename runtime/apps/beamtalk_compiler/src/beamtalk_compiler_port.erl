@@ -37,6 +37,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     reindent_method_source/3,
     complete_method_source/3,
     find_selector_send_spans/4,
+    find_class_reference_spans/3,
     find_definition_selector_spans/6,
     build_class_module_index_in_source/4,
     module_name_for_path/4,
@@ -771,6 +772,61 @@ handle_selector_send_spans_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
 handle_selector_send_spans_response(Other) ->
     unexpected_port_response("Unexpected selector-send-spans response", Other).
+
+-doc """
+Resolve the exact byte span of every reference to class `ClassName' within
+`MethodSource' (BT-6233), from the syntax tree.
+
+Backs `Behaviour>>renameTo:''s reference-site rewrite. A text match for the
+class name cannot tell code from text, so it also finds the name inside a
+string literal, a comment or a `#Name' symbol; this command reports only the
+references the LSP class rename rewrites
+(`beamtalk_language_service::queries::references_provider::find_class_reference_spans').
+`MethodSource' is the OWNING method's own text, already sliced via
+`resolve_method_span/5'; the caller adds that method's span start to turn the
+returned spans into file offsets.
+
+Returns `{ok, Spans}' — `Spans' a list of `#{start := S, 'end' := E}' maps in
+source order, empty when the method has no reference or does not parse.
+Transport failures return `{error, port_error | noproc | timeout, Message}'.
+""".
+-spec find_class_reference_spans(port(), binary(), atom() | binary()) ->
+    {ok, [#{start := non_neg_integer(), 'end' := non_neg_integer()}]}
+    | {error, atom(), binary()}.
+find_class_reference_spans(Port, MethodSource, ClassName) when
+    is_binary(MethodSource), (is_atom(ClassName) orelse is_binary(ClassName))
+->
+    Request = #{
+        command => find_class_reference_spans,
+        method_source => MethodSource,
+        class_name => to_binary(ClassName)
+    },
+    port_roundtrip(
+        Port,
+        Request,
+        class_reference_spans,
+        ?PORT_TIMEOUT_MS,
+        fun handle_class_reference_spans_response/1,
+        port
+    );
+find_class_reference_spans(_Port, _MethodSource, _ClassName) ->
+    {error, bad_argument, <<
+        "find_class_reference_spans: method_source must be binary, "
+        "class_name must be atom or binary"
+    >>}.
+
+-spec handle_class_reference_spans_response(map()) ->
+    {ok, [#{start := non_neg_integer(), 'end' := non_neg_integer()}]}
+    | {error, atom(), binary()}.
+handle_class_reference_spans_response(#{status := ok, spans := Spans}) when is_list(Spans) ->
+    {ok, [
+        #{start => Start, 'end' => End}
+     || #{start := Start, 'end' := End} <- Spans, is_integer(Start), is_integer(End)
+    ]};
+handle_class_reference_spans_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_class_reference_spans_response(Other) ->
+    unexpected_port_response("Unexpected class-reference-spans response", Other).
 
 -doc """
 Resolve `ClassName''s `(OldSelector, Side)' method DEFINITION's own bare

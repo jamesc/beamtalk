@@ -52,7 +52,7 @@ cap printString
 // => "CapstoneAccount"
 
 cap name
-// => CapstoneAccount
+// => #CapstoneAccount
 
 cap superclass
 // => Object
@@ -173,7 +173,7 @@ results isEmpty
 // => false
 
 (results first) at: #selector
-// => shoutClass
+// => #shoutClass
 
 // ===========================================================================
 // ADR 0084 / 0082 / 0066 — class-side >> live edit of a registered class.

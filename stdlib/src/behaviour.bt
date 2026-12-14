@@ -37,8 +37,8 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter name   // => Counter
-  /// Integer name   // => Integer
+  /// Counter name   // => #Counter
+  /// Integer name   // => #Integer
   /// ```
   sealed name -> Symbol => @primitive "className"
 
@@ -52,7 +52,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Integer >> #+) selector         // => +
+  /// (Integer >> #+) selector         // => #+
   /// (Integer >> #+) argumentCount    // => 1
   /// Integer >> #nonExistent          // => nil
   /// ```

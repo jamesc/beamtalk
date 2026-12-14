@@ -38,7 +38,7 @@ use beamtalk_core::ast::{
 use beamtalk_core::ast_walker::{
     WalkNode, for_each_root_expr, walk_expression_and_patterns, walk_sends,
 };
-use beamtalk_core::source_analysis::Span;
+use beamtalk_core::source_analysis::{Span, lex_with_eof, parse};
 use camino::Utf8PathBuf;
 
 /// Find all references to a class or protocol name across files.
@@ -106,6 +106,68 @@ pub fn find_class_references<'a>(
     }
 
     results
+}
+
+/// Byte offset of `name` in `text` when it occurs exactly once as a whole word.
+///
+/// The one rule for narrowing a reference span (`pkg@Name` spans more than the
+/// bare name) to the name itself; the LSP rename and
+/// [`find_class_reference_spans`] both use it.
+pub(crate) fn whole_word_offset(text: &str, name: &str) -> Option<usize> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = None;
+    for (idx, _) in text.match_indices(name) {
+        let before_ok = !text[..idx].chars().next_back().is_some_and(is_word);
+        let after_ok = !text[idx + name.len()..].chars().next().is_some_and(is_word);
+        if before_ok && after_ok {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(idx);
+        }
+    }
+    found
+}
+
+/// The scope a method's source text is parsed inside, so a bare method
+/// parses as a class member.
+const CLASS_REFS_SYNTHETIC_PREFIX: &str = "Object subclass: __SyntheticClassRefsScope\n";
+
+/// Every reference to class `class_name` inside one method's source text, as
+/// byte spans of the bare name relative to `method_source`, in source order.
+///
+/// Backs the runtime's `Behaviour>>renameTo:` (BT-6233). The references are
+/// the ones [`find_class_references`] reports, which is what the LSP class
+/// rename rewrites: identifiers, class references, type annotations and
+/// patterns. A name inside a string literal, a `//` or `///` comment, or a
+/// `#Name` symbol is not a reference and is not returned. That is the
+/// reference behaviour for symbols: a class rename never rewrites `#Name`,
+/// because the symbol may name anything.
+///
+/// A reference that cannot be narrowed to the bare name is skipped rather
+/// than guessed at. Returns an empty vector for text that does not parse.
+#[must_use]
+pub fn find_class_reference_spans(method_source: &str, class_name: &str) -> Vec<Span> {
+    let wrapped = format!("{CLASS_REFS_SYNTHETIC_PREFIX}{method_source}");
+    let (module, _diagnostics) = parse(lex_with_eof(&wrapped));
+    let prefix_len = u32::try_from(CLASS_REFS_SYNTHETIC_PREFIX.len()).unwrap_or(u32::MAX);
+    let path = Utf8PathBuf::from("<method>");
+    let mut spans: Vec<Span> = find_class_references(class_name, [(&path, &module)])
+        .into_iter()
+        .filter(|loc| loc.span.start() >= prefix_len)
+        .filter_map(|loc| {
+            let (start, end) = (loc.span.start() as usize, loc.span.end() as usize);
+            let rel = whole_word_offset(wrapped.get(start..end)?, class_name)?;
+            let bare = u32::try_from(start + rel).ok()? - prefix_len;
+            Some(Span::new(
+                bare,
+                bare + u32::try_from(class_name.len()).ok()?,
+            ))
+        })
+        .collect();
+    spans.sort_by_key(|span| (span.start(), span.end()));
+    spans.dedup();
+    spans
 }
 
 /// Emit class-definition references (definition name, superclass, type-parameter
@@ -352,6 +414,21 @@ fn collect_class_refs(
             if class.name == class_name =>
         {
             results.push(Location::new(file_path.clone(), class.span));
+        }
+        // `w :: Widget := ...` names a class in its binding's annotation.
+        WalkNode::Expr(Expression::Assignment {
+            type_annotation: Some(annotation),
+            ..
+        }) => collect_type_annotation_refs(annotation, class_name, file_path, results),
+        // So does a typed block parameter, `[:w :: Widget | ...]`.
+        WalkNode::Expr(Expression::Block(block)) => {
+            for annotation in block
+                .parameters
+                .iter()
+                .filter_map(|parameter| parameter.type_annotation.as_ref())
+            {
+                collect_type_annotation_refs(annotation, class_name, file_path, results);
+            }
         }
         WalkNode::Expr(_) | WalkNode::Pattern(_) => {}
     });

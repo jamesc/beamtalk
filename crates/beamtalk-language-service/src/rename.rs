@@ -24,7 +24,7 @@
 use super::{EcoString, MethodDefinition, Position, SimpleLanguageService, Span, Utf8PathBuf};
 use crate::STDLIB_PACKAGE_MARKER;
 use crate::queries::references_provider::{
-    find_class_declarations, find_class_references, uses_clause_entries,
+    find_class_declarations, find_class_references, uses_clause_entries, whole_word_offset,
 };
 use crate::queries::selector_rename_query::{
     SelectorSendSite, SendReceiver, find_definition_selector_spans, find_selector_send_sites_in,
@@ -815,23 +815,6 @@ impl SimpleLanguageService {
             .sort_by(|a, b| (&a[0].file, a[0].span.start()).cmp(&(&b[0].file, b[0].span.start())));
         Ok(plan)
     }
-}
-
-/// Byte offset of `name` in `text` when it occurs exactly once as a whole word.
-fn whole_word_offset(text: &str, name: &str) -> Option<usize> {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut found = None;
-    for (idx, _) in text.match_indices(name) {
-        let before_ok = !text[..idx].chars().next_back().is_some_and(is_word);
-        let after_ok = !text[idx + name.len()..].chars().next().is_some_and(is_word);
-        if before_ok && after_ok {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(idx);
-        }
-    }
-    found
 }
 
 /// The new selector must be a selector (the shared rule,

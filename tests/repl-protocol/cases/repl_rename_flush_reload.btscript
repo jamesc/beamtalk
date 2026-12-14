@@ -130,7 +130,7 @@ Bt3277Widget new shout
 
 // The old selector no longer resolves in memory.
 [Bt3277Widget new greet] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // The in-memory rename does not touch disk — only flush does.
 _widgetBodyBeforeFlush := (File readAll: _widgetPath) unwrap
@@ -251,7 +251,7 @@ Bt3277WidgetUser new makeWidget sayHi
 // The renamed method's old selector is a genuine does_not_understand, not a
 // dangling sender, even after a full reload from the rewritten disk source.
 [Bt3277Doohickey new greet] on: Error do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // The renamed class's old name resolves to nothing, even after reload — the
 // old `Bt3277Widget.bt` file is gone, so nothing could reload it back.

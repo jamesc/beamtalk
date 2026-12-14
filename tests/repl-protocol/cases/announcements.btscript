@@ -157,7 +157,7 @@ SystemAnnouncer current class
 
 // Sealed async-only: announceAndWait: is prohibited on the system bus.
 [SystemAnnouncer current announceAndWait: (PriceChanged newPrice: 1)] on: Error do: [:e | e kind]
-// => unsupported_operation
+// => #unsupported_operation
 
 // End-to-end: a live actor spawn emits ActorSpawned on the system bus, which a
 // system subscription receives. Filter to Counter — the system bus is a global

@@ -42,7 +42,7 @@ BadStoredClosure spawn badMethod
 
 // BT-1168: respondsTo: now accepts variable (identifier) arguments
 myVar := #increment
-// => increment
+// => #increment
 42 respondsTo: myVar
 // => false
 

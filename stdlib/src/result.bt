@@ -137,7 +137,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Result error: #x) error  // => x
+  /// (Result error: #x) error  // => #x
   /// (Result ok: 42) error     // => ERROR: Cannot access 'error' on Result ok — use ifOk:ifError: or mapError:
   /// ```
   error -> E =>
@@ -243,7 +243,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// (Result ok: 42) ifError: [:e | 0]             // => Result ok: 42
-  /// (Result error: #oops) ifError: [:e | e]        // => oops
+  /// (Result error: #oops) ifError: [:e | e]        // => #oops
   /// chain := (Result ok: 1) andThen: [:v | Result error: #fail].
   /// chain ifError: [:_ | "handled"]                // => "handled"
   /// ```

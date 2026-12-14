@@ -611,7 +611,7 @@ encode({inspect, Map}, Msg) when is_map(Map) ->
 encode({inspect, Bin}, Msg) when is_binary(Bin) ->
     beamtalk_repl_protocol:encode_keyed(Msg, #{<<"state">> => Bin}, []);
 encode({status, ok}, Msg) ->
-    beamtalk_repl_protocol:encode_status(ok, Msg, fun beamtalk_repl_json:term_to_json/1);
+    beamtalk_repl_protocol:encode_status(ok, Msg, fun erlang:atom_to_binary/1);
 encode({value, JsonValue}, Msg) ->
     %% Already-wire-shaped value (maps/lists/binaries/integers/booleans/null) —
     %% encode with identity so term_to_json does not stringify it.

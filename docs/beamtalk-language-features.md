@@ -809,7 +809,7 @@ p withX: 5 |> withY: 10            // => Point(5, 10)  // same as (p withX: 5) w
   |> inject: 0 into: [:sum :x | sum + x]   // => 60
 
 // Mixed unary and keyword stages
-#{#b => 2, #a => 1} |> keys sort |> at: 1   // => a
+#{#b => 2, #a => 1} |> keys sort |> at: 1   // => #a
 ```
 
 A deep chain of functional updates no longer needs nested parentheses:
@@ -1861,22 +1861,22 @@ A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `Runtim
 
 ```beamtalk
 (Erlang string to_integer: "abc") ifError: [:e | e reason]
-// => no_integer
+// => #no_integer
 [Erlang erlang error: #econnreset] on: Exception do: [:e | e reason]
-// => econnreset
+// => #econnreset
 [#(1, "x") sum] on: TypeError do: [:e | e reason]
-// => badarith  // classified as type_error, original term still available
+// => #badarith  // classified as type_error, original term still available
 [Error signal: "boom"] on: Error do: [:e | e reason]
 // => nil
 (File readAll: "missing.txt") error reason
-// => enoent  // classified as file_not_found, posix term still available
+// => #enoent  // classified as file_not_found, posix term still available
 ```
 
 **Carrying a reason: `signal:reason:` (BT-4159).** Beamtalk exceptions have no instance fields, so to attach machine-readable data when signalling, use the class-side `signal: message reason: term`. The term can be any value; `reason` answers it in `on:do:` (type `Object | Nil`, so narrow with `isKindOf:` or match), it survives propagation across processes, and uncaught reports print it as a `Reason:` line. There is no separate `error:reason:`; `Error signal: msg reason: term` is the equivalent.
 
 ```beamtalk
 [Error signal: "closed" reason: #econnreset] on: Error do: [:e | e reason]
-// => econnreset
+// => #econnreset
 ```
 
 **Structured details (`Exception>>details`, BT-4174).** Natives that know more than the message says record it as structured details: `details` answers a `Dictionary` keyed by Symbol (empty when nothing was recorded), so read the value with `at:` instead of parsing the English `message`. For example, `Binary asString` on invalid UTF-8 answers `Result error:` holding a `parse_error` whose `#offset` is the byte offset of the first invalid sequence. A nested Beamtalk error stored in the details answers as an Exception and an absent (Erlang `undefined`) value as `nil`. Other values are the recorded terms as-is, without the FFI boundary coercions `reason` gets. Natives record text details (a File error's `#path`, `rename:to:`'s `#from`/`#to`) as `String`s, so `(File readAll: "missing.txt") error details at: #path` equals `"missing.txt"` (BT-4229).
@@ -3175,7 +3175,7 @@ DateTime usesProtocol: #Comparable             // => true
 DateTime usesProtocol: #Printable              // => false
 Protocol providedMethods: #Comparable          // => #(#>, #<=, #>=, #between:and:, #min:, #max:)
 Protocol usersOf: #Comparable                  // => #(DateTime, Duration, String, Uuid)
-(DateTime >> #between:and:) origin             // => Comparable
+(DateTime >> #between:and:) origin             // => #Comparable
 (DateTime >> #<) origin                        // => nil  // class's own method
 ```
 
@@ -5854,9 +5854,9 @@ A guard cannot send a message, and a guard that cannot be evaluated is false: th
 The type checker warns "this guard never matches" (BT-5362) when an operand's static type can never be a number, `String` or `Symbol` (for example a `Duration` or a `Boolean`), or when the two operands are of different orderable kinds (`Integer < String`). `Dynamic` and wider types such as `Object` stay silent.
 
 ```beamtalk
-nil match: [n when: [n > 5] -> #big; _ -> #other]        // => other
-{"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => desc
-{1, #x} match: [{a, b} when: [a < b] -> #asc; _ -> #other]       // => other
+nil match: [n when: [n > 5] -> #big; _ -> #other]        // => #other
+{"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => #desc
+{1, #x} match: [{a, b} when: [a < b] -> #asc; _ -> #other]       // => #other
 ```
 
 ### Destructuring in Match Arms
@@ -5888,7 +5888,7 @@ t match: [{#ok, v} -> v; {#error, _} -> 0]
 
 ```beamtalk
 [{#ok, _v} := {#error, 42}] on: Error do: [:e | e kind]
-// => pattern_mismatch
+// => #pattern_mismatch
 ```
 
 ### Optional Map Keys (ADR 0155)
@@ -6464,7 +6464,7 @@ and executed; only its argument had nothing to act on):
 
 ```beamtalk
 [Counter removeSelector: #bogus] on: Error do: [:e | e kind]
-// => selector_not_found
+// => #selector_not_found
 
 Counter removeSelector: #bogus ifAbsent: ["not found"]
 // => "not found"
@@ -6494,7 +6494,7 @@ available …") and removes nothing, like `compile:source:` on a stdlib class
 
 ```beamtalk
 [Integer removeSelector: #printString] on: Error do: [:e | e kind]
-// => runtime_error
+// => #runtime_error
 Integer includesSelector: #printString   // => true
 ```
 
@@ -7363,10 +7363,18 @@ parameters like `List(Counter)`), superclass declarations, and same-file `>>`
 declarations (via the union of `referencesTo:` and the class's direct
 subclasses). A class live-patched via `>>` since its last full compile is a
 real, accepted residual-risk gap here (`referencesTo:`'s reference-indexing
-channel is unconditionally empty for live patches), and a plain
-string/comment occurrence of a class's name is never rewritten — the same
-category of accepted risk `removeSelector:`'s dangling senders already carry,
-just concretely named.
+channel is unconditionally empty for live patches), the same category of
+accepted risk `removeSelector:`'s dangling senders already carry, just
+concretely named.
+
+The reference positions come from the compiler's syntax tree, not from a text
+match, so the class's name inside a string literal, a `//` or `///` comment, or
+a `#Counter` symbol is left as written. A symbol is data, and it may name
+anything, so a class rename never rewrites it; the language server's rename
+behaves the same way. `renameSelector:to:` likewise rewrites only the sends the
+compiler finds, never a selector named in a string, comment or symbol. Both
+runtime renames and the language server's rename run the cases in
+`runtime/apps/beamtalk_runtime/test/fixtures/rename_references_conformance.json`.
 
 **`renameSelector:to:` auto-rewrites only structurally-safe `self`/`super`
 sends — not every textual sender `sendersOf:` finds.** `sendersOf: #sel`
@@ -9186,12 +9194,12 @@ the class — byte-level on Binary, grapheme-aware on String:
 
 ```beamtalk
 bytes := Binary fromBytes: #(255, 254, 253)
-bytes class name    // => Binary
+bytes class name    // => #Binary
 bytes size          // => 3  // bytes, not graphemes
 bytes printString   // => "<<FF FE FD>>"  // hex — never raw invalid UTF-8
 
 text := Binary fromBytes: #(104, 105)
-text class name     // => Binary  // construction type — never sniffed
+text class name     // => #Binary  // construction type — never sniffed
 text size           // => 2
 text at: 1          // => 104  // byte Integer, not "h"
 ```

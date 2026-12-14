@@ -31,12 +31,12 @@ use handlers::{
     handle_class_state_field_defaults, handle_compile, handle_compile_expression,
     handle_compile_expression_trace, handle_compile_method, handle_complete_method_source,
     handle_diagnostics, handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
-    handle_find_definition_selector_spans, handle_find_ffi_sites_in_source,
-    handle_find_field_readers_in_source, handle_find_field_writers_in_source,
-    handle_find_references_to_in_source, handle_find_selector_send_spans,
-    handle_find_senders_in_source, handle_module_name_for_path, handle_reindent_method_source,
-    handle_resolve_class_span, handle_resolve_completion_type, handle_resolve_method_span,
-    handle_scan_source_dependencies, handle_version,
+    handle_find_class_reference_spans, handle_find_definition_selector_spans,
+    handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,
+    handle_find_field_writers_in_source, handle_find_references_to_in_source,
+    handle_find_selector_send_spans, handle_find_senders_in_source, handle_module_name_for_path,
+    handle_reindent_method_source, handle_resolve_class_span, handle_resolve_completion_type,
+    handle_resolve_method_span, handle_scan_source_dependencies, handle_version,
 };
 use respond::error_response;
 
@@ -90,6 +90,7 @@ fn handle_request(request_term: &Term) -> Term {
         "reindent_method_source" => handle_reindent_method_source(map),
         "resolve_class_span" => handle_resolve_class_span(map),
         "find_selector_send_spans" => handle_find_selector_send_spans(map),
+        "find_class_reference_spans" => handle_find_class_reference_spans(map),
         "find_definition_selector_spans" => handle_find_definition_selector_spans(map),
         "categorize_methods" => handle_categorize_methods(map),
         "class_state_field_defaults" => handle_class_state_field_defaults(map),

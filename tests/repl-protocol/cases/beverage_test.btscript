@@ -24,7 +24,7 @@ bev := Beverage wrap: "cold"
 
 // The instance class must be Beverage, not Object
 bev class name
-// => Beverage
+// => #Beverage
 
 // The value field is populated correctly
 bev value
@@ -41,7 +41,7 @@ cof := Coffee wrap: "hot"
 // Class must be Coffee, not Beverage (this was the bug: BT-893 codegen
 // hardcodes the defining class name, so Coffee wrap: returned a Beverage)
 cof class name
-// => Coffee
+// => #Coffee
 
 // Inherited value field is accessible on the Coffee instance
 cof value

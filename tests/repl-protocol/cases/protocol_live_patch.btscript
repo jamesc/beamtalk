@@ -83,7 +83,7 @@ _bt3630Ga greetingPlusTwo
 // => 22
 
 (Bt3630GreeterValue >> #greetingPlusTwo) origin
-// => Bt3630Greetable
+// => #Bt3630Greetable
 
 // ===========================================================================
 // `P >> sel =>` REPLACES an existing provision

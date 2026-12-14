@@ -188,8 +188,12 @@ render_term(Value) when is_float(Value) ->
     %% float renderer, shared with format_result/1 — this used to carry its
     %% own separate `~p` + ".0"-append copy.
     beamtalk_runtime_api:print_string(Value);
+render_term(nil) ->
+    <<"nil">>;
 render_term(Value) when is_atom(Value) ->
-    atom_to_binary(Value, utf8);
+    %% BT-6228: a top-level Symbol prints as `#foo`, as `printString` and a
+    %% Symbol inside a List do, so the display pastes back as a literal.
+    beamtalk_runtime_api:print_string(Value);
 render_term({beamtalk_string, Bin}) when is_binary(Bin) ->
     %% BT-4167: Strings display quoted + escaped (ADR 0138 spelling via
     %% print_string), same as the bare-binary clause below. `ensure_utf8/1`

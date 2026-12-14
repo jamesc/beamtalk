@@ -1240,8 +1240,8 @@ What differs from a Markdown page:
   `needs a second node`, `nondeterministic: ...`).
 - **`// =>` is the REPL display, not source form.** Inside a collection, elements print in source form:
   symbols with their `#` and strings quoted (`#(#a, "b")`), and a list of code points prints as a list of
-  integers. A symbol on its own currently prints without its `#` (`// => temporary`; BT-6228 changes
-  that), and a string containing `{` prints as `\{`. An example whose expected value is prose
+  integers. A symbol on its own prints with its `#` too (`// => #temporary`; BT-6228), and a string
+  containing `{` prints as `\{`. An example whose expected value is prose
   (`// => true or false`, `// => 0.0..1.0 float`) or abbreviated (`#(Actor, ...)`) either gets a
   checkable value or is marked not run.
 

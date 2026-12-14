@@ -73,7 +73,7 @@ a hasField: #proc
 // => false
 
 [a getProc] on: Exception do: [:e | e kind]
-// => uninitialized_state_error
+// => #uninitialized_state_error
 
 ([a getProc] on: Exception do: [:e | e message]) includesSubstring: "LateSlotsReplActor"
 // => true
@@ -126,10 +126,10 @@ a hasField: #proc
 // ===========================================================================
 
 (LateSlotsReplActor fieldKinds) at: #proc
-// => late
+// => #late
 
 (LateSlotsReplActor fieldKinds) at: #count
-// => eager
+// => #eager
 
 // ===========================================================================
 // clearField: — returns to unassigned; relaunchable.
@@ -142,7 +142,7 @@ a hasField: #proc
 // => false
 
 [a getProc] on: Exception do: [:e | e kind]
-// => uninitialized_state_error
+// => #uninitialized_state_error
 
 // clearField: is maps:remove/2 (beamtalk_reflection:clear_field/2) — the
 // slot renders `<unassigned>` again, exactly as before the first assignment.
@@ -212,7 +212,7 @@ a hasField: #proc
 // => false
 
 [a getProc] on: Exception do: [:e | e kind]
-// => uninitialized_state_error
+// => #uninitialized_state_error
 
 // The new field gets its declared default on the surviving instance.
 a getExtra
@@ -255,7 +255,7 @@ LateSlotsReplActor shapeVersion
 // => 3
 
 (LateSlotsReplActor fieldKinds) at: #proc
-// => eager
+// => #eager
 
 // `proc` is eager-with-default now: the previously-absent key gets
 // defaulted on reload instead of staying absent.

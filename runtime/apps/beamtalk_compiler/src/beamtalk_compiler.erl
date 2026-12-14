@@ -50,6 +50,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     reindent_method_source/2,
     complete_method_source/2,
     find_selector_send_spans/3,
+    find_class_reference_spans/2,
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
@@ -515,6 +516,23 @@ source as the replacement text. Transport failures return
     | {error, atom(), binary()}.
 find_selector_send_spans(MethodSource, OldSelector, NewSelector) ->
     beamtalk_compiler_server:find_selector_send_spans(MethodSource, OldSelector, NewSelector).
+
+-doc """
+Resolve the byte span of every reference to class `ClassName' within
+`MethodSource', from the syntax tree (BT-6233). `MethodSource' is the OWNING
+method's own text, already sliced via `resolve_method_span/4'. A class name in
+a string literal, a comment or a `#Name' symbol is not a reference and is not
+returned (see `beamtalk_compiler_port:find_class_reference_spans/3').
+
+Returns `{ok, Spans}', `Spans' a list of `#{start := S, 'end' := E}' maps in
+source order; transport failures return
+`{error, port_error | noproc | timeout, Message}'.
+""".
+-spec find_class_reference_spans(binary(), atom() | binary()) ->
+    {ok, [#{start := non_neg_integer(), 'end' := non_neg_integer()}]}
+    | {error, atom(), binary()}.
+find_class_reference_spans(MethodSource, ClassName) ->
+    beamtalk_compiler_server:find_class_reference_spans(MethodSource, ClassName).
 
 -doc """
 Resolve `ClassName''s `(OldSelector, Side)' method DEFINITION's own bare

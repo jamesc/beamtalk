@@ -1517,7 +1517,7 @@ handle_shutdown(Msg, State) ->
                     Reply = beamtalk_repl_protocol:encode_status(
                         ok,
                         Msg,
-                        fun beamtalk_repl_json:term_to_json/1
+                        fun erlang:atom_to_binary/1
                     ),
                     {[{text, Reply}], State};
                 false ->
@@ -1857,7 +1857,7 @@ do_subscribe_logs(Msg, State) ->
         {ok, Level} ->
             beamtalk_repl_subscriptions:subscribe_logs(Level),
             Response = beamtalk_repl_protocol:encode_status(
-                ok, Msg, fun beamtalk_repl_json:term_to_json/1
+                ok, Msg, fun erlang:atom_to_binary/1
             ),
             {[{text, Response}], State#ws_state{log_subscribed = true}};
         {error, Err} ->
@@ -1869,7 +1869,7 @@ do_subscribe_logs(Msg, State) ->
 handle_unsubscribe_logs(Msg, State) ->
     beamtalk_repl_subscriptions:unsubscribe_logs(),
     Response = beamtalk_repl_protocol:encode_status(
-        ok, Msg, fun beamtalk_repl_json:term_to_json/1
+        ok, Msg, fun erlang:atom_to_binary/1
     ),
     {[{text, Response}], State#ws_state{log_subscribed = false}}.
 

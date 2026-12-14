@@ -132,7 +132,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 |---|---|
 | `BEAMTALK_REQUIRE_ERLANG` | Makes a missing Erlang toolchain a test failure instead of a skip; `CI` has the same effect. |
 | `BEAMTALK_REQUIRE_RUNTIME` | CI sets it so a missing runtime fails agreement tests instead of skipping them. |
-| `BEAMTALK_GUARD_BENCH_DIR` | Directory the ignored `argument_guard` test `bench_modules` writes the guarded and unguarded `bt@stdlib@guard_probe` modules into, for `scripts/probes/stdlib_bad_args/bench_guard.escript generated`. |
+| `BEAMTALK_GUARD_BENCH_DIR` | Directory the ignored `argument_guard` test `bench_modules` writes the unguarded and guarded `bt@stdlib@guard_probe` modules into, under `off/` and `on/` respectively, for `scripts/probes/stdlib_bad_args/bench_guard.escript generated`. |
 | `BEAMTALK_TEST_HEX_REPO_URL` | Debug builds only: unsigned Hex repository used by native-build tests. |
 | `BEAMTALK_TEST_PORT` | MCP client tests: port of a shared REPL. |
 | `BEAMTALK_TEST_COOKIE` | MCP client tests: cookie of the shared REPL. |
