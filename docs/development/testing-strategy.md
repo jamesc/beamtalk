@@ -1254,7 +1254,7 @@ text and the REPL's display. Run one file with
 `target/debug/beamtalk test-docs --doc-comments --fixtures stdlib/doc-fixtures stdlib/src/integer.bt`.
 
 **After changing `///` text in `stdlib/src`.** Doc strings are embedded in two generated files, and CI checks both. The
-`<!-- btskip: reason -->` marker lines are stripped from every displayed doc string (`beamtalk doc`, `:help`, MCP,
+`<!-- btskip: reason -->` marker lines are stripped from every displayed doc string (`beamtalk doc`, `:help`, MCP, LSP hover,
 the builtins table) but stay in the source, so editing a marker changes neither file; any other `///` edit does.
 - `just build-stdlib` regenerates `crates/beamtalk-core/src/semantic_analysis/class_hierarchy/generated_builtins.rs`
   (checked by `just verify-generated-builtins`).
