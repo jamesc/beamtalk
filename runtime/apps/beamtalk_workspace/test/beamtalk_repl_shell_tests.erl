@@ -650,7 +650,7 @@ unload_module_in_use_returns_error() ->
 %% `beamtalk_repl_shell:seed_session_context/3` does.
 named_ets_table_outlives_eval_worker_and_ends_with_session() ->
     {ok, Shell} = beamtalk_repl_shell:start_link(<<"test-ets-heir">>),
-    Name = beamtalk_test_unique:atom(ets_heir),
+    Name = beamtalk_test_unique:atom("ets_heir"),
     Run = fun(Fun) ->
         Parent = self(),
         {Pid, Ref} = spawn_monitor(fun() ->
