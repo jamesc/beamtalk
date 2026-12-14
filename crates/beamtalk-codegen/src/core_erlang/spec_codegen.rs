@@ -57,6 +57,19 @@
 //! | `Object` / custom | `any()` |
 //! | Union | `union(...)` |
 //! | Singleton `#foo` | atom `foo` |
+//!
+//! ## Relation to the ADR 0160 argument guards
+//!
+//! A stdlib method of an allowlisted class starts with a generated type test
+//! per guarded parameter (`argument_guard.rs`). The `-spec` and the guard are
+//! two statements of the same declared type, so the audit of ADR 0160
+//! ("Dialyzer specs") is pinned by `tests::guarded_parameter_specs_are_audited_against_the_guards`:
+//! each guarded type is `Agree` (spec and guard accept the same terms), has a
+//! `SpecWider` spec (the guard rejects terms the spec allows, which is
+//! harmless to Dialyzer), or is `Disjoint`. The one `Disjoint` row is `String`:
+//! the spec says `binary()` but a `String` is `{beamtalk_string, Bytes}`, an
+//! existing inconsistency this ADR records and does not fix. v1 does not
+//! narrow generated specs.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -2081,5 +2094,95 @@ mod tests {
             .map(render)
             .collect();
         assert_eq!(without, with);
+    }
+
+    /// How a type's generated `-spec` relates to its ADR 0160 argument guard.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum SpecVsGuard {
+        /// Spec and guard accept the same terms.
+        Agree,
+        /// The spec admits terms the guard rejects (`atom()` vs `Symbol`):
+        /// the guard narrows, the spec does not contradict it.
+        SpecWider,
+        /// The spec excludes terms the guard accepts (`binary()` vs the
+        /// `String` tag): a recorded inconsistency, not fixed by ADR 0160 v1.
+        Disjoint,
+    }
+
+    /// The audit: every type the argument-check table guards, with the form
+    /// its `-spec` takes today and how that relates to the guard. A new
+    /// guarded type must be added here, so it is audited rather than assumed.
+    const GUARDED_SPEC_AUDIT: &[(&str, &str, SpecVsGuard)] = &[
+        ("Integer", "{'type', 0, 'integer', []}", SpecVsGuard::Agree),
+        ("Float", "{'type', 0, 'float', []}", SpecVsGuard::Agree),
+        ("Number", "{'type', 0, 'number', []}", SpecVsGuard::Agree),
+        ("Boolean", "{'type', 0, 'boolean', []}", SpecVsGuard::Agree),
+        ("String", "{'type', 0, 'binary', []}", SpecVsGuard::Disjoint),
+        ("Binary", "{'type', 0, 'any', []}", SpecVsGuard::SpecWider),
+        (
+            "Bitstring",
+            "{'type', 0, 'any', []}",
+            SpecVsGuard::SpecWider,
+        ),
+        ("Symbol", "{'type', 0, 'atom', []}", SpecVsGuard::SpecWider),
+        ("List", "{'type', 0, 'list', []}", SpecVsGuard::Agree),
+        (
+            "Tuple",
+            "{'type', 0, 'tuple', 'any'}",
+            SpecVsGuard::SpecWider,
+        ),
+        (
+            "Dictionary",
+            "{'type', 0, 'map', 'any'}",
+            SpecVsGuard::SpecWider,
+        ),
+        ("Block", "{'type', 0, 'fun', []}", SpecVsGuard::Agree),
+        ("Pid", "{'type', 0, 'any', []}", SpecVsGuard::SpecWider),
+        ("Port", "{'type', 0, 'any', []}", SpecVsGuard::SpecWider),
+        (
+            "Reference",
+            "{'type', 0, 'any', []}",
+            SpecVsGuard::SpecWider,
+        ),
+        ("True", "{'atom', 0, 'true'}", SpecVsGuard::Agree),
+        ("False", "{'atom', 0, 'false'}", SpecVsGuard::Agree),
+        ("Nil", "{'atom', 0, 'nil'}", SpecVsGuard::Agree),
+        ("UndefinedObject", "{'atom', 0, 'nil'}", SpecVsGuard::Agree),
+    ];
+
+    #[test]
+    fn guarded_parameter_specs_are_audited_against_the_guards() {
+        use crate::core_erlang::routing::argument_check_for_class;
+        // Every guarded type is in the audit, and every audited type is guarded.
+        let guarded: Vec<&str> = crate::core_erlang::routing::rows()
+            .iter()
+            .map(|row| row.class)
+            .chain(["Number", "Nil"])
+            .filter(|class| argument_check_for_class(class).is_ok())
+            .collect();
+        for class in &guarded {
+            assert!(
+                GUARDED_SPEC_AUDIT.iter().any(|(c, ..)| c == class),
+                "{class} has an argument guard but is not in GUARDED_SPEC_AUDIT: audit its -spec"
+            );
+        }
+        for (class, spec, relation) in GUARDED_SPEC_AUDIT {
+            assert!(
+                argument_check_for_class(class).is_ok(),
+                "{class} is audited but has no argument guard"
+            );
+            assert_eq!(
+                render(&simple_type_to_spec(class)),
+                *spec,
+                "{class}: the -spec changed, so re-audit it against the guard ({relation:?})"
+            );
+        }
+        // `String` is the only spec the guard contradicts.
+        let disjoint: Vec<&str> = GUARDED_SPEC_AUDIT
+            .iter()
+            .filter(|(_, _, r)| *r == SpecVsGuard::Disjoint)
+            .map(|(c, ..)| *c)
+            .collect();
+        assert_eq!(disjoint, ["String"]);
     }
 }

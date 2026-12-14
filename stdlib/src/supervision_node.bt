@@ -22,6 +22,7 @@
 /// deliberately left extensible.
 ///
 /// ## Examples
+/// <!-- btskip: depends on the running supervision tree -->
 /// ```beamtalk
 /// node := Node current processes unwrap root
 /// node kind            // => #beamtalkActor
@@ -54,6 +55,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// Whether this node is a supervisor (Beamtalk or foreign).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node isSupervisor   // => true
   /// ```
@@ -65,6 +67,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// restarting children answer `false`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node isBeamtalk   // => true
   /// ```
@@ -80,6 +83,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// themselves navigable (`node children first parent`).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node children   // => #(#SupervisionNode<...>, ...)
   /// ```
@@ -89,6 +93,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// caught mid-restart.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node parent   // => #SupervisionNode<...> | nil
   /// ```
@@ -98,6 +103,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// O(1) adjacency key, without materialising the full parent node (`parent`).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node parentPid   // => a Pid | nil
   /// ```
@@ -109,6 +115,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// for a Beamtalk supervisor node, or `nil` for actors and foreign processes.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node strategy   // => #oneForOne
   /// ```
@@ -120,6 +127,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// out of scope (ADR 0092 §3).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node restartIntensity   // => #{#maxRestarts => 10, #window => 60}
   /// ```
@@ -132,6 +140,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// `children` is empty but `childCount` still reports the live total.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node truncated   // => false
   /// ```
@@ -148,6 +157,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// check: a snapshot is a *past* truth, `status` is the *now*.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node status   // => #{#module => ..., #sysState => #running} | nil
   /// ```
@@ -166,6 +176,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// AppSup #Pid<0.200.0> children: 3>`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `node` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// node printString   // => "#SupervisionNode<#beamtalkActor Counter #Pid<0.132.0>>"
   /// ```

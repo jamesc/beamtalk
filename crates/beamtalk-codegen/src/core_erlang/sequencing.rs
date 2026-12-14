@@ -650,6 +650,35 @@ impl CoreErlangGenerator {
         Ok(seq.close(self, call_doc, &[tag, "Res"].concat()))
     }
 
+    /// [`Self::sequenced_runtime_send`] for an intrinsic whose parameters get
+    /// the ADR 0160 §2a call-site check: `declaring_class` is the class that
+    /// declares `selector` (`Object`, `ProtoObject`), `checked` the parameter
+    /// indexes to test (an argument the AST proves, like a symbol literal,
+    /// is left out). Unchanged when nothing is checked.
+    pub(super) fn sequenced_checked_runtime_send(
+        &mut self,
+        operands: &[&Expression],
+        tag: &str,
+        (declaring_class, selector, checked): (&str, &str, &[usize]),
+        layout: impl FnOnce(Vec<Document<'static>>) -> Vec<Document<'static>>,
+    ) -> Result<Document<'static>> {
+        let mut seq = self.sequence_call(operands, tag)?;
+        let docs = seq.rest();
+        let call_doc =
+            self.with_bound_operand_checks(declaring_class, selector, docs, checked, |docs| {
+                let mut docs = layout(docs).into_iter();
+                let (receiver, selector, args) = (
+                    docs.next().expect("send receiver"),
+                    docs.next().expect("send selector"),
+                    docs.next().expect("send argument list"),
+                );
+                let timeout = docs.next();
+                debug_assert!(docs.next().is_none(), "send takes at most 4 arguments");
+                super::dispatch_codegen::runtime_send_doc(receiver, selector, args, timeout)
+            });
+        Ok(seq.close(self, call_doc, &[tag, "Res"].concat()))
+    }
+
     /// The one temp-binding step behind every "hoist an earlier
     /// sub-expression so a later one's effects can run ahead of it" rule:
     /// mints a fresh `<prefix>N` temp and returns the `let <temp> = <doc>

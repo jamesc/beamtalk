@@ -331,6 +331,98 @@ impl ReplResponse {
             None => String::new(),
         }
     }
+
+    /// The value as a JSON document of raw data, for tools whose reply is
+    /// parsed by a client (BT-6219).
+    ///
+    /// A List arrives as a JSON array whose elements are printed text
+    /// (`"\"a\""`, `"#foo"`; BT-6224). This undoes the printing: a quoted
+    /// String element becomes the String, a Symbol element its bare name, so
+    /// `#("stdlib")` is `["stdlib"]` again. An element that is not printed
+    /// (a raw name, a number) is left as it is. Every non-List value answers
+    /// [`value_string`](Self::value_string).
+    #[must_use]
+    pub fn value_json_string(&self) -> String {
+        match &self.value {
+            Some(v @ serde_json::Value::Array(_)) => unprint_elements(v).to_string(),
+            _ => self.value_string(),
+        }
+    }
+
+    /// The value as the REPL displays it (BT-6223, BT-6224).
+    ///
+    /// Differs from [`value_string`](Self::value_string) only for a List: the
+    /// wire carries it as a JSON array whose elements are already their
+    /// printed text, so this renders `#(72, 105)` / `#("a", "b")` — the form
+    /// that pastes back as a literal — instead of the JSON text.
+    #[must_use]
+    pub fn display_value(&self) -> String {
+        match &self.value {
+            Some(v @ serde_json::Value::Array(_)) => crate::format::format_value_typed(
+                v,
+                self.value_type.as_deref(),
+                crate::format::OutputMode::Plain,
+            ),
+            _ => self.value_string(),
+        }
+    }
+}
+
+/// Reverse the REPL's element printing (ADR 0138 spelling) for one JSON value.
+fn unprint_elements(v: &serde_json::Value) -> serde_json::Value {
+    match v {
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(unprint_elements).collect())
+        }
+        serde_json::Value::String(s) => serde_json::Value::String(unprint_string(s)),
+        other => other.clone(),
+    }
+}
+
+/// `"a""b"` is `a"b`; `#foo` is `foo`; anything else is already raw.
+fn unprint_string(s: &str) -> String {
+    if let Some(inner) = s.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars().peekable();
+        while let Some(c) = chars.next() {
+            match (c, chars.peek().copied()) {
+                ('"', Some('"')) => {
+                    chars.next();
+                    out.push('"');
+                }
+                ('\\', Some(esc @ ('{' | '\\'))) => {
+                    chars.next();
+                    out.push(esc);
+                }
+                ('\\', Some('n')) => {
+                    chars.next();
+                    out.push('\n');
+                }
+                ('\\', Some('r')) => {
+                    chars.next();
+                    out.push('\r');
+                }
+                ('\\', Some('t')) => {
+                    chars.next();
+                    out.push('\t');
+                }
+                ('\\', Some('0')) => {
+                    chars.next();
+                    out.push('\0');
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    } else if let Some(name) = s.strip_prefix('#')
+        && !name.is_empty()
+        && !name.starts_with('(')
+        && !name.starts_with('{')
+    {
+        name.to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 /// `frames` is diagnostic data: an off-shape frame must not stop the primary
@@ -939,6 +1031,35 @@ mod tests {
         let json = r#"{"id":"msg-006","value":"hello","status":["done"]}"#;
         let resp: ReplResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.value_string(), "hello");
+    }
+
+    #[test]
+    fn display_value_renders_a_list_as_a_literal_bt_6223_bt_6224() {
+        let json = r##"{"id":"m","value":["\"a\"","#foo",72,[105]],"value_type":"list","status":["done"]}"##;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "#(\"a\", #foo, 72, #(105))");
+        let json = r#"{"id":"m","value":[72,105],"value_type":"list","status":["done"]}"#;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "#(72, 105)");
+        let json = r#"{"id":"m","value":[],"value_type":"list","status":["done"]}"#;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "#()");
+        let json = r#"{"id":"m","value":"\"x\"","value_type":"string","status":["done"]}"#;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "\"x\"");
+    }
+
+    #[test]
+    fn value_json_string_unprints_list_elements_bt_6219() {
+        let json = r##"{"id":"m","value":["\"stdlib\"","#foo","raw",1,["\"a\"\"b\""]],"status":["done"]}"##;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            resp.value_json_string(),
+            r#"["stdlib","foo","raw",1,["a\"b"]]"#
+        );
+        let json = r#"{"id":"m","value":"hi","status":["done"]}"#;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.value_json_string(), "hi");
     }
 
     #[test]

@@ -241,6 +241,7 @@ ci-group-lang:
     just --no-deps run-test-examples
     just --no-deps run-build-examples
     just --no-deps run-test-learn
+    just --no-deps run-test-stdlib-docs
     just --no-deps verify-threaded-ir
 
 # ci group (BT-6047): everything that uses runtime/_build (rebar3), serially. `lint`
@@ -305,6 +306,7 @@ ci-changed:
     just test-examples
     just build-examples
     just test-learn
+    just test-stdlib-docs
 
     merge_base="$(git merge-base HEAD origin/main 2>/dev/null || true)"
     if [[ -n "$merge_base" ]]; then
@@ -1005,6 +1007,7 @@ lint-repo: \
     lint-eunit-timeouts \
     lint-test-hygiene \
     lint-unchecked-params \
+    lint-arg-ratchet \
     lint-nlr-tuple-matches \
     lint-old-style-catch \
     lint-path-test-modules \
@@ -1104,7 +1107,7 @@ test-cache-keys:
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
     @python3 scripts/ci/bt-ci ci-table check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status test_lint_retired_syntax ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest test_package_deps_bump
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status test_lint_retired_syntax ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest test_package_deps_bump test_package_release
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1235,6 +1238,25 @@ lint-removed-facade-names:
 # the check fires. Unix-only (like its siblings); Linux CI covers it.
 lint-unchecked-params:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-unchecked-params {{py}} -I scripts/ci/lint-unchecked-params.py --self-test --and {{py}} -I scripts/ci/lint-unchecked-params.py
+
+# Guard (BT-6209, ADR 0160 decisions 6 and 10): the generated stdlib argument ratchet
+# (`stdlib/test/stdlib_arg_ratchet_*_test.bt`, run by `just test-bunit`) must be current:
+# the committed baseline must hold exactly the cases `scripts/probes/stdlib_bad_args`
+# derives from `stdlib/src`, and the two test files must equal what `ratchet.py generate`
+# writes from it. To clear a failure: `just arg-ratchet-capture` (needs a build) if a stdlib
+# signature changed, then `just gen-arg-ratchet`. Pure python, no build needed.
+lint-arg-ratchet:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-arg-ratchet {{py}} -I scripts/probes/stdlib_bad_args/ratchet.py check
+
+# Rewrite the generated ratchet tests from `ratchet-baseline.json` (no build needed).
+gen-arg-ratchet:
+    @{{py}} -I scripts/probes/stdlib_bad_args/ratchet.py generate
+
+# Re-run every ratchet case against the built `beamtalk` (`just build` first), rewrite
+# `ratchet-baseline.json` and the generated tests. Refuses to write a baseline in which a
+# `type_error` row moved away from `type_error` or a valid value stopped being accepted.
+arg-ratchet-capture: build
+    @{{py}} -I scripts/probes/stdlib_bad_args/ratchet.py capture
 
 # Guard (BT-4408): every `--skip` name in `coverage_rust_skip` must still match
 # a Rust function, so renaming a live-only `#[ignore]` test cannot silently
@@ -2350,6 +2372,15 @@ test-learn: build-stdlib build-bins run-test-learn
 # Run-only form of `test-learn`: the plain `beamtalk` from `bins`, no cargo.
 run-test-learn:
     @{{py}} -I scripts/ci/just_recipes.py run-lang learn
+
+# Run the stdlib `///` doc-comment examples (BT-6176): every ```beamtalk block with a `// =>` in stdlib/src
+# runs in a session of its own, with the fixtures of stdlib/doc-fixtures loaded. A block is excluded only by
+# `/// <!-- btskip: reason -->` before its fence; the not-run count is a ratchet in scripts/ci/stdlib-doc-skip-budget.txt
+test-stdlib-docs: build-stdlib build-bins run-test-stdlib-docs
+
+# Run-only form of `test-stdlib-docs`: the plain `beamtalk` from `bins`, no cargo.
+run-test-stdlib-docs:
+    @{{py}} -I scripts/ci/just_recipes.py run-lang stdlib-docs
 
 # Run the metamorphic testing harness (BT-3117): apply semantics-preserving
 # AST transforms (block-wrap, rename-locals, redundant-temp) to every

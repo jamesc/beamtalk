@@ -11,6 +11,7 @@
 /// Beamtalk Pids map directly to Erlang pids.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: `pid` is a placeholder receiver, not bound in the example -->
 /// ```beamtalk
 /// pid class              // => Pid
 /// pid printString        // => "#Pid<0.123.0>"
@@ -29,6 +30,7 @@ sealed typed Object subclass: Pid
   /// no `Process` class; this one method does not justify minting one.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// Pid current              // => Pid
   /// Pid current isAlive      // => true
@@ -38,6 +40,7 @@ sealed typed Object subclass: Pid
   /// Convert the pid to a readable string representation.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid asString           // => "#Pid<0.123.0>"
   /// ```
@@ -46,6 +49,7 @@ sealed typed Object subclass: Pid
   /// Return a developer-readable string representation.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid printString        // => "#Pid<0.123.0>"
   /// ```
@@ -56,6 +60,7 @@ sealed typed Object subclass: Pid
   /// Test strict equality with another pid.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid1` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid1 =:= pid2          // => false
   /// ```
@@ -64,6 +69,7 @@ sealed typed Object subclass: Pid
   /// Test strict inequality with another pid.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid1` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid1 =/= pid2           // => true
   /// ```
@@ -72,6 +78,7 @@ sealed typed Object subclass: Pid
   /// Test inequality with another pid.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid1` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid1 /= pid2           // => true
   /// ```
@@ -85,6 +92,7 @@ sealed typed Object subclass: Pid
   /// The Node this process lives on (`erlang:node/1`, ADR 0126 §2).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid node               // => Node(nonode@nohost)
   /// pid node isCurrent     // => true
@@ -105,6 +113,7 @@ sealed typed Object subclass: Pid
   /// user-defined `send:` method; reach it through `actor pid`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// self pid send: #accept                     // => nil
   /// handler pid send: {#ready, sock, config}   // => nil
@@ -124,6 +133,7 @@ sealed typed Object subclass: Pid
   /// (reason `#noproc`). Cancel with `Reference>>demonitor`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `workerPid` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// ref := workerPid monitor
   /// ref class              // => Reference
@@ -136,6 +146,7 @@ sealed typed Object subclass: Pid
   /// Test if the process referred to by this pid is alive.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid isAlive            // => true
   /// ```
@@ -147,6 +158,7 @@ sealed typed Object subclass: Pid
   /// Returns true unconditionally (Erlang semantics).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid kill               // => true
   /// ```
@@ -158,6 +170,7 @@ sealed typed Object subclass: Pid
   /// Returns true unconditionally (Erlang semantics).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `pid` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// pid exit: #shutdown    // => true
   /// ```

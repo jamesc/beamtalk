@@ -86,7 +86,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SystemNavigation liveClassesIn: #(Integer) select: [:c | true]  // => [Integer]
+  /// SystemNavigation liveClassesIn: #(Integer) select: [:c | true]  // => #(Integer)
   /// ```
   class liveClassesIn: aScope :: List(Behaviour) select: aBlock :: Block(Behaviour, Boolean) -> List(Behaviour) =>
     self
@@ -133,6 +133,7 @@ sealed typed Object subclass: SystemNavigation
   /// `Behaviour` per BT-2232), so no dnu suppression is needed.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation actorClasses  // => #(Actor, ClassBuilder, ...)
   /// ```
@@ -184,6 +185,7 @@ sealed typed Object subclass: SystemNavigation
   /// selectors, this for protocol composition). Order is unspecified.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation usersOf: #Comparable   // => #(DateTime, Money, ...)
   /// ```
@@ -229,6 +231,7 @@ sealed typed Object subclass: SystemNavigation
   /// the package exists but is empty.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation classesInPackage: #stdlib  // => #(Actor, Array, ...)
   /// ```
@@ -308,6 +311,7 @@ sealed typed Object subclass: SystemNavigation
   /// Raises an error if the argument is not a Symbol.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation implementorsOf: #asString    // => #(Integer, Float, String, ...)
   /// SystemNavigation implementorsOf: #new         // => #(..., Counter class, ...)
@@ -391,6 +395,7 @@ sealed typed Object subclass: SystemNavigation
   /// without source text) returns `#()`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// method := Counter >> #increment
   /// SystemNavigation messagesSentBy: method
@@ -452,6 +457,7 @@ sealed typed Object subclass: SystemNavigation
   /// collection if no senders are found (not an error).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation sendersOf: #asString  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)
   /// SystemNavigation sendersOf: #neverCalledXyzzy  // => #()
@@ -639,6 +645,7 @@ sealed typed Object subclass: SystemNavigation
   /// object (argument-validation parity with `referencesTo:`).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `PriceTracker` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// SystemNavigation announcementsSentBy: PriceTracker  // => #(PriceChanged, ...)
   /// SystemNavigation announcementsSentBy: SilentClass    // => #()
@@ -683,6 +690,7 @@ sealed typed Object subclass: SystemNavigation
   /// object. Returns an empty collection if no resolvable emissions are found.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `PriceTracker` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// SystemNavigation announcementSitesSentBy: PriceTracker
   ///   // => #(#{#class => PriceTracker, #selector => #notify, #line => 4,
@@ -819,6 +827,7 @@ sealed typed Object subclass: SystemNavigation
   /// Returns an empty collection if no references are found (not an error).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation referencesTo: Integer  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)
   /// SystemNavigation referencesTo: NeverUsedClass  // => #()
@@ -948,6 +957,7 @@ sealed typed Object subclass: SystemNavigation
   /// slot returns `#()`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation fieldReadersOf: #value in: Counter
   ///   // => #(#{#class => Counter, #selector => #getValue, #line => 5}, ...)
@@ -979,6 +989,7 @@ sealed typed Object subclass: SystemNavigation
   /// slot.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation fieldWritersOf: #value in: Counter
   ///   // => #(#{#class => Counter, #selector => #increment, #line => 3}, ...)
@@ -1252,6 +1263,7 @@ sealed typed Object subclass: SystemNavigation
   /// optimisation (see ADR 0033 / BT-2201).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// pat := (Regex from: "ifTrue:") unwrap
   /// SystemNavigation methodsMatching: pat
@@ -1343,6 +1355,7 @@ sealed typed Object subclass: SystemNavigation
   /// Returns `#()` when no selectors match.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation selectorsMatching: "append"
   ///   // => #(#appendBinary:contents:, ...)
@@ -1472,6 +1485,7 @@ sealed typed Object subclass: SystemNavigation
   /// exactly as in `sendersOf:`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation unimplementedSelectors
   ///   // => #(#{#selector => #printOnStream:, #sites => #(#{#class => Foo, #selector => #bar, #line => 3})})
@@ -1863,6 +1877,7 @@ sealed typed Object subclass: SystemNavigation
   /// library itself, so the live result is expected to be non-empty.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
   /// ```beamtalk
   /// SystemNavigation unusedSelectors
   ///   // => #(#{#class => Foo, #selector => #neverCalledHelper}, ...)

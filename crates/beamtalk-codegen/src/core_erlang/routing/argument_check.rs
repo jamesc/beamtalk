@@ -88,28 +88,26 @@ pub(in crate::core_erlang) enum NoArgumentCheck {
     NotInTable,
 }
 
-/// Declared types the table lists as having no guard, by name. Everything
-/// else that is not a routing-row class or `Number` is [`NoArgumentCheck::NotInTable`].
+/// Declared types the table lists as having no guard, by name, that are **not**
+/// routing rows. Everything else that is not a routing-row class or `Number` is
+/// [`NoArgumentCheck::NotInTable`].
 ///
-/// A routing row with a guard is *not* listed here: its [`RoutingRow::argument_check`]
-/// is the entry. `tests::every_unguarded_entry_is_distinct_from_guarded_rows` keeps the
-/// two lists disjoint.
+/// A routing row, guarded or not, is *not* listed here: [`RoutingRow::argument_check`]
+/// is its one entry (`Character`, `Class`, `Metaclass`, `Supervisor`,
+/// `DynamicSupervisor` and the other guard-less rows are answered there, so the
+/// reason is stated once). `tests::the_unguarded_list_never_shadows_a_guarded_row_or_number`
+/// keeps the two lists disjoint.
 const UNGUARDED_TYPES: &[(&str, NoArgumentCheck)] = &[
     ("TimeUnit", NoArgumentCheck::Union),
     ("Timeout", NoArgumentCheck::Union),
     ("RestartStrategy", NoArgumentCheck::Union),
     ("Printable", NoArgumentCheck::Protocol),
     ("Comparable", NoArgumentCheck::Protocol),
-    ("Character", NoArgumentCheck::Character),
     ("Behaviour", NoArgumentCheck::Behaviour),
     ("Object", NoArgumentCheck::AnyValue),
     ("Dynamic", NoArgumentCheck::AnyValue),
     ("Self", NoArgumentCheck::AnyValue),
     ("Actor", NoArgumentCheck::TaggedClass),
-    ("Class", NoArgumentCheck::TaggedClass),
-    ("Metaclass", NoArgumentCheck::TaggedClass),
-    ("Supervisor", NoArgumentCheck::TaggedClass),
-    ("DynamicSupervisor", NoArgumentCheck::TaggedClass),
     ("Array", NoArgumentCheck::SealedTaggedValue),
     ("Set", NoArgumentCheck::SealedTaggedValue),
     ("Bag", NoArgumentCheck::SealedTaggedValue),

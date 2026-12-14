@@ -26,6 +26,7 @@
 /// take a new snapshot.
 ///
 /// ## Examples
+/// <!-- btskip: depends on the running supervision tree -->
 /// ```beamtalk
 /// tree := ProcessNavigation default tree
 /// tree root                          // => the snapshot root SupervisionNode
@@ -46,6 +47,7 @@ typed Value subclass: SupervisionTree
   /// head layered on top.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tree nodes   // => #(#SupervisionNode<...>, ...)
   /// ```
@@ -61,6 +63,7 @@ typed Value subclass: SupervisionTree
   /// `select: [:n | n parentPid isNil]`) to reach every root in a forest.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tree root   // => #SupervisionNode<...> | nil
   /// ```
@@ -75,6 +78,7 @@ typed Value subclass: SupervisionTree
   /// `do:` / `select:` / `detect:` / `collect:`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tree elements   // => tree nodes
   /// ```
@@ -85,6 +89,7 @@ typed Value subclass: SupervisionTree
   /// Total number of nodes in the snapshot.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tree size   // => 6
   /// ```
@@ -93,6 +98,7 @@ typed Value subclass: SupervisionTree
   /// Whether the snapshot is empty.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tree isEmpty   // => false
   /// ```
@@ -156,6 +162,7 @@ typed Value subclass: SupervisionTree
   /// `#otpProcess`).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tree nodesOfKind: #beamtalkActor   // => List(SupervisionNode)
   /// ```
@@ -166,6 +173,7 @@ typed Value subclass: SupervisionTree
   /// that class in the supervision tree.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tree findClass: Counter   // => List(SupervisionNode) for Counter actors
   /// ```
@@ -183,6 +191,7 @@ typed Value subclass: SupervisionTree
   /// reconstructs the tree.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the running supervision tree -->
   /// ```beamtalk
   /// ProcessNavigation default tree asDictionaries
   /// // => #(#{#pid => "#Pid<0.200.0>", #kind => #beamtalkSupervisor, ...}, ...)
@@ -196,6 +205,7 @@ typed Value subclass: SupervisionTree
   /// tell whether it cut.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the running supervision tree -->
   /// ```beamtalk
   /// ProcessNavigation system tree asDictionariesUpTo: 2
   /// // => #(#{#pid => "#Pid<0.200.0>", ...}, #{#pid => "#Pid<0.201.0>", ...})
@@ -226,6 +236,7 @@ typed Value subclass: SupervisionTree
   /// `#SupervisionTree<empty>`.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the running supervision tree -->
   /// ```beamtalk
   /// Node current processes unwrap printString   // => "#SupervisionTree<3 nodes, root: #AppSup>"
   /// ```

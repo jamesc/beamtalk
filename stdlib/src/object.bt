@@ -172,7 +172,7 @@ ProtoObject subclass: Object
   ///
   /// ## Examples
   /// ```beamtalk
-  /// #(1, 2) collect: #{1 => 10, 2 => 20} asBlock   // => #(10, 20)
+  /// #(3, 4) collect: #squared asBlock   // => #(9, 16)
   /// ```
   asBlock -> Block =>
     (self respondsTo: #value:)
@@ -248,9 +248,9 @@ ProtoObject subclass: Object
   ///
   /// ## Examples
   /// ```beamtalk
-  /// 42 inspect kind                  // => #value
+  /// 42 inspect kind                  // => value
   /// (Point x: 3 y: 4) inspect fields size   // => 2
-  /// (Point x: 3 y: 4) printString    // => "Point(x: 3, y: 4)"  (the old inspect string)
+  /// (Point x: 3 y: 4) printString    // => "Point(x: 3, y: 4)"  // the old inspect string
   /// ```
   inspect -> Inspector => Inspector on: self
 
@@ -307,7 +307,7 @@ ProtoObject subclass: Object
   /// ## Examples
   /// ```beamtalk
   /// 42 equals: 42           // => true
-  /// 42 equals: 42.0         // => false (defaults to strict `=:=`)
+  /// 42 equals: 42.0         // => false  // defaults to strict `=:=`
   /// "ab" equals: "ab"       // => true
   /// ```
   equals: other :: Object -> Boolean => self =:= other
@@ -358,6 +358,7 @@ ProtoObject subclass: Object
   /// an unassigned `late` slot, `hasField:` is the question to ask first.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cfg` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// c := CodexClient start: "/tmp/ws" config: cfg onEvent: nil
   /// c hasField: #proc      // => false — declared `late`, not yet assigned
@@ -373,6 +374,7 @@ ProtoObject subclass: Object
   /// family. Returns `self`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `c` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// c clearField: #proc
   /// c hasField: #proc       // => false — relaunchable
@@ -470,10 +472,10 @@ ProtoObject subclass: Object
   /// 42 isKindOf: Object         // => true
   /// #foo isKindOf: Symbol       // => true
   /// #foo isKindOf: String       // => false
-  /// Integer isKindOf: Number    // => false (metaclass chain, not instance chain)
-  /// Integer isKindOf: Number class  // => true  (Number class is in the parallel chain)
-  /// Integer isKindOf: Object    // => true (grounded — Object is reachable via the metaclass tower)
-  /// Integer isKindOf: Class     // => true (Integer class inherits from Class)
+  /// Integer isKindOf: Number    // => false  // metaclass chain, not instance chain
+  /// Integer isKindOf: Number class  // => true  // Number class is in the parallel chain
+  /// Integer isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower
+  /// Integer isKindOf: Class     // => true  // Integer class inherits from Class
   /// ```
   isKindOf: aClass :: Behaviour -> Boolean =>
     // `self class includesBehaviour: aClass`, answered from the class table

@@ -49,6 +49,7 @@ type SupervisionStrategy = #oneForOne | #oneForAll | #restForOne
 /// See ADR 0059 and ADR 0135 for the full design.
 ///
 /// ## Examples
+/// <!-- btskip: illustrative: the child classes are placeholders, not defined in the example -->
 /// ```beamtalk
 /// Supervisor subclass: WebApp
 ///   childSpecs => #(DatabasePool, HTTPRouter, MetricsCollector)
@@ -131,6 +132,7 @@ abstract Object subclass: Supervisor
   /// the handle you hold, or `Node current supervisors`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the child classes are placeholders, not defined in the example -->
   /// ```beamtalk
   /// a := WebApp spawn
   /// b := WebApp spawn
@@ -146,6 +148,7 @@ abstract Object subclass: Supervisor
   /// `#supervisor_start_failed` when the start fails.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the child classes are placeholders, not defined in the example -->
   /// ```beamtalk
   /// srv := ServerSupervisor spawnWith: #{#port => 8080}
   /// srv args at: #port   // => 8080
@@ -166,6 +169,7 @@ abstract Object subclass: Supervisor
   /// Start a new instance with start args, registered under `name`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `cfg` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// http := (ServerSupervisor spawnWith: cfg as: #http_server) unwrap
   /// (ServerSupervisor named: #http_server) unwrap == http   // => true
@@ -282,6 +286,7 @@ abstract Object subclass: Supervisor
   /// For the ids use `whichChildren collect: [:c | c id]`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `app` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// app children size                   // => 2
   /// app children first ping             // => #pong
@@ -302,6 +307,7 @@ abstract Object subclass: Supervisor
   /// longer running.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `app` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (app whichChildren collect: [:c | c id])       // => #(#listener, #acceptorPool)
   /// (app whichChildren detect: [:c | c isRunning]) child
@@ -323,6 +329,7 @@ abstract Object subclass: Supervisor
   /// Integer, `#stale_handle` when the supervisor is not running.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `server` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// listener := (server childWithId: #listener) unwrap
   /// (server childWithId: #nope) error kind   // => #child_not_found
@@ -375,6 +382,7 @@ abstract Object subclass: Supervisor
   /// the answer is then `nil`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `server` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (server terminateChild: #acceptorPool) unwrap
   /// pool := (server restartChild: #acceptorPool) unwrap   // resume
@@ -477,6 +485,7 @@ abstract Object subclass: Supervisor
   /// `ms` is an Integer of milliseconds, a `Duration`, or `#infinity`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `server` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (server stopWithin: 5000) unwrap   // => nil, once the tree is down
   /// (busy stopWithin: 10) error kind   // => #timeout (still stopping in the background)

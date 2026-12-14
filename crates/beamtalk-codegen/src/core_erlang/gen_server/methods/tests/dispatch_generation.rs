@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! `generate_method_dispatch`/`generate_class_method_dispatches`/
+//! `generate_method_dispatch_in`/`generate_class_method_dispatches`/
 //! `generate_class_method_functions` coverage.
 //!
 //! `generate_register_class` coverage moved to `class_registry::tests`
@@ -14,7 +14,9 @@ use beamtalk_core::test_helpers::test_support::make_actor_class;
 fn test_generate_method_dispatch_unary_includes_selector() {
     let mut generator = CoreErlangGenerator::new("test");
     let method = simple_unary_method("increment");
-    let doc = generator.generate_method_dispatch(&method, 2).unwrap();
+    let doc = generator
+        .generate_method_dispatch_in(None, &method, 2)
+        .unwrap();
     let output = doc.to_pretty_string();
     assert!(
         output.contains("'increment'"),

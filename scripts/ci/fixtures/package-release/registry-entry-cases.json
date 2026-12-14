@@ -1,0 +1,62 @@
+{
+  "cases": [
+    {
+      "name": "append to an existing entry",
+      "existing": "name = \"agents\"\ndescription = \"Agent backends for Beamtalk: Codex and Claude subprocess clients behind the AgentBackend seam\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.0\"\n\n[[versions]]\nversion = \"0.1.1\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.1\"\n\n[[versions]]\nversion = \"0.1.2\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.2\"\n",
+      "version": "0.1.3",
+      "git": "https://github.com/jamesc/beamtalk-agents.git",
+      "tag": "v0.1.3",
+      "expected": "name = \"agents\"\ndescription = \"Agent backends for Beamtalk: Codex and Claude subprocess clients behind the AgentBackend seam\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.0\"\n\n[[versions]]\nversion = \"0.1.1\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.1\"\n\n[[versions]]\nversion = \"0.1.2\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.2\"\n\n[[versions]]\nversion = \"0.1.3\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.3\"\n"
+    },
+    {
+      "name": "append with min-beamtalk",
+      "existing": "name = \"agents\"\ndescription = \"Agent backends for Beamtalk: Codex and Claude subprocess clients behind the AgentBackend seam\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.0\"\n\n[[versions]]\nversion = \"0.1.1\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.1\"\n\n[[versions]]\nversion = \"0.1.2\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.2\"\n",
+      "version": "0.2.0",
+      "git": "https://github.com/jamesc/beamtalk-agents.git",
+      "tag": "v0.2.0",
+      "min_beamtalk": "0.7.0",
+      "expected": "name = \"agents\"\ndescription = \"Agent backends for Beamtalk: Codex and Claude subprocess clients behind the AgentBackend seam\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.0\"\n\n[[versions]]\nversion = \"0.1.1\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.1\"\n\n[[versions]]\nversion = \"0.1.2\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.2\"\n\n[[versions]]\nversion = \"0.2.0\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.2.0\"\nmin-beamtalk = \"0.7.0\"\n"
+    },
+    {
+      "name": "append ignores trailing blank lines",
+      "existing": "name = \"agents\"\ndescription = \"Agent backends for Beamtalk: Codex and Claude subprocess clients behind the AgentBackend seam\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.0\"\n\n[[versions]]\nversion = \"0.1.1\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.1\"\n\n[[versions]]\nversion = \"0.1.2\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.2\"\n\n\n",
+      "version": "0.1.3",
+      "git": "https://github.com/jamesc/beamtalk-agents.git",
+      "tag": "v0.1.3",
+      "expected": "name = \"agents\"\ndescription = \"Agent backends for Beamtalk: Codex and Claude subprocess clients behind the AgentBackend seam\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.0\"\n\n[[versions]]\nversion = \"0.1.1\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.1\"\n\n[[versions]]\nversion = \"0.1.2\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.2\"\n\n[[versions]]\nversion = \"0.1.3\"\ngit = \"https://github.com/jamesc/beamtalk-agents.git\"\ntag = \"v0.1.3\"\n"
+    },
+    {
+      "name": "new entry with description and licenses",
+      "package": "yaml",
+      "description": "YAML parser",
+      "licenses": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "existing": null,
+      "version": "0.1.0",
+      "git": "https://github.com/jamesc/beamtalk-yaml.git",
+      "tag": "v0.1.0",
+      "expected": "name = \"yaml\"\ndescription = \"YAML parser\"\nlicenses = [\"Apache-2.0\", \"MIT\"]\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://github.com/jamesc/beamtalk-yaml.git\"\ntag = \"v0.1.0\"\n"
+    },
+    {
+      "name": "new entry without description or licenses",
+      "package": "yaml",
+      "existing": null,
+      "version": "0.1.0",
+      "git": "https://github.com/jamesc/beamtalk-yaml.git",
+      "tag": "v0.1.0",
+      "expected": "name = \"yaml\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://github.com/jamesc/beamtalk-yaml.git\"\ntag = \"v0.1.0\"\n"
+    },
+    {
+      "name": "new entry escapes the description",
+      "package": "esc",
+      "description": "say \"hi\"\\ now\ttab\nline\u0001",
+      "existing": null,
+      "version": "1.0.0",
+      "git": "https://github.com/jamesc/beamtalk-esc.git",
+      "tag": "v1.0.0",
+      "expected": "name = \"esc\"\ndescription = \"say \\\"hi\\\"\\\\ now\\ttab\\nline\\u0001\\u007F\"\n\n[[versions]]\nversion = \"1.0.0\"\ngit = \"https://github.com/jamesc/beamtalk-esc.git\"\ntag = \"v1.0.0\"\n"
+    }
+  ]
+}

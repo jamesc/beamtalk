@@ -19,6 +19,7 @@ impl CoreErlangGenerator {
     /// The unthreaded form of a list selector: bind the receiver and the
     /// callable, then `case is_list(L)` picks `list_branch` for a list and a
     /// runtime send of `selector` for anything else.
+    #[allow(clippy::too_many_arguments)] // the pieces of one list-op footer
     fn list_selector_case_doc(
         &self,
         list_var: String,
@@ -27,7 +28,10 @@ impl CoreErlangGenerator {
         body_code: Document<'static>,
         selector: &str,
         list_branch: Document<'static>,
+        checked: bool,
     ) -> Document<'static> {
+        // ADR 0160 §2a: the `is_list`-true arm proves `List`.
+        let list_branch = self.list_arm_arg_checks(selector, &body_var, checked, list_branch);
         docvec![
             form::let_prefix(leaf::var(list_var.clone()), recv_code),
             form::let_prefix(leaf::var(body_var.clone()), body_code),
@@ -101,6 +105,7 @@ impl CoreErlangGenerator {
             body_code,
             Construct::Count.selector(),
             list_branch,
+            Self::extract_block_literal(body).is_none(),
         )))
     }
 
@@ -158,6 +163,7 @@ impl CoreErlangGenerator {
             body_code,
             Construct::FlatMap.selector(),
             list_branch,
+            Self::extract_block_literal(body).is_none(),
         )))
     }
 
@@ -357,6 +363,7 @@ impl CoreErlangGenerator {
             body_code,
             Construct::TakeWhile.selector(),
             list_branch,
+            Self::extract_block_literal(body).is_none(),
         )))
     }
 
@@ -416,6 +423,7 @@ impl CoreErlangGenerator {
             body_code,
             Construct::DropWhile.selector(),
             list_branch,
+            Self::extract_block_literal(body).is_none(),
         )))
     }
 
@@ -471,6 +479,7 @@ impl CoreErlangGenerator {
             body_code,
             Construct::Partition.selector(),
             list_branch,
+            Self::extract_block_literal(body).is_none(),
         )))
     }
 
@@ -529,6 +538,7 @@ impl CoreErlangGenerator {
             body_code,
             Construct::GroupBy.selector(),
             list_branch,
+            Self::extract_block_literal(body).is_none(),
         )))
     }
 
@@ -614,6 +624,7 @@ impl CoreErlangGenerator {
             body_code,
             Construct::Sort.selector(),
             list_branch,
+            Self::extract_block_literal(body).is_none(),
         )))
     }
 }

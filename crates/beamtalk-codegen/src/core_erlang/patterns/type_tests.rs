@@ -87,15 +87,19 @@ pub(in crate::core_erlang) fn guard_boolean_test(
 }
 
 /// The expression form of an [`ArgumentCheck`] (ADR 0160 decision 3): one
-/// guard-safe boolean over `subject`, total for every check the table
-/// produces. It is [`guard_boolean_test`] for the kinds that function covers,
-/// plus the three it leaves out (`Binary`, `Bitstring`, `Dictionary`: guard-safe
-/// BIF compositions that need no `maps:get`) and `Number` (`is_number`).
+/// boolean expression over `subject`, total for every check the table
+/// produces. "Total" is the property that matters: it answers `true` or
+/// `false` for every term and never raises, so it is safe as a `case`
+/// scrutinee at method entry. It is *not* promised to be a legal Erlang guard:
+/// the `Dictionary` test is a nested `case` (`is_map_key/2` raises on a
+/// non-map, so `is_map` selects the arm), which a `when` clause cannot hold.
+/// It is [`guard_boolean_test`] for the kinds that function covers, plus the
+/// three it leaves out (`Binary`, `Bitstring`, `Dictionary`: compositions of
+/// BIFs that need no `maps:get`) and `Number` (`is_number`).
 ///
 /// The `case` renderers ([`CoreErlangGenerator::render_type_test`]) stay the
 /// renderers of record; `tests::argument_guard_agrees_with_the_case_renderers`
 /// runs both over the same terms, so a renderer cannot drift.
-#[cfg_attr(not(test), allow(dead_code))] // read by BT-6207/BT-6208
 pub(in crate::core_erlang) fn argument_guard_test(
     check: ArgumentCheck,
     subject: &Document<'static>,

@@ -56,7 +56,9 @@ pub const fn disabled() -> bool {
 }
 
 #[cfg(any(test, feature = "test"))]
-pub use registry::{Fault, is_active, set, with};
+pub(super) use registry::argument_guard_classes_override;
+#[cfg(any(test, feature = "test"))]
+pub use registry::{Fault, is_active, set, with, with_argument_guard_classes};
 #[cfg(any(test, feature = "test"))]
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(super) use registry::{record_producer, recording_producers};
@@ -235,6 +237,35 @@ mod registry {
     thread_local! {
         static ACTIVE: Cell<u64> = const { Cell::new(0) };
         static PRODUCERS: RefCell<Option<Vec<ProducerRecord>>> = const { RefCell::new(None) };
+        static GUARD_CLASSES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+
+    /// The test allowlist of ADR 0160 decision 8, when one is installed on
+    /// this thread by [`with_argument_guard_classes`]; `None` means the
+    /// compiled-in `argument_guard_classes.txt` governs.
+    pub(in crate::core_erlang) fn argument_guard_classes_override() -> Option<Vec<String>> {
+        GUARD_CLASSES.with(|c| c.borrow().clone())
+    }
+
+    /// Runs `body` with `classes` standing in for the compiled-in
+    /// `argument_guard_classes.txt`, restoring the previous list afterwards.
+    ///
+    /// The shipped allowlist is empty and no real class may be put on it by
+    /// a test, so the prologue's shape and behaviour are proved on a test
+    /// class named here. Only this thread sees it.
+    pub fn with_argument_guard_classes<T>(classes: &[&str], body: impl FnOnce() -> T) -> T {
+        struct Restore(Option<Vec<String>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                GUARD_CLASSES.with(|c| *c.borrow_mut() = self.0.take());
+            }
+        }
+        let previous = GUARD_CLASSES.with(|c| {
+            c.borrow_mut()
+                .replace(classes.iter().map(|c| (*c).to_string()).collect())
+        });
+        let _restore = Restore(previous);
+        body()
     }
 
     /// The `ACTIVE` bit of `fault`: one load per `fault!` on the hot lowering

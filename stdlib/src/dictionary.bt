@@ -218,6 +218,6 @@ sealed typed Collection(V) subclass: Dictionary(K, V)
   ///
   /// ## Examples
   /// ```beamtalk
-  /// #{#a => 1} printString                     // => "#{#a => 1}"
+  /// #{#a => 1} printString                     // => "#\{#a => 1}"
   /// ```
   printString -> String => @primitive

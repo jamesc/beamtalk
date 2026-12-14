@@ -147,7 +147,7 @@ Object subclass: Actor
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter new   // => raises instantiation_error: "Use spawn instead"
+  /// Counter new   // => ERROR: must use `spawn` instead of `new`
   /// ```
   class sealed new -> Never =>
     Exception
@@ -163,7 +163,7 @@ Object subclass: Actor
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter new: #{#count => 10}   // => raises instantiation_error: "Use spawnWith: instead"
+  /// Counter new: #{#count => 10}   // => ERROR: spawnWith:
   /// ```
   class sealed new: _initArgs -> Never =>
     Exception
@@ -215,6 +215,7 @@ Object subclass: Actor
   /// its class is the receiver (or any subclass). `Self` resolves to the
   /// receiver class at the call site, so subclasses inherit a typed lookup:
   ///
+  /// <!-- btskip: illustrative: the expected value names the result type, not the value -->
   /// ```beamtalk
   /// Counter named: #counter           // => Result(Counter, Error)
   /// Actor named: #anything            // => Result(Actor, Error)
@@ -226,6 +227,7 @@ Object subclass: Actor
   /// - `type_error` — `name` is not a Symbol
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `WorkflowEngine` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// engine := (WorkflowEngine named: #workflowEngine) unwrap
   /// (Logger named: #counter) // => Result error: (beamtalk_error wrong_class)
@@ -392,6 +394,7 @@ Object subclass: Actor
   /// - `class_not_found` — the class is not loaded on `node`
   ///
   /// ## Examples
+  /// <!-- btskip: needs a second node -->
   /// ```beamtalk
   /// worker := (Node named: #'worker@localhost') unwrap
   /// c := (Counter spawnOn: worker) unwrap
@@ -474,6 +477,7 @@ Object subclass: Actor
   /// Error cases: as `named:`, plus `node_down` (`node` is unreachable).
   ///
   /// ## Examples
+  /// <!-- btskip: needs a second node -->
   /// ```beamtalk
   /// worker := (Node named: #'worker@localhost') unwrap
   /// hits := (Counter named: #hits on: worker) unwrap
@@ -497,6 +501,7 @@ Object subclass: Actor
   /// *every* live actor on `node` (named or not) use `node actors`.
   ///
   /// ## Examples
+  /// <!-- btskip: needs a second node -->
   /// ```beamtalk
   /// worker := (Node named: #'worker@localhost') unwrap
   /// (Actor allRegisteredOn: worker) unwrap  // => #(Actor(Counter, 0.200.0), ...)
@@ -516,8 +521,9 @@ Object subclass: Actor
   /// - `#temporary` — never restart (the default)
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `DatabasePool` is a placeholder class, not defined in the example -->
   /// ```beamtalk
-  /// Actor supervisionPolicy           // => #temporary
+  /// Actor supervisionPolicy           // => temporary
   /// DatabasePool supervisionPolicy    // => #permanent (if overridden)
   /// ```
   class supervisionPolicy -> RestartStrategy => #temporary
@@ -529,6 +535,7 @@ Object subclass: Actor
   /// to determine OTP `type` (`#worker` vs `#supervisor`) and `shutdown` timeout.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `WebApp` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// Counter isSupervisor   // => false
   /// WebApp isSupervisor    // => true (if WebApp subclasses Supervisor)
@@ -578,6 +585,7 @@ Object subclass: Actor
   /// override per-child settings:
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `DatabasePool` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// DatabasePool supervisionSpec
   ///     // => SupervisionSpec with actorClass: DatabasePool, restart: #temporary
@@ -618,6 +626,7 @@ Object subclass: Actor
   /// name; callers do not need to call `unregister` from `terminate:`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter unregister   // => #ok
   /// ```
@@ -636,6 +645,7 @@ Object subclass: Actor
   /// Return the Symbol this actor is registered under, or `nil` if unnamed.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter registeredName   // => #counter (or nil)
   /// ```
@@ -645,6 +655,7 @@ Object subclass: Actor
   /// Whether this actor currently has a registered name.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter isRegistered   // => true or false
   /// ```
@@ -753,6 +764,7 @@ Object subclass: Actor
   /// whichever backing module it delegates to.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter delegate   // => ERROR: delegate called on a non-native Actor
   /// ```
@@ -763,6 +775,7 @@ Object subclass: Actor
   /// Useful for FFI interop where an Erlang function expects a raw pid.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// rawPid := counter pid
   /// rawPid class           // => Pid
@@ -775,6 +788,7 @@ Object subclass: Actor
   /// node rather than its own (ADR 0126 §6).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter node               // => Node(nonode@nohost)
   /// counter node isCurrent     // => true
@@ -791,6 +805,7 @@ Object subclass: Actor
   /// `false` there.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter isRemote           // => false
   /// ```
@@ -810,6 +825,7 @@ Object subclass: Actor
   /// time (BT-5729).
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// ref := counter monitor
   /// ref class              // => Reference
@@ -850,6 +866,7 @@ Object subclass: Actor
   /// takes effect after the current message has been handled.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter stop   // => ok
   /// ```
@@ -876,6 +893,7 @@ Object subclass: Actor
   /// `initialize` makes the `spawn` fail.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `worker` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// worker stopWith: #normal                  // => #ok
   /// self stopWith: {#shutdown, #peer_closed}  // => #ok
@@ -892,6 +910,7 @@ Object subclass: Actor
   /// message has been handled.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `worker` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// worker stopWith: #shutdown timeout: 1000   // => #ok
   /// ```
@@ -920,6 +939,7 @@ Object subclass: Actor
   /// `invalid_continuation`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// self continueWith: #handleConnection   // => #ok
   /// ```
@@ -933,6 +953,7 @@ Object subclass: Actor
   /// selector's arity, or this raises at the call site.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// self continueWith: #flushIfFull: withArguments: #(100)   // => #ok
   /// ```
@@ -991,6 +1012,7 @@ Object subclass: Actor
   /// proxy it labels the proxy's own process, not the wrapped actor.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// self processLabel: {#catalina_connection, peer}   // => nil
   /// ```
@@ -1002,6 +1024,7 @@ Object subclass: Actor
   /// `undefined`, so a label of `#undefined` also reads back as `nil`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
   /// ```beamtalk
   /// self processLabel                    // => nil
   /// self processLabel: #worker
@@ -1025,6 +1048,7 @@ Object subclass: Actor
   /// message from the same process may be handled before the kill.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter kill   // => ok
   /// ```
@@ -1042,6 +1066,7 @@ Object subclass: Actor
   /// actor may be alive or dead, and neither answer would be true.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `counter` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// counter isAlive   // => true or false
   /// ```

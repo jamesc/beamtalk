@@ -1198,18 +1198,58 @@ The reason is required (a bare `<!-- btskip -->` fails the run) and is shown wit
 marker is the only way to exclude a block, so there is no silent skipping: a block with no `// =>`
 is run, not ignored. A block that only shows an error should assert it (`// => ERROR: text`) rather
 than being marked. The marker and the block/unit rules live in
-`crates/beamtalk-cli/src/commands/doc_blocks.rs`, which the stdlib `///` example runner (BT-6176) is
-meant to reuse; it accepts a leading `///` on every line for that.
+`crates/beamtalk-cli/src/commands/doc_blocks.rs`, which the stdlib `///` example runner
+(next section) reuses. A ` ```beamtalk ` fence that is never closed is an error naming the file and line,
+so a stray fence cannot silently drop an example.
 
 **The ratchet.** The run prints `not-run blocks: N` and compares each page's count with its line in
 `scripts/ci/doc-skip-budget.txt` (`<page><TAB><count>`; a page not listed has a budget of 0). A count that
 differs fails the run in both directions: adding a marker needs a reviewed edit to the budget, and
-making a marked example run means lowering the number in the same change. Prefer fixing the example to
+making a marked example run means lowering the number in the same change. A budget line for a page that
+was not run (renamed, deleted, no blocks left) is stale and fails too. Prefer fixing the example to
 raising a number.
 
 Run one page: `target/debug/beamtalk test-docs docs/known-limitations.md` (add `--skip-budget
 scripts/ci/doc-skip-budget.txt` to check the ratchet). A failure prints `file:line`, the expected
 text, the REPL's display and the raw reply with its `value_type`.
+
+### Stdlib `///` Examples (`just test-stdlib-docs`)
+
+`stdlib/src/*.bt` holds the examples `beamtalk doc` publishes as the API reference, written as
+` ```beamtalk ` blocks in `///` comments with `// =>` expected values. `just test-stdlib-docs` (BT-6176)
+runs them: it is `beamtalk test-docs --doc-comments --fixtures stdlib/doc-fixtures stdlib/src`, the same
+runner, display form, `ERROR:` and `_` rules, `// =>`-annotation and not-run marker as the docs recipe above.
+CI's `test-integration-a` runs it as `just run-test-stdlib-docs` under the same `learn` path gate as
+`test-learn` (a change to `stdlib/`, `crates/`, `runtime/`, ...).
+
+What differs from a Markdown page:
+
+- **Only a block with a `// =>` line is an example.** A block that merely shows a class definition or a
+  call has nothing to check and is not run. Those blocks are counted per file under `<file>#unasserted` in
+  the budget, so deleting an example's `// =>` to make it pass fails the ratchet instead of dropping it unseen.
+- **Each block gets a session of its own** on the file's node, so one example's variables never leak into
+  the next, and every example is written to be copy-pasteable on its own. Say what it needs: define the
+  variables it uses (`aCounter := Counter spawn`).
+- **Receivers come from named fixtures.** The `.bt` files of `stdlib/doc-fixtures/` are loaded into every
+  session: `Counter` (an `Actor` with `count`, `increment`, `count`) and `Point` (a `Value` with `x`, `y`).
+  Use them instead of inventing a placeholder receiver (`counter`, `WebApp`, `worker`); add a fixture
+  there only when several files need the same receiver.
+- **The marker is `/// <!-- btskip: reason -->`** on the line before the fence. The reason is required.
+  Use `BUG: <one-line description>` when the example is right and the method is wrong, so a not-run
+  count can be traced to the bugs behind it; otherwise say why it cannot run (`illustrative: ...`,
+  `needs a second node`, `nondeterministic: ...`).
+- **`// =>` is the REPL display, not source form.** A symbol prints without its `#` (`// => temporary`),
+  strings inside a list print without quotes (`#(a, b)`), a list of printable code points prints as a
+  string, and a string containing `{` prints as `\{`. An example whose expected value is prose
+  (`// => true or false`, `// => 0.0..1.0 float`) or abbreviated (`#(Actor, ...)`) either gets a
+  checkable value or is marked not run.
+
+The not-run count is printed (`not-run blocks: N`) and is a ratchet in
+`scripts/ci/stdlib-doc-skip-budget.txt`, one `<file><TAB><count>` line per `stdlib/src` file, with the same
+both-directions rule as `doc-skip-budget.txt` (a stale line is only judged for files under the paths you ran, so a
+single-file run with `--skip-budget` works). A failure prints `file:line`, the expression, the expected
+text and the REPL's display. Run one file with
+`target/debug/beamtalk test-docs --doc-comments --fixtures stdlib/doc-fixtures stdlib/src/integer.bt`.
 
 ## CI Pipeline
 
@@ -1353,7 +1393,7 @@ even if an earlier one failed, and dumps epmd state and workspace startup logs o
 
 | Job | Suites (recipes) |
 |---|---|
-| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`), learning guide and reference pages (`just run-test-learn`, only when the `learn` path gate is true; see Documentation Examples) |
+| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), both only when the `learn` path gate is true; see Documentation Examples |
 | `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
@@ -1642,6 +1682,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `test_merge_queue.py`, `test_ci_platforms.py`, `test_dependabot_auto.py`, `test_release_installer.py` | tests that pin the shape of the workflow files (jobs, `needs`, shards, permissions), not scripts; `just test-ci-ok` runs them |
 | `just_recipes.py`, `test_just_recipes.py` | the Justfile's recipe bodies (BT-6048), called by recipes; they run commands and decide nothing |
 | `nextest_slowest.py`, `test_nextest_slowest.py`, `threading-mode-histogram.py`, `test_threading_mode_histogram.py`, `vs_elixir_nightly.py`, `test_vs_elixir_nightly.py` | reports for a job summary (a budget is reported, not enforced); no verdict |
+| `package_release.py`, `test_package_release.py` | the logic of the reusable `package-release.yml` (version-change detection, tag check, registry entry writer; BT-6218); the tests pin it, the workflow's shape and a fixture shared with `publish.rs`; `just test-ci-ok` runs them |
 | `package_deps_bump.py`, `test_package_deps_bump.py` | the script behind the reusable `package-deps-bump.yml` workflow (BT-6217): it runs in a package repo's job, not in this repo's CI, and is tested against a fixture project with a fake runner |
 | `core_diff_normalise.py`, `test_core_diff_normalise.py` | a data normaliser for the corpus `.core` diff |
 | `check-lint-parity.py`, `check-pins.py`, `check_docs_refs.py`, `check_env_docs.py`, `lint-unchecked-params.py`, `check_adr_status.py`, `test_check_adr_status.py`, `lint_retired_syntax.py`, `test_lint_retired_syntax.py` | lints of repository content (lint levels, tool pins, doc references, environment variables, ADR status against the ADR index, retired Beamtalk syntax in docs). They read no workflow and decide no job or release, so they are outside the gating group; a candidate for a later port |
@@ -1651,7 +1692,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `test-check-stdlib-class-beams.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
 | `lint-banned-patterns.sh`, `lint-compiler-made-names.sh`, `lint-coverage-skips.sh`, `lint-duplicate-erlang-modules.sh`, `lint-nlr-tuple-matches.sh`, `lint-removed-facade-names.sh`, `lint-workaround-comments.sh` | one `git grep` per rule plus an allowlist: thin wrappers around one external command |
 | `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
-| `banned-patterns-allowlist.txt`, `doc-skip-budget.txt` (the not-run budget of `just test-learn`, see Documentation examples), `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `retired-syntax-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
+| `banned-patterns-allowlist.txt`, `doc-skip-budget.txt` (the not-run budget of `just test-learn`, see Documentation examples), `stdlib-doc-skip-budget.txt` (the same for `just test-stdlib-docs`), `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `retired-syntax-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
 
 ### Opt-in CI checks
 

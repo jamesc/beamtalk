@@ -155,8 +155,8 @@ String operations respect Unicode grapheme clusters (user-perceived characters):
 **Regular expressions are code-point-based on Strings (BT-5030).** A `String` pattern (`matchesRegex:`, `allMatches:`, `replaceAllRegex:with:`, `Regex from:`, ...) compiles in Unicode mode, so indexes and lengths inside a match count code points, not bytes (`.` matches one code point, not one grapheme: use `\X` for a whole grapheme such as `e` plus a combining accent):
 
 ```beamtalk
-"héllo" allMatches: "."                    // => #(h, é, l, l, o)
-"héllo wörld" allMatches: "\\w+"            // => #(héllo, wörld)
+"héllo" allMatches: "."                    // => #("h", "é", "l", "l", "o")
+"héllo wörld" allMatches: "\\w+"            // => #("héllo", "wörld")
 "ÉCOLE" matchesRegex: "école" options: #(#caseless)  // => true
 ```
 
@@ -3170,10 +3170,10 @@ item, tracked in BT-3595.
 ### Reflection
 
 ```beamtalk
-DateTime usedProtocols                        // => #(Comparable)
+DateTime usedProtocols                        // => #(#Comparable)
 DateTime usesProtocol: #Comparable             // => true
 DateTime usesProtocol: #Printable              // => false
-Protocol providedMethods: #Comparable          // => #(>, <=, >=, between:and:, min:, max:)
+Protocol providedMethods: #Comparable          // => #(#>, #<=, #>=, #between:and:, #min:, #max:)
 Protocol usersOf: #Comparable                  // => #(DateTime, Duration, String, Uuid)
 (DateTime >> #between:and:) origin             // => Comparable
 (DateTime >> #<) origin                        // => nil  // class's own method
@@ -5668,13 +5668,12 @@ An arm that can never match is a **warning**, as it is in `erlc`. Examples: a li
 
 **Binary construction** (ADR 0143, BT-4346/4347/4348). `<<...>>` where an expression is expected builds a binary, with the same segment grammar as a binary pattern: `<<v:4, p/binary>>`, `<<s:8/unit:2>>`, `<<1.5/float>>`, `<<$A>>`, `<<"hi">>`, `<<h:16/big-unsigned-integer>>`. A leading `<<` opens a construction; `<<` is not a binary operator, so an infix `a << b` is a parse error. Every pattern example above reads as construction, so build-then-match round-trips:
 
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(255, 254)` vs `ÿþ`) -->
 ```beamtalk
 v := 4660
 <<v:16/little>> toBytes                       // => #(52, 18)
 <<-2:16/signed>> toBytes                      // => #(255, 254)
 <<1.5:32/float>> toBytes                      // => #(63, 192, 0, 0)
-<<"é">> toBytes                               // => #(195, 169) (UTF-8 bytes)
+<<"é">> toBytes                               // => #(195, 169)   // UTF-8 bytes
 <<"hi"/utf16>> toBytes                        // => #(0, 104, 0, 105)
 name := "hé"
 <<name/binary>> toBytes                       // => #(104, 195, 169)
@@ -9623,7 +9622,7 @@ File open: "data.csv" do: [:handle |
 File writeAll: "output.txt" contents: "hello"
 (File readAll: "output.txt") unwrap     // => "hello"
 File mkdirAll: "target/data/logs"
-(File listDirectory: "target/data") unwrap  // => #(logs)
+(File listDirectory: "target/data") unwrap  // => #("logs")
 File rename: "output.txt" to: "target/data/output.txt"
 File delete: "target/data/output.txt"
 File deleteAll: "target/data"

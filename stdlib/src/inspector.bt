@@ -42,7 +42,7 @@
 /// ## Examples
 /// ```beamtalk
 /// i := Inspector on: (Point x: 3 y: 4)
-/// i kind            // => #value
+/// i kind            // => value
 /// i fields size     // => 2
 /// (i at: #x) unwrap subject   // => 3
 /// i path            // => #()
@@ -58,8 +58,9 @@ sealed typed Object subclass: Inspector
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Inspector on: (Point x: 3 y: 4)   // => an Inspector
-  /// Inspector on: aCounter            // => an Inspector (#actor)
+  /// aCounter := Counter spawn
+  /// Inspector on: (Point x: 3 y: 4)   // => Inspector(Point)_  // an Inspector; the fields follow
+  /// Inspector on: aCounter            // => Inspector(Counter)_  // an Inspector of kind #actor
   /// ```
   class on: anObject :: Object -> Inspector =>
     (Erlang beamtalk_inspector) on: anObject
@@ -81,9 +82,10 @@ sealed typed Object subclass: Inspector
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Inspector on: (Point x: 3 y: 4)) kind   // => #value
-  /// (Inspector on: aCounter) kind            // => #actor
-  /// (Inspector on: #(1, 2, 3)) kind          // => #collection
+  /// aCounter := Counter spawn
+  /// (Inspector on: (Point x: 3 y: 4)) kind   // => value
+  /// (Inspector on: aCounter) kind            // => actor
+  /// (Inspector on: #(1, 2, 3)) kind          // => collection
   /// ```
   kind -> Symbol => (Erlang beamtalk_inspector) kindOf: self
 
@@ -137,8 +139,8 @@ sealed typed Object subclass: Inspector
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Inspector on: (Point x: 3 y: 4)) at: #x     // => Result ok: (an Inspector on 3)
-  /// (Inspector on: (Point x: 3 y: 4)) at: #zzz   // => Result error: no_such_field
+  /// (Inspector on: (Point x: 3 y: 4)) at: #x     // => Result ok: Inspector(3)
+  /// (Inspector on: (Point x: 3 y: 4)) at: #zzz   // => Result error: no_such_field_  // _ is the rest: error context and hint
   /// ```
   at: aName :: Object -> Result(Inspector, Error) =>
     (Erlang beamtalk_inspector) inspector: self at: aName
@@ -175,10 +177,11 @@ sealed typed Object subclass: Inspector
   ///
   /// ## Examples
   /// ```beamtalk
+  /// aCounter := Counter spawn
   /// i := Inspector on: (Point x: 3 y: 0)
   /// (i evaluate: "self x + 10") unwrap   // => 13
   /// ci := Inspector on: aCounter
-  /// (ci evaluate: "self increment") isError   // => true (actor_eval_unsupported)
+  /// (ci evaluate: "self increment") isError   // => true  // actor_eval_unsupported
   /// ```
   evaluate: src :: String -> Result(Object, Error) =>
     (Erlang beamtalk_inspector) evaluate: self source: src
@@ -188,7 +191,7 @@ sealed typed Object subclass: Inspector
   /// ## Examples
   /// ```beamtalk
   /// child := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap
-  /// child parent kind   // => #value
+  /// child parent kind   // => value
   /// ```
   parent -> Inspector | Nil => (Erlang beamtalk_inspector) parentOf: self
 
@@ -197,7 +200,7 @@ sealed typed Object subclass: Inspector
   /// ## Examples
   /// ```beamtalk
   /// child := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap
-  /// child root kind   // => #value
+  /// child root kind   // => value
   /// ```
   root -> Inspector =>
     self parent isNil ifTrue: [self] ifFalse: [self parent root]
@@ -208,7 +211,7 @@ sealed typed Object subclass: Inspector
   /// ## Examples
   /// ```beamtalk
   /// child := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap
-  /// child path   // => #(#x)
+  /// child path   // => #(x)
   /// ```
   path -> List => (Erlang beamtalk_inspector) pathOf: self
 
@@ -227,6 +230,7 @@ sealed typed Object subclass: Inspector
   ///
   /// ## Examples
   /// ```beamtalk
+  /// aCounter := Counter spawn
   /// ci := Inspector on: aCounter   // snapshot at T0
   /// aCounter increment             // state moves on
   /// ci refresh fields              // a fresh cursor at T1 (root actor re-fetched)
@@ -268,7 +272,7 @@ sealed typed Object subclass: Inspector
   /// ## Examples
   /// ```beamtalk
   /// (Inspector on: (Point x: 3 y: 4)) asDictionaries
-  /// // => #(#{#name => #x, #label => "x", #value => "3", ...}, ...)
+  /// // => #(#{#drillable => false, #kind => #slot, #label => "x", #name => #x, #value => "3"}, #{#drillable => false, #kind => #slot, #label => "y", #name => #y, #value => "4"})
   /// ```
   asDictionaries -> List(Dictionary) =>
     (Erlang beamtalk_inspector) asDictionaries: self
@@ -283,6 +287,7 @@ sealed typed Object subclass: Inspector
   /// fetches the next window by re-issuing `page:` and re-serialising.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` -->
   /// ```beamtalk
   /// ((1 to: 1000) asList inspect) asDictionary
   /// // => #{#kind => #collection, #childCount => 1000, #page => 1, #fields => #(...), ...}
