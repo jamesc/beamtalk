@@ -470,6 +470,10 @@ on:
         description: "Show the tag step and the registry diff; write nothing"
         type: boolean
         default: false
+      resume:
+        description: "Finish a release whose registry step failed (the tag is already on this commit)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -480,12 +484,13 @@ jobs:
     with:
       ref: ${{ inputs.ref }}
       dry-run: ${{ inputs.dry-run == true }}
+      resume: ${{ inputs.resume == true }}
       tooling-ref: package-release-v1
     secrets:
       REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
 ```
 
-A push that touches `beamtalk.toml` without changing `[package] version` releases nothing. To see what a release would do, run the workflow from the Actions tab with `dry-run` on: it prints the tag step and the registry diff and writes nothing. If the tag was created but the registry PR failed, do not re-run: the tag exists, so the workflow refuses. Open the registry PR by hand with the same entry (`beamtalk publish --dry-run` prints it).
+A push that touches `beamtalk.toml` without changing `[package] version` releases nothing. To see what a release would do, run the workflow from the Actions tab with `dry-run` on: it prints the tag step and the registry diff and writes nothing. A re-run refuses when the tag already exists, so a stale or repeated release cannot tag twice. If the tag was created but the registry PR failed, fix the cause (usually `REGISTRY_TOKEN`) and run the workflow again from the Actions tab with `resume` on (`ref` the released commit): a tag that is already on that commit is accepted, tagging is skipped and the registry step runs. Or open the registry PR by hand with the same entry (`beamtalk publish --dry-run` prints it).
 
 The workflow's logic is `scripts/ci/package_release.py`; `scripts/ci/fixtures/package-release/registry-entry-cases.json` pins its output against `beamtalk publish`'s writer from both sides.
 

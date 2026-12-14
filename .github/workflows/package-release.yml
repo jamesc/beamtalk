@@ -7,7 +7,8 @@
 # workflow_dispatch (see docs/beamtalk-packages.md § Publishing for the caller).
 # The release goes through a PR: `beamtalk version X.Y.Z` on a branch, a PR,
 # merge. This workflow then
-#   1. checks that `[package] version` changed (push only), is X.Y.Z, and that
+#   1. checks (refusing by default; `resume` finishes a release whose registry
+#      step failed after tagging) that `[package] version` changed (push only), is X.Y.Z, and that
 #      the tag v<version> is free;
 #   2. creates the tag and a GitHub release with generated notes;
 #   3. adds the version to packages/<name>.toml in the registry on a branch,
@@ -32,6 +33,11 @@ on:
         default: ""
       dry-run:
         description: "Show the tag step and the registry diff; write nothing"
+        type: boolean
+        required: false
+        default: false
+      resume:
+        description: "Finish a release whose registry step failed: accept a tag that is already on the commit being released"
         type: boolean
         required: false
         default: false
@@ -98,15 +104,18 @@ jobs:
         if: steps.detect.outputs.changed != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
         run: |
           set -euo pipefail
           flags=()
           if [ "$DRY_RUN" = "true" ]; then flags+=(--dry-run); fi
-          python3 "$TOOL" check --repository "$GITHUB_REPOSITORY" "${flags[@]}"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "$RESUME" = "true" ]; then flags+=(--resume); fi
+          sha=$(git rev-parse HEAD)
+          python3 "$TOOL" check --repository "$GITHUB_REPOSITORY" --head-sha "$sha" "${flags[@]}"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Create the tag and release
-        if: steps.check.outcome == 'success' && inputs.dry-run != true
+        if: steps.check.outcome == 'success' && steps.check.outputs.tag_exists != 'true' && inputs.dry-run != true
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.check.outputs.tag }}

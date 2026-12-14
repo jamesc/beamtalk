@@ -188,16 +188,16 @@ def cmd_detect(args):
     return 0
 
 
-def tag_exists(repository, tag):
-    """Whether `tag` exists in `repository`, asked of the GitHub API."""
+def tag_commit(repository, tag):
+    """The object SHA `tag` points at in `repository`, None if it does not exist."""
     done = subprocess.run(
-        ["gh", "api", f"repos/{repository}/git/ref/tags/{tag}"],
+        ["gh", "api", f"repos/{repository}/git/ref/tags/{tag}", "--jq", ".object.sha"],
         capture_output=True, text=True,
     )
     if done.returncode == 0:
-        return True
+        return done.stdout.strip() or None
     if "Not Found" in done.stderr or "HTTP 404" in done.stderr:
-        return False
+        return None
     raise ReleaseError(f"could not look up tag {tag} in {repository}: {done.stderr.strip()}")
 
 
@@ -206,13 +206,27 @@ def cmd_check(args):
     version = exact_version(package)
     name = package_name(package)
     tag = f"v{version}"
-    exists = args.tag_exists or (args.repository and tag_exists(args.repository, tag))
+    tag_sha = tag_commit(args.repository, tag) if args.repository and not args.tag_exists else None
+    exists = args.tag_exists or tag_sha is not None
+    resumed = False
     if exists:
-        raise ReleaseError(f"{tag} already exists; bump the version in beamtalk.toml first")
+        # A re-run after the registry step failed: the tag is already on the
+        # commit being released, so skip tagging and carry on to the registry.
+        # Off by default, so a repeated or stale release still refuses.
+        if args.resume and args.head_sha and tag_sha == args.head_sha:
+            resumed = True
+        else:
+            hint = "" if args.resume else " (to finish a release whose registry step failed, re-run with resume)"
+            raise ReleaseError(
+                f"{tag} already exists; bump the version in beamtalk.toml first{hint}"
+            )
     set_output("name", name)
     set_output("version", version)
     set_output("tag", tag)
-    if args.dry_run:
+    set_output("tag_exists", str(resumed).lower())
+    if resumed:
+        print(f"{tag} already exists at {args.head_sha}; resuming at the registry step")
+    elif args.dry_run:
         print(f"DRY RUN: would create tag {tag} and a GitHub release with generated notes")
     return 0
 
@@ -260,6 +274,8 @@ def main(argv=None):
     c.add_argument("--tag-exists", action="store_true", help="the tag is known to exist")
     c.add_argument("--repository", help="owner/name; look the tag up with `gh api`")
     c.add_argument("--dry-run", action="store_true")
+    c.add_argument("--resume", action="store_true", help="accept a tag that is already on --head-sha")
+    c.add_argument("--head-sha", default="", help="the commit being released")
     c.set_defaults(fn=cmd_check)
 
     r = sub.add_parser("registry", help="add the version to packages/<name>.toml")

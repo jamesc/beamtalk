@@ -174,7 +174,8 @@ class CheckCommand(Scratch):
             (0, "", 1), (1, "gh: Not Found (HTTP 404)", 0), (1, "gh: HTTP 500", 1),
         ):
             with self.subTest(returncode=returncode, stderr=stderr):
-                done = subprocess.CompletedProcess([], returncode, "", stderr)
+                # An existing tag answers with the SHA it points at.
+                done = subprocess.CompletedProcess([], returncode, "a" * 40 + "\n" if returncode == 0 else "", stderr)
                 with unittest.mock.patch("subprocess.run", return_value=done) as run:
                     code, out = run_cli("check", "--manifest", str(man), "--repository", "jamesc/beamtalk-agents")
                 self.assertEqual(code, expected)
@@ -187,6 +188,36 @@ class CheckCommand(Scratch):
                 code, out = run_cli("check", "--manifest", str(man))
                 self.assertEqual(code, 1)
                 self.assertIn("X.Y.Z", out)
+
+    def check_with_tag_at(self, tag_sha, *flags):
+        man = self.write_manifest("0.1.3")
+        done = subprocess.CompletedProcess([], 0, tag_sha + "\n", "")
+        with unittest.mock.patch("subprocess.run", return_value=done):
+            return run_cli(
+                "check", "--manifest", str(man), "--repository", "jamesc/beamtalk-agents", *flags
+            )
+
+    def test_existing_tag_is_refused_even_at_the_same_sha_by_default(self):
+        code, out = self.check_with_tag_at("a" * 40, "--head-sha", "a" * 40)
+        self.assertEqual(code, 1)
+        self.assertIn("already exists", out)
+        self.assertIn("resume", out)
+
+    def test_resume_accepts_a_tag_already_on_the_released_commit(self):
+        code, out = self.check_with_tag_at("a" * 40, "--resume", "--head-sha", "a" * 40)
+        self.assertEqual(code, 0)
+        self.assertIn("tag_exists=true", out)
+        self.assertIn("resuming at the registry step", out)
+
+    def test_resume_still_refuses_a_tag_on_another_commit(self):
+        code, out = self.check_with_tag_at("b" * 40, "--resume", "--head-sha", "a" * 40)
+        self.assertEqual(code, 1)
+        self.assertNotIn("tag_exists=true", out)
+
+    def test_a_free_tag_reports_tag_exists_false(self):
+        man = self.write_manifest("0.1.3")
+        _, out = run_cli("check", "--manifest", str(man))
+        self.assertIn("tag_exists=false", out)
 
     def test_trailing_newline_does_not_pass_validation(self):
         with self.assertRaises(pr.ReleaseError):
@@ -211,7 +242,10 @@ class CheckCommand(Scratch):
         gh_out = self.tmp / "out"
         os.environ["GITHUB_OUTPUT"] = str(gh_out)
         run_cli("check", "--manifest", str(man))
-        self.assertEqual(gh_out.read_text().splitlines(), ["name=agents", "version=0.1.3", "tag=v0.1.3"])
+        self.assertEqual(
+            gh_out.read_text().splitlines(),
+            ["name=agents", "version=0.1.3", "tag=v0.1.3", "tag_exists=false"],
+        )
 
 
 class DetectCommand(Scratch):
@@ -286,6 +320,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertFalse(call["secrets"]["REGISTRY_TOKEN"]["required"])
         self.assertIn("ref", call["inputs"])
         self.assertIn("dry-run", call["inputs"])
+        self.assertFalse(call["inputs"]["resume"]["default"])
         self.assertIn("tooling-ref", call["inputs"])
 
     def test_third_party_actions_are_pinned_to_shas(self):
