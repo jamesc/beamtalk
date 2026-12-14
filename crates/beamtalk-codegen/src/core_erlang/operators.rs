@@ -395,7 +395,7 @@ impl CoreErlangGenerator {
         // The structurally lowered operators (`structural_binary`, the one table).
         let structural = structural_binary(op);
         match structural {
-            // `**` uses math:pow (no direct Erlang operator)
+            // `**` calls `beamtalk_primitive:power/2` (no direct Erlang operator)
             Some(StructuralBinary::Power) => {
                 return self.generate_power_op(left, &arguments[0]);
             }

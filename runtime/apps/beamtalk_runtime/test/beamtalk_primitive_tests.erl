@@ -1957,6 +1957,14 @@ power_integer_exact_for_large_results_test() ->
     ?assertEqual(1000, beamtalk_primitive:power(10, 3)),
     ?assertEqual(401, length(integer_to_list(beamtalk_primitive:power(10, 400)))).
 
+power_huge_exponent_refused_test() ->
+    ?assertBtError(type_error, beamtalk_primitive:power(2, 100000000000)),
+    ?assertBtError(type_error, beamtalk_primitive:power(-3, 100000000000)),
+    %% Bases that never grow are exact whatever the exponent.
+    ?assertEqual(1, beamtalk_primitive:power(1, 100000000000)),
+    ?assertEqual(0, beamtalk_primitive:power(0, 100000000000)),
+    ?assertEqual(-1, beamtalk_primitive:power(-1, 100000000001)).
+
 power_zero_negative_exponent_test() ->
     ?assertBtError(type_error, beamtalk_primitive:power(0, -1)),
     ?assertBtError(type_error, beamtalk_primitive:power(0.0, -1)).
