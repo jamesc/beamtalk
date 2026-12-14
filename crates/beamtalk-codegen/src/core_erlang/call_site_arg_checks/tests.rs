@@ -83,10 +83,14 @@ const EMITTERS: &[(&str, &str)] = &[
 
 #[test]
 fn an_empty_allowlist_emits_no_check() {
-    for (body, _) in EMITTERS {
-        let code = compile(body);
-        assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");
-    }
+    // The shipped list is no longer empty (BT-6210), so the empty list is
+    // installed explicitly: the property is "no class guarded, no check".
+    crate::core_erlang::fault::with_argument_guard_classes(&[], || {
+        for (body, _) in EMITTERS {
+            let code = compile(body);
+            assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");
+        }
+    });
 }
 
 #[test]
