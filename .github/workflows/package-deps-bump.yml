@@ -1,0 +1,123 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Reusable dependency bump bot for Beamtalk packages (BT-6217).
+#
+# Registry dependencies pin an exact version on purpose (docs/beamtalk-packages.md):
+# no ranges, so every build resolves the same graph. The cost is that keeping pins
+# current is manual. A package repo calls this workflow on a weekly schedule; it
+# runs `beamtalk deps outdated --format json` and, for each outdated dependency:
+#   * edits the exact pin in beamtalk.toml,
+#   * runs `beamtalk deps update <name>` to refresh beamtalk.lock,
+#   * opens one PR on a `deps/<name>-<version>` branch.
+# It skips a dependency that already has an open bump PR, closes an older bump PR
+# for the same dependency when it opens a newer one, and NEVER merges anything.
+# The logic is scripts/ci/package_deps_bump.py (tests: test_package_deps_bump.py).
+#
+# The caller must grant `contents: write` and `pull-requests: write`. Pull
+# requests opened with the default GITHUB_TOKEN do not start other workflows
+# (a GitHub rule), so a package whose CI must run on the bump PR passes a
+# fine-grained token or GitHub App token as the optional `token` secret.
+#
+# Caller (docs/beamtalk-packages.md § Dependency bump bot):
+#   jobs:
+#     bump:
+#       permissions: { contents: write, pull-requests: write }
+#       uses: jamesc/beamtalk/.github/workflows/package-deps-bump.yml@<tag>
+#       with: { tooling-ref: <tag> }
+
+name: Package dependency bump
+
+on:
+  workflow_call:
+    inputs:
+      tooling-ref:
+        description: >-
+          Ref of jamesc/beamtalk the bump script is taken from. Set it to the same
+          tag as the `uses:` ref so the workflow and its script never differ.
+        type: string
+        default: main
+      base-branch:
+        description: Branch the bump PRs target (default - the repository's default branch)
+        type: string
+        default: ''
+      project-dir:
+        description: Directory holding beamtalk.toml, relative to the repository root
+        type: string
+        default: '.'
+      otp-version:
+        description: Erlang/OTP major installed for the beamtalk toolchain
+        type: string
+        default: '29'
+      dry-run:
+        description: Print the PRs that would be opened and change nothing
+        type: boolean
+        default: false
+    secrets:
+      token:
+        description: >-
+          Optional token used to push and open the PRs, so CI runs on them
+          (default - the caller's GITHUB_TOKEN)
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# One bump run per repository at a time; a second run waits instead of racing the
+# first one's branches.
+concurrency:
+  group: package-deps-bump-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump outdated dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.token || github.token }}
+
+      # The script lives in jamesc/beamtalk, not in the package repo.
+      - name: Fetch the bump script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jamesc/beamtalk
+          ref: ${{ inputs.tooling-ref }}
+          path: .beamtalk-bump-tooling
+          sparse-checkout: scripts/ci/package_deps_bump.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Install Erlang/OTP
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          otp-version: ${{ inputs.otp-version }}
+
+      # The latest released toolchain (no --nightly/--edge channel flag).
+      - name: Install Beamtalk
+        run: |
+          curl -fsSL https://beamtalk.dev/install.sh | sudo sh -s -- --prefix /usr/local
+          beamtalk --version
+
+      - name: List outdated dependencies
+        working-directory: ${{ inputs.project-dir }}
+        run: beamtalk deps outdated --format json > "$RUNNER_TEMP/outdated.json"
+
+      - name: Open bump pull requests
+        env:
+          GH_TOKEN: ${{ secrets.token || github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ inputs.base-branch || github.event.repository.default_branch }}
+          PROJECT_DIR: ${{ inputs.project-dir }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin "$BASE"
+          args=(--report "$RUNNER_TEMP/outdated.json" --repo "$REPO" --base "$BASE" --project "$PROJECT_DIR")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python3 -I .beamtalk-bump-tooling/scripts/ci/package_deps_bump.py "${args[@]}"

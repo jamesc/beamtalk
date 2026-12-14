@@ -90,6 +90,25 @@ pub enum DepsCommand {
         /// Name of a single dependency to update (default: all)
         name: Option<String>,
     },
+
+    /// List direct registry dependencies that have a newer published release
+    ///
+    /// Compares each exact registry pin in `beamtalk.toml` with the highest
+    /// version in the (refreshed) registry index. Git and path dependencies are
+    /// listed as "not checked". Nothing is written. `--format json` prints one
+    /// JSON array on stdout; see docs/cli-json-output.md for the schema.
+    ///
+    /// Exit status: 0 normally; with `--check`, 3 when something is outdated.
+    /// 1 is a failure (an unreachable index) and 2 a usage error.
+    Outdated {
+        /// Output format (text or json)
+        #[arg(long, default_value = "text")]
+        format: crate::commands::OutputFormat,
+
+        /// Exit with status 3 when any registry dependency is outdated
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 /// Run the given deps subcommand.
@@ -97,8 +116,12 @@ pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
     let project_root = find_project_root()?;
     // `add` and `update` read-modify-write `beamtalk.toml`/`beamtalk.lock` and
     // clone into `_build/deps/` (BT-5075); `list` only reads, and every write
-    // is an atomic rename, so it needs no lock.
-    let _project_lock = if matches!(command, DepsCommand::List { .. }) {
+    // is an atomic rename, so it needs no lock. `outdated` only reads the index
+    // and the manifest.
+    let _project_lock = if matches!(
+        command,
+        DepsCommand::List { .. } | DepsCommand::Outdated { .. }
+    ) {
         None
     } else {
         Some(crate::commands::dir_lock::lock_project_build(
@@ -128,6 +151,16 @@ pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
         ),
         DepsCommand::List { format } => run_list(&project_root, format),
         DepsCommand::Update { name } => run_update(env, &project_root, name.as_deref()),
+        DepsCommand::Outdated { format, check } => {
+            let code = super::outdated::run(env, &project_root, format, check)?;
+            if code != 0 {
+                // A documented exit status, not an error: nothing more to print.
+                use std::io::Write as _;
+                let _ = std::io::stdout().flush();
+                std::process::exit(code);
+            }
+            Ok(())
+        }
     }
 }
 
