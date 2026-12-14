@@ -16,10 +16,10 @@ mod assets;
 mod extractor;
 mod highlighter;
 mod layout;
-mod renderer;
-mod site;
 #[cfg(test)]
 mod link_check;
+mod renderer;
+mod site;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -34,7 +34,8 @@ use extractor::{ClassInfo, collect_inherited_methods, find_source_files, parse_c
 use layout::build_sidebar_html;
 use renderer::{write_class_page, write_index_page};
 use site::{
-    generate_adr_docs, generate_learning_guide, generate_prose_docs, write_site_landing_page,
+    SiteLinks, generate_adr_docs, generate_learning_guide, generate_prose_docs,
+    write_site_landing_page,
 };
 
 /// Prose documentation pages to render from the docs/ directory.
@@ -95,11 +96,7 @@ const PROSE_PAGES: &[(&str, &str, &str)] = &[
         "cli-json-output.html",
         "CLI JSON Output",
     ),
-    (
-        "cli-workspace.md",
-        "cli-workspace.html",
-        "Workspace CLI",
-    ),
+    ("cli-workspace.md", "cli-workspace.html", "Workspace CLI"),
     ("performance.md", "performance.html", "Performance"),
     (
         "stdlib-implementation-status.md",
@@ -148,10 +145,12 @@ pub fn run_site(lib_path: &str, docs_path: &str, output_dir: &str) -> Result<()>
     let docs_source = Utf8PathBuf::from(docs_path);
 
     // 2. Generate learning guide first so nav builders know whether to include the link.
-    let learning_available = generate_learning_guide(&docs_source, &output_path)?;
+    // Every rendered page, so links between sections (prose, ADR, learning) resolve.
+    let site_links = SiteLinks::discover(&docs_source, PROSE_PAGES)?;
+    let learning_available = generate_learning_guide(&docs_source, &output_path, &site_links)?;
 
     // 3. Generate ADR pages; collect link-rewriting pairs for prose rendering
-    let adr_links = generate_adr_docs(&docs_source, &output_path, learning_available)?;
+    let adr_links = generate_adr_docs(&docs_source, &output_path, &site_links, learning_available)?;
 
     // 4. Generate prose docs in docs/ subdirectory (with ADR link rewriting)
     generate_prose_docs(
@@ -159,6 +158,7 @@ pub fn run_site(lib_path: &str, docs_path: &str, output_dir: &str) -> Result<()>
         &output_path,
         PROSE_PAGES,
         &adr_links,
+        &site_links,
         learning_available,
     )?;
 
@@ -623,7 +623,7 @@ mod tests {
             "license text should not appear in output"
         );
         assert!(
-            html.contains("<h1>Title</h1>"),
+            html.contains("<h1 id=\"title\">Title</h1>"),
             "content after comment should render"
         );
 
@@ -683,7 +683,7 @@ mod tests {
             "comment content should not appear"
         );
         assert!(
-            html.contains("<h1>Title</h1>"),
+            html.contains("<h1 id=\"title\">Title</h1>"),
             "non-comment content should render"
         );
     }
@@ -884,6 +884,18 @@ mod tests {
             "# Known Limitations\n\nWhat's not yet supported.",
         )
         .unwrap();
+        // BT-6179: the other user docs in PROSE_PAGES
+        for src in [
+            "beamtalk-packages.md",
+            "beamtalk-native-erlang.md",
+            "repl-protocol.md",
+            "cli-json-output.md",
+            "cli-workspace.md",
+            "performance.md",
+            "stdlib-implementation-status.md",
+        ] {
+            fs::write(docs_dir.join(src), "# Stub\n\nStub content.\n").unwrap();
+        }
 
         run_site(lib_dir.as_str(), docs_dir.as_str(), out_dir.as_str()).unwrap();
 

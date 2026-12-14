@@ -28,6 +28,7 @@ pub(super) fn generate_prose_docs(
     site_root: &Utf8Path,
     prose_pages: &[(&str, &str, &str)],
     extra_links: &[(String, String)],
+    site_links: &SiteLinks,
     learning_available: bool,
 ) -> Result<()> {
     let docs_output = site_root.join("docs");
@@ -62,7 +63,7 @@ pub(super) fn generate_prose_docs(
         // Rewrite cross-references to sibling prose docs and ADRs
         let markdown = rewrite_prose_links(&markdown, prose_pages, extra_links);
         // BT-6179: send links to repo-only files to GitHub; fail on the rest.
-        let markdown = rewrite_repo_links(&markdown, docs_source, source_file)?;
+        let markdown = rewrite_repo_links(&markdown, docs_source, "", "docs", site_links)?;
 
         let page_title = format!("{title} — Beamtalk");
         let mut html = String::new();
@@ -255,20 +256,74 @@ fn normalize_docs_relative(href_path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Rewrite relative markdown links that point at repo files the site does not
-/// render, and fail on links that would 404 (BT-6179).
+/// Every `docs/` markdown file the site renders, as
+/// `(docs-relative source, site-root-relative output)`, e.g.
+/// `("beamtalk-principles.md", "docs/principles.html")`. Lets a page in any
+/// section (prose, ADR, learning) link to a page in any other (BT-6179).
+#[derive(Debug, Default, Clone)]
+pub(super) struct SiteLinks {
+    rendered: Vec<(String, String)>,
+}
+
+impl SiteLinks {
+    /// Collect the rendered pages of `docs_source` (prose list, ADRs, chapters).
+    pub(super) fn discover(
+        docs_source: &Utf8Path,
+        prose_pages: &[(&str, &str, &str)],
+    ) -> Result<Self> {
+        let mut rendered: Vec<(String, String)> = prose_pages
+            .iter()
+            .map(|&(src, out, _)| (src.to_string(), format!("docs/{out}")))
+            .collect();
+        let adr_dir = docs_source.join("ADR");
+        if adr_dir.exists() {
+            for a in discover_adrs(&adr_dir)? {
+                rendered.push((
+                    format!("ADR/{}.md", a.slug),
+                    format!("adr/{}", a.output_file),
+                ));
+            }
+        }
+        let learning_dir = docs_source.join("learning");
+        if learning_dir.exists() {
+            for c in discover_chapters(&learning_dir)? {
+                rendered.push((
+                    format!("learning/{}.md", c.slug),
+                    format!("learning/{}", c.output_file),
+                ));
+            }
+        }
+        Ok(Self { rendered })
+    }
+}
+
+/// Rewrite relative markdown links that the site cannot serve as-is, and
+/// fail on links that would 404 (BT-6179).
 ///
-/// Runs after `rewrite_prose_links`, so links to rendered pages are already
-/// `.html` and are left alone. Every remaining relative link must either
-/// - resolve under `GITHUB_ONLY_DOC_PREFIXES` or outside `docs/` (e.g.
-///   `../AGENTS.md`), in which case it becomes a GitHub URL; or
-/// - fail the build with a message naming the page and the link, because it
-///   is a `docs/` file that is neither rendered nor allowed to go to GitHub
-///   (or does not exist).
-fn rewrite_repo_links(markdown: &str, docs_source: &Utf8Path, page: &str) -> Result<String> {
+/// `from_dir` is the page's source directory relative to `docs/` (`""`,
+/// `"ADR"`, `"learning"`), `site_dir` the directory its HTML lands in
+/// (`"docs"`, `"adr"`, `"learning"`). Each relative link is resolved and then
+/// - points at a rendered page: rewritten to that page's relative `.html` URL;
+/// - resolves under `GITHUB_ONLY_DOC_PREFIXES` or outside `docs/` (e.g.
+///   `../AGENTS.md`): rewritten to a GitHub URL;
+/// - otherwise (missing file, or a `docs/` file that is neither rendered nor
+///   GitHub-only) fails the build, naming the page and the link.
+fn rewrite_repo_links(
+    markdown: &str,
+    docs_source: &Utf8Path,
+    from_dir: &str,
+    site_dir: &str,
+    links: &SiteLinks,
+) -> Result<String> {
     let mut out = String::with_capacity(markdown.len());
     let mut in_fence = false;
     let mut problems: Vec<String> = Vec::new();
+    let ctx = LinkCtx {
+        docs_source,
+        from_dir,
+        site_dir,
+        links,
+    };
     let mut lines = markdown.split('\n').peekable();
     while let Some(line) = lines.next() {
         if line.trim_start().starts_with("```") {
@@ -277,7 +332,7 @@ fn rewrite_repo_links(markdown: &str, docs_source: &Utf8Path, page: &str) -> Res
         } else if in_fence {
             out.push_str(line);
         } else {
-            rewrite_repo_links_in_line(line, docs_source, &mut out, &mut problems);
+            rewrite_repo_links_in_line(line, &ctx, &mut out, &mut problems);
         }
         if lines.peek().is_some() {
             out.push('\n');
@@ -285,7 +340,7 @@ fn rewrite_repo_links(markdown: &str, docs_source: &Utf8Path, page: &str) -> Res
     }
     if !problems.is_empty() {
         miette::bail!(
-            "Unresolvable links in docs/{page}:\n  {}\n\
+            "Unresolvable links in a page under docs/{from_dir}:\n  {}\n\
              Add the target to PROSE_PAGES (render it) or, for internal docs, \
              to GITHUB_ONLY_DOC_PREFIXES.",
             problems.join("\n  ")
@@ -294,9 +349,16 @@ fn rewrite_repo_links(markdown: &str, docs_source: &Utf8Path, page: &str) -> Res
     Ok(out)
 }
 
+struct LinkCtx<'a> {
+    docs_source: &'a Utf8Path,
+    from_dir: &'a str,
+    site_dir: &'a str,
+    links: &'a SiteLinks,
+}
+
 fn rewrite_repo_links_in_line(
     line: &str,
-    docs_source: &Utf8Path,
+    ctx: &LinkCtx<'_>,
     out: &mut String,
     problems: &mut Vec<String>,
 ) {
@@ -309,19 +371,15 @@ fn rewrite_repo_links_in_line(
             continue;
         };
         let href = &tail[..end];
-        out.push_str(&rewrite_one_href(href, docs_source, problems));
+        out.push_str(&rewrite_one_href(href, ctx, problems));
         rest = &tail[end..];
     }
     out.push_str(rest);
 }
 
-fn rewrite_one_href(
-    href: &str,
-    docs_source: &Utf8Path,
-    problems: &mut Vec<String>,
-) -> String {
-    // Absolute URLs, same-page anchors, rendered pages (.html) and site
-    // directory links are not repo-file links.
+fn rewrite_one_href(href: &str, ctx: &LinkCtx<'_>, problems: &mut Vec<String>) -> String {
+    // Absolute URLs, same-page anchors, already-rewritten pages (.html) and
+    // root-absolute links are not repo-file links.
     let (path, anchor) = href.split_once('#').map_or((href, ""), |(p, a)| (p, a));
     if path.is_empty()
         || path.contains("://")
@@ -332,37 +390,50 @@ fn rewrite_one_href(
     {
         return href.to_string();
     }
-    let Some(norm) = normalize_docs_relative(path) else {
+    let joined = if ctx.from_dir.is_empty() {
+        path.to_string()
+    } else {
+        format!("{}/{path}", ctx.from_dir)
+    };
+    let Some(norm) = normalize_docs_relative(&joined) else {
         problems.push(format!("[{href}] escapes the repository"));
         return href.to_string();
     };
-    let on_disk = docs_source.join(path);
+    let on_disk = ctx.docs_source.join(&joined);
     if !on_disk.exists() {
         problems.push(format!("[{href}] — target does not exist"));
         return href.to_string();
     }
-    let outside_docs = norm.starts_with("..");
-    let repo_path = if outside_docs {
-        // `../X` relative to docs/ is `X` at the repo root.
-        norm.trim_start_matches("../").to_string()
+    let anchor = if anchor.is_empty() {
+        String::new()
     } else {
-        format!("docs/{norm}")
+        format!("#{anchor}")
     };
+    // Rendered page → relative site URL.
+    if let Some((_, target)) = ctx.links.rendered.iter().find(|(src, _)| *src == norm) {
+        let rel = match target.strip_prefix(&format!("{}/", ctx.site_dir)) {
+            Some(same_dir) => same_dir.to_string(),
+            None => format!("../{target}"),
+        };
+        return format!("{rel}{anchor}");
+    }
+    let outside_docs = norm.starts_with("..");
     if !outside_docs && !GITHUB_ONLY_DOC_PREFIXES.iter().any(|p| norm.starts_with(p)) {
         problems.push(format!(
             "[{href}] — docs/{norm} is neither rendered nor on the GitHub-only list"
         ));
         return href.to_string();
     }
+    let repo_path = if outside_docs {
+        // `../X` relative to docs/ is `X` at the repo root.
+        norm.trim_start_matches("../").to_string()
+    } else {
+        format!("docs/{norm}")
+    };
     let base = if on_disk.is_dir() {
         GITHUB_TREE_BASE
     } else {
         GITHUB_BLOB_BASE
-    };
-    let anchor = if anchor.is_empty() {
-        String::new()
-    } else {
-        format!("#{anchor}")
     };
     format!("{base}{repo_path}{anchor}")
 }
@@ -456,6 +527,7 @@ struct AdrInfo {
 pub(super) fn generate_adr_docs(
     docs_source: &Utf8Path,
     site_root: &Utf8Path,
+    site_links: &SiteLinks,
     learning_available: bool,
 ) -> Result<Vec<(String, String)>> {
     let adr_source = docs_source.join("ADR");
@@ -496,6 +568,7 @@ pub(super) fn generate_adr_docs(
         for (source, dest) in &intra_links {
             content = rewrite_outside_code_fences(&content, source, dest);
         }
+        let content = rewrite_repo_links(&content, docs_source, "ADR", "adr", site_links)?;
         render_adr_page(adr, &adrs, &content, &adr_output, learning_available)?;
     }
 
@@ -768,6 +841,7 @@ struct ChapterInfo {
 pub(super) fn generate_learning_guide(
     docs_source: &Utf8Path,
     site_root: &Utf8Path,
+    site_links: &SiteLinks,
 ) -> Result<bool> {
     let learning_source = docs_source.join("learning");
     if !learning_source.exists() {
@@ -792,11 +866,19 @@ pub(super) fn generate_learning_guide(
             .wrap_err_with(|| format!("Failed to read chapter '{}'", chapter.slug))?;
         // Rewrite sibling chapter links (.md → .html, same directory)
         let content = rewrite_chapter_internal_links(&content, &chapters);
+        let content =
+            rewrite_repo_links(&content, docs_source, "learning", "learning", site_links)?;
         render_chapter_page(chapter, &chapters, &content, &learning_output)?;
     }
 
     // Render chapter index
-    render_learning_index(&chapters, &learning_source, &learning_output)?;
+    render_learning_index(
+        &chapters,
+        &learning_source,
+        &learning_output,
+        docs_source,
+        site_links,
+    )?;
 
     println!("Generated {} learning guide chapter(s)", chapters.len());
     Ok(true)
@@ -868,6 +950,8 @@ fn render_learning_index(
     chapters: &[ChapterInfo],
     learning_source: &Utf8Path,
     learning_output: &Utf8Path,
+    docs_source: &Utf8Path,
+    site_links: &SiteLinks,
 ) -> Result<()> {
     let mut html = String::new();
     html.push_str(&page_header(
@@ -890,18 +974,10 @@ fn render_learning_index(
             .into_diagnostic()
             .wrap_err("Failed to read learning/README.md")?;
         let content = rewrite_chapter_internal_links(&content, chapters);
-        // Rewrite cross-doc links: README uses repo-relative paths like
-        // ../beamtalk-language-features.md that need to point to the rendered
-        // docs/ pages on the site.
-        let content = content
-            .replace(
-                "../beamtalk-language-features.md",
-                "../docs/language-features.html",
-            )
-            .replace(
-                "../beamtalk-syntax-rationale.md",
-                "../docs/syntax-rationale.html",
-            );
+        // README uses repo-relative paths like ../beamtalk-language-features.md;
+        // point them at the rendered pages (or GitHub) like every other page.
+        let content =
+            rewrite_repo_links(&content, docs_source, "learning", "learning", site_links)?;
         html.push_str(&render_doc_trusted(&content));
     } else {
         html.push_str("<h1>Learn Beamtalk</h1>\n");
@@ -1121,10 +1197,7 @@ fn landing_card_meta(output_file: &str) -> (&'static str, &'static str) {
             "🧾",
             "Machine-readable JSON output formats of the beamtalk CLI.",
         ),
-        "cli-workspace.html" => (
-            "🗂",
-            "Managing persistent workspaces from the command line.",
-        ),
+        "cli-workspace.html" => ("🗂", "Managing persistent workspaces from the command line."),
         "performance.html" => (
             "⏱",
             "Performance characteristics and baseline benchmark numbers.",
@@ -1290,7 +1363,15 @@ mod tests {
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        generate_prose_docs(&docs_source, &site_root, PAGES, &[], true).unwrap();
+        generate_prose_docs(
+            &docs_source,
+            &site_root,
+            PAGES,
+            &[],
+            &SiteLinks::discover(&docs_source, PAGES).unwrap(),
+            true,
+        )
+        .unwrap();
 
         let a_html = fs::read_to_string(site_root.join("docs/a.html")).unwrap();
         // Full markdown link retitled, bare filename reference rewritten too.
@@ -1314,7 +1395,15 @@ mod tests {
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        let err = generate_prose_docs(&docs_source, &site_root, PAGES, &[], false).unwrap_err();
+        let err = generate_prose_docs(
+            &docs_source,
+            &site_root,
+            PAGES,
+            &[],
+            &SiteLinks::default(),
+            false,
+        )
+        .unwrap_err();
         assert!(format!("{err:?}").contains("installation.md"));
     }
 
@@ -1401,7 +1490,13 @@ mod tests {
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        let links = generate_adr_docs(&docs_source, &site_root, false).unwrap();
+        let links = generate_adr_docs(
+            &docs_source,
+            &site_root,
+            &SiteLinks::discover(&docs_source, &[]).unwrap(),
+            false,
+        )
+        .unwrap();
         assert!(links.is_empty());
         assert!(!site_root.join("adr").exists());
     }
@@ -1418,7 +1513,13 @@ mod tests {
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        let links = generate_adr_docs(&docs_source, &site_root, false).unwrap();
+        let links = generate_adr_docs(
+            &docs_source,
+            &site_root,
+            &SiteLinks::discover(&docs_source, &[]).unwrap(),
+            false,
+        )
+        .unwrap();
         assert!(links.is_empty());
         // Output directory is still created even though nothing was rendered.
         assert!(site_root.join("adr").exists());
@@ -1444,7 +1545,13 @@ mod tests {
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        let links = generate_adr_docs(&docs_source, &site_root, true).unwrap();
+        let links = generate_adr_docs(
+            &docs_source,
+            &site_root,
+            &SiteLinks::discover(&docs_source, &[]).unwrap(),
+            true,
+        )
+        .unwrap();
         assert_eq!(links.len(), 4);
         assert!(
             links
@@ -1572,7 +1679,14 @@ mod tests {
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        assert!(!generate_learning_guide(&docs_source, &site_root).unwrap());
+        assert!(
+            !generate_learning_guide(
+                &docs_source,
+                &site_root,
+                &SiteLinks::discover(&docs_source, &[]).unwrap()
+            )
+            .unwrap()
+        );
     }
 
     #[test]
@@ -1586,7 +1700,14 @@ mod tests {
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        assert!(!generate_learning_guide(&docs_source, &site_root).unwrap());
+        assert!(
+            !generate_learning_guide(
+                &docs_source,
+                &site_root,
+                &SiteLinks::discover(&docs_source, &[]).unwrap()
+            )
+            .unwrap()
+        );
     }
 
     #[test]
@@ -1612,10 +1733,33 @@ mod tests {
         )
         .unwrap();
 
+        // The README's cross-doc links must resolve to real, rendered pages.
+        fs::write(docs_source.join("beamtalk-language-features.md"), "# LF\n").unwrap();
+        fs::write(docs_source.join("beamtalk-syntax-rationale.md"), "# SR\n").unwrap();
+        let pages: &[(&str, &str, &str)] = &[
+            (
+                "beamtalk-language-features.md",
+                "language-features.html",
+                "LF",
+            ),
+            (
+                "beamtalk-syntax-rationale.md",
+                "syntax-rationale.html",
+                "SR",
+            ),
+        ];
+
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        assert!(generate_learning_guide(&docs_source, &site_root).unwrap());
+        assert!(
+            generate_learning_guide(
+                &docs_source,
+                &site_root,
+                &SiteLinks::discover(&docs_source, pages).unwrap()
+            )
+            .unwrap()
+        );
 
         let ch1 = fs::read_to_string(site_root.join("learning/01-getting-started.html")).unwrap();
         assert!(ch1.contains("↑ Contents"));
@@ -1646,7 +1790,14 @@ mod tests {
         let out_dir = TempDir::new().unwrap();
         let site_root = utf8(&out_dir);
 
-        assert!(generate_learning_guide(&docs_source, &site_root).unwrap());
+        assert!(
+            generate_learning_guide(
+                &docs_source,
+                &site_root,
+                &SiteLinks::discover(&docs_source, &[]).unwrap()
+            )
+            .unwrap()
+        );
 
         let index = fs::read_to_string(site_root.join("learning/index.html")).unwrap();
         assert!(index.contains("<ol>"));
