@@ -449,7 +449,7 @@ def cmd_build_bins(_args):
 
 
 # The run-only recipes that run `beamtalk` itself: they need the plain copy.
-PLAIN_RECIPES = {f"run-test-{n}" for n in ("stdlib", "bunit", "metamorphic", "learn", "examples")} | {"run-build-examples"}
+PLAIN_RECIPES = {f"run-test-{n}" for n in ("stdlib", "bunit", "metamorphic", "learn", "stdlib-docs", "examples")} | {"run-build-examples"}
 
 
 def require_build(recipe, bins=True, beam=True):
@@ -805,6 +805,12 @@ LANG = {
     "learn": ("test-docs", ".", [*DOC_PAGES, "--skip-budget", "scripts/ci/doc-skip-budget.txt"],
               "📚 Running learning guide and reference page doctests...",
               "✅ Learning guide and reference page tests complete"),
+    # BT-6176: every `///` example with a `// =>` in stdlib/src, same marker and display as `learn`;
+    # the receivers they need come from stdlib/doc-fixtures.
+    "stdlib-docs": ("test-docs", ".", ["--doc-comments", "--fixtures", "stdlib/doc-fixtures",
+                                       "--skip-budget", "scripts/ci/stdlib-doc-skip-budget.txt", "stdlib/src"],
+                    "📖 Running stdlib /// doc-comment examples...",
+                    "✅ Stdlib doc-comment examples complete"),
 }
 
 

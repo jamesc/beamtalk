@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Doc-example fixture (BT-6176): the `Point` value class the `///` examples in `stdlib/src` use as a
+// receiver (`Point x: 3 y: 4`). Loaded into every example's session by `just test-stdlib-docs`.
+Value subclass: Point
+  field: x :: Integer = 0
+  field: y :: Integer = 0

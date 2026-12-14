@@ -27,7 +27,7 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (Binary serialize: 42) class name   // => #Binary
+  /// (Binary serialize: 42) class name   // => Binary
   /// ```
   class serialize: term :: Object -> Binary => self delegate
 
@@ -99,7 +99,7 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   /// bin := Binary serialize: 42
   /// result := Binary deserializeWithUsed: bin
   /// result at: 1    // => 42
-  /// result at: 2   // => bytes consumed
+  /// result at: 2   // => 3  // bytes consumed
   /// ```
   class deserializeWithUsed: binary :: Binary -> Tuple => self delegate
 

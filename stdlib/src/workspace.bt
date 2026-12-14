@@ -25,7 +25,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Workspace isAvailable   // => true (in a workspace)
+  /// Workspace isAvailable   // => true  // in a workspace
   /// ```
   class isAvailable -> Boolean => self delegate
 
@@ -78,6 +78,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// `Session current ifNotNil: [:s | ...]`.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the session -->
   /// ```beamtalk
   /// Workspace currentSession                  // => a Session (in REPL) | nil
   /// Workspace currentSession isNil            // => false (in REPL)
@@ -93,6 +94,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// `Workspace sessions collect: [:s | s id]`.
   ///
   /// ## Examples
+  /// <!-- btskip: depends on the session ids -->
   /// ```beamtalk
   /// Workspace sessions                        // => #(Session(repl: session_1797239111142065_8183d076c3a66acb))
   /// Workspace sessions collect: [:s | s id]   // => #("user-repl-abc-123")
@@ -116,6 +118,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///   - `#deletedCount` — number of deleted files
   ///
   /// ## Examples
+  /// <!-- btskip: needs a project on disk -->
   /// ```beamtalk
   /// Workspace sync           // => #{#summary => "Reloaded 2 of 5 files (3 unchanged)", ...}
   /// (Workspace sync) at: #summary  // => "Reloaded 2 of 5 files (3 unchanged)"
@@ -144,6 +147,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Returns a structured error if path is not a String or the file cannot be loaded.
   ///
   /// ## Examples
+  /// <!-- btskip: needs a project on disk -->
   /// ```beamtalk
   /// Workspace load: "examples/counter.bt"  // => #(Counter)
   /// ```
@@ -164,6 +168,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///   - a class of that name is already loaded (use `compile:source:` instead).
   ///
   /// ## Examples
+  /// <!-- btskip: needs a project on disk -->
   /// ```beamtalk
   /// Workspace newClass: "Object subclass: Greeter" at: "src/greeter.bt"
   /// // => #(Greeter)
@@ -191,6 +196,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// `aClass` unchanged on success.
   ///
   /// ## Examples
+  /// <!-- btskip: needs a project on disk -->
   /// ```beamtalk
   /// Workspace moveClass: Counter to: "src/models/counter.bt"
   /// // => Counter
@@ -233,7 +239,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Workspace flush          // => _ (flush summary)
+  /// Workspace flush          // => _  // a flush summary
   /// ```
   class flush -> Dictionary => self delegate
 
@@ -314,7 +320,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Workspace recheckImage          // => _ (checked/stale summary)
+  /// Workspace recheckImage          // => _  // a checked/stale summary
   /// ```
   class recheckImage -> Dictionary => self delegate
 
@@ -367,6 +373,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Supports iterative development — stop and re-attach after reloading.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `MySup` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// Workspace startSupervisor: MySup      // => Supervisor(MySup, 0.200.0)
   /// Workspace startSupervisor: MySup      // => Supervisor(MySup, 0.200.0)  (idempotent)
@@ -380,6 +387,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Raises an error if the supervisor is not running or not visible.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `MySup` is a placeholder class, not defined in the example -->
   /// ```beamtalk
   /// Workspace stopSupervisor: MySup       // => nil
   /// ```

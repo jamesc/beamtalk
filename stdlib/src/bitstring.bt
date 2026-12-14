@@ -39,6 +39,7 @@ sealed typed Value subclass: Bitstring native: beamtalk_bitstring
   /// `bitSize` works on either class.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tail` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tail bitSize   // => 5
   /// ```
@@ -47,6 +48,7 @@ sealed typed Value subclass: Bitstring native: beamtalk_bitstring
   /// Return the bits as a List of 0/1 Integers, most significant bit first.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tail` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tail toBits   // => #(0, 1, 0, 1, 0)
   /// ```
@@ -59,6 +61,7 @@ sealed typed Value subclass: Bitstring native: beamtalk_bitstring
   /// joined bits are byte-aligned, and a `Bitstring` otherwise.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `oneBit` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// (oneBit concat: sevenBits) class   // => Binary
   /// (oneBit concat: oneBit) class      // => Bitstring
@@ -71,6 +74,7 @@ sealed typed Value subclass: Bitstring native: beamtalk_bitstring
   /// `#unaligned_bitstring`. There is no silent padding or truncation.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tail` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tail asBinary isError            // => true
   /// tail asBinary error kind         // => #unaligned_bitstring
@@ -80,6 +84,7 @@ sealed typed Value subclass: Bitstring native: beamtalk_bitstring
   /// Return the Erlang notation for the bits, e.g. `<<2:3>>`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tail` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tail printString   // => "<<10:5>>"
   /// ```
@@ -88,6 +93,7 @@ sealed typed Value subclass: Bitstring native: beamtalk_bitstring
   /// Return the same Erlang notation as `printString`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `tail` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// tail displayString   // => "<<10:5>>"
   /// ```

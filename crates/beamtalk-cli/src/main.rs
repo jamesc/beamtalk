@@ -368,6 +368,16 @@ enum Command {
         #[arg(long)]
         skip_budget: Option<String>,
 
+        /// Read the `///` doc comments of `.bt` files instead of Markdown pages (BT-6176):
+        /// only blocks with a `// =>` line are examples, each in a session of its own
+        #[arg(long)]
+        doc_comments: bool,
+
+        /// Directory of `.bt` fixture files (named receivers such as `Counter`) loaded
+        /// into every `--doc-comments` session
+        #[arg(long, requires = "doc_comments")]
+        fixtures: Option<String>,
+
         #[command(flatten)]
         flags: commands::TestCommandFlags,
     },
@@ -878,8 +888,17 @@ fn dispatch_command(
         Command::TestDocs {
             paths,
             skip_budget,
+            doc_comments,
+            fixtures,
             flags,
-        } => commands::test_docs::run_tests(env, &paths, skip_budget.as_deref(), &flags.into()),
+        } => commands::test_docs::run_tests(
+            env,
+            &paths,
+            skip_budget.as_deref(),
+            doc_comments,
+            fixtures.as_deref(),
+            &flags.into(),
+        ),
         Command::TestMetamorphic { path, flags } => {
             commands::test_metamorphic::run_tests(env, &path, &flags.into())
         }

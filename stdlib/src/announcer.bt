@@ -65,6 +65,7 @@ typed Object subclass: Announcer
   /// a distinct subscription — re-subscribing never silently replaces.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `announcer` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// sub := announcer when: PriceChanged do: [:e | Transcript showCr: e newPrice printString]
   /// sub isActive   // => true
@@ -162,6 +163,7 @@ typed Object subclass: Announcer
   /// `self`, not those on other announcers or the system bus.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `announcer` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
   /// announcer subscriptions size   // => 1
@@ -174,6 +176,7 @@ typed Object subclass: Announcer
   /// `aClass` (not subclasses) — the as-subscribed key, mirroring `when:do:`.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `announcer` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
   /// (announcer subscribersOf: PriceChanged) size   // => 1
@@ -186,6 +189,7 @@ typed Object subclass: Announcer
   /// materialising the snapshot records.
   ///
   /// ## Examples
+  /// <!-- btskip: illustrative: `announcer` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
   /// announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
   /// announcer subscriptionCount   // => 1
