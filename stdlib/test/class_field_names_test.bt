@@ -3,15 +3,15 @@
 
 // BT-6195: `Behaviour>>fieldNames` answers the fields the class itself
 // declares (not inherited); `allFieldNames` adds the inherited ones.
-// Covers plain objects, actors (`state:`) and value types.
+// Covers actors (`state:`) and value types (a plain `Object subclass:` cannot declare fields).
 
 TestCase subclass: ClassFieldNamesTest
 
-  testObjectOwnFields =>
+  testValueTypeOwnFields =>
     self assert: Bt6195Base fieldNames equals: #(#a)
     self assert: Bt6195Base allFieldNames equals: #(#a)
 
-  testObjectSubclassListsOnlyNewField =>
+  testValueSubclassListsOnlyNewField =>
     self assert: Bt6195Sub fieldNames equals: #(#b)
     self assert: Bt6195Sub allFieldNames equals: #(#a, #b)
 
@@ -23,16 +23,8 @@ TestCase subclass: ClassFieldNamesTest
     self assert: Bt6195ActorSub fieldNames equals: #(#m)
     self assert: Bt6195ActorSub allFieldNames equals: #(#n, #m)
 
-  testValueTypeOwnFields =>
-    self assert: Bt6195Val fieldNames equals: #(#p)
-    self assert: Bt6195Val allFieldNames equals: #(#p)
-
-  testValueSubclassListsOnlyNewField =>
-    self assert: Bt6195ValSub fieldNames equals: #(#q)
-    self assert: Bt6195ValSub allFieldNames equals: #(#p, #q)
-
   testPerformAgreesWithDirectSend =>
     self assert: (Bt6195Sub perform: #fieldNames) equals: Bt6195Sub fieldNames
 
   testInstanceSideUnchanged =>
-    self assert: Bt6195ValSub new fieldNames equals: #(#p, #q)
+    self assert: Bt6195Sub new fieldNames equals: #(#a, #b)

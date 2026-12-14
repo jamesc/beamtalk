@@ -1,7 +1,0 @@
-// Copyright 2026 James Casey
-// SPDX-License-Identifier: Apache-2.0
-
-// BT-6195: value type fixture.
-
-Value subclass: Bt6195Val
-  field: p = 0

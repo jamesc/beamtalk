@@ -109,8 +109,15 @@ impl CoreErlangGenerator {
         // underlying map and support read-only reflection via fieldAt: and fieldNames.
         // Stdlib primitive types (ClassKind::Object) have no map slots — block both.
         let is_value_class = class.class_kind == ClassKind::Value;
-        let (field_names_branch, field_at_branch) =
-            Self::generate_dispatch_reflection_branches(&class_name, is_value_class);
+        // BT-6195: a class that declares its own (non-intrinsic) `fieldNames`
+        // — `Behaviour>>fieldNames` — must answer through it, not through the
+        // hard-coded reflection arm, which would shadow it with `[]`.
+        let own_field_names = Self::own_field_names_method(class).then_some(mod_name.as_str());
+        let (field_names_branch, field_at_branch) = Self::generate_dispatch_reflection_branches(
+            &class_name,
+            is_value_class,
+            own_field_names,
+        );
         let has_field_branch = Self::generate_dispatch_has_field_branch();
 
         // fieldAt:put: hint — suggest with*: for value objects, assignment for primitives
@@ -316,6 +323,26 @@ impl CoreErlangGenerator {
             .collect()
     }
 
+    /// Does `class` declare its own `fieldNames` whose body is real code
+    /// (a `@primitive "..."` or Beamtalk body), as opposed to the
+    /// `@intrinsic fieldNames` placeholder `Object` carries (BT-6195)?
+    fn own_field_names_method(class: &ClassDefinition) -> bool {
+        use beamtalk_core::ast::Expression;
+        class
+            .methods
+            .iter()
+            .filter(|m| m.selector.name() == "fieldNames")
+            .any(|m| {
+                !matches!(
+                    m.body.as_slice(),
+                    [stmt] if matches!(
+                        &stmt.expression,
+                        Expression::Primitive { is_intrinsic: true, .. }
+                    )
+                )
+            })
+    }
+
     /// Generates the `fieldNames` and `fieldAt:` dispatch arms.
     ///
     /// Value objects (`ClassKind::Value`) support reflective field access via
@@ -323,8 +350,16 @@ impl CoreErlangGenerator {
     fn generate_dispatch_reflection_branches(
         class_name: &str,
         is_value_class: bool,
+        own_field_names_module: Option<&str>,
     ) -> (Document<'static>, Document<'static>) {
-        let field_names_branch: Document<'static> = if is_value_class {
+        let field_names_branch: Document<'static> = if let Some(module) = own_field_names_module {
+            docvec![
+                "        <'fieldNames'> when 'true' ->\n",
+                "            call ",
+                leaf::atom(module.to_string()),
+                ":'fieldNames'(Self)\n",
+            ]
+        } else if is_value_class {
             docvec![
                 "        <'fieldNames'> when 'true' ->\n",
                 "            ",

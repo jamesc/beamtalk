@@ -3,5 +3,5 @@
 
 // BT-6195: fixtures for class-side `fieldNames` / `allFieldNames`.
 
-Object subclass: Bt6195Base
+Value subclass: Bt6195Base
   field: a = 0

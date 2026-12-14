@@ -1,7 +1,0 @@
-// Copyright 2026 James Casey
-// SPDX-License-Identifier: Apache-2.0
-
-// BT-6195: value subclass adding one field.
-
-Bt6195Val subclass: Bt6195ValSub
-  field: q = 0
