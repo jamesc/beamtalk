@@ -555,6 +555,16 @@ pub fn format_class_list(classes: &[ClassInfo], mode: OutputMode) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn bignum_wire_string_renders_exactly_bt_6190() {
+        // Integers above 2^53 arrive as exact decimal strings tagged `integer`.
+        for text in ["100000000000000000001", "-100000000000000000000"] {
+            let v = serde_json::Value::String(text.to_string());
+            let out = super::format_value_typed(&v, Some("integer"), super::OutputMode::Plain);
+            assert_eq!(out, text);
+        }
+    }
+
+    #[test]
     fn flush_result_leads_with_conflicts_and_is_not_a_success() {
         let value = serde_json::json!({
             "flushed": 1,

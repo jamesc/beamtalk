@@ -88,6 +88,29 @@ format_error_fallback_test() ->
 term_to_json_integer_test() ->
     ?assertEqual(42, beamtalk_repl_json:term_to_json(42)).
 
+term_to_json_bignum_test() ->
+    %% BT-6190: above 2^53 the wire carries the exact decimal string.
+    ?assertEqual(
+        <<"100000000000000000000">>, beamtalk_repl_json:term_to_json(100000000000000000000)
+    ),
+    ?assertEqual(
+        <<"-100000000000000000000">>, beamtalk_repl_json:term_to_json(-100000000000000000000)
+    ),
+    ?assertEqual(<<"1267650600228229401496703205376">>, beamtalk_repl_json:term_to_json(1 bsl 100)),
+    ?assertEqual(
+        <<"100000000000000000001">>, beamtalk_repl_json:term_to_json(100000000000000000000 + 1)
+    ),
+    ?assertEqual(<<"9007199254740993">>, beamtalk_repl_json:term_to_json(9007199254740993)),
+    ?assertEqual(
+        [<<"100000000000000000000">>, 1],
+        beamtalk_repl_json:term_to_json([100000000000000000000, 1])
+    ).
+
+term_to_json_safe_integer_stays_number_test() ->
+    ?assertEqual(9007199254740992, beamtalk_repl_json:term_to_json(9007199254740992)),
+    ?assertEqual(-9007199254740992, beamtalk_repl_json:term_to_json(-9007199254740992)),
+    ?assertEqual(0, beamtalk_repl_json:term_to_json(0)).
+
 term_to_json_float_test() ->
     %% Floats are converted to binary strings to preserve decimal point.
     ?assertEqual(<<"3.14">>, beamtalk_repl_json:term_to_json(3.14)).
