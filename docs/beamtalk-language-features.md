@@ -3539,7 +3539,7 @@ because dictionaries are immutable.
   it with an annotated local, which is an unchecked narrowing cast.
 
 **Literal inference.** A map literal whose keys are all symbol literals infers
-a closed shape, nested literals inferring nested shapes. `opts := #{#body => "{}", #timeout => 5000}`
+a closed shape, nested literals inferring nested shapes. `opts := #{#body => "ok", #timeout => 5000}`
 has type `#{#body => String, #timeout => Integer}`, so passing `opts` to a
 shape-typed parameter is checked key by key. Any other literal infers
 `Dictionary(K, V)`.
@@ -3617,7 +3617,7 @@ process: x :: Object =>
 
 // kind check — narrows to class including subclasses
 process: x :: Object =>
-  x isKindOf: Number ifTrue: [
+  (x isKindOf: Number) ifTrue: [
     x abs           // x is Number here
   ]
 
@@ -3639,11 +3639,11 @@ render: coll :: Printable | Nil -> String =>
 | Pattern | Narrows to | Scope |
 |---|---|---|
 | `x class =:= Foo ifTrue: [...]` | `x` is `Foo` in true block | True block only |
-| `x isKindOf: Foo ifTrue: [...]` | `x` is `Foo` in true block | True block only |
-| `x isKindOf: Foo ifFalse: [...]` | `x` is `T \ Foo` in false block | False block only |
-| `x isKindOf: Foo ifFalse: [^...]` | `x` is `Foo` after the statement | Rest of method |
-| `x isKindOf: Foo ifTrue: [^...]` | `x` is `T \ Foo` after the statement | Rest of method |
-| `x isKindOf: Foo ifTrue: [^...] ifFalse: [...]` | `x` is `T \ Foo` after the statement | Rest of method |
+| `(x isKindOf: Foo) ifTrue: [...]` | `x` is `Foo` in true block | True block only |
+| `(x isKindOf: Foo) ifFalse: [...]` | `x` is `T \ Foo` in false block | False block only |
+| `(x isKindOf: Foo) ifFalse: [^...]` | `x` is `Foo` after the statement | Rest of method |
+| `(x isKindOf: Foo) ifTrue: [^...]` | `x` is `T \ Foo` after the statement | Rest of method |
+| `(x isKindOf: Foo) ifTrue: [^...] ifFalse: [...]` | `x` is `T \ Foo` after the statement | Rest of method |
 | `x isNil ifTrue: [^...]` | `x` is non-nil after the statement | Rest of method |
 | `x isNil ifTrue: [self error: "..."]` | `x` is non-nil after the statement | Rest of method |
 | `x isNil ifFalse: [...]` | `x` is non-nil in false block | False block |
@@ -3668,7 +3668,7 @@ render: coll :: Printable | Nil -> String =>
 | `(p or: [x notNil]) ifTrue: [...]`, `(x notNil or: [p]) ifTrue: [...]`, `(x isNil and: [p]) ifFalse: [...]` | **no narrowing** — the other side may have decided the answer | — |
 | `x =:= #sym ifTrue: [^...]` | `x` is `T \ #sym` after the statement | Rest of method |
 | `x == #sym ifTrue: [^...]` | `x` is `T \ #sym` after the statement | Rest of method |
-| `x respondsTo: #sel ifFalse: [^...]` | `x` narrows post-guard | Rest of method |
+| `(x respondsTo: #sel) ifFalse: [^...]` | `x` narrows post-guard | Rest of method |
 | `(x =:= false) ifTrue: [^...]` | `x` is `T \ False` after the statement | Rest of method |
 | `(x == true) ifTrue: [^...]` | `x` is `T \ True` after the statement | Rest of method |
 | `(x =:= false) ifTrue: [...] ifFalse: [...]` | `x` is `False` in the true block, `T \ False` in the false block | Each block |
@@ -3915,7 +3915,7 @@ items sort: [:a :b | a < b]
 
 An `on:do:` or `ensure:` threads a write only when its protected block and its handler or cleanup are both block literals: with a block value in either position (`b ensure: [t := 9]`, `[t := 9] ensure: c`) the compiler runs the literal block as a closure, so the write is the same error (BT-4430). Wrap the block value in a literal (`[b value] ensure: [t := 9]`); a `^` in such a block still returns from the method. This is the language rule, not a gap ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), amendment BT-4430): `on:do:` and `ensure:` are in place only when both operands are block literals. An actor field write in such a block is fine (`b ensure: [self.n := 9]`): it writes the actor's live state. A stored block is an error however it is used later, a `value` send included; so is a self-send to a `sealed` method of an actor's own class, which ADR 0131 §6 (BT-3755) exempted and ADR 0133 retires, and so is a collection message (`do:`, `inject:into:`, ...) an actor sends to `self` or `super` inside its own method, which is a message to its own method rather than the inlined collection loop (BT-3918). A class method is said to run in another process when its selector is process-bound; a block passed to one that runs in the caller is reported like a block passed to any other method ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md)). A block literal that assigns a captured local and is passed as an Erlang FFI argument (`Erlang lists foreach: [:e \| t := t + e] with: xs`) is the same compile error (BT-3917): Erlang calls it as a plain fun and the write would be dropped. Return the value from the block and use the call's result instead (ADR 0041 §Erlang Interop Boundary); a block that only reads captured variables is fine. The same holds for value-type object state: a block that assigns `self.field` in a value-type method and escapes is the same compile error, reported at the assignment as `self.field` (BT-3922; a `Value` subclass reports `Cannot assign to slot` instead, since value types are immutable). An actor field write in an escaping block is legal: the block writes the live state at home (ADR 0137). Reading captured variables and `^` inside an escaping block are unaffected, and so are writes to the block's own parameters and locals.
 
-**An actor block that reads a field may escape** (ADR 0137; this retires the BT-3952 restriction of ADR 0133's amendment). In an actor instance method a block reads the actor's fields as they are when it runs, not when it was made; see [Actor Blocks See Live State](#actor-blocks-see-live-state). The local-threading rows listed in `validators/local_threading.rs` remain until BT-3913 lowers them.
+**An actor block that reads a field may escape** (ADR 0137; this retires the BT-3952 restriction of ADR 0133's amendment). In an actor instance method a block reads the actor's fields as they are when it runs, not when it was made; see [Actor Blocks See Live State](#actor-blocks-see-live-state). The local-threading rows listed in `validators/local_threading/` remain until BT-3913 lowers them.
 
 These lookup handlers are lowered inline, behind a runtime check that the receiver is a `Dictionary`: a handler that writes an outer local sent to anything else (an `Ets`, a value-type instance with its own `at:ifAbsent:`, a user class) raises a structured `type_error` instead of dropping the write. A receiver statically known not to be a `Dictionary` (`self`/`super` outside one, or an inferred type that is a known other class such as `Ets`) keeps the compile error. In a closure that is not inlined (a stored block, a block passed to another method) the enclosing block escapes, and in the REPL the handler is still a compile error.
 
@@ -4123,7 +4123,7 @@ Beamtalk uses **sync-by-default** actor message passing (ADR 0043). The `.` mess
 
 ```beamtalk
 // Load the Counter actor
-Workspace load: "examples/counter.bt"
+Workspace load: "examples/getting-started/src/counter.bt"
 
 // Spawn an actor — returns a reference
 c := Counter spawn
@@ -4156,16 +4156,21 @@ Actor(Counter, _)
 
 ### Explicit Async Cast (`!`)
 
-For fire-and-forget scenarios, use the `!` (bang) operator, which uses `gen_server:cast` and returns `nil` immediately:
+For fire-and-forget scenarios, use the `!` (bang) operator, which uses `gen_server:cast` and returns immediately:
 
 ```beamtalk
-// Fire-and-forget — does not block, returns nil
+// Fire-and-forget — does not block; the statement evaluates to nil
 c increment!
 ```
 
-The `!` is **postfix** — it terminates the send it applies to. A cast is only
-legal as a bare statement: using its (always-`nil`) value in an assignment,
-return, or argument is a parse error (`cast_in_expression_error`).
+The `!` is **postfix** — it terminates the send it follows; it is not an infix
+operator. A cast (`receiver selector!`) is a statement, not an expression. It is
+legal as a bare statement, including as the last statement of a method or block,
+and it evaluates to `nil`: a method or block that ends in a cast answers `nil`,
+the same as an empty block. A cast anywhere its value would be used (an
+assignment right-hand side, an argument, parentheses, a cascade, a `^` return,
+or the end of a pipeline) is a compile error: "Cast (!) has no return value and
+cannot be used in an expression. Use . for a synchronous call."
 
 Use `!` when you intentionally don't need the result and don't want to block.
 
@@ -4209,11 +4214,11 @@ an hour is rejected even though its actor is still running. Raise it with the
 
 ### Deadlock Prevention
 
-Because `.` sends block the caller (gen_server:call), two actors calling each other creates a deadlock. The default timeout is **5000ms**, after which a `#timeout` error is raised:
+Because `.` sends block the caller (gen_server:call), two actors calling each other would deadlock. A cycle of synchronous calls (A calls B, B calls A) is detected immediately through the call stack and raises `#deadlock_detected`. A call that is simply not answered raises `#timeout` after the default **5000ms**:
 
 ```beamtalk
-// DeadlockA calls DeadlockB, which calls DeadlockA — timeout after 5s
-self should: [a callPeer] raise: #timeout
+// DeadlockA calls DeadlockB, which calls DeadlockA — detected at once, no 5s wait
+self should: [a callPeer] raise: #deadlock_detected
 ```
 
 Design actor interactions to avoid circular synchronous calls. Use `!` (cast) when an actor needs to notify another without expecting a response.
@@ -4240,7 +4245,7 @@ infDb stop
 
 ### Static Typing of Actor Protocols (ADR 0104)
 
-An `Actor subclass:`'s public method set *is* its message protocol — the checker types actor sends exactly as ordinary method sends, with no parallel channel type and no new syntax. Four typing rules apply (all advisory per [ADR 0100](ADR/0100-diagnostic-severity-open-world.md), and static-only — no runtime, codegen, or wire change):
+An `Actor subclass:`'s public method set *is* its message protocol — the checker types actor sends exactly as ordinary method sends, with no parallel channel type and no new syntax. Four typing rules apply (all advisory per [ADR 0100](ADR/0100-open-world-diagnostic-policy.md), and static-only — no runtime, codegen, or wire change):
 
 1. **A sync send types as the method's return.** `c increment` on a `Counter` whose `increment` declares (or infers) `-> Integer` types as `Integer`, and forwards its declared/inferred return to callers:
 
@@ -4249,7 +4254,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
    c increment          // :: Integer — the method's declared/inferred return
    ```
 
-2. **A bare cast (`!`) types as `Nil`.** The fire-and-forget `gen_server:cast` has no synchronous reply, so a cast *statement* evaluates to `Nil` regardless of the target method's return type. (Using a cast's value in an assignment, return, or argument is already a parse error — see **Explicit Async Cast** above). One consequence: a method declaring a non-`Nil` return whose body *ends* in a bare cast now warns "body returns Nil" — usually a genuine bug where a mutator returns nothing:
+2. **A bare cast (`!`) types as `Nil`.** The fire-and-forget `gen_server:cast` has no synchronous reply, so a cast *statement* evaluates to `Nil` regardless of the target method's return type. (Using a cast's value in an assignment, return, or argument is already a compile error — see **Explicit Async Cast** above). One consequence: a method declaring a non-`Nil` return whose body *ends* in a bare cast now warns "body returns Nil" — usually a genuine bug where a mutator returns nothing:
 
    ```beamtalk
    c increment!         // :: Nil — no reply is awaited
@@ -4269,7 +4274,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
 
    **Supplying a `late` slot by key counts as assigned.** `spawn`'s `init/1` merges the declared defaults with the caller's map, caller winning, so `CodexClient spawnWith: #{#proc => aFakeSubprocess}` puts `proc` in the state map even though it is declared `late` — this is legitimate dependency injection (substituting a value for a slot normally acquired by a lifecycle call), not a violation of `late`'s "absent until assigned" contract, and it also satisfies the [Definite Assignment](#definite-assignment-adr-0124) construction-site check the same way supplying any other unassigned slot does. See [`late` Slots](#late-slots-adr-0124) above.
 
-4. **`withTimeout:` is transparent; cross-process DNU grades like a local send.** `withTimeout:` returns a value typed as the *wrapped* actor (not the opaque `TimeoutProxy`), so forwarded calls resolve the wrapped class's real return types. A timeout raises rather than returning, so method return types are unchanged. An unknown selector on a statically-known actor gets the same knowledge-graded [ADR 0100](ADR/0100-diagnostic-severity-open-world.md) diagnostic as a local send — the process boundary is invisible to the checker:
+4. **`withTimeout:` is transparent; cross-process DNU grades like a local send.** `withTimeout:` returns a value typed as the *wrapped* actor (not the opaque `TimeoutProxy`), so forwarded calls resolve the wrapped class's real return types. A timeout raises rather than returning, so method return types are unchanged. An unknown selector on a statically-known actor gets the same knowledge-graded [ADR 0100](ADR/0100-open-world-diagnostic-policy.md) diagnostic as a local send — the process boundary is invisible to the checker:
 
    ```beamtalk
    (db withTimeout: 30000) query: sql    // resolves query:'s real return, not Dynamic
@@ -4367,7 +4372,7 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 |---|---|
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
 
-**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `4`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: restart the node and recompile every package.
+**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `5`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: restart the node and recompile every package.
 
 ### Actor-to-Actor Coordination
 
@@ -4402,7 +4407,7 @@ Object
 ```
 
 - **`Actor`** — Beamtalk-level: message-passing, state, Timer API, lifecycle (`initialize`, `terminate:`). Most users, most of the time.
-- **`Server`** — BEAM-level: raw message handling (`handleInfo:`), and the natural home for future OTP features (named registration, `trapExit`, `codeChange:from:`).
+- **`Server`** — BEAM-level: raw message handling (`handleInfo:`) and linked-exit handling (`onLinkedExit:reason:`).
 
 ### Defining a Server
 
@@ -4630,7 +4635,7 @@ Subclass `Supervisor` and override `childSpecs` to return a list of actor classe
 
 ```beamtalk
 Supervisor subclass: WebApp
-  childSpecs => #(DatabasePool HTTPRouter MetricsCollector)
+  childSpecs => #(DatabasePool, HTTPRouter, MetricsCollector)
 ```
 
 Start the supervisor with `supervise`. It registers under its class name so it can be found from anywhere. `supervise` and `terminate:` both return `Result` values ([ADR 0080](ADR/0080-supervisor-lifecycle-result.md)) — use `unwrap` at boot / in the REPL, or `ifOk:ifError:` / `andThen:` for recoverable flows:
@@ -4726,7 +4731,7 @@ Override these instance methods in your subclass to customise restart behaviour:
 
 ```beamtalk
 Supervisor subclass: CriticalApp
-  childSpecs => #(Database Cache)
+  childSpecs => #(Database, Cache)
   strategy => #oneForAll       // restart all if any child crashes
   maxRestarts => 3             // give up after 3 crashes in 60 seconds
 ```
@@ -4826,7 +4831,7 @@ Supervisor subclass: AcceptorPoolSupervisor
 
 pool := AcceptorPoolSupervisor spawnWith: #{#numAcceptors => 3}
 pool count       // => 3
-pool children    // => #(1, 2, 3)
+(pool whichChildren collect: [:c | c id])    // => #(1, 2, 3)
 ```
 
 A bare supervisor class in `childSpecs` means `X supervisionSpec`, so it is an **anonymous** child: two parents that nest the same bare class run side by side, and `InnerSup current` does not find a nested instance (use `parent which: InnerSup`). A `DynamicSupervisor` whose child class is a supervisor starts a new anonymous child per `startChild` / `startChild: args`, and `startChild: args name: n` registers it.
@@ -4869,8 +4874,8 @@ Use `SupervisionSpec` when you need to override a child's restart policy, provid
 ```beamtalk
 Supervisor subclass: WebApp
   childSpecs =>
-    #(DatabasePool
-      HTTPRouter supervisionSpec withRestart: #transient
+    #(DatabasePool,
+      (HTTPRouter supervisionSpec withRestart: #transient),
       (MetricsCollector supervisionSpec withId: #metrics withArgs: #{#port => 9090}))
 ```
 
@@ -4954,7 +4959,7 @@ DynamicSupervisor(Connection) subclass: ConnectionPool
 
 **Automatic restart replays per-child args.** OTP tracks the exact args each dynamically-started child was started with. A child started via `startChild: args` that later crashes under a `#permanent` or `#transient` restart policy comes back with those same args, not blank defaults. A child started via the no-arg `startChild` restarts the same way. Restart re-runs `init/1` from scratch — it does not resume the child's prior runtime state.
 
-**Named dynamic children — identity that survives restart.** `startChild:` alone gives you a pid, and a `simple_one_for_one`-restarted child comes back as a *different*, unlabelled pid — there is no `which:`/`children` method on `DynamicSupervisor` to rediscover it (see below). `startChild: args name: aSymbol` closes that gap by combining args-replay with [named actor registration](ADR/0079-named-actor-registration.md): the child starts under `{local, aSymbol}` registration, and because OTP replays each dynamic child's own start args (including the name) on automatic restart, a crashed named child re-registers under the same name every time.
+**Named dynamic children — identity that survives restart.** `startChild:` alone gives you a pid, and a `simple_one_for_one`-restarted child comes back as a *different*, unlabelled pid — there is no `which:` on `DynamicSupervisor` to rediscover it, and `children` answers unlabelled handles in unspecified order (see below). `startChild: args name: aSymbol` closes that gap by combining args-replay with [named actor registration](ADR/0079-named-actor-registration.md): the child starts under `{local, aSymbol}` registration, and because OTP replays each dynamic child's own start args (including the name) on automatic restart, a crashed named child re-registers under the same name every time.
 
 ```beamtalk
 DynamicSupervisor(Monitor) subclass: CheckRegistry
@@ -4972,7 +4977,7 @@ current isAlive                                // => true
 
 `aSymbol` should come from a bounded, statically-known namespace (e.g. a fixed set of configured checks/workers) — the same atom-exhaustion guidance that applies to `Actor>>spawnAs:` applies here, since names are Erlang atoms.
 
-**Why no `which: id` / `children` method on `DynamicSupervisor`.** Static `Supervisor>>which:` and `>>children` (below) work because OTP's plain `one_for_one` gives every statically-declared child a stable childspec id. `DynamicSupervisor`'s `simple_one_for_one` children are anonymous — matched only by pid — and `supervisor:which_children/1` is a documented performance cliff at scale (it copies the whole child list out of the supervisor process in one message). `startChild:name:` + `Actor named:` gives "find this dynamic child again by a stable identity, surviving restart" without either limitation: a `whereis/1`-backed point lookup, not a full-list scan. This differs from `DynamicSupervisor>>count`, which only reports an aggregate number with no per-child identity at all.
+**Why no `which: id` method on `DynamicSupervisor`.** Static `Supervisor>>which:` (below) works because OTP's plain `one_for_one` gives every statically-declared child a stable childspec id. `DynamicSupervisor`'s `simple_one_for_one` children are anonymous — matched only by pid — and `supervisor:which_children/1` is a documented performance cliff at scale (it copies the whole child list out of the supervisor process in one message). `startChild:name:` + `Actor named:` gives "find this dynamic child again by a stable identity, surviving restart" without either limitation: a `whereis/1`-backed point lookup, not a full-list scan. This differs from `DynamicSupervisor>>count`, which only reports an aggregate number with no per-child identity at all.
 
 ### Nested Supervisors
 
@@ -4980,7 +4985,7 @@ Supervisors can be nested — include another supervisor class in `childSpecs`:
 
 ```beamtalk
 Supervisor subclass: AppRoot
-  childSpecs => #(DatabaseSupervisor WebTierSupervisor MetricsSupervisor)
+  childSpecs => #(DatabaseSupervisor, WebTierSupervisor, MetricsSupervisor)
 ```
 
 A nested supervisor class goes through its `supervisionSpec` like any child (type `#supervisor`, shutdown `#infinity`, restart `#permanent` by default), so it is an anonymous child linked into the tree; use `X supervisionSpec withId: … withArgs: …` to give it an id or start args, and nest several of one class (see [Instances and arguments](#instances-and-arguments-adr-0135)). The outer supervisor shuts down inner supervisors (and all their children) gracefully on `stop`.
@@ -5007,11 +5012,11 @@ Supervisor lifecycle methods that can fail at a startup / registry boundary retu
 | `DynamicSupervisor>>startChild: args name: aSymbol` | `-> Result(C, Error)` | `#child_start_failed`, `#max_children`, `#name_registered`, `#reserved_name`, `#stale_handle` |
 | `DynamicSupervisor>>terminateChild: child` | `-> Result(Nil, Error)` | `#terminate_failed`, `#stale_handle` |
 
-`stop`, `current`, `children`, and `count` are **unchanged** — they are teardown / lookup / inspection operations over an already-valid handle and follow let-it-crash semantics (teardown) or nil-on-miss (lookup), matching the rules established in [ADR 0079](ADR/0079-named-actor-registration.md) for the parallel `Actor` surface.
+`stop`, `current`, `children`, and `count` do not return a `Result` — they are teardown / lookup / inspection operations over an already-valid handle and follow let-it-crash semantics (teardown) or nil-on-miss (lookup), matching the rules established in [ADR 0079](ADR/0079-named-actor-registration.md) for the parallel `Actor` surface.
 
 This mirrors `Actor spawnAs:` / `Class named:` from the [Actor Named Registration](#actor-named-registration-adr-0079) section — both APIs speak `Result` at registry / lifecycle boundaries so call sites that chain actor spawns and supervisor operations stay on a single error idiom.
 
-Errors carry structured `beamtalk_error` values (ADR 0015) with a Symbol `kind` and a human-readable `message`. REPL display shows them as `Result error: (beamtalk_error <kind>)` so they are greppable in logs and aggregatable in metrics.
+Errors carry structured `beamtalk_error` values (ADR 0015) with a Symbol `kind` and a human-readable `message`. REPL display shows them as `Result error: <kind> error in '<selector>' on <Class>` followed by a `Hint:` line, so they are greppable in logs and aggregatable in metrics.
 
 <a id="supervisor-idempotent-startup-convention-adr-0080"></a>
 
@@ -5085,7 +5090,7 @@ See [ADR 0080](ADR/0080-supervisor-lifecycle-result.md) §Migration Path for the
 | `current` | `whereis(Module)` |
 | nested `X supervisionSpec` | child spec `{beamtalk_supervisor, start_supervisor_child, [Module, Args]}` → `Module:start_link(Args)` |
 | `count` | `supervisor:count_children/1` (active count) |
-| `children` | `supervisor:which_children/1` (running child ids) |
+| `children` | `supervisor:which_children/1` (running child objects; ids via `whichChildren`) |
 | `which: Class` | find child by module in `which_children` result |
 | `withShutdown:` | `shutdown` field in child spec (default 5000ms workers, infinity supervisors; `#brutalKill` → `brutal_kill`) |
 | `childShutdown` | `shutdown` field of the `simple_one_for_one` child spec |
@@ -5103,7 +5108,7 @@ c := (Counter spawnAs: #counter) unwrap
 c := (Counter spawnWith: #{#count => 10} as: #counter) unwrap
 
 // Register an already-spawned actor (not atomic w.r.t. spawn)
-(c registerAs: #counter) onSuccess: [:c | c increment]
+(c registerAs: #counter) map: [:a | a increment]
 
 // Typed lookup — Result(Self, Error), so `Counter named:` narrows to Counter
 engine := (WorkflowEngine named: #engine) unwrap
@@ -5117,7 +5122,7 @@ c isRegistered      // => true
 c unregister        // => #ok
 
 // Discover all currently-registered Beamtalk actors
-Actor allRegistered       // => #(an Actor(Counter), an Actor(Logger))
+Actor allRegistered       // => #(Actor(TranscriptStream, registered, Transcript), Actor(Counter, registered, counter))
 ```
 
 **Restart survival.** When a named actor is started under a supervisor (via `SupervisionSpec withName:`), the runtime dispatches sends through the registered name, not the snapshot pid. Held `Counter named: #counter` references continue to work after a supervisor restart because the name is re-registered atomically in the restarted process's `gen_server:start_link({local, Name}, ...)` call.
@@ -5194,7 +5199,7 @@ including runtime internals — a privileged view (ADR 0091). A `from:` construc
 roots a walk at a `Supervisor` handle or a `Pid`, returning a `Result` (the root
 may be dead). A `simple_one_for_one` `DynamicSupervisor` with more children than
 the cap is reported `truncated` with its `childCount` instead of materialising
-every child; opt into full expansion with `ProcessNavigation from: aSup limit: n`.
+every child; full expansion is not exposed in Beamtalk yet (Erlang: `beamtalk_process_navigation:from(Root, Limit)`).
 
 ```beamtalk
 ProcessNavigation system tree size                 // everything, incl. infra
@@ -5310,14 +5315,14 @@ A static blocklist of OTP-kernel atoms is rejected at registration time, regardl
 
 The reserved set covers:
 
-- OTP kernel and stdlib processes: `application_controller`, `code_server`, `erl_prim_loader`, `erl_signal_server`, `error_logger`, `erts_code_purger`, `file_server_2`, `global_group`, `global_name_server`, `inet_db`, `init`, `kernel_refc`, `kernel_safe_sup`, `kernel_sup`, `logger`, `logger_handler_watcher`, `logger_proxy`, `logger_std_h_default`, `logger_sup`, `net_kernel`, `net_sup`, `rex`, `socket_registry`, `standard_error`, `standard_error_sup`, `standard_error_writer`, `user`, `user_drv`, `user_drv_reader`, `user_drv_writer`.
+- OTP kernel and stdlib processes: `application_controller`, `code_server`, `erl_prim_loader`, `erl_signal_server`, `error_logger`, `erts_code_purger`, `file_server_2`, `global_group`, `global_group_check`, `global_name_server`, `inet_db`, `init`, `kernel_refc`, `kernel_safe_sup`, `kernel_sup`, `logger`, `logger_handler_watcher`, `logger_proxy`, `logger_std_h_default`, `logger_sup`, `net_kernel`, `net_sup`, `rex`, `socket_registry`, `standard_error`, `standard_error_sup`, `standard_error_writer`, `user`, `user_drv`, `user_drv_reader`, `user_drv_writer`.
 - Any atom prefixed with `beamtalk_` (reserves the namespace for runtime infrastructure).
 
 See `beamtalk_actor_registry:reserved_name/1` in the runtime for the authoritative list and the policy rationale (ADR 0079 §Errors).
 
 ### Scope
 
-This release covers **local (per-node)** registration. Cluster-wide (`#global`) and pluggable (`{via, Module, Term}`) scopes are deferred to a future ADR — the API is designed to admit them additively via a `scope:` keyword. Users who need cluster registration today can call the Erlang `global` module via FFI.
+Registration is local (per-node) by default. `spawnAs: name scope: #global`, `named: name scope: #global` and `SupervisionSpec withName: n scope: #global` register cluster-wide through OTP `global` (ADR 0126). Pluggable `{via, Module, Term}` scopes are not supported.
 
 ### BEAM Mapping
 
@@ -5545,10 +5550,13 @@ name := "hé"
 
 **An arm body is an expression, not a block.** `pattern -> [ ... ]` answers the block as a value and does **not** run its statements: `1 match: [1 -> [2 + 3]; _ -> [0]]` answers a `Block`, not `5`. A zero-parameter block body alongside non-block arms warns (`MatchArmBlock`: "this `match:` arm answers a Block without running it"); a match whose every arm is a block literal is read as an intentional dispatch table and stays silent. In an actor or `Server` method, such a block that writes a field or sends to `self` (`#tick -> [self.count := self.count + 1]`) is additionally a compile error. For an arm that needs several statements, call a method (`#tick -> self tick`), or evaluate the block in place (`#tick -> [ ... ] value`). A single field write can be the arm itself (`{#tick, n} -> self.count := self.count + n`). Suppress a deliberate block-valued arm with `@expect match_arm_block`, or the whole package with `match-arm-block = "off"` under `[diagnostics]`.
 
-**Arms do not thread assignments.** An arm body is not a block, so assigning an
-enclosing local inside one has no effect: the compiler warns (`Assignment to
-`x` inside a match arm has no effect`) and `--warnings-as-errors` rejects it.
-Bind the match's answer instead: `timeout := value match: [...]`.
+**A name first assigned in an arm is local to the match.** An arm body is not a
+block, so a name that was not bound before the `match:` and is assigned inside
+an arm does not exist after it: `x match: [#a -> zz := 1; _ -> 0]` warns
+(`Assignment to `zz` inside a match arm has no effect`) and `--warnings-as-errors`
+rejects it. An arm that assigns a local bound before the match threads the write
+back (see What Works and What Doesn't). Bind the match's answer instead:
+`timeout := value match: [...]`.
 
 **Type patterns** test the runtime class of the scrutinee and bind the value to the named variable, narrowed to that class. Subsequent arms see the scrutinee type narrowed by difference (e.g. after a `s :: String` arm, the remaining arms see the type minus `String`).
 
@@ -5717,7 +5725,7 @@ Pattern matching can bind variables in match arms:
 // => "medium"
 
 // Tuple destructuring in match arms
-t := Erlang erlang list_to_tuple: #(#ok, 42)
+t := {#ok, 42}
 t match: [{#ok, v} -> v; {#error, _} -> 0]
 // => 42
 ```
@@ -5838,7 +5846,8 @@ coverage warns as unreachable.
 ```beamtalk
 #(h | t) := #(10, 20, 30)      // h = 10, t = #(20, 30)
 #(a | #(b | t)) := #(4, 5, 6)  // a = 4, b = 5, t = #(6)
-#(h | t) := #()                // raises #pattern_mismatch
+xs := #()
+#(h | t) := xs                 // raises #pattern_mismatch
 ```
 
 A fixed-length `#(a, b) := xs` needs exactly two elements, annotated or not, the same as a
@@ -6018,7 +6027,7 @@ Actor subclass: Counter
 
 // Replace a single method — existing instances pick it up immediately
 Counter >> increment =>
-  Telemetry log: "incrementing"
+  Logger info: "incrementing"
   self.value := self.value + 1
 
 // Redefine the class to add state — new instances get the updated shape
@@ -6124,18 +6133,18 @@ quotes or multi-line bodies back into source. `tryCompile:source:` installs in
 memory like `compile:source:` but tags the entry as ephemeral — successful
 spikes are promoted by re-calling `compile:source:` with the same body. Every
 successful in-memory mutation logs unconditionally, including spikes and
-patches against stdlib / dependency classes (which are not flushable). The
+patches against dependency classes (which are not flushable). The
 audit trail is exhaustive on purpose.
 
 #### Canonical patch → changes → flush round trip
 
 ```beamtalk
 > Counter >> increment => self.value := self.value + 1
-=> Counter                          // memory patched
+=> "Counter>>increment"             // memory patched
 > Workspace changes notEmpty
 => true
 > Workspace changes dirtyMethods
-=> #{#Counter => #{#increment}}     // per-class set of dirty selectors
+=> #{#Counter => Set(#increment)}   // per-class set of dirty selectors
 > Workspace flush
 => _                                // FlushResult; quiet on success
 > Workspace changes isEmpty
@@ -6158,18 +6167,18 @@ Workspace flush                                   // every durable + flushable e
 Workspace flush: Counter                          // entries targeting one class
 Workspace flush: #'new-class'                     // entries of one kind
 Workspace flush: #{ #file => "src/counter.bt" }   // entries against one file
-Workspace changes flushKinds: #{#agent}           // only agent-authored entries
-Workspace changes flushKinds: #{#agent, #'new-class'}  // both filters AND together
+Workspace changes flushKinds: #(#agent)           // only agent-authored entries
+Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND together
 ```
 
 #### External-edit conflict — patch, edit on disk, flush
 
 ```beamtalk
 > Counter >> increment => self.value := self.value + 2   // memory patched
-=> Counter
-// ... another editor (or `git pull`) modifies examples/counter.bt on disk ...
+=> "Counter>>increment"
+// ... another editor (or `git pull`) modifies examples/getting-started/src/counter.bt on disk ...
 > Workspace flush
-=> _   // FlushResult with #conflicts: [#{#file => "examples/counter.bt",
+=> _   // FlushResult with #conflicts: [#{#file => "examples/getting-started/src/counter.bt",
        //                                  #reason => #external_edit, ...}]
        // The patch stays pending; memory is still ahead of disk.
 ```
@@ -6207,7 +6216,7 @@ the next workspace restart.
 
 ```beamtalk
 > Workspace newClass: "Object subclass: Greeter\n  greet => ""hello""" at: "src/greeter.bt"
-=> [Greeter]                        // compiled and installed in memory
+=> #(Greeter)                        // compiled and installed in memory
 > Workspace flush
 => _                                // writes src/greeter.bt
 ```
@@ -6246,15 +6255,17 @@ method-table cache), removing an overriding method instantly re-exposes
 whatever the superclass defines, with no restart and no cache to invalidate:
 
 ```beamtalk
-Actor >> initialize => Transcript show: 'base init'
-Actor subclass: Counter
+Actor subclass: Base
+  initialize => Transcript show: "base init"
+
+Base subclass: Counter
   state: value = 0
 
-  initialize => Transcript show: 'counter init'
+  initialize => Transcript show: "counter init"
 
-Counter new                    // prints 'counter init'
+Counter spawn                  // prints "counter init"
 Counter removeSelector: #initialize
-Counter new                    // prints 'base init' — no restart needed
+Counter spawn                  // prints "base init" — no restart needed
 ```
 
 `removeSelector:` removes a method defined on the receiving class itself,
@@ -6315,17 +6326,15 @@ returned instead of the receiver.
 > process; see
 > [Passing Blocks Through Class Methods](#passing-blocks-through-class-methods)).
 
-**`removeSelector:` never refuses based on where a class lives — it always
-installs the removal in memory. What varies is whether the resulting
-ChangeEntry is flushable**, exactly mirroring `compile:source:`'s rule (see
-[Flushability](#flushability--what-flush-writes) below) rather than
-`removeFromSystem`'s outright block (see
-[`removeFromSystem`](#removefromsystem--removing-a-whole-class-bt-785-adr-0113)):
+**`removeSelector:` needs the class's recorded source.** On a stdlib class (or
+any class with no recorded source) it raises `runtime_error` ("Class source not
+available …") and removes nothing, like `compile:source:` on a stdlib class
+(see [Flushability](#flushability--what-flush-writes) below):
 
 ```beamtalk
-Integer removeSelector: #printString      // installs in memory, no error
-Workspace changes dirtyMethods             // => #{#Integer => #{#printString}}
-Workspace flush                            // skips it: not flushable (stdlib)
+[Integer removeSelector: #printString] on: Error do: [:e | e kind]
+// => runtime_error
+Integer includesSelector: #printString   // => true
 ```
 
 See [ADR 0112](ADR/0112-method-level-removal-language-primitive.md) for the
@@ -6344,9 +6353,10 @@ Workspace autoflush: true // => true   (every successful durable patch flushes i
 
 Autoflush persists across workspace restarts. It is **best-effort**, not
 transactional — a flush failure under autoflush (external-edit conflict, write
-error) leaves memory ahead of disk and the entry pending in the log. The BEAM
+write error) leaves memory ahead of disk and the entry pending in the log. The BEAM
 module install is not rolled back because live actors may hold references to
-the new closures. The error surfaces with a "memory ahead of disk" warning.
+the new closures. The failure is only logged (`Autoflush reported conflicts —
+pending entries remain in the log`); the patch call itself still succeeds.
 
 Ephemeral patches via `tryCompile:source:` are never autoflushed.
 
@@ -6357,10 +6367,10 @@ current project's source tree. `Workspace flush` writes only entries where
 `intent = durable AND flushable = true`. Other entries are reported under
 `#conflicts` (for external-edit / target-exists errors) or simply skipped:
 
-- **Stdlib classes** (`Integer`, `String`, ...) — `sourceFile = nil`. Patches
-  install in memory and log with `flushable: false`; flush skips them. Smalltalk
-  muscle memory (`Integer compile: #double source: "..."`) is supported as live,
-  audited, non-flushable drift.
+- **Stdlib classes** (`Integer`, `String`, ...) — read-only in the workspace.
+  `compile:source:`, `tryCompile:source:` and `>>` on a stdlib class raise
+  ("built-in methods are read-only in the workspace"); nothing is installed or
+  logged.
 - **Dependency classes** — `sourceFile` outside the project tree. Same shape.
   Flush never writes into the dependency cache (reproducible-build guarantee).
 - **Dynamic classes** ([ADR 0038](ADR/0038-subclass-classbuilder-protocol.md)
@@ -6389,7 +6399,7 @@ Each `ChangeEntry` carries the patch's body, prior body, byte span, class,
 selector, intent (`durable` / `ephemeral`), flushable flag, `authorKind`
 (`#human` / `#agent`), and source-file reference. Bodies are stored as plain
 `.bt` files under `<workspace>/changes/sources/`; metadata lives in
-`<workspace>/changes/changes.jsonl`. `cat`, `less`, `diff`, and `bt fmt` all
+`<workspace>/changes/changes.jsonl`. `cat`, `less`, `diff`, and `beamtalk fmt` all
 work on the source files directly.
 
 Repeated patches to one method — or a patch followed by a `revert:`, which is
@@ -6439,7 +6449,7 @@ counter getCount + 1          // => 1
 
 ⚠ reload check: Counter>>getCount signature changed;
    2 callers re-checked, 1 stale
-   Dashboard>>refresh (dashboard.bt:14): `+` expects a number, `getCount` now returns String
+   Dashboard>>refresh (line 14): `+` expects a number, `getCount` now returns String
 ```
 
 Only genuinely-affected callers surface. If `StatsView>>render` also calls
@@ -6451,9 +6461,8 @@ A **removed** selector is a `does_not_understand` waiting to happen, reported
 at `Hint` severity (ADR 0100 Rule 1 — a single closed-complete receiver):
 
 ```beamtalk
-ℹ reload check: Counter>>reset was removed; 1 caller remains
-   AdminPanel>>onClick (admin.bt:9): `counter reset` will raise
-   does_not_understand at runtime
+ℹ reload check: Counter>>reset was removed; 1 caller re-checked, 1 stale
+   AdminPanel>>onClick (line 9): Counter does not understand 'reset'
    (Hint severity per ADR 0100 Rule 1 — single closed receiver)
 ```
 
@@ -6632,7 +6641,7 @@ Rules, all checked statically:
   ```beamtalk
   Actor subclass: Cart
     shapeVersion: "two"
-  // ⛔ error: 'shapeVersion:' expects a positive integer literal (got a non-positive value)
+  // ⛔ error: Expected a positive integer literal after 'shapeVersion:'
 
   Actor subclass: Cart
     shapeVersion: 2
