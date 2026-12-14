@@ -390,32 +390,30 @@ impl CoreErlangGenerator {
         field_names_source: &FieldNamesSource,
         mod_name: &str,
     ) -> (Document<'static>, Document<'static>) {
-        let field_names_branch: Document<'static> = if matches!(
-            field_names_source,
-            FieldNamesSource::Own
-        ) {
-            docvec![
-                "        <'fieldNames'> when 'true' ->\n",
-                "            call ",
-                leaf::atom(mod_name.to_string()),
-                ":'fieldNames'(Self)\n",
-            ]
-        } else if matches!(field_names_source, FieldNamesSource::Inherited) {
-            // No arm: the default arm delegates to the ancestor that defines it.
-            Document::Str("")
-        } else if is_value_class {
-            docvec![
-                "        <'fieldNames'> when 'true' ->\n",
-                "            ",
-                super::super::primitives::field_names_doc("Self"),
-                "\n",
-            ]
-        } else {
-            docvec![
-                "        <'fieldNames'> when 'true' ->\n",
-                "            []\n",
-            ]
-        };
+        let field_names_branch: Document<'static> =
+            if matches!(field_names_source, FieldNamesSource::Own) {
+                docvec![
+                    "        <'fieldNames'> when 'true' ->\n",
+                    "            call ",
+                    leaf::atom(mod_name.to_string()),
+                    ":'fieldNames'(Self)\n",
+                ]
+            } else if matches!(field_names_source, FieldNamesSource::Inherited) {
+                // No arm: the default arm delegates to the ancestor that defines it.
+                Document::Str("")
+            } else if is_value_class {
+                docvec![
+                    "        <'fieldNames'> when 'true' ->\n",
+                    "            ",
+                    super::super::primitives::field_names_doc("Self"),
+                    "\n",
+                ]
+            } else {
+                docvec![
+                    "        <'fieldNames'> when 'true' ->\n",
+                    "            []\n",
+                ]
+            };
 
         let field_at_branch: Document<'static> = if is_value_class {
             docvec![
