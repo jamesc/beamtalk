@@ -654,6 +654,7 @@ named_ets_table_outlives_eval_worker_and_ends_with_session() ->
     Run = fun(Fun) ->
         Parent = self(),
         {Pid, Ref} = spawn_monitor(fun() ->
+            %% White-box: seeds the key `beamtalk_repl_shell:seed_session_context/3` puts in a real eval worker
             put(beamtalk_session_pid, Shell),
             Parent ! {result, self(), Fun()}
         end),
