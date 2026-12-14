@@ -1,0 +1,175 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6234: `methods`, `allMethods`, `includesSelector:`, `respondsTo:`,
+// `canUnderstand:` and `>>` answer the same question about a selector, also
+// after the selector is installed or removed at runtime. The compiled module's
+// `__beamtalk_meta/0` does not know about a method installed after it was
+// compiled; the class row (ADR 0158) does. Reflection reads the row.
+//
+// Requires E2E because `compile:source:` / `removeSelector:` only run against
+// a live workspace.
+
+// ===========================================================================
+// ADDED TO THE CLASS ITSELF (instance side)
+// ===========================================================================
+
+Object subclass: ReflAgreeParent
+  base => 1
+// => "ReflAgreeParent"
+
+ReflAgreeParent subclass: ReflAgreeChild
+  own => 2
+// => "ReflAgreeChild"
+
+ReflAgreeChild compile: #added source: "added => 3"
+// => ReflAgreeChild
+
+(ReflAgreeChild methods) includes: #added
+// => true
+
+(ReflAgreeChild allMethods) includes: #added
+// => true
+
+ReflAgreeChild includesSelector: #added
+// => true
+
+ReflAgreeChild canUnderstand: #added
+// => true
+
+ReflAgreeChild new respondsTo: #added
+// => true
+
+(ReflAgreeChild >> #added) isNil
+// => false
+
+// the compiled selector is still there
+(ReflAgreeChild methods) includes: #own
+// => true
+
+// ===========================================================================
+// REMOVED FROM THE CLASS
+// ===========================================================================
+
+ReflAgreeChild removeSelector: #added
+// => ReflAgreeChild
+
+(ReflAgreeChild methods) includes: #added
+// => false
+
+(ReflAgreeChild allMethods) includes: #added
+// => false
+
+ReflAgreeChild includesSelector: #added
+// => false
+
+ReflAgreeChild canUnderstand: #added
+// => false
+
+ReflAgreeChild new respondsTo: #added
+// => false
+
+(ReflAgreeChild >> #added) isNil
+// => true
+
+// a compiled method removed at runtime goes the same way
+ReflAgreeChild removeSelector: #own
+// => ReflAgreeChild
+
+(ReflAgreeChild methods) includes: #own
+// => false
+
+(ReflAgreeChild allMethods) includes: #own
+// => false
+
+ReflAgreeChild includesSelector: #own
+// => false
+
+ReflAgreeChild canUnderstand: #own
+// => false
+
+ReflAgreeChild new respondsTo: #own
+// => false
+
+(ReflAgreeChild >> #own) isNil
+// => true
+
+// ===========================================================================
+// ADDED TO A SUPERCLASS (seen through the subclass)
+// ===========================================================================
+
+ReflAgreeParent compile: #inherited source: "inherited => 4"
+// => ReflAgreeParent
+
+(ReflAgreeParent methods) includes: #inherited
+// => true
+
+(ReflAgreeChild methods) includes: #inherited
+// => false
+
+(ReflAgreeChild allMethods) includes: #inherited
+// => true
+
+ReflAgreeChild includesSelector: #inherited
+// => false
+
+ReflAgreeChild canUnderstand: #inherited
+// => true
+
+ReflAgreeChild new respondsTo: #inherited
+// => true
+
+ReflAgreeChild new inherited
+// => 4
+
+ReflAgreeParent removeSelector: #inherited
+// => ReflAgreeParent
+
+(ReflAgreeChild allMethods) includes: #inherited
+// => false
+
+ReflAgreeChild canUnderstand: #inherited
+// => false
+
+ReflAgreeChild new respondsTo: #inherited
+// => false
+
+// ===========================================================================
+// CLASS SIDE
+// ===========================================================================
+
+ReflAgreeChild class compile: #made source: "made => 5"
+// => ReflAgreeChild class
+
+(ReflAgreeChild class methods) includes: #made
+// => true
+
+(ReflAgreeChild class allMethods) includes: #made
+// => true
+
+ReflAgreeChild class includesSelector: #made
+// => true
+
+ReflAgreeChild class canUnderstand: #made
+// => true
+
+ReflAgreeChild respondsTo: #made
+// => true
+
+ReflAgreeChild class removeSelector: #made
+// => ReflAgreeChild class
+
+(ReflAgreeChild class methods) includes: #made
+// => false
+
+(ReflAgreeChild class allMethods) includes: #made
+// => false
+
+ReflAgreeChild class includesSelector: #made
+// => false
+
+ReflAgreeChild class canUnderstand: #made
+// => false
+
+ReflAgreeChild respondsTo: #made
+// => false
