@@ -482,23 +482,27 @@ This reads `database_pool.bt` in the current directory, or `src/database_pool.bt
 
 ```erlang
 %% Generated from DatabasePool.bt — fill in implementations
-%% @doc Backing gen_server for the DatabasePool native Actor.
 
 -module(my_db_pool).
 -behaviour(gen_server).
 
+-moduledoc "Backing gen_server for the DatabasePool native Actor.".
+
 -export([start_link/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
+-doc "Start and link the DatabasePool gen_server.".
 -spec start_link(map()) -> {ok, pid()} | {error, term()}.
 start_link(Config) ->
     gen_server:start_link(?MODULE, Config, []).
 
+-doc "Initialise the server state from Config.".
 -spec init(map()) -> {ok, map()}.
 init(_Config) ->
     %% TODO: initialise state from Config
     {ok, #{}}.
 
+-doc "Handle synchronous calls delegated from DatabasePool.".
 %% Strip propagated context (ADR 0069 Phase 2b) — required boilerplate
 handle_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->
     beamtalk_actor:restore_propagated_ctx(PropCtx),
@@ -519,24 +523,29 @@ handle_call({'transaction:', [Block]}, _From, State) ->
     %% TODO: implement transaction:
     {reply, {ok, todo}, State};
 %% close -> Nil
-handle_call({close, []}, _From, State) ->
+handle_call({'close', []}, _From, State) ->
     %% TODO: implement close
     {reply, {ok, todo}, State};
 
 handle_call(_Request, _From, State) ->
     {reply, {error, not_implemented}, State}.
 
+-doc "Handle asynchronous casts.".
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
+-doc "Handle out-of-band messages.".
 handle_info(_Info, State) ->
     {noreply, State}.
 
+-doc "Clean up on server termination.".
 terminate(_Reason, _State) ->
     ok.
 ```
 
 The generated file is a starting point — fill in the `TODO` implementations, then move the file to `native/`. The generator produces `{ok, todo}` reply wrapping by default, matching the required `{ok, Result}` protocol.
+
+The runtime sends every delegate call as `{Selector, Args, PropCtx}` (propagated context, ADR 0069 Phase 2b), so the generated skeleton starts with a clause that restores the context and re-dispatches to the `{Selector, Args}` clauses below it. Keep that clause first; without it every call reaches the `not_implemented` catch-all. The listing above is the generator's unedited output (the compiler's unused-variable warnings on the placeholder bodies go away once you use the arguments).
 
 **File search order:** `./{snake}.bt`, `./{ClassName}.bt`, `src/{snake}.bt`, `src/{ClassName}.bt`, `lib/{snake}.bt`, `lib/{ClassName}.bt` (`{snake}` is the snake_case form of the class name).
 

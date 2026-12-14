@@ -202,6 +202,23 @@ fn generate_erlang_stub(
         "-doc \"Handle synchronous calls delegated from {class_name}.\"."
     )
     .unwrap();
+    // The runtime sends every delegate call as `{Selector, Args, PropCtx}`
+    // (`beamtalk_actor_send:wire_sync_call/5`, ADR 0069 Phase 2b), so this
+    // clause must precede the `{Selector, Args}` clauses below or every call
+    // falls through to the `not_implemented` catch-all.
+    writeln!(
+        out,
+        "%% Strip propagated context (ADR 0069 Phase 2b) — required boilerplate"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "handle_call({{Selector, Args, PropCtx}}, From, State) when is_map(PropCtx) ->"
+    )
+    .unwrap();
+    writeln!(out, "    beamtalk_actor:restore_propagated_ctx(PropCtx),").unwrap();
+    writeln!(out, "    handle_call({{Selector, Args}}, From, State);").unwrap();
+    writeln!(out).unwrap();
     writeln!(out, "%% --- Delegate methods from {class_name}.bt ---").unwrap();
     writeln!(out).unwrap();
 
@@ -462,6 +479,36 @@ Actor subclass: MyActor native: my_actor
 
         assert!(output.contains("%% status -> String"));
         assert!(output.contains("%% count -> Integer"));
+    }
+
+    /// BT-6183: the runtime sends `{Selector, Args, PropCtx}`; the strip clause
+    /// must exist and come before every delegate clause.
+    #[test]
+    fn strips_propagated_context_before_delegate_clauses() {
+        let source = r"
+Actor subclass: MyActor native: my_actor
+  getValue -> Integer => self delegate
+";
+        let class = parse_class(source);
+        let delegates: Vec<&MethodDefinition> = class
+            .methods
+            .iter()
+            .filter(|m| m.is_self_delegate())
+            .collect();
+        let output = generate_erlang_stub(&class, "my_actor", &delegates);
+
+        let strip = output
+            .find("handle_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->")
+            .expect("strip clause present");
+        assert!(output.contains("beamtalk_actor:restore_propagated_ctx(PropCtx),"));
+        assert!(output.contains("handle_call({Selector, Args}, From, State);"));
+        let first_delegate = output
+            .find("handle_call({'getValue', []}, _From, State) ->")
+            .expect("delegate clause present");
+        assert!(
+            strip < first_delegate,
+            "strip clause must precede delegates"
+        );
     }
 
     #[test]
