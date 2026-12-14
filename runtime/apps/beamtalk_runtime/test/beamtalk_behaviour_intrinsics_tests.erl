@@ -114,13 +114,16 @@ metaclass_new_raises_test() ->
 metaclass_new_message_names_problem_test() ->
     %% BT-6197: the message says what went wrong (same form as `Integer new`);
     %% the hint says how to get a metaclass.
-    try beamtalk_behaviour_intrinsics:metaclassNew() of
-        _ -> ?assert(false)
-    catch
-        error:#{error := #beamtalk_error{message = Msg, hint = Hint}} ->
-            ?assertEqual({beamtalk_string, <<"Cannot call 'new' on Metaclass">>}, Msg),
-            ?assertEqual({beamtalk_string, <<"Use x class class to obtain a metaclass">>}, Hint)
-    end.
+    ?assertBtErrorMatch(
+        #beamtalk_error{
+            kind = instantiation_error,
+            class = 'Metaclass',
+            selector = new,
+            message = {beamtalk_string, <<"Cannot call 'new' on Metaclass">>},
+            hint = {beamtalk_string, <<"Use x class class to obtain a metaclass">>}
+        },
+        beamtalk_behaviour_intrinsics:metaclassNew()
+    ).
 
 %%% ============================================================================
 %%% classClass/1 — returns a Metaclass-tagged object

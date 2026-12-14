@@ -1952,11 +1952,9 @@ refuses `new`); metaclasses must be obtained via `x class class`.
 -spec metaclassNew() -> no_return().
 metaclassNew() ->
     Error = beamtalk_error:new(
-        instantiation_error, 'Metaclass', 'new'
+        instantiation_error, 'Metaclass', 'new', <<"Use x class class to obtain a metaclass">>
     ),
-    beamtalk_error:raise(
-        beamtalk_error:with_hint(Error, <<"Use x class class to obtain a metaclass">>)
-    ).
+    beamtalk_error:raise(Error).
 
 %%% ============================================================================
 %%% Internal Helpers
