@@ -121,16 +121,7 @@ binaries, byte integers and nested iolists that were always accepted.
 """.
 -spec fromIolist(iolist()) -> binary().
 fromIolist(Iolist) ->
-    try
-        erlang:iolist_to_binary(beamtalk_primitive:deep_unwrap_strings(Iolist))
-    catch
-        error:badarg ->
-            beamtalk_error:raise_type_error(
-                'Binary',
-                'fromIolist:',
-                <<"Argument must be a valid iolist (list of binaries, integers 0-255, or nested iolists)">>
-            )
-    end.
+    iolist_bytes(Iolist, 'fromIolist:').
 
 -doc """
 `Binary class>>withAll:`: an element list (iolist rules) or a Binary/String of
@@ -139,16 +130,7 @@ user called (ADR 0160), not the `fromIolist:` it shares its assembly with.
 """.
 -spec withAll(term()) -> binary().
 withAll(Elements) when is_list(Elements); is_binary(Elements) ->
-    try
-        erlang:iolist_to_binary(beamtalk_primitive:deep_unwrap_strings(Elements))
-    catch
-        error:badarg ->
-            beamtalk_error:raise_type_error(
-                'Binary',
-                'withAll:',
-                <<"Argument must be a valid iolist (list of binaries, integers 0-255, or nested iolists)">>
-            )
-    end;
+    iolist_bytes(Elements, 'withAll:');
 withAll({beamtalk_string, Bin}) when is_binary(Bin) ->
     Bin;
 withAll(Other) ->
@@ -281,14 +263,14 @@ at(Arg, Index) ->
     if
         Size =:= 0 andalso Index >= 1 ->
             Error0 = beamtalk_error:new(empty_collection, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, at),
+            Error1 = beamtalk_error:with_selector(Error0, 'at:'),
             Error2 = beamtalk_error:with_hint(
                 Error1, <<"Binary is empty; guard with `isEmpty` before indexing">>
             ),
             beamtalk_error:raise(Error2);
         Index < 1 orelse Index > Size ->
             Error0 = beamtalk_error:new(index_out_of_bounds, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, at),
+            Error1 = beamtalk_error:with_selector(Error0, 'at:'),
             Msg = io_lib:format("Index ~B is out of bounds (1..~B)", [Index, Size]),
             Error2 = beamtalk_error:with_hint(Error1, iolist_to_binary(Msg)),
             beamtalk_error:raise(Error2);
@@ -311,7 +293,7 @@ byte_at(Arg, Index) ->
     if
         Index < 0 orelse Index >= Size ->
             Error0 = beamtalk_error:new(index_out_of_bounds, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, byte_at),
+            Error1 = beamtalk_error:with_selector(Error0, 'byteAt:'),
             Msg =
                 case Size of
                     0 ->
@@ -341,7 +323,7 @@ part(Arg, Pos, Len) ->
                 beamtalk_error:new(
                     index_out_of_bounds,
                     'Binary',
-                    part,
+                    'part:size:',
                     beamtalk_error:chars_to_binary(
                         io_lib:format(
                             "part(~B, ~B) is out of bounds for binary of size ~B",
@@ -526,6 +508,21 @@ deserialize_with_used(Arg) ->
 %%% ============================================================================
 %%% Internal Helpers
 %%% ============================================================================
+
+%% Assemble an iolist (String elements unwrapped) into a flat binary; a malformed
+%% iolist is a `type_error` naming `Selector`, the selector the user called.
+-spec iolist_bytes(term(), atom()) -> binary().
+iolist_bytes(Iolist, Selector) ->
+    try
+        erlang:iolist_to_binary(beamtalk_primitive:deep_unwrap_strings(Iolist))
+    catch
+        error:badarg ->
+            beamtalk_error:raise_type_error(
+                'Binary',
+                Selector,
+                <<"Argument must be a valid iolist (list of binaries, integers 0-255, or nested iolists)">>
+            )
+    end.
 
 %% The bytes of a Binary receiver (a bare binary, or a tagged `String`, which
 %% is a Binary of its UTF-8 bytes), or a `type_error` for `Selector`.
