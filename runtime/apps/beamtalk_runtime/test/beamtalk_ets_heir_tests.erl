@@ -19,6 +19,8 @@ a crash.
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -define(TABLE, bt3787_heir_test_table).
+%% Inside EUnit's 5 s per-test limit (BT-6199).
+-define(RESTART_BUDGET_MS, 3500).
 
 %%====================================================================
 %% Fixture
@@ -191,6 +193,22 @@ ensure_shared_table_tolerates_race() ->
     ?assertEqual(lists:duplicate(20, ok), Results),
     ?assertNotEqual(undefined, ets:whereis(?TABLE)).
 
+restart_diagnostics(Name, OldPid) ->
+    Sup = whereis(beamtalk_runtime_sup),
+    #{
+        name => Name,
+        old_pid => OldPid,
+        registered => whereis(Name),
+        heir => whereis(beamtalk_ets_heir),
+        supervisor => Sup,
+        %% White-box: a diagnostic read of the supervisor, only on failure.
+        supervisor_info =>
+            case Sup of
+                undefined -> undefined;
+                _ -> erlang:process_info(Sup, [status, message_queue_len, current_stacktrace])
+            end
+    }.
+
 %% White-box: drops the scratch `beamtalk_class_metadata` table the test created itself; it pins that `ensure_table` skips the heir call for an owned table.
 ensure_table_owned_skips_heir_call() ->
     HeirPid = whereis(beamtalk_ets_heir),
@@ -346,12 +364,24 @@ sync_heir() ->
     beamtalk_test_wait:sync(beamtalk_ets_heir).
 
 wait_for_restart(Name, OldPid) ->
-    ok = beamtalk_test_wait:until(fun() ->
-        case whereis(Name) of
-            Pid when is_pid(Pid), Pid =/= OldPid -> true;
-            _ -> false
-        end
-    end),
+    %% BT-6199: the budget is inside EUnit's 5 s per-test limit. The default
+    %% 6 s `until/1` budget outlasts it, so a slow restart surfaced as an
+    %% anonymous EUnit `*timed out*` with no state. Here a miss raises
+    %% `restart_timeout` carrying what the supervisor was doing.
+    try
+        beamtalk_test_wait:until(
+            fun() ->
+                case whereis(Name) of
+                    Pid when is_pid(Pid), Pid =/= OldPid -> true;
+                    _ -> false
+                end
+            end,
+            ?RESTART_BUDGET_MS
+        )
+    catch
+        error:{wait_timeout, _} ->
+            error({restart_timeout, restart_diagnostics(Name, OldPid)})
+    end,
     Pid = whereis(Name),
     %% init/1 has returned once the process answers a sys call.
     ok = beamtalk_test_wait:sync(Pid),

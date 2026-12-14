@@ -1037,8 +1037,10 @@ lint-repo: \
 # Lint (BT-5089): every `just <recipe>` and repo path named in the contributor docs
 # (AGENTS.md, CONTRIBUTING.md, docs/agents, docs/development, four ADRs' paths)
 # exists. Intended historical references live in scripts/ci/docs-refs-allowlist.txt.
+# Also (BT-6180) each ADR's `## Status` word matches its docs/ADR/README.md row (check_adr_status.py).
 lint-docs-refs:
     @python3 scripts/ci/check_docs_refs.py
+    @python3 scripts/ci/check_adr_status.py
 
 # Lint (BT-5089): every environment variable the code reads has a row in
 # docs/development/environment-variables.md, and every row is still read.
@@ -1093,7 +1095,7 @@ test-cache-keys:
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
     @python3 scripts/ci/bt-ci ci-table check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
