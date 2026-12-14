@@ -573,7 +573,7 @@ async fn reconnect_fails_when_restarted_node_has_stale_versions() {
 async fn list_packages_success_with_details() {
     let (_fake, mcp) = fake_mcp(respond_by_code(vec![
         (
-            "Package all collect:",
+            "(Package all collect:",
             serde_json::json!({"value": "stdlib v1 (10 classes)"}),
         ),
         ("Package all", serde_json::json!({"value": "#(\"stdlib\")"})),
@@ -588,7 +588,7 @@ async fn list_packages_success_with_details() {
 async fn list_packages_detail_failure_falls_back_to_names() {
     let (_fake, mcp) = fake_mcp(respond_by_code(vec![
         (
-            "Package all collect:",
+            "(Package all collect:",
             serde_json::json!({"status": ["done", "error"], "error": "boom"}),
         ),
         ("Package all", serde_json::json!({"value": "#(\"stdlib\")"})),
@@ -596,7 +596,11 @@ async fn list_packages_detail_failure_falls_back_to_names() {
     .await;
     let result = mcp.list_packages().await.unwrap();
     assert_eq!(result.is_error, Some(false));
-    assert!(call_text(&result).contains("stdlib"));
+    let text = call_text(&result);
+    assert!(text.contains("stdlib"));
+    // The fallback says it is one, and why.
+    assert!(text.contains("names only"), "got: {text}");
+    assert!(text.contains("boom"), "got: {text}");
 }
 
 #[tokio::test]
