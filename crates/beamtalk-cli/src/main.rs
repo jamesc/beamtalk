@@ -167,8 +167,8 @@ enum Command {
         #[arg(long)]
         raw_mfa: bool,
 
-        /// Compile with full BEAM optimisation. Service mode (`beamtalk run .`)
-        /// always does; script mode defaults to the fast dev profile.
+        /// Compile with full BEAM optimisation. Script and
+        /// service modes default to the fast dev profile, as `build` does.
         #[command(flatten)]
         optimize: commands::OptimizeFlag,
     },

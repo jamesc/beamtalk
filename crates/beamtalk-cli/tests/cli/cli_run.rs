@@ -507,6 +507,70 @@ fn run_service_mode_returns_after_the_j8_sequence_bt_5667() {
     );
 }
 
+/// `beamtalk build` stderr from a project; fails the test if the build fails.
+fn build_stderr(project: &std::path::Path, args: &[&str]) -> String {
+    let out = cli_common::beamtalk()
+        .current_dir(project)
+        .arg("build")
+        .args(args)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "build failed: {stderr}");
+    stderr
+}
+
+/// BT-6201: a second build of a project with a git dependency compiles nothing.
+/// uat's J3 asserts this for a registry package after `run .`; the registry
+/// and git paths share one dependency build, so a local `file://` repository
+/// covers both without the network.
+#[test]
+fn warm_rebuild_with_a_git_dependency_compiles_nothing_bt_6201() {
+    let project = application_fixture_project();
+    let repos = tempfile::tempdir().unwrap();
+    let url = seeds_git_repo(repos.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["deps", "add", "seeds", "--git", &url, "--tag", "v0.1.0"])
+        .assert()
+        .success();
+    let cold = build_stderr(project.path(), &["--warnings-as-errors"]);
+    assert!(cold.contains("Compiling"), "cold build: {cold}");
+    let warm = build_stderr(project.path(), &["--warnings-as-errors"]);
+    assert!(warm.contains("nothing to compile"), "warm rebuild: {warm}");
+}
+
+/// BT-6201: `run .` builds with the same BEAM profile as `build` (the profile
+/// is part of the provenance stamp), so the `build` after a `run .` of the same
+/// project, with its git dependency, recompiles nothing. uat's J3 sequence:
+/// build, run, stop, build. `run --optimize` is the opt-in that switches the
+/// profile, and rebuilds once, as `build --optimize` does.
+#[test]
+#[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
+fn build_after_run_service_mode_compiles_nothing_bt_6201() {
+    cli_common::require_built_stdlib();
+    let project = application_fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let repos = tempfile::tempdir().unwrap();
+    let url = seeds_git_repo(repos.path());
+    bt_step_within(
+        project.path(),
+        &["deps", "add", "seeds", "--git", &url, "--tag", "v0.1.0"],
+        150,
+    );
+    build_stderr(project.path(), &["--warnings-as-errors"]);
+    bt_step_within(project.path(), &["run", "."], 240);
+    bt_step_within(project.path(), &["workspace", "stop"], 120);
+    let warm = build_stderr(project.path(), &["--warnings-as-errors"]);
+    assert!(
+        warm.contains("nothing to compile"),
+        "a build after `run .` recompiled: {warm}"
+    );
+}
+
 #[test]
 #[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
 fn run_service_mode_status_lines_go_to_stderr_not_stdout() {

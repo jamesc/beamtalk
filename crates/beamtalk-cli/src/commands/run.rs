@@ -103,7 +103,9 @@ pub fn run(
             // Service mode: requires [application] section
             let app_config = manifest::find_application_config(&project_root)?;
             match app_config {
-                Some(app) => run_package_as_otp_application(env, paths, &project_root, &pkg, &app),
+                Some(app) => {
+                    run_package_as_otp_application(env, paths, &project_root, &pkg, &app, optimize)
+                }
                 None => Err(miette!(
                     "No entry point defined for `beamtalk run .`\n\
                      \n\
@@ -672,6 +674,7 @@ fn run_package_as_otp_application(
     project_root: &Utf8PathBuf,
     pkg: &manifest::PackageManifest,
     app_config: &manifest::ApplicationConfig,
+    optimize: super::OptimizeFlag,
 ) -> Result<()> {
     info!(name = %pkg.name, "Running as OTP service (workspace-first)");
 
@@ -686,16 +689,15 @@ fn run_package_as_otp_application(
         return Ok(());
     }
 
-    // A service is long-running: build time matters least and run-time speed
-    // most, so it defaults to the optimised BEAM profile (BT-6099).
+    // Service mode builds with the same profile as `beamtalk build` (dev unless
+    // `--optimize`). The profile is part of the build provenance stamp, so a
+    // different default here made every `build` after a `run .` (and the
+    // reverse) recompile the whole package and every dependency (BT-6201).
     eprintln!("Building...");
     super::build::build(
         env,
         project_root.as_str(),
-        &beamtalk_core::CompilerOptions {
-            optimize_beam: true,
-            ..Default::default()
-        },
+        &optimize.apply(beamtalk_core::CompilerOptions::default()),
         false,
     )?;
 
