@@ -61,7 +61,16 @@ globals2 includesKey: #MyValue
 
 // Binding a name that is a workspace singleton raises error
 [Workspace bind: 42 as: #Transcript] on: Error do: [:e | e message]
-// => "Transcript is a system name and cannot be shadowed"
+// => "Transcript is a class name and cannot be shadowed by a binding"
+
+// BT-6185: a project class name is refused too, not just stdlib names.
+// @load tests/repl-protocol/fixtures/counter.bt
+
+[Workspace bind: 5 as: #Counter] on: Error do: [:e | e message]
+// => "Counter is a class name and cannot be shadowed by a binding"
+
+Counter spawn getValue
+// => 0
 
 // ===========================================================================
 // UNBIND: — NAME NOT FOUND ERROR

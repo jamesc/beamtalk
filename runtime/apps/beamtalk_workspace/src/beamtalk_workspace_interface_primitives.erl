@@ -558,7 +558,6 @@ bind(Value, Name) ->
             case check_bind_conflicts(AtomName) of
                 ok ->
                     ets:insert(?WI_BINDINGS_TABLE, {AtomName, Value}),
-                    spawn(fun() -> maybe_warn_loaded_class(AtomName) end),
                     nil;
                 {error, Err} ->
                     beamtalk_error:raise(Err)
@@ -1090,8 +1089,35 @@ all_user_bindings() ->
         undefined ->
             #{};
         _ ->
-            maps:from_list(ets:tab2list(?WI_BINDINGS_TABLE))
+            maps:from_list(evict_class_shadowing_bindings(ets:tab2list(?WI_BINDINGS_TABLE)))
     end.
+
+-doc """
+`bind:as:` refuses a class name, but a class can be defined (REPL, file load,
+dependency) after a binding of the same name exists. The binding would hide the
+class, so the class wins: the stale binding is removed and a warning logged
+(BT-6185). Every read of the bindings goes through `all_user_bindings/0`, so
+every load path is covered without a per-call-site hook.
+""".
+-spec evict_class_shadowing_bindings([{atom(), term()}]) -> [{atom(), term()}].
+evict_class_shadowing_bindings(Entries) ->
+    lists:filter(
+        fun({Name, _Value}) ->
+            case is_registered_class_name(Name) of
+                true ->
+                    ets:delete(?WI_BINDINGS_TABLE, Name),
+                    ?LOG_WARNING(
+                        "Binding ~s removed: a class of that name was defined",
+                        [Name],
+                        #{domain => [beamtalk, runtime]}
+                    ),
+                    false;
+                false ->
+                    true
+            end
+        end,
+        Entries
+    ).
 
 %%% ============================================================================
 %%% Internal method implementations
@@ -1218,7 +1244,7 @@ to_atom_name(Other) ->
 -doc "Check if a name conflicts with Beamtalk system globals.".
 -spec check_bind_conflicts(atom()) -> ok | {error, #beamtalk_error{}}.
 check_bind_conflicts(AtomName) ->
-    case is_stdlib_class_name(AtomName) of
+    case is_registered_class_name(AtomName) of
         true ->
             Err0 = beamtalk_error:new(name_conflict, 'Workspace'),
             Err1 = beamtalk_error:with_selector(Err0, 'bind:as:'),
@@ -1227,7 +1253,7 @@ check_bind_conflicts(AtomName) ->
                     Err1,
                     iolist_to_binary([
                         atom_to_binary(AtomName, utf8),
-                        <<" is a system name and cannot be shadowed">>
+                        <<" is a class name and cannot be shadowed by a binding">>
                     ])
                 )};
         false ->
@@ -1235,50 +1261,24 @@ check_bind_conflicts(AtomName) ->
     end.
 
 -doc """
-Whether `Name` is a live stdlib class (ADR 0129 §7): `bind:as:` must not
-shadow any stdlib class name. Only stdlib-provided classes are protected;
-user-defined classes remain bindable (with a reload warning).
+Whether `Name` is a live registered class, from the stdlib, the project or a
+dependency: `bind:as:` must not shadow any class name, because a binding wins
+over the class at name resolution and would hide it (BT-6185).
 """.
--spec is_stdlib_class_name(atom()) -> boolean().
-is_stdlib_class_name(Name) ->
+-spec is_registered_class_name(atom()) -> boolean().
+is_registered_class_name(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
         Pid when is_pid(Pid) ->
             %% The class may die between `whereis_class/1` and the call (hot
             %% reload, `removeFromSystem`): treat that as "no longer a class".
             try
-                beamtalk_class_registry:is_stdlib_module(
-                    beamtalk_object_class:module_name_safe(Pid)
-                )
+                _ = beamtalk_object_class:module_name_safe(Pid),
+                true
             catch
                 exit:_ -> false
             end;
         undefined ->
             false
-    end.
-
--doc "Warn if name is an existing loaded class.".
--spec maybe_warn_loaded_class(atom()) -> ok.
-maybe_warn_loaded_class(AtomName) ->
-    Classes = handle_classes(),
-    IsLoadedClass = lists:any(
-        fun
-            ({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
-                ClassName =:= AtomName;
-            (_) ->
-                false
-        end,
-        Classes
-    ),
-    case IsLoadedClass of
-        true ->
-            WarningMsg = iolist_to_binary([
-                <<"Warning: ">>,
-                atom_to_binary(AtomName, utf8),
-                <<" is a loaded class. Use reload instead.">>
-            ]),
-            ?LOG_WARNING("~s", [WarningMsg], #{domain => [beamtalk, runtime]});
-        false ->
-            ok
     end.
 
 -doc """

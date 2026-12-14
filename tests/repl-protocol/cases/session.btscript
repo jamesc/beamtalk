@@ -106,7 +106,7 @@ Workspace bindings includesKey: #gTool
 // Writing a protected system name through the globals view raises a conflict
 // (same check as Workspace bind:as:).
 Workspace bindings at: #Transcript put: nil
-// => ERROR: is a system name and cannot be shadowed
+// => ERROR: is a class name and cannot be shadowed by a binding
 
 // ===========================================================================
 // WORKSPACE CURRENTSESSION / SESSIONS — discover this session's id
