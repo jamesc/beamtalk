@@ -111,8 +111,8 @@ abstract Object subclass: DynamicSupervisor(C)
 
   /// Return the actor class that this dynamic supervisor manages.
   ///
-  /// Must be overridden by concrete subclasses. Raises SubclassResponsibility
-  /// otherwise. Read once per (re)start of the pool, so it may depend on
+  /// Must be overridden by concrete subclasses. Raises an `Error` (via
+  /// `subclassResponsibility`) otherwise. Read once per (re)start of the pool, so it may depend on
   /// `self args`.
   ///
   /// `startChild`, `startChild:` and `startChild:name:` return once the new

@@ -10,7 +10,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// Erlang lists reverse: #(3, 2, 1)    // => [1, 2, 3]
+/// Erlang lists reverse: #(3, 2, 1)    // => #(1, 2, 3)
 /// Erlang erlang node                   // => the current node atom
 /// proxy := Erlang maps                 // => #ErlangModule<maps>
 /// proxy merge: #{#a => 1} with: #{#b => 2}

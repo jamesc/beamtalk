@@ -62,9 +62,9 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// Result error: #not_found   // => Result error: #not_found
-  /// Result error: Error new    // => Result error: <Error>
+  /// Result tryDo: [Error signal: "oops"]   // => Result error: oops
   /// ```
-  /// To capture a raised exception as a Result, use `Result tryDo: [Error signal: "oops"]`.
+  /// `tryDo:` captures a raised exception as a Result.
   class error: reason :: E -> Result(T, E) => self delegate
 
   /// Evaluate a block and return a Result (class method).
@@ -122,7 +122,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// (Result ok: 42) value     // => 42
-  /// (Result error: #x) value  // => Exception: Cannot access 'value'...
+  /// (Result error: #x) value  // => Error: Cannot access 'value' on Result error — use valueOr:, ifOk:ifError:, or unwrap
   /// ```
   value -> T =>
     self.isOk
@@ -138,7 +138,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// (Result error: #x) error  // => #x
-  /// (Result ok: 42) error     // => Exception: Cannot access 'error'...
+  /// (Result ok: 42) error     // => Error: Cannot access 'error' on Result ok — use ifOk:ifError: or mapError:
   /// ```
   error -> E =>
     self.isOk
@@ -177,7 +177,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// ## Examples
   /// ```beamtalk
   /// (Result ok: 42) unwrap         // => 42
-  /// (Result error: #x) unwrap      // => Exception: unwrap called on Result error: #x
+  /// (Result error: #x) unwrap      // => Error: unwrap called on Result error: #x
   /// ```
   unwrap -> T =>
     self.isOk ifTrue: [self.okValue] ifFalse: [self unwrapError: self.errReason]
@@ -189,7 +189,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   ///
   /// This method NEVER returns a value — it always raises. The `-> T` return
   /// annotation exists only so the call typechecks as the `ifFalse:` branch of
-  /// `unwrap -> T` (Beamtalk has no `Never`/`Bot` type to express divergence).
+  /// `unwrap -> T`.
   ///
   /// Stays inline FFI (not `self delegate`): the backing function takes only
   /// `aReason`, not `self` — `self delegate` would wrongly thread `self` as

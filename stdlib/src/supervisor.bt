@@ -51,7 +51,7 @@ type SupervisionStrategy = #oneForOne | #oneForAll | #restForOne
 /// ## Examples
 /// ```beamtalk
 /// Supervisor subclass: WebApp
-///   childSpecs => #(DatabasePool HTTPRouter MetricsCollector)
+///   childSpecs => #(DatabasePool, HTTPRouter, MetricsCollector)
 ///
 /// app := (WebApp supervise) unwrap
 /// app count   // => 3
@@ -196,7 +196,7 @@ abstract Object subclass: Supervisor
 
   /// Return the list of child classes (or SupervisionSpec values) for this supervisor.
   ///
-  /// Must be overridden by concrete subclasses. Raises SubclassResponsibility otherwise.
+  /// Must be overridden by concrete subclasses. Raises an `Error` (via `subclassResponsibility`) otherwise.
   /// Runs inside the supervisor's own `init`: use `self args` for start args
   /// and pass `self` as a value if a child needs its parent, but do not send
   /// messages to `self` (see the class comment).
@@ -204,7 +204,7 @@ abstract Object subclass: Supervisor
   /// ## Examples
   /// ```beamtalk
   /// Supervisor subclass: WebApp
-  ///   childSpecs => #(DatabasePool HTTPRouter)
+  ///   childSpecs => #(DatabasePool, HTTPRouter)
   /// ```
   childSpecs -> List => self subclassResponsibility
 

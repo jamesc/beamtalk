@@ -69,7 +69,7 @@ sealed typed Object subclass: AnnouncementNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// AnnouncementNavigation default subscriptions   // => [a SubscriptionNode, ...]
+  /// AnnouncementNavigation default subscriptions   // => #(#SubscriptionNode<...>, ...)
   /// ```
   subscriptions -> List(SubscriptionNode) =>
     (Erlang beamtalk_announcements) navSubscriptionNodes: self
@@ -92,7 +92,7 @@ sealed typed Object subclass: AnnouncementNavigation
   ///
   /// ## Examples
   /// ```beamtalk
-  /// AnnouncementNavigation default announcedClasses   // => [ActorSpawned, PriceChanged]
+  /// AnnouncementNavigation default announcedClasses   // => #(ActorSpawned, ActorStopped, BindingChanged, ClassLoaded, ClassRemoved, FlushCompleted)
   /// ```
   announcedClasses -> List(Class) =>
     (Erlang beamtalk_announcements) navAnnouncedClasses: self

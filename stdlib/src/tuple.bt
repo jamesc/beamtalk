@@ -145,7 +145,7 @@ sealed typed Collection subclass: Tuple
   ///
   /// ## Examples
   /// ```beamtalk
-  /// result asString   // => "{ok,42}"
+  /// result asString   // => "{#ok, 42}"
   /// ```
   asString -> String => @primitive
 
@@ -153,7 +153,7 @@ sealed typed Collection subclass: Tuple
   ///
   /// ## Examples
   /// ```beamtalk
-  /// result printString   // => "{ok,42}"
+  /// result printString   // => "{#ok, 42}"
   /// ```
   printString -> String => self asString
 

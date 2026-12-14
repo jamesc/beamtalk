@@ -206,7 +206,7 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// ## Examples
   /// ```beamtalk
-  /// File lastModified: "test.txt"  // => Result ok: a DateTime(...)
+  /// File lastModified: "test.txt"  // => Result ok: DateTime(2026-12-14T08:58:50Z)
   /// ```
   class lastModified: path :: String -> Result(DateTime, Error) => self delegate
 

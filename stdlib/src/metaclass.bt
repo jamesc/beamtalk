@@ -32,7 +32,7 @@ sealed typed Class subclass: Metaclass
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Metaclass new   // => Error: 'Use x class class to obtain a metaclass'
+  /// Metaclass new   // => Error: new   (hint: Use x class class to obtain a metaclass)
   /// ```
   class new => @primitive "metaclassNew"
 
@@ -88,7 +88,7 @@ sealed typed Class subclass: Metaclass
   ///
   /// ## Examples
   /// ```beamtalk
-  /// 42 class class printString   // => 'Integer class'
+  /// 42 class class printString   // => "Integer class"
   /// ```
   printString -> String => self name asString
 
@@ -125,7 +125,7 @@ sealed typed Class subclass: Metaclass
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter class class classMethods   // => [...]
+  /// Counter class class classMethods   // => #(#allRegistered, #allRegisteredOn:, ...)
   /// ```
   classMethods -> List(Symbol) => @primitive "metaclassClassMethods"
 
@@ -133,7 +133,7 @@ sealed typed Class subclass: Metaclass
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter class class localClassMethods   // => [...]
+  /// Counter class class localClassMethods   // => #(#supervisionSpec)
   /// ```
   localClassMethods -> List(Symbol) => @primitive "metaclassLocalClassMethods"
 
@@ -141,7 +141,8 @@ sealed typed Class subclass: Metaclass
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Integer class class classIncludesSelector: #new   // => true
+  /// Integer class classIncludesSelector: #parse:radix:   // => true
+  /// Integer class classIncludesSelector: #new            // => false
   /// ```
   classIncludesSelector: selector -> Boolean =>
     @primitive "metaclassIncludesSelector"

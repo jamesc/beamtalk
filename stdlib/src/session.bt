@@ -25,7 +25,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// Session current bindings keys                 // => #(#x #y)
+/// Session current bindings keys                 // => #(#x, #y)
 /// Session current bindings at: #x put: 99       // => 99
 /// Session current resolve: #Transcript          // => the Transcript singleton
 /// Session current id                            // => "user-repl-abc-123"

@@ -83,9 +83,9 @@ sealed typed Object subclass: Json native: beamtalk_json
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Json generate: #(1, 2, 3)          // => [1,2,3]
-  /// Json generate: nil                 // => null
-  /// Json generate: 42                  // => 42
+  /// Json generate: #(1, 2, 3)          // => "[1,2,3]"
+  /// Json generate: nil                 // => "null"
+  /// Json generate: 42                  // => "42"
   /// ```
   class generate: value :: Object -> String => self delegate
 

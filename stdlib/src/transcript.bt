@@ -31,7 +31,7 @@
 /// ```
 sealed typed Object subclass: Transcript native: beamtalk_transcript_facade
 
-  /// Write a value: a String as-is, anything else as its printString.
+  /// Write a value: a String as-is, anything else as its `displayString`.
   ///
   /// ## Examples
   /// ```beamtalk
