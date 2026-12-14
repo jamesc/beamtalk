@@ -890,11 +890,14 @@ reference_rewrite_sites(OldName, NewNameBin) ->
         Triples
     ).
 
-%% Every whole-word occurrence of `OldNameBin` within `{Owner, ClassSide,
-%% Method}`'s own resolved byte span (`resolve_method_span/4`) becomes its
-%% own rewrite site — a method can mention the renamed class more than once
-%% (e.g. a param type AND a return type, spike finding #2's `Duration>>+`
-%% case), each needing its own splice.
+%% Every reference to `OldNameBin` within `{Owner, ClassSide, Method}`'s own
+%% resolved byte span (`resolve_method_span/4`) becomes its own rewrite site —
+%% a method can mention the renamed class more than once (e.g. a param type
+%% AND a return type, spike finding #2's `Duration>>+` case), each needing its
+%% own splice. The references come from the compiler's syntax tree
+%% (`find_class_reference_spans/2`, BT-6233), not a text match: the class name
+%% inside a string literal, a comment or a `#Name` symbol is not a reference
+%% and stays as written.
 -spec method_body_rewrite_sites(atom(), boolean(), atom(), binary(), binary()) ->
     [map()].
 method_body_rewrite_sites(Owner, IsClassSide, Method, OldNameBin, NewNameBin) ->
@@ -923,7 +926,7 @@ method_body_rewrite_sites(Owner, IsClassSide, Method, OldNameBin, NewNameBin) ->
                             span => #{start => MStart + LStart, 'end' => MStart + LEnd},
                             new_text => NewNameBin
                         }
-                     || {LStart, LEnd} <- word_occurrence_spans(MethodText, OldNameBin)
+                     || {LStart, LEnd} <- class_reference_spans(MethodText, OldNameBin)
                     ];
                 not_found ->
                     []
@@ -944,14 +947,37 @@ method_token_span(Source, OwnerBin, SelectorBin, ClassSide) ->
         error:undef -> not_found
     end.
 
-%% Every non-overlapping whole-word occurrence of `WordBin` in `Text`, as
-%% `{Start, End}` byte offsets relative to `Text`'s own start.
--spec word_occurrence_spans(binary(), binary()) -> [{non_neg_integer(), non_neg_integer()}].
-word_occurrence_spans(Text, WordBin) ->
-    Pattern = <<"\\b", WordBin/binary, "\\b">>,
-    case re:run(Text, Pattern, [global, {capture, first, index}]) of
-        {match, Matches} -> [{S, S + L} || [{S, L}] <- Matches];
-        nomatch -> []
+%% Every reference to the class `ClassNameBin` in `MethodText`, as `{Start,
+%% End}` byte offsets relative to `MethodText`'s own start, taken from the
+%% compiler (`beamtalk_compiler:find_class_reference_spans/2`). A compiler that
+%% cannot answer refuses the rename: skipping the method would leave a
+%% reference to a class that no longer exists.
+-spec class_reference_spans(binary(), binary()) -> [{non_neg_integer(), non_neg_integer()}].
+class_reference_spans(MethodText, ClassNameBin) ->
+    Result =
+        try
+            erlang:apply(beamtalk_compiler, find_class_reference_spans, [MethodText, ClassNameBin])
+        catch
+            error:undef -> {error, workspace_unavailable, <<"the compiler is not available">>}
+        end,
+    case Result of
+        {ok, Spans} ->
+            [{S, E} || #{start := S, 'end' := E} <- Spans];
+        {error, Reason, Message} ->
+            beamtalk_error:raise(
+                beamtalk_error:with_message(
+                    beamtalk_error:new(
+                        runtime_error, binary_to_atom(ClassNameBin, utf8), 'renameTo:'
+                    ),
+                    beamtalk_error:chars_to_binary(
+                        io_lib:format(
+                            "Cannot rename: the compiler could not find the references to ~ts "
+                            "(~tp: ~ts). Nothing was changed.",
+                            [ClassNameBin, Reason, Message]
+                        )
+                    )
+                )
+            )
     end.
 
 %% `ClassNameBin`'s CURRENT tracked source (`beamtalk_workspace_meta:

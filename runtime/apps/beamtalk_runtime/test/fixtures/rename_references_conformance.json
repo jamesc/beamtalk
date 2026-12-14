@@ -1,0 +1,65 @@
+[
+  {
+    "name": "code references are renamed",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "make -> Widget =>\n    Widget new",
+    "expected": "make -> Gadget =>\n    Gadget new"
+  },
+  {
+    "name": "a string literal is left alone",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "make -> Widget =>\n    \"Widget started\" size.\n    Widget new",
+    "expected": "make -> Gadget =>\n    \"Widget started\" size.\n    Gadget new"
+  },
+  {
+    "name": "a line comment is left alone",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "make -> Widget =>\n    // a Widget, fresh\n    Widget new",
+    "expected": "make -> Gadget =>\n    // a Widget, fresh\n    Gadget new"
+  },
+  {
+    "name": "a doc comment is left alone",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "/// Builds a Widget.\n  make -> Widget =>\n    Widget new",
+    "expected": "/// Builds a Widget.\n  make -> Gadget =>\n    Gadget new"
+  },
+  {
+    "name": "a symbol is left alone",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "make -> Widget =>\n    #Widget size.\n    Widget new",
+    "expected": "make -> Gadget =>\n    #Widget size.\n    Gadget new"
+  },
+  {
+    "name": "a longer identifier that starts with the name is left alone",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "make =>\n    WidgetFactory new.\n    Widget new",
+    "expected": "make =>\n    WidgetFactory new.\n    Gadget new"
+  },
+  {
+    "name": "parameter and return type annotations are renamed",
+    "kind": "class", "old": "Widget", "new": "Gadget",
+    "method": "pair: a :: Widget with: b :: Widget -> Widget =>\n    a",
+    "expected": "pair: a :: Gadget with: b :: Gadget -> Gadget =>\n    a"
+  },
+  {
+    "name": "a self send is renamed",
+    "kind": "selector", "old": "bump", "new": "increase",
+    "definition": "bump => 1",
+    "method": "go =>\n    self bump",
+    "expected": "go =>\n    self increase"
+  },
+  {
+    "name": "a selector in a string, comment or symbol is left alone",
+    "kind": "selector", "old": "bump", "new": "increase",
+    "definition": "bump => 1",
+    "method": "go =>\n    // bump twice\n    \"bump\" size.\n    #bump size.\n    self bump",
+    "expected": "go =>\n    // bump twice\n    \"bump\" size.\n    #bump size.\n    self increase"
+  },
+  {
+    "name": "a keyword selector in a string or comment is left alone",
+    "kind": "selector", "old": "at:put:", "new": "setAt:to:",
+    "definition": "at: i put: v => v",
+    "method": "go =>\n    // at:put: here\n    \"at: 1 put: 2\" size.\n    self at: 1 put: 2",
+    "expected": "go =>\n    // at:put: here\n    \"at: 1 put: 2\" size.\n    self setAt: 1 to: 2"
+  }
+]
