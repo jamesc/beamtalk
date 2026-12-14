@@ -69,9 +69,9 @@ FIXTURES_INSTANCE = {
     "List": "#(1, 2, 3)", "Collection": "#(1, 2, 3)", "Enumerable": "#(1, 2, 3)",
     "Set": "Set withAll: #(1, 2)", "Bag": "Bag withAll: #(1, 2)", "Array": "Array withAll: #(1, 2)",
     "Dictionary": "#{#a => 1, #b => 2}", "Tuple": "{1, 2}", "Interval": "1 to: 5",
-    "Binary": "Binary fromBytes: #(1, 2)", "Block": "[1]", "Object": "Object new", "Value": "Object new",
-    "Result": "Result ok: 1", "Duration": "Duration fromSeconds: 5", "DateTime": "DateTime fromTimestamp: 0",
-    "Queue": "Queue new", "Uuid": "Uuid generate", "Time": "Time now", "Regex": "Regex from: \"a+\"",
+    "Binary": "Binary fromBytes: #(1, 2)", "Block": "[1]", "Object": "5", "Value": "Duration seconds: 5",
+    "Result": "Result ok: 1", "Duration": "Duration seconds: 5", "DateTime": "DateTime fromTimestamp: 0",
+    "Queue": "Queue new", "Uuid": "Uuid v4", "Time": "Time now", "Regex": "Regex from: \"a+\"",
     "Digest": "Digest md5: \"a\"", "Exception": "Error new", "Error": "Error new",
 }
 # Class-side methods are probed with the class itself as receiver, for these pure classes only.
@@ -137,11 +137,11 @@ def good_value(t, known):
     m0 = members(t)[0]
     h = head(m0)
     simple = {
-        "Integer": "1", "Number": "1", "Float": "1.5", "String": '"a"', "Symbol": "#a", "Character": "$a",
+        "Integer": "10", "Number": "10", "Float": "1.5", "String": '"a"', "Symbol": "#a", "Character": "$a",
         "Boolean": "true", "Dictionary": "#{#a => 1}", "Tuple": "{1, 2}", "Binary": "Binary fromBytes: #(1)",
-        "Nil": "nil", "UndefinedObject": "nil", "Timeout": "1", "Duration": "Duration fromSeconds: 1",
+        "Nil": "nil", "UndefinedObject": "nil", "Timeout": "1", "Duration": "Duration seconds: 1",
         "DateTime": "DateTime fromTimestamp: 0", "Class": "Object", "Behaviour": "Object",
-        "Regex": 'Regex from: "a"', "Uuid": "Uuid generate", "Result": "Result ok: 1",
+        "Regex": 'Regex from: "a"', "Uuid": "Uuid v4", "Result": "Result ok: 1",
     }
     if h == "Block":
         n, ret = block_arity_and_ret(m0)
@@ -176,6 +176,8 @@ def build_cases(methods, known):
             why = SKIP_CLASS[m.cls]
         elif SKIP_SELECTOR.search(m.selector):
             why = "selector suggests blocking / process / I/O behaviour"
+        elif m.selector == ",":
+            why = "`,` cannot be written as a send in source (parse error)"
         elif m.internal:
             why = "internal (not user-callable)"
         elif m.class_side and m.cls not in SAFE_CLASS_SIDE:
@@ -259,6 +261,48 @@ def gen_beamtalk(cases):
 # ---------------------------------------------------------------------------
 # Running
 # ---------------------------------------------------------------------------
+def prune_compile_errors(beamtalk, work, cases):
+    """Build the generated project; drop cases whose lines fail to compile.
+
+    A fixture or call the compiler rejects (e.g. a receiver expression that is not
+    constructible, or a selector that cannot be written as a send) must not take the
+    whole batch down. Parse errors cascade, so only the first parse error's case is
+    dropped per round; semantic errors are all dropped.
+    """
+    rejected = []
+    src = work / "src" / "bad_arg_probe.bt"
+    for _ in range(300):
+        src.write_text(gen_beamtalk(cases))
+        p = subprocess.run([beamtalk, "build"], cwd=work, capture_output=True, text=True)
+        if p.returncode == 0:
+            break
+        text = p.stdout + p.stderr
+        lines = src.read_text().splitlines()
+        errs = []
+        for m in re.finditer(r"\u00d7\s+(.*)\n\s+\u256d\u2500\[[^\]]*bad_arg_probe\.bt:(\d+):(\d+)\]", text):
+            msg, ln = m.group(1).strip(), int(m.group(2))
+            cid = None
+            for k in range(ln - 1, -1, -1):
+                km = re.match(r"\s+class (?:k|case)(\d+)\b", lines[k])
+                if km:
+                    cid = int(km.group(1))
+                    break
+            if cid is not None:
+                errs.append((cid, msg))
+        if not errs:
+            sys.exit("generated project does not compile and no case could be blamed:\n" + text[-1500:])
+        parse = [e for e in errs if re.match(r"(Expected|Unexpected)", e[1])]
+        if parse:
+            drop = {parse[0][0]: parse[0][1]}  # later errors in this round may be cascades
+        else:
+            drop = dict(errs)
+        for c in cases:
+            if c["id"] in drop:
+                rejected.append({**c, "reason": "does not compile: " + drop[c["id"]]})
+        cases[:] = [c for c in cases if c["id"] not in drop]
+    return rejected
+
+
 def run_batch(beamtalk, proj, ids, timeout):
     cmd = [beamtalk, "run", "BadArgProbe", "main:", "--"] + [str(i) for i in ids]
     try:
@@ -325,7 +369,8 @@ def main():
     work = Path(args.workdir or tempfile.mkdtemp(prefix="bt-badargs-"))
     (work / "src").mkdir(parents=True, exist_ok=True)
     (work / "beamtalk.toml").write_text('[package]\nname = "badargprobe"\nversion = "0.1.0"\n')
-    (work / "src" / "bad_arg_probe.bt").write_text(gen_beamtalk(cases))
+    rejected = prune_compile_errors(args.beamtalk, work, cases)
+    skipped += [{k: v for k, v in r.items() if k not in ("recv", "args", "id", "value", "param_index")} for r in rejected]
     print(f"{len(cases)} cases, {len(skipped)} skipped parameters; project in {work}", file=sys.stderr)
     res = run_all(args.beamtalk, work, cases, args.batch, args.timeout)
     rows = []
