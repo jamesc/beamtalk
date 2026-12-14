@@ -1,0 +1,14 @@
+[
+  {"class": "List", "selector": "at:", "argument": 1, "expected": "Integer", "actual": "String",
+   "message": "Argument 1 of 'at:' on List expects Integer, got String"},
+  {"class": "List", "selector": "collect:", "argument": 1, "expected": "Block", "actual": "Integer",
+   "message": "Argument 1 of 'collect:' on List expects Block, got Integer"},
+  {"class": "Integer", "selector": "bitShift:", "argument": 1, "expected": "Integer", "actual": "Float",
+   "message": "Argument 1 of 'bitShift:' on Integer expects Integer, got Float"},
+  {"class": "Dictionary", "selector": "at:put:", "argument": 2, "expected": "Symbol", "actual": "UndefinedObject",
+   "message": "Argument 2 of 'at:put:' on Dictionary expects Symbol, got UndefinedObject"},
+  {"class": "List class", "selector": "new:", "argument": 1, "expected": "Integer", "actual": "String",
+   "message": "Argument 1 of 'new:' on List class expects Integer, got String"},
+  {"class": "Tuple class", "selector": "new:", "argument": 1, "expected": "Integer", "actual": "Symbol",
+   "message": "Argument 1 of 'new:' on Tuple class expects Integer, got Symbol"}
+]

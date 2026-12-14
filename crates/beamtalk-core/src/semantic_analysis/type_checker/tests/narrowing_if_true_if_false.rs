@@ -712,6 +712,8 @@ fn bt2868_unannotated_return_method_reports_honest_reason() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            param_names: vec![],
+            unchecked_params: std::collections::BTreeSet::new(),
         }],
         ..ClassInfo::test("Weird", Some("Object"))
     }]);

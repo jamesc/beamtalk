@@ -34,6 +34,8 @@ fn add_processor_class(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("processArray:"),
@@ -50,6 +52,8 @@ fn add_processor_class(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         ..ClassInfo::test("Processor", Some("Value"))

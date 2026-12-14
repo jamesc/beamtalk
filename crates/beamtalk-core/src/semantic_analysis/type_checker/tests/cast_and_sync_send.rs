@@ -48,6 +48,8 @@ fn add_counter_actor(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
             MethodInfo {
                 selector: eco_string("getValue"),
@@ -65,6 +67,8 @@ fn add_counter_actor(hierarchy: &mut ClassHierarchy) {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                param_names: vec![],
+                unchecked_params: std::collections::BTreeSet::new(),
             },
         ],
         ..ClassInfo::test("Counter", Some("Actor"))
