@@ -15,6 +15,7 @@
 //! downward only; `beamtalk-lsp` may depend on `beamtalk-core`, never on
 //! `beamtalk-cli`).
 
+use super::toml_value::value_type_name;
 use crate::ast::{ExpectCategory, Expression, ExpressionStatement, Module};
 use crate::ast_walker::{expression_contains_block, walk_expression};
 use crate::semantic_analysis::stdlib_protocols::is_stdlib_package;
@@ -205,19 +206,6 @@ fn diagnostic_category_keys() -> String {
         .map(|(k, _)| *k)
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// Return a human-readable TOML type name for error messages.
-fn value_type_name(value: &toml::Value) -> &'static str {
-    match value {
-        toml::Value::String(_) => "string",
-        toml::Value::Integer(_) => "integer",
-        toml::Value::Float(_) => "float",
-        toml::Value::Boolean(_) => "boolean",
-        toml::Value::Datetime(_) => "datetime",
-        toml::Value::Array(_) => "array",
-        toml::Value::Table(_) => "table",
-    }
 }
 
 /// `[diagnostics]` keys of lints that no longer exist (ADR 0153 removed
