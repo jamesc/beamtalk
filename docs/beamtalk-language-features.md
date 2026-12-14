@@ -7363,10 +7363,18 @@ parameters like `List(Counter)`), superclass declarations, and same-file `>>`
 declarations (via the union of `referencesTo:` and the class's direct
 subclasses). A class live-patched via `>>` since its last full compile is a
 real, accepted residual-risk gap here (`referencesTo:`'s reference-indexing
-channel is unconditionally empty for live patches), and a plain
-string/comment occurrence of a class's name is never rewritten — the same
-category of accepted risk `removeSelector:`'s dangling senders already carry,
-just concretely named.
+channel is unconditionally empty for live patches), the same category of
+accepted risk `removeSelector:`'s dangling senders already carry, just
+concretely named.
+
+The reference positions come from the compiler's syntax tree, not from a text
+match, so the class's name inside a string literal, a `//` or `///` comment, or
+a `#Counter` symbol is left as written. A symbol is data, and it may name
+anything, so a class rename never rewrites it; the language server's rename
+behaves the same way. `renameSelector:to:` likewise rewrites only the sends the
+compiler finds, never a selector named in a string, comment or symbol. Both
+runtime renames and the language server's rename run the cases in
+`runtime/apps/beamtalk_runtime/test/fixtures/rename_references_conformance.json`.
 
 **`renameSelector:to:` auto-rewrites only structurally-safe `self`/`super`
 sends — not every textual sender `sendersOf:` finds.** `sendersOf: #sel`

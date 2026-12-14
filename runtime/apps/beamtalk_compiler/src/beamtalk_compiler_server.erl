@@ -66,6 +66,7 @@ to avoid temp files on disk.
     reindent_method_source/2,
     complete_method_source/2,
     find_selector_send_spans/3,
+    find_class_reference_spans/2,
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
@@ -103,6 +104,7 @@ to avoid temp files on disk.
     {resolve_method_span, 5},
     {resolve_class_span, 3},
     {find_selector_send_spans, 4},
+    {find_class_reference_spans, 3},
     {find_definition_selector_spans, 6},
     {categorize_methods, 3},
     {class_state_field_defaults, 3},
@@ -647,6 +649,24 @@ the bytes currently occupying it. Resolution failures return
 resolve_class_span(Source, ClassName) ->
     safe_call(
         {port_call, resolve_class_span, [Source, ClassName]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+Resolve the byte span of every reference to class `ClassName' within
+`MethodSource' (BT-6233) — see `beamtalk_compiler_port:find_class_reference_spans/3'
+for the wire shape. Backs `Behaviour>>renameTo:''s reference-site rewrite.
+Returns `{ok, Spans}'; transport failures return
+`{error, port_error | noproc | timeout, Message}'.
+""".
+-spec find_class_reference_spans(binary(), atom() | binary()) ->
+    {ok, [#{start := non_neg_integer(), 'end' := non_neg_integer()}]}
+    | {error, atom(), binary()}.
+find_class_reference_spans(MethodSource, ClassName) ->
+    safe_call(
+        {port_call, find_class_reference_spans, [MethodSource, ClassName]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
