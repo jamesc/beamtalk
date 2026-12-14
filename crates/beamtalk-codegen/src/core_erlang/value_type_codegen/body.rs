@@ -902,6 +902,8 @@ impl CoreErlangGenerator {
         // Bind parameters via fresh_var (not to_core_var) so names go through
         // the counter and can't collide with sequencing temp vars.
         let (mut frame, user_params) = MethodFrame::enter(self, method, MethodBoundary::ValueType);
+        // ADR 0160: the callee prologue of an allowlisted stdlib class.
+        let guards = frame.argument_guards_for(class_def, method, &user_params, false);
         let mut params = vec!["Self".to_string()];
         params.extend(user_params);
 
@@ -929,6 +931,11 @@ impl CoreErlangGenerator {
                 &params,
                 &arg_types,
             );
+            // ADR 0160: a `native:` facade is guarded before the delegate call.
+            let body = match &guards {
+                Some(g) => g.wrap(body),
+                None => body,
+            };
             let params_doc = join(params.into_iter().map(leaf::var), &Document::Str(", "));
             let mut fun_doc = docvec!["fun (", params_doc, ") ->\n    ", body, "\n"];
             if let Some(line_num) = frame.span_to_line(method.span) {
@@ -990,6 +997,11 @@ impl CoreErlangGenerator {
             nlr_token_var.as_deref(),
             method.span,
         );
+        // ADR 0160: the prologue sits ahead of the NLR boundary.
+        let body_doc = match &guards {
+            Some(g) => g.wrap(body_doc),
+            None => body_doc,
+        };
         let params_doc = join(params.into_iter().map(leaf::var), &Document::Str(", "));
         let fun_doc = docvec!["fun (", params_doc, ") ->\n", body_doc];
         let fun_doc = if let Some(line_num) = line_annotation {

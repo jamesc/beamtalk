@@ -562,6 +562,7 @@ impl CoreErlangGenerator {
             // (needed for @primitive codegen which reads current_method_params).
             let (mut frame, params) = MethodFrame::enter(self, method, MethodBoundary::Actor);
 
+            let guards = frame.argument_guards_for(class, method, &params, false);
             // Parameters, then Self, then State
             let mut all_params: Vec<String> = params;
             all_params.push("Self".to_string());
@@ -593,6 +594,12 @@ impl CoreErlangGenerator {
                 .map_or_else(|| method.span, |s| s.expression.span());
             let method_body_doc =
                 frame.prepend_nlr_catch_and_render(stmts, nlr_token_var.as_deref(), span, false);
+            // ADR 0160: the callee prologue, ahead of the NLR boundary and of
+            // any state access (the sealed function is a self-send target).
+            let method_body_doc = match guards {
+                Some(guards) => guards.wrap(method_body_doc),
+                None => method_body_doc,
+            };
 
             // Annotate the `fun` expression (not just the body) with source line.
             // Annotating the body would create invalid `( ( e -| [...] ) -| [...] )` when the

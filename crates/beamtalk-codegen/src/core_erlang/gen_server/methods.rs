@@ -76,14 +76,17 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         let mut docs = Vec::new();
         for method in &class.methods {
-            docs.push(self.generate_method_dispatch(method, indent_level)?);
+            docs.push(self.generate_method_dispatch_in(Some(class), method, indent_level)?);
         }
         Ok(Document::Vec(docs))
     }
 
-    /// Generates a single method dispatch case clause.
-    pub(in crate::core_erlang) fn generate_method_dispatch(
+    /// Generates a single method dispatch case clause, of `class` when there
+    /// is one. An allowlisted stdlib class (ADR 0160) gets its argument prologue inside
+    /// the arity clause, ahead of the body and so before any state access.
+    pub(in crate::core_erlang) fn generate_method_dispatch_in(
         &mut self,
+        class: Option<&ClassDefinition>,
         method: &MethodDefinition,
         indent_level: isize,
     ) -> Result<Document<'static>> {
@@ -102,6 +105,11 @@ impl CoreErlangGenerator {
         // the old hand-rolled `match { Err(e) => { pop_scope(); ...; } }`
         // ran explicitly.
         let method_body_doc = frame.generate_actor_method_body_with_nlr(method, needs_nlr)?;
+        let method_body_doc =
+            match class.and_then(|c| frame.argument_guards_for(c, method, &param_vars, false)) {
+                Some(guards) => guards.wrap(method_body_doc),
+                None => method_body_doc,
+            };
 
         // Build method clause as Document tree
         let has_params = !param_vars.is_empty();
@@ -172,7 +180,7 @@ impl CoreErlangGenerator {
     /// (ADR 0111 Addendum 4 task 2): lowering-only counterpart of the
     /// old `generate_method_definition_body_with_reply` (deleted once
     /// its last caller migrated off it), returning the raw `Vec<ThreadedStmt>`
-    /// instead of rendering it. Used by [`Self::generate_method_dispatch`]
+    /// instead of rendering it. Used by [`Self::generate_method_dispatch_in`]
     /// and the other Actor-boundary NLR call sites (sealed
     /// methods), all of which need the IR itself so
     /// they can prepend a real `NlrCatch` stmt (token already minted, in

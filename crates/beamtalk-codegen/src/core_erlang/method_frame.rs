@@ -45,7 +45,7 @@ pub(in crate::core_erlang) const CLASS_SELF_VAR: &str = "ClassSelf";
 /// verified independently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::core_erlang) enum MethodBoundary {
-    /// Actor instance methods (`generate_method_dispatch`): resets the
+    /// Actor instance methods (`generate_method_dispatch_in`): resets the
     /// `gen_server` `State` version counter.
     Actor,
     /// Value-type instance methods (`generate_value_type_method`): resets

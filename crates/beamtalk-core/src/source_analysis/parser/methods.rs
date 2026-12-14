@@ -66,7 +66,8 @@ impl Parser {
         // Parse optional return type: `-> Type` before `=>`
         let return_type = self.parse_optional_return_type();
 
-        // Parse optional `@unchecked(param, ...)` marker (ADR 0160 §9)
+        // Parse the optional `@unchecked(param)` markers, one parameter per
+        // marker and repeated for several (ADR 0160 §9)
         let unchecked_params = self.parse_unchecked_marker(&parameters);
 
         // Expect fat arrow

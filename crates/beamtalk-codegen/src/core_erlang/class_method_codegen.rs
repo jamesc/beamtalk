@@ -122,6 +122,12 @@ impl CoreErlangGenerator {
             // `ClassSelf` (static guarded direct calls, the in-caller dynamic
             // path, the class process), so the parameter is `ClassSelf` itself
             // and nothing resolves a `nil` (the BT-4029 prologue is gone).
+            // ADR 0160: the callee prologue of an allowlisted stdlib class,
+            // ahead of the method's own body and NLR boundary.
+            let body_doc = match frame.argument_guards_for(class, method, &param_vars, true) {
+                Some(guards) => guards.wrap(body_doc),
+                None => body_doc,
+            };
             let doc = docvec![
                 "\n",
                 fname(safe_class_method_fn_name(&selector_name), arity),
