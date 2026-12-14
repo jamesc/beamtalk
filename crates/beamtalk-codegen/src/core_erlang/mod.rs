@@ -116,6 +116,7 @@
 pub mod fault;
 mod actor_codegen;
 mod actor_state_access;
+mod argument_guard;
 mod binary_construction;
 mod binary_segments;
 mod block_analysis;
