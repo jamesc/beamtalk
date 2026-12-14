@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
-use super::{binary_bif, generate_ordering_comparison_bif, param, wrap_string_result};
+use super::{binary_bif, generate_ordering_comparison_bif, param, power_call, wrap_string_result};
 use crate::core_erlang::operators::OrderingKind;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -95,35 +95,8 @@ pub(crate) fn generate_integer_bif(selector: &str, params: &[String]) -> Option<
         "exp" => Some(Document::Str(
             "call 'math':'exp'(call 'erlang':'float'(Self))",
         )),
-        // BT-6181: `**` is `raisedTo:` — Integer for a non-negative Integer
-        // exponent, Float otherwise (never rounded to an Integer).
-        "raisedTo:" | "**" => {
-            let p0 = params.first()?;
-            // Return Integer when exponent is a non-negative integer, Float otherwise.
-            Some(docvec![
-                "case call 'erlang':'is_integer'(",
-                leaf::var(p0.clone()),
-                ") of \
-                 'true' when 'true' -> \
-                   case call 'erlang':'>='(",
-                leaf::var(p0.clone()),
-                ", 0) of \
-                     'true' when 'true' -> \
-                       call 'erlang':'round'(call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(",
-                leaf::var(p0.clone()),
-                "))) \
-                     'false' when 'true' -> \
-                       call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(",
-                leaf::var(p0.clone()),
-                ")) \
-                   end \
-                 'false' when 'true' -> \
-                   call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(",
-                leaf::var(p0.clone()),
-                ")) \
-               end",
-            ])
-        }
+        // BT-6181: `**` is `raisedTo:`; one runtime implementation.
+        "raisedTo:" | "**" => power_call(params),
         _ => None,
     }
 }
@@ -180,17 +153,7 @@ mod tests {
                     "test_power",
                     "**",
                     &["Other"],
-                    "case call 'erlang':'is_integer'(Other) of \
-                 'true' when 'true' -> \
-                   case call 'erlang':'>='(Other, 0) of \
-                     'true' when 'true' -> \
-                       call 'erlang':'round'(call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other))) \
-                     'false' when 'true' -> \
-                       call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other)) \
-                   end \
-                 'false' when 'true' -> \
-                   call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other)) \
-               end",
+                    "call 'beamtalk_primitive':'power'(Self, Other)",
                 ),
                 // Comparisons
                 (
@@ -338,17 +301,7 @@ mod tests {
                     "test_raised_to_with_param",
                     "raisedTo:",
                     &["Exp"],
-                    "case call 'erlang':'is_integer'(Exp) of \
-                 'true' when 'true' -> \
-                   case call 'erlang':'>='(Exp, 0) of \
-                     'true' when 'true' -> \
-                       call 'erlang':'round'(call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Exp))) \
-                     'false' when 'true' -> \
-                       call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Exp)) \
-                   end \
-                 'false' when 'true' -> \
-                   call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Exp)) \
-               end",
+                    "call 'beamtalk_primitive':'power'(Self, Exp)",
                 ),
             ],
         );

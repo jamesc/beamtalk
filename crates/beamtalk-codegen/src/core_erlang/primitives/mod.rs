@@ -34,6 +34,7 @@ mod value_types;
 use super::operators::OrderingKind;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 
 pub(crate) use error_handling::{generate_class_signal_bif, lowers_to_caller_safe_raise};
@@ -323,6 +324,17 @@ pub(crate) fn call_p0_self(
         leaf::var(p0),
         ", Self)",
     ]
+}
+
+/// BT-6181: `Self ** P` / `Self raisedTo: P` — the single lowering, a call to
+/// the one runtime implementation `beamtalk_primitive:power/2`.
+pub(crate) fn power_call(params: &[String]) -> Option<Document<'static>> {
+    let p0 = params.first()?;
+    Some(form::call(
+        "beamtalk_primitive",
+        "power",
+        [Document::Str("Self"), leaf::var(p0.clone())],
+    ))
 }
 
 /// Converts an `Option<Document>` to an `Option<String>` for test assertions.
@@ -1744,17 +1756,7 @@ mod tests {
                 "Integer",
                 "**",
                 &["Other"],
-                "case call 'erlang':'is_integer'(Other) of \
-                 'true' when 'true' -> \
-                   case call 'erlang':'>='(Other, 0) of \
-                     'true' when 'true' -> \
-                       call 'erlang':'round'(call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other))) \
-                     'false' when 'true' -> \
-                       call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other)) \
-                   end \
-                 'false' when 'true' -> \
-                   call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Other)) \
-               end",
+                "call 'beamtalk_primitive':'power'(Self, Other)",
             ),
             // Integer comparisons — all 7 operators
             (
@@ -1901,17 +1903,7 @@ mod tests {
                 "Integer",
                 "raisedTo:",
                 &["Exp"],
-                "case call 'erlang':'is_integer'(Exp) of \
-                 'true' when 'true' -> \
-                   case call 'erlang':'>='(Exp, 0) of \
-                     'true' when 'true' -> \
-                       call 'erlang':'round'(call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Exp))) \
-                     'false' when 'true' -> \
-                       call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Exp)) \
-                   end \
-                 'false' when 'true' -> \
-                   call 'math':'pow'(call 'erlang':'float'(Self), call 'erlang':'float'(Exp)) \
-               end",
+                "call 'beamtalk_primitive':'power'(Self, Exp)",
             ),
         ]);
     }

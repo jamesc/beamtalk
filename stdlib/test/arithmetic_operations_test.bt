@@ -48,6 +48,14 @@ TestCase subclass: ArithmeticOperationsTest
     self assert: (2 ** 10) class equals: Integer
     self assert: (2 ** 0.5) class equals: Float
 
+  // A negative base with a fractional exponent raises a structured `type_error`
+  // (never a raw `badarith`), for Integer and Float receivers alike.
+  testExponentiationDomainError =>
+    self should: [-8.0 ** 0.5] raise: #type_error
+    self should: [-8 ** 0.5] raise: #type_error
+    self should: [(-8 raisedTo: 0.5)] raise: #type_error
+    self should: [2.5 ** "a"] raise: #type_error
+
   testExponentiationAgreesWithRaisedTo =>
     self assert: (2.5 ** 2) equals: (2.5 raisedTo: 2)
     self assert: (2 ** 0.5) equals: (2 raisedTo: 0.5)

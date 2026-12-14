@@ -1944,3 +1944,31 @@ ensure_utf8_result_is_always_valid_utf8_test() ->
 
 ensure_utf8_empty_binary_test() ->
     ?assertEqual(<<>>, beamtalk_primitive:ensure_utf8(<<>>)).
+
+%%% BT-6181: power/2 backs `**` and `raisedTo:` for Integer and Float.
+
+power_integer_exponent_test() ->
+    ?assertEqual(1024, beamtalk_primitive:power(2, 10)),
+    ?assertEqual(1, beamtalk_primitive:power(0, 0)),
+    ?assert(is_integer(beamtalk_primitive:power(2, 10))).
+
+power_float_never_truncated_test() ->
+    ?assertEqual(6.25, beamtalk_primitive:power(2.5, 2)),
+    ?assertEqual(2.5, beamtalk_primitive:power(6.25, 0.5)),
+    ?assertEqual(1.0, beamtalk_primitive:power(0.0, 0)),
+    ?assertEqual(math:sqrt(2), beamtalk_primitive:power(2, 0.5)),
+    ?assertEqual(0.5, beamtalk_primitive:power(2, -1)).
+
+power_negative_base_fractional_exponent_test() ->
+    ?assertBtError(
+        type_error,
+        beamtalk_primitive:power(-8.0, 0.5)
+    ),
+    ?assertBtError(type_error, beamtalk_primitive:power(-8, 0.5)).
+
+power_negative_base_integral_exponent_test() ->
+    ?assertEqual(-8.0, beamtalk_primitive:power(-2.0, 3)),
+    ?assertEqual(4, beamtalk_primitive:power(-2, 2)).
+
+power_non_number_test() ->
+    ?assertBtError(type_error, beamtalk_primitive:power(2, <<"a">>)).

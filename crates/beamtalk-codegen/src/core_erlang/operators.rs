@@ -1206,14 +1206,10 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// Generates `**` exponentiation via `math:pow/2` + `erlang:round/1`.
-    ///
-    /// Converts both operands to float for `math:pow`, then rounds the result
-    /// back to integer for consistent integer exponentiation behavior.
-    ///
-    /// Note: `math:pow` uses IEEE 754 floats, so very large exponents (e.g.,
-    /// `2 ** 100`) may lose precision. A future improvement could use repeated
-    /// multiplication for exact arbitrary-precision integer results.
+    /// Generates `**` exponentiation as a call to `beamtalk_primitive:power/2`,
+    /// the one implementation shared with the `Integer`/`Float` `**` and
+    /// `raisedTo:` primitives (BT-6181): Integer for a non-negative Integer
+    /// exponent of an Integer, Float otherwise, never truncated.
     fn generate_power_op(
         &mut self,
         left: &Expression,
@@ -1224,20 +1220,12 @@ impl CoreErlangGenerator {
         let (preamble, mut docs) = self.thread_subexprs(&exprs, "PowOp")?;
         let right_code = docs.pop().expect("right operand");
         let left_code = docs.pop().expect("left operand");
-        // BT-4836: annotate the call nodes that can raise (`float/1` on a
-        // non-number, `math:pow` overflow).
-        let float_left =
-            self.annotate_current_send_call(docvec!["call 'erlang':'float'(", left_code, ")"]);
-        let float_right =
-            self.annotate_current_send_call(docvec!["call 'erlang':'float'(", right_code, ")"]);
-        let pow = self.annotate_current_send_call(docvec![
-            "call 'math':'pow'(",
-            float_left,
-            ", ",
-            float_right,
-            ")"
-        ]);
-        let call_doc = self.annotate_current_send_call(docvec!["call 'erlang':'round'(", pow, ")"]);
+        // BT-4836: annotate the call node that can raise.
+        let call_doc = self.annotate_current_send_call(form::call(
+            "beamtalk_primitive",
+            "power",
+            [left_code, right_code],
+        ));
         Ok(self.close_prelude(&preamble, call_doc, "PowRes"))
     }
 
