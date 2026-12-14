@@ -181,9 +181,7 @@ fn a_non_literal_receiver_is_named_by_its_class_not_block() {
         ] {
             let code = compile(body);
             let at = code
-                .find(&format!(
-                    "'raise_arg_type'(call 'beamtalk_primitive':'class_of'(_"
-                ))
+                .find("'raise_arg_type'(call 'beamtalk_primitive':'class_of'(_")
                 .unwrap_or_else(|| panic!("{body}: no class_of(receiver) raise in\n{code}"));
             assert!(
                 code[at..].contains(selector),
