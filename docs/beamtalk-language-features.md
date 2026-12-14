@@ -7552,11 +7552,14 @@ answer
 deferred to the end of the current eval (the eval worker holds a state
 snapshot), so a same-expression read-back sees the *old* value; workspace-binding
 writes hit shared ETS immediately. `bind:as:` and `Workspace bindings at:put:` refuse
-to shadow any registered class name (`name_conflict`):
+to shadow any registered class name (`name_conflict`), whether the class comes from the
+stdlib, the project or a dependency. A class defined *after* a binding of the same name
+wins instead: the stale binding is removed (and a warning logged) so the class is never
+hidden:
 
 ```beamtalk
 Workspace bindings at: #Workspace put: nil
-// => Error: Workspace is a system name and cannot be shadowed
+// => Error: Workspace is a class name and cannot be shadowed by a binding
 ```
 
 #### Cross-session access (read-only)

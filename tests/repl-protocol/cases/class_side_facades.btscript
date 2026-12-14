@@ -56,7 +56,7 @@ Workspace unbind: #answer
 
 // Class names cannot be shadowed by bind:as: (ADR 0129 §7).
 Workspace bind: 3 as: #Transcript
-// => ERROR: is a system name and cannot be shadowed
+// => ERROR: is a class name and cannot be shadowed by a binding
 
 _error kind
 // => name_conflict

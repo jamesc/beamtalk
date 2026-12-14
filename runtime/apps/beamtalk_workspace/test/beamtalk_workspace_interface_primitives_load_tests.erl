@@ -71,7 +71,11 @@ primitives_load_test_() ->
             fun stop_supervisor_not_attached_raises_runtime_error/1,
             fun resolve_name_class_registry_tier_hit/1,
             fun resolve_class_reference_class_registry_tier_hit/1,
-            fun resolve_name_order_locals_bind_class/1
+            fun resolve_name_order_locals_bind_class/1,
+            fun bind_refuses_stdlib_class_name/1,
+            fun bind_refuses_project_class_name/1,
+            fun bind_refuses_dependency_class_name/1,
+            fun defining_class_evicts_same_named_binding/1
         ]}}.
 
 suite_setup() ->
@@ -454,6 +458,55 @@ resolve_name_order_locals_bind_class(#{tmp := Tmp, unique := U}) ->
         %% White-box: removes the direct row if the test failed before peeling it off.
         ets:delete(beamtalk_wi_user_bindings, Name)
     end.
+
+%% BT-6185: `bind:as:` refuses every registered class name, not only stdlib ones.
+bind_refuses_stdlib_class_name(_Ctx) ->
+    ok = beamtalk_workspace_interface_primitives:create_bindings_table(),
+    [?_test(?assertBtError(name_conflict, bind_via_primitives(5, 'Object')))].
+
+bind_refuses_project_class_name(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("WiBindProject" ++ U),
+    {_ClassObj, _Path} = define_project_class(Tmp, ClassName),
+    ok = beamtalk_workspace_interface_primitives:create_bindings_table(),
+    Name = binary_to_atom(ClassName, utf8),
+    [
+        ?_test(?assertBtError(name_conflict, bind_via_primitives(5, Name))),
+        ?_assertNot(maps:is_key(Name, beamtalk_workspace_interface_primitives:get_user_bindings()))
+    ].
+
+%% A dependency class is loaded from a source file outside the project tree.
+bind_refuses_dependency_class_name(#{unique := U}) ->
+    DepDir = filename:join(
+        beamtalk_file:'tempDirectory'(), "wi_bind_dep_" ++ U
+    ),
+    ok = filelib:ensure_path(DepDir),
+    ClassName = list_to_binary("WiBindDep" ++ U),
+    {_ClassObj, _Path} = define_project_class(DepDir, ClassName),
+    ok = beamtalk_workspace_interface_primitives:create_bindings_table(),
+    Name = binary_to_atom(ClassName, utf8),
+    [?_test(?assertBtError(name_conflict, bind_via_primitives(5, Name)))].
+
+%% BT-6185: a class defined after a same-named binding wins; the binding is
+%% evicted so the class is not hidden.
+defining_class_evicts_same_named_binding(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("WiBindLater" ++ U),
+    Name = binary_to_atom(ClassName, utf8),
+    ok = beamtalk_workspace_interface_primitives:create_bindings_table(),
+    nil = bind_via_primitives(5, Name),
+    Before = beamtalk_workspace_interface_primitives:get_user_bindings(),
+    {_ClassObj, _Path} = define_project_class(Tmp, ClassName),
+    After = beamtalk_workspace_interface_primitives:get_user_bindings(),
+    Resolved = beamtalk_workspace_interface_primitives:resolve_name(#{}, Name),
+    [
+        ?_assertEqual(5, maps:get(Name, Before)),
+        ?_assertNot(maps:is_key(Name, After)),
+        ?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, Resolved)
+    ].
+
+bind_via_primitives(Value, Name) ->
+    beamtalk_workspace_interface_primitives:dispatch(
+        'bind:as:', [Value, Name], beamtalk_test_repl:fake_self(workspace, self())
+    ).
 
 %%====================================================================
 %% Helpers
