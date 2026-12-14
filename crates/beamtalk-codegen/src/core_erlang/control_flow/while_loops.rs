@@ -271,9 +271,18 @@ impl CoreErlangGenerator {
         // wrong body raises before the loop runs, as the callee would; any
         // other expression is evaluated per iteration, so it is checked there,
         // once bound, before it is applied.
+        //
+        // The error names the receiver's class. A literal-block condition is
+        // exactly a `Block`, and an identifier condition is read at entry too
+        // so a non-block receiver is named by its class. Any other condition
+        // expression is evaluated only per iteration, so a variable body is
+        // checked there, after the condition applied successfully: the
+        // receiver is then a function, and `Block` is the true class.
         let body_is_checked = Self::extract_block_literal(body).is_none()
             && self.call_site_checks_active("Block", construct, &[0]);
-        let body_is_identifier = matches!(body, Expression::Identifier(..));
+        let body_is_identifier = matches!(body, Expression::Identifier(..))
+            && (Self::extract_block_literal(condition).is_some()
+                || matches!(condition, Expression::Identifier(..)));
         let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {
             docvec![" let _ = ", expr, " in"]
         } else {
@@ -332,10 +341,8 @@ impl CoreErlangGenerator {
 
         if body_is_checked && body_is_identifier {
             // The entry check names the receiver's class (ADR 0160 decision
-            // 4). A literal-block condition is exactly a `Block`; a variable
-            // condition is read here too (a read has no effect) so a non-block
-            // receiver is named by its class; any other expression is only
-            // evaluated per iteration, so it is not named.
+            // 4): a literal-block condition is exactly a `Block`; a variable
+            // condition is read here too (a read has no effect).
             let entry_var = self.fresh_temp_var("BodyChk");
             let entry_read = self.expression_doc(body)?;
             let receiver_bind = if matches!(condition, Expression::Identifier(..)) {
