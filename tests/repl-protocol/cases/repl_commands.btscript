@@ -35,7 +35,7 @@ x := 42
 // Bindings should show the variable name (BT-2369: :bindings now lists
 // session-local binding names via `Session current bindings keys`)
 :bindings
-// => x
+// => #x
 
 // ===========================================================================
 // :clear — REMOVES BINDINGS

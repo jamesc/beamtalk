@@ -112,7 +112,7 @@ upgraded respState
 
 // A stage is a whole message chain: `|> keys sort` is `(… keys) sort`.
 #{#b => 2, #a => 1} |> keys sort
-// => ["a","b"]
+// => ["#a","#b"]
 
 #{#b => 2, #a => 1} |> keys sort |> at: 1
 // => a
