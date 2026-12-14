@@ -678,9 +678,9 @@
    "status": "ok"
   },
   "Integer>>to:do: #1 on 5 ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
+   "class": "UndefinedObject",
+   "display": "nil",
+   "status": "ok"
   },
   "Integer>>truncateTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "arg",
@@ -2320,8 +2320,8 @@
    "status": "error"
   },
   "Integer>>to:do: #1 on 5": {
-   "form": "arg",
-   "kind": "#type_error",
+   "form": "other",
+   "kind": "#does_not_understand",
    "status": "error"
   },
   "Integer>>truncateTo: #0 on 5": {

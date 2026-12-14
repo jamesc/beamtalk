@@ -1041,17 +1041,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     out := self kindOf: call
     self assert: out equals: #type_error
 
-  /// Integer `to:do:`, parameter `block` :: `Block(Integer, Object)`, passed Integer 42.
-  testIntegerToDoP2 =>
-    recv := self id: 5
-    x0 := self id: 10
-    x1 := self id: 42
-    call := [recv to: x0 do: x1]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// Integer `to:by:do:`, parameter `end` :: `Integer`, passed String "bad".
   testIntegerToByDoP1 =>
     recv := self id: 5

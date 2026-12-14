@@ -888,8 +888,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     x0 := self id: 10
     x1 := self id: (ArgRatchetThunk new)
     call := [recv to: x0 do: x1]
-    out := self describeClass: call
-    expected := "error:#type_error"
+    out := self describeValue: call
+    expected := "ok:UndefinedObject=nil"
     self assert: out equals: expected
 
   /// Integer `to:by:do:`, parameter `block` :: `Block(Number, Object)`, passed a user object implementing value: must keep returning what it returns today.
