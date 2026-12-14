@@ -397,7 +397,7 @@ No source migration for users. Behavioural changes, each stated in the migrating
 
 * **ADR 0025 (Gradual Typing and Protocols, Implemented).** Needs a real amendment (decision 7), to be added to ADR 0025 when phase 1 lands. Proposed text: *"Amendment (ADR 0160): declared parameter types of stdlib methods are enforced where the method is entered, in the callee or at a call site that bypasses it; a miss raises `type_error` instead of falling back to a dynamic send, and this is a carve-out from amendment §1. Structural typing (principle 4) does not extend to `Block`-typed stdlib parameters: only a real block is accepted. Annotations on user classes remain warnings."*
 * **ADR 0116 (Number-on-the-left arithmetic coercion).** Cited: `Number` parameters with reflected hooks stay unguarded; about 28 `*FromNumber:` DNU rows are designed behaviour.
-* **ADR 0133 (supersedes ADR 0132, callee-side threaded entry points).** Cited: the list-op lowering of non-literal callables (`non_literal_callable_doc`) cites it (see its doc comment); bears on the `Block` question and on the call-site emission proposal (2a).
+* **ADR 0133 (supersedes ADR 0132, callee-side threaded entry points).** Cited: the list-op lowering of non-literal callables (`non_literal_callable_doc`) cites it (see its doc comment); bears on the `Block` question and on the call-site emitters (2a).
 * **ADR 0066 (open-class extension methods).** Cited: extensions compile unguarded (decision 8).
 * **ADR 0007 (Compilable Stdlib with Primitive Injection).** Cited: stdlib methods are `@primitive` bodies. No amendment.
 * **ADR 0015 (Signal-Time Exception Objects and Error Class Hierarchy).** Cited: `type_error` maps to `TypeError`; fields reused unchanged. No amendment. `details` gains documented keys.
