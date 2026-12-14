@@ -427,7 +427,7 @@ mutates the workspace with `release_mode_no_workspace`, before its handler
 runs.
 
 Then the op's required params are checked, once, against the op table
-(`beamtalk_repl_op_table:required/1`): the first one that is absent (or `null`)
+(`beamtalk_repl_op_table:required/1`): the first one whose key is absent (a `null` value is present)
 is refused with `missing_parameter`, naming the op and the parameter in
 `details` (`op`, `parameter`) as well as in the message (BT-6243). A handler
 never checks for presence; it still checks the type and value of what is there.
