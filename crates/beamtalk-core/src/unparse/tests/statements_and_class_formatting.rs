@@ -496,7 +496,7 @@ fn map_literal_short_stays_inline() {
 
 #[test]
 fn map_literal_long_breaks() {
-    let source = "Actor subclass: A\n  m => #{#name => \"Alice\", #age => 30, #city => \"Wonderland\", #country => \"Fantasy\"}";
+    let source = "Actor subclass: A\n  m => #{#name => \"Alice\", #age => 30, #city => \"Wonderland\", #country => \"Fantasy\", #occupation => \"Adventurer\", #hobby => \"Chess\"}";
     let module = parse_source(source);
     let output = unparse_module(&module);
     assert!(

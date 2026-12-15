@@ -24,8 +24,8 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::round_trip::{ast_fingerprint, comment_multiset, comment_multiset_by_word};
-use super::super::{FormatError, Layout, format_source_with_layout};
+use super::super::round_trip::{ast_fingerprint, comment_multiset_by_word};
+use super::super::{FormatError, format_source};
 use crate::source_analysis::corpus_test_support::{bt_file_walker, read_corpus_file, repo_root};
 use crate::source_analysis::{Severity, lex_with_eof, parse};
 
@@ -174,7 +174,8 @@ fn parse_report(sources: &[(String, String)], pins: &[&str]) -> Report {
 }
 
 /// Formats each of `sources` with `format` and checks the round-trip
-/// invariant: the comment multiset and the AST fingerprint survive (checked
+/// invariant: the comments (doc comments word by word, since the formatter
+/// re-fills long `///` paragraphs, BT-6345) and the AST fingerprint survive (checked
 /// here, independently of `format`'s own safety net), and formatting is
 /// idempotent. A file `format` refuses for parse errors is skipped only
 /// when [`may_skip`] allows it; a pin that formats, or names no file, is a
@@ -183,19 +184,6 @@ pub(super) fn round_trip_report(
     sources: &[(String, String)],
     format: impl Fn(&str) -> Result<String, FormatError>,
     pins: &[&str],
-) -> Report {
-    round_trip_report_with(sources, format, pins, comment_multiset)
-}
-
-/// [`round_trip_report`] with the comment comparison supplied: the `next`
-/// layout re-fills long `///` paragraphs (BT-6345), so its guard compares
-/// doc comments word by word ([`comment_multiset_by_word`]), i.e. the text
-/// unchanged once whitespace is normalised.
-pub(super) fn round_trip_report_with(
-    sources: &[(String, String)],
-    format: impl Fn(&str) -> Result<String, FormatError>,
-    pins: &[&str],
-    comments_of: fn(&str) -> Vec<String>,
 ) -> Report {
     let mut report = Report::default();
     for (shown, source) in sources {
@@ -230,7 +218,7 @@ pub(super) fn round_trip_report_with(
             );
         }
 
-        if comments_of(source) != comments_of(&pass1) {
+        if comment_multiset_by_word(source) != comment_multiset_by_word(&pass1) {
             report.fail(shown, "comment set changed");
         }
         let (before, _) = parse(lex_with_eof(source));
@@ -324,24 +312,18 @@ fn a_stale_pin_fails() {
     }
 }
 
-/// BT-6304: the `next` layout meets the same invariant over the same corpus
-/// (same AST and comments, second pass identical). Kept green by every step
-/// of the formatter layout series (BT-6303).
+/// The same invariant as the corpus test (same AST and comments, second pass
+/// identical), over the same files, in the fast tier.
 ///
 /// The name avoids `_corpus`: the slow tier's `corpus_tests` filter matches
 /// the whole test path, so a `_corpus` name would leave the fast tier.
 #[test]
-fn next_layout_round_trips_every_file() {
+fn format_round_trips_every_file() {
     let sources = corpus_sources();
-    let report = round_trip_report_with(
-        &sources,
-        |source| format_source_with_layout(source, Layout::Next),
-        NEGATIVE_FIXTURES,
-        comment_multiset_by_word,
-    );
+    let report = round_trip_report(&sources, format_source, NEGATIVE_FIXTURES);
     assert!(
         report.failures.is_empty(),
-        "{} of {} corpus files do not round-trip under the `next` layout ({} problems):\n{}",
+        "{} of {} corpus files do not round-trip ({} problems):\n{}",
         report.failing_files(),
         sources.len(),
         report.failures.len(),
@@ -350,23 +332,22 @@ fn next_layout_round_trips_every_file() {
     assert!(report.formatted > 0, "no corpus file was formatted");
 }
 
-/// BT-6304, kept through BT-6303: a guard over the whole corpus that does not
-/// share code with [`round_trip_report`]. Under `next` every file's output
+/// A guard over the whole corpus that does not share code with
+/// [`round_trip_report`]. Every file's output
 /// (a) re-parses without an error, (b) formats to itself, and (c) keeps every
-/// comment. Dropped at the last step of the series, when `next` becomes the
-/// default and the corpus tests above cover it.
+/// comment (doc comments word by word).
 #[test]
-fn next_layout_output_reparses_is_stable_and_keeps_every_comment() {
+fn formatted_output_reparses_is_stable_and_keeps_every_comment() {
     let mut problems: Vec<String> = Vec::new();
     for (shown, source) in corpus_sources() {
-        let Ok(out) = format_source_with_layout(&source, Layout::Next) else {
+        let Ok(out) = format_source(&source) else {
             continue; // refused for parse errors: pinned negative fixtures only
         };
         if first_parse_error(&out).is_some() {
             problems.push(format!("{shown}: output does not re-parse"));
             continue;
         }
-        match format_source_with_layout(&out, Layout::Next) {
+        match format_source(&out) {
             Ok(again) if again == out => {}
             _ => problems.push(format!("{shown}: second pass changes the output")),
         }
@@ -410,10 +391,10 @@ fn untouched_doc_lines(source: &str) -> Vec<String> {
 }
 
 #[test]
-fn next_layout_never_touches_fences_examples_expects_tables_headings_or_markers() {
+fn the_doc_reflow_never_touches_fences_examples_expects_tables_headings_or_markers() {
     let mut problems: Vec<String> = Vec::new();
     for (shown, source) in corpus_sources() {
-        let Ok(out) = format_source_with_layout(&source, Layout::Next) else {
+        let Ok(out) = format_source(&source) else {
             continue;
         };
         if untouched_doc_lines(&source) != untouched_doc_lines(&out) {

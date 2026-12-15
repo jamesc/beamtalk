@@ -21,7 +21,6 @@
 
 use std::fmt::Write as _;
 
-use super::layout::Layout;
 use crate::ast::Module;
 use crate::source_analysis::{Severity, TokenKind, Trivia, lex_with_eof, parse};
 
@@ -127,37 +126,20 @@ impl std::error::Error for FormatError {}
 
 /// Checks that `formatted` is a faithful rewrite of `source`, whose parse is
 /// `module`. See the module docs for what "faithful" means.
-#[cfg(test)]
 pub(super) fn verify_round_trip(
     source: &str,
     module: &Module,
     formatted: &str,
-) -> Result<(), FormatError> {
-    verify_round_trip_with(source, module, formatted, Layout::Current)
-}
-
-/// [`verify_round_trip`] for text printed under `layout`: the `next` layout
-/// may move the line breaks of a `///` paragraph (BT-6345), so its doc
-/// comments are compared word by word.
-pub(super) fn verify_round_trip_with(
-    source: &str,
-    module: &Module,
-    formatted: &str,
-    layout: Layout,
 ) -> Result<(), FormatError> {
     let (reparsed, diags) = parse(lex_with_eof(formatted));
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(FormatError::OutputDoesNotParse);
     }
 
-    // The `next` layout re-fills long `///` paragraphs (BT-6345), which moves
-    // line breaks: its doc comments are compared word by word.
-    let multiset = match layout {
-        Layout::Current => comment_multiset,
-        Layout::Next => comment_multiset_by_word,
-    };
-    let before = multiset(source);
-    let after = multiset(formatted);
+    // The formatter re-fills long `///` paragraphs (BT-6345), which moves
+    // line breaks: doc comments are compared word by word.
+    let before = comment_multiset_by_word(source);
+    let after = comment_multiset_by_word(formatted);
     if before != after {
         let (missing, lines) = locate_missing(source, multiset_difference(&before, &after));
         return Err(FormatError::CommentsChanged {
@@ -216,6 +198,7 @@ fn first_difference(before: &str, after: &str) -> String {
 /// after `//`; the words themselves must
 /// survive. Line endings are stripped for the same reason (a CRLF file's
 /// comments carry a trailing `\r` in the trivia).
+#[cfg(test)]
 pub(crate) fn comment_multiset(source: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for token in lex_with_eof(source) {

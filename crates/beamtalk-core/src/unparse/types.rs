@@ -4,7 +4,6 @@
 //! Type-annotation unparsing.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::{Layout, layout};
 use super::{
     Document, Literal, ShapeField, TypeAnnotation, break_, concat, docvec, group, join_docs, leaf,
     nest, nil, unparse_literal,
@@ -20,7 +19,7 @@ pub(super) fn unparse_type_annotation(ty: &TypeAnnotation) -> Document<'static> 
 /// `next` (BT-6309): the right-hand side of a type alias. Everywhere else
 /// (parameters, return types, state) an annotation stays on one line.
 pub(super) fn unparse_type_annotation_wrapping(ty: &TypeAnnotation) -> Document<'static> {
-    annotation(ty, layout() == Layout::Next)
+    annotation(ty, true)
 }
 
 fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {

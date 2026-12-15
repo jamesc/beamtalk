@@ -40,7 +40,6 @@ mod round_trip;
 mod signature_text;
 mod types;
 
-pub use layout::Layout;
 pub use round_trip::FormatError;
 #[cfg(any(test, feature = "test"))]
 pub(crate) use round_trip::debug_without_layout;
@@ -68,7 +67,7 @@ use beamtalk_cerl_doc::{
     Document, break_, concat, group, if_broken, line, nest, nest_if_broken, nil,
 };
 
-use layout::{line_width, render, with_layout};
+use layout::{LINE_WIDTH, render};
 
 use comments::{
     leading_ends_with_orphaned_doc_comment, unparse_comment, unparse_comment_attachment_leading,
@@ -178,8 +177,8 @@ pub fn reindent_method_source(base_indent: &str, source: &str) -> String {
     // reducing the budget by it makes break decisions as if rendered at the indent.
     // `max(0)` clamps the (unreachable in practice) case of an indent wider than
     // the line budget, where the pretty-printer would otherwise see a negative width.
-    let indent_cols = isize::try_from(base_indent.chars().count()).unwrap_or(line_width());
-    let width = (line_width() - indent_cols).max(0);
+    let indent_cols = isize::try_from(base_indent.chars().count()).unwrap_or(LINE_WIDTH);
+    let width = (LINE_WIDTH - indent_cols).max(0);
     let rendered =
         unparse_method_definition_inner(&method, class_prefix(&method), EmitLeadingComments::No)
             .to_pretty_string_width(width);
@@ -329,16 +328,6 @@ pub fn unparse_method_display_signature(method: &MethodDefinition) -> String {
 ///
 /// See [`FormatError`].
 pub fn format_source(source: &str) -> Result<String, FormatError> {
-    format_source_with_layout(source, Layout::Current)
-}
-
-/// [`format_source`] under an explicit [`Layout`] (BT-6304). Internal to the
-/// formatter layout series (BT-6303): `Layout::Current` is `format_source`.
-///
-/// # Errors
-///
-/// See [`FormatError`].
-pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String, FormatError> {
     let tokens = lex_with_eof(source);
     let (module, diags) = parse(tokens);
 
@@ -347,7 +336,7 @@ pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String,
         return Err(FormatError::ParseErrors);
     }
 
-    let formatted = with_layout(layout, || unparse_module(&module));
+    let formatted = unparse_module(&module);
     let formatted = if formatted.is_empty() || formatted.ends_with('\n') {
         formatted
     } else {
@@ -363,7 +352,7 @@ pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String,
         formatted
     };
 
-    round_trip::verify_round_trip_with(source, &module, &formatted, layout)?;
+    round_trip::verify_round_trip(source, &module, &formatted)?;
     Ok(formatted)
 }
 

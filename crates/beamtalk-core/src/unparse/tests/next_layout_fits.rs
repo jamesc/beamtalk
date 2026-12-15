@@ -6,11 +6,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 /// `body` as the statement of `run:` in a class, `depth` single-statement
@@ -144,7 +140,6 @@ fn a_cascade_that_breaks_at_column_0_breaks_everywhere() {
     assert!(long.len() > WIDTH);
     for depth in 0..3 {
         let src = nested_in_blocks(long, depth);
-        assert_eq!(next(&src), current(&src), "depth {depth}");
         assert!(next(&src).contains(";\n"), "depth {depth}");
     }
 }
@@ -152,9 +147,8 @@ fn a_cascade_that_breaks_at_column_0_breaks_everywhere() {
 #[test]
 fn a_send_with_a_multi_statement_block_still_breaks_its_keywords() {
     // The "argument is multi-line" test sees a newline the block holds
-    // itself, in either layout.
+    // itself.
     let src = "Object subclass: Foo\n\n  run: a =>\n    a at: 1 ifAbsent: [\n      self log.\n      0\n    ]\n";
-    assert_eq!(next(src), current(src));
     assert_eq!(
         next(src),
         "Object subclass: Foo
