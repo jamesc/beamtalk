@@ -713,12 +713,20 @@ fn unparse_message_laid_out(
                 .iter()
                 .map(|part| gap_comments(part.span.start(), GapSlot::BeforeKeyword))
                 .collect();
-            let always_break = parts.len() >= 3
-                || gaps.iter().any(Option::is_some)
+            // Comments around a keyword or argument, or an argument that holds a
+            // newline of its own, always put every keyword on its own line.
+            let forced_break = gaps.iter().any(Option::is_some)
                 || arguments
                     .iter()
                     .any(|a| gap_comments(a.span().start(), GapSlot::AfterKeyword).is_some())
                 || arg_docs.iter().any(spans_lines);
+            // `current`: 3+ keywords always break. `next` (BT-6306): a send
+            // goes on one line when it fits where it stands, otherwise one
+            // keyword per line, whatever the keyword count.
+            let always_break = match layout() {
+                Layout::Current => parts.len() >= 3 || forced_break,
+                Layout::Next => forced_break,
+            };
             let mut arg_docs = arg_docs.into_iter();
 
             if always_break {
@@ -745,6 +753,37 @@ fn unparse_message_laid_out(
                             first,
                             nest(3, concat(kw_docs.collect::<Vec<_>>()))
                         ]
+                    }
+                }
+            } else if layout() == Layout::Next {
+                // One group per send, opened after the receiver so the fit
+                // check starts at the column the keywords start at.
+                let mut kw_docs: Vec<Document<'static>> = Vec::new();
+                for (i, part) in parts.iter().enumerate() {
+                    let part_doc = unparse_keyword_part(part);
+                    kw_docs.push(match arg_docs.next() {
+                        Some(arg) => docvec![part_doc, argument_separator(&arguments[i]), arg],
+                        None => part_doc,
+                    });
+                }
+                match broken_keywords {
+                    BrokenKeywords::UnderReceiver => {
+                        let mut body: Vec<Document<'static>> = Vec::new();
+                        for kw in kw_docs {
+                            body.push(break_("", " "));
+                            body.push(kw);
+                        }
+                        docvec![recv_doc, group(nest(2, concat(body)))]
+                    }
+                    BrokenKeywords::AfterPipe => {
+                        let mut kw_docs = kw_docs.into_iter();
+                        let first = kw_docs.next().unwrap_or_else(nil);
+                        let mut rest: Vec<Document<'static>> = Vec::new();
+                        for kw in kw_docs {
+                            rest.push(break_("", " "));
+                            rest.push(kw);
+                        }
+                        docvec![recv_doc, " ", first, group(nest(3, concat(rest)))]
                     }
                 }
             } else {
@@ -1416,13 +1455,21 @@ fn unparse_cascade(receiver: &Expression, messages: &[CascadeMessage]) -> Docume
     } else {
         // Multiple cascade messages: try inline, break to one-per-line
         if layout() == Layout::Next {
-            // BT-6305: one group, decided at the cascade's real column.
+            // BT-6305: one group, decided at the cascade's real column. The
+            // messages' breaks sit in the same group as the receiver, so the
+            // receiver's own group (a keyword send, BT-6306) is measured up
+            // to the first `;` and not through the whole cascade.
             let mut rest: Vec<Document<'static>> = Vec::new();
             for msg_doc in msg_docs {
                 rest.push(break_(";", "; "));
                 rest.push(msg_doc);
             }
-            return docvec![receiver_doc, group(nest(2, concat(rest)))];
+            return if receiver_doc.contains_hard_line() {
+                // The group starts after the receiver's last line.
+                docvec![receiver_doc, group(nest(2, concat(rest)))]
+            } else {
+                group(docvec![receiver_doc, nest(2, concat(rest))])
+            };
         }
         // Build inline version to measure
         let mut inline_parts: Vec<Document<'static>> = vec![receiver_doc.clone()];
