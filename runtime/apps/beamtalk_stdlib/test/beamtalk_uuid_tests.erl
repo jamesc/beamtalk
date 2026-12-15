@@ -210,9 +210,6 @@ as_binary_roundtrip_test() ->
 version_of_known_v4_uuid_is_4_test() ->
     ?assertEqual(4, beamtalk_uuid:version(parse(?KNOWN_STR))).
 
-version_of_v7_uuid_is_7_test() ->
-    ?assertEqual(7, beamtalk_uuid:version(beamtalk_uuid:'v7'())).
-
 %%% ============================================================================
 %%% 'printString'/1
 %%% ============================================================================

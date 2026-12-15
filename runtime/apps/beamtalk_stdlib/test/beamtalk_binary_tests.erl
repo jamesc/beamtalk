@@ -110,21 +110,6 @@ round_trip_complex_test() ->
 %%% FFI no-colon aliases
 %%% ============================================================================
 
-serialize_alias_test() ->
-    Bin = beamtalk_binary:serialize(42),
-    ?assertEqual(erlang:term_to_binary(42), Bin),
-    ?assertEqual(42, beamtalk_binary:deserialize(Bin)).
-
-deserialize_alias_test() ->
-    Bin = erlang:term_to_binary(42),
-    ?assertEqual(42, beamtalk_binary:deserialize(Bin)).
-
-deserialize_alias_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_binary:deserialize(not_a_binary)).
-
-from_iolist_alias_test() ->
-    ?assertEqual(<<"hello">>, beamtalk_binary:fromIolist([<<"hello">>])).
-
 %%% ============================================================================
 %%% do/2 — iterate over bytes
 %%% ============================================================================

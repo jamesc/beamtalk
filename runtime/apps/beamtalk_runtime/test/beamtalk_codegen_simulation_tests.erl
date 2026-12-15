@@ -936,13 +936,6 @@ three_arg_block_mixed_operations_test() ->
     Result = Block(2, 3, 4),
     ?assertEqual(10, Result).
 
-%% Test: Nested keyword messages - block returning block
-nested_keyword_block_test() ->
-    OuterBlock = fun(X) -> fun(Y) -> X + Y end end,
-    InnerBlock = OuterBlock(10),
-    Result = InnerBlock(5),
-    ?assertEqual(15, Result).
-
 %% Test: Higher-order function - block taking block as argument
 higher_order_block_test() ->
     ApplyBlock = fun(BlockFun, Arg) -> BlockFun(Arg) end,

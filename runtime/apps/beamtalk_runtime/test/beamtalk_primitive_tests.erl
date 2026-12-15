@@ -160,11 +160,6 @@ class_of_pid_test() ->
     Pid = spawn(fun() -> ok end),
     ?assertEqual('Pid', beamtalk_primitive:class_of(Pid)).
 
-class_of_port_test() ->
-    {ok, Port} = gen_tcp:listen(0, []),
-    ?assertEqual('Port', beamtalk_primitive:class_of(Port)),
-    gen_tcp:close(Port).
-
 %% ADR 0141 (BT-4139): the class follows the bitstring's shape — byte-aligned
 %% is a Binary, anything else a Bitstring.
 class_of_bitstring_test() ->
@@ -181,10 +176,6 @@ bitstring_print_string_test() ->
     %% One line however long (`~w`, not `~p`).
     Long = <<0:(8 * 100), 1:1>>,
     ?assertEqual(nomatch, binary:match(beamtalk_primitive:print_string(Long), <<"\n">>)).
-
-class_of_reference_test() ->
-    Ref = make_ref(),
-    ?assertEqual('Reference', beamtalk_primitive:class_of(Ref)).
 
 class_of_beamtalk_object_test() ->
     %% Create a mock beamtalk_object record

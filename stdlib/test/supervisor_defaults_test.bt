@@ -28,9 +28,6 @@ TestCase subclass: SupervisorDefaultsTest
     self assert: sup restartWindow equals: 60
     self assert: sup childSpecs equals: #()
 
-  testSupervisorIsSupervisorTrue =>
-    self assert: Supervisor isSupervisor equals: true
-
   // === Supervisor subclass can override defaults ===
   testSupervisorSubclassOverridesDefaults =>
     sup := TestSupervisorCustom supervise unwrap

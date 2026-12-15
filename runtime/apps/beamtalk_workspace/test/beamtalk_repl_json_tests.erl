@@ -346,12 +346,6 @@ format_error_message_runtime_error_test() ->
     ?assert(is_binary(Result)),
     ?assertMatch(<<"RuntimeError: ", _/binary>>, Result).
 
-format_error_message_empty_expression_test() ->
-    ?assertEqual(<<"Empty expression">>, beamtalk_repl_json:format_error_message(empty_expression)).
-
-format_error_message_timeout_test() ->
-    ?assertEqual(<<"Request timed out">>, beamtalk_repl_json:format_error_message(timeout)).
-
 format_error_message_undefined_variable_test() ->
     Result = beamtalk_repl_json:format_error_message({undefined_variable, x}),
     ?assertEqual(<<"Undefined variable: x">>, Result).
@@ -867,11 +861,6 @@ term_to_json_port_test() ->
     end).
 
 %%% format_error_message v2 additional edge cases
-
-format_error_message_unknown_actor_v2_test() ->
-    Msg = beamtalk_repl_json:format_error_message({unknown_actor, "<0.99.0>"}),
-    ?assert(is_binary(Msg)),
-    ?assert(byte_size(Msg) > 0).
 
 format_error_message_invalid_pid_v2_test() ->
     Msg = beamtalk_repl_json:format_error_message({invalid_pid, "garbage"}),

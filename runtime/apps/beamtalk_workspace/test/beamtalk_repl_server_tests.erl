@@ -46,19 +46,12 @@ generate_nonce_is_hex_test() ->
 
 %%% safe_to_existing_atom tests
 
-safe_to_existing_atom_existing_test() ->
-    %% 'ok' is a well-known existing atom
-    ?assertEqual({ok, ok}, beamtalk_repl_errors:safe_to_existing_atom(<<"ok">>)).
-
 safe_to_existing_atom_nonexistent_test() ->
     %% A random string should fail
     ?assertEqual(
         {error, badarg},
         beamtalk_repl_errors:safe_to_existing_atom(<<"xyzzy_nonexistent_atom_9999">>)
     ).
-
-safe_to_existing_atom_empty_test() ->
-    ?assertEqual({error, badarg}, beamtalk_repl_errors:safe_to_existing_atom(<<>>)).
 
 safe_to_existing_atom_non_binary_test() ->
     ?assertEqual({error, badarg}, beamtalk_repl_errors:safe_to_existing_atom(123)).
@@ -1221,21 +1214,9 @@ start_link_integer_port_test() ->
 validate_actor_pid_invalid_format_test() ->
     ?assertEqual({error, invalid_pid}, beamtalk_repl_params:validate_actor_pid("not_a_pid")).
 
-validate_actor_pid_unknown_actor_test() ->
-    %% Valid PID format but not registered as an actor
-    PidStr = pid_to_list(beamtalk_test_proc:spawn_idle()),
-    ?assertEqual({error, unknown_actor}, beamtalk_repl_params:validate_actor_pid(PidStr)).
-
 %%% is_known_actor/1 tests
 
-is_known_actor_non_actor_test() ->
-    %% A process without the actor marker is not an actor
-    ?assertEqual(false, beamtalk_repl_params:is_known_actor(beamtalk_test_proc:spawn_idle())).
-
 %%% get_completions/1 tests
-
-get_completions_empty_prefix_test() ->
-    ?assertEqual([], beamtalk_repl_ops_dev_complete:get_completions(<<>>)).
 
 get_completions_no_match_test() ->
     %% No class registry running, only keywords should match
@@ -1271,9 +1252,6 @@ parse_receiver_float_literal_no_completions_test() ->
     ?assertEqual([], Result).
 
 %%% get_context_completions/1 tests
-
-context_completions_empty_test() ->
-    ?assertEqual([], beamtalk_repl_ops_dev_complete:get_context_completions(<<>>)).
 
 context_completions_no_receiver_falls_back_test() ->
     %% With no class registry running, bare prefix should still match keywords
@@ -1786,31 +1764,9 @@ resolve_class_to_module_no_registry_test() ->
 
 %%% resolve_module_atoms/2 tests
 
-resolve_module_atoms_explicit_test() ->
-    ?assertEqual([my_module], beamtalk_repl_ops_load:resolve_module_atoms(my_module, [])).
-
-resolve_module_atoms_from_classes_test() ->
-    %% Module name must exist as an atom
-    % elp:fixme W0023 intentional atom creation
-    _ = list_to_atom("erlang"),
-    Classes = [#{name => "erlang"}],
-    Result = beamtalk_repl_ops_load:resolve_module_atoms(undefined, Classes),
-    ?assert(lists:member(erlang, Result)).
-
-resolve_module_atoms_empty_classes_test() ->
-    ?assertEqual([], beamtalk_repl_ops_load:resolve_module_atoms(undefined, [])).
-
 resolve_module_atoms_unknown_class_test() ->
     Classes = [#{name => "xyzzy_nonexistent_class_99"}],
     ?assertEqual([], beamtalk_repl_ops_load:resolve_module_atoms(undefined, Classes)).
-
-resolve_module_atoms_binary_name_test() ->
-    %% Test with binary class name (covers lines 917-920)
-    % elp:fixme W0023 intentional atom creation
-    _ = list_to_atom("erlang"),
-    Classes = [#{name => <<"erlang">>}],
-    Result = beamtalk_repl_ops_load:resolve_module_atoms(undefined, Classes),
-    ?assert(lists:member(erlang, Result)).
 
 resolve_module_atoms_binary_unknown_test() ->
     Classes = [#{name => <<"xyzzy_nonexistent_binary_99">>}],

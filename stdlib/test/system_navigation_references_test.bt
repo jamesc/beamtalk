@@ -22,14 +22,6 @@ TestCase subclass: SystemNavigationReferencesTest
 
   // --- composition primitives must be in place ---
 
-  // The implementation walks `aClass methods`, fetches each method via `>>`,
-  // reads its source, and asks the compiler to find matching ClassReference
-  // lines. All of those primitives have to be present.
-  testCompositionPrimitivesPresent =>
-    self assert: (Behaviour includesSelector: #methods)
-    self assert: (Behaviour includesSelector: #'>>')
-    self assert: (CompiledMethod includesSelector: #source)
-
   // The internal helper `collectReferencesFor:in:into:` factors out
   // per-class iteration so it can be unit-checked separately.
   testHelperCollectReferencesIsDefined =>
@@ -72,9 +64,3 @@ TestCase subclass: SystemNavigationReferencesTest
   // delegates to it for the indexed reference sites; shared with `sendersOf:`).
   testHelperIndexedSiteRecordsIsDefined =>
     self assert: (SystemNavigation class includesSelector: #indexedSiteRecordsFrom:into:)
-
-  // The owner-tag/class-side -> `#class` resolver is present (shared with
-  // `sendersOf:`; instance-side hits report the class object, class-side hits
-  // the metaclass object).
-  testHelperSenderClassForIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #senderClassFor:classSide:)

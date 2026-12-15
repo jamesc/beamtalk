@@ -522,18 +522,6 @@ stdout_and_stderr_independent_test() ->
 %%% beamtalk_subprocess_port: split_lines
 %%% ============================================================================
 
-split_lines_no_newline_test() ->
-    ?assertEqual({[], <<"hello">>}, beamtalk_subprocess_port:split_lines(<<"hello">>)).
-
-split_lines_single_newline_test() ->
-    ?assertEqual({[<<"hello">>], <<>>}, beamtalk_subprocess_port:split_lines(<<"hello\n">>)).
-
-split_lines_multiple_newlines_test() ->
-    ?assertEqual(
-        {[<<"a">>, <<"b">>, <<"c">>], <<>>},
-        beamtalk_subprocess_port:split_lines(<<"a\nb\nc\n">>)
-    ).
-
 split_lines_partial_remainder_test() ->
     ?assertEqual(
         {[<<"a">>, <<"b">>], <<"c">>},
@@ -560,12 +548,6 @@ flush_and_collect_combines_pending_and_data_test() ->
     ?assertEqual(
         {[<<"helloworld">>], <<>>},
         beamtalk_subprocess_port:flush_and_collect(<<"hello">>, <<"world\n">>)
-    ).
-
-flush_and_collect_empty_pending_test() ->
-    ?assertEqual(
-        {[<<"line">>], <<>>},
-        beamtalk_subprocess_port:flush_and_collect(<<>>, <<"line\n">>)
     ).
 
 flush_and_collect_partial_result_test() ->

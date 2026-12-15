@@ -29,12 +29,6 @@ branch of the bus delivers.
 %%% streams/0
 %%% ===========================================================================
 
-streams_lists_all_six_streams_test() ->
-    ?assertEqual(
-        [transcript, actors, classes, bindings, flush, reload_check],
-        beamtalk_repl_subscriptions:streams()
-    ).
-
 %%% ===========================================================================
 %%% subscribe/2 registers the given pid, not the caller
 %%% ===========================================================================

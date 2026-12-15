@@ -476,18 +476,12 @@ fn test_cascade_receiver_checks_see_the_cascade_target() {
         ),
         1
     );
-    // The type-aware argument checks use the cascade target's type, not the
+    // The `at:` argument check (the type checker's, since BT-6328) uses the cascade target's type, not the
     // first send's result: `at:` on the String is checked, and `at:` on the
     // Dictionary is not, even though its first `at:` answers a String.
+    assert_eq!(count("\"abc\" size; at: #k", "Argument 1 of 'at:'"), 1);
     assert_eq!(
-        count("\"abc\" size; at: #k", "expects an integer argument"),
-        1
-    );
-    assert_eq!(
-        count(
-            "#{#a => \"x\"} at: #a; at: #b",
-            "expects an integer argument"
-        ),
+        count("#{#a => \"x\"} at: #a; at: #b", "Argument 1 of 'at:'"),
         0
     );
 }
@@ -511,7 +505,8 @@ fn test_method_validators_run_on_class_side_methods() {
             "[:y | true] whileTrue: [nil]",
             "expects its receiver to be a block",
         ),
-        ("\"abc\" at: #k", "expects an integer argument"),
+        // The type checker's `at:` argument check (BT-6328), run on class-side methods.
+        ("\"abc\" at: #k", "Argument 1 of 'at:'"),
         ("Integer new", "Cannot instantiate primitive class"),
     ];
     for (body, needle) in cases {
@@ -624,4 +619,31 @@ fn test_method_bodies_do_not_see_top_level_bindings() {
         "{:?}",
         top.diagnostics
     );
+}
+
+#[test]
+fn test_literal_argument_mismatch_is_reported_once_by_the_type_checker() {
+    // BT-6328: the literal-argument validators are gone, so one mistake gives
+    // one diagnostic, from the type checker, at its severity (a warning).
+    for body in [
+        "\"abc\" startsWith: 42",
+        "\"abc\" repeat: \"z\"",
+        "#(1, 2, 3) take: \"x\"",
+        "#(1, 2, 3) at: \"k\"",
+    ] {
+        let src = format!("Object subclass: Lit\n  run => {body}\n");
+        let analysed = analyse(&crate::test_helpers::test_support::parse_bt(&src));
+        let diags = &analysed.diagnostics;
+        assert_eq!(diags.len(), 1, "{body}: {diags:#?}");
+        assert!(
+            diags[0].message.starts_with("Argument 1 of"),
+            "{body}: {}",
+            diags[0].message
+        );
+        assert_eq!(
+            diags[0].severity,
+            crate::source_analysis::Severity::Warning,
+            "{body}"
+        );
+    }
 }

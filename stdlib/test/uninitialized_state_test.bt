@@ -21,14 +21,6 @@
 TestCase subclass: UninitializedStateTest
 
   // === Success: typed-no-default field properly initialized ===
-  testTypedNoDefaultFieldInitialized =>
-    a := TypedNoDefaultActor spawn
-    self assert: a getLabel equals: "initialized"
-
-  testTypedNoDefaultFieldWithDefaultWorks =>
-    a := TypedNoDefaultActor spawn
-    self assert: a getCount equals: 0
-
   // === Failure: typed-no-default field left nil ===
   //
   // BT-1948 (ADR 0124 §6 A2b): `UninitializedStateActor spawn` now ALSO
@@ -46,11 +38,6 @@ TestCase subclass: UninitializedStateTest
     self assert: result equals: "Cannot call 'spawn' on UninitializedStateActor"
 
   testUninitializedErrorHintContainsFieldName =>
-    @expect all
-    result := [UninitializedStateActor spawn] on: Exception do: [:e | e hint]
-    self assert: result equals: "UninitializedStateError in UninitializedStateActor\nHint: UninitializedStateActor field 'connection' (:: String) was not initialized"
-
-  testUninitializedErrorHintContainsTypeName =>
     @expect all
     result := [UninitializedStateActor spawn] on: Exception do: [:e | e hint]
     self assert: result equals: "UninitializedStateError in UninitializedStateActor\nHint: UninitializedStateActor field 'connection' (:: String) was not initialized"

@@ -125,6 +125,7 @@ fn set_param_types_resolves_generic_annotation() {
     // Parameter annotated as :: Result(Integer, Error) should be Known("Result")
     // with type_args
     let params = vec![ParameterDefinition {
+        recovered: false,
         name: ident("r"),
         type_annotation: Some(TypeAnnotation::Generic {
             base: ident("Result"),

@@ -274,7 +274,12 @@ impl Scope {
             .expect("levels should never be empty")
             .variables
             .values()
-            .filter(|b| b.kind == BindingKind::Parameter && !b.used && !b.name.starts_with('_'))
+            .filter(|b| {
+                b.kind == BindingKind::Parameter
+                    && !b.used
+                    && !b.name.starts_with('_')
+                    && b.name != crate::ast::Identifier::RECOVERY_NAME
+            })
             .collect()
     }
 }
@@ -501,6 +506,23 @@ mod tests {
         assert_eq!(names.len(), 2);
         assert!(names.contains(&"x"));
         assert!(names.contains(&"y"));
+    }
+
+    #[test]
+    fn unused_params_never_reports_a_recovery_node() {
+        let mut scope = Scope::new();
+        scope.define(
+            crate::ast::Identifier::RECOVERY_NAME,
+            test_span(),
+            BindingKind::Parameter,
+        );
+        scope.define("real", test_span(), BindingKind::Parameter);
+        let names: Vec<&str> = scope
+            .unused_params()
+            .iter()
+            .map(|b| b.name.as_str())
+            .collect();
+        assert_eq!(names, ["real"]);
     }
 
     #[test]

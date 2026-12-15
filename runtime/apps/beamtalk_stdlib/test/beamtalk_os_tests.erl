@@ -68,9 +68,6 @@ run_type_error_atom_test() ->
 run_timeout_returns_stdout_test() ->
     ?assertEqual({beamtalk_string, <<"hi">>}, beamtalk_os:run(<<"echo hi">>, 5000)).
 
-run_timeout_ffi_shim_test() ->
-    ?assertEqual({beamtalk_string, <<"hi">>}, beamtalk_os:run(<<"echo hi">>, 5000)).
-
 %%% ============================================================================
 %%% run:timeout: — type errors
 %%% ============================================================================

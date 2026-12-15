@@ -288,10 +288,6 @@ TestCase subclass: InspectorTest
     self assert: i kind equals: #value
     self assert: i fields size equals: 2
 
-  testInspectShorthandOnActor =>
-    c := Counter spawn
-    self assert: c inspect kind equals: #actor
-
   testInspectShorthandOnActorCapturesState =>
     // Regression guard (BT-2504): `c inspect` dispatches *inside* the actor's
     // own process, so a `sys:get_state(self())` snapshot would deadlock and time

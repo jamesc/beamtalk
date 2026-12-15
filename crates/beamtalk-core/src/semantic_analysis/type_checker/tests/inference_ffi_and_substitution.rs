@@ -317,6 +317,7 @@ fn set_param_types_untyped() {
 #[test]
 fn set_param_types_typed() {
     let params = vec![ParameterDefinition {
+        recovered: false,
         name: ident("x"),
         type_annotation: Some(TypeAnnotation::Simple(ident("Integer"))),
     }];
@@ -338,6 +339,7 @@ fn set_param_types_typed() {
 fn set_param_types_mixed() {
     let params = vec![
         ParameterDefinition {
+            recovered: false,
             name: ident("x"),
             type_annotation: Some(TypeAnnotation::Simple(ident("String"))),
         },

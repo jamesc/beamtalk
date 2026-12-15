@@ -104,6 +104,7 @@ mod bt6064_compat_differential;
 mod bt6313_assignable;
 mod bt6313_assignable_snapshot;
 mod bt6314_variant_flows;
+mod bt6328_literal_arg_mismatch;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;

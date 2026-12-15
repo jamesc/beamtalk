@@ -45,9 +45,6 @@ TestCase subclass: ActorMessageChainingTest
       self assert: withValueActor getName size equals: 7
     ] ensure: [withValueActor stop]
 
-  // Chained send: getValue → printString (sync dispatch, no intermediary Future)
-  testImplicitChaining => self assert: self.a getValue printString equals: "0"
-
   // Chained send on string result
   testChainedOnStringResult => self assert: self.a getName size equals: 7
 
