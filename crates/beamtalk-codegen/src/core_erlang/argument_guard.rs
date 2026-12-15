@@ -77,7 +77,13 @@ fn parse_allowlist(text: &str) -> impl Iterator<Item = (&str, GuardScope)> {
             let name = words.next().unwrap_or("");
             match words.next() {
                 None => (name, GuardScope::All),
-                Some("block-only") => (name, GuardScope::BlockOnly),
+                Some("block-only") => {
+                    assert!(
+                        words.next().is_none(),
+                        "argument_guard_classes.txt: unexpected text after the scope of `{name}`"
+                    );
+                    (name, GuardScope::BlockOnly)
+                }
                 Some(other) => panic!("argument_guard_classes.txt: unknown scope `{other}`"),
             }
         })

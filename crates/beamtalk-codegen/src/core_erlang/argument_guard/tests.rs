@@ -5,8 +5,9 @@
 //!
 //! The prologue is emitted from the method-head emitters, outside `ThreadedIr`,
 //! so ADR 0111's `verify()` does not see it; this module is its own check. The
-//! shipped allowlist is not the subject here: the tests do not depend on it, so each installs a
-//! test class with [`fault::with_argument_guard_classes`].
+//! shipped allowlist is not the subject here: the `.core` tests do not depend on it, so each
+//! installs a test class with [`fault::with_argument_guard_classes`]. The two
+//! scope tests at the end read the shipped file on purpose: they pin its grammar.
 //!
 //! * `.core` shape: a prologue is a chain of `case`s over total tests, each
 //!   failing arm one `raise_arg_type/6`, and **removing exactly that text gives
@@ -647,4 +648,10 @@ fn the_allowlist_grammar_is_a_class_with_an_optional_block_only() {
             ("C", GuardScope::All)
         ]
     );
+}
+
+#[test]
+#[should_panic(expected = "unexpected text after the scope")]
+fn text_after_the_scope_word_is_rejected() {
+    let _ = parse_allowlist("List block-only typo\n").count();
 }

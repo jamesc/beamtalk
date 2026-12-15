@@ -272,7 +272,8 @@ def migrated_classes():
     lines = (ln.split("#")[0].strip() for ln in ALLOWLIST.read_text().splitlines())
     entries = [ln.split() for ln in lines if ln]
     for words in entries:
-        # Mirror `parse_allowlist` (argument_guard.rs): an unknown scope word is an error there.
+        # Checks the grammar of argument_guard_classes.txt; `parse_allowlist` (argument_guard.rs)
+        # rejects the same lines, and its test parses the shipped file.
         assert len(words) == 1 or words[1:] == ["block-only"], f"unknown allowlist scope: {words}"
     return {words[0] for words in entries}
 
