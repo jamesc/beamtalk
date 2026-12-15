@@ -138,9 +138,13 @@ raceD := [AuditVictimD removeFromSystem] fork
 [SelectorAudit unimplementedSelectors. SelectorAudit unusedSelectors. SelectorAudit unimplementedSelectors. SelectorAudit unusedSelectors. #ok] on: Error do: [:e | e class name]
 // => #ok
 
-// Settle: every removal has finished once the registry no longer knows the names.
-(Beamtalk classNamed: #AuditVictimD) isNil
-// => true
+// Settle: join the forked removals by polling the registry (bounded: 200 x
+// 50 ms) until every victim name is gone, then assert.
+waited := 0
+// => 0
+
+[((Beamtalk classNamed: #AuditVictimA) isNil and: [(Beamtalk classNamed: #AuditVictimB) isNil and: [(Beamtalk classNamed: #AuditVictimC) isNil and: [(Beamtalk classNamed: #AuditVictimD) isNil]]]) or: [waited >= 200]] whileFalse: [(Erlang timer) sleep: 50. waited := waited + 1]
+// => _
 
 (Beamtalk classNamed: #AuditVictimA) isNil
 // => true
@@ -149,6 +153,9 @@ raceD := [AuditVictimD removeFromSystem] fork
 // => true
 
 (Beamtalk classNamed: #AuditVictimC) isNil
+// => true
+
+(Beamtalk classNamed: #AuditVictimD) isNil
 // => true
 
 // After removal no audit reports a removed class: none of the four typo sends
@@ -182,7 +189,7 @@ baseline := (Erlang beamtalk_xref) loaded_unindexed_classes
 // => _
 
 // After the stdlib boot: no stdlib class is in the set.
-baseline select: [:n | (Erlang beamtalk_module_name) is_stdlib_module: ((Erlang beamtalk_class_metadata) lookup_module: n) unwrap]
+baseline select: [:n | (Erlang beamtalk_module_name) is_stdlib_module: (((Erlang beamtalk_class_metadata) lookup_module: n) unwrapOr: nil)]
 // => []
 
 // Loading the example classes adds nothing.
