@@ -1,0 +1,12 @@
+# The binaries a beamtalk release ships in bin/, one per line (BT-6334).
+#
+# The one source. Readers: scripts/ci/just_recipes.py (`install`, `dist`, `pack-build`),
+# `just uninstall`, `just test-install`. scripts/install.sh cannot read a repo file
+# (users download it alone), so it carries `OWNED_BINS`, and
+# `just check-release-binaries` fails when that line differs from this file.
+# scripts/ci/package-release.sh lists none: it packs what `just dist` laid out.
+beamtalk
+beamtalk-compiler-port
+beamtalk-lsp
+beamtalk-mcp
+beamtalk-exec
