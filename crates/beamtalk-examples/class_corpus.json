@@ -841,6 +841,7 @@
     "doc": "Behaviour — Abstract superclass of all class-describing objects.\n\nProvides method dictionary access, hierarchy queries, and instance\ncreation protocol for class objects. Every class (Counter, Integer,\nActor subclasses, etc.) is an instance of Class, which inherits\nfrom Behaviour.\n\nIn Smalltalk terms, Behaviour defines the protocol shared by Class\nand Metaclass. In Beamtalk, class objects dispatch to Behaviour\nmethods via the class-side fallback chain.\n\nAll Behaviour methods are sealed — users cannot override the class\nprotocol. This limits the blast radius of class protocol changes.\n\n## Examples\n```beamtalk\nCounter superclass             // => Actor\nCounter subclasses             // => #()\nCounter canUnderstand: #class  // => true\nCounter methods                // => #(#count, #increment)\n```",
     "methods": [
       "name",
+      "liveName",
       ">>",
       "superclass",
       "allSuperclasses",
@@ -889,6 +890,11 @@
         "selector": "name",
         "signature": "name",
         "doc": "Return the name of the receiver (class or metaclass) as a Symbol.\n\nDeclared on `Behaviour` so registry walks that hold the abstract\n`Behaviour` type (e.g. `SystemNavigation allClasses`, `superclassChain`)\ncan read the name without a dnu suppression. `Class` inherits this\ndirectly; `Metaclass` overrides it to append ` class` (e.g.\n`#'Integer class'`). The `className` primitive resolves the name for\nany class object.\n\n## Examples\n```beamtalk\nCounter name   // => #Counter\nInteger name   // => #Integer\n```"
+      },
+      {
+        "selector": "liveName",
+        "signature": "liveName",
+        "doc": "Return the registered name of the receiver's class, or `nil` once that\nclass has been removed from the system.\n\nUnlike `name`, this never sends a message to the class process, so it\ncannot exit `noproc` on a removed class, and it answers `nil` for a class\nobject that lives on another node. A metaclass answers the name of its\nclass (without ` class`). Use it to test whether a class is still live.\n\n## Examples\n```beamtalk\nInteger liveName         // => #Integer\nInteger class liveName   // => #Integer\n```"
       },
       {
         "selector": ">>",

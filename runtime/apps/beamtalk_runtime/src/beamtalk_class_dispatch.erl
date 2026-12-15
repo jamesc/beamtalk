@@ -259,6 +259,17 @@ class_send_plain(ClassPid, 'spawnWith:', [Map], Timeout) ->
     class_send_with_recovery(ClassPid, 'spawnWith:', fun(P) ->
         unwrap_class_call(instantiation_call(P, {spawn, [Map]}, 'spawnWith:', Timeout))
     end);
+%% BT-6291: `Behaviour liveName` answers from the pid's reverse-index row and
+%% never reaches the class process, so it must not take the generic route
+%% below: a removed class has no process to answer, and that route would raise
+%% `class_not_found` (or restart a crashed one) instead of answering `nil`. Like
+%% the instantiation selectors above, it keeps this routing whatever a class
+%% declares (`liveName` is `sealed` on `Behaviour`).
+class_send_plain(ClassPid, 'liveName', [], _Timeout) ->
+    case beamtalk_object_class_read:class_name_or_undefined(ClassPid) of
+        undefined -> nil;
+        Name -> Name
+    end;
 %% ADR 0032 Phase 2: 8 of the originally planned 12 hardcoded selector
 %% clauses were removed here (methods, superclass, class_name, module_name,
 %% printString, class, subclasses, allSubclasses); they now dispatch through the
