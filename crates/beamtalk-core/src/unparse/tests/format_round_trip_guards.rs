@@ -9,7 +9,9 @@
 //! corpus walk, the pinned skips, the report) plus cheap checks that run on
 //! every PR: the guard rules on in-memory inputs, and a parse-only pass over
 //! the corpus, so a PR that adds an unparsable `.bt` file without pinning
-//! it fails on the PR rather than on main after merge. This module's name
+//! it fails on the PR rather than on main after merge. The `next`-layout
+//! corpus checks (BT-6304) also live here, so they run on every PR (a pass
+//! over the corpus takes seconds). This module's name
 //! deliberately avoids the slow tier's `_corpus` test filter.
 //!
 //! Only the parity-case DSL files (`*.parity.bt`, which share the `.bt`
@@ -310,10 +312,13 @@ fn a_stale_pin_fails() {
 }
 
 /// BT-6304: the `next` layout meets the same invariant over the same corpus
-/// (same AST and comments, second pass identical). Runs in the fast tier (this module's name avoids the `_corpus` filter) and is kept green by every step
+/// (same AST and comments, second pass identical). Kept green by every step
 /// of the formatter layout series (BT-6303).
+///
+/// The name avoids `_corpus`: the slow tier's `corpus_tests` filter matches
+/// the whole test path, so a `_corpus` name would leave the fast tier.
 #[test]
-fn next_layout_round_trips_every_corpus_file() {
+fn next_layout_round_trips_every_file() {
     let sources = corpus_sources();
     let report = round_trip_report(
         &sources,
