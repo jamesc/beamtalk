@@ -86,9 +86,25 @@ fn words(text: &str) -> Vec<String> {
     words
 }
 
+/// Whether `word`, placed first on a line, would make that line something
+/// other than text: a list marker, a heading, a table row, a code fence, an
+/// `@expect` or a `<!--` marker. Such a word is kept on the previous line
+/// instead, so a wrap never changes what a line means, and a second pass
+/// reads the same paragraph.
+fn would_start_syntax(word: &str) -> bool {
+    let list_marker = word == "-"
+        || word == "*"
+        || (word.len() > 1
+            && word.ends_with('.')
+            && word[..word.len() - 1].chars().all(|c| c.is_ascii_digit()));
+    list_marker || is_never_touched(word, false)
+}
+
 /// Fills `words` greedily into lines of at most `width` columns, the first
 /// line prefixed by `first` and every other by `rest`. A word longer than a
-/// line stays on a line of its own.
+/// line stays on a line of its own. A word that would turn a continuation
+/// line into syntax ([`would_start_syntax`]) stays on the line before it,
+/// and a word that would put a `// =>` on a line waits for the next one.
 fn fill(words: &[String], first: &str, rest: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
@@ -98,9 +114,13 @@ fn fill(words: &[String], first: &str, rest: &str, width: usize) -> Vec<String> 
         if !has_word {
             current = format!("{prefix}{word}");
             has_word = true;
-        } else if current.chars().count() + 1 + word.chars().count() <= width {
-            current.push(' ');
-            current.push_str(word);
+            continue;
+        }
+        let joined = format!("{current} {word}");
+        let fits = joined.chars().count() <= width;
+        let makes_example = joined.contains("// =>") && !current.contains("// =>");
+        if (fits && !makes_example) || would_start_syntax(word) {
+            current = joined;
         } else {
             lines.push(std::mem::take(&mut current));
             current = format!("{rest}{word}");
@@ -278,6 +298,32 @@ mod tests {
             run(text, 22),
             "  aaaa bbbb cccc dddd\n  eeee ffff gggg\nhhhh"
         );
+    }
+
+    #[test]
+    fn a_word_that_would_start_syntax_stays_on_the_previous_line() {
+        for word in [
+            "-", "*", "3.", "12.", "#", "#hash", "|", "```", "@expect", "<!--",
+        ] {
+            let text = format!("aaaa bbbb cccc dddd {word} eeee ffff gggg");
+            let out = run(&text, 20);
+            assert!(
+                !out.lines()
+                    .any(|l| l.starts_with(word) && l.len() == l.trim_start().len()),
+                "{word}: {out}"
+            );
+            assert!(out.contains(&format!("dddd {word}")), "{word}: {out}");
+            // Nothing the first pass produced is read differently by the second.
+            assert_eq!(run(&out, 20), out, "{word}");
+        }
+    }
+
+    #[test]
+    fn a_wrap_never_makes_an_example_line() {
+        let text = "aaaa bbbb cccc dddd eeee ffff //\n=> gggg";
+        let out = run(text, 24);
+        assert!(!out.contains("// =>"), "{out}");
+        assert_eq!(run(&out, 24), out);
     }
 
     #[test]
