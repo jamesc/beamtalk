@@ -19,12 +19,21 @@ A flush also outlives a client that dies mid-call: the node runs the op to
 the end, so an MCP server killed during `flush` hands its caller a cut-off
 call while the node is still between the staging write and the rename
 (BT-5648). So a target inside the workspace's project is staged in the
-project's `_build/flush-staging/`, not next to it: the same filesystem, so the
-commit is still one atomic rename, but never in `src/`. The target's own
-directory is the fallback: for a target outside the project, a workspace with
-no project, a `_build` on another device than the project (checked once, at
-start), or a staging directory that cannot be created or written. A commit
-that still meets `exdev` stages again next to the target and renames that.
+project's `_build/flush-staging/`, not next to it: normally the same
+filesystem, so the commit is one atomic rename, and never in `src/`.
+
+**No fallback into the source tree (BT-6282).** A hard kill (Windows has no
+SIGTERM: the harness's kill is `TerminateProcess`) runs no cleanup, so the
+only way no temporary file is left in `src/` is that none is ever put there.
+A target inside the project is therefore staged under `_build/` or the flush
+fails (`{error, {write, _}}`, its entries stay pending and the next flush
+writes them); it is never staged beside the target because the staging
+directory could not be created or written, or because a device check said
+`_build` is elsewhere. Only a workspace with no project, and a target outside
+the project, stage beside the target. A commit that meets `exdev` (a `_build`
+that really is on another volume) stages again next to the target and
+renames that at once; that is the one window where a file is in the target's
+directory, and it is as long as one `write` and one `rename`.
 A `beamtalk clean` that deletes `_build` between the staging write and the
 rename makes that flush fail with `rename_failed`; its entries stay pending
 and the next flush writes them.
@@ -63,7 +72,6 @@ With no server running (a unit test calling the flush modules directly),
 
 -behaviour(gen_server).
 
--include_lib("kernel/include/file.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 -export([
@@ -116,19 +124,14 @@ the staging path for `commit/2` or `discard/1`. Refused with
 -spec stage(string(), iodata()) -> {ok, string()} | {error, {write, term()}}.
 stage(Path, Data) ->
     case staging_name(Path) of
-        Path ->
+        beside ->
             stage_as(beamtalk_workspace_file:temp_path(Path), Path, Data);
-        Name ->
-            %% A staging directory that refuses the write (a `_build` another
-            %% user owns, say) must not fail a flush that would work in place.
-            case stage_as(beamtalk_workspace_file:temp_path(Name), Path, Data) of
-                {error, {write, workspace_stopping}} = Stopping ->
-                    Stopping;
-                {error, {write, _}} ->
-                    stage_as(beamtalk_workspace_file:temp_path(Path), Path, Data);
-                Ok ->
-                    Ok
-            end
+        {ok, Name} ->
+            %% No retry beside the target when this write fails (BT-6282): a
+            %% file in `src/` is exactly what a hard kill leaves behind.
+            stage_as(beamtalk_workspace_file:temp_path(Name), Path, Data);
+        {error, Reason} ->
+            {error, {write, Reason}}
     end.
 
 -spec stage_as(string(), string(), iodata()) -> {ok, string()} | {error, {write, term()}}.
@@ -272,22 +275,28 @@ terminate(_Reason, _State) ->
 
 %%% Internal
 
-%% The name `temp_path/1` is built from: `<staging dir>/<basename>` for a
-%% target inside the project, so the staging file is never in the source tree
-%% (BT-5648: a flush outlives a client that dies mid-call, and that client, or
-%% a `git add -A`, must not find `src/<file>.bt-staging.*.tmp`); else `Path`
-%% itself, staging next to the target as before. The directory is created
-%% here; if it cannot be, the file is staged next to the target.
--spec staging_name(string()) -> string().
+%% Where `temp_path/1` builds the staging name: `{ok, <staging dir>/<basename>}`
+%% for a target inside the project, so the staging file is never in the source
+%% tree (BT-5648: a flush outlives a client that dies mid-call, and that
+%% client, or a `git add -A`, must not find `src/<file>.bt-staging.*.tmp`);
+%% `beside` for a target the project does not own (or no project), staged next
+%% to itself; `{error, _}` when a project target's staging directory cannot be
+%% created. Never `beside` for a project target (BT-6282).
+-spec staging_name(string()) -> {ok, string()} | beside | {error, term()}.
 staging_name(Path) ->
     case staging_root() of
         {ok, Root, Dir} ->
-            case in_project(Root, Path) andalso filelib:ensure_path(Dir) =:= ok of
-                true -> filename:join(Dir, filename:basename(Path));
-                false -> Path
+            case in_project(Root, Path) of
+                true ->
+                    case filelib:ensure_path(Dir) of
+                        ok -> {ok, filename:join(Dir, filename:basename(Path))};
+                        {error, Reason} -> {error, {staging_dir, Reason}}
+                    end;
+                false ->
+                    beside
             end;
         none ->
-            Path
+            beside
     end.
 
 %% Is `Path` in the project at `Root`? Lexically (`path_inside/2`), or, when
@@ -297,14 +306,13 @@ staging_name(Path) ->
 %% equate (a Windows 8.3 short name such as `RUNNER~1` against the long one)
 %% must not send the staging file into `src/`, where a hard kill (Windows
 %% `taskkill /F` runs no SIGTERM handler) leaves it behind (BT-5878). A marker,
-%% not an inode: OTP reports inode 0 on Windows. The target's directory must be
-%% on the project's device (the staging directory was checked against it at start),
-%% or the commit could not be one rename.
+%% not an inode: OTP reports inode 0 on Windows. No device check: a device
+%% number is not reliable on every platform, and a wrong "other device" would
+%% send a project target into `src/` (BT-6282); `commit/2` handles `exdev`.
 -spec in_project(string(), string()) -> boolean().
 in_project(Root, Path) ->
     beamtalk_workspace_file:path_inside(Root, Path) orelse
         (not lists:member("..", filename:split(Path)) andalso
-            same_device(filename:dirname(Path), Root) andalso
             marked_project(Root, filename:dirname(Path))).
 
 %% `has_marker_above/2` after making sure the marker exists. `_build` is not
@@ -375,38 +383,30 @@ root_token() ->
         error:badarg -> undefined
     end.
 
-%% Record the project's staging directory, if it can serve: it exists (or can
-%% be made) on the project's own device, so a commit is one rename. Leftovers
-%% of a SIGKILLed node are swept now, while no flush can own them.
+%% Record the project's staging directory. It is recorded even when it cannot
+%% be created now: `stage/2` then fails the flush rather than staging in
+%% `src/` (BT-6282), and it is made again at each stage (`beamtalk clean` may
+%% delete `_build`). Leftovers of a SIGKILLed node are swept now, while no
+%% flush can own them.
 -spec set_staging_root(binary() | string() | undefined) -> ok.
 set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root =/= [] ->
     RootStr = unicode:characters_to_list(Root),
     Dir = staging_dir(RootStr),
-    case filelib:ensure_path(Dir) =:= ok andalso same_device(RootStr, Dir) of
-        true ->
-            _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir),
-            Token = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
-            %% Best effort: without the marker only the lexical check applies.
-            _ = file:write_file(marker_file(RootStr), Token),
-            true = ets:insert(?TABLE, {?ROOT_KEY, RootStr, Dir, Token}),
-            ok;
-        false ->
-            ?LOG_INFO("Flush staging falls back to each file's own directory", #{
-                staging_dir => Dir
-            }),
-            ok
-    end;
+    case filelib:ensure_path(Dir) of
+        ok ->
+            _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir);
+        {error, Reason} ->
+            ?LOG_WARNING("Flush staging directory cannot be created; flushes will fail", #{
+                staging_dir => Dir, reason => Reason
+            })
+    end,
+    Token = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
+    %% Best effort: without the marker only the lexical check applies.
+    _ = file:write_file(marker_file(RootStr), Token),
+    true = ets:insert(?TABLE, {?ROOT_KEY, RootStr, Dir, Token}),
+    ok;
 set_staging_root(_None) ->
     ok.
-
--spec same_device(string(), string()) -> boolean().
-same_device(A, B) ->
-    case {file:read_file_info(A), file:read_file_info(B)} of
-        {{ok, InfoA}, {ok, InfoB}} ->
-            InfoA#file_info.major_device =:= InfoB#file_info.major_device;
-        _ ->
-            false
-    end.
 
 %% After a commit through the project's staging directory, sweep it of
 %% leftovers old enough that no live flush can own them.
