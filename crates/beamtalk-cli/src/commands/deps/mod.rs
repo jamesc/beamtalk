@@ -763,6 +763,16 @@ pub(crate) mod test_support {
         fs::write(dir.join("beamtalk.toml"), content).unwrap();
     }
 
+    /// The `HEAD` commit SHA of the git repository at `dir`.
+    pub fn get_git_sha(dir: &std::path::Path) -> String {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
     /// Create `dir/src/<filename>` with the given content.
     pub fn write_source(dir: &std::path::Path, filename: &str, content: &str) {
         let src_dir = dir.join("src");
