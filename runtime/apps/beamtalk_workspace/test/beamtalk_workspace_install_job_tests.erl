@@ -23,6 +23,7 @@ job_test_() ->
         fun a_killed_caller_does_not_stop_the_job/1,
         fun a_raise_comes_back_unchanged/1,
         fun only_the_group_leader_reaches_the_job/1,
+        fun changelog_warnings_are_dropped_when_the_caller_is_not_collecting/1,
         fun changelog_warnings_come_back/1,
         fun a_nested_edit_runs_inline/1,
         fun a_class_process_runs_inline_and_refuses_its_own_class/1,
@@ -139,8 +140,7 @@ a_raise_comes_back_unchanged(_) ->
     end.
 
 %% White-box: plants the process-dictionary keys an install used to read from its
-%% caller (author stamp and kind, session metadata and id, propagated author, the
-%% warnings marker) to pin that none reaches the job (ADR 0157: the author is an
+%% caller (author stamp and kind, session metadata and id, propagated author) to pin that none reaches the job (ADR 0157: the author is an
 %% argument the edit's body closes over); only the group leader does.
 only_the_group_leader_reaches_the_job(_) ->
     fun() ->
@@ -149,8 +149,7 @@ only_the_group_leader_reaches_the_job(_) ->
             '$beamtalk_author_kind',
             beamtalk_session_meta,
             beamtalk_session_id,
-            '$beamtalk_propagated_author',
-            '$beamtalk_changelog_eval'
+            '$beamtalk_propagated_author'
         ],
         Stamped = [{K, {stamp, K}} || K <- Keys],
         [erlang:put(K, V) || {K, V} <- Stamped],
@@ -169,6 +168,16 @@ only_the_group_leader_reaches_the_job(_) ->
             GroupLeader ! stop,
             [erlang:erase(K) || K <- Keys]
         end
+    end.
+
+%% A caller that is not collecting gets no warnings queued: the job's own
+%% collector is not the caller's marker.
+changelog_warnings_are_dropped_when_the_caller_is_not_collecting(_) ->
+    fun() ->
+        run_edit(fun() ->
+            ok = beamtalk_refactor_support:note_changelog_result({warning, <<"one">>})
+        end),
+        ?assertEqual([], beamtalk_refactor_support:take_changelog_warnings())
     end.
 
 changelog_warnings_come_back(_) ->
