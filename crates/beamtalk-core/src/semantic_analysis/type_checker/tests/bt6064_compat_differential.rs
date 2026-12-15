@@ -41,10 +41,10 @@
 //!   rules agree the reference is a faithful port; where they disagree the
 //!   disagreement is the finding.
 //!
-//! The prototype adapter used by the cost measurement (`bt6064_cost`) lives
-//! here too: it routes `is_type_compatible` through parse-at-boundary + the
-//! reference via a thread-local hook that is **not** committed to the checker
-//! (see the spec § 6).
+//! The cost measurement (`bt6064_cost_*`) uses a `cfg(test)` hook in
+//! `compat.rs` (`COMPAT_HOOK`) that answers `is_type_compatible` through
+//! parse-at-boundary + [`ref_assignable`]; it is unset by default and changes
+//! no rule (spec § 6).
 
 // A report-only dev tool: the reference spells each rule out arm by arm so it
 // reads against the spec, and the timing arithmetic is on small counts.
@@ -52,13 +52,16 @@
     clippy::cast_precision_loss,
     clippy::match_same_arms,
     clippy::too_many_lines,
-    clippy::unnested_or_patterns
+    clippy::unnested_or_patterns,
+    clippy::many_single_char_names
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+use super::super::diagnostic_facts::ClassObjectType;
 use super::common::*;
+use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::corpus_test_support::{
@@ -601,96 +604,380 @@ fn record(groups: &mut BTreeMap<String, Group>, key: String, a: &str, e: &str, p
     }
 }
 
-#[test]
-#[ignore = "BT-6064 report-only differential; run with --ignored --nocapture"]
-fn bt6064_string_vs_structured_differential() {
-    let h = ClassHierarchy::with_builtins();
-    let universe = universe(&h);
-    let origins: Vec<u8> = universe.iter().map(|(_, o)| *o).collect();
-    let (texts, origins): (Vec<String>, Vec<u8>) = universe
-        .into_iter()
-        .map(|(t, _)| t)
-        .zip(origins)
-        .filter(|(t, _)| !t.starts_with("#{") || to_structured(t, &h).contains_shape())
-        .unzip();
-    let cap: usize = std::env::var("BT6064_MAX_TYPES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(usize::MAX);
-    let texts: Vec<String> = texts.into_iter().take(cap).collect();
-    let origins: Vec<u8> = origins.into_iter().take(texts.len()).collect();
-    let structured: Vec<InferredType> = texts.iter().map(|t| to_structured(t, &h)).collect();
-    let registry = ProtocolRegistry::new();
+type Modes = BTreeMap<&'static str, (usize, BTreeMap<String, Group>)>;
 
+/// A coarse kind of a structured type, for the group keys of the modes whose
+/// cause is not one of D1–D13 (rules the string entry points do not have).
+fn kind(t: &InferredType, h: &ClassHierarchy) -> &'static str {
+    match t {
+        InferredType::Known {
+            class_name,
+            type_args,
+            ..
+        } => {
+            if is_singleton(class_name) {
+                "singleton"
+            } else if is_type_var_placeholder(class_name, h) {
+                "typevar"
+            } else if !type_args.is_empty() {
+                "generic"
+            } else if !h.has_class(class_name) {
+                "unknown-class"
+            } else {
+                "class"
+            }
+        }
+        InferredType::Union { .. } => "union",
+        InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => "metatype",
+        InferredType::Shape { .. } => "shape",
+        InferredType::Dynamic(_) => "dynamic",
+        InferredType::Never => "never",
+        InferredType::Negation { .. } => "negation",
+        InferredType::Intersection { .. } => "intersection",
+    }
+}
+
+fn note(modes: &mut Modes, mode: &'static str, key: String, a: &str, e: &str, production: bool) {
+    let entry = modes.entry(mode).or_default();
+    entry.0 += 1;
+    record(&mut entry.1, key, a, e, production);
+}
+
+/// The class a type's instances belong to: the class itself, `Dictionary` for
+/// a map shape, `Class` for a class object.
+fn nominal(t: &InferredType) -> Option<&str> {
+    match t {
+        InferredType::Known { class_name, .. } => Some(class_name),
+        InferredType::Shape { .. } => Some("Dictionary"),
+        InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => Some("Class"),
+        _ => None,
+    }
+}
+
+/// `true` when `a` and `b` share no instance: unrelated classes under single
+/// inheritance, or two different singletons.
+fn disjoint(a: &InferredType, b: &InferredType, h: &ClassHierarchy) -> bool {
+    let (Some(x), Some(y)) = (nominal(a), nominal(b)) else {
+        return false;
+    };
+    match (is_singleton(x), is_singleton(y)) {
+        (true, true) => x != y,
+        (true, false) => !h.is_subclass_of("Symbol", y) && !h.is_subclass_of(y, "Symbol"),
+        (false, true) => !h.is_subclass_of("Symbol", x) && !h.is_subclass_of(x, "Symbol"),
+        (false, false) => {
+            h.has_class(x) && h.has_class(y) && !h.is_subclass_of(x, y) && !h.is_subclass_of(y, x)
+        }
+    }
+}
+
+/// Gradual values (ADR 0100): `Dynamic`, `Never`, a type variable, a class the
+/// hierarchy does not know, or a union with such a member always fit.
+fn gradual(t: &InferredType, h: &ClassHierarchy) -> bool {
+    match t {
+        InferredType::Dynamic(_) | InferredType::Never => true,
+        InferredType::Known { class_name, .. } => {
+            is_type_var_placeholder(class_name, h)
+                || (!is_singleton(class_name) && !h.has_class(class_name))
+        }
+        InferredType::Union { members, .. } => members.iter().any(|m| gradual(m, h)),
+        _ => false,
+    }
+}
+
+/// Reference arm for `Negation` / `Intersection` declared types (what
+/// `set_operator_accepts` decides), written from the type-theoretic meaning:
+/// `value <: base \ excluded` iff `value <: base` and `value` is disjoint from
+/// `excluded`; `value <: A & B` iff it fits both. Protocol members are not
+/// modelled (no registry in this universe).
+fn ref_set_operator(value: &InferredType, declared: &InferredType, h: &ClassHierarchy) -> bool {
+    if gradual(value, h) {
+        return true;
+    }
+    match declared {
+        InferredType::Negation { base, excluded, .. } => match value {
+            InferredType::Union { members, .. } => {
+                members.iter().all(|m| ref_set_operator(m, declared, h))
+            }
+            InferredType::Dynamic(_) | InferredType::Never => true,
+            _ => ref_assignable(value, base, h, true) && disjoint(value, excluded, h),
+        },
+        InferredType::Intersection { members, .. } => {
+            members.iter().all(|m| ref_assignable(value, m, h, true))
+        }
+        InferredType::Union { members, .. } => members.iter().any(|m| {
+            if matches!(
+                m,
+                InferredType::Negation { .. } | InferredType::Intersection { .. }
+            ) {
+                ref_set_operator(value, m, h)
+            } else {
+                ref_assignable(value, m, h, true)
+            }
+        }),
+        _ => ref_assignable(value, declared, h, true),
+    }
+}
+
+/// Reference arm for a class object `C class` flowing into `declared`
+/// (`metatype_assignable_to`): some member of a union accepts it; `X class`
+/// accepts it when `C` is `X` or a subclass; any other class models the class
+/// object as `Class` (the metaclass tower); a type variable accepts it.
+/// Protocol metatypes need the registry and are not modelled.
+fn ref_class_object(class: &str, declared: &InferredType, h: &ClassHierarchy) -> bool {
+    match declared {
+        InferredType::Union { members, .. } => {
+            members.iter().any(|m| ref_class_object(class, m, h))
+        }
+        InferredType::Intersection { members, .. } => {
+            members.iter().all(|m| ref_class_object(class, m, h))
+        }
+        InferredType::Meta { class_name, .. } => h.is_subclass_of(class, class_name),
+        InferredType::Known { class_name, .. } => {
+            is_type_var_placeholder(class_name, h)
+                // the argument tower is lenient on an unknown class (a singleton is not one)
+                || (!is_singleton(class_name) && !h.has_class(class_name))
+                || h.is_subclass_of("Class", class_name)
+        }
+        InferredType::Dynamic(_) => true,
+        _ => false,
+    }
+}
+
+/// Reference for `is_return_type_refinement`: opaque shapes (type variable,
+/// `Dynamic`, protocol) are `true`; a union actual needs every member, a union
+/// expected needs some; everything else is the lenient reference rule.
+fn ref_refinement(actual: &InferredType, expected: &InferredType, h: &ClassHierarchy) -> bool {
+    // Opaque anywhere inside (the rule documents: a generic type parameter,
+    // `Self`, `Dynamic`, a protocol, a set operator).
+    fn opaque(t: &InferredType, h: &ClassHierarchy) -> bool {
+        match t {
+            InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            } => {
+                is_type_var_placeholder(class_name, h)
+                    || h.is_protocol_class(class_name)
+                    || type_args.iter().any(|a| opaque(a, h))
+            }
+            InferredType::Union { members, .. } => members.iter().any(|m| opaque(m, h)),
+            InferredType::Dynamic(_)
+            | InferredType::Negation { .. }
+            | InferredType::Intersection { .. } => true,
+            _ => false,
+        }
+    }
+    if opaque(actual, h) || opaque(expected, h) {
+        return true;
+    }
+    match (actual, expected) {
+        (InferredType::Union { members, .. }, _) => {
+            members.iter().all(|m| ref_refinement(m, expected, h))
+        }
+        (_, InferredType::Union { members, .. }) => {
+            members.iter().any(|m| ref_refinement(actual, m, h))
+        }
+        _ => ref_assignable(actual, expected, h, true),
+    }
+}
+
+/// The declared types `set_operator_accepts` is asked about, built the way the
+/// resolver builds them (`Symbol \ #north`, `Object \ Integer`, …) since
+/// `DeclaredType::parse` cannot read `\` or `&`.
+fn set_operator_declared(h: &ClassHierarchy) -> Vec<(String, InferredType)> {
+    let prov = || TypeProvenance::Inferred(Span::default());
+    let k = InferredType::known;
+    let neg = |a: InferredType, b: InferredType| InferredType::difference(&a, &b, prov(), Some(h));
+    let inter =
+        |a: InferredType, b: InferredType| InferredType::intersect(&a, &b, prov(), Some(h), None);
+    let mut out = vec![
+        (
+            "Symbol \\ #north".to_string(),
+            neg(k("Symbol"), k("#north")),
+        ),
+        (
+            "Object \\ Integer".to_string(),
+            neg(k("Object"), k("Integer")),
+        ),
+        (
+            "Number \\ Integer".to_string(),
+            neg(k("Number"), k("Integer")),
+        ),
+        (
+            "Integer & Number".to_string(),
+            inter(k("Integer"), k("Number")),
+        ),
+    ];
+    let nil = k("UndefinedObject");
+    out.push((
+        "(Symbol \\ #north) | Nil".to_string(),
+        InferredType::union_of(&[neg(k("Symbol"), k("#north")), nil]),
+    ));
+    out.retain(|(_, t)| {
+        matches!(
+            t,
+            InferredType::Negation { .. }
+                | InferredType::Intersection { .. }
+                | InferredType::Union { .. }
+        )
+    });
+    out
+}
+
+/// A handful of class names the class-object rule is asked about.
+const CLASS_OBJECTS: &[&str] = &[
+    "Integer",
+    "Object",
+    "Actor",
+    "Supervisor",
+    "Class",
+    "Number",
+    "String",
+    "Symbol",
+];
+
+/// Runs every rule over every pair of `texts` in hierarchy `h`.
+///
+/// `mode`s: the three string entry points (`is_type_compatible`,
+/// `is_assignable_to`, `is_assignable_to_with_variance`), and the other rules
+/// that decide compatibility: `is_return_type_refinement`,
+/// `type_args_compatible`, `metatype_assignable_to` (a class-object value) and
+/// `set_operator_accepts`. `shape_assignable`,
+/// `known_type_compatible_with_*` and `fits_*` are not callable from here
+/// (private or needing a registry); the migration plan covers them.
+fn run_pairs(h: &ClassHierarchy, texts: &[String], origins: &[u8], modes: &mut Modes) -> usize {
+    let structured: Vec<InferredType> = texts.iter().map(|t| to_structured(t, h)).collect();
+    let declared: Vec<DeclaredType> = texts.iter().map(|t| DeclaredType::parse(t)).collect();
+    let registry = ProtocolRegistry::new();
     let mut pairs = 0usize;
-    let mut modes: BTreeMap<&str, (usize, BTreeMap<String, Group>)> = BTreeMap::new();
-    let started = Instant::now();
     for (i, a) in texts.iter().enumerate() {
         let a_eco: ecow::EcoString = a.as_str().into();
         for (j, e) in texts.iter().enumerate() {
             pairs += 1;
             let e_eco: ecow::EcoString = e.as_str().into();
-            let results = [
+            let prod = origins[i] & PRODUCTION != 0 && origins[j] & PRODUCTION != 0;
+            let (sa, se) = (&structured[i], &structured[j]);
+            let results: [(&'static str, bool, bool); 3] = [
                 (
                     "is_type_compatible",
-                    TypeChecker::is_type_compatible(&a_eco, &e_eco, &h),
-                    ref_assignable(&structured[i], &structured[j], &h, true),
+                    TypeChecker::is_type_compatible(&a_eco, &e_eco, h),
+                    ref_assignable(sa, se, h, true),
                 ),
                 (
                     "is_assignable_to",
-                    TypeChecker::is_assignable_to(&a_eco, &e_eco, &h),
-                    ref_assignable(&structured[i], &structured[j], &h, false),
+                    TypeChecker::is_assignable_to(&a_eco, &e_eco, h),
+                    ref_assignable(sa, se, h, false),
                 ),
                 (
                     "is_assignable_to_with_variance",
-                    TypeChecker::is_assignable_to_with_variance(&a_eco, &e_eco, &h, &registry),
-                    ref_variance(&structured[i], &structured[j], &h),
+                    TypeChecker::is_assignable_to_with_variance(&a_eco, &e_eco, h, &registry),
+                    ref_variance(sa, se, h),
                 ),
             ];
             for (mode, string_says, structured_says) in results {
-                let entry = modes.entry(mode).or_default();
                 if string_says != structured_says {
-                    entry.0 += 1;
                     let key = format!(
-                        "[{mode}] {} | string={} structured={}",
-                        cause(
-                            mode != "is_type_compatible",
-                            a,
-                            e,
-                            &structured[i],
-                            &structured[j],
-                            &h
-                        ),
-                        string_says,
-                        structured_says
+                        "[{mode}] {} | string={string_says} structured={structured_says}",
+                        cause(mode != "is_type_compatible", a, e, sa, se, h)
                     );
-                    record(
-                        &mut entry.1,
+                    note(modes, mode, key, a, e, prod);
+                }
+            }
+            let others: [(&'static str, bool, bool); 2] = [
+                (
+                    "is_return_type_refinement",
+                    TypeChecker::is_return_type_refinement(&declared[i], &declared[j], h),
+                    ref_refinement(sa, se, h),
+                ),
+                (
+                    "type_args_compatible",
+                    TypeChecker::type_args_compatible(se, sa, h),
+                    ref_assignable(sa, se, h, true),
+                ),
+            ];
+            // `type_args_compatible` is defined for a `Known` expected slot and
+            // a `Known` (or all-`Known` union) actual; anything else it skips
+            // by design ("Dynamic / Never on either side — skip").
+            let args_defined = matches!(se, InferredType::Known { .. })
+                && match sa {
+                    InferredType::Known { .. } => true,
+                    InferredType::Union { members, .. } => members
+                        .iter()
+                        .all(|m| matches!(m, InferredType::Known { .. })),
+                    _ => false,
+                };
+            for (mode, string_says, structured_says) in others {
+                if mode == "type_args_compatible" && !args_defined {
+                    continue;
+                }
+                if string_says != structured_says {
+                    let key = format!(
+                        "[{mode}] {}→{} | rule={string_says} reference={structured_says}",
+                        kind(sa, h),
+                        kind(se, h)
+                    );
+                    note(modes, mode, key, a, e, prod);
+                }
+            }
+        }
+        // `metatype_assignable_to`: a class object against each declared text.
+        for class in CLASS_OBJECTS.iter().filter(|c| h.has_class(c)) {
+            let class_eco: ecow::EcoString = (*class).into();
+            for (j, e) in texts.iter().enumerate() {
+                let e_eco: ecow::EcoString = e.as_str().into();
+                let rule = TypeChecker::metatype_assignable_to(
+                    ClassObjectType::Class(&class_eco),
+                    &e_eco,
+                    h,
+                    None,
+                    TypeChecker::is_type_compatible,
+                );
+                let reference = ref_class_object(class, &structured[j], h);
+                if rule != reference && i == 0 {
+                    let key = format!(
+                        "[metatype_assignable_to] class object → {} | rule={rule} reference={reference}",
+                        kind(&structured[j], h)
+                    );
+                    note(
+                        modes,
+                        "metatype_assignable_to",
                         key,
-                        a,
+                        class,
                         e,
-                        origins[i] & PRODUCTION != 0 && origins[j] & PRODUCTION != 0,
+                        origins[j] & PRODUCTION != 0,
                     );
                 }
             }
         }
     }
-
-    println!("\n=== BT-6064 differential ===");
-    println!("types in the universe: {}", texts.len());
-    for (name, bit) in [
-        ("builtin hierarchy", FROM_BUILTIN),
-        ("`.bt` corpus", FROM_CORPUS),
-        ("test literals", FROM_TESTS),
-        ("seeds", FROM_SEEDS),
-    ] {
-        println!(
-            "  from {name}: {}",
-            origins.iter().filter(|o| *o & bit != 0).count()
-        );
+    // `set_operator_accepts`: each universe type against the set-operator declared types.
+    for (name, declared_ty) in set_operator_declared(h) {
+        for (i, a) in texts.iter().enumerate() {
+            let rule = TypeChecker::set_operator_accepts(&structured[i], &declared_ty, h, None);
+            let reference = ref_set_operator(&structured[i], &declared_ty, h);
+            if rule.is_some_and(|r| r != reference) {
+                let key = format!(
+                    "[set_operator_accepts] {} → {} | rule={} reference={reference}",
+                    kind(&structured[i], h),
+                    kind(&declared_ty, h),
+                    rule.unwrap_or_default()
+                );
+                note(
+                    modes,
+                    "set_operator_accepts",
+                    key,
+                    a,
+                    &name,
+                    origins[i] & PRODUCTION != 0,
+                );
+            }
+        }
     }
-    println!("pairs per mode: {pairs}  ({:?})", started.elapsed());
-    for (mode, (total, groups)) in &modes {
+    pairs
+}
+
+fn print_modes(modes: &Modes, samples: bool) {
+    for (mode, (total, groups)) in modes {
         println!(
             "\n--- {mode}: {total} disagreeing pairs in {} groups ---",
             groups.len()
@@ -706,10 +993,118 @@ fn bt6064_string_vs_structured_differential() {
             if let Some((pa, pe)) = &g.production_example {
                 println!("         production e.g. `{pa}` → `{pe}`");
             }
-            for (sa, se) in g.sample.iter().take(3) {
-                println!("                `{sa}` → `{se}`");
+            if samples {
+                for (sa, se) in g.sample.iter().take(3) {
+                    println!("                `{sa}` → `{se}`");
+                }
             }
         }
+    }
+}
+
+/// The type universe with every alias name expanded the way production
+/// expands it before it calls a rule (`resolve_alias_structural`), so a pair
+/// is not a disagreement merely because `Timeout` is an unknown class.
+fn alias_expanded(h: &ClassHierarchy, texts: &[String], origins: &[u8]) -> (Vec<String>, Vec<u8>) {
+    let mut reg = AliasRegistry::new();
+    for path in corpus_files() {
+        let (module, _) = parse(lex_with_eof(&read_corpus_file(&path)));
+        let infos = AliasRegistry::extract_alias_infos(&module);
+        let _ = reg.add_pre_loaded(infos, h, &ProtocolRegistry::new(), None);
+    }
+    let mut out: BTreeMap<String, u8> = BTreeMap::new();
+    for (t, o) in texts.iter().zip(origins) {
+        let expanded = reg
+            .resolve_declared(&DeclaredType::parse(t))
+            .display_annotation()
+            .to_string();
+        *out.entry(expanded).or_default() |= *o;
+    }
+    out.into_iter().unzip()
+}
+
+fn capped(texts: Vec<String>, origins: Vec<u8>) -> (Vec<String>, Vec<u8>) {
+    let cap: usize = std::env::var("BT6064_MAX_TYPES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(usize::MAX);
+    let texts: Vec<String> = texts.into_iter().take(cap).collect();
+    let origins = origins.into_iter().take(texts.len()).collect();
+    (texts, origins)
+}
+
+#[test]
+#[ignore = "BT-6064 report-only differential; run with --ignored --nocapture"]
+fn bt6064_string_vs_structured_differential() {
+    let h = ClassHierarchy::with_builtins();
+    let (texts, origins): (Vec<String>, Vec<u8>) = universe(&h)
+        .into_iter()
+        .filter(|(t, _)| !t.starts_with("#{") || to_structured(t, &h).contains_shape())
+        .unzip();
+    let (texts, origins) = capped(texts, origins);
+
+    println!("\n=== BT-6064 differential: pass 1, builtin hierarchy, aliases as written ===");
+    println!("types in the universe: {}", texts.len());
+    for (name, bit) in [
+        ("builtin hierarchy", FROM_BUILTIN),
+        ("`.bt` corpus", FROM_CORPUS),
+        ("test literals", FROM_TESTS),
+        ("seeds", FROM_SEEDS),
+    ] {
+        println!(
+            "  from {name}: {}",
+            origins.iter().filter(|o| *o & bit != 0).count()
+        );
+    }
+    let started = Instant::now();
+    let mut pass1 = Modes::new();
+    let pairs = run_pairs(&h, &texts, &origins, &mut pass1);
+    println!("pairs per mode: {pairs}  ({:?})", started.elapsed());
+    print_modes(&pass1, true);
+
+    if corpus_present() {
+        println!("\n=== pass 2: aliases expanded first (as production's pre-pass does) ===");
+        let (t2, o2) = alias_expanded(&h, &texts, &origins);
+        println!("types in the universe: {}", t2.len());
+        let mut pass2 = Modes::new();
+        let pairs2 = run_pairs(&h, &t2, &o2, &mut pass2);
+        println!("pairs per mode: {pairs2}");
+        print_modes(&pass2, true);
+
+        println!("\n=== pass 3: each `examples/` module's own hierarchy (user classes known) ===");
+        let core: Vec<String> = SEEDS.iter().map(ToString::to_string).collect();
+        let mut pass3 = Modes::new();
+        let (mut files, mut pairs3) = (0usize, 0usize);
+        let examples = repo_root().join("examples");
+        for path in corpus_files()
+            .into_iter()
+            .filter(|p| p.starts_with(&examples))
+        {
+            let (module, _) = parse(lex_with_eof(&read_corpus_file(&path)));
+            if module.classes.is_empty() {
+                continue;
+            }
+            let (fh, _) = ClassHierarchy::build(&module);
+            let mut own = BTreeSet::new();
+            collect_module_types(&module, &mut own);
+            let mut ts: Vec<String> = own.iter().cloned().collect();
+            ts.extend(core.iter().filter(|c| !own.contains(*c)).cloned());
+            ts.retain(|t| !t.contains('\\') && !t.contains('&') && !t.starts_with("#{"));
+            let os: Vec<u8> = ts
+                .iter()
+                .map(|t| {
+                    if own.contains(t) {
+                        FROM_CORPUS
+                    } else {
+                        FROM_SEEDS
+                    }
+                })
+                .collect();
+            pairs3 += run_pairs(&fh, &ts, &os, &mut pass3);
+            files += 1;
+        }
+        println!("modules: {files}; pairs per mode: {pairs3}");
+        print_modes(&pass3, false);
     }
     assert!(pairs > 0);
 }
@@ -734,7 +1129,7 @@ fn bt6064_cost_per_decision() {
     let mut string_ns = Vec::new();
     let mut parse_each_ns = Vec::new();
     let mut parsed_once_ns = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..9 {
         let t = Instant::now();
         let mut sink = 0usize;
         for a in &ecos {
@@ -768,7 +1163,7 @@ fn bt6064_cost_per_decision() {
             .fold((f64::MAX, 0f64), |(l, h), x| (l.min(*x), h.max(*x)));
         format!("{lo:.0}..{hi:.0}")
     };
-    println!("\n=== BT-6064 per-decision cost (ns/decision, median of 7, min..max) ===");
+    println!("\n=== BT-6064 per-decision cost (ns/decision, median of 9, min..max) ===");
     println!(
         "string rule (today):                  {:.0}  [{}]",
         median(string_ns.clone()),
@@ -787,7 +1182,7 @@ fn bt6064_cost_per_decision() {
 }
 
 /// Macro benchmark: analysis time of the whole corpus. With the
-/// `BT6064_PROTOTYPE` hook compiled in locally (an uncommitted patch to
+/// `COMPAT_HOOK` set (see `bt6064_cost_corpus_prototype`)
 /// `is_type_compatible`, see the spec § 6) this is run twice and compared; as
 /// committed it measures only today's time and the number of modules.
 #[test]
@@ -801,7 +1196,7 @@ fn bt6064_cost_corpus_analysis() {
         .map(|p| parse(lex_with_eof(&read_corpus_file(p))).0)
         .collect();
     let mut runs = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..9 {
         let t = Instant::now();
         for m in &modules {
             std::hint::black_box(crate::semantic_analysis::analyse(m));
@@ -812,7 +1207,7 @@ fn bt6064_cost_corpus_analysis() {
         .iter()
         .fold((f64::MAX, 0f64), |(l, h), x| (l.min(*x), h.max(*x)));
     println!(
-        "\n=== BT-6064 corpus analysis: {} modules, median {:.1} ms, min {lo:.1} max {hi:.1} (7 runs) ===",
+        "\n=== BT-6064 corpus analysis: {} modules, median {:.1} ms, min {lo:.1} max {hi:.1} (9 runs) ===",
         modules.len(),
         median(runs)
     );
@@ -851,4 +1246,103 @@ fn bt6064_explain() {
             ref_variance(&at, &et, &h)
         );
     }
+}
+
+// ── cost: the same corpus analysis through the structured prototype ─────────
+
+fn proto_parse_each(a: &ecow::EcoString, e: &ecow::EcoString, h: &ClassHierarchy) -> bool {
+    ref_assignable(&to_structured(a, h), &to_structured(e, h), h, true)
+}
+
+thread_local! {
+    static PARSE_CACHE: std::cell::RefCell<std::collections::HashMap<String, InferredType>> =
+        std::cell::RefCell::default();
+    static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn proto_cached(a: &ecow::EcoString, e: &ecow::EcoString, h: &ClassHierarchy) -> bool {
+    let get = |t: &ecow::EcoString| {
+        PARSE_CACHE.with(|c| {
+            if let Some(v) = c.borrow().get(t.as_str()) {
+                return v.clone();
+            }
+            let v = to_structured(t, h);
+            c.borrow_mut().insert(t.to_string(), v.clone());
+            v
+        })
+    };
+    ref_assignable(&get(a), &get(e), h, true)
+}
+
+fn proto_count(a: &ecow::EcoString, e: &ecow::EcoString, h: &ClassHierarchy) -> bool {
+    CALLS.with(|c| c.set(c.get() + 1));
+    proto_parse_each(a, e, h)
+}
+
+type Hook = Option<fn(&ecow::EcoString, &ecow::EcoString, &ClassHierarchy) -> bool>;
+
+fn corpus_modules() -> Vec<Module> {
+    corpus_files()
+        .iter()
+        .map(|p| parse(lex_with_eof(&read_corpus_file(p))).0)
+        .collect()
+}
+
+/// Corpus analysis time: today versus parse-at-boundary, in one process,
+/// "today" measured twice to expose drift. 9 runs each after one warm-up.
+#[test]
+#[ignore = "BT-6064 report-only cost measurement; run with --ignored --nocapture"]
+fn bt6064_cost_corpus_prototype() {
+    use crate::semantic_analysis::type_checker::validation::compat::COMPAT_HOOK;
+    if !corpus_present() {
+        return;
+    }
+    let modules = corpus_modules();
+    let run = |label: &str, hook: Hook| {
+        COMPAT_HOOK.with(|c| c.set(hook));
+        for m in &modules {
+            std::hint::black_box(crate::semantic_analysis::analyse(m));
+        }
+        let mut runs = Vec::new();
+        for _ in 0..9 {
+            let t = Instant::now();
+            for m in &modules {
+                std::hint::black_box(crate::semantic_analysis::analyse(m));
+            }
+            runs.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        let (lo, hi) = runs
+            .iter()
+            .fold((f64::MAX, 0f64), |(l, h), x| (l.min(*x), h.max(*x)));
+        println!(
+            "{label:<30} median {:.1} ms  min {lo:.1}  max {hi:.1}  (9 runs, {} modules)",
+            median(runs),
+            modules.len()
+        );
+    };
+    println!();
+    run("today (string rules)", None);
+    run("parse each call + reference", Some(proto_parse_each));
+    run("parse cached by text + ref", Some(proto_cached));
+    run("today (string rules) again", None);
+    COMPAT_HOOK.with(|c| c.set(None));
+}
+
+/// How many times `is_type_compatible` is called over one corpus analysis pass.
+#[test]
+#[ignore = "BT-6064 report-only cost measurement; run with --ignored --nocapture"]
+fn bt6064_cost_call_count() {
+    use crate::semantic_analysis::type_checker::validation::compat::COMPAT_HOOK;
+    if !corpus_present() {
+        return;
+    }
+    COMPAT_HOOK.with(|c| c.set(Some(proto_count)));
+    for m in &corpus_modules() {
+        std::hint::black_box(crate::semantic_analysis::analyse(m));
+    }
+    COMPAT_HOOK.with(|c| c.set(None));
+    println!(
+        "\nis_type_compatible calls over one corpus analysis pass: {}",
+        CALLS.with(std::cell::Cell::get)
+    );
 }
