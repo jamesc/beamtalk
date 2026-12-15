@@ -1741,7 +1741,7 @@ encode_class_event(Event) ->
 
 -doc """
 ADR 0105 Phase 1: encode a `'ReloadCheckCompleted'` announcement
-payload (built by `beamtalk_repl_loader_recheck:publish_recheck_outcome/5`) for the
+payload (built by `beamtalk_repl_loader_recheck:publish/3`) for the
 `reload_check`/`completed` push frame.
 """.
 -spec encode_reload_check_event(map()) -> map().
