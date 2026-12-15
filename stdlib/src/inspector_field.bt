@@ -31,7 +31,7 @@ sealed typed Value subclass: InspectorField
   /// The navigation key: a Symbol (slot name), Integer (element index), or key
   /// (association key). Passed to `Inspector at:` to drill into this field.
   field: name :: Object = nil
-  /// The display label for this field, e.g. `"x"`, `"[0]"`, `"#key →"`.
+  /// The display label for this field, e.g. `"x"`, `"[1]"`, `"key →"`.
   field: label :: String = ""
   /// The field's value — the object reached by drilling here.
   field: value :: Object = nil

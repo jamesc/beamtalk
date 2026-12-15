@@ -43,8 +43,9 @@ sealed typed Object subclass: SelectorAudit
   /// Computes `allSentSelectors − allDefinedSelectors`, both sets read from the
   /// runtime-maintained xref index (`beamtalk_xref`) rather than re-parsed:
   /// - The defined set is the indexed `defined_selectors_bt` rows
-  ///   (instance- and class-side), unioned with the documented
-  ///   `runtimeProvidedSelectors`.
+  ///   (instance- and class-side), unioned with every selector a registered
+  ///   protocol requires (`protocolRequiredSelectors`, BT-6196) and the
+  ///   documented `runtimeProvidedSelectors`.
   /// - The sent sites come from `all_sends_bt` — one indexed row per send,
   ///   carrying the sent selector, the containing method's owner / side /
   ///   selector / line, and the receiver tag. Sends whose selector is in the
@@ -79,7 +80,7 @@ sealed typed Object subclass: SelectorAudit
   ///   flagged.
   /// - **Erlang FFI** — `Erlang module …` and `(Erlang module) selector: …`
   ///   are Erlang function calls routed through `ErlangModule`'s
-  ///   `doesNotUnderstand:` bridge, not Beamtalk message sends. The compiler
+  ///   `doesNotUnderstand:args:` bridge, not Beamtalk message sends. The compiler
   ///   tags such sends with receiver kind `#erlang_ffi`; they are dropped
   ///   wholesale (otherwise every FFI module name and FFI function name would
   ///   be a false positive). This is exact, not heuristic: the receiver is a
@@ -361,7 +362,7 @@ sealed typed Object subclass: SelectorAudit
   /// For each send tuple `{sentSel, line, recv}` returned by `allSendsIn:`,
   /// the send is recorded in the grouping Dictionary unless:
   /// - `sentSel` is in `excluded` (already defined, or runtime-provided), or
-  /// - the owner defines `doesNotUnderstand:` and the receiver is `#self` /
+  /// - the owner defines `doesNotUnderstand:args:` and the receiver is `#self` /
   ///   `#super` (the coarse DNU heuristic — see `unimplementedSelectors`).
   class appendAllSendsIn: methodSource :: String owner: ownerClass :: Object methodSelector: methodSel :: Symbol handlesDnu: handlesDnu :: Boolean excluding: excluded :: Set(Symbol) into: result :: Dictionary -> Dictionary =>
     sends := SystemNavigation allSendsIn: methodSource
@@ -381,7 +382,7 @@ sealed typed Object subclass: SelectorAudit
       ]
 
   /// Add a single send site to the grouping Dictionary, applying the defined /
-  /// runtime-provided and `doesNotUnderstand:` exclusions. Returns the
+  /// runtime-provided and `doesNotUnderstand:args:` exclusions. Returns the
   /// (possibly extended) Dictionary unchanged when the send is excluded.
   ///
   /// Internal helper for `appendAllSendsIn:...`. Splitting the per-send
@@ -575,7 +576,8 @@ sealed typed Object subclass: SelectorAudit
   ///   `childClass` / `maxChildren` / `childShutdown` — supervisor
   ///   configuration hooks read by the supervisor runtime when it starts.
   /// - `supervisionSpec` — class-side hook `beamtalk_supervisor_spec` sends.
-  /// - `equals:` — sent by `beamtalk_equality` from `includes:` / `=`.
+  /// - `equals:` — sent by `beamtalk_equality` from `includes:`, `indexOf:`
+  ///   and `assert:equals:`.
   /// - `supervisionPolicy` / `isSupervisor` / `secretState` /
   ///   `secretSelectors` — class-side hooks the runtime queries on a class.
   class runtimeCalledSelectors -> List(Symbol) =>

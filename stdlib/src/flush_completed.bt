@@ -5,8 +5,9 @@
 ///
 /// Published on `SystemAnnouncer current` from the workspace flush pipeline
 /// after a flush has fully written one or more `.bt` source files to disk
-/// (Phase B renames complete), alongside the legacy `beamtalk_flush_events`
-/// broadcast. `files` holds the absolute path of each flushed source file.
+/// (Phase B renames complete). It is the only flush-completion push: the
+/// legacy `beamtalk_flush_events` broadcast was retired. `files` holds the
+/// absolute path of each flushed source file.
 /// Editor-facing consumers (LSP, LiveView) subscribe to realign open buffers
 /// with the new on-disk state.
 ///

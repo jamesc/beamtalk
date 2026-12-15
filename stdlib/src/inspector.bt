@@ -23,14 +23,15 @@
 /// a UI can hold several cursors at once.
 ///
 /// **`kind`-polymorphic, one class.** A single `Inspector` carries a `kind` tag
-/// (`#value` structural, `#actor` snapshot) rather than a subclass per kind —
-/// the same fork ADR 0092's `SupervisionNode` settled. v1 covers `#value` (pure
-/// structural traversal of a `Value`'s `field:` slots, ADR 0094 sort order) and
-/// `#actor` (a lazy, timeout-guarded `sys:get_state` snapshot of an `Actor`'s
-/// state). A wedged, dead, or non-`sys` actor degrades to a single
-/// `InspectorField name: #status value: #unavailable` — never a crash.
-/// (`#collection`/`#foreign` and value `evaluate:` are later phases, ADR 0095
-/// §6–§7.)
+/// rather than a subclass per kind — the same fork ADR 0092's `SupervisionNode`
+/// settled. The kinds are `#value` (pure structural traversal of a `Value`'s
+/// `field:` slots, ADR 0094 sort order), `#actor` (a lazy, timeout-guarded
+/// `sys:get_state` snapshot of an `Actor`'s state), `#collection` (a paged
+/// window of elements or associations, ADR 0095 §6) and `#foreign` (best-effort
+/// data about a non-Beamtalk process). A wedged, dead, or non-`sys` actor
+/// degrades to a single `InspectorField name: #status value: #unavailable` —
+/// never a crash. `evaluate:` runs against `#value` and `#collection` cursors
+/// only (ADR 0095 §7).
 ///
 /// `Inspector` is a `sealed typed Object subclass`: a live cursor handle, like
 /// the navigators. Its carried state (subject, kind, snapshot, parent, path)
