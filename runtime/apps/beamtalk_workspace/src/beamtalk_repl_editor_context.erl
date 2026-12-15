@@ -311,10 +311,22 @@ hover_tokens([C | Rest] = Cs, Len, Ctx, Acc) when
             hover_push(word, Cs, NameLen, Len, Ctx, Acc)
     end;
 hover_tokens([_ | _] = Cs, Len, Ctx, Acc) ->
-    %% Binary-operator characters or any other byte: one `other` token each.
-    %% Only keyword/word/bracket/boundary tokens drive send recovery, so finer
-    %% splitting is unnecessary.
-    hover_push(other, Cs, 1, Len, Ctx, Acc).
+    %% A binary-operator run is one token, `//` or `/*` inside it included
+    %% (`lex_binary_selector`): only a run's start can open a comment, and the
+    %% `//` / `/*` clauses above take that first (BT-6286). Any other byte is
+    %% one `other` token. Only keyword/word/bracket/boundary tokens drive send
+    %% recovery, so finer splitting is unnecessary.
+    TokLen = max(1, operator_run_length(Cs)),
+    hover_push(other, Cs, TokLen, Len, Ctx, Acc).
+
+%% Length of the binary-selector run at the head of `Cs`, 0 if it does not
+%% start one. `-` before a digit starts a negative number, not a run
+%% (`lex_binary_selector`).
+-spec operator_run_length(string()) -> non_neg_integer().
+operator_run_length([$-, D | _]) when D >= $0, D =< $9 ->
+    0;
+operator_run_length(Cs) ->
+    length(lists:takewhile(fun beamtalk_runtime_api:is_binary_selector_char/1, Cs)).
 
 %% Emit the `TokLen`-byte token at the head of `Cs` and continue after it.
 -spec hover_push(
@@ -1157,8 +1169,14 @@ skip_interpolation_chars([$\\, $\n | Next], Depth, Mode) ->
     skip_interpolation_chars([$\n | Next], Depth, Mode);
 skip_interpolation_chars([$\\, _ | Rest], Depth, Mode) ->
     skip_interpolation_chars(Rest, Depth, Mode);
-skip_interpolation_chars([_ | Rest], Depth, Mode) ->
-    skip_interpolation_chars(Rest, Depth, Mode).
+skip_interpolation_chars([_ | Rest] = Chars, Depth, Mode) ->
+    %% An operator run is one binary selector, `//` inside it included; only a
+    %% run's start can open a comment, which the `//` clause above takes first
+    %% (BT-6286). A `\` at a run's start keeps its escape meaning above.
+    case operator_run_length(Chars) of
+        0 -> skip_interpolation_chars(Rest, Depth, Mode);
+        N -> skip_interpolation_chars(lists:nthtail(N, Chars), Depth, Mode)
+    end.
 
 %% Mirror of `skip_nested_string` (`source_analysis/lexer.rs`): `Chars` starts
 %% just after the nested string's opening `"`. EOF or a definition-header
