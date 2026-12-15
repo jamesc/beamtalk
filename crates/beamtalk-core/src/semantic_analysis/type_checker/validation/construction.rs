@@ -114,9 +114,7 @@ impl TypeChecker {
                 };
                 if !Self::slot_accepts(
                     value_ty,
-                    value_type,
                     &declared_resolved,
-                    &declared_type,
                     hierarchy,
                     self.protocol_registry.as_deref(),
                 ) {
@@ -184,12 +182,10 @@ impl TypeChecker {
                 // Check the other union members against the declared field type.
                 let instance_members = Self::non_class_object_members(members);
                 let Some((compat, total, incompatible)) =
-                    Self::classify_union_members_with(&instance_members, |member, name| {
+                    Self::classify_union_members_with(&instance_members, |member, _| {
                         Self::slot_accepts(
                             member,
-                            name,
                             &declared_resolved,
-                            &declared_type,
                             hierarchy,
                             self.protocol_registry.as_deref(),
                         )
@@ -982,16 +978,12 @@ impl TypeChecker {
             let value_type_text = rule_class_name(&inferred);
             match &inferred {
                 InferredType::Known { .. } | InferredType::Singleton { .. }
-                    if value_type_text.as_ref().is_some_and(|value_type| {
-                        !Self::slot_accepts(
-                            &inferred,
-                            value_type,
-                            &resolved_declared,
-                            &declared_type,
-                            hierarchy,
-                            self.protocol_registry.as_deref(),
-                        )
-                    }) =>
+                    if !Self::slot_accepts(
+                        &inferred,
+                        &resolved_declared,
+                        hierarchy,
+                        self.protocol_registry.as_deref(),
+                    ) =>
                 {
                     let value_type = value_type_text.clone().unwrap_or_default();
                     let declared_display = declared_display.clone();
@@ -1040,12 +1032,10 @@ impl TypeChecker {
                     // type, mirroring `check_field_assignment`'s handling.
                     let instance_members = Self::non_class_object_members(members);
                     let Some((compat, total, incompatible)) =
-                        Self::classify_union_members_with(&instance_members, |member, name| {
+                        Self::classify_union_members_with(&instance_members, |member, _| {
                             Self::slot_accepts(
                                 member,
-                                name,
                                 &resolved_declared,
-                                &declared_type,
                                 hierarchy,
                                 self.protocol_registry.as_deref(),
                             )
