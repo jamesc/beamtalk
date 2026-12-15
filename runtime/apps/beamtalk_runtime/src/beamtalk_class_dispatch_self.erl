@@ -289,7 +289,8 @@ raise_test_spawn_self_dispatch_unsupported(ClassName, Selector) ->
 %% `doesNotUnderstand:args:` override (own or inherited) gets it, as an external
 %% send to the class object does (`beamtalk_class_dispatch:class_chain_send/5`);
 %% else the structured `does_not_understand`. Never forwards the override's own
-%% selector, so a missing override cannot recurse.
+%% selector, so a missing override cannot recurse (the shared rule is
+%% `beamtalk_class_dispatch:dnu_forward_owner/2`).
 -spec class_self_unknown(
     beamtalk_class_dispatch:class_name(),
     beamtalk_class_dispatch:selector(),
@@ -297,15 +298,9 @@ raise_test_spawn_self_dispatch_unsupported(ClassName, Selector) ->
     beamtalk_class_object:class_object(),
     boolean()
 ) -> term() | no_return().
-class_self_unknown(ClassName, Selector, Args, ClassSelf, true) when
-    Selector =/= 'doesNotUnderstand:args:'
-->
-    case
-        beamtalk_class_dispatch:find_class_side_method_from_class(
-            'doesNotUnderstand:args:', ClassName
-        )
-    of
-        {method, Owner, Module} ->
+class_self_unknown(ClassName, Selector, Args, ClassSelf, true) ->
+    case beamtalk_class_dispatch:dnu_forward_owner(ClassName, Selector) of
+        {ok, Owner, Module} ->
             class_self_dispatch_chain(
                 ClassName,
                 'doesNotUnderstand:args:',
@@ -314,7 +309,7 @@ class_self_unknown(ClassName, Selector, Args, ClassSelf, true) when
                 ClassSelf,
                 true
             );
-        not_found ->
+        none ->
             raise_class_self_dnu(ClassName, Selector)
     end;
 class_self_unknown(ClassName, Selector, _Args, _ClassSelf, _Forward) ->

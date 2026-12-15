@@ -132,8 +132,8 @@ dispatch_test_() ->
                 fun test_runtime_fun_nlr_passthrough/0},
             {"BT-3199: a connected Program exit: passes through a runtime value fun",
                 fun test_runtime_fun_script_exit_passthrough/0},
-            %% class_chain_step's per-node probe must stay O(depth)
-            {"class_chain_step probes has_method_local/2 exactly once per level",
+            %% the chain walk's per-node probe must stay O(depth)
+            {"the chain walk probes has_method_local/2 exactly once per level",
                 fun test_class_chain_step_probe_cost_is_linear_in_depth/0},
             %% Defining-method cache: warm hits skip the walk, writes flush it
             {"warm inherited lookup performs zero hierarchy probes",
@@ -1033,11 +1033,11 @@ test_super_no_superclass() ->
     end.
 
 %%% ============================================================================
-%%% class_chain_step per-node probe cost regression
+%%% chain walk per-node probe cost regression
 %%% ============================================================================
 
 -doc """
-Regression test: `class_chain_step/6`'s per-node probe must
+Regression test: `compute_step/2`'s per-node probe must
 answer "does *this exact class* define `Selector`", never "does this class
 or any ancestor" — otherwise every level's `dispatch/4` re-entry via
 `super/5` repeats the (already inflated) probe cost of the level above it,
@@ -1055,7 +1055,7 @@ class in the chain defines `bt3482DeepMethod` locally.
 Traces `beamtalk_object_class:has_method_local/2` and `has_method/2` across
 one `beamtalk_dispatch:lookup/5` call for the inherited selector and asserts:
 - `has_method_local/2` is called exactly `Depth` times — one per hierarchy
-  level, the O(depth) contract `class_chain_step/6` is supposed to uphold.
+  level, the O(depth) contract `compute_step/2` is supposed to uphold.
 - `has_method/2` (the dynamic-delegating fallback) is never called at all —
   confirming the per-node probe doesn't fall back to that eager/delegating
   form.

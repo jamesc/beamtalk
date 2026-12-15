@@ -407,9 +407,11 @@ responds_to(Selector, ClassName) ->
 %%% ============================================================================
 
 -doc """
-Look up a method starting at `ClassName`: resolve the defining owner
-(usually cached) and invoke it, falling back to the hierarchy walk on a
-miss so errors keep their exact shape.
+Look up a method starting at `ClassName`: one walk of the chain
+(`resolve_owner/2`, usually cached) names the defining owner or says why there
+is none, and the answer is acted on without walking again (BT-6237): invoke
+the compiled owner, run a module-less class's runtime fun, or build the
+structured error.
 """.
 -spec lookup_in_class_chain(selector(), args(), bt_self(), state(), class_name()) ->
     dispatch_result().
@@ -417,19 +419,85 @@ lookup_in_class_chain(Selector, Args, Self, State, ClassName) ->
     case resolve_owner(ClassName, Selector) of
         {owner, Owner, Module} ->
             invoke_resolved(Owner, Module, Selector, Args, Self, State);
-        miss ->
-            walk_in_class_chain(Selector, Args, Self, State, ClassName)
+        {runtime_fun, Owner, ClassPid} ->
+            case invoke_runtime_fun(Owner, ClassPid, Selector, Args, Self, State) of
+                {continue, none} ->
+                    {error, no_method_error(Self, State, unknown, Selector)};
+                {continue, SuperclassName} ->
+                    %% The fun is not the value-type shape this send needs
+                    %% (`runtime_value_fun/3`): the chain goes on past it.
+                    lookup_in_class_chain(Selector, Args, Self, State, SuperclassName);
+                Result ->
+                    Result
+            end;
+        {no_method, Root} ->
+            %% Reached the root without finding the method.
+            _ =
+                Root =/= unknown andalso
+                    ?LOG_DEBUG("Method not found in hierarchy", #{
+                        selector => Selector,
+                        root => Root,
+                        domain => [beamtalk, runtime]
+                    }),
+            {error, no_method_error(Self, State, Root, Selector)};
+        {unregistered, Unregistered} ->
+            {error, beamtalk_error:new(class_not_found, Unregistered, Selector)};
+        cycle ->
+            {error,
+                beamtalk_error:new(
+                    does_not_understand,
+                    ClassName,
+                    Selector,
+                    <<"Hierarchy depth limit exceeded; possible cycle in class hierarchy">>
+                )};
+        not_found ->
+            %% Unreachable: the probe always resolves to `{found, _}` or
+            %% `{next, _}` for a registered class, so only a `none` start gets
+            %% a bare `not_found`. Fail loudly rather than hide a broken
+            %% contract behind a normal-looking does_not_understand.
+            erlang:error({unreachable, not_found, ClassName, Selector})
     end.
+
+%% The does_not_understand a chain with no definer raises. The class named is
+%% the receiver's (derived from `Self` when `State` is empty, as for class
+%% objects), else `Fallback`: the chain's root, or `unknown` when the chain ran
+%% out past a class that holds the selector but cannot dispatch it.
+-spec no_method_error(bt_self(), state(), class_name() | unknown, selector()) ->
+    #beamtalk_error{}.
+no_method_error(Self, State, Fallback, Selector) ->
+    beamtalk_error:does_not_understand(class_name_from(Self, State, Fallback), Selector).
+
+-doc """
+What one walk of the instance-side chain found for a send of `Selector`
+starting at `ClassName`:
+
+- `{owner, Class, Module}`: `Class` defines it and `Module` dispatches it. The
+  only outcome that is memoised.
+- `{runtime_fun, Class, ClassPid}`: a module-less builder class holds it as a
+  runtime fun (there is no module to cache).
+- `{no_method, Root}`: nothing defines it; `Root` is the chain's last class
+  (`unknown` when the chain ran out past a class that holds the selector but
+  cannot dispatch it).
+- `{unregistered, Class}`: `Class` is on the chain but has no process.
+- `cycle`: the chain is deeper than `?MAX_HIERARCHY_DEPTH` (a warning is logged).
+- `not_found`: the walk was started at `none`.
+""".
+-type owner_outcome() ::
+    {owner, class_name(), module()}
+    | {runtime_fun, class_name(), pid()}
+    | {no_method, class_name() | unknown}
+    | {unregistered, class_name()}
+    | cycle
+    | not_found.
 
 -doc """
 Resolve the class that defines `Selector` for a send starting at `ClassName`.
 
 Memoised in the derived cache: class writes invalidate it; death without restart is flushed by the class monitor and
-an out-of-band purge is caught by the export guard below. Anything but a
-dispatchable owner is a miss — the walk below then reproduces today's
-errors exactly.
+an out-of-band purge is caught by the export guard below. Only a dispatchable
+owner is cached; every other outcome is the one walk's answer for this send.
 """.
--spec resolve_owner(class_name(), selector()) -> {owner, class_name(), module()} | miss.
+-spec resolve_owner(class_name(), selector()) -> owner_outcome().
 resolve_owner(ClassName, Selector) ->
     beamtalk_class_derived_cache:fetch(
         {defining_method, ClassName, Selector},
@@ -445,38 +513,35 @@ resolve_owner(ClassName, Selector) ->
     ).
 
 -spec compute_owner(class_name(), selector()) ->
-    {cache, {owner, class_name(), module()}} | {nocache, miss}.
+    {cache, {owner, class_name(), module()}} | {nocache, owner_outcome()}.
 compute_owner(ClassName, Selector) ->
     StepFun = fun(CurrentClass, _Depth) -> compute_step(CurrentClass, Selector) end,
-    %% Deliberately `walk_ancestors/3`, not `walk_or_warn/4`: a cycle is a
-    %% `miss`, which is not cached and sends the caller to
-    %% `walk_in_class_chain/5`, whose walk warns.
-    case beamtalk_hierarchy:walk_ancestors(ClassName, StepFun, ?MAX_HIERARCHY_DEPTH) of
+    Ctx = #{start => ClassName, selector => Selector},
+    case beamtalk_hierarchy:walk_or_warn(ClassName, StepFun, walk_in_class_chain, Ctx) of
         {found, {owner, _, _} = Owner} -> {cache, Owner};
-        _ -> {nocache, miss}
+        {found, Outcome} -> {nocache, Outcome};
+        {cycle, _CycleClass} -> {nocache, cycle};
+        not_found -> {nocache, not_found}
     end.
 
 -doc """
-Non-invoking twin of `class_chain_step/6`: run the same probe
-(`probe_class/2`, shared) and the same dispatchable-module test, and report the
-owner instead of invoking. `dispatchable_module/1` is shared so both agree on
-which classes are dispatchable.
+The per-node step of the one walk: run the shared probe (`probe_class/2`) and
+the dispatchable-module test (`dispatchable_module/1`), and report the owner
+or why there is none.
 """.
 -spec compute_step(class_name(), selector()) ->
-    beamtalk_hierarchy:step_result({owner, class_name(), module()} | miss).
+    beamtalk_hierarchy:step_result(owner_outcome()).
 compute_step(ClassName, Selector) ->
     case probe_class(ClassName, Selector) of
         unregistered ->
-            {found, miss};
+            {found, {unregistered, ClassName}};
         {defines, ClassPid} ->
             case dispatchable_module(ClassPid) of
                 {ok, Module} ->
                     {found, {owner, ClassName, Module}};
                 continue ->
                     %% A module-less class holding the selector as a runtime
-                    %% fun is the owner, but there is no module to cache: miss,
-                    %% so the invoking walk (invoke_runtime_fun/6) resolves it
-                    %% rather than a compiled ancestor's method of the same name.
+                    %% fun is the owner, but there is no module to cache.
                     case
                         runtime_value_fun(
                             ClassName,
@@ -484,20 +549,25 @@ compute_step(ClassName, Selector) ->
                             beamtalk_class_builder:selector_arity(Selector)
                         )
                     of
-                        {ok, _} -> {found, miss};
-                        none -> {next, beamtalk_object_class_read:superclass_safe(ClassPid)}
+                        {ok, _} ->
+                            {found, {runtime_fun, ClassName, ClassPid}};
+                        none ->
+                            case beamtalk_object_class_read:superclass_safe(ClassPid) of
+                                none -> {found, {no_method, unknown}};
+                                SuperclassName -> {next, SuperclassName}
+                            end
                     end
             end;
         {inherits, none} ->
-            {found, miss};
+            {found, {no_method, ClassName}};
         {inherits, SuperclassName} ->
             {next, SuperclassName}
     end.
 
 -doc """
-The one per-class probe of the instance-side chain, shared by the non-invoking
-resolution (`compute_step/2`) and the invoking walk (`class_chain_step/6`) so
-they cannot disagree about where a selector is defined: is `ClassName`
+The one per-class probe of the instance-side chain, read by the one walk
+(`compute_step/2`) so that a send, the inherited-target resolution and
+`displayString` cannot disagree about where a selector is defined: is `ClassName`
 registered, does this exact class define `Selector` (`has_method_local/2`:
 compiled methods and the reflection arms of its dispatch function), and if not, who is its superclass. `superclass_safe/1` is only read
 when the class does not define the selector, as before.
@@ -515,137 +585,6 @@ probe_class(ClassName, Selector) ->
                 false ->
                     {inherits, beamtalk_object_class_read:superclass_safe(ClassPid)}
             end
-    end.
-
--doc """
-Look up a method in the class chain via direct hierarchy walk.
-
-ADR 0032 Phase 1: Replaces the flattened table fast path with a direct
-chain walk via has_method/2 + superclass/1. At max hierarchy depth of 6
-(typical 4), this means at most ~12 gen_server calls — microseconds on a
-local node. The flattened table cache was removed to eliminate its race
-window and O(N) rebuild broadcast cascade.
-
-The walk itself (depth guard, cycle warning, advance-to-superclass)
-is `beamtalk_hierarchy:walk_or_warn/4`; `class_chain_step/6` supplies only
-the per-class `has_method/2` + `superclass/1` probe and method invocation.
-""".
--spec walk_in_class_chain(selector(), args(), bt_self(), state(), class_name()) ->
-    dispatch_result().
-walk_in_class_chain(Selector, Args, Self, State, ClassName) ->
-    %% No separate whereis_class/1 pre-check here: class_chain_step/6 performs
-    %% that lookup for every node it visits (including ClassName itself, at
-    %% depth 0) and already produces the identical class_not_found error, so
-    %% a pre-check would just be a redundant registry lookup on the hot path.
-    StepFun = fun(CurrentClass, Depth) ->
-        class_chain_step(Selector, Args, Self, State, CurrentClass, Depth)
-    end,
-    Ctx = #{start => ClassName, selector => Selector},
-    case beamtalk_hierarchy:walk_or_warn(ClassName, StepFun, walk_in_class_chain, Ctx) of
-        {found, Result} ->
-            Result;
-        {cycle, _CycleClass} ->
-            {error,
-                beamtalk_error:new(
-                    does_not_understand,
-                    ClassName,
-                    Selector,
-                    <<"Hierarchy depth limit exceeded; possible cycle in class hierarchy">>
-                )};
-        not_found ->
-            %% Unreachable: class_chain_step/6 always resolves to
-            %% {found, _} or {next, _}, never a bare not_found. Assert the
-            %% invariant instead of silently returning a plausible-looking
-            %% does_not_understand — if class_chain_step/6 is ever changed to
-            %% violate its contract, this must fail loudly, not hide the bug
-            %% behind a normal-looking DNU.
-            erlang:error({unreachable, not_found, ClassName, Selector})
-    end.
-
--doc """
-Per-node probe for the `beamtalk_hierarchy:walk_or_warn/4` walk: check
-whether `ClassName` has `Selector` locally and, if so, invoke it; otherwise
-advance to its superclass. Always resolves to `{found, dispatch_result()}` —
-this module never lets the generic walker's bare `not_found` escape, since
-every "not found here" branch already knows how to build a structured
-`#beamtalk_error{}`.
-
-Probes via `beamtalk_object_class:has_method_local/2`, not
-`has_method/2` — this walk supplies its own node-by-node hierarchy traversal,
-so the per-node answer must mean "does *this exact class* define `Selector`
-locally", never "does this class or any ancestor". `has_method/2` (through a
-compiled actor class's `has_method/1`, which delegates dynamically)
-answers the latter, which would make this walk stop at the wrong node and
-`invoke_method` dispatch to the wrong owner — see `invoke_method/6`'s
-`IsUnoverriddenActorMethod` doc for the mechanism this guards against.
-""".
--spec class_chain_step(selector(), args(), bt_self(), state(), class_name(), non_neg_integer()) ->
-    beamtalk_hierarchy:step_result(dispatch_result()).
-class_chain_step(Selector, Args, Self, State, ClassName, _Depth) ->
-    case probe_class(ClassName, Selector) of
-        unregistered ->
-            {found, {error, beamtalk_error:new(class_not_found, ClassName, Selector)}};
-        {defines, ClassPid} ->
-            %% Found the method - invoke it
-            invoke_step(ClassName, ClassPid, Selector, Args, Self, State);
-        {inherits, none} ->
-            %% Reached root without finding method
-            ?LOG_DEBUG("Method not found in hierarchy", #{
-                selector => Selector,
-                root => ClassName,
-                domain => [beamtalk, runtime]
-            }),
-            %% Derive class from Self when State is empty (class objects).
-            ErrorClass = class_name_from(Self, State, ClassName),
-            Error = beamtalk_error:does_not_understand(ErrorClass, Selector),
-            {found, {error, Error}};
-        {inherits, SuperclassName} ->
-            %% Not found in this class - try superclass
-            {next, SuperclassName}
-    end.
-
--doc """
-Invoke a method found in the hierarchy, adapting `invoke_method/6`'s
-`{continue, SuperclassName}` escape hatch (module-less / dispatch-less
-classes) to the walker's step protocol.
-""".
--spec invoke_step(class_name(), pid(), selector(), args(), bt_self(), state()) ->
-    beamtalk_hierarchy:step_result(dispatch_result()).
-invoke_step(ClassName, ClassPid, Selector, Args, Self, State) ->
-    case invoke_method(ClassName, ClassPid, Selector, Args, Self, State) of
-        {continue, none} ->
-            %% Reached root without finding a dispatchable method.
-            %% Derive class from Self when State is empty (class objects).
-            ErrorClass = class_name_from(Self, State, unknown),
-            Error = beamtalk_error:does_not_understand(ErrorClass, Selector),
-            {found, {error, Error}};
-        {continue, SuperclassName} ->
-            {next, SuperclassName};
-        Result ->
-            {found, Result}
-    end.
-
--doc """
-Invoke a method found in the hierarchy.
-
-This function handles invocation for both compiled and dynamic classes:
-- Compiled classes: call Module:dispatch(Selector, Args, Self, State)
-- Dynamic classes: call apply(Fun, [Self, Args, State])
-
-The class process knows the module name, so we can determine which strategy to use.
-ClassPid is passed from the caller to avoid a redundant whereis_class lookup.
-Returns `{continue, SuperclassName | none}` when this class has no
-dispatchable module — the caller (`invoke_step/6`) advances the
-walk or raises `does_not_understand` accordingly.
-""".
--spec invoke_method(class_name(), pid(), selector(), args(), bt_self(), state()) ->
-    dispatch_result() | {continue, class_name() | none}.
-invoke_method(MethodOwner, ClassPid, Selector, Args, Self, State) ->
-    case dispatchable_module(ClassPid) of
-        {ok, ModuleName} ->
-            invoke_resolved(MethodOwner, ModuleName, Selector, Args, Self, State);
-        continue ->
-            invoke_runtime_fun(MethodOwner, ClassPid, Selector, Args, Self, State)
     end.
 
 -doc """
@@ -753,13 +692,13 @@ invoke_resolved(MethodOwner, ModuleName, Selector, Args, Self, State) ->
     %% display selectors onto the runtime renderer.
     %%
     %% For actors, an unoverridden printString/displayString/inspect
-    %% resolves with MethodOwner = 'Object': class_chain_step/6 probes
+    %% resolves with MethodOwner = 'Object': compute_step/2 probes
     %% each level with beamtalk_object_class:has_method_local/2,
     %% which for a compiled actor class answers via
     %% `has_method_local/1` — a strictly local own-methods
     %% check that never delegates to a superclass, unlike `has_method/1`
     %% itself. So the hierarchy walk keeps advancing one class at a time
-    %% until it reaches Object itself (see class_chain_step/6's own doc
+    %% until it reaches Object itself (see compute_step/2's own doc
     %% for the O(depth²) this costs).
     %%
     %% Supervisors match on `'Supervisor'`/`'DynamicSupervisor'` as well as
