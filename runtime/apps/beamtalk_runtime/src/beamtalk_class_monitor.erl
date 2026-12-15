@@ -269,7 +269,7 @@ restart_within_budget(
             %% No restart: the registry dropped the pid without a metadata
             %% write, invalidating pid-dependent cached facts (notably the
             %% defining-method owner, whose compute reads `whereis_class`).
-            beamtalk_class_derived_cache:invalidate(),
+            beamtalk_class_metadata:flush_derived(),
             ?LOG_ERROR(
                 "Class process for '~p' crashed ~p times within ~pms — giving up "
                 "on eager restart (lazy recovery on next send may still apply)",
@@ -306,7 +306,7 @@ restart_within_budget(
                     {error, RestartReason} ->
                         %% Failed restart leaves the class dead like the
                         %% budget-exhausted branch above: flush for the same reason.
-                        beamtalk_class_derived_cache:invalidate(),
+                        beamtalk_class_metadata:flush_derived(),
                         ?LOG_ERROR(
                             "Eager restart of crashed class '~p' failed: ~p",
                             [ClassName, RestartReason],
@@ -315,7 +315,7 @@ restart_within_budget(
                         counted
                 catch
                     ErrClass:CatchReason ->
-                        beamtalk_class_derived_cache:invalidate(),
+                        beamtalk_class_metadata:flush_derived(),
                         ?LOG_ERROR(
                             "Eager restart of crashed class '~p' raised ~p:~p",
                             [ClassName, ErrClass, CatchReason],
