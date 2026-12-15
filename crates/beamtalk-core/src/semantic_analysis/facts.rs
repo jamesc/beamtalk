@@ -12,7 +12,7 @@
 use crate::ast::{Block, BlockId, Expression, ExpressionStatement, MessageSelector, Module};
 use crate::ast_walker::for_each_child;
 use crate::semantic_analysis::block_facts::{BlockMutationAnalysis, analyze_block};
-use crate::source_analysis::{MethodSide, Span};
+use crate::source_analysis::Span;
 use std::collections::{HashMap, HashSet};
 
 /// Re-export `BlockMutationAnalysis` as `BlockProfile` for use in this module.
@@ -29,95 +29,6 @@ pub enum DispatchKind {
     ControlFlow,
     /// Classification could not be determined without class hierarchy.
     Unknown,
-}
-
-/// ADR 0118 §Decision 7: "does this expression sub-tree have a
-/// state effect that needs threading" — one semantic fact replacing the
-/// several codegen predicates (`needs_mutation_threading`'s self-send arm,
-/// `contains_hoistable_self_send`, `control_flow_has_mutations`, …) that
-/// each re-derive some version of this question.
-///
-/// Computed bottom-up over a whole method/block body by
-/// [`compute_state_effects_for_expr`]: a node's fact is the union of its
-/// sub-expressions' facts (seeing through parentheses and into non-closure
-/// sub-expressions) plus any effect the node itself directly produces. A
-/// `Block` argument at a message-send position that
-/// [`crate::state_threading_selectors::is_state_threading_keyword_selector`]
-/// does not recognize as an inline (state-threading) block argument is a
-/// **closure boundary**: the block's own subtree still gets its own fact
-/// (keyed by its span, so a caller inspecting the block's body directly —
-/// e.g. deciding whether closing over actor state is legal — still sees
-/// it), but that fact is not folded into the enclosing expression's, because
-/// a self-send or field write inside a real closure does not make the
-/// closure's *call site* itself state-effecting.
-///
-/// `actor_self_send`/`field_write` and `class_self_send`/`class_field_write`
-/// are deliberately separate pairs rather than one context-agnostic
-/// "self-send"/"field-write" flag: the same AST shape (`self foo`, `self.f
-/// := …`) means "this needs an Actor `State` thread" inside an instance
-/// method but "this is a class-side field access" inside a class method, and a
-/// context-aware consumer reads only the pair matching its current context.
-///
-/// **Not the same question as [`crate::state_threading_selectors::state_threaded_block_arg_indices`].**
-/// That table answers "which block-argument *position* has its outer-local
-/// variable reassignments packed into the `StateAcc` map codegen extracts
-/// after the call" — a narrower, per-*position* question that some
-/// selectors answer differently per argument (e.g. `detect:ifNone:`'s
-/// `ifNone:` handler, arg index 1, is excluded from that table because its
-/// local-variable writes aren't part of the fold). The closure-boundary
-/// question here is coarser and per-*selector*: "is this block compiled as
-/// ordinary inline code in the same activation (so a self-send/field-write
-/// inside it threads), or as a real Erlang closure (`fun` value) that
-/// discards one". For `detect:ifNone:` specifically, codegen's own
-/// `generate_if_none_branch_tuple` compiles the `ifNone:` handler as a
-/// branch arm once ANY mutation is detected in either block (documented
-/// there as "a branch arm, not a closure"), so a self-send in that handler
-/// *does* thread — confirmed by inspecting the compiled Core Erlang (see
-/// `state_effects_detect_if_none_handler_self_send_is_not_a_closure_boundary`
-/// below) — even though that same handler is invisible to the local-var
-/// table. Do not "fix" this fact by consulting the arg-index table per
-/// block position; that would incorrectly reintroduce a closure boundary
-/// where codegen has none.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-// Four fields, each a distinct effect kind named directly in ADR 0118 §7
-// (`actor_self_send`/`field_write`/`class_field_write`/`class_self_send`) —
-// a state machine or nested enum would obscure that a node can have any
-// combination of them (e.g. both a self-send AND a field write) at once.
-#[allow(clippy::struct_excessive_bools)]
-pub struct StateEffects {
-    /// A synchronous self-send (`self foo`) reachable from an instance
-    /// method or script/workspace body — needs the Actor `State` thread.
-    pub actor_self_send: bool,
-    /// A `self.field := …` write (instance context) — needs the Actor
-    /// `State` thread (or, for a Value type, the field's own threading).
-    pub field_write: bool,
-    /// A `self.field := …` write reachable from a class method. A class has no
-    /// state of its own (ADR 0153), so this is a compile error elsewhere; the
-    /// fact stays so a consumer reading it in a class context sees the write.
-    pub class_field_write: bool,
-    /// A synchronous self-send (`self foo`) reachable from a class method
-    /// — a class-side send (passes and rebinds nothing, ADR 0130).
-    pub class_self_send: bool,
-}
-
-impl StateEffects {
-    /// `true` if any effect is set.
-    #[must_use]
-    pub fn any(self) -> bool {
-        self.actor_self_send || self.field_write || self.class_field_write || self.class_self_send
-    }
-
-    /// Unions two facts field-by-field (used when folding sub-expression
-    /// facts into their parent's).
-    #[must_use]
-    fn union(self, other: Self) -> Self {
-        Self {
-            actor_self_send: self.actor_self_send || other.actor_self_send,
-            field_write: self.field_write || other.field_write,
-            class_field_write: self.class_field_write || other.class_field_write,
-            class_self_send: self.class_self_send || other.class_self_send,
-        }
-    }
 }
 
 /// Pre-computed facts for a single class definition.
@@ -172,10 +83,6 @@ pub struct SemanticFacts {
     pub block_profiles: HashMap<BlockId, BlockProfile>,
     /// Dispatch classification for every [`Expression::MessageSend`] node, keyed by message span.
     pub dispatch_kinds: HashMap<Span, DispatchKind>,
-    /// [`StateEffects`] fact for every expression node reachable from
-    /// a method/block body, keyed by that node's span. See [`StateEffects`]'s
-    /// doc comment for how it's computed and the closure-boundary rule.
-    pub state_effects: HashMap<Span, StateEffects>,
     /// Per-class method index, keyed by class name.
     pub class_facts: HashMap<String, ClassFacts>,
     /// Set of method (or legacy block) spans whose body contains a `^` inside a block.
@@ -197,34 +104,6 @@ impl SemanticFacts {
     /// fold: the caller analyzes it on the fly).
     pub fn block_profile(&self, id: BlockId) -> Option<&BlockProfile> {
         self.block_profiles.get(&id)
-    }
-
-    /// Returns the [`StateEffects`] fact for the given span, or the all-`false`
-    /// default if not found (e.g. a span outside any analysed method/block, or
-    /// facts not yet populated — see [`Self::state_effects_or_compute`] for a
-    /// fallback that still gives the right answer in that second case).
-    #[must_use]
-    pub fn state_effects(&self, span: &Span) -> StateEffects {
-        self.state_effects.get(span).copied().unwrap_or_default()
-    }
-
-    /// Returns `expr`'s [`StateEffects`] fact: the precomputed one when
-    /// [`compute_semantic_facts`] has run, else computed on the fly (mirrors
-    /// [`Self::has_block_nlr_or_walk`]'s AST-walk fallback for
-    /// `methods_with_block_nlr`) — used by codegen tests and any other
-    /// caller that constructs a `CoreErlangGenerator` without a full
-    /// analysis pass.
-    #[must_use]
-    pub fn state_effects_or_compute(
-        &self,
-        expr: &Expression,
-        in_class_method: bool,
-    ) -> StateEffects {
-        if self.is_populated {
-            self.state_effects(&expr.span())
-        } else {
-            compute_state_effects_for_expr(expr, in_class_method)
-        }
     }
 
     /// Returns the pre-computed facts for the class with the given name, or `None`.
@@ -361,8 +240,6 @@ pub fn compute_semantic_facts(module: &Module) -> SemanticFacts {
             facts.methods_with_block_nlr.insert(block.span);
         }
         collect_expression_facts(&stmt.expression, &mut facts);
-        // Module-level/script code is never class-method context.
-        compute_state_effects(&stmt.expression, false, &mut facts.state_effects);
     }
 
     // Compute per-class method index facts
@@ -392,7 +269,7 @@ pub fn compute_semantic_facts(module: &Module) -> SemanticFacts {
 
     // Process every method: inline instance, inline class-side, then standalone
     // (Tonel-style) definitions.
-    for (_, side, method) in module.methods_with_owner() {
+    for (_, _, method) in module.methods_with_owner() {
         // Detect block NLR: ^ inside a block requires the NLR throw/catch mechanism.
         if body_has_block_nlr(&method.body) {
             facts.methods_with_block_nlr.insert(method.span);
@@ -400,11 +277,6 @@ pub fn compute_semantic_facts(module: &Module) -> SemanticFacts {
 
         for stmt in &method.body {
             collect_expression_facts(&stmt.expression, &mut facts);
-            compute_state_effects(
-                &stmt.expression,
-                side == MethodSide::Class,
-                &mut facts.state_effects,
-            );
         }
     }
 
@@ -469,34 +341,38 @@ fn classify_dispatch(
     DispatchKind::Unknown
 }
 
-/// Computes the [`StateEffects`] fact for `expr` directly, without
-/// consulting or populating a `SemanticFacts` side-car — the fallback
-/// [`SemanticFacts::state_effects_or_compute`] uses when facts haven't been
-/// computed for the enclosing module (mirrors `has_block_nlr_or_walk`'s
-/// AST-walk fallback).
-#[must_use]
-pub fn compute_state_effects_for_expr(expr: &Expression, in_class_method: bool) -> StateEffects {
-    let mut scratch = HashMap::new();
-    compute_state_effects(expr, in_class_method, &mut scratch)
-}
-
-/// Computes the [`StateEffects`] fact for `expr` and every sub-expression
-/// reachable from it, inserting each node's own fact into `out` (keyed by
-/// span) and returning `expr`'s own (unioned) fact so a caller can fold it
-/// into an enclosing node. See [`StateEffects`]'s doc comment for the
-/// bottom-up/closure-boundary rules this implements.
+/// Whether `expr` touches the method's state: a synchronous `self` send or a
+/// `self.field := …` write, seen through parentheses and into non-closure
+/// sub-expressions.
 ///
-/// `in_class_method` selects which pair of effect flags a `self`-send or
-/// `self.field := …` write is bucketed into (see [`StateEffects`]'s doc
-/// comment) — the same flag [`compute_semantic_facts`] already threads
-/// through its class-method-vs-instance-method loop.
-fn compute_state_effects(
-    expr: &Expression,
-    in_class_method: bool,
-    out: &mut HashMap<Span, StateEffects>,
-) -> StateEffects {
-    let effects = match expr {
-        Expression::Block(block) => compute_block_state_effects(block, in_class_method, out),
+/// The one reader is the local-threading validator (`touches_state` in
+/// `validators/local_threading/walker.rs`). ADR 0118 decision 7 planned a
+/// per-expression fact map for the code generator's gates to read; ADR 0156
+/// removed the state threading those gates served, and the gates that remain
+/// ask about local variables, value-type fields and loop carriers, which no
+/// state-effect flag answers (see ADR 0118's "Outcome of decision 7"). So this
+/// is a function, not a stored fact.
+///
+/// A `Block` argument at a message-send position that
+/// [`crate::state_threading_selectors::is_state_threading_keyword_selector`]
+/// does not recognize as an inline (state-threading) block argument is a
+/// **closure boundary**: a self-send or field write inside a real closure does
+/// not make the closure's *call site* state-effecting. A cast (`self bump!`)
+/// is not an effect: it returns no new state to thread.
+///
+/// **Not the same question as
+/// [`crate::state_threading_selectors::state_threaded_block_arg_indices`].**
+/// That table answers which block-argument *position* has its outer-local
+/// reassignments packed into the `StateAcc` map, a per-position question
+/// (`detect:ifNone:`'s `ifNone:` handler is excluded from it). The closure
+/// boundary here is per-selector: is the block compiled as inline code in the
+/// same activation, or as a real `fun`. For `detect:ifNone:` codegen compiles
+/// the handler as a branch arm once any mutation is detected, so a self-send
+/// there does thread. Do not consult the arg-index table per position here.
+#[must_use]
+pub fn expr_touches_state(expr: &Expression) -> bool {
+    match expr {
+        Expression::Block(block) => block_touches_state(block),
 
         Expression::MessageSend {
             receiver,
@@ -505,107 +381,65 @@ fn compute_state_effects(
             is_cast,
             ..
         } => {
-            let mut eff = compute_state_effects(receiver, in_class_method, out);
-            if !is_cast && receiver.is_self() {
-                if in_class_method {
-                    eff.class_self_send = true;
-                } else {
-                    eff.actor_self_send = true;
-                }
+            if (!is_cast && receiver.is_self()) || expr_touches_state(receiver) {
+                return true;
             }
-            let selector_name = selector.name();
             let inline_block_arg =
                 crate::state_threading_selectors::is_state_threading_keyword_selector(
-                    selector_name.as_str(),
+                    selector.name().as_str(),
                 );
-            for arg in arguments {
-                if let Expression::Block(block) = arg {
-                    let block_eff = compute_block_state_effects(block, in_class_method, out);
-                    if inline_block_arg {
-                        eff = eff.union(block_eff);
-                    }
-                } else {
-                    eff = eff.union(compute_state_effects(arg, in_class_method, out));
-                }
-            }
-            eff
+            arguments.iter().any(|arg| match arg {
+                Expression::Block(block) => inline_block_arg && block_touches_state(block),
+                other => expr_touches_state(other),
+            })
         }
 
         Expression::Assignment { target, value, .. } => {
-            let mut eff = compute_state_effects(value, in_class_method, out);
-            if let Expression::FieldAccess { receiver, .. } = target.as_ref() {
-                if receiver.is_self() {
-                    if in_class_method {
-                        eff.class_field_write = true;
-                    } else {
-                        eff.field_write = true;
-                    }
-                }
-            } else {
-                eff = eff.union(compute_state_effects(target, in_class_method, out));
+            if expr_touches_state(value) {
+                return true;
             }
-            eff
+            match target.as_ref() {
+                Expression::FieldAccess { receiver, .. } => receiver.is_self(),
+                other => expr_touches_state(other),
+            }
         }
 
         Expression::Cascade {
             receiver, messages, ..
         } => {
-            let mut eff = compute_state_effects(receiver, in_class_method, out);
             // The parser folds a cascade's FIRST message into `receiver` as a
-            // whole `MessageSend` (so a self-send there is already captured
-            // above); every cascaded message shares that same underlying
-            // receiver (mirrors `block_analyzer`'s identical handling).
+            // whole `MessageSend` (so a self-send there is already captured by
+            // the recursion); every cascaded message shares that same
+            // underlying receiver (mirrors `block_analyzer`'s handling).
             let cascade_receiver = match receiver.as_ref() {
                 Expression::MessageSend {
                     receiver: inner, ..
                 } => inner.as_ref(),
                 other => other,
             };
-            if cascade_receiver.is_self() {
-                if in_class_method {
-                    eff.class_self_send = true;
-                } else {
-                    eff.actor_self_send = true;
-                }
-            }
-            for msg in messages {
-                for arg in &msg.arguments {
-                    eff = eff.union(compute_state_effects(arg, in_class_method, out));
-                }
-            }
-            eff
+            expr_touches_state(receiver)
+                || cascade_receiver.is_self()
+                || messages
+                    .iter()
+                    .any(|msg| msg.arguments.iter().any(expr_touches_state))
         }
 
         // Every other variant (a leaf carries no effect) unions its children's.
         _ => {
-            let mut eff = StateEffects::default();
+            let mut touches = false;
             for_each_child(expr, &mut |child| {
-                eff = eff.union(compute_state_effects(child, in_class_method, out));
+                touches = touches || expr_touches_state(child);
             });
-            eff
+            touches
         }
-    };
-    out.insert(expr.span(), effects);
-    effects
+    }
 }
 
-/// [`compute_state_effects`] applied to every statement of a block's body,
-/// unioned into one fact stored (and returned) for the block's own span.
-fn compute_block_state_effects(
-    block: &Block,
-    in_class_method: bool,
-    out: &mut HashMap<Span, StateEffects>,
-) -> StateEffects {
-    let mut eff = StateEffects::default();
-    for stmt in &block.body {
-        eff = eff.union(compute_state_effects(
-            &stmt.expression,
-            in_class_method,
-            out,
-        ));
-    }
-    out.insert(block.span, eff);
-    eff
+fn block_touches_state(block: &Block) -> bool {
+    block
+        .body
+        .iter()
+        .any(|stmt| expr_touches_state(&stmt.expression))
 }
 
 #[cfg(test)]
@@ -1154,7 +988,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------
-    // StateEffects (ADR 0118 §7)
+    // expr_touches_state (ADR 0118 §7, outcome in the ADR)
     // ---------------------------------------------------------------
 
     fn self_send(name: &str, span: Span) -> Expression {
@@ -1181,32 +1015,13 @@ mod tests {
     }
 
     #[test]
-    fn state_effects_default_is_no_effects() {
-        assert!(!StateEffects::default().any());
-    }
-
-    #[test]
     fn state_effects_pure_expression_has_no_effects() {
-        let eff = compute_state_effects_for_expr(&lit(1), false);
-        assert!(!eff.any());
+        assert!(!expr_touches_state(&lit(1)));
     }
 
     #[test]
-    fn state_effects_instance_self_send_sets_actor_self_send() {
-        let expr = self_send("bump", ts());
-        let eff = compute_state_effects_for_expr(&expr, false);
-        assert!(eff.actor_self_send);
-        assert!(!eff.class_self_send);
-        assert!(!eff.field_write);
-        assert!(!eff.class_field_write);
-    }
-
-    #[test]
-    fn state_effects_class_method_self_send_sets_class_self_send() {
-        let expr = self_send("bump", ts());
-        let eff = compute_state_effects_for_expr(&expr, true);
-        assert!(eff.class_self_send);
-        assert!(!eff.actor_self_send);
+    fn state_effects_self_send_touches_state() {
+        assert!(expr_touches_state(&self_send("bump", ts())));
     }
 
     #[test]
@@ -1220,24 +1035,12 @@ mod tests {
             is_cast: true,
             span: ts(),
         };
-        let eff = compute_state_effects_for_expr(&expr, false);
-        assert!(!eff.any());
+        assert!(!expr_touches_state(&expr));
     }
 
     #[test]
-    fn state_effects_instance_field_write_sets_field_write() {
-        let expr = field_write("count", lit(1), ts());
-        let eff = compute_state_effects_for_expr(&expr, false);
-        assert!(eff.field_write);
-        assert!(!eff.class_field_write);
-    }
-
-    #[test]
-    fn state_effects_class_method_field_write_sets_class_field_write() {
-        let expr = field_write("total", lit(1), ts());
-        let eff = compute_state_effects_for_expr(&expr, true);
-        assert!(eff.class_field_write);
-        assert!(!eff.field_write);
+    fn state_effects_field_write_touches_state() {
+        assert!(expr_touches_state(&field_write("count", lit(1), ts())));
     }
 
     #[test]
@@ -1246,7 +1049,7 @@ mod tests {
             expression: Box::new(self_send("bump", ts())),
             span: ts(),
         };
-        assert!(compute_state_effects_for_expr(&expr, false).actor_self_send);
+        assert!(expr_touches_state(&expr));
     }
 
     #[test]
@@ -1260,7 +1063,7 @@ mod tests {
             is_cast: false,
             span: ts(),
         };
-        assert!(compute_state_effects_for_expr(&expr, false).actor_self_send);
+        assert!(expr_touches_state(&expr));
     }
 
     #[test]
@@ -1283,7 +1086,7 @@ mod tests {
             )],
             span: ts(),
         };
-        assert!(compute_state_effects_for_expr(&expr, false).actor_self_send);
+        assert!(expr_touches_state(&expr));
     }
 
     #[test]
@@ -1301,17 +1104,15 @@ mod tests {
             is_cast: false,
             span: ts(),
         };
-        assert!(compute_state_effects_for_expr(&expr, false).actor_self_send);
+        assert!(expr_touches_state(&expr));
     }
 
     #[test]
-    fn state_effects_closure_boundary_does_not_propagate_but_is_recorded() {
+    fn state_effects_closure_boundary_does_not_propagate() {
         // `foo customLoop: [self bump]` — `customLoop:` is not a recognized
         // state-threading selector, so the block argument is a real closure:
         // its self-send must NOT be folded into the enclosing send's own
-        // fact, but the block's OWN span must still carry it (a caller
-        // inspecting the block's body directly — e.g. "can this block close
-        // over actor state?" — still needs the answer).
+        // answer, while the block's own body still reports it.
         let block_span = Span::new(10, 20);
         let block = block_with(vec![bare(self_send("bump", ts()))], block_span);
         let send_span = Span::new(0, 30);
@@ -1323,16 +1124,16 @@ mod tests {
             span: send_span,
         };
 
-        let mut out = HashMap::new();
-        let top_level = compute_state_effects(&expr, false, &mut out);
-
         assert!(
-            !top_level.actor_self_send,
+            !expr_touches_state(&expr),
             "a self-send inside a real closure must not propagate to the call site"
         );
         assert!(
-            out.get(&block_span).is_some_and(|e| e.actor_self_send),
-            "the block's own span must still record its self-send"
+            expr_touches_state(&Expression::Block(block_with(
+                vec![bare(self_send("bump", ts()))],
+                block_span,
+            ))),
+            "the block's own body still touches state"
         );
     }
 
@@ -1351,7 +1152,7 @@ mod tests {
         // shape produces a `safe_dispatch('bump', …)` call inside the
         // `ifNone:` branch whose `{Result, NewState}` is unpacked and
         // threaded into the method's own reply state — see
-        // `StateEffects`'s doc comment for the full cross-reference. If this
+        // `expr_touches_state`'s doc comment for the full cross-reference. If this
         // test starts failing because someone "fixed" the closure-boundary
         // check to consult `state_threaded_block_arg_indices` per position,
         // that change is the regression, not this test.
@@ -1378,59 +1179,9 @@ mod tests {
             span: ts(),
         };
         assert!(
-            compute_state_effects_for_expr(&expr, false).actor_self_send,
+            expr_touches_state(&expr),
             "a self-send in detect:ifNone:'s ifNone: handler (arg index 1) must \
-             propagate to the enclosing send's own fact — it is not a closure"
+             propagate to the enclosing send — it is not a closure"
         );
-    }
-
-    #[test]
-    fn state_effects_union_combines_independent_effects() {
-        let a = StateEffects {
-            actor_self_send: true,
-            ..StateEffects::default()
-        };
-        let b = StateEffects {
-            field_write: true,
-            ..StateEffects::default()
-        };
-        let combined = a.union(b);
-        assert!(combined.actor_self_send);
-        assert!(combined.field_write);
-        assert!(!combined.class_field_write);
-        assert!(!combined.class_self_send);
-    }
-
-    #[test]
-    fn state_effects_or_compute_uses_precomputed_fact_when_populated() {
-        let method_span = Span::new(50, 150);
-        let field_span = Span::new(60, 70);
-        let method = MethodDefinition::new(
-            MessageSelector::Unary("bump".into()),
-            vec![],
-            vec![bare(field_write("count", lit(1), field_span))],
-            method_span,
-        );
-        let class = ClassDefinition::new(
-            Identifier::new("Counter", ts()),
-            Identifier::new("Object", ts()),
-            vec![],
-            vec![method],
-            ts(),
-        );
-        let facts = compute_semantic_facts(&Module::with_classes(vec![class], ts()));
-        let field_expr = field_write("count", lit(1), field_span);
-        assert!(
-            facts
-                .state_effects_or_compute(&field_expr, false)
-                .field_write
-        );
-    }
-
-    #[test]
-    fn state_effects_or_compute_falls_back_to_ast_walk_when_unpopulated() {
-        let facts = SemanticFacts::default();
-        let expr = self_send("bump", ts());
-        assert!(facts.state_effects_or_compute(&expr, false).actor_self_send);
     }
 }

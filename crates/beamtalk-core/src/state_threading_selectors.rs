@@ -259,7 +259,7 @@ pub fn is_inlined_conditional_send(sel: &str, arguments: &[Expression]) -> bool 
 /// argument's own local-variable writes simply aren't part of the fold this
 /// table tracks, even though the block itself is still compiled inline
 /// (not a closure) once codegen detects a mutation in *either* argument —
-/// see [`crate::semantic_analysis::facts::StateEffects`]'s doc comment,
+/// see [`crate::semantic_analysis::facts::expr_touches_state`]'s doc comment,
 /// which answers the "is this a closure boundary" question this table does
 /// NOT answer, and deliberately does not derive its answer from this one.
 ///

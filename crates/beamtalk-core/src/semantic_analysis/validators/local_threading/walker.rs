@@ -334,8 +334,7 @@ impl<'d> Walker<'d> {
 
     fn block_in_frame(&mut self, block: &Block, container: Container) {
         if self.depth == 0 {
-            self.outer_stateful =
-                self.context != Repl && touches_state(block, self.context == Class);
+            self.outer_stateful = self.context != Repl && touches_state(block);
         }
         let direct = rebinds_outer_local(block, &|name| self.is_bound(name));
         self.direct_blocks.push(direct);
@@ -851,7 +850,7 @@ impl<'d> Walker<'d> {
                 if let Some(write) = writes.first() {
                     let escape = Escape::Passed(EcoString::from(selector.as_str()));
                     self.report_escape(body, write, &escape, Some(hint));
-                } else if self.context == Actor && touches_state(body, false) {
+                } else if self.context == Actor && touches_state(body) {
                     self.report_state_literal(body, &selector, hint);
                 }
             }
@@ -1600,17 +1599,13 @@ fn rebinds_outer_local(block: &Block, is_outer: &dyn Fn(&str) -> bool) -> bool {
 }
 
 /// Whether `block`'s statements touch the method's state: a `self` send or a
-/// `self.x := ...` write, through the blocks codegen inlines. This is the
-/// shared [`crate::semantic_analysis::facts::StateEffects`] fact codegen's
-/// state threading reads.
-fn touches_state(block: &Block, in_class_method: bool) -> bool {
-    block.body.iter().any(|stmt| {
-        crate::semantic_analysis::facts::compute_state_effects_for_expr(
-            &stmt.expression,
-            in_class_method,
-        )
-        .any()
-    })
+/// `self.x := ...` write, through the blocks codegen inlines
+/// ([`crate::semantic_analysis::facts::expr_touches_state`]).
+fn touches_state(block: &Block) -> bool {
+    block
+        .body
+        .iter()
+        .any(|stmt| crate::semantic_analysis::facts::expr_touches_state(&stmt.expression))
 }
 
 /// ADR 0131 §6: a §1 construct selector, whose literal block arguments are

@@ -725,6 +725,23 @@ root, a conditional arm, an `on:do:` and an `ensure:` body, a loop in an arm) x 
 context through `erlc`; the REPL rows are
 `beamtalk-repl`'s `repl_loop_body_conditional_receiver.rs`.
 
+## Amendment: ADR 0156 superseded decision 7 (BT-6341)
+
+Decision 7 planned one stored fact, `StateEffects` per expression span, that the code generator's gates, a language-server warning and the linter would read. Only the storing half was built: `SemanticFacts.state_effects` was filled for every method on every compile and nothing outside `facts.rs` read it, except one yes-or-no call in the local-threading validator.
+
+**Outcome: the map is removed.** ADR 0156 (cell-only actor state) removed much of the state threading the gates served. Each remaining call site of `control_flow_has_mutations`, `needs_mutation_threading` and `match_needs_state_threading` was classified at `0457c98` as (a) a question about actor state that one of the four flags answers, or (b) a question about local variables, value-type fields, REPL bindings or loop carriers that they do not.
+
+| Gate | Call sites | (a) actor state | (b) locals, value-type fields, REPL, loop carriers | Why |
+|---|---|---|---|---|
+| `control_flow_has_mutations` | 12 | 0 | 12 | Folds in producers, `loop_body_has_carried_mutations`, `block_arg_needs_threading` and the `match:` rule; each reads a captured-local write or a carrier. |
+| `needs_mutation_threading` (direct: `value_block_needs_threading`, `block_arg_needs_threading`, the `on:do:` gate) | 3 | 0 | 3 | The rule is `has_state_effects` OR any local write (actor), a captured local both read and written (class), a field write OR a captured local (value type), any write (REPL). |
+| `block_needs_mutation_threading` (list-op, fold and dict gates) | 19 | 0 | 19 | Reads `loop_body_has_carried_mutations`: the threaded set, or a scope carrier. |
+| `conditional_needs_mutation_threading` and `and_or_needs_mutation_threading` | 12 | 0 | 12 | `needs_mutation_threading` plus an in-loop-body-local-write disjunct. |
+| `match_needs_state_threading` | 3 | 0 | 3 | REPL binding writes, value-type family writes, nested producers. |
+| **Total** | **49** | **0** | **49** | |
+
+No call site asks only an actor-state question: even the actor arm of `needs_mutation_threading` is `has_state_effects() || !local_writes.is_empty()`, and the flags have no local-write counterpart. A fact with one real reader should be a function, so `SemanticFacts.state_effects`, `StateEffects` and the per-method computation are gone. `semantic_analysis::facts::expr_touches_state(expr) -> bool` keeps the one answer the local-threading validator reads, with the same closure-boundary rules. The planned language-server warning and linter change were never built and are not planned. `condition_has_state_effects` (`control_flow/plan.rs`) is a different mechanism and is unchanged. No diagnostic changes.
+
 ## References
 - Epic: BT-3413 (issues BT-3414 – BT-3424)
 - Related issues: BT-3374, BT-3382, BT-3392, BT-3396, BT-3399, BT-3402,
