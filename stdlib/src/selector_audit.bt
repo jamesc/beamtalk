@@ -184,17 +184,11 @@ sealed typed Object subclass: SelectorAudit
 
   /// The DNU-scope key for an xref owner-tag / class-side pair: the owner name
   /// String for an instance-side scope, suffixed with `" class"` for a
-  /// class-side scope. Matches `dnuScopeKeyFor:` so an indexed scope and a
-  /// `Behaviour` scope for the same class+side produce the same key.
+  /// class-side scope. The same key
+  /// `dnuHandlerScopesFrom:into:` records for a DNU-handling scope.
   class dnuScopeKeyForOwner: ownerTag :: Symbol classSide: isClassSide :: Boolean -> String =>
     base := ownerTag asString
     isClassSide ifTrue: [base ++ " class"] ifFalse: [base]
-
-  /// The DNU-scope key for a `Behaviour` scope: its `name` String, which already
-  /// carries the `" class"` suffix for a metaclass (so `Counter class name` is
-  /// `"Counter class"`). The `Behaviour` counterpart of
-  /// `dnuScopeKeyForOwner:classSide:`.
-  class dnuScopeKeyFor: aScope :: Behaviour -> String => aScope name asString
 
   /// Group indexed send rows (`XrefIndex allSends`) by their sent
   /// selector into `result` (`selector -> [sites]`), dropping any send that is

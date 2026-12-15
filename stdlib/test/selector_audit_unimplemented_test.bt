@@ -99,17 +99,12 @@ TestCase subclass: SelectorAuditUnimplementedTest
   testHelperGroupIndexedSendsIsDefined =>
     self assert: (SelectorAudit class includesSelector: #groupIndexedSends:excluding:dnuScopes:into:)
 
-  // The DNU-scope keying agrees across the indexed (owner-tag + side) and
-  // fallback (Behaviour scope) paths: an instance scope keys to the bare name,
-  // a class-side scope to the `" class"`-suffixed name. `Object class name` is
-  // already `"Object class"`, so the two helpers must produce the same key.
-  // `Object` is used because it is always loaded in the BUnit harness.
-  testDnuScopeKeyAgreesAcrossPaths =>
+  // An instance scope keys to the bare owner name, a class-side scope to the
+  // `" class"`-suffixed name.
+  testDnuScopeKeyForOwner =>
     nav := SelectorAudit
     self assert: (nav dnuScopeKeyForOwner: #Object classSide: false) == "Object"
     self assert: (nav dnuScopeKeyForOwner: #Object classSide: true) == "Object class"
-    self assert: (nav dnuScopeKeyFor: Object) == "Object"
-    self assert: (nav dnuScopeKeyFor: Object class) == "Object class"
 
   // The documented runtime-provided exclusion list is present and (currently)
   // empty — the stdlib comes back clean under the structural exclusions.

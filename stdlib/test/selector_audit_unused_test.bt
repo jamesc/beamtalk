@@ -85,8 +85,6 @@ TestCase subclass: SelectorAuditUnusedTest
 
   // --- the internal helpers must be defined ---
 
-  // The sent-set is built by walking methods, fetching source via `>>`, and
-  // collecting every send via `allSendsIn:` into a Set.
   // The candidate side walks owners and applies the exclusions per selector.
   testHelperCollectUnusedIsDefined =>
     self assert: (SelectorAudit class includesSelector: #collectUnusedFor:owner:sent:excluded:into:)
