@@ -319,7 +319,18 @@ ops() ->
         e(<<"sessions">>, beamtalk_repl_ops_session, [], [], always, read),
         e(<<"close">>, beamtalk_repl_ops_session, [], [], always, execute),
         e(<<"health">>, beamtalk_repl_ops_session, [], [], always, read),
-        e(<<"shutdown">>, beamtalk_repl_ops_session, [<<"cookie">>], [], always, admin),
+        %% `cookie` is optional to the table, so `dispatch/4` does not refuse its
+        %% absence as `missing_parameter`: the handler checks it, and a missing
+        %% cookie is an `auth_error` refusal like a wrong one (BT-6274).
+        e(
+            <<"shutdown">>,
+            beamtalk_repl_ops_session,
+            [],
+            [<<"cookie">>],
+            always,
+            admin,
+            <<"A missing or wrong `cookie` is refused as `auth_error`, never `missing_parameter`.">>
+        ),
         %% --- Actors ---
         e(<<"actors">>, beamtalk_repl_ops_actors, [], [], always, read),
         e(<<"inspect">>, beamtalk_repl_ops_actors, [<<"actor">>], [], always, read),

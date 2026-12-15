@@ -929,10 +929,12 @@ Initiates graceful OTP supervisor tree shutdown. Requires cookie authentication.
 {"id": "msg-042", "value": "ok", "status": ["done"]}
 ```
 
-**Response (auth failure):**
+**Response (refused):** a missing, wrong or non-string `cookie` is an auth refusal, the same structured error every op returns: the request's `id`, the `error` text, `error_kind` `auth_error` and `status` `["done", "error"]`. A missing cookie is not a `missing_parameter` (the op table lists `cookie` as optional for exactly that reason); it is refused like a wrong one.
 ```json
-{"id": "msg-042", "error": "Invalid cookie\nHint: Provide the correct node cookie for shutdown.", "status": ["done", "error"]}
+{"id": "msg-042", "error": "Invalid cookie\nHint: Provide the correct node cookie for shutdown.", "error_kind": "auth_error", "status": ["done", "error"]}
 ```
+
+The reply is sent before the node stops (the stop follows about 100 ms later), and a refused request stops nothing. `workspace stop` reports the refusal, exits non-zero and does not force-kill the node. Before BT-6274 a refused `shutdown` (and a request that could not be decoded) was answered with an id-less `{"type":"error","message":"Invalid shutdown cookie"}` frame; a node that old is still read as a refusal by the CLI, which checks `status` and the legacy `type` field alike.
 
 ## Op Reference
 
@@ -1003,7 +1005,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `sessions` | — | — | `always` | `read` | `beamtalk_repl_ops_session` |
 | `close` | — | — | `always` | `execute` | `beamtalk_repl_ops_session` |
 | `health` | — | — | `always` | `read` | `beamtalk_repl_ops_session` |
-| `shutdown` | `cookie` | — | `always` | `admin` | `beamtalk_repl_ops_session` |
+| `shutdown` | — | `cookie` | `always` | `admin` | `beamtalk_repl_ops_session` |
 | `actors` | — | — | `always` | `read` | `beamtalk_repl_ops_actors` |
 | `inspect` | `actor` | — | `always` | `read` | `beamtalk_repl_ops_actors` |
 | `kill` | `actor` | — | `always` | `admin` | `beamtalk_repl_ops_actors` |
@@ -1392,7 +1394,12 @@ The pre-0.5.0 legacy format (`type`-field requests such as
 `{"type": "eval", "expression": "1 + 2"}` with `type`-keyed responses) was
 removed in BT-2789. Requests without an `op` field are rejected with an
 `invalid_request` error, and so is a line that is not JSON (a raw expression is
-not evaluated).
+not evaluated). A frame that cannot be read as a request (not JSON, not an
+object, or no `op`) is answered with the structured error every request error
+uses, `{"error": "Invalid request: ...", "status": ["done", "error"]}`, with no
+`id` because none could be read. The only server frames whose `type` is not an
+op reply's are the auth handshake's (`auth_ok`, `auth_error`); no frame uses
+`"type":"error"` any more (BT-6274).
 
 > Legacy `load` and `modules` types previously mapped to the `load-file` and
 > `modules` ops, both of which were removed in protocol 2.0 (BT-2091).

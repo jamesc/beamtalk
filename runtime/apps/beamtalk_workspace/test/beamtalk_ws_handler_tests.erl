@@ -1096,7 +1096,14 @@ protocol_decode_error_returns_error_frame_test() ->
     %% be treated as a legacy raw-eval expression).
     {Frames, State} = beamtalk_ws_handler:websocket_handle({text, <<"[1,2,3]">>}, authed_state()),
     ?assert(State#ws_state.authenticated),
-    ?assertMatch([{text, _} | _], Frames).
+    ?assertMatch([{text, _} | _], Frames),
+    %% BT-6274: a structured error with `status`; no `id` (none could be read)
+    %% and no legacy `"type":"error"`.
+    Decoded = first_text(Frames),
+    ?assert(lists:member(<<"error">>, maps:get(<<"status">>, Decoded))),
+    ?assert(is_binary(maps:get(<<"error">>, Decoded))),
+    ?assertNot(maps:is_key(<<"id">>, Decoded)),
+    ?assertNot(maps:is_key(<<"type">>, Decoded)).
 
 eval_empty_code_returns_error_test() ->
     Json = op_json(<<"eval">>, #{<<"code">> => <<>>}),
@@ -1262,15 +1269,27 @@ unsubscribe_logs_clears_subscribed_test() ->
     ?assertEqual(false, State1#ws_state.log_subscribed),
     ?assertMatch([{text, _} | _], Frames).
 
-shutdown_missing_cookie_denied_test() ->
-    Json = op_json(<<"shutdown">>, #{}),
+%% BT-6274: a refused `shutdown` is the ops layer's structured error: `status`
+%% carries `error`, `error` holds the message, and the request's `id` is
+%% echoed. It is never the id-less legacy `{"type":"error"}` frame, which
+%% `workspace stop` read as an accepted shutdown.
+assert_shutdown_refused(Params) ->
+    Json = op_json(<<"shutdown">>, Params),
     {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
-    ?assertMatch([{text, _} | _], Frames).
+    ?assertMatch([{text, _}], Frames),
+    Decoded = first_text(Frames),
+    ?assertEqual(<<"req-1">>, maps:get(<<"id">>, Decoded)),
+    ?assert(lists:member(<<"error">>, maps:get(<<"status">>, Decoded))),
+    ?assert(is_binary(maps:get(<<"error">>, Decoded))),
+    ?assertEqual(<<"auth_error">>, maps:get(<<"error_kind">>, Decoded)),
+    ?assertNot(maps:is_key(<<"type">>, Decoded)).
+
+shutdown_missing_cookie_denied_test() ->
+    %% A missing cookie is an auth refusal, not `missing_parameter` (BT-6243).
+    assert_shutdown_refused(#{}).
 
 shutdown_invalid_cookie_denied_test() ->
-    Json = op_json(<<"shutdown">>, #{<<"cookie">> => <<"wrong-cookie-value-here">>}),
-    {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
-    ?assertMatch([{text, _} | _], Frames).
+    assert_shutdown_refused(#{<<"cookie">> => <<"wrong-cookie-value-here">>}).
 
 %% NB: the valid-cookie shutdown success path is deliberately NOT tested here.
 %% On a valid cookie the handler arms `send_after(100, beamtalk_repl_server,
@@ -1281,9 +1300,7 @@ shutdown_invalid_cookie_denied_test() ->
 %% by the WebSocket E2E surface instead.
 
 shutdown_non_binary_cookie_denied_test() ->
-    Json = op_json(<<"shutdown">>, #{<<"cookie">> => 42}),
-    {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
-    ?assertMatch([{text, _} | _], Frames).
+    assert_shutdown_refused(#{<<"cookie">> => 42}).
 
 subscribe_logs_all_levels_test() ->
     %% Drive every parse_log_level/1 clause and the no-level default.

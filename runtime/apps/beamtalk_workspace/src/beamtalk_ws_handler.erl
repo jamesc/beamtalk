@@ -691,8 +691,8 @@ handle_auth_message(Decoded, State) ->
                     %% the resulting connection is restricted to the
                     %% `shutdown` op by `handle_protocol/3`, so the
                     %% exemption grants no compilation or eval capability.
-                    %% (`handle_shutdown/2` additionally re-validates the
-                    %% cookie from the op body.)
+                    %% (The `shutdown` op re-validates the cookie from the op
+                    %% body, in `beamtalk_repl_ops_session`.)
                     %%
                     %% The `vscode` surface (BT-4373) is checked on
                     %% `protocol_version` only: the extension compiles no
@@ -989,12 +989,12 @@ handle_protocol(Data, SessionPid, State) ->
                     end
             end;
         {error, DecodeError} ->
-            ErrorJson = beamtalk_repl_json:format_error(DecodeError),
+            %% BT-6274: the structured error every request error uses; no `id`,
+            %% since none could be read.
+            ErrorJson = beamtalk_repl_json:encode_unreadable_request(DecodeError),
             {[{text, ErrorJson}], State}
     end.
 
-dispatch_protocol_op(<<"shutdown">>, Msg, _SessionPid, State) ->
-    handle_shutdown(Msg, State);
 dispatch_protocol_op(<<"eval">>, Msg, SessionPid, State) ->
     %% Streaming eval through the op layer (BT-5728):
     %% `beamtalk_repl_ops:dispatch_async/5` makes the capability check
@@ -1053,6 +1053,9 @@ auth_ok_frame(_State) ->
 %% (`beamtalk_repl_shell:leave/2`), which in a job would be the job's pid and
 %% leave a joined session still attached.
 job_op(<<"close">>) -> false;
+%% `shutdown` is answered in the socket process, before the node stops: the
+%% reply is written with the request, and the stop follows 100 ms later.
+job_op(<<"shutdown">>) -> false;
 job_op(<<"interrupt">>) -> false;
 job_op(<<"cancel-tests">>) -> false;
 job_op(_Op) -> true.
@@ -1488,48 +1491,6 @@ handle_stdin(Msg, State) ->
         Err2, Msg
     ),
     {[{text, Response}], State}.
-
--doc """
-Handle shutdown op — re-validates cookie as an extra security measure.
-Even though WebSocket is already authenticated, shutdown is a privileged
-operation that requires explicit cookie authorization in the message.
-""".
-handle_shutdown(Msg, State) ->
-    Params = beamtalk_repl_protocol:get_params(Msg),
-    case maps:get(<<"cookie">>, Params, undefined) of
-        undefined ->
-            ?LOG_WARNING("Shutdown denied: missing cookie in message", #{
-                domain => [beamtalk, runtime]
-            }),
-            ErrorJson = beamtalk_repl_json:format_error(<<"Shutdown requires cookie">>),
-            {[{text, ErrorJson}], State};
-        ProvidedCookie when is_binary(ProvidedCookie) ->
-            CookieValid = beamtalk_ws_cookie:valid(ProvidedCookie),
-            case CookieValid of
-                true ->
-                    ?LOG_INFO("Shutdown requested via WebSocket protocol", #{
-                        domain => [beamtalk, runtime]
-                    }),
-                    %% Send to beamtalk_repl_server (a persistent gen_server)
-                    %% instead of self() — the WS handler process dies when
-                    %% the client closes the connection, racing the 100ms timer.
-                    erlang:send_after(100, beamtalk_repl_server, shutdown_requested),
-                    Reply = beamtalk_repl_protocol:encode_status(
-                        ok,
-                        Msg,
-                        fun erlang:atom_to_binary/1
-                    ),
-                    {[{text, Reply}], State};
-                false ->
-                    ?LOG_WARNING("Shutdown denied: invalid cookie", #{domain => [beamtalk, runtime]}),
-                    ErrorJson = beamtalk_repl_json:format_error(<<"Invalid shutdown cookie">>),
-                    {[{text, ErrorJson}], State}
-            end;
-        _ ->
-            ?LOG_WARNING("Shutdown denied: invalid cookie type", #{domain => [beamtalk, runtime]}),
-            ErrorJson = beamtalk_repl_json:format_error(<<"Invalid shutdown cookie">>),
-            {[{text, ErrorJson}], State}
-    end.
 
 %%% Internal — Actor lifecycle encoding
 
