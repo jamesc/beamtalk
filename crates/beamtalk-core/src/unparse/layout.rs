@@ -32,10 +32,6 @@ thread_local! {
 }
 
 /// The layout the current render uses.
-#[allow(
-    dead_code,
-    reason = "read by the layout-specific steps of BT-6303; none exists at step 0"
-)]
 pub(crate) fn layout() -> Layout {
     ACTIVE.with(Cell::get)
 }
