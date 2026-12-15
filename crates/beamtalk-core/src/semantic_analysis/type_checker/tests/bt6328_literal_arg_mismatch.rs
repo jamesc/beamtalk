@@ -1,0 +1,45 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-6328: the type checker is the one owner of argument type mismatches.
+//! The literal-argument validators in `method_validators.rs` were removed; each
+//! selector they covered must still be reported, once, by the type checker.
+
+use super::common::*;
+
+/// `(test name, receiver expression, selector part, bad literal)` rows come
+/// from the removed validators' selector lists.
+fn mismatch_messages(expr: &str) -> Vec<String> {
+    diags(&format!("Object subclass: Lit\n  run => {expr}\n"))
+        .iter()
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+macro_rules! reports {
+    ($name:ident, $expr:expr) => {
+        #[test]
+        fn $name() {
+            let msgs = mismatch_messages($expr);
+            eprintln!("{} => {msgs:?}", $expr);
+            assert_eq!(msgs.len(), 1, "{}: {msgs:#?}", $expr);
+        }
+    };
+}
+
+reports!(list_take_string, r#"#(1, 2, 3) take: "x""#);
+reports!(list_drop_string, r#"#(1, 2, 3) drop: "x""#);
+reports!(string_repeat_string, r#""hello" repeat: "z""#);
+reports!(list_from_to_string, r#"#(1, 2, 3) from: "a" to: 2"#);
+reports!(list_from_to_second, r#"#(1, 2, 3) from: 1 to: "b""#);
+reports!(list_at_string, r#"#(1, 2, 3) at: "k""#);
+reports!(
+    array_at_put_string,
+    r#"(Array withAll: #(1, 2, 3)) at: "k" put: 1"#
+);
+reports!(string_at_symbol, r#""hello" at: #k"#);
+reports!(string_starts_with_int, r#""hello" startsWith: 3"#);
+reports!(string_ends_with_int, r#""hello" endsWith: 3"#);
+reports!(string_split_on_int, r#""a,b" splitOn: 3"#);
+reports!(string_includes_int, r#""hello" includes: 3"#);
+reports!(string_index_of_int, r#""hello" indexOf: 3"#);
