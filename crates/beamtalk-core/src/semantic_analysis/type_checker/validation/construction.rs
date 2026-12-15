@@ -12,6 +12,7 @@ use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::EcoString;
 
+use super::super::assignability::{Mode, assignable, class_only};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
@@ -778,24 +779,15 @@ impl TypeChecker {
             .as_ref()
             .and_then(|registry| registry.resolve_display_name(declared_ty))
             .unwrap_or_else(|| InferredType::class_name_for_diagnostic(declared_ty.as_str()));
-        // Mirror `check_field_assignment`'s structural resolution —
-        // `declared_display` above only fixes the diagnostic text (display-only
-        // scope); `is_assignable_to` below still needs the
-        // alias's structural expansion, not the opaque unresolved name, or a
-        // valid `spawnWith:` slot value falsely fails the check.
-        let (declared_structural, alias_deps) = Self::alias_expanded_text(
-            AliasReference::Declared(declared),
-            declared_ty,
-            self.alias_registry.as_deref(),
-            hierarchy,
-        );
-        self.referenced_aliases.extend(alias_deps);
         let value_type_text = rule_class_name(&value_ty);
         match &value_ty {
             InferredType::Known { .. } | InferredType::Singleton { .. }
-                if value_type_text.as_ref().is_some_and(|t| {
-                    !Self::is_assignable_to(t, &declared_structural, hierarchy)
-                }) =>
+                if !assignable(
+                    &class_only(&value_ty),
+                    &declared_resolved,
+                    hierarchy,
+                    Mode::Strict,
+                ) =>
             {
                 let value_type = value_type_text.clone().unwrap_or_default();
                 let value_display = InferredType::class_name_for_diagnostic(value_type.as_str());
@@ -815,8 +807,8 @@ impl TypeChecker {
             }
             InferredType::Union { members, .. } => {
                 let Some((compat, total, incompatible)) =
-                    Self::classify_union_members(members, |m| {
-                        Self::is_assignable_to(m, &declared_structural, hierarchy)
+                    Self::classify_union_members_with(members, |member, _| {
+                        assignable(member, &declared_resolved, hierarchy, Mode::Strict)
                     })
                 else {
                     return; // Contains Dynamic — skip.

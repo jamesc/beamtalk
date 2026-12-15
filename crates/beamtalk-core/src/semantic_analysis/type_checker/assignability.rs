@@ -351,6 +351,17 @@ fn arguments_assignable(
         })
 }
 
+/// `ty` judged by its class alone: a `Known` without its type arguments, any
+/// other type as it is. Argument and slot checks compare a bare value this way
+/// until BT-6349 decides whether its type arguments count (no D-row of ADR 0161
+/// approves comparing them), as the name-taking string rules did.
+pub(super) fn class_only(ty: &InferredType) -> InferredType {
+    match ty {
+        InferredType::Known { class_name, .. } => InferredType::known(class_name.clone()),
+        other => other.clone(),
+    }
+}
+
 /// The class slot of a shape judgement: is an instance of the class named
 /// `actual` accepted where the class named `expected` is declared, leniently?
 /// What `shape_assignable` asks for a `Known` pair and `Dictionary` against a

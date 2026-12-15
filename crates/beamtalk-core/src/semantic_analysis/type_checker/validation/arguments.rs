@@ -16,7 +16,7 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_oper
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Judge, Mode, assignable, classify_union_arg_assignable, resolve_declared_boundary,
+    Judge, Mode, assignable, class_only, classify_union_arg_assignable, resolve_declared_boundary,
 };
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
@@ -1060,14 +1060,8 @@ impl TypeChecker {
             return;
         };
         let actual_ty = &actual_ty;
-        // A bare argument is judged by its class alone: the type arguments of
-        // its inferred type were never compared here (the string rule took a
-        // name), and no D-row of ADR 0161 approves comparing them in this
-        // step. The union path below does compare them, as it always did.
-        let bare_arg = match arg_ty {
-            InferredType::Known { class_name, .. } => InferredType::known(class_name.clone()),
-            other => other.clone(),
-        };
+        // A bare argument is judged by its class alone (`class_only`).
+        let bare_arg = class_only(arg_ty);
         let arg_ty = &bare_arg;
         let class_shortcut_applies = matches!(
             expected,
