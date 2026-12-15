@@ -168,9 +168,8 @@ transcript_stream_class_registered_test() ->
     ?assertNotEqual(undefined, Pid),
     ?assertEqual('TranscriptStream', beamtalk_object_class:class_name(Pid)).
 
-%% The backing-module reverse index (write side: beamtalk_class_metadata:publish/3, called from
-%% beamtalk_object_class:init/1) is
-%% populated from each class's *real, compiled* `__beamtalk_meta/0` here —
+%% The backing-module reverse index (write side: beamtalk_class_metadata:publish/3,
+%% called from beamtalk_object_class:init/1) is populated from each class's *real, compiled* `__beamtalk_meta/0` here —
 %% unlike the beamtalk_class_registry_tests.erl coverage, which passes a
 %% hand-built `meta` map directly in ClassInfo. `Subprocess` / `TranscriptStream`
 %% / `ReactiveSubprocess` (Actor subclass: ... native: ...) are exactly the
