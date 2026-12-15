@@ -60,10 +60,7 @@ fn value_arm_blocks(expr: &Expression) -> Vec<&Block> {
 /// the last statement, `^(b := [..])`), the last statement of each arm of an
 /// inlined conditional, `[..] value`, `on:do:` or `ensure:` body
 /// ([`value_arm_blocks`]) and the body of each `match:` arm, repeatedly.
-fn visit_returned<'a>(
-    operand: &'a Expression,
-    visit: &mut dyn FnMut(&'a Expression, EscapeShape),
-) {
+fn visit_returned<'a>(operand: &'a Expression, visit: &mut dyn FnMut(&'a Expression, EscapeShape)) {
     let operand = operand.unwrap_parens();
     visit(operand, EscapeShape::Returned);
     match operand {

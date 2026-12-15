@@ -7,9 +7,9 @@
 //! **DDD Context:** Compilation — Semantic Analysis
 
 use super::BlockMutationAnalysis;
-use crate::ast::MessageSelector;
 #[cfg(test)]
 use crate::ast::Expression;
+use crate::ast::MessageSelector;
 #[cfg(test)]
 use crate::construct_descriptors::{Construct, ConstructKind};
 

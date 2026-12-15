@@ -9,9 +9,7 @@
 //! recording block captures, mutations, and context (control flow, stored, passed).
 
 use crate::ast::{BinarySegment, Expression, MatchArm, Module};
-use crate::semantic_analysis::{
-    AnalysisResult, BindingKind, TypeMap, method_validators, scope,
-};
+use crate::semantic_analysis::{AnalysisResult, BindingKind, TypeMap, method_validators, scope};
 
 /// Internal analyser state.
 pub(super) struct Analyser {
