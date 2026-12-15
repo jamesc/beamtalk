@@ -26,9 +26,11 @@ on:
     # cancelled run is. "Nightly Coverage" (coverage.yml) and "Corpus Tier" (corpus.yml) moved out
     # of CI in BT-4609; their main runs pass the same guard. "Full-environment tier"
     # (full-env.yml: test-install, test-cluster and the slow CLI tier) moved out of CI
-    # in BT-6049 and is triaged the same way. If any of these workflows is renamed,
+    # in BT-6049 and is triaged the same way. "CI Budget" (ci-budget.yml, BT-6273) is the daily
+    # PR-time report that used to be a Nightly job; its scheduled main run fails when the
+    # medians are over target and is triaged the same way. If any of these workflows is renamed,
     # update this list.
-    workflows: ["CI", "Nightly", "CI (all platforms)", "Nightly Coverage", "Corpus Tier", "Full-environment tier"]
+    workflows: ["CI", "Nightly", "CI (all platforms)", "Nightly Coverage", "Corpus Tier", "Full-environment tier", "CI Budget"]
     types: [completed]
   workflow_dispatch:
     inputs:

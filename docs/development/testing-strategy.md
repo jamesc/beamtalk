@@ -1605,9 +1605,9 @@ A pull request that touches code should take **14 minutes** of wall-clock and **
   slowest job against its budget, and every job's median and 90th percentile. It counts a run that
   succeeded on its first attempt (a re-run's timings span two attempts) and ran `test-rust` (so a docs-only
   run is out). Wall-clock is the run's start to its last update, so it includes time spent waiting for a
-  runner; runner-minutes are the sum of the jobs' durations. `nightly.yml`'s `ci-budget` job runs it once a day and writes the
+  runner; runner-minutes are the sum of the jobs' durations. `ci-budget.yml` (its own workflow, so a red Nightly means the build or tests broke) runs it once a day and writes the
   table to the job summary. It exits 1 when either median is more than 10% over target, and `ci-triage.yml`
-  files an issue for the failed Nightly run, as it does for any other. It is **not** a required check, not a
+  files an issue for the failed CI Budget run, as it does for any other. It is **not** a required check, not a
   `needs` of `ci-ok` and not a gate of `publish-nightly`: one run is too noisy to block on, and the check
   reports a trend.
 - **The timeouts.** A job marked `timeout = "2x"` in the file has `timeout-minutes` equal to twice its
@@ -1664,7 +1664,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci dependabot` | every composite action directory is listed in `dependabot.yml` | `check_dependabot.py` |
 | `bt-ci nextest-partition FULL SHARD...` | sharded nextest runs cover every test exactly once (`just check-rust-platform-partition`) | `check_nextest_partition.py` |
 | `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
-| `bt-ci ci-budget [--runs N]` | the median wall-clock and runner-minutes of recent pull-request runs against the target (`just ci-budget`; `just test-ci-ok` runs its tests); `nightly.yml` runs it daily | new (BT-6087) |
+| `bt-ci ci-budget [--runs N]` | the median wall-clock and runner-minutes of recent pull-request runs against the target (`just ci-budget`; `just test-ci-ok` runs its tests); `ci-budget.yml` runs it daily | new (BT-6087) |
 | `bt-ci ci-table shards\|count\|gates\|match\|check` | the reader of `scripts/ci/ci-table.toml` (BT-6086): shard matrices, path gates, and the check that the table agrees with the workflows | the `matches` shell in `changes`, `ci-changed`'s pattern arrays, `linux_rust_shards` |
 | `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
 

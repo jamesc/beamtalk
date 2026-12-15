@@ -3,7 +3,7 @@
 """`bt-ci ci-budget`: how long do pull requests take, against the target? (BT-6087)
 
 ADR 0159 decision 9: a pull request that touches code should take 14 minutes of
-wall-clock and 78 runner-minutes. Once a day `nightly.yml` runs this over the last
+wall-clock and 78 runner-minutes. Once a day `ci-budget.yml` runs this over the last
 20 successful pull-request runs of `ci.yml` that touched code, prints the table to
 the job summary, and exits 1 when either median is more than 10% over target.
 It reports; it is not a required check and not a `needs` of `ci-ok`.

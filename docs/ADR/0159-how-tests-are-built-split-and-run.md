@@ -418,7 +418,7 @@ The per-job column for today adds up to the measured median only roughly; job me
 
 After each step, the implementation issue measures ten runs and corrects this table and the targets. The 90th percentile is the least certain number here: wall-clock becomes the slowest of about ten parallel jobs, and the nextest run alone varied from 11.9 to 18.7 minutes between runs of similar commits.
 
-**Step B, measured (BT-6090).** The first pull-request run of the build-once layout (run 49163795273 on #6414) against the 20 newest successful first-attempt pull-request runs of the step A layout that touched code (`just ci-budget`'s sample). **One run is not ten:** the ten-run measurement the issue asks for is not done; it continues from `just ci-budget` (the nightly report) as runs of the new layout accumulate, and this table is to be corrected from it.
+**Step B, measured (BT-6090).** The first pull-request run of the build-once layout (run 49163795273 on #6414) against the 20 newest successful first-attempt pull-request runs of the step A layout that touched code (`just ci-budget`'s sample). **One run is not ten:** the ten-run measurement the issue asks for is not done; it continues from `just ci-budget` (the daily `ci-budget.yml` report) as runs of the new layout accumulate, and this table is to be corrected from it.
 
 | | Step A (median of 20) | Step B (one run) |
 |---|---|---|
@@ -435,7 +435,7 @@ Per job, minutes (step A median, then step B): `build` none, 6.5; `test-rust` le
 
 **The check that holds it.**
 
-1. **A scheduled budget check.** Once a day a job in `nightly.yml` reads the last 20 successful pull-request runs from the GitHub API, the same way Evidence 1 was produced. It prints the table to the job summary. It fails when the median wall-clock or the median runner-minutes is more than 10% over target. A failure is triaged by `ci-triage.yml`, which already watches the Nightly workflow.
+1. **A scheduled budget check.** Once a day the `ci-budget.yml` workflow (its own workflow, not a Nightly job, so a red Nightly means the build or tests broke) reads the last 20 successful pull-request runs from the GitHub API, the same way Evidence 1 was produced. It prints the table to the job summary. It fails when the median wall-clock or the median runner-minutes is more than 10% over target. A failure is triaged by `ci-triage.yml`, which lists `CI Budget` among the workflows it watches.
 2. **Job timeouts at twice the job's budget.** Today the test jobs have timeouts of 20 to 45 minutes against run times of 10 to 22. A job that doubles fails by name instead of drifting. The `build` job is the exception: a change to `Cargo.toml` misses the Rust cache and builds cold, so its timeout stays generous.
 3. **The framework timeouts of decision 4.**
 
