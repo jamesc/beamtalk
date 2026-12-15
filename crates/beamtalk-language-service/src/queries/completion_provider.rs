@@ -774,7 +774,8 @@ fn add_alias_name_completions(
             if let Some(doc_comment) = alias
                 .doc_comment
                 .as_deref()
-                .map(str::trim)
+                .map(beamtalk_core::doc_extract::strip_skip_markers)
+                .map(|d| d.trim().to_owned())
                 .filter(|s| !s.is_empty())
             {
                 let _ = write!(doc, "\n\n{doc_comment}");
@@ -1293,7 +1294,7 @@ fn method_completion_doc(
     class_side: bool,
 ) -> String {
     if let Some(doc) = &method.doc {
-        return doc.to_string();
+        return beamtalk_core::doc_extract::strip_skip_markers(doc).into_owned();
     }
     if class_side {
         format!("class {}#{}", method.defined_in, method.selector)
@@ -2040,6 +2041,21 @@ mod tests {
             completions.iter().map(|c| &c.label).collect::<Vec<_>>()
         );
     }
+    /// BT-6255: a user-source method's doc carries a `btskip` marker; the
+    /// completion documentation must not show it (shared `strip_skip_markers`).
+    #[test]
+    fn method_completion_documentation_strips_skip_markers() {
+        let source = "Actor subclass: Counter\n  state: count = 0\n\n  /// Bumps the count.\n  /// <!-- btskip: needs a running actor -->\n  increment => self.count := self.count + 1\n\nc := Counter spawn\nc ";
+        let completions = completions_at(source, Position::new(8, 2));
+        let doc = completions
+            .iter()
+            .find(|c| c.label == "increment")
+            .and_then(|c| c.documentation.as_deref())
+            .expect("increment completion should carry documentation");
+        assert!(doc.contains("Bumps the count."), "{doc}");
+        assert!(!doc.contains("btskip"), "{doc}");
+    }
+
     #[test]
     fn completions_receiver_found_one_space_past_the_token() {
         // Completion uses the `Trailing` rule: with the cursor one space past the
