@@ -16,6 +16,7 @@ use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker, TypeEnv};
+use super::compat::rule_class_name;
 
 impl TypeChecker {
     /// Check a field assignment `self.field := value` against the declared state type.
@@ -102,10 +103,10 @@ impl TypeChecker {
             return;
         }
         match value_ty {
-            InferredType::Known {
-                class_name: value_type,
-                ..
-            } => {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                let Some(value_type) = &rule_class_name(value_ty) else {
+                    return;
+                };
                 if !Self::slot_accepts(
                     value_ty,
                     value_type,
@@ -784,11 +785,14 @@ impl TypeChecker {
         let (declared_structural, alias_deps) =
             Self::resolve_alias_structural(declared_ty, self.alias_registry.as_deref());
         self.referenced_aliases.extend(alias_deps);
+        let value_type_text = rule_class_name(&value_ty);
         match &value_ty {
-            InferredType::Known {
-                class_name: value_type,
-                ..
-            } if !Self::is_assignable_to(value_type, &declared_structural, hierarchy) => {
+            InferredType::Known { .. } | InferredType::Singleton { .. }
+                if value_type_text.as_ref().is_some_and(|t| {
+                    !Self::is_assignable_to(t, &declared_structural, hierarchy)
+                }) =>
+            {
+                let value_type = value_type_text.clone().unwrap_or_default();
                 let value_display = InferredType::class_name_for_diagnostic(value_type.as_str());
                 self.diagnostics.push(
                     Diagnostic::warning(
@@ -966,19 +970,21 @@ impl TypeChecker {
             ) {
                 continue;
             }
+            let value_type_text = rule_class_name(&inferred);
             match &inferred {
-                InferredType::Known {
-                    class_name: value_type,
-                    ..
-                } if !Self::slot_accepts(
-                    &inferred,
-                    value_type,
-                    &resolved_declared,
-                    &declared_type,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
-                ) =>
+                InferredType::Known { .. } | InferredType::Singleton { .. }
+                    if value_type_text.as_ref().is_some_and(|value_type| {
+                        !Self::slot_accepts(
+                            &inferred,
+                            value_type,
+                            &resolved_declared,
+                            &declared_type,
+                            hierarchy,
+                            self.protocol_registry.as_deref(),
+                        )
+                    }) =>
                 {
+                    let value_type = value_type_text.clone().unwrap_or_default();
                     let declared_display = declared_display.clone();
                     // Render `UndefinedObject` as `Nil` in user-facing messages.
                     let value_display =

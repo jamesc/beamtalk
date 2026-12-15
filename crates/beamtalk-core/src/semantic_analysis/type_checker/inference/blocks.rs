@@ -258,13 +258,17 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) -> bool {
         match receiver_ty {
-            InferredType::Known { class_name, .. } => {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
                 let resolves_to_object = |class: &str| {
                     hierarchy
                         .find_method(class, THEN_SELECTOR)
                         .is_some_and(|m| m.defined_in.as_str() == WellKnownClass::Object.as_str())
                 };
-                let class = super::method_resolution_class(class_name);
+                // A symbol singleton resolves through `Symbol`.
+                let class = match receiver_ty {
+                    InferredType::Known { class_name, .. } => class_name.as_str(),
+                    _ => "Symbol",
+                };
                 // A known subclass overrides `then:` exactly when some class
                 // below `class` defines its own. Only the (few) classes that
                 // define `then:` locally need their superclass chain walked:
@@ -1229,17 +1233,17 @@ impl TypeChecker {
         let mut per_position: Vec<Vec<Vec<InferredType>>> = vec![Vec::new(); arguments.len()];
 
         for member in members {
-            let InferredType::Known {
-                class_name: member_name,
-                type_args,
-                ..
-            } = member
-            else {
-                continue; // Dynamic / other non-Known member: no method to resolve.
+            let (resolve_name, type_args): (&str, &[InferredType]) = match member {
+                InferredType::Known {
+                    class_name,
+                    type_args,
+                    ..
+                } => (class_name, type_args),
+                // A singleton member (`#foo`) resolves through `Symbol`,
+                // mirroring `infer_union_message_send`'s member resolution.
+                InferredType::Singleton { .. } => ("Symbol", &[]),
+                _ => continue, // Dynamic / other non-Known member: no method to resolve.
             };
-            // A singleton member (`#foo`) resolves through `Symbol`,
-            // mirroring `infer_union_message_send`'s member resolution.
-            let resolve_name: &str = super::method_resolution_class(member_name);
             // Nil is expected to be guarded by isNil/notNil checks;
             // it never contributes a block-param resolution here either.
             if WellKnownClass::from_str(resolve_name).is_some_and(WellKnownClass::is_nil_class) {

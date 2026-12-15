@@ -567,7 +567,7 @@ mod tests {
                 InferredType::simple_union(&["#text", "#json"]),
             ),
             // A lone singleton (no union) parses to a bare `Known("#text")`.
-            ("single_singleton", "#text", InferredType::known("#text")),
+            ("single_singleton", "#text", InferredType::singleton("text")),
             ("trimmed", "  Integer  ", InferredType::known("Integer")),
         ]
     }

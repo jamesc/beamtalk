@@ -232,6 +232,8 @@ fn tier_of_depth(
         InferredType::Never => Tier::Sendable,
         // An unbound type variable names no class: nothing to grade on.
         InferredType::TypeVar { .. } => Tier::Unknown,
+        // Symbol singletons (`#foo`) are plain atoms.
+        InferredType::Singleton { .. } => Tier::Sendable,
         // A class object is an atom-like reference (module name); free to copy.
         InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => Tier::Sendable,
         InferredType::Known {
@@ -276,10 +278,6 @@ fn tier_of_known(
     alias_registry: Option<&AliasRegistry>,
 ) -> Tier {
     let name = class_name.as_str();
-    // Symbol singletons (`#foo`) are plain atoms.
-    if crate::semantic_analysis::string_utils::is_symbol_singleton_name(name) {
-        return Tier::Sendable;
-    }
     // The builtin hazard table takes precedence over class kind: `Pid` is
     // Object-kind but behaves as `SendableRef`, and `Port`/`Subscription`/…
     // carry scoped handles that the coarse kind fallback would miss. Builtins
@@ -422,7 +420,10 @@ mod tests {
     #[test]
     fn symbol_singleton_is_sendable() {
         let h = hierarchy();
-        assert_eq!(tier_of(&known("#west"), &h, None), Tier::Sendable);
+        assert_eq!(
+            tier_of(&InferredType::singleton("west"), &h, None),
+            Tier::Sendable
+        );
     }
 
     #[test]

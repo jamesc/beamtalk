@@ -262,6 +262,7 @@ fn inferred_admits_nil(
         // A map shape (ADR 0147) is a dictionary, never `nil`.
         // Unknown names admit nothing, and a type variable is unknown here.
         InferredType::TypeVar { .. }
+        | InferredType::Singleton { .. }
         | InferredType::Meta { .. }
         | InferredType::ProtocolMeta { .. }
         | InferredType::Shape { .. }

@@ -571,11 +571,22 @@ impl TypeChecker {
                         _ => false,
                     };
                 }
-                // A singleton (`#foo`) is a `Symbol`, not an unknown class
-                // the open-world gate would wave through.
-                let conformer = super::method_resolution_class(value_class);
                 registry
-                    .check_conformance(conformer, protocol, hierarchy)
+                    .check_conformance(value_class, protocol, hierarchy)
+                    .is_ok()
+            }
+            // A singleton (`#foo`) is a `Symbol`, not an unknown class the
+            // open-world gate would wave through.
+            (
+                InferredType::Singleton { .. },
+                InferredType::Known {
+                    class_name: protocol,
+                    ..
+                },
+            ) if Self::is_protocol_type(protocol, hierarchy, registry) => {
+                let protocol = type_resolver::base_name_of_string(protocol);
+                registry
+                    .check_conformance("Symbol", protocol, hierarchy)
                     .is_ok()
             }
             // A class object is judged by the slot rule, never here.

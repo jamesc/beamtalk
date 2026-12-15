@@ -23,12 +23,13 @@ use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts,
 use crate::semantic_analysis::type_checker::narrowing::visitors::expr_contains_returning_self_send;
 use crate::semantic_analysis::type_checker::type_resolver;
 use crate::semantic_analysis::type_checker::validation::ProtocolSendResolution;
+use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
     DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv, TypeStringContext, narrowing,
 };
 use crate::source_analysis::{Diagnostic, Severity, Span, is_equality_operator};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 use std::ops::ControlFlow;
 
 /// What identifies the send being inferred, handed to
@@ -240,13 +241,24 @@ impl TypeChecker {
         // selector family — see the comment where this is set.
         let mut known_method_unannotated_return = false;
 
-        // For instance-side sends on known types
-        if let InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } = &receiver_ty
-        {
+        // For instance-side sends on known types. A symbol singleton sends as
+        // the type the user wrote (`#ok`): the send machinery below takes the
+        // receiver's name as text and resolves it through `Symbol`
+        // (`method_resolution_class`).
+        let singleton_text;
+        let known_receiver: Option<(&EcoString, &[InferredType])> = match &receiver_ty {
+            InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            } => Some((class_name, type_args)),
+            InferredType::Singleton { name, .. } => {
+                singleton_text = eco_format!("#{name}");
+                Some((&singleton_text, &[]))
+            }
+            _ => None,
+        };
+        if let Some((class_name, type_args)) = known_receiver {
             match self.infer_known_receiver_send(
                 &ctx,
                 class_name,
@@ -344,14 +356,19 @@ impl TypeChecker {
         };
         let hierarchy = ctx.hierarchy;
         let selector = ctx.selector_name.as_str();
-        let named = |m: &&InferredType| matches!(m, InferredType::Known { .. });
+        let named = |m: &&InferredType| {
+            matches!(
+                m,
+                InferredType::Known { .. } | InferredType::Singleton { .. }
+            )
+        };
         let protocol_registry = self.protocol_registry.as_deref();
         let is_protocol = |m: &InferredType| {
             m.as_known()
                 .is_some_and(|n| Self::names_protocol(n, hierarchy, protocol_registry))
         };
         let answers = |this: &Self, m: &InferredType| {
-            let Some(name) = m.as_known() else {
+            let Some(name) = &rule_class_name(m) else {
                 return false;
             };
             match this.protocol_send_resolution(name, selector, hierarchy) {
@@ -374,13 +391,10 @@ impl TypeChecker {
                     .find(|m| !is_protocol(m))
                     .or_else(|| members.iter().find(named))
             })?;
-        let InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } = target
-        else {
-            return None;
+        let class_name = rule_class_name(target)?;
+        let type_args: &[InferredType] = match target {
+            InferredType::Known { type_args, .. } => type_args,
+            _ => &[],
         };
         let member_ctx = SendCtx {
             receiver_ty: target,
@@ -389,7 +403,7 @@ impl TypeChecker {
         Some(
             match self.infer_known_receiver_send(
                 &member_ctx,
-                class_name,
+                &class_name,
                 type_args,
                 arg_types,
                 binary_operand_check_ran,
@@ -885,13 +899,15 @@ impl TypeChecker {
         let mut binary_operand_check_ran = false;
         if let MessageSelector::Binary(op) = selector {
             if let (
-                InferredType::Known {
-                    class_name: recv_ty,
-                    ..
-                },
-                Some(arg @ (InferredType::Known { .. } | InferredType::TypeVar { .. })),
-            ) = (receiver_ty, arg_types.first())
+                Some(recv_ty),
+                Some(
+                    arg @ (InferredType::Known { .. }
+                    | InferredType::Singleton { .. }
+                    | InferredType::TypeVar { .. }),
+                ),
+            ) = (rule_class_name(receiver_ty), arg_types.first())
             {
+                let recv_ty = &recv_ty;
                 // A symbol-literal receiver is typed as the singleton `#name`;
                 // its operators resolve on `Symbol` (BT-3928).
                 if hierarchy.resolves_selector(
@@ -2030,7 +2046,9 @@ impl TypeChecker {
                 continue;
             }
             // Dynamic members: no warning, contribute Dynamic to return type.
-            let Some(member_name) = member.as_known() else {
+            // A symbol singleton member is judged as the type the user wrote
+            // (`#foo`), resolved through `Symbol` below.
+            let Some(member_name) = &rule_class_name(member) else {
                 // Dynamic member — handled above, but nested unions could
                 // still reach here; treat conservatively.
                 return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));
@@ -2218,8 +2236,9 @@ impl TypeChecker {
                 } else {
                     // Apply generic substitution for parameterised
                     // union members (e.g. Array(Integer) in a union).
-                    let InferredType::Known { type_args, .. } = m.member else {
-                        unreachable!()
+                    let type_args: &[InferredType] = match m.member {
+                        InferredType::Known { type_args, .. } => type_args,
+                        _ => &[],
                     };
                     let subst = Self::build_inherited_substitution_map(
                         hierarchy,

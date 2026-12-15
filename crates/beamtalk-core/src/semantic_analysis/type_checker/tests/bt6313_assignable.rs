@@ -241,10 +241,18 @@ mod arms {
         )
     }
 
+    /// A class, or a symbol singleton spelled `#name` (the text boundary).
+    fn spelled(name: &str) -> InferredType {
+        match name.strip_prefix('#') {
+            Some(symbol) => InferredType::singleton(symbol),
+            None => InferredType::known(name),
+        }
+    }
+
     fn difference(w: &World, base: &str, excluded: &str) -> InferredType {
         InferredType::difference(
-            &InferredType::known(base),
-            &InferredType::known(excluded),
+            &spelled(base),
+            &spelled(excluded),
             TypeProvenance::Inferred(Span::default()),
             Some(&w.hierarchy),
         )
@@ -337,13 +345,13 @@ mod arms {
         let not_north = difference(&w, "Symbol", "#north");
         assert!(fits(
             &w,
-            &InferredType::known("#south"),
+            &InferredType::singleton("south"),
             &not_north,
             Mode::Lenient
         ));
         assert!(!fits(
             &w,
-            &InferredType::known("#north"),
+            &InferredType::singleton("north"),
             &not_north,
             Mode::Lenient
         ));

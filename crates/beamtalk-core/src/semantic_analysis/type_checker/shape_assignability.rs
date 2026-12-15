@@ -201,6 +201,7 @@ impl InferredType {
                 base.contains_shape() || excluded.contains_shape()
             }
             Self::TypeVar { .. }
+            | Self::Singleton { .. }
             | Self::Meta { .. }
             | Self::ProtocolMeta { .. }
             | Self::Dynamic(_)
@@ -258,6 +259,21 @@ impl TypeChecker {
             }
             // A type variable is gradual on either side.
             (InferredType::TypeVar { .. }, _) | (_, InferredType::TypeVar { .. }) => Ok(()),
+            // A symbol singleton is a `Symbol`; only the same singleton is
+            // below a singleton.
+            (InferredType::Singleton { name: a, .. }, InferredType::Singleton { name: e, .. }) => {
+                if a == e {
+                    Ok(())
+                } else {
+                    Err(ShapeMismatch::Incompatible)
+                }
+            }
+            (InferredType::Known { .. }, InferredType::Singleton { .. }) => {
+                Err(ShapeMismatch::Incompatible)
+            }
+            (InferredType::Singleton { .. }, InferredType::Known { .. }) => {
+                Self::known_assignable(&InferredType::known("Symbol"), expected, hierarchy)
+            }
             (
                 InferredType::Shape {
                     fields: afields,

@@ -13,7 +13,7 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::number_coercion::reflected_operator;
 use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_operator_is_negated};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
@@ -546,6 +546,14 @@ impl TypeChecker {
                 } => self.check_known_arg(
                     &site,
                     actual_ty,
+                    &expected_structural,
+                    &expected_display,
+                    is_class_ref_arg,
+                    hierarchy,
+                ),
+                InferredType::Singleton { name, .. } => self.check_known_arg(
+                    &site,
+                    &eco_format!("#{name}"),
                     &expected_structural,
                     &expected_display,
                     is_class_ref_arg,
@@ -1325,7 +1333,8 @@ impl TypeChecker {
             InferredType::Shape { fields, .. } => fields
                 .iter()
                 .any(|f| Self::element_type_is_unjudged(&f.value, hierarchy)),
-            InferredType::Meta { .. }
+            InferredType::Singleton { .. }
+            | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. }
             | InferredType::Never
             | InferredType::Negation { .. }
@@ -1458,9 +1467,14 @@ impl TypeChecker {
         // A `Known` class, or an unbound type variable (hint severity: the
         // variable may be the right type at runtime). Anything else has no
         // bespoke operand check.
+        let singleton_text;
         let (arg_ty, is_generic) = match arg {
             InferredType::Known { class_name, .. } => (class_name, false),
             InferredType::TypeVar { name, .. } => (name, true),
+            InferredType::Singleton { name, .. } => {
+                singleton_text = eco_format!("#{name}");
+                (&singleton_text, false)
+            }
             _ => return false,
         };
         let is_numeric = |ty: &str| hierarchy.is_numeric_type(ty);

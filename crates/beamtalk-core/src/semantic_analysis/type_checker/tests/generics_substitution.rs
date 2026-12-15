@@ -361,8 +361,8 @@ fn constructor_inference_error_infers_e_from_symbol() {
                 type_args[0]
             );
             assert_eq!(
-                type_args[1].as_known().map(EcoString::as_str),
-                Some("#not_found"),
+                type_args[1],
+                InferredType::singleton("not_found"),
                 "E should be inferred as #not_found from symbol literal argument"
             );
         }
@@ -461,8 +461,8 @@ fn constructor_inference_error_flows_to_error_accessor() {
     );
 
     assert_eq!(
-        error_ty.as_known().map(EcoString::as_str),
-        Some("#not_found"),
+        error_ty,
+        InferredType::singleton("not_found"),
         "error on (GenResult error: #not_found) should return #not_found via constructor inference"
     );
 }

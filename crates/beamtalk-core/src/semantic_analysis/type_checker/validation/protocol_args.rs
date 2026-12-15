@@ -80,10 +80,14 @@ impl TypeChecker {
     {
         // Skip the whole union if any member is non-`Known` (Dynamic/Union/Meta/
         // Never) — we can't reason about those conservatively.
-        if members
-            .iter()
-            .any(|m| !matches!(m, InferredType::Known { .. } | InferredType::TypeVar { .. }))
-        {
+        if members.iter().any(|m| {
+            !matches!(
+                m,
+                InferredType::Known { .. }
+                    | InferredType::Singleton { .. }
+                    | InferredType::TypeVar { .. }
+            )
+        }) {
             return None;
         }
         let mut compatible = 0;
@@ -353,7 +357,9 @@ impl TypeChecker {
             // values belongs to the "Dynamic in typed class" lint, which warns on the
             // argument expression itself inside a `typed` class (BT-5345; not
             // for an explicit `Dynamic` annotation, nor outside `typed` classes).
+            // A symbol singleton is no class with selectors to conform by.
             InferredType::TypeVar { .. }
+            | InferredType::Singleton { .. }
             | InferredType::Dynamic(_)
             | InferredType::Never
             | InferredType::ProtocolMeta { .. }

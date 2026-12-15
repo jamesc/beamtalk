@@ -1034,6 +1034,11 @@ fn receiver_side_of_type(ty: &InferredType) -> Option<ReceiverSide> {
         // An unbound type variable completes as the (unknown) class of its
         // name, as it did when it was a `Known` (BT-6314).
         InferredType::TypeVar { name, .. } => Some(ReceiverSide::Instance(name.clone())),
+        // A symbol singleton completes as the instance of its source spelling
+        // (`#ok`), as it did when it was a `Known` (BT-6314).
+        InferredType::Singleton { name, .. } => {
+            Some(ReceiverSide::Instance(format!("#{name}").into()))
+        }
         InferredType::Meta { class_name: n, .. } => Some(ReceiverSide::Class(n.clone())),
         InferredType::ProtocolMeta {
             protocol_name: n, ..

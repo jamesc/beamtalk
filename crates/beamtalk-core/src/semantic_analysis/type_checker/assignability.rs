@@ -59,11 +59,9 @@ use ecow::EcoString;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
-use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 
-use super::class_order::{class_is_below, classes_disjoint, instance_class_known};
+use super::class_order::{Instance, class_is_below, classes_disjoint, instance_class_known};
 use super::diagnostic_facts::ClassObjectType;
-use super::inference::method_resolution_class;
 use super::shape_assignability::ShapeMismatch;
 use super::validation::UnionArgCompat;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
@@ -160,7 +158,8 @@ pub(super) fn assignable_in(
     mode: Mode,
 ) -> bool {
     use InferredType::{
-        Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, Shape, TypeVar, Union,
+        Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, Shape, Singleton,
+        TypeVar, Union,
     };
     match (actual, expected) {
         (Dynamic(_) | Never, _) | (_, Dynamic(_)) => true,
@@ -178,8 +177,21 @@ pub(super) fn assignable_in(
         // settled above), unless it is gradual: in the lenient mode a class the
         // hierarchy does not know.
         (Known { class_name, .. }, Meta { .. } | ProtocolMeta { .. }) => {
-            mode.is_lenient() && !instance_class_known(class_name, cx.hierarchy)
+            mode.is_lenient() && !instance_class_known(Instance::Class(class_name), cx.hierarchy)
         }
+        // A symbol singleton is a `Symbol`: below itself and `Symbol`'s
+        // ancestors, below no other singleton, and nothing but it is below it.
+        (Singleton { name: a, .. }, Singleton { name: e, .. }) => a == e,
+        (
+            Singleton { .. },
+            Known {
+                class_name,
+                type_args,
+                ..
+            },
+        ) => known_in("Symbol", &[], class_name, type_args, cx, mode),
+        (Known { .. }, Singleton { .. })
+        | (Singleton { .. }, Meta { .. } | ProtocolMeta { .. }) => false,
         (
             Known {
                 class_name: actual_class,
@@ -208,7 +220,9 @@ pub(super) fn assignable_in(
 fn is_gradual(ty: &InferredType, cx: &Judge<'_>) -> bool {
     match ty {
         InferredType::TypeVar { .. } => true,
-        InferredType::Known { class_name, .. } => !instance_class_known(class_name, cx.hierarchy),
+        InferredType::Known { class_name, .. } => {
+            !instance_class_known(Instance::Class(class_name), cx.hierarchy)
+        }
         _ => false,
     }
 }
@@ -235,25 +249,20 @@ fn known_in(
             return known_in("Object", &[], expected, expected_args, cx, mode);
         }
     }
-    if actual == expected && is_symbol_singleton_name(actual) {
-        return true;
-    }
-    // `Symbol` is not assignable to `#ok`; nothing but `#ok` is.
-    if is_symbol_singleton_name(expected) {
-        return false;
-    }
     if actual == expected {
         return arguments_assignable(actual, actual_args, expected_args, cx);
     }
     // D9: any known class is an instance of `Class` while class literals still
     // infer as their class name; goes with step 4j.
+    let (actual, expected_class) = (Instance::Class(actual), Instance::Class(expected));
     if expected == "Class" && instance_class_known(actual, hierarchy) && mode.is_lenient() {
         return true;
     }
-    if !instance_class_known(actual, hierarchy) || !instance_class_known(expected, hierarchy) {
+    if !instance_class_known(actual, hierarchy) || !instance_class_known(expected_class, hierarchy)
+    {
         return mode.is_lenient();
     }
-    class_is_below(actual, expected, hierarchy)
+    class_is_below(actual, expected_class, hierarchy)
 }
 
 /// Whether the class `actual` (or, for a protocol-typed value, the protocol)
@@ -270,7 +279,7 @@ fn conforms_to(actual: &str, protocol: &str, registry: &ProtocolRegistry, cx: &J
     // A singleton is a `Symbol`, not an unknown class the open-world gate would
     // wave through.
     registry
-        .check_conformance(method_resolution_class(actual), protocol, cx.hierarchy)
+        .check_conformance(actual, protocol, cx.hierarchy)
         .is_ok()
 }
 
@@ -415,9 +424,11 @@ fn disjoint(value: &InferredType, other: &InferredType, cx: &Judge<'_>) -> bool 
             // structural: a class and a protocol it conforms to overlap, and one
             // it does not conform to is not provably disjoint (open world).
             (Some(x), Some(y)) => {
-                !cx.names_protocol(x)
-                    && !cx.names_protocol(y)
-                    && classes_disjoint(x, y, cx.hierarchy)
+                let names_protocol = |i: Instance<'_>| match i {
+                    Instance::Class(name) => cx.names_protocol(name),
+                    Instance::Singleton(_) => false,
+                };
+                !names_protocol(x) && !names_protocol(y) && classes_disjoint(x, y, cx.hierarchy)
             }
             _ => false,
         },
@@ -426,11 +437,14 @@ fn disjoint(value: &InferredType, other: &InferredType, cx: &Judge<'_>) -> bool 
 
 /// The class a type's instances belong to: the class itself, `Dictionary` for
 /// a map shape, `Class` for a class object.
-fn instance_class(ty: &InferredType) -> Option<&str> {
+fn instance_class(ty: &InferredType) -> Option<Instance<'_>> {
     match ty {
-        InferredType::Known { class_name, .. } => Some(class_name),
-        InferredType::Shape { .. } => Some("Dictionary"),
-        InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => Some("Class"),
+        InferredType::Known { class_name, .. } => Some(Instance::Class(class_name)),
+        InferredType::Singleton { name, .. } => Some(Instance::Singleton(name)),
+        InferredType::Shape { .. } => Some(Instance::Class("Dictionary")),
+        InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => {
+            Some(Instance::Class("Class"))
+        }
         _ => None,
     }
 }

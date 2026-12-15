@@ -239,6 +239,18 @@ pub enum InferredType {
         /// Where this type variable came from.
         provenance: TypeProvenance,
     },
+    /// A symbol singleton type (`#ok`): the one-value type of the symbol
+    /// `#ok`, a subtype of `Symbol` (ADR 0102).
+    ///
+    /// A *dedicated variant* rather than a `Known` whose class name starts
+    /// with `#` (BT-6314): no rule scans a name's first character, and no
+    /// hierarchy lookup is made for a name that is not a class.
+    Singleton {
+        /// The symbol's name *without* the leading `#` (`ok`).
+        name: EcoString,
+        /// Where this singleton came from.
+        provenance: TypeProvenance,
+    },
     /// A union of known types (e.g., `String | UndefinedObject`).
     ///
     /// Members are full `InferredType` values, preserving generic type args
@@ -435,7 +447,8 @@ impl PartialEq for InferredType {
                     ..
                 },
             ) => a == b && ta == tb,
-            (Self::TypeVar { name: a, .. }, Self::TypeVar { name: b, .. }) => a == b,
+            (Self::TypeVar { name: a, .. }, Self::TypeVar { name: b, .. })
+            | (Self::Singleton { name: a, .. }, Self::Singleton { name: b, .. }) => a == b,
             (Self::Union { members: a, .. }, Self::Union { members: b, .. }) => {
                 a.len() == b.len() && a.iter().all(|m| b.contains(m))
             }
@@ -494,8 +507,13 @@ impl InferredType {
     /// provenance where appropriate.
     #[must_use]
     pub fn known(class_name: impl Into<EcoString>) -> Self {
+        let class_name: EcoString = class_name.into();
+        debug_assert!(
+            !class_name.starts_with('#') || class_name.starts_with("#{"),
+            "a symbol singleton is `InferredType::singleton`, not a class named {class_name}"
+        );
         Self::Known {
-            class_name: class_name.into(),
+            class_name,
             type_args: vec![],
             provenance: TypeProvenance::Inferred(Span::default()),
         }
@@ -506,6 +524,21 @@ impl InferredType {
     pub fn type_var(name: impl Into<EcoString>) -> Self {
         Self::TypeVar {
             name: name.into(),
+            provenance: TypeProvenance::Inferred(Span::default()),
+        }
+    }
+
+    /// Creates a [`Singleton`](InferredType::Singleton) for the symbol
+    /// `name` (without its leading `#`) with `Inferred` provenance.
+    #[must_use]
+    pub fn singleton(name: impl Into<EcoString>) -> Self {
+        let name: EcoString = name.into();
+        debug_assert!(
+            !name.starts_with('#'),
+            "a singleton's name has no leading `#`: {name}"
+        );
+        Self::Singleton {
+            name,
             provenance: TypeProvenance::Inferred(Span::default()),
         }
     }
@@ -625,7 +658,7 @@ impl InferredType {
         } else {
             let keys: Vec<Self> = fields
                 .iter()
-                .map(|f| Self::known(eco_format!("#{}", f.key)))
+                .map(|f| Self::singleton(f.key.clone()))
                 .collect();
             let values: Vec<Self> = fields.iter().map(|f| f.value.clone()).collect();
             (Self::union_of(&keys), Self::union_of(&values))
@@ -647,7 +680,12 @@ impl InferredType {
                 "nil" => Self::known(WellKnownClass::UndefinedObject.as_str()),
                 "true" => Self::known("True"),
                 "false" => Self::known("False"),
-                other => Self::known(other),
+                // A spelled symbol singleton (`#text`): this is the text
+                // boundary, so the `#` is read here and nowhere later.
+                other => match other.strip_prefix('#') {
+                    Some(symbol) => Self::singleton(symbol),
+                    None => Self::known(other),
+                },
             })
             .collect();
         Self::union_of(&members)
@@ -666,8 +704,10 @@ impl InferredType {
             // instance of `C`. Use [`as_meta`](Self::as_meta) instead.
             Self::Meta { .. }
             | Self::ProtocolMeta { .. }
-            // A type variable is not a class (BT-6314).
+            // A type variable is not a class, nor is a symbol singleton
+            // (BT-6314).
             | Self::TypeVar { .. }
+            | Self::Singleton { .. }
             | Self::Dynamic(_)
             | Self::Union { .. }
             | Self::Never
@@ -692,6 +732,7 @@ impl InferredType {
         match self {
             Self::Known { provenance, .. }
             | Self::TypeVar { provenance, .. }
+            | Self::Singleton { provenance, .. }
             | Self::Union { provenance, .. }
             | Self::Meta { provenance, .. }
             | Self::ProtocolMeta { provenance, .. }
@@ -786,6 +827,10 @@ impl InferredType {
                 provenance: aliased,
             },
             Self::TypeVar { name, .. } => Self::TypeVar {
+                name,
+                provenance: aliased,
+            },
+            Self::Singleton { name, .. } => Self::Singleton {
                 name,
                 provenance: aliased,
             },
@@ -966,6 +1011,7 @@ impl InferredType {
                 }
             }
             Self::TypeVar { name, .. } => name.clone(),
+            Self::Singleton { name, .. } => eco_format!("#{name}"),
             Self::Union { members, .. } => {
                 let mut result = EcoString::new();
                 for (i, m) in members.iter().enumerate() {
@@ -1224,7 +1270,7 @@ mod display_tests {
 
         let negation = InferredType::Negation {
             base: Box::new(InferredType::known("Symbol")),
-            excluded: Box::new(InferredType::known("#internal")),
+            excluded: Box::new(InferredType::singleton("internal")),
             provenance: TypeProvenance::Inferred(Span::default()),
         }
         .tag_alias_expansion("PublicTag".into(), Span::new(0, 1));
@@ -1286,7 +1332,7 @@ mod display_tests {
             .tag_alias_expansion("RestartStrategy".into(), Span::new(0, 1));
         let residual = InferredType::difference(
             &aliased,
-            &InferredType::known("#temporary"),
+            &InferredType::singleton("temporary"),
             TypeProvenance::Inferred(Span::default()),
             None,
         );
@@ -1310,14 +1356,14 @@ mod display_tests {
         // own definition.
         let base_negation = InferredType::difference(
             &InferredType::known("Symbol"),
-            &InferredType::known("#internal"),
+            &InferredType::singleton("internal"),
             TypeProvenance::Inferred(Span::default()),
             None,
         );
         let aliased = base_negation.tag_alias_expansion("PublicTag".into(), Span::new(0, 1));
         let residual = InferredType::difference(
             &aliased,
-            &InferredType::known("#other"),
+            &InferredType::singleton("other"),
             TypeProvenance::Inferred(Span::default()),
             None,
         );
@@ -1518,7 +1564,10 @@ mod display_tests {
             InferredType::known_with_args(
                 "Dictionary",
                 vec![
-                    InferredType::union_of(&[InferredType::known("#a"), InferredType::known("#b")]),
+                    InferredType::union_of(&[
+                        InferredType::singleton("a"),
+                        InferredType::singleton("b")
+                    ]),
                     InferredType::union_of(&[int(), string()]),
                 ],
             )
@@ -1530,7 +1579,7 @@ mod display_tests {
         let ty = InferredType::shape(vec![field("a", int(), false)], false);
         assert_eq!(
             ty.dictionary_view().unwrap(),
-            InferredType::known_with_args("Dictionary", vec![InferredType::known("#a"), int()])
+            InferredType::known_with_args("Dictionary", vec![InferredType::singleton("a"), int()])
         );
     }
 

@@ -76,6 +76,7 @@ use super::common::*;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::source_analysis::{lex_with_eof, parse};
 
 /// `B` = a builtin signature type, `S` = a seed, `BS` = both; a tab, then the
@@ -286,7 +287,10 @@ fn has_arm_type(ty: &InferredType) -> bool {
         | InferredType::Shape { .. } => true,
         InferredType::Known { type_args, .. } => type_args.iter().any(has_arm_type),
         InferredType::Union { members, .. } => members.iter().any(has_arm_type),
-        InferredType::Dynamic(_) | InferredType::Never | InferredType::TypeVar { .. } => false,
+        InferredType::Dynamic(_)
+        | InferredType::Never
+        | InferredType::TypeVar { .. }
+        | InferredType::Singleton { .. } => false,
     }
 }
 
@@ -500,14 +504,13 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
                     );
                 }
             }
-            if let InferredType::Known {
-                class_name,
-                type_args,
-                ..
-            } = sa
-            {
+            if let Some(class_name) = rule_class_name(sa) {
+                let type_args: &[InferredType] = match sa {
+                    InferredType::Known { type_args, .. } => type_args,
+                    _ => &[],
+                };
                 let rule =
-                    TypeChecker::known_type_compatible_with_expected(class_name, type_args, se, h);
+                    TypeChecker::known_type_compatible_with_expected(&class_name, type_args, se, h);
                 let ours = assignable_in(sa, se, &plain, Mode::Lenient);
                 if rule != ours {
                     note(
@@ -643,7 +646,11 @@ fn class_object_groups(world: &World, entries: &[Item], pass: char, table: &mut 
 fn set_operator_types(world: &World) -> Vec<(String, InferredType)> {
     let h = &world.hierarchy;
     let prov = || TypeProvenance::Inferred(Span::default());
-    let k = InferredType::known;
+    // A class, or a symbol singleton spelled `#name` (the text boundary).
+    let k = |name: &str| match name.strip_prefix('#') {
+        Some(symbol) => InferredType::singleton(symbol),
+        None => InferredType::known(name),
+    };
     let neg = |a: InferredType, b: InferredType| InferredType::difference(&a, &b, prov(), Some(h));
     let inter = |a: InferredType, b: InferredType| {
         InferredType::intersect(&a, &b, prov(), Some(h), Some(&world.protocols))

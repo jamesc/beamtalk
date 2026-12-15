@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 
-use ecow::{EcoString, eco_format};
+use ecow::EcoString;
 
 use crate::ast::TypeAnnotation;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
@@ -757,7 +757,10 @@ fn resolve_declared_type_inner(
             }
             InferredType::Dynamic(DynamicReason::Unknown)
         }
-        DeclaredType::Singleton(name) => InferredType::known(eco_format!("#{name}")),
+        DeclaredType::Singleton(name) => InferredType::Singleton {
+            name: name.clone(),
+            provenance: declared_type_provenance(ctx),
+        },
         DeclaredType::Shape { fields, open } => {
             // ADR 0147: a shape resolves field by field through this same
             // recursion, so nested shapes, generic arguments, aliases and
@@ -1287,7 +1290,7 @@ mod tests {
             panic!("expected Negation, got {result:?}");
         };
         assert_eq!(*base, InferredType::known("Symbol"));
-        assert_eq!(*excluded, InferredType::known("#foo"));
+        assert_eq!(*excluded, InferredType::singleton("foo"));
     }
 
     #[test]
@@ -1456,7 +1459,7 @@ mod tests {
             panic!("expected Negation, got {result:?}");
         };
         assert_eq!(*base, InferredType::known("Symbol"));
-        assert_eq!(*excluded, InferredType::known("#foo"));
+        assert_eq!(*excluded, InferredType::singleton("foo"));
     }
 
     // ---- resolve_type_annotation: Self / Self class ----
@@ -1511,7 +1514,7 @@ mod tests {
             span: span(),
         };
         let result = resolve_type_annotation(&ann, &empty_subst(), None, None);
-        assert_eq!(result, InferredType::known("#ok"));
+        assert_eq!(result, InferredType::singleton("ok"));
     }
 
     // ---- resolve_type_annotation: type alias expansion (ADR 0108) ----
@@ -1567,7 +1570,7 @@ mod tests {
             panic!("expected Union, got {aliased_result:?}");
         };
         assert_eq!(members.len(), 3);
-        assert!(members.contains(&InferredType::known("#temporary")));
+        assert!(members.contains(&InferredType::singleton("temporary")));
     }
 
     #[test]
@@ -1610,7 +1613,7 @@ mod tests {
         };
         assert_eq!(members.len(), 3, "Integer, #infinity, UndefinedObject");
         assert!(members.contains(&InferredType::known("Integer")));
-        assert!(members.contains(&InferredType::known("#infinity")));
+        assert!(members.contains(&InferredType::singleton("infinity")));
         assert!(members.contains(&InferredType::known("UndefinedObject")));
     }
 
@@ -1658,9 +1661,9 @@ mod tests {
             panic!("expected Union, got {result:?}");
         };
         assert_eq!(members.len(), 3);
-        assert!(members.contains(&InferredType::known("#x")));
-        assert!(members.contains(&InferredType::known("#y")));
-        assert!(members.contains(&InferredType::known("#z")));
+        assert!(members.contains(&InferredType::singleton("x")));
+        assert!(members.contains(&InferredType::singleton("y")));
+        assert!(members.contains(&InferredType::singleton("z")));
     }
 
     // ---- resolve_type_annotation_with_alias_deps (ADR 0108 hot-reload
@@ -1909,8 +1912,8 @@ mod tests {
             panic!("expected Union, got {result:?}");
         };
         assert_eq!(members.len(), 2);
-        assert!(members.contains(&InferredType::known("#a")));
-        assert!(members.contains(&InferredType::known("#b")));
+        assert!(members.contains(&InferredType::singleton("a")));
+        assert!(members.contains(&InferredType::singleton("b")));
     }
 
     // ---- receiver_type_for_class ----
@@ -2231,7 +2234,7 @@ mod tests {
         let dt = DeclaredType::Singleton("ok".into());
         let result =
             resolve_declared_type(&dt, &empty_subst(), None, None, TypeStringContext::Declared);
-        assert_eq!(result, InferredType::known("#ok"));
+        assert_eq!(result, InferredType::singleton("ok"));
     }
 
     #[test]

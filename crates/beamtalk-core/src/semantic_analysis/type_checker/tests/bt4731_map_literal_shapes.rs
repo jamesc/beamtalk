@@ -123,7 +123,7 @@ fn other_literals_stay_dictionary() {
 fn legacy_dictionary(pairs: &[(&str, InferredType)]) -> InferredType {
     let keys: Vec<_> = pairs
         .iter()
-        .map(|(k, _)| InferredType::known(format!("#{k}")))
+        .map(|(k, _)| InferredType::singleton(*k))
         .collect();
     let values: Vec<_> = pairs.iter().map(|(_, v)| v.clone()).collect();
     InferredType::known_with_args(

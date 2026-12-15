@@ -15,7 +15,7 @@ use crate::semantic_analysis::string_utils::{
     intersection_parts, is_symbol_singleton_name, split_top_level, union_members,
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
 use super::super::shape_assignability::declared_type_has_shape;
@@ -45,6 +45,20 @@ fn text_names_type_var(name: &str, hierarchy: &ClassHierarchy) -> bool {
         type_resolver::resolve_bare_declared_name(name, hierarchy),
         InferredType::TypeVar { .. }
     )
+}
+
+/// The class name of `ty` as the string rules below take it: a `Known` class,
+/// a type variable's name, or a symbol singleton in its source spelling
+/// (`#ok`). `None` for every other
+/// variant. The one place a structured type is rendered for the string rules;
+/// deleted with them (ADR 0161 step 5).
+pub(in super::super) fn rule_class_name(ty: &InferredType) -> Option<EcoString> {
+    match ty {
+        InferredType::Known { class_name, .. } => Some(class_name.clone()),
+        InferredType::TypeVar { name, .. } => Some(name.clone()),
+        InferredType::Singleton { name, .. } => Some(eco_format!("#{name}")),
+        _ => None,
+    }
 }
 
 impl TypeChecker {
@@ -358,36 +372,40 @@ impl TypeChecker {
             // member (nested Dynamic/Union/Never/etc.) means we can't reason
             // about the union precisely, so stay permissive for the whole
             // thing rather than risk a false positive.
-            if members
-                .iter()
-                .any(|m| !matches!(m, InferredType::Known { .. } | InferredType::TypeVar { .. }))
-            {
+            if members.iter().any(|m| {
+                !matches!(
+                    m,
+                    InferredType::Known { .. }
+                        | InferredType::Singleton { .. }
+                        | InferredType::TypeVar { .. }
+                )
+            }) {
                 return true;
             }
             return members
                 .iter()
                 .all(|member| Self::type_args_compatible(expected, member, hierarchy));
         }
-        let (
-            InferredType::Known {
-                class_name: exp_name,
-                type_args: exp_inner,
-                ..
-            },
-            InferredType::Known {
-                class_name: act_name,
-                type_args: act_inner,
-                ..
-            },
-        ) = (expected, actual)
+        // A type variable is symbolic: compatible with anything.
+        if matches!(expected, InferredType::TypeVar { .. })
+            || matches!(actual, InferredType::TypeVar { .. })
+        {
+            return true;
+        }
+        let (Some(exp_name), Some(act_name)) = (rule_class_name(expected), rule_class_name(actual))
         else {
             return true; // Dynamic / Never on either side — skip
         };
-        if !Self::is_type_compatible(act_name, exp_name, hierarchy) {
+        if !Self::is_type_compatible(&act_name, &exp_name, hierarchy) {
             return false;
         }
-        // Base classes match — recurse into inner type args.
-        Self::same_base_type_args_compatible(exp_name, exp_inner, act_inner, hierarchy)
+        // Base classes match — recurse into inner type args (a symbol
+        // singleton has none).
+        let inner = |ty: &InferredType| match ty {
+            InferredType::Known { type_args, .. } => type_args.clone(),
+            _ => Vec::new(),
+        };
+        Self::same_base_type_args_compatible(&exp_name, &inner(expected), &inner(actual), hierarchy)
     }
 
     /// Compare the type-arg lists of two compatible-base `Known` types
@@ -896,9 +914,9 @@ impl TypeChecker {
     /// singleton preserved for narrowing/exhaustiveness — widening there
     /// would lose real information a caller might depend on.
     pub(in super::super) fn widen_singleton_type_arg(ty: &InferredType) -> InferredType {
-        let is_singleton = |t: &InferredType| matches!(t, InferredType::Known { class_name, .. } if is_symbol_singleton_name(class_name));
+        let is_singleton = |t: &InferredType| matches!(t, InferredType::Singleton { .. });
         let widens = match ty {
-            InferredType::Known { .. } => is_singleton(ty),
+            InferredType::Singleton { .. } => true,
             InferredType::Union { members, .. } => {
                 !members.is_empty() && members.iter().all(is_singleton)
             }
@@ -1247,7 +1265,7 @@ impl TypeChecker {
             InferredType::Known { .. } if is_protocol(declared) => {
                 Self::conforms_to_protocol(value, declared, hierarchy, protocol_registry)
             }
-            InferredType::Known { .. } => {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
                 Self::fits_class_member(value, declared, hierarchy, protocol_registry)
             }
             // A class object (`C class`, `P class`) is never an instance.
@@ -1300,6 +1318,9 @@ impl TypeChecker {
                         || Self::fits_class_member(value, resolved, hierarchy, protocol_registry),
                 )
             }
+            InferredType::Singleton { .. } => Some(
+                fits_any || Self::fits_class_member(value, resolved, hierarchy, protocol_registry),
+            ),
             // A spelled union whose `&` / `\` members all collapsed
             // (`(Animal & Dog) | Nil` to `Dog | Nil`, BT-5363).
             InferredType::Union { members, .. } => {
@@ -1316,9 +1337,7 @@ impl TypeChecker {
     fn fits_any_slot(value: &InferredType, hierarchy: &ClassHierarchy) -> bool {
         let unjudged = |v: &InferredType| match v {
             InferredType::Dynamic(_) | InferredType::TypeVar { .. } => true,
-            InferredType::Known { class_name, .. } => {
-                !hierarchy.has_class(class_name) && !is_symbol_singleton_name(class_name)
-            }
+            InferredType::Known { class_name, .. } => !hierarchy.has_class(class_name),
             _ => false,
         };
         match value {
@@ -1367,9 +1386,10 @@ impl TypeChecker {
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
         match value {
-            InferredType::Known { class_name, .. } => {
-                Self::is_type_compatible(class_name, &class.display_name(), hierarchy)
-            }
+            InferredType::Known { .. } | InferredType::Singleton { .. } => rule_class_name(value)
+                .is_none_or(|name| {
+                    Self::is_type_compatible(&name, &class.display_name(), hierarchy)
+                }),
             InferredType::Union { members, .. } => members
                 .iter()
                 .all(|m| Self::fits_class_member(m, class, hierarchy, protocol_registry)),
@@ -1541,6 +1561,7 @@ impl TypeChecker {
                 // it against one member of the intersection risks a false
                 // positive when a *different* member is the one that conforms.
                 InferredType::TypeVar { .. }
+                | InferredType::Singleton { .. }
                 | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
                 | InferredType::Dynamic(_)

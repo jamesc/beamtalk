@@ -8,11 +8,12 @@
 use crate::ast::{Expression, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{DynamicReason, InferredType, TypeChecker};
+use super::compat::rule_class_name;
 
 /// Where a checked return value comes from: the method's tail expression
 /// (anchored on the method, "body returns") or an early `^` (BT-5292:
@@ -176,20 +177,26 @@ impl TypeChecker {
             return;
         }
 
-        let InferredType::Known {
-            class_name: actual_ty,
-            type_args: actual_args,
-            ..
-        } = body_type
-        else {
-            // `Union` and `Dynamic` bodies must not bail out of return-type
-            // checking entirely here, even against a concrete declared return
-            // type — silently skipping them would hide real return-type
-            // mismatches. Route those through dedicated checks (Parts A and B);
-            // `Never`/`Meta`/`Negation`/`Intersection` bodies still can't be
-            // reliably compared against `expected` here, so they keep bailing
-            // silently as before.
-            match body_type {
+        let singleton_text;
+        let (actual_ty, actual_args): (&EcoString, &[InferredType]) = match body_type {
+            InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            } => (class_name, type_args),
+            InferredType::Singleton { name, .. } => {
+                singleton_text = eco_format!("#{name}");
+                (&singleton_text, &[])
+            }
+            _ => {
+                // `Union` and `Dynamic` bodies must not bail out of return-type
+                // checking entirely here, even against a concrete declared return
+                // type — silently skipping them would hide real return-type
+                // mismatches. Route those through dedicated checks (Parts A and B);
+                // `Never`/`Meta`/`Negation`/`Intersection` bodies still can't be
+                // reliably compared against `expected` here, so they keep bailing
+                // silently as before.
+                match body_type {
                 InferredType::Union { members, .. } => {
                     self.check_union_body_return_type(
                         method, body_type, members, &expected, class_name, hierarchy, site,
@@ -212,21 +219,35 @@ impl TypeChecker {
                 | InferredType::Intersection { .. }
                 // A shape body is judged before this match (ADR 0147).
                 | InferredType::Shape { .. }
+                | InferredType::Singleton { .. }
                 | InferredType::Known { .. } => {}
             }
-            return;
+                return;
+            }
         };
 
         // The resolver preserves type_args, and the comparison
         // below checks them when both sides carry generic arguments, so
         // `-> Result(Integer, Error)` with body `Result(String, Error)`
         // produces a warning.
-        match &expected {
+        let expected_singleton_text;
+        let expected_nominal: Option<(&EcoString, &[InferredType])> = match &expected {
             InferredType::Known {
-                class_name: expected_ty,
-                type_args: expected_args,
+                class_name,
+                type_args,
                 ..
-            } => {
+            } => Some((class_name, type_args)),
+            InferredType::Singleton { name, .. } => {
+                expected_singleton_text = eco_format!("#{name}");
+                Some((&expected_singleton_text, &[]))
+            }
+            _ => None,
+        };
+        match &expected {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                let Some((expected_ty, expected_args)) = expected_nominal else {
+                    return;
+                };
                 // Check base class compatibility, then inner type args.
                 let base_mismatch = !Self::is_type_compatible(actual_ty, expected_ty, hierarchy);
                 // When the base class matches, also verify inner type args
@@ -456,14 +477,17 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) -> bool {
         match expected {
-            InferredType::Known {
-                class_name: expected_ty,
-                type_args: expected_args,
-                ..
-            } => {
-                Self::is_type_compatible(actual_ty, expected_ty, hierarchy)
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                let Some(expected_ty) = rule_class_name(expected) else {
+                    return true;
+                };
+                let expected_args: &[InferredType] = match expected {
+                    InferredType::Known { type_args, .. } => type_args,
+                    _ => &[],
+                };
+                Self::is_type_compatible(actual_ty, &expected_ty, hierarchy)
                     && Self::same_base_type_args_compatible(
-                        expected_ty,
+                        &expected_ty,
                         expected_args,
                         actual_args,
                         hierarchy,
@@ -524,16 +548,18 @@ impl TypeChecker {
         member: &InferredType,
         hierarchy: &ClassHierarchy,
     ) -> bool {
-        let InferredType::Known {
-            class_name: member_ty,
-            type_args: member_args,
-            ..
-        } = member
-        else {
+        let (InferredType::Known { .. } | InferredType::Singleton { .. }) = member else {
             return true;
         };
-        Self::is_type_compatible(actual_ty, member_ty, hierarchy)
-            && Self::same_base_type_args_compatible(member_ty, member_args, actual_args, hierarchy)
+        let Some(member_ty) = rule_class_name(member) else {
+            return true;
+        };
+        let member_args: &[InferredType] = match member {
+            InferredType::Known { type_args, .. } => type_args,
+            _ => &[],
+        };
+        Self::is_type_compatible(actual_ty, &member_ty, hierarchy)
+            && Self::same_base_type_args_compatible(&member_ty, member_args, actual_args, hierarchy)
     }
 
     /// Part A: validate a `Union` method body against the declared
@@ -611,17 +637,19 @@ impl TypeChecker {
         let instance_members = Self::non_class_object_members(members);
         let members = instance_members.as_slice();
 
-        let mut known_members = Vec::with_capacity(members.len());
+        let mut known_members: Vec<(EcoString, &[InferredType])> =
+            Vec::with_capacity(members.len());
         for member in members {
-            let InferredType::Known {
-                class_name: member_ty,
-                type_args: member_args,
-                ..
-            } = member
-            else {
-                return; // Non-Known member — can't reliably check, skip conservatively.
+            let args: &[InferredType] = match member {
+                InferredType::Known { type_args, .. } => type_args,
+                InferredType::Singleton { .. } | InferredType::TypeVar { .. } => &[],
+                // Non-`Known` member — can't reliably check, skip conservatively.
+                _ => return,
             };
-            known_members.push((member_ty, member_args));
+            let Some(member_ty) = rule_class_name(member) else {
+                return;
+            };
+            known_members.push((member_ty, args));
         }
 
         let all_compatible = known_members.iter().all(|(member_ty, member_args)| {
