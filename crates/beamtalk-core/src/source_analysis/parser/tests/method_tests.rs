@@ -1494,3 +1494,36 @@ fn a_malformed_unchecked_marker_is_a_compile_error() {
         );
     }
 }
+
+// BT-6288: the formatter's `next` layout wraps a keyword method header one
+// part per line. The parser reads it as the same program as the one-line form.
+#[test]
+fn a_wrapped_keyword_method_header_parses_like_the_one_line_header() {
+    use crate::test_helpers::test_support::without_spans;
+
+    let cases = [
+        (
+            "Object subclass: Foo\n  fetch: aKey from: aSource timeout: aTimeout => aKey\n",
+            "Object subclass: Foo\n  fetch: aKey\n    from: aSource\n    timeout: aTimeout =>\n    aKey\n",
+        ),
+        (
+            "Object subclass: Foo\n  class sealed fetch: aKey :: String from: aSource :: Dictionary -> Result(Dictionary, String) @unchecked(aKey) => aKey\n",
+            "Object subclass: Foo\n  class sealed fetch: aKey :: String\n    from: aSource :: Dictionary -> Result(Dictionary, String) @unchecked(aKey) =>\n    aKey\n",
+        ),
+        (
+            "Object subclass: Foo\n  internal fetch: aKey from: aSource => aKey\n  other => 1\n",
+            "Object subclass: Foo\n  internal fetch: aKey\n    from: aSource =>\n    aKey\n  other => 1\n",
+        ),
+        (
+            "Foo >> fetch: aKey from: aSource => aKey\n",
+            "Foo >> fetch: aKey\n  from: aSource =>\n  aKey\n",
+        ),
+    ];
+    for (one_line, wrapped) in cases {
+        assert_eq!(
+            without_spans(&parse_ok(one_line)),
+            without_spans(&parse_ok(wrapped)),
+            "{wrapped}"
+        );
+    }
+}

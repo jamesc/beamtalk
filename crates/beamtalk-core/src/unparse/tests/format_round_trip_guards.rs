@@ -335,3 +335,30 @@ fn next_layout_round_trips_every_file() {
     );
     assert!(report.formatted > 0, "no corpus file was formatted");
 }
+
+/// BT-6304, kept through BT-6303: a guard over the whole corpus that does not
+/// share code with [`round_trip_report`]. Under `next` every file's output
+/// (a) re-parses without an error, (b) formats to itself, and (c) keeps every
+/// comment. Dropped at the last step of the series, when `next` becomes the
+/// default and the corpus tests above cover it.
+#[test]
+fn next_layout_output_reparses_is_stable_and_keeps_every_comment() {
+    let mut problems: Vec<String> = Vec::new();
+    for (shown, source) in corpus_sources() {
+        let Ok(out) = format_source_with_layout(&source, Layout::Next) else {
+            continue; // refused for parse errors: pinned negative fixtures only
+        };
+        if first_parse_error(&out).is_some() {
+            problems.push(format!("{shown}: output does not re-parse"));
+            continue;
+        }
+        match format_source_with_layout(&out, Layout::Next) {
+            Ok(again) if again == out => {}
+            _ => problems.push(format!("{shown}: second pass changes the output")),
+        }
+        if comment_multiset(&source) != comment_multiset(&out) {
+            problems.push(format!("{shown}: comments lost or added"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
