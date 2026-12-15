@@ -19,7 +19,7 @@
 //! fixtures may be skipped, a stale pin fails, and a missing or empty
 //! corpus directory fails. A failure lists the skipped files and why.
 
-use super::super::format_source;
+use super::super::{Layout, format_source, format_source_with_layout};
 use super::format_round_trip_guards::{NEGATIVE_FIXTURES, corpus_sources, round_trip_report};
 
 #[test]
@@ -37,4 +37,38 @@ fn format_source_round_trips_every_corpus_file() {
         report.skipped.join("\n")
     );
     assert!(report.formatted > 0, "no corpus file was formatted");
+}
+
+/// BT-6304: the `next` layout meets the same invariant over the same corpus
+/// (same AST and comments, second pass identical). Kept green by every step
+/// of the formatter layout series (BT-6303).
+#[test]
+fn next_layout_round_trips_every_corpus_file() {
+    let sources = corpus_sources();
+    let report = round_trip_report(
+        &sources,
+        |source| format_source_with_layout(source, Layout::Next),
+        NEGATIVE_FIXTURES,
+    );
+    assert!(
+        report.failures.is_empty(),
+        "{} of {} corpus files do not round-trip under the `next` layout ({} problems):\n{}",
+        report.failing_files(),
+        sources.len(),
+        report.failures.len(),
+        report.problems().join("\n"),
+    );
+    assert!(report.formatted > 0, "no corpus file was formatted");
+}
+
+/// Step 0 of BT-6303: `next` is `current`. Each step that changes `next`
+/// replaces this pin with expectation tests for its own rule; the pin is
+/// deleted only by the last step, when `next` becomes the default.
+#[test]
+fn next_layout_equals_current_at_step_0() {
+    for (shown, source) in corpus_sources() {
+        let current = format_source(&source);
+        let next = format_source_with_layout(&source, Layout::Next);
+        assert_eq!(current, next, "{shown}: `next` differs from `current`");
+    }
 }

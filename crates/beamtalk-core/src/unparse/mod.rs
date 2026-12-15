@@ -33,11 +33,13 @@
 mod comments;
 mod declarations;
 mod expressions;
+mod layout;
 mod leaf;
 mod round_trip;
 mod signature_text;
 mod types;
 
+pub use layout::Layout;
 pub use round_trip::FormatError;
 #[cfg(any(test, feature = "test"))]
 pub(crate) use round_trip::debug_without_layout;
@@ -62,6 +64,8 @@ use crate::source_analysis::{
 use crate::span::Span;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{DEFAULT_LINE_WIDTH, Document, break_, concat, group, line, nest, nil};
+
+use layout::with_layout;
 
 use comments::{
     leading_ends_with_orphaned_doc_comment, unparse_comment, unparse_comment_attachment_leading,
@@ -316,6 +320,16 @@ pub fn unparse_method_display_signature(method: &MethodDefinition) -> String {
 ///
 /// See [`FormatError`].
 pub fn format_source(source: &str) -> Result<String, FormatError> {
+    format_source_with_layout(source, Layout::Current)
+}
+
+/// [`format_source`] under an explicit [`Layout`] (BT-6304). Internal to the
+/// formatter layout series (BT-6303): `Layout::Current` is `format_source`.
+///
+/// # Errors
+///
+/// See [`FormatError`].
+pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String, FormatError> {
     let tokens = lex_with_eof(source);
     let (module, diags) = parse(tokens);
 
@@ -324,7 +338,7 @@ pub fn format_source(source: &str) -> Result<String, FormatError> {
         return Err(FormatError::ParseErrors);
     }
 
-    let formatted = unparse_module(&module);
+    let formatted = with_layout(layout, || unparse_module(&module));
     let formatted = if formatted.is_empty() || formatted.ends_with('\n') {
         formatted
     } else {
