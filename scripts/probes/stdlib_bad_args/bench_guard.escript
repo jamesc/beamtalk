@@ -23,7 +23,7 @@
 %%   plus_bare_o / plus_guard_o / at_bare_o / at_guard_o
 %% BT-6210 adds the shapes the String/Binary/Symbol class PR introduces, over the same
 %% opaque argument and a `is_reference` body: tag_bare_o (no guard), str_guard_o (`is_record(B, beamtalk_string, 2)`),
-%% bin_guard_o (`is_binary(B) or is_record(...)`), sym_guard_o (`is_atom(B)` and not true/false/nil).
+%% bin_guard_o (`is_binary(B) or is_record(...)`), sym_guard_o (`is_atom(B)` and not true/false/nil), sym_guard_sc_o (the BT-6249 short-circuit form).
 %% Both sides of each pair pay for the same `element/2`, so the difference is
 %% the guard alone.
 %%
@@ -35,7 +35,7 @@
 %% runtime on the code path (the module's `on_load` registers its class).
 -mode(compile).
 -export([main/1, plus_bare_o/4, plus_guard_o/4, at_bare_o/4, at_guard_o/4,
-         tag_bare_o/3, str_guard_o/3, bin_guard_o/3, bin_guard_sc_o/3, sym_guard_o/3]).
+         tag_bare_o/3, str_guard_o/3, bin_guard_o/3, bin_guard_sc_o/3, sym_guard_o/3, sym_guard_sc_o/3]).
 
 -define(N, 20000000).
 -define(RUNS, 7).
@@ -66,7 +66,8 @@ main(_) ->
         {bin_guard_sc_s, best(fun() -> bin_guard_sc_o(?N, Strs, 0) end)},
         {bin_guard_sc_b, best(fun() -> bin_guard_sc_o(?N, Bins, 0) end)},
         {tag_bare_o_y, best(fun() -> tag_bare_o(?N, Syms, 0) end)},
-        {sym_guard_o, best(fun() -> sym_guard_o(?N, Syms, 0) end)}
+        {sym_guard_o, best(fun() -> sym_guard_o(?N, Syms, 0) end)},
+        {sym_guard_sc_o, best(fun() -> sym_guard_sc_o(?N, Syms, 0) end)}
     ],
     [io:format("~-12s ~8.2f ns/op~n", [K, V * 1000 / ?N]) || {K, V} <- Results],
     Base = fun(K) -> proplists:get_value(K, Results) end,
@@ -76,7 +77,7 @@ main(_) ->
                    {plus_guard_o, plus_bare_o}, {at_guard_o, at_bare_o},
                    {str_guard_o, tag_bare_o_s}, {bin_guard_o_s, tag_bare_o_s}, {bin_guard_o_b, tag_bare_o_b},
                    {bin_guard_sc_s, tag_bare_o_s}, {bin_guard_sc_b, tag_bare_o_b},
-                   {sym_guard_o, tag_bare_o_y}]].
+                   {sym_guard_o, tag_bare_o_y}, {sym_guard_sc_o, tag_bare_o_y}]].
 
 %% best-of-RUNS wall time in microseconds
 best(F) ->
@@ -189,6 +190,26 @@ sym_guard_o(I, T, Acc) ->
     B = element((I band 3) + 1, T),
     case is_atom(B) and (B =/= true) and (B =/= false) and (B =/= nil) of
         true -> sym_guard_o(I - 1, T, Acc bxor use_(B));
+        false -> error(type_error)
+    end.
+
+%% BT-6249: the short-circuit form the generator now emits for a Symbol parameter:
+%% `is_atom` first, then one `case` on the three non-Symbol atoms.
+sym_guard_sc_o(0, _, Acc) -> Acc;
+sym_guard_sc_o(I, T, Acc) ->
+    B = element((I band 3) + 1, T),
+    Ok = case is_atom(B) of
+             true ->
+                 case B of
+                     nil -> false;
+                     true -> false;
+                     false -> false;
+                     _ -> true
+                 end;
+             false -> false
+         end,
+    case Ok of
+        true -> sym_guard_sc_o(I - 1, T, Acc bxor use_(B));
         false -> error(type_error)
     end.
 

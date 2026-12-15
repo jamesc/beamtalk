@@ -107,6 +107,44 @@ pub(in crate::core_erlang) fn argument_guard_test(
     let subject = || subject.clone();
     match check {
         ArgumentCheck::Number => form::call("erlang", "is_number", [subject()]),
+        // BT-6249: the argument form of `Symbol` short-circuits. `guard_boolean_test`
+        // chains four BIF calls through `erlang:and/2`, which evaluates all of
+        // them (`bench_guard.escript` measures +10..27 ns); here `is_atom` comes
+        // first, then one `case` on the three non-Symbol atoms, which the BEAM
+        // compiles to a single value dispatch. The routing guards keep
+        // `guard_boolean_test`, which must stay an expression.
+        ArgumentCheck::Guard(Guard::Symbol) => form::case_of(
+            form::call("erlang", "is_atom", [subject()]),
+            [
+                form::clause(
+                    [leaf::atom("true")],
+                    None,
+                    form::case_of(
+                        subject(),
+                        NON_SYMBOL_ATOMS
+                            .iter()
+                            .map(|excluded| {
+                                form::clause(
+                                    [leaf::atom(*excluded)],
+                                    None,
+                                    false_doc(),
+                                    form::Layout::Flat,
+                                )
+                            })
+                            .chain(std::iter::once(form::clause(
+                                [leaf::var("_Cor_AnySymbol")],
+                                None,
+                                true_doc(),
+                                form::Layout::Flat,
+                            ))),
+                        form::Layout::Flat,
+                    ),
+                    form::Layout::Flat,
+                ),
+                form::clause([leaf::atom("false")], None, false_doc(), form::Layout::Flat),
+            ],
+            form::Layout::Flat,
+        ),
         ArgumentCheck::Guard(guard) => {
             if let Some(test) = guard_boolean_test(guard, &subject()) {
                 return test;

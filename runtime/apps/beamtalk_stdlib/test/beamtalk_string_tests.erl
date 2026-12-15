@@ -808,6 +808,30 @@ split_non_string_receiver_raises_test() ->
         type_error, 'String', 'split:', beamtalk_string:split(42, {beamtalk_string, <<",">>})
     ).
 
+%% BT-6249: a separator that is not valid UTF-8 would cut a multi-byte
+%% character and leave a String that is not valid UTF-8, so it raises.
+split_non_utf8_separator_raises_test() ->
+    ?assertBtError(
+        type_error,
+        'String',
+        'split:',
+        beamtalk_string:split({beamtalk_string, <<195, 169>>}, <<169>>)
+    ).
+
+split_on_non_utf8_separator_raises_test() ->
+    ?assertBtError(
+        type_error,
+        'String',
+        'splitOn:',
+        beamtalk_string:split_on({beamtalk_string, <<195, 169>>}, <<169>>)
+    ).
+
+split_valid_utf8_bare_binary_separator_test() ->
+    ?assertEqual(
+        [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}],
+        beamtalk_string:split({beamtalk_string, <<"a,b">>}, <<",">>)
+    ).
+
 split_on_non_string_receiver_raises_test() ->
     ?assertBtError(
         type_error, 'String', 'splitOn:', beamtalk_string:split_on(42, {beamtalk_string, <<",">>})
