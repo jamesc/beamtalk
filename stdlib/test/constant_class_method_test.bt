@@ -70,15 +70,13 @@ TestCase subclass: ConstantClassMethodTest
     self assert: result equals: 9
     self assert: count equals: 1
 
-  // A runtime class-method fun (`put_class_method`) on `cls`'s `answer`,
+  // A runtime class-method fun (`RuntimeFunShadow`) on `cls`'s `answer`,
   // installed after `send` has warmed its call site, wins, and its removal
   // gives `literal` back.
   assertRuntimeFunWinsOver: send on: cls literal: literal =>
     self assert: send value equals: literal
-    pid := Erlang beamtalk_class_registry whereis_class: cls name
-    @expect type
-    Erlang beamtalk_object_class
-      put_class_method: pid
+    RuntimeFunShadow
+      install: cls name
       selector: #answer
       fun: [:classSelf | #fromRuntimeFun]
     [
@@ -88,7 +86,7 @@ TestCase subclass: ConstantClassMethodTest
     self assert: send value equals: literal
     self assert: (self lookUp: cls name) answer equals: literal
 
-  // A runtime class-method fun (`put_class_method`) installed after warm-up
+  // A runtime class-method fun (`RuntimeFunShadow`) installed after warm-up
   // wins, and its removal gives the literal back.
   testRuntimeClassMethodAfterWarmUpWins =>
     self

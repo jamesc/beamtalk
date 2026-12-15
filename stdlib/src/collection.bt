@@ -324,7 +324,8 @@ abstract typed Value subclass: Collection(E)
   /// ```beamtalk
   /// #(1, 2) detect: [:x | x > 5] ifNone: [0]  // => 0
   /// ```
-  detect: block :: Block(E, Boolean) ifNone: noneBlock :: Block(T) -> E | T =>
+  /// unchecked(noneBlock): conditionally evaluated, so it stays accepted until BT-6211 settles the exemption (ADR 0160 decision 9)
+  detect: block :: Block(E, Boolean) ifNone: noneBlock :: Block(T) -> E | T @unchecked(noneBlock) =>
     self do: [:each | (block value: each) ifTrue: [^each]]
     noneBlock value
 

@@ -72,11 +72,7 @@ format_class_docs(ClassName) ->
                     end,
 
                 %% Get class doc from runtime (ADR 0033)
-                ModuleDoc =
-                    case beamtalk_runtime_api:class_doc(ClassPid) of
-                        none -> none;
-                        Doc when is_binary(Doc) -> Doc
-                    end,
+                ModuleDoc = normalize_class_doc(beamtalk_runtime_api:class_doc(ClassPid)),
 
                 %% Walk class hierarchy to collect #{Sel => {DefiningClass, MethodInfo}}
                 Flattened = collect_flattened_methods(ClassName, ClassPid),
@@ -303,6 +299,20 @@ Implementation lives in beamtalk_repl_errors.
 """.
 -spec safe_to_existing_atom(binary()) -> {ok, atom()} | {error, badarg}.
 safe_to_existing_atom(Bin) -> beamtalk_repl_errors:safe_to_existing_atom(Bin).
+
+-doc """
+Normalize a class doc as stored on the class row to `binary() | none`.
+
+The row holds `none` (unset), `nil` (`doc: nil`), a raw compile-time binary, or a
+tagged `{beamtalk_string, Bin}` (set via `doc:`); the same shapes
+`beamtalk_behaviour_intrinsics:classDoc/1` accepts. Unset and `nil` mean no
+description.
+""".
+-spec normalize_class_doc(term()) -> binary() | none.
+normalize_class_doc(none) -> none;
+normalize_class_doc(nil) -> none;
+normalize_class_doc({beamtalk_string, _} = Tagged) -> beamtalk_text:to_binary(Tagged);
+normalize_class_doc(Doc) when is_binary(Doc) -> Doc.
 
 -doc """
 Get method doc info from a CompiledMethod map.

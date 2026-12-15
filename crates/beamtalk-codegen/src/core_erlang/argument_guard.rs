@@ -51,28 +51,85 @@ use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
 /// The compiled-in class switch of ADR 0160 decision 8.
 const ALLOWLIST: &str = include_str!("argument_guard_classes.txt");
 
-/// The class names in `argument_guard_classes.txt`: one per line, `#` starts
-/// a comment, blank lines are skipped.
-fn allowlisted_classes() -> impl Iterator<Item = &'static str> {
-    ALLOWLIST
-        .lines()
+/// How much of a class the generated checks cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuardScope {
+    /// Every parameter whose declared type the table guards.
+    All,
+    /// Only the parameters declared `Block` (BT-6187: a class migrated in two
+    /// steps, its `Block` parameters first).
+    BlockOnly,
+}
+
+/// The entries of `argument_guard_classes.txt`: one `Class [block-only]` per
+/// line, `#` starts a comment, blank lines are skipped.
+fn allowlist_entries() -> impl Iterator<Item = (&'static str, GuardScope)> {
+    parse_allowlist(ALLOWLIST)
+}
+
+/// [`allowlist_entries`] over any text (the tests parse their own).
+fn parse_allowlist(text: &str) -> impl Iterator<Item = (&str, GuardScope)> {
+    text.lines()
         .map(|line| line.split('#').next().unwrap_or("").trim())
         .filter(|line| !line.is_empty())
+        .map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next().unwrap_or("");
+            match words.next() {
+                None => (name, GuardScope::All),
+                Some("block-only") => {
+                    assert!(
+                        words.next().is_none(),
+                        "argument_guard_classes.txt: unexpected text after the scope of `{name}`"
+                    );
+                    (name, GuardScope::BlockOnly)
+                }
+                Some(other) => panic!("argument_guard_classes.txt: unknown scope `{other}`"),
+            }
+        })
+}
+
+/// The class names in `argument_guard_classes.txt`.
+#[cfg(test)]
+fn allowlisted_classes() -> impl Iterator<Item = &'static str> {
+    allowlist_entries().map(|(name, _)| name)
+}
+
+/// The scope of the stdlib class `name`, or `None` when it is not guarded.
+///
+/// In a test build a list installed by [`fault::with_argument_guard_classes`]
+/// stands in for the file (every listed class at full scope), so the prologue
+/// is proved on a test class without touching the shipped list.
+fn class_guard_scope(name: &str) -> Option<GuardScope> {
+    #[cfg(any(test, feature = "test"))]
+    if let Some(classes) = super::fault::argument_guard_classes_override() {
+        return classes.iter().any(|c| c == name).then_some(GuardScope::All);
+    }
+    allowlist_entries()
+        .find(|(class, _)| *class == name)
+        .map(|(_, scope)| scope)
 }
 
 /// Whether the stdlib class `name` gets generated argument checks (decision
 /// 8). The one reader of the allowlist: the callee prologue and the call-site
 /// emitters (BT-6208) both ask here.
-///
-/// In a test build a list installed by [`fault::with_argument_guard_classes`]
-/// stands in for the file, so the prologue is proved on a test class without
-/// touching the shipped list.
 pub(in crate::core_erlang) fn class_is_guarded(name: &str) -> bool {
-    #[cfg(any(test, feature = "test"))]
-    if let Some(classes) = super::fault::argument_guard_classes_override() {
-        return classes.iter().any(|c| c == name);
+    class_guard_scope(name).is_some()
+}
+
+/// Whether a parameter declared `ty` of the stdlib class `name` is inside the
+/// class's scope: the class is guarded, and, for a `block-only` class, the
+/// parameter is a `Block`. The callee prologue and every call-site emitter
+/// ask here, so they cannot disagree on a partly migrated class.
+pub(in crate::core_erlang) fn class_guards_param_type(name: &str, ty: &DeclaredType) -> bool {
+    match class_guard_scope(name) {
+        None => false,
+        Some(GuardScope::All) => true,
+        Some(GuardScope::BlockOnly) => matches!(
+            ty,
+            DeclaredType::Simple(head) | DeclaredType::Generic { base: head, .. } if head == "Block"
+        ),
     }
-    allowlisted_classes().any(|c| c == name)
 }
 
 /// One guarded parameter of a method.
@@ -132,6 +189,9 @@ impl ArgumentGuards {
             .enumerate()
             .filter_map(|(i, (param, var))| {
                 let ty = param.type_annotation.as_ref().map(DeclaredType::from);
+                if !class_guards_param_type(class_name, ty.as_ref()?) {
+                    return None;
+                }
                 let unchecked = method
                     .unchecked_params
                     .iter()

@@ -19,6 +19,7 @@ fn compile(body: &str) -> String {
 
 const ALL: &[&str] = &[
     "List",
+    "Collection",
     "Block",
     "Object",
     "UndefinedObject",
@@ -43,6 +44,13 @@ const EMITTERS: &[(&str, &str)] = &[
         "'raise_arg_type'('UndefinedObject', 'ifNil:', 1, 'nilBlock', 'Block', ",
     ),
     ("x ifNotNil: y", "'ifNotNil:', 1, 'notNilBlock', 'Block', "),
+    // BT-6187: `inject:into:` converts any receiver with `to_list`, so no class
+    // is proven; the check keys on the declaring class and names
+    // `class_of(receiver)`.
+    (
+        "x inject: 0 into: y",
+        "'inject:into:', 2, 'block', 'Block', ",
+    ),
     (
         "[1] ensure: y",
         "'raise_arg_type'('Block', 'ensure:', 1, 'cleanupBlock', 'Block', ",

@@ -1,34 +1,19 @@
 {{[],[]},
  {[],[]},
  {[{publish_update,['PinPoint',
-                    #{doc => <<"A point v2.">>,
-                      instance_methods => [pinned,x],
-                      selectors => [],is_sealed => true,is_typed => true,
-                      shape_version => 2,method_return_types => #{},
-                      is_internal => false,class_method_return_types => #{},
+                    #{doc => <<"Updated doc.">>,selectors => [],
                       instance_variables => [x,y,z],
+                      is_internal => false,shape_version => 2,
+                      is_sealed => true,is_typed => true,
+                      instance_methods => [x],
+                      method_return_types => #{},
+                      class_method_return_types => #{},
                       method_records =>
                           #{instance =>
                                 #{x =>
                                       #{info => #{arity => 0},
                                         signature => nil,doc => <<"The x.">>,
-                                        source => <<"x => self.x">>},
-                                  pinned =>
-                                      #{info => #{arity => 0,block => '$fun'},
-                                        signature => nil,doc => nil,
-                                        source => <<"pinned => 1">>}},
+                                        source => <<"x => self.x">>}},
                             class => #{}},
                       runtime_funs => #{}}]}],
-  [{register_class,['PinPoint',
-                    #{module => pin_point,
-                      fields => [x,y,z],
-                      class => 'PinPoint',superclass => nil,is_sealed => true,
-                      is_abstract => false,
-                      method_info =>
-                          #{x =>
-                                #{arity => 0,return_type => none,
-                                  param_types => none},
-                            pinned =>
-                                #{arity => 0,return_type => none,
-                                  param_types => none}},
-                      class_method_info => #{},meta_version => 2}]}]}}.
+  []}}.

@@ -193,24 +193,24 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
   // ancestor and for the stateless subclass that inherits it.
   testAncestorRuntimeFun =>
     self assert: GuardedDiffClassFunLeaf viaRuntimeFun equals: #compiled
-    rootPid := Erlang beamtalk_class_registry whereis_class: #GuardedDiffClassFunRoot
-    @expect type
-    Erlang beamtalk_object_class
-      put_class_method: rootPid
+    RuntimeFunShadow
+      install: #GuardedDiffClassFunRoot
       selector: #viaRuntimeFun
       fun: [:classSelf | #fromRuntimeFun]
-    outcome := self
-      classSend: #ancestorRuntimeFun
-      literal: [GuardedDiffClassFunLeaf viaRuntimeFun]
-      dynamic: [:cls | cls viaRuntimeFun]
-      on: GuardedDiffClassFunLeaf
-    self assert: outcome equals: #(#returned, #fromRuntimeFun)
-    outcome := self
-      classSend: #ownRuntimeFun
-      literal: [GuardedDiffClassFunRoot viaRuntimeFun]
-      dynamic: [:cls | cls viaRuntimeFun]
-      on: GuardedDiffClassFunRoot
-    self assert: outcome equals: #(#returned, #fromRuntimeFun)
+    [
+      outcome := self
+        classSend: #ancestorRuntimeFun
+        literal: [GuardedDiffClassFunLeaf viaRuntimeFun]
+        dynamic: [:cls | cls viaRuntimeFun]
+        on: GuardedDiffClassFunLeaf
+      self assert: outcome equals: #(#returned, #fromRuntimeFun)
+      outcome := self
+        classSend: #ownRuntimeFun
+        literal: [GuardedDiffClassFunRoot viaRuntimeFun]
+        dynamic: [:cls | cls viaRuntimeFun]
+        on: GuardedDiffClassFunRoot
+      self assert: outcome equals: #(#returned, #fromRuntimeFun)
+    ] ensure: [GuardedDiffClassFunRoot class removeSelector: #viaRuntimeFun]
 
   // ADR 0142 §1, rule 3: the process-bound selectors keep their routing.
   // `new` and `new:` (a Value constructor's BT-4099 direct path).

@@ -33,27 +33,27 @@
    "status": "error"
   },
   "Array>>collect: #0 on Array withAll: #(1, 2) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array>>do: #0 on Array withAll: #(1, 2) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array>>inject:into: #1 on Array withAll: #(1, 2) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Array>>select: #0 on Array withAll: #(1, 2) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array>>sort: #0 on Array withAll: #(1, 2) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -203,13 +203,13 @@
    "status": "error"
   },
   "Block>>whileFalse: #0 on [1] ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Block>>whileTrue: #0 on [1] ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>and: #0 on false ~ user object implementing value": {
@@ -308,32 +308,32 @@
    "status": "ok"
   },
   "Collection>>allSatisfy: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>anySatisfy: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>collect: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>count: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>detect: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Collection>>detect:ifNone: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -343,53 +343,53 @@
    "status": "ok"
   },
   "Collection>>do: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>do:separatedBy: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "class": "UndefinedObject",
-   "display": "nil",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Collection>>do:separatedBy: #1 on #(1, 2, 3) ~ user object implementing value": {
-   "class": "UndefinedObject",
-   "display": "nil",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Collection>>eachWithIndex: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>inject:into: #1 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>noneSatisfy: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>parallelCollect: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "class": "List",
-   "display": "#(1, 2, 3)",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Collection>>parallelCollect:maxConcurrency: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "class": "List",
-   "display": "#(1, 2, 3)",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Collection>>reject: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>select: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>fromString: #0 on DateTime ~ Binary": {
@@ -433,43 +433,43 @@
    "status": "ok"
   },
   "Dictionary>>at:ifAbsent: #1 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>at:ifPresent: #1 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>at:ifPresent:ifAbsent: #1 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>at:ifPresent:ifAbsent: #2 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>collect: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "class": "Dictionary",
-   "display": "#{#a => 1, #b => 2}",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Dictionary>>do: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>doWithKey: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>keysAndValuesDo: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>merge: #0 on #{#a => 1, #b => 2} ~ tagged map (a Value instance)": {
@@ -478,13 +478,13 @@
    "status": "ok"
   },
   "Dictionary>>reject: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>select: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Digest class>>hmacSha256:key: #0 on Digest ~ Binary": {
@@ -818,23 +818,23 @@
    "status": "error"
   },
   "Interval>>collect: #0 on 1 to: 5 ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Interval>>do: #0 on 1 to: 5 ~ user object implementing value": {
-   "class": "UndefinedObject",
-   "display": "nil",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Interval>>reject: #0 on 1 to: 5 ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Interval>>select: #0 on 1 to: 5 ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Json class>>parse: #0 on Json ~ Binary": {
@@ -893,32 +893,32 @@
    "status": "error"
   },
   "List>>allSatisfy: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>anySatisfy: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>collect: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>count: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>detect: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>detect:ifNone: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -928,28 +928,28 @@
    "status": "ok"
   },
   "List>>do: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>dropWhile: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>flatMap: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>groupBy: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>inject:into: #1 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>join: #0 on #(1, 2, 3) ~ Binary": {
@@ -958,34 +958,34 @@
    "status": "error"
   },
   "List>>partition: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>reject: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>select: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>sort: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>takeWhile: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>withoutDuplicatesBy: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "class": "List",
-   "display": "#(1, 2, 3)",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "List>>zip: #0 on #(1, 2, 3) ~ Array": {
    "form": "other",
@@ -1078,18 +1078,18 @@
    "status": "ok"
   },
   "Object>>ifNil:ifNotNil: #1 on 5 ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>ifNotNil: #0 on 5 ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>ifNotNil:ifNil: #0 on 5 ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>ifNotNil:ifNil: #1 on 5 ~ user object implementing value": {
@@ -1468,23 +1468,23 @@
    "status": "error"
   },
   "Tuple>>do: #0 on {1, 2} ~ user object implementing value": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple>>unwrapOrElse: #0 on {1, 2} ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "UndefinedObject>>ifNil: #0 on nil ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "UndefinedObject>>ifNil:ifNotNil: #0 on nil ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "UndefinedObject>>ifNil:ifNotNil: #1 on nil ~ user object implementing value": {
@@ -1503,8 +1503,8 @@
    "status": "ok"
   },
   "UndefinedObject>>ifNotNil:ifNil: #1 on nil ~ user object implementing value": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Uuid class>>fromString: #0 on Uuid ~ Binary": {
@@ -1550,12 +1550,12 @@
    "status": "error"
   },
   "Array>>collect: #0 on Array withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array>>do: #0 on Array withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1565,17 +1565,17 @@
    "status": "error"
   },
   "Array>>inject:into: #1 on Array withAll: #(1, 2)": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Array>>select: #0 on Array withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array>>sort: #0 on Array withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1680,13 +1680,13 @@
    "status": "error"
   },
   "Block>>whileFalse: #0 on [1]": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Block>>whileTrue: #0 on [1]": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>and: #0 on false": {
@@ -1825,32 +1825,32 @@
    "status": "ok"
   },
   "Collection>>allSatisfy: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>anySatisfy: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>collect: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>count: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>detect: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Collection>>detect:ifNone: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1860,43 +1860,43 @@
    "status": "ok"
   },
   "Collection>>do: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>do:separatedBy: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>do:separatedBy: #1 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>eachWithIndex: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>inject:into: #1 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>noneSatisfy: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>parallelCollect: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>parallelCollect:maxConcurrency: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>parallelCollect:maxConcurrency: #1 on #(1, 2, 3)": {
@@ -1905,13 +1905,13 @@
    "status": "error"
   },
   "Collection>>reject: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Collection>>select: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>fromString: #0 on DateTime": {
@@ -2080,43 +2080,43 @@
    "status": "error"
   },
   "Dictionary>>at:ifAbsent: #1 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>at:ifPresent: #1 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>at:ifPresent:ifAbsent: #1 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>at:ifPresent:ifAbsent: #2 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>collect: #0 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>do: #0 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>doWithKey: #0 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>keysAndValuesDo: #0 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>merge: #0 on #{#a => 1, #b => 2}": {
@@ -2125,13 +2125,13 @@
    "status": "error"
   },
   "Dictionary>>reject: #0 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Dictionary>>select: #0 on #{#a => 1, #b => 2}": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Digest class>>hmacSha256:key: #0 on Digest": {
@@ -2520,23 +2520,23 @@
    "status": "error"
   },
   "Interval>>collect: #0 on 1 to: 5": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Interval>>do: #0 on 1 to: 5": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Interval>>reject: #0 on 1 to: 5": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Interval>>select: #0 on 1 to: 5": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Json class>>parse: #0 on Json": {
@@ -2560,13 +2560,13 @@
    "status": "error"
   },
   "List>>allSatisfy: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>anySatisfy: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>at: #0 on #(1, 2, 3)": {
@@ -2575,22 +2575,22 @@
    "status": "error"
   },
   "List>>collect: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>count: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>detect: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>detect:ifNone: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2600,8 +2600,8 @@
    "status": "ok"
   },
   "List>>do: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>drop: #0 on #(1, 2, 3)": {
@@ -2610,13 +2610,13 @@
    "status": "error"
   },
   "List>>dropWhile: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>flatMap: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>from:to: #0 on #(1, 2, 3)": {
@@ -2630,13 +2630,13 @@
    "status": "error"
   },
   "List>>groupBy: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>inject:into: #1 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>join: #0 on #(1, 2, 3)": {
@@ -2645,22 +2645,22 @@
    "status": "error"
   },
   "List>>partition: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>reject: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>select: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>sort: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2670,13 +2670,13 @@
    "status": "error"
   },
   "List>>takeWhile: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>withoutDuplicatesBy: #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>zip: #0 on #(1, 2, 3)": {
@@ -2780,18 +2780,18 @@
    "status": "ok"
   },
   "Object>>ifNil:ifNotNil: #1 on 5": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>ifNotNil: #0 on 5": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>ifNotNil:ifNil: #0 on 5": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>ifNotNil:ifNil: #1 on 5": {
@@ -3175,23 +3175,23 @@
    "status": "error"
   },
   "Tuple>>do: #0 on {1, 2}": {
-   "form": "other",
-   "kind": "#internal_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple>>unwrapOrElse: #0 on {1, 2}": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "UndefinedObject>>ifNil: #0 on nil": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "UndefinedObject>>ifNil:ifNotNil: #0 on nil": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "UndefinedObject>>ifNil:ifNotNil: #1 on nil": {
@@ -3210,8 +3210,8 @@
    "status": "ok"
   },
   "UndefinedObject>>ifNotNil:ifNil: #1 on nil": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Uuid class>>fromString: #0 on Uuid": {

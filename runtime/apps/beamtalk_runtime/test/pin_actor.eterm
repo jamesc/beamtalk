@@ -1,14 +1,14 @@
 {{[],[]},
  {[],[]},
  {[{publish_update,['PinCounter',
-                    #{doc => none,
-                      instance_methods => [get,increment,pinned,reset],
-                      selectors => [],is_sealed => false,is_typed => false,
-                      shape_version => 1,
+                    #{doc => <<"Updated doc.">>,selectors => [],
+                      instance_variables => [count],
+                      is_internal => false,shape_version => 1,
+                      is_sealed => false,is_typed => false,
+                      instance_methods => [get,increment,reset],
                       method_return_types =>
                           #{reset => 'Nil',get => 'Integer'},
-                      is_internal => false,class_method_return_types => #{},
-                      instance_variables => [count],
+                      class_method_return_types => #{},
                       method_records =>
                           #{instance =>
                                 #{reset =>
@@ -22,29 +22,7 @@
                                   increment =>
                                       #{info => #{arity => 0},
                                         signature => nil,doc => nil,
-                                        source => <<>>},
-                                  pinned =>
-                                      #{info => #{arity => 0,block => '$fun'},
-                                        signature => nil,doc => nil,
-                                        source => <<"pinned => 1">>}},
+                                        source => <<>>}},
                             class => #{}},
                       runtime_funs => #{}}]}],
-  [{register_class,['PinCounter',
-                    #{module => pin_counter,
-                      fields => [count],
-                      class => 'PinCounter',superclass => nil,
-                      is_sealed => false,is_abstract => false,
-                      method_info =>
-                          #{reset =>
-                                #{arity => 0,return_type => 'Nil',
-                                  param_types => none},
-                            get =>
-                                #{arity => 0,return_type => 'Integer',
-                                  param_types => none},
-                            increment =>
-                                #{arity => 0,return_type => none,
-                                  param_types => none},
-                            pinned =>
-                                #{arity => 0,return_type => none,
-                                  param_types => none}},
-                      class_method_info => #{},meta_version => 2}]}]}}.
+  []}}.

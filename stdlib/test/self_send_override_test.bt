@@ -102,10 +102,8 @@ TestCase subclass: SelfSendOverrideTest
   // shadows the compiled method (the walk honours it), for the defining class
   // only. Own fixture classes: tests run concurrently.
   testFastPathHonoursShadowingRuntimeFun =>
-    pid := Erlang beamtalk_class_registry whereis_class: #SsoShadowBase
-    @expect type
-    Erlang beamtalk_object_class
-      put_class_method: pid
+    RuntimeFunShadow
+      install: #SsoShadowBase
       selector: #foo
       fun: [:classSelf | 99]
     [

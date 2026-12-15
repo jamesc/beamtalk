@@ -58,6 +58,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv do: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Array `collect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
   testArrayCollectP1 =>
@@ -66,6 +68,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv collect: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Array `select:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
   testArraySelectP1 =>
@@ -74,6 +78,19 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv select: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Array `inject:into:`, parameter `block` :: `Block(A, E, A)`, passed Integer 42.
+  testArrayInjectIntoP2 =>
+    recv := self id: (Array withAll: #(1, 2))
+    x0 := self id: 1
+    x1 := self id: 42
+    call := [recv inject: x0 into: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Array `take:`, parameter `n` :: `Integer`, passed String "bad".
   testArrayTakeP1 =>
@@ -98,6 +115,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv sort: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Bag `add:withCount:`, parameter `n` :: `Integer`, passed String "bad".
   testBagAddWithCountP2 =>
@@ -260,11 +279,83 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Block `whileTrue:`, parameter `bodyBlock` :: `Block(R)`, passed Integer 42.
+  testBlockWhileTrueP1 =>
+    recv := self id: [1]
+    x0 := self id: 42
+    call := [recv whileTrue: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Block `whileFalse:`, parameter `bodyBlock` :: `Block(R)`, passed Integer 42.
+  testBlockWhileFalseP1 =>
+    recv := self id: [1]
+    x0 := self id: 42
+    call := [recv whileFalse: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Character class `value:`, parameter `codepoint` :: `Integer`, passed String "bad".
   testCharacterClassValueP1 =>
     recv := self id: Character
     x0 := self id: "bad"
     call := [recv value: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `do:`, parameter `_block` :: `Block(E, Object)`, passed Integer 42.
+  testCollectionDoP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv do: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `inject:into:`, parameter `block` :: `Block(A, E, A)`, passed Integer 42.
+  testCollectionInjectIntoP2 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 1
+    x1 := self id: 42
+    call := [recv inject: x0 into: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `collect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
+  testCollectionCollectP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv collect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
+  testCollectionParallelCollectP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv parallelCollect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
+  testCollectionParallelCollectMaxConcurrencyP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    x1 := self id: 10
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call
@@ -279,6 +370,26 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     out := self kindOf: call
     self assert: out equals: #type_error
 
+  /// Collection `select:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testCollectionSelectP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv select: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `reject:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testCollectionRejectP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv reject: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Collection `detect:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
   testCollectionDetectP1 =>
     recv := self id: #(1, 2, 3)
@@ -286,6 +397,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv detect: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Collection `detect:ifNone:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
   testCollectionDetectIfNoneP1 =>
@@ -295,6 +408,80 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv detect: x0 ifNone: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `anySatisfy:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testCollectionAnySatisfyP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv anySatisfy: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `allSatisfy:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testCollectionAllSatisfyP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv allSatisfy: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `noneSatisfy:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testCollectionNoneSatisfyP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv noneSatisfy: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `count:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testCollectionCountP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv count: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `eachWithIndex:`, parameter `block` :: `Block(E, Integer, Object)`, passed Integer 42.
+  testCollectionEachWithIndexP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv eachWithIndex: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `do:separatedBy:`, parameter `block` :: `Block(E, Object)`, passed Integer 42.
+  testCollectionDoSeparatedByP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    x1 := self id: [1]
+    call := [recv do: x0 separatedBy: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Collection `do:separatedBy:`, parameter `separatorBlock` :: `Block(Object)`, passed Integer 42.
+  testCollectionDoSeparatedByP2 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: [:a0 | a0]
+    x1 := self id: 42
+    call := [recv do: x0 separatedBy: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:`, parameter `y` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayP1 =>
@@ -832,6 +1019,62 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Dictionary `at:ifAbsent:`, parameter `block` :: `Block(T)`, passed Integer 42.
+  testDictionaryAtIfAbsentP2 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 1
+    x1 := self id: 42
+    call := [recv at: x0 ifAbsent: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `at:ifPresent:`, parameter `block` :: `Block(V, R)`, passed Integer 42.
+  testDictionaryAtIfPresentP2 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 1
+    x1 := self id: 42
+    call := [recv at: x0 ifPresent: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `at:ifPresent:ifAbsent:`, parameter `presentBlock` :: `Block(V, R)`, passed Integer 42.
+  testDictionaryAtIfPresentIfAbsentP2 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 1
+    x1 := self id: 42
+    x2 := self id: [1]
+    call := [
+      recv
+        at: x0
+        ifPresent: x1
+        ifAbsent: x2
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `at:ifPresent:ifAbsent:`, parameter `absentBlock` :: `Block(T)`, passed Integer 42.
+  testDictionaryAtIfPresentIfAbsentP3 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 1
+    x1 := self id: [:a0 | a0]
+    x2 := self id: 42
+    call := [
+      recv
+        at: x0
+        ifPresent: x1
+        ifAbsent: x2
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Dictionary `merge:`, parameter `other` :: `Dictionary(K, V)`, passed Integer 42.
   testDictionaryMergeP1 =>
     recv := self id: #{#a => 1, #b => 2}
@@ -839,6 +1082,66 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv merge: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+
+  /// Dictionary `do:`, parameter `block` :: `Block(V, Object)`, passed Integer 42.
+  testDictionaryDoP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    call := [recv do: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `collect:`, parameter `block` :: `Block(V, R)`, passed Integer 42.
+  testDictionaryCollectP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    call := [recv collect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `select:`, parameter `block` :: `Block(V, Boolean)`, passed Integer 42.
+  testDictionarySelectP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    call := [recv select: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `reject:`, parameter `block` :: `Block(V, Boolean)`, passed Integer 42.
+  testDictionaryRejectP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    call := [recv reject: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `doWithKey:`, parameter `block` :: `Block(K, V, Object)`, passed Integer 42.
+  testDictionaryDoWithKeyP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    call := [recv doWithKey: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `keysAndValuesDo:`, parameter `block` :: `Block(K, V, Object)`, passed Integer 42.
+  testDictionaryKeysAndValuesDoP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    call := [recv keysAndValuesDo: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Digest class `sha256:`, parameter `input` :: `Binary`, passed Integer 42.
   testDigestClassSha256P1 =>
@@ -1345,6 +1648,16 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Interval `do:`, parameter `block` :: `Block(Integer, Object)`, passed Integer 42.
+  testIntervalDoP1 =>
+    recv := self id: (1 to: 5)
+    x0 := self id: 42
+    call := [recv do: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Interval `at:`, parameter `index` :: `Integer`, passed String "bad".
   testIntervalAtP1 =>
     recv := self id: (1 to: 5)
@@ -1352,6 +1665,36 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv at: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+
+  /// Interval `collect:`, parameter `block` :: `Block(Integer, R)`, passed Integer 42.
+  testIntervalCollectP1 =>
+    recv := self id: (1 to: 5)
+    x0 := self id: 42
+    call := [recv collect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Interval `select:`, parameter `block` :: `Block(Integer, Boolean)`, passed Integer 42.
+  testIntervalSelectP1 =>
+    recv := self id: (1 to: 5)
+    x0 := self id: 42
+    call := [recv select: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Interval `reject:`, parameter `block` :: `Block(Integer, Boolean)`, passed Integer 42.
+  testIntervalRejectP1 =>
+    recv := self id: (1 to: 5)
+    x0 := self id: 42
+    call := [recv reject: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Json class `parse:`, parameter `jsonString` :: `Binary`, passed Integer 42.
   testJsonClassParseP1 =>
@@ -1378,6 +1721,18 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv sort: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `withoutDuplicatesBy:`, parameter `block` :: `Block(E, Object)`, passed Integer 42.
+  testListWithoutDuplicatesByP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv withoutDuplicatesBy: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// List `detect:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
   testListDetectP1 =>
@@ -1386,6 +1741,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv detect: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// List `detect:ifNone:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
   testListDetectIfNoneP1 =>
@@ -1395,6 +1752,59 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv detect: x0 ifNone: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `do:`, parameter `block` :: `Block(E, Object)`, passed Integer 42.
+  testListDoP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv do: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `collect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
+  testListCollectP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv collect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `select:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testListSelectP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv select: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `reject:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testListRejectP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv reject: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `inject:into:`, parameter `block` :: `Block(A, E, A)`, passed Integer 42.
+  testListInjectIntoP2 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 1
+    x1 := self id: 42
+    call := [recv inject: x0 into: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// List `take:`, parameter `n` :: `Integer`, passed String "bad".
   testListTakeP1 =>
@@ -1411,6 +1821,46 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv drop: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+
+  /// List `flatMap:`, parameter `block` :: `Block(E, List)`, passed Integer 42.
+  testListFlatMapP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv flatMap: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `count:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testListCountP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv count: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `anySatisfy:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testListAnySatisfyP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv anySatisfy: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `allSatisfy:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testListAllSatisfyP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv allSatisfy: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// List `from:to:`, parameter `start` :: `Integer`, passed String "bad".
   testListFromToP1 =>
@@ -1445,6 +1895,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv groupBy: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// List `partition:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
   testListPartitionP1 =>
@@ -1453,6 +1905,28 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv partition: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `takeWhile:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testListTakeWhileP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv takeWhile: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// List `dropWhile:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
+  testListDropWhileP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv dropWhile: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// List `join:`, parameter `separator` :: `String`, passed Integer 42.
   testListJoinP1 =>
@@ -1461,6 +1935,38 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv join: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+
+  /// Object `ifNotNil:`, parameter `notNilBlock` :: `Block`, passed Integer 42.
+  testObjectIfNotNilP1 =>
+    recv := self id: 5
+    x0 := self id: 42
+    call := [recv ifNotNil: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Object `ifNil:ifNotNil:`, parameter `notNilBlock` :: `Block`, passed Integer 42.
+  testObjectIfNilIfNotNilP2 =>
+    recv := self id: 5
+    x0 := self id: [:a0 | a0]
+    x1 := self id: 42
+    call := [recv ifNil: x0 ifNotNil: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Object `ifNotNil:ifNil:`, parameter `notNilBlock` :: `Block`, passed Integer 42.
+  testObjectIfNotNilIfNilP1 =>
+    recv := self id: 5
+    x0 := self id: 42
+    x1 := self id: [:a0 | a0]
+    call := [recv ifNotNil: x0 ifNil: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Regex class `from:`, parameter `pattern` :: `Binary`, passed Integer 42.
   testRegexClassFromP1 =>
@@ -1965,6 +2471,58 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv at: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+
+  /// Tuple `unwrapOrElse:`, parameter `block` :: `Block(Object)`, passed Integer 42.
+  testTupleUnwrapOrElseP1 =>
+    recv := self id: {1, 2}
+    x0 := self id: 42
+    call := [recv unwrapOrElse: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Tuple `do:`, parameter `block` :: `Block(Object, Object)`, passed Integer 42.
+  testTupleDoP1 =>
+    recv := self id: {1, 2}
+    x0 := self id: 42
+    call := [recv do: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// UndefinedObject `ifNil:`, parameter `nilBlock` :: `Block(R)`, passed Integer 42.
+  testUndefinedObjectIfNilP1 =>
+    recv := self id: nil
+    x0 := self id: 42
+    call := [recv ifNil: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// UndefinedObject `ifNil:ifNotNil:`, parameter `nilBlock` :: `Block(R)`, passed Integer 42.
+  testUndefinedObjectIfNilIfNotNilP1 =>
+    recv := self id: nil
+    x0 := self id: 42
+    x1 := self id: [1]
+    call := [recv ifNil: x0 ifNotNil: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// UndefinedObject `ifNotNil:ifNil:`, parameter `nilBlock` :: `Block(R)`, passed Integer 42.
+  testUndefinedObjectIfNotNilIfNilP2 =>
+    recv := self id: nil
+    x0 := self id: [1]
+    x1 := self id: 42
+    call := [recv ifNotNil: x0 ifNil: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Uuid class `fromString:`, parameter `str` :: `String | Binary`, passed Integer 42.
   testUuidClassFromStringP1 =>

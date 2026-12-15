@@ -110,9 +110,8 @@ const REMOVED_CLASS_SIDE_SUPERVISOR_CONFIG: &[(&str, &str)] = &[
 ];
 
 /// Render `beamtalk_supervisor_config.hrl`: the removed class-side supervisor
-/// configuration selectors as an Erlang list, so the runtime's ADR 0084
-/// override warning (`beamtalk_object_class:put_class_method/4`) uses the
-/// same list as [`check_class_side_supervisor_config`] instead of a copy.
+/// configuration selectors as an Erlang list, from the same list
+/// [`check_class_side_supervisor_config`] uses.
 /// Written by `beamtalk build-stdlib`; `just check-generated-builtins` fails
 /// when the checked-in file is stale.
 #[must_use]
@@ -131,7 +130,7 @@ pub fn removed_supervisor_config_erlang_header() -> String {
          \n\
          %% Class-side supervisor configuration selectors removed by ADR 0135 §2\n\
          %% (configuration and `initialize` are instance-side). The compiler rejects\n\
-         %% them; the runtime warns when an ADR 0084 override installs one.\n\
+         %% them.\n\
          \n\
          -ifndef(BEAMTALK_SUPERVISOR_CONFIG_HRL).\n\
          -define(BEAMTALK_SUPERVISOR_CONFIG_HRL, true).\n\
