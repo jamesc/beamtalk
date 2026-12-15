@@ -854,7 +854,7 @@ static_call_target_test_() ->
             end
         end},
         {"removing a runtime fun restores the compiled method and its static key", fun() ->
-            %% BT-4438: `X class removeSelector:` undoes `put_class_method`:
+            %% BT-4438: `X class removeSelector:` undoes a runtime fun:
             %% the compiled function is the body again, the gate closes once
             %% no funs remain, and a warmed key re-installs on the next miss.
             Name = 'Bt4438Own',
@@ -889,14 +889,23 @@ static_call_target_test_() ->
             %% BT-4438: the fun was a selector the root's class table gained;
             %% removing it erases the descendant's key with the root's, and
             %% the descendant's send resolves to the compiled method again.
-            Root = start_static_class('Bt4438FunRoot', none),
+            %% BT-6239: `extraSelector` is a builder fun on the root (the one way
+            %% a class gains a fun of its own now), so it outlives the removal of
+            %% the shadowing fun below and keeps the gate open.
+            {ok, Root} = beamtalk_object_class:start('Bt4438FunRoot', #{
+                superclass => none,
+                module => ?HELPER,
+                class_methods => maps:put(
+                    extraSelector,
+                    #{block => fun(_ClassSelf) -> extra end, arity => 1},
+                    ?STATIC_METHODS
+                ),
+                meta => ?STATIC_META
+            }),
             Leaf = start_inheriting_class('Bt4438FunLeaf', 'Bt4438FunRoot'),
             try
                 Key = static_key('Bt4438FunLeaf', class_testClassSelf),
                 Ref = target('Bt4438FunLeaf', Key, testClassSelf),
-                ok = beamtalk_test_class_row:install_class_fun(
-                    Root, extraSelector, fun(_ClassSelf) -> extra end
-                ),
                 ok = beamtalk_test_class_row:install_class_fun(
                     Root, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
@@ -924,10 +933,10 @@ static_call_target_test_() ->
                 stop_static_class(Root)
             end
         end},
-        {"removing a put over a builder fun restores the builder fun", fun() ->
-            %% BT-4438: the first put stashes whatever it replaced, a
-            %% builder-seeded fun included; removal reinstalls it and the gate
-            %% stays open.
+        {"removing a builder fun drops the selector and closes the gate", fun() ->
+            %% BT-4438, BT-6239: a builder-seeded fun is removed outright. (The
+            %% rest of this case, a put over the builder fun and its restore,
+            %% went with `put_class_method` and the stash behind it.)
             {module, ?HELPER} = code:ensure_loaded(?HELPER),
             Name = 'Bt4438Builder',
             {ok, Pid} = beamtalk_object_class:start(Name, #{
@@ -944,18 +953,7 @@ static_call_target_test_() ->
                 ?assertEqual(
                     from_builder, beamtalk_class_dispatch:class_send(Pid, builderAnswer, [])
                 ),
-                ok = beamtalk_test_class_row:install_class_fun(
-                    Pid, builderAnswer, fun(_ClassSelf) -> from_put end
-                ),
-                ?assertEqual(from_put, beamtalk_class_dispatch:class_send(Pid, builderAnswer, [])),
-                ?assertEqual(
-                    removed, beamtalk_object_class:remove_class_method(Pid, builderAnswer)
-                ),
-                ?assertEqual(
-                    from_builder, beamtalk_class_dispatch:class_send(Pid, builderAnswer, [])
-                ),
                 ?assert(beamtalk_class_metadata:has_runtime_class_methods(Name)),
-                %% With no stash left, removing the builder fun drops it.
                 ?assertEqual(
                     removed, beamtalk_object_class:remove_class_method(Pid, builderAnswer)
                 ),
@@ -966,27 +964,6 @@ static_call_target_test_() ->
             after
                 stop_static_class(Pid)
             end
-        end},
-        {"a reload that carries a put fun over keeps what it hid", fun() ->
-            %% BT-4438: a reload naming no class methods keeps the put fun, so
-            %% removing it afterwards still restores the compiled method.
-            Name = 'Bt4438Reload',
-            with_static_class(Name, fun(Pid) ->
-                Ref = beamtalk_class_dispatch:class_send(Pid, testClassSelf, []),
-                ok = beamtalk_test_class_row:install_class_fun(
-                    Pid, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
-                ),
-                {ok, _} = beamtalk_object_class:update_class(Name, #{
-                    superclass => none, module => ?HELPER, meta => ?STATIC_META
-                }),
-                ?assertEqual(
-                    from_runtime_fun, beamtalk_class_dispatch:class_send(Pid, testClassSelf, [])
-                ),
-                ?assertEqual(
-                    removed, beamtalk_object_class:remove_class_method(Pid, testClassSelf)
-                ),
-                ?assertEqual(Ref, beamtalk_class_dispatch:class_send(Pid, testClassSelf, []))
-            end)
         end},
         {"a caller-safe raise key needs the defining module to list the selector", fun() ->
             %% BT-4270: the hit arm raises as the method body would, without

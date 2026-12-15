@@ -42,6 +42,7 @@ through the whole-row writer the old `put_class_method` ended in).
     install_instance_fun/4,
     install_class_fun/3,
     install_class_fun/4,
+    reload_class_fun/3,
     shadow_class_method/3,
     snapshot_tables/0,
     restore_tables/1,
@@ -223,6 +224,25 @@ install_class_fun(ClassPid, Selector, Fun) ->
 -spec install_class_fun(pid(), atom(), fun(), binary()) -> ok.
 install_class_fun(ClassPid, Selector, Fun, _Source) ->
     install_class_fun(ClassPid, Selector, Fun).
+
+-doc """
+Give the module-less class `ClassPid` a class-side runtime fun `Selector` the way
+a `ClassBuilder` re-registration does: the class is reloaded
+(`beamtalk_object_class:update_class/2`) with its class-method map plus the fun,
+so the class process owns the fun and runs it. A reload resets the class's
+process-bound facts, so a send runs in the class process. Not for a class with
+a module, whose meta wins on reload; use `install_class_fun/3` there.
+""".
+-spec reload_class_fun(pid(), atom(), fun()) -> ok.
+reload_class_fun(ClassPid, Selector, Fun) ->
+    Name = beamtalk_object_class:class_name(ClassPid),
+    Methods = gen_server:call(ClassPid, get_local_class_methods),
+    reload_with(ClassPid, #{
+        class_methods => Methods#{Selector => fun_info(Fun)},
+        class_method_source => sources(Name, class, Selector, <<"">>),
+        class_method_signatures => signatures(Name, class, Selector),
+        class_method_return_types => return_types(Name, class_method_return_types, Selector)
+    }).
 
 -doc """
 Put a class-side runtime fun for `Selector` on the class named `Name` into the

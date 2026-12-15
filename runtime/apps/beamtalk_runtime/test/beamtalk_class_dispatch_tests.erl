@@ -1537,7 +1537,7 @@ test_put_class_method_live() ->
         %% Before install: the gate is closed.
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods(ClassName)),
         GetCount = fun(_ClassSelf) -> 10 end,
-        ok = beamtalk_test_class_row:install_class_fun(Pid, getCount, GetCount),
+        ok = beamtalk_test_class_row:reload_class_fun(Pid, getCount, GetCount),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods(ClassName)),
         ?assertEqual(10, beamtalk_class_dispatch:class_send(Pid, getCount, []))
     end).
@@ -2198,7 +2198,7 @@ test_runtime_class_fun_shadows_class_chain() ->
         ?assertMatch(
             {beamtalk_string, _}, beamtalk_class_dispatch:class_send(Pid, printString, [])
         ),
-        ok = beamtalk_test_class_row:install_class_fun(Pid, printString, fun(_Self) ->
+        ok = beamtalk_test_class_row:reload_class_fun(Pid, printString, fun(_Self) ->
             shadowed
         end),
         ?assertEqual(shadowed, beamtalk_class_dispatch:class_send(Pid, printString, []))
@@ -2254,7 +2254,7 @@ test_class_chain_skip_dnu() ->
 test_class_side_dnu_override_receives_unknown() ->
     Pid = start_bt4073_class('BT5270Dnu', none, #{}),
     try
-        ok = beamtalk_test_class_row:install_class_fun(
+        ok = beamtalk_test_class_row:reload_class_fun(
             Pid, 'doesNotUnderstand:args:', fun(_Self, Selector, Args) -> {got, Selector, Args} end
         ),
         ?assertEqual(
@@ -2271,7 +2271,7 @@ test_class_side_dnu_override_inherited() ->
     Parent = start_bt4073_class('BT5270DnuParent', none, #{}),
     Child = start_bt4073_class('BT5270DnuChild', 'BT5270DnuParent', #{}),
     try
-        ok = beamtalk_test_class_row:install_class_fun(
+        ok = beamtalk_test_class_row:reload_class_fun(
             Parent, 'doesNotUnderstand:args:', fun(_Self, Selector, _Args) -> {got, Selector} end
         ),
         ?assertEqual({got, bt5270Nope}, beamtalk_class_dispatch:class_send(Child, bt5270Nope, []))
@@ -2479,16 +2479,16 @@ test_runtime_fun_and_compiled_outcomes_agree() ->
     }),
     beamtalk_test_class:with_class(Compiled, fun() ->
         beamtalk_test_class:with_class(Funs, fun() ->
-            ok = beamtalk_test_class_row:install_class_fun(Funs, bt6237FunValue, fun(_) ->
+            ok = beamtalk_test_class_row:reload_class_fun(Funs, bt6237FunValue, fun(_) ->
                 fun_value
             end),
-            ok = beamtalk_test_class_row:install_class_fun(Funs, bt6237FunExit, fun(_) ->
+            ok = beamtalk_test_class_row:reload_class_fun(Funs, bt6237FunExit, fun(_) ->
                 throw({beamtalk_script_exit, 7})
             end),
-            ok = beamtalk_test_class_row:install_class_fun(Funs, bt6237FunNlr, fun(_) ->
+            ok = beamtalk_test_class_row:reload_class_fun(Funs, bt6237FunNlr, fun(_) ->
                 throw({'$bt_nlr', bt3036_token, nlr_value, nlr_state})
             end),
-            ok = beamtalk_test_class_row:install_class_fun(Funs, bt6237FunRaise, fun(_) ->
+            ok = beamtalk_test_class_row:reload_class_fun(Funs, bt6237FunRaise, fun(_) ->
                 error(test_deliberate_error)
             end),
             Run = fun(Pid, Sel) ->
@@ -2514,7 +2514,7 @@ test_dnu_override_rule_is_shared() ->
     Pid = start_bt4073_class('BT6237Dnu', none, #{}),
     try
         ?assertEqual(none, beamtalk_class_dispatch:dnu_forward_owner('BT6237Dnu', bt6237Nope)),
-        ok = beamtalk_test_class_row:install_class_fun(
+        ok = beamtalk_test_class_row:reload_class_fun(
             Pid, 'doesNotUnderstand:args:', fun(_Self, Selector, Args) -> {got, Selector, Args} end
         ),
         ?assertMatch(
