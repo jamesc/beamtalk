@@ -1267,7 +1267,7 @@ fn assert_and_or_evaluate_the_block_in_the_taken_arm() {
     // `and:`/`or:` delegate to `self ifTrue:ifFalse:` with the argument
     // block evaluated in the taken arm (index 0 for `and:`, 1 for `or:`).
     // BT-6211: the parameter is `@unchecked` (ADR 0160 decision 9), so the taken
-    // arm is the literal block `[<param> match: [b :: Block -> b value; _ -> ...]]`
+    // arm is the literal block `[<param> match: [b :: Block -> b value; other :: Object -> ...]]`
     // — the block's value, which the recognizer routes on, tested with an
     // inline typed arm — and the other arm is a literal block, so the unchecked
     // argument never flows into another method's guarded parameter.
@@ -1296,7 +1296,7 @@ fn assert_and_or_evaluate_the_block_in_the_taken_arm() {
                             if i != taken_index {
                                 return true;
                             }
-                            // `<param> match: [b :: Block -> b value; _ -> ...]`: the
+                            // `<param> match: [b :: Block -> b value; other :: Object -> ...]`: the
                             // block's value on the Block arm.
                             matches!(
                                 block.body.as_slice(),
@@ -1357,9 +1357,9 @@ fn assert_and_or_evaluate_the_block_in_the_taken_arm() {
 /// depends on. On the taken path, `True>>ifTrue:` and `False>>ifFalse:`
 /// must answer `<block> value`, and `Boolean>>and:`/`or:` must delegate to
 /// `self ifTrue:ifFalse:` with the argument block evaluated in the taken
-/// position (`and:` → `self ifTrue: [aBlock match: [b :: Block -> b value; _ ->
+/// position (`and:` → `self ifTrue: [aBlock match: [b :: Block -> b value; other :: Object ->
 /// ...]] ifFalse: [false]`, `or:` → `self ifTrue: [true] ifFalse: [aBlock match:
-/// [b :: Block -> b value; _ -> ...]]`; BT-6211 checks the unchecked argument
+/// [b :: Block -> b value; other :: Object -> ...]]`; BT-6211 checks the unchecked argument
 /// where it is evaluated), so with the `True`/`False>>ifTrue:ifFalse:`
 /// rule pinned above `true and: B` / `false or: B` answer `B value`. On the
 /// untaken path, `True>>ifFalse:` and `False>>ifTrue:` must answer `self` —

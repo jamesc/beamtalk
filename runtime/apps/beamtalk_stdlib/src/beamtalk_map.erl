@@ -35,9 +35,9 @@ Merge `Other` into `Map` (`Other`'s entries win on conflict).
 
 `Other` is any map: a `Dictionary`, or a tagged map such as a `Value` instance,
 which has always been accepted. Anything else is the ADR 0160 `type_error` for
-`merge:`, in the one wording. `Dictionary>>merge:` declares `Object` because a
-declared `Dictionary` would be narrower than that, so no generated guard
-covers it.
+`merge:`, in the one wording. `Dictionary>>merge:` keeps the declared `Dictionary(K, V)` for the
+compile-time checker but is `@unchecked(other)`, because a generated
+`Dictionary` guard would be narrower than that.
 """.
 -spec merge(map(), term()) -> map().
 merge(Map, Other) when is_map(Other) ->
