@@ -2479,3 +2479,42 @@ load_keyword_vocabulary_corpus() ->
 %%====================================================================
 %% Pipeline `|>` completion (ADR 0145, BT-4518)
 %%====================================================================
+
+%%====================================================================
+%% BT-6286: an operator run is one binary selector, `//` inside it included
+%%====================================================================
+
+%% `+//` is one selector in the Rust lexer, so the `//` is not a comment and
+%% the `put:` after it is a keyword send (`hover_tokens/4`). The `. c` makes
+%% the receiver a plain token hover resolves.
+keyword_send_after_operator_run_containing_slashes_test() ->
+    ?assertEqual({ok, <<"c">>, <<"put:">>}, kw(<<"a +// b. c put:">>, <<" 1">>)),
+    ?assertEqual({ok, <<"c">>, <<"put:">>}, kw(<<"a +/* b. c put:">>, <<" 1">>)).
+
+%% A real comment still hides what follows it.
+keyword_send_ignores_real_line_comments_test() ->
+    ?assertEqual(none, kw(<<"a + b // x. c put:">>, <<" 1">>)),
+    ?assertEqual(none, kw(<<"a // x. c put:">>, <<" 1">>)).
+
+%% `skip_interpolation_chars/3`: a `}` after `+//` still closes the
+%% interpolation, so the `put:` after the string is code.
+keyword_send_after_interpolation_with_operator_run_test() ->
+    ?assertEqual(
+        {ok, <<"c">>, <<"put:">>},
+        kw(<<"\"x {a +// b}\". c put:">>, <<" 1">>)
+    ),
+    %% A real comment inside the interpolation runs to end of line.
+    ?assertEqual(none, kw(<<"\"x {a // b}\". c put:">>, <<" 1">>)).
+
+%% `code_closes_every_string/1` (via `string_mode/1`): the run `+//` swallows
+%% the `//`, so the `"` after it opens a string that never closes; after a
+%% real comment the same `"` is hidden.
+string_mode_operator_run_with_slashes_test() ->
+    ?assertEqual(headers, beamtalk_repl_editor_context:string_mode("a +// \"b")),
+    ?assertEqual(as_written, beamtalk_repl_editor_context:string_mode("a // \"b")),
+    ?assertEqual(as_written, beamtalk_repl_editor_context:string_mode("a +// \"b\" put: 1")).
+
+%% `skip_line_comment/1` is only ever entered at a comment's `//`; it still
+%% spans to the end of the line.
+skip_line_comment_still_spans_line_test() ->
+    ?assertEqual("\nx", beamtalk_repl_editor_context:skip_line_comment("// c\nx")).
