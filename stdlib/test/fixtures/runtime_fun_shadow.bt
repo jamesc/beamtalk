@@ -1,0 +1,49 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6239: installs a class-side runtime fun over a compiled class method, for
+// the BUnit tests that check what a compiled static call site, a constant class
+// method or a guarded constructor does when a runtime fun appears after
+// warm-up (ADR 0084, ADR 0142).
+//
+// `beamtalk_object_class:put_class_method/3,4` is gone: no production path puts
+// a bare fun over a compiled method, and `compile:source:` needs a workspace
+// that a BUnit run does not have. The test-only
+// `beamtalk_test_class_row:shadow_class_method/3` does it through the whole-row
+// writer, so a send sees exactly the row a runtime fun leaves behind.
+// `X class removeSelector: #sel` takes the fun back, as before.
+//
+// `beamtalk_test_support` is a test-only app: it is not a runtime app and is
+// not on a BUnit node's code path, so this finds its `ebin` beside the
+// runtime's and adds it. It raises when the app is not built, never skips.
+
+Object subclass: RuntimeFunShadow
+
+  /// Put `aBlock` over the class-side selector `sel` of the class named `name`.
+  /// `aBlock` takes the class object, then one argument per selector part.
+  class install: name :: Symbol selector: sel :: Symbol fun: aBlock :: Block =>
+    self ensureSupportOnPath
+    Erlang beamtalk_test_class_row
+      shadow_class_method: name
+      selector: sel
+      fun: aBlock
+
+  /// Load the helper module from its `ebin` beside the runtime's. The FFI hands
+  /// `code:add_patha/1` a binary where it needs a charlist, so the one module is
+  /// loaded as a binary instead.
+  class ensureSupportOnPath =>
+    (Erlang code is_loaded: #beamtalk_test_class_row) == false
+      ifTrue: [
+        runtimeBeam := Erlang code which: #beamtalk_object_class
+        ebinDir := Erlang filename dirname: runtimeBeam
+        libDir := Erlang filename dirname: (Erlang filename dirname: ebinDir)
+        beamPath := Erlang filename join: #(libDir, "beamtalk_test_support", "ebin", "beamtalk_test_class_row.beam")
+        read := Erlang file read_file: beamPath
+        read isOk ifFalse: [
+          self error: "beamtalk_test_support is not built: {beamPath}"
+        ]
+        Erlang code
+          load_binary: #beamtalk_test_class_row
+          filename: #()
+          binary: read value
+      ]

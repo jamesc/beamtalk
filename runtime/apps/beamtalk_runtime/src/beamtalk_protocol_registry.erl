@@ -87,7 +87,7 @@ at all.
 
 Invalidation is a conservative whole-cache flush rather than fine-grained
 per-class/per-protocol tracking — conformance depends on the *transitive*
-method set, so a `put_method` on an ancestor invalidates every descendant's
+method set, so a method change on an ancestor invalidates every descendant's
 conformance, not just the class it was called on; proving a fine-grained
 scheme sound is materially harder than proving "flush everything" sound.
 
@@ -120,9 +120,10 @@ uniquely generated per reload. Bumped on:
 - `register_protocol/1` / `unregister_protocol/1` (this module)
 - class registration and hot reload — `beamtalk_object_class:init/1` and its
   `{update_class, _}` handler (a class's method set can change on either)
-- live method patches — `beamtalk_object_class`'s `{put_method, ...}` and
-  `{put_class_method, ...}` handlers (hot-patch / `classRemoveSelector` on a
-  local method routes through `update_class`, already covered above)
+- live method changes — `compile:source:` and `removeSelector:` on a local
+  method route through `update_class`, already covered above; the one
+  remaining non-reload path, `beamtalk_object_class`'s
+  `{remove_class_method, ...}` handler, flushes the cache itself
 - class removal — `beamtalk_class_lifecycle:class_removed/2` calls
   `unregister_protocol/1` unconditionally, which flushes regardless of
   whether the removed class's module defined any protocols itself

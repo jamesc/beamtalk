@@ -30,11 +30,12 @@ Two concerns, two groups of tests:
    comment, with the exact source lines cited so the audit is independently
    checkable — not just against a second regex).
 
-2. **Live-patch gap reproduction** (`live_patch_gap_test_/0`) — patches a
-   throwaway dynamic class via `beamtalk_object_class:put_method/4`, one of
-   `beamtalk_xref:build_method_entry/5`'s real call sites (the other is
-   `beamtalk_class_builder.erl`'s `methodSource:` install — see the corrected
-   note below). Confirms
+2. **Live-patch gap reproduction** (`live_patch_gap_test_/0`) — indexes a
+   method of a throwaway dynamic class from source through
+   `beamtalk_xref:build_method_entry/5`, the call `beamtalk_class_builder.erl`'s
+   `methodSource:` install makes (BT-6239: this used to patch the class through
+   `beamtalk_object_class:put_method/4`, the function's other call site, which
+   is gone). Confirms
    `references => []` reproduces exactly as Constraint 4 describes and
    measures the blast radius on a method carrying two syntactically distinct
    reference forms (a type annotation and a constructor send) to the same
@@ -48,8 +49,8 @@ this is NOT true of the current implementation — both `>>` and
 `reload_method_definition/4`, which recompile the **whole class** via
 `beamtalk_repl_compiler:compile_method_reload/3` and `code:load_binary/3`,
 producing a complete compiler-computed `method_xref` (references included).
-Neither surface calls `beamtalk_object_class:put_method/3,4` — a repo-wide
-grep confirms zero non-test call sites of that function today. The gap IS
+Neither surface called `beamtalk_object_class:put_method/3,4` — a repo-wide
+grep confirmed zero non-test call sites (BT-6239 then deleted it). The gap IS
 reachable via `ClassBuilder`'s `methodSource:` install (see
 `stdlib/test/adr_0114_class_builder_live_patch_gap_test.bt`). See the findings
 doc for the full account.
@@ -255,7 +256,11 @@ live_patch_gap(Pid) ->
             "  AtomicCounter new: #bt3268LiveFixture"
         >>,
     NewFun = fun() -> ok end,
-    ok = beamtalk_object_class:put_method(Pid, makeCounter, NewFun, Source),
+    ok = beamtalk_test_class_row:install_instance_fun(Pid, makeCounter, NewFun, Source),
+    %% Index the method the way `ClassBuilder`'s `methodSource:` install does.
+    ok = beamtalk_xref:register_class('BT3268LiveFixture', [
+        beamtalk_xref:build_method_entry(false, makeCounter, Source, indexed, class_builder)
+    ]),
 
     [
         {
@@ -264,7 +269,7 @@ live_patch_gap(Pid) ->
             "method's source carries two real references to AtomicCounter",
             fun() ->
                 Entry = beamtalk_xref:build_method_entry(
-                    false, makeCounter, Source, indexed, put_method
+                    false, makeCounter, Source, indexed, class_builder
                 ),
                 %% Independent count of the real references in the fixture source
                 %% (not derived from the compiler's own walker): the literal

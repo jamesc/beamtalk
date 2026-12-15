@@ -11,7 +11,7 @@ ADR 0142 Phase 1a (BT-4299), ADR 0153 Phase 3a (BT-5158):
 is ready and not shadowed by an ADR 0084 runtime fun. Class variables, and the
 class's superclass chain, are no input. Its derived flag is erased on every
 class-metadata write for the class: reload, a class-side `removeSelector:`
-and `put_class_method`. One test per trigger.
+and installing a class-side fun. One test per trigger.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -97,12 +97,12 @@ direct_call_ok_test_() ->
                 beamtalk_test_proc:stop(Pid)
             end
         end},
-        {"trigger: put_class_method erases the derived flag", fun() ->
+        {"trigger: installing a class-side fun erases the derived flag", fun() ->
             Name = 'Bt4299PutClassMethod',
             Pid = beamtalk_test_class:start(Name, class_info(#{})),
             try
                 install(Name),
-                ok = beamtalk_object_class:put_class_method(Pid, bt4299_patched, fun(_) -> ok end),
+                ok = beamtalk_test_class_row:install_class_fun(Pid, bt4299_patched, fun(_) -> ok end),
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name))),
                 ?assertNot(ok(Name))
             after

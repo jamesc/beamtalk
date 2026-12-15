@@ -151,10 +151,9 @@ classify_source_origin(SourceFile) ->
     end.
 
 %% Per-selector origin from xref provenance: a runtime-installed selector
-%% (put_method, class_builder) is runtime-only; a class_body selector
+%% (class_builder) is runtime-only; a class_body selector
 %% in a file-backed class is `both`.
 -spec origin_for_provenance(beamtalk_xref:provenance(), binary() | null) -> binary().
-origin_for_provenance(put_method, _SourceFile) -> <<"runtime">>;
 origin_for_provenance(class_builder, _SourceFile) -> <<"runtime">>;
 origin_for_provenance(_Provenance, null) -> <<"runtime">>;
 origin_for_provenance(_Provenance, _SourceFile) -> <<"both">>.
