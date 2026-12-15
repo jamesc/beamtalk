@@ -11,8 +11,8 @@
 /// guarantee at all.
 ///
 /// A Uuid's 16-byte binary representation is its entire identity: equal
-/// Uuids are always structurally equal maps, so the inherited `=`/`hash`
-/// from Value already do the right thing — no per-class override needed.
+/// Uuids are always structurally equal maps, so `=:=` and the inherited
+/// `hash` from Value already do the right thing — no per-class override needed.
 ///
 /// `uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on
 /// top of Uuid's own primitive `<`/`>`/`<=`/`>=`.

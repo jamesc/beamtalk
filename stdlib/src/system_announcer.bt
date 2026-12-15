@@ -17,7 +17,7 @@
 /// ## Examples
 /// ```beamtalk
 /// sub := SystemAnnouncer current when: ActorSpawned do: [:e |
-///   Transcript showCr: e actorClass name
+///   Transcript showCr: e actorClass asString
 /// ]
 /// Counter spawn   // subscription fires: prints "Counter"
 /// sub unsubscribe

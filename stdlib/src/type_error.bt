@@ -7,6 +7,6 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// [1 + "a"] on: TypeError do: [:e | e message]
+/// ["abc" ++ 3] on: TypeError do: [:e | e message]
 /// ```
 Error subclass: TypeError

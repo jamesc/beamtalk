@@ -4,7 +4,7 @@
 /// TestRunner — Programmatic test execution returning structured results.
 ///
 /// TestRunner provides class-side methods for discovering and running tests.
-/// Unlike `TestCase runAll` (which prints a formatted string), TestRunner
+/// Unlike `TestCase runAll` (which answers a formatted String), TestRunner
 /// returns `TestResult` objects that agents and tools can introspect
 /// programmatically.
 ///
@@ -30,7 +30,7 @@ typed Object subclass: TestRunner native: beamtalk_test_runner
 
   /// Run all tests with up to `maxJobs` classes running concurrently.
   ///
-  /// Classes declaring `serial => true` run sequentially after
+  /// Classes whose class-side `serial` answers `true` run sequentially after
   /// all concurrent classes complete. Use `1` for sequential behavior.
   ///
   /// ## Examples

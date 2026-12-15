@@ -31,7 +31,7 @@
 /// ```
 ///
 /// @see ReactiveSubprocess (for push-mode async delivery)
-/// @see System (for simple one-shot commands via osCmd:)
+/// @see OS (for simple one-shot commands via run:)
 typed Actor subclass: Subprocess native: beamtalk_subprocess
 
   /// Convenience factory — open a subprocess with command and args.

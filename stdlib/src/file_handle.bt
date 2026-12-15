@@ -17,8 +17,10 @@
 /// process rather than a raw file, so it does keep working wherever the handle
 /// is held on this node — but it does not survive being sent to another node.
 ///
-/// Every operation returns a `Result`, and operations on a closed handle
-/// return a structured error rather than crashing.
+/// Every read, write, positioning and lifecycle operation returns a `Result`,
+/// and on a closed handle answers a structured error rather than crashing.
+/// The exceptions are `isOpen`, which answers a Boolean, and `lines`, which
+/// answers a Stream and raises on a closed or write-only handle.
 ///
 /// ## Examples
 ///
