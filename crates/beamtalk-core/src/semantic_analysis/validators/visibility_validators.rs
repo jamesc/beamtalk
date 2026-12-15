@@ -23,7 +23,7 @@
 //! at its own declaration — see [`check_alias_leaked_visibility`].
 
 use crate::ast::{Expression, MethodDefinition, Module, TypeAnnotation};
-use crate::ast_walker::walk_expression;
+use crate::ast_walker::{for_each_type_child, walk_expression};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -371,31 +371,11 @@ fn check_type_annotation_cross_package(
         TypeAnnotation::Simple(id) => {
             check_cross_package_ref(&id.name, id.span, current_pkg, hierarchy, diagnostics);
         }
-        TypeAnnotation::Union { types, .. } => {
-            for t in types {
-                check_type_annotation_cross_package(t, current_pkg, hierarchy, diagnostics);
-            }
-        }
-        TypeAnnotation::Generic {
-            base, parameters, ..
-        } => {
+        TypeAnnotation::Generic { base, .. } => {
             check_cross_package_ref(&base.name, base.span, current_pkg, hierarchy, diagnostics);
-            for p in parameters {
-                check_type_annotation_cross_package(p, current_pkg, hierarchy, diagnostics);
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            check_type_annotation_cross_package(base, current_pkg, hierarchy, diagnostics);
-            check_type_annotation_cross_package(excluded, current_pkg, hierarchy, diagnostics);
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            check_type_annotation_cross_package(left, current_pkg, hierarchy, diagnostics);
-            check_type_annotation_cross_package(right, current_pkg, hierarchy, diagnostics);
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for f in fields {
-                check_type_annotation_cross_package(&f.value, current_pkg, hierarchy, diagnostics);
-            }
+            for_each_type_child(ty, &mut |child| {
+                check_type_annotation_cross_package(child, current_pkg, hierarchy, diagnostics);
+            });
         }
         TypeAnnotation::ClassOf { class_name, .. } => {
             check_cross_package_ref(
@@ -406,10 +386,17 @@ fn check_type_annotation_cross_package(
                 diagnostics,
             );
         }
-        // Singleton, SelfType, and SelfClass don't reference classes
-        TypeAnnotation::Singleton { .. }
+        // Singleton, SelfType, and SelfClass reference no classes (and have no
+        // children); the rest only nest further annotations.
+        TypeAnnotation::Union { .. }
+        | TypeAnnotation::Difference { .. }
+        | TypeAnnotation::Intersection { .. }
+        | TypeAnnotation::Shape { .. }
+        | TypeAnnotation::Singleton { .. }
         | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. } => {}
+        | TypeAnnotation::SelfClass { .. } => for_each_type_child(ty, &mut |child| {
+            check_type_annotation_cross_package(child, current_pkg, hierarchy, diagnostics);
+        }),
     }
 }
 
