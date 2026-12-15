@@ -398,7 +398,11 @@ impl TypeChecker {
             if class_info.type_params.contains(&decl_eco) {
                 // Don't clobber an existing binding; don't downgrade to Dynamic.
                 match subst.get(&decl_eco) {
-                    Some(InferredType::Known { .. } | InferredType::Union { .. }) => {}
+                    Some(
+                        InferredType::Known { .. }
+                        | InferredType::TypeVar { .. }
+                        | InferredType::Union { .. },
+                    ) => {}
                     _ => {
                         subst.insert(decl_eco, actual.clone());
                     }

@@ -23,12 +23,13 @@ use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts,
 use crate::semantic_analysis::type_checker::narrowing::visitors::expr_contains_returning_self_send;
 use crate::semantic_analysis::type_checker::type_resolver;
 use crate::semantic_analysis::type_checker::validation::ProtocolSendResolution;
+use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
     DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv, TypeStringContext, narrowing,
 };
 use crate::source_analysis::{Diagnostic, Severity, Span, is_equality_operator};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 use std::ops::ControlFlow;
 
 /// What identifies the send being inferred, handed to
@@ -240,16 +241,14 @@ impl TypeChecker {
         // selector family — see the comment where this is set.
         let mut known_method_unannotated_return = false;
 
-        // For instance-side sends on known types
-        if let InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } = &receiver_ty
-        {
+        // For instance-side sends on known types. A symbol singleton sends as
+        // the type the user wrote (`#ok`): the send machinery below takes the
+        // receiver's name as text and resolves it through `Symbol`
+        // (`method_resolution_class`).
+        if let Some((class_name, type_args)) = Self::instance_receiver(&receiver_ty) {
             match self.infer_known_receiver_send(
                 &ctx,
-                class_name,
+                &class_name,
                 type_args,
                 &arg_types,
                 binary_operand_check_ran,
@@ -323,6 +322,21 @@ impl TypeChecker {
         })
     }
 
+    /// The name and type arguments an instance-side send to `ty` dispatches
+    /// on: a `Known` class, or a symbol singleton under the name the user
+    /// wrote (`#ok`), which `method_resolution_class` resolves through `Symbol`.
+    fn instance_receiver(ty: &InferredType) -> Option<(EcoString, &[InferredType])> {
+        match ty {
+            InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            } => Some((class_name.clone(), type_args)),
+            InferredType::Singleton { name, .. } => Some((eco_format!("#{name}"), &[])),
+            _ => None,
+        }
+    }
+
     /// A send to an intersection-typed receiver (ADR 0102 §1, ADR 0068 §
     /// Protocol Composition), judged as a send to the member that answers
     /// the selector: a class member first (its signature gives the better
@@ -344,14 +358,19 @@ impl TypeChecker {
         };
         let hierarchy = ctx.hierarchy;
         let selector = ctx.selector_name.as_str();
-        let named = |m: &&InferredType| matches!(m, InferredType::Known { .. });
+        let named = |m: &&InferredType| {
+            matches!(
+                m,
+                InferredType::Known { .. } | InferredType::Singleton { .. }
+            )
+        };
         let protocol_registry = self.protocol_registry.as_deref();
         let is_protocol = |m: &InferredType| {
             m.as_known()
                 .is_some_and(|n| Self::names_protocol(n, hierarchy, protocol_registry))
         };
         let answers = |this: &Self, m: &InferredType| {
-            let Some(name) = m.as_known() else {
+            let Some(name) = &rule_class_name(m) else {
                 return false;
             };
             match this.protocol_send_resolution(name, selector, hierarchy) {
@@ -374,13 +393,10 @@ impl TypeChecker {
                     .find(|m| !is_protocol(m))
                     .or_else(|| members.iter().find(named))
             })?;
-        let InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } = target
-        else {
-            return None;
+        let class_name = rule_class_name(target)?;
+        let type_args: &[InferredType] = match target {
+            InferredType::Known { type_args, .. } => type_args,
+            _ => &[],
         };
         let member_ctx = SendCtx {
             receiver_ty: target,
@@ -389,7 +405,7 @@ impl TypeChecker {
         Some(
             match self.infer_known_receiver_send(
                 &member_ctx,
-                class_name,
+                &class_name,
                 type_args,
                 arg_types,
                 binary_operand_check_ran,
@@ -885,15 +901,15 @@ impl TypeChecker {
         let mut binary_operand_check_ran = false;
         if let MessageSelector::Binary(op) = selector {
             if let (
-                InferredType::Known {
-                    class_name: recv_ty,
-                    ..
-                },
-                Some(InferredType::Known {
-                    class_name: arg_ty, ..
-                }),
-            ) = (receiver_ty, arg_types.first())
+                Some(recv_ty),
+                Some(
+                    arg @ (InferredType::Known { .. }
+                    | InferredType::Singleton { .. }
+                    | InferredType::TypeVar { .. }),
+                ),
+            ) = (rule_class_name(receiver_ty), arg_types.first())
             {
+                let recv_ty = &recv_ty;
                 // A symbol-literal receiver is typed as the singleton `#name`;
                 // its operators resolve on `Symbol` (BT-3928).
                 if hierarchy.resolves_selector(
@@ -912,7 +928,7 @@ impl TypeChecker {
                     binary_operand_check_ran = self.check_binary_operand_types(
                         recv_ty,
                         op,
-                        arg_ty,
+                        arg,
                         span,
                         hierarchy,
                         arg_origin.as_ref(),
@@ -1321,7 +1337,6 @@ impl TypeChecker {
                 ..
             }),
         ) = (selector, arg_types.first())
-            && !super::super::super::is_type_var_placeholder(arg_ty, hierarchy)
             && let Some(hook) = Self::reflected_hook(hierarchy, class_name, op, arg_ty)
         {
             // A hook with no declared return type is not the numeric
@@ -1683,7 +1698,10 @@ impl TypeChecker {
         // (single uppercase letter like E, T, V), fall back to Dynamic
         // so downstream sends don't get false DNU warnings.
         if let DeclaredType::Simple(n) = ret_ty
-            && crate::semantic_analysis::type_checker::is_type_var_placeholder(n, hierarchy)
+            && matches!(
+                type_resolver::resolve_bare_declared_name(n, hierarchy),
+                InferredType::TypeVar { .. }
+            )
         {
             return InferredType::Dynamic(DynamicReason::Unknown);
         }
@@ -1704,12 +1722,13 @@ impl TypeChecker {
         //  * a cross-file alias name expands to its
         //    declared union/structural type instead of staying
         //    an opaque nominal class.
-        type_resolver::resolve_declared_type(
+        type_resolver::resolve_declared_type_in(
             ret_ty,
             &type_resolver::SubstitutionMap::new(),
             self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             TypeStringContext::Declared,
+            Some(hierarchy),
         )
     }
 
@@ -1824,7 +1843,7 @@ impl TypeChecker {
             return match ret_ty {
                 DeclaredType::SelfType => instance_ty,
                 DeclaredType::SelfClass => InferredType::protocol_meta(protocol_name.clone()),
-                _ => type_resolver::resolve_declared_type(
+                _ => type_resolver::resolve_declared_type_in(
                     &ret_ty,
                     &type_resolver::merge_substitutions(
                         &type_resolver::SubstitutionMap::new(),
@@ -1834,6 +1853,7 @@ impl TypeChecker {
                     self.protocol_registry.as_deref(),
                     self.alias_registry.as_deref(),
                     TypeStringContext::Declared,
+                    Some(hierarchy),
                 ),
             };
         }
@@ -1915,7 +1935,10 @@ impl TypeChecker {
             return Some(InferredType::Never);
         }
         if let DeclaredType::Simple(n) = ret_ty
-            && crate::semantic_analysis::type_checker::is_type_var_placeholder(n, hierarchy)
+            && matches!(
+                type_resolver::resolve_bare_declared_name(n, hierarchy),
+                InferredType::TypeVar { .. }
+            )
         {
             return None;
         }
@@ -1927,12 +1950,13 @@ impl TypeChecker {
         // out of scope: the tower's method table is fixed, built-in, and
         // has no alias-typed entries to expand, so there is nothing for a
         // registry to do here.
-        Some(type_resolver::resolve_declared_type(
+        Some(type_resolver::resolve_declared_type_in(
             ret_ty,
             &type_resolver::SubstitutionMap::new(),
             None,
             None,
             TypeStringContext::Declared,
+            Some(hierarchy),
         ))
     }
 
@@ -1958,6 +1982,7 @@ impl TypeChecker {
     /// here — an intentional tradeoff matching the non-union `Meta` path, since
     /// these operators are part of the universal `Object`/`ProtoObject`
     /// protocol and are not modelled as per-class hierarchy methods.
+    #[allow(clippy::too_many_lines)] // one block per kind of union member
     pub(in crate::semantic_analysis::type_checker) fn infer_union_message_send(
         &mut self,
         members: &[InferredType],
@@ -2016,8 +2041,17 @@ impl TypeChecker {
         }
 
         for member in members {
+            // An unbound type variable names no class, so it is an uncertain
+            // member, like a class the hierarchy does not know.
+            if matches!(member, InferredType::TypeVar { .. }) {
+                uncertain_member_count += 1;
+                return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));
+                continue;
+            }
             // Dynamic members: no warning, contribute Dynamic to return type.
-            let Some(member_name) = member.as_known() else {
+            // A symbol singleton member is judged as the type the user wrote
+            // (`#foo`), resolved through `Symbol` below.
+            let Some(member_name) = &rule_class_name(member) else {
                 // Dynamic member — handled above, but nested unions could
                 // still reach here; treat conservatively.
                 return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));
@@ -2125,7 +2159,7 @@ impl TypeChecker {
             && let Some(method) =
                 hierarchy.find_method(WellKnownClass::UndefinedObject.as_str(), selector)
         {
-            return_types.push(self.nil_member_return_type(method.return_type.as_ref()));
+            return_types.push(self.nil_member_return_type(method.return_type.as_ref(), hierarchy));
         }
         // If UndefinedObject doesn't respond: no return-type widening.
 
@@ -2205,8 +2239,9 @@ impl TypeChecker {
                 } else {
                     // Apply generic substitution for parameterised
                     // union members (e.g. Array(Integer) in a union).
-                    let InferredType::Known { type_args, .. } = m.member else {
-                        unreachable!()
+                    let type_args: &[InferredType] = match m.member {
+                        InferredType::Known { type_args, .. } => type_args,
+                        _ => &[],
                     };
                     let subst = Self::build_inherited_substitution_map(
                         hierarchy,
@@ -2235,8 +2270,10 @@ impl TypeChecker {
                             TypeStringContext::Substitution,
                             Some(hierarchy),
                         )
-                    } else if matches!(ret_ty, DeclaredType::Simple(n) if crate::semantic_analysis::type_checker::is_type_var_placeholder(n, hierarchy))
-                    {
+                    } else if matches!(ret_ty, DeclaredType::Simple(n) if matches!(
+                        type_resolver::resolve_bare_declared_name(n, hierarchy),
+                        InferredType::TypeVar { .. }
+                    )) {
                         InferredType::Dynamic(DynamicReason::Unknown)
                     } else {
                         // Resolve through the
@@ -2244,12 +2281,13 @@ impl TypeChecker {
                         // parametric type args (`List(String)` keeps
                         // its element type) and resolve union return
                         // types into `InferredType::Union`.
-                        type_resolver::resolve_declared_type(
+                        type_resolver::resolve_declared_type_in(
                             ret_ty,
                             &type_resolver::SubstitutionMap::new(),
                             self.protocol_registry.as_deref(),
                             self.alias_registry.as_deref(),
                             TypeStringContext::Declared,
+                            Some(hierarchy),
                         )
                     }
                 }
@@ -2278,7 +2316,11 @@ impl TypeChecker {
     /// the selector with `return_type`. Normalises `Self`, `Self class` and
     /// `Never` the same way other union members are, so an inherited `-> Self`
     /// selector resolves to `UndefinedObject` (PR #2060).
-    fn nil_member_return_type(&self, return_type: Option<&DeclaredType>) -> InferredType {
+    fn nil_member_return_type(
+        &self,
+        return_type: Option<&DeclaredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
         if let Some(ret_ty) = return_type {
             if matches!(ret_ty, DeclaredType::SelfType) {
                 InferredType::known(WellKnownClass::UndefinedObject.as_str())
@@ -2289,12 +2331,13 @@ impl TypeChecker {
             {
                 InferredType::Never
             } else {
-                type_resolver::resolve_declared_type(
+                type_resolver::resolve_declared_type_in(
                     ret_ty,
                     &type_resolver::SubstitutionMap::new(),
                     self.protocol_registry.as_deref(),
                     self.alias_registry.as_deref(),
                     TypeStringContext::Declared,
+                    Some(hierarchy),
                 )
             }
         } else {

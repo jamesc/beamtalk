@@ -49,6 +49,26 @@ fn project_recv_type_known_substituted_yields_name() {
 }
 
 #[test]
+fn project_recv_type_singleton_keys_on_its_source_spelling() {
+    // A symbol singleton is its own variant (BT-6314) but still keys the
+    // metadata on `#ok`, as it did when it was a `Known`.
+    let ty = InferredType::Singleton {
+        name: "ok".into(),
+        provenance: TypeProvenance::Inferred(s()),
+    };
+    assert!(matches!(project_recv_type(&ty), RecvType::Name(n) if n == "#ok"));
+}
+
+#[test]
+fn project_recv_type_type_variable_keys_on_its_name() {
+    let ty = InferredType::TypeVar {
+        name: "T".into(),
+        provenance: TypeProvenance::Declared(s()),
+    };
+    assert!(matches!(project_recv_type(&ty), RecvType::Name(n) if n == "T"));
+}
+
+#[test]
 fn project_recv_type_known_with_type_args_drops_them() {
     // `Collection(Integer)` still keys `recv_type: 'Collection'` — the
     // generic parameter doesn't change which class/protocol a reader
@@ -197,7 +217,10 @@ fn project_recv_type_intersection_with_unresolvable_member_coarsens_to_dynamic()
 fn project_recv_type_negation_coarsens_to_dynamic() {
     let ty = InferredType::Negation {
         base: Box::new(known("Symbol", TypeProvenance::Inferred(s()))),
-        excluded: Box::new(known("#foo", TypeProvenance::Inferred(s()))),
+        excluded: Box::new(InferredType::Singleton {
+            name: "foo".into(),
+            provenance: TypeProvenance::Inferred(s()),
+        }),
         provenance: TypeProvenance::Inferred(s()),
     };
     assert!(matches!(project_recv_type(&ty), RecvType::Dynamic));

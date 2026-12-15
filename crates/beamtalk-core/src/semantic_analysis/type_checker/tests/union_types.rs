@@ -1042,7 +1042,9 @@ fn infer_singleton_send(
     let hierarchy = ClassHierarchy::with_builtins();
     let mut session = InferSession::new();
 
-    session.env.set_local("x", InferredType::known("#infinity"));
+    session
+        .env
+        .set_local("x", InferredType::singleton("infinity"));
     let ty = session.infer(&module.expressions[0].expression, &hierarchy);
     let diags = session
         .checker

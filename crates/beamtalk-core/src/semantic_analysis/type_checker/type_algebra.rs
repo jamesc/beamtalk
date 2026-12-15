@@ -9,7 +9,7 @@
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use super::types::{DynamicReason, InferredType, TypeProvenance};
 
@@ -48,6 +48,8 @@ impl InferredType {
         for m in members {
             match m {
                 Self::Known { provenance, .. }
+                | Self::TypeVar { provenance, .. }
+                | Self::Singleton { provenance, .. }
                 | Self::Meta { provenance, .. }
                 | Self::ProtocolMeta { provenance, .. }
                 | Self::Negation { provenance, .. }
@@ -80,7 +82,9 @@ impl InferredType {
                         best_provenance = provenance.clone();
                     }
                     for inner_m in inner {
-                        if let Self::Known { provenance: p, .. } = inner_m
+                        if let Self::Known { provenance: p, .. }
+                        | Self::TypeVar { provenance: p, .. }
+                        | Self::Singleton { provenance: p, .. } = inner_m
                             && matches!(best_provenance, TypeProvenance::Inferred(_))
                                 && Self::provenance_wins_union_default(p)
                             {
@@ -120,6 +124,24 @@ impl InferredType {
                         provenance: best_provenance,
                     }
                 }
+                Self::Singleton { name, provenance }
+                    if matches!(provenance, TypeProvenance::Inferred(_))
+                        && !matches!(best_provenance, TypeProvenance::Inferred(_)) =>
+                {
+                    Self::Singleton {
+                        name,
+                        provenance: best_provenance,
+                    }
+                }
+                Self::TypeVar { name, provenance }
+                    if matches!(provenance, TypeProvenance::Inferred(_))
+                        && !matches!(best_provenance, TypeProvenance::Inferred(_)) =>
+                {
+                    Self::TypeVar {
+                        name,
+                        provenance: best_provenance,
+                    }
+                }
                 only => only,
             },
             _ => Self::Union {
@@ -147,10 +169,17 @@ impl InferredType {
         )
     }
 
-    /// Returns `true` if `name` is a symbol singleton (`#foo`) — a subtype of
-    /// `Symbol` in the type checker's singleton convention.
-    fn is_symbol_singleton(name: &str) -> bool {
-        crate::semantic_analysis::string_utils::is_symbol_singleton_name(name)
+    /// The name a nominal-looking type is judged by when asking whether it is a
+    /// protocol: a class, a type variable, or a symbol singleton in its source
+    /// spelling (`#foo`), as the protocol arm of [`intersect`](Self::intersect)
+    /// has always read them.
+    fn protocol_probe_name(ty: &Self) -> Option<EcoString> {
+        match ty {
+            Self::Known { class_name, .. } => Some(class_name.clone()),
+            Self::TypeVar { name, .. } => Some(name.clone()),
+            Self::Singleton { name, .. } => Some(eco_format!("#{name}")),
+            _ => None,
+        }
     }
 
     /// Returns `true` if `ty` is the base of a well-formed **singleton-excluded**
@@ -240,9 +269,9 @@ impl InferredType {
         }
     }
 
-    /// Sort key for a canonical `excluded` member — the singleton's
-    /// `class_name` (e.g. `#foo`). Non-`Known` members fall back to their
-    /// display name so ordering is still total.
+    /// Sort key for a canonical `excluded` member — the singleton's source
+    /// spelling (e.g. `#foo`). Other members fall back to their display name
+    /// so ordering is still total.
     fn excluded_sort_key(member: &Self) -> EcoString {
         match member {
             Self::Known { class_name, .. } => class_name.clone(),
@@ -289,9 +318,7 @@ impl InferredType {
         // Bare-singleton-under-bare-`Symbol` subsumption fires without any
         // negation too (see doc comment) — same pass, one code path.
         let has_bare_symbol_and_singleton = flat.iter().any(Self::is_symbol_base)
-            && flat.iter().any(
-                |m| matches!(m, Self::Known { class_name, .. } if Self::is_symbol_singleton(class_name)),
-            );
+            && flat.iter().any(|m| matches!(m, Self::Singleton { .. }));
         if !has_symbol_negation && !has_bare_symbol_and_singleton {
             return;
         }
@@ -323,8 +350,8 @@ impl InferredType {
                 Self::Known { ref class_name, .. } if class_name == "Symbol" => {
                     bare_symbol.get_or_insert(m);
                 }
-                Self::Known { ref class_name, .. } if Self::is_symbol_singleton(class_name) => {
-                    bare_singletons.push(class_name.clone());
+                Self::Singleton { ref name, .. } => {
+                    bare_singletons.push(name.clone());
                 }
                 other => others.push(other),
             }
@@ -351,7 +378,7 @@ impl InferredType {
                 Self::excluded_members(&merged)
                     .into_iter()
                     .filter(|e| match e {
-                        Self::Known { class_name, .. } => !bare_singletons.contains(class_name),
+                        Self::Singleton { name, .. } => !bare_singletons.contains(name),
                         _ => true,
                     })
                     .collect()
@@ -587,13 +614,13 @@ impl InferredType {
             // `ProtoObject ∩ #foo = #foo`, matching the
             // pre-ADR-0102 hierarchy walk. (`Object` never reaches here — the
             // top-identity arms above already handled it.)
-            (Self::Known { .. }, Self::Known { class_name: s, .. })
-                if Self::admits_symbol_singletons(a, hierarchy) && Self::is_symbol_singleton(s) =>
+            (Self::Known { .. }, Self::Singleton { .. })
+                if Self::admits_symbol_singletons(a, hierarchy) =>
             {
                 b.clone()
             }
-            (Self::Known { class_name: s, .. }, Self::Known { .. })
-                if Self::admits_symbol_singletons(b, hierarchy) && Self::is_symbol_singleton(s) =>
+            (Self::Singleton { .. }, Self::Known { .. })
+                if Self::admits_symbol_singletons(b, hierarchy) =>
             {
                 a.clone()
             }
@@ -611,11 +638,7 @@ impl InferredType {
             // the irreducible intersection. Must be checked before the nominal
             // arm below — a protocol name is never a hierarchy entry, so
             // without this arm it would silently fall through to `Never`.
-            (Self::Known { class_name: an, .. }, Self::Known { class_name: bn, .. })
-                if an != bn
-                    && protocol_registry
-                        .is_some_and(|r| r.has_protocol(an) || r.has_protocol(bn)) =>
-            {
+            _ if Self::is_protocol_pair(a, b, protocol_registry) => {
                 Self::normalize_intersection(vec![a.clone(), b.clone()], provenance)
             }
             // Nominal-class base case (ADR 0102 §1): with a hierarchy, two
@@ -650,6 +673,16 @@ impl InferredType {
             // distinct singletons, `#foo ∩ #bar`) are disjoint.
             _ => Self::Never,
         }
+    }
+
+    /// Whether `a` and `b` are two distinctly named nominal types of which at
+    /// least one names a protocol (class ∩ protocol, protocol ∩ protocol).
+    fn is_protocol_pair(a: &Self, b: &Self, protocol_registry: Option<&ProtocolRegistry>) -> bool {
+        let (Some(an), Some(bn)) = (Self::protocol_probe_name(a), Self::protocol_probe_name(b))
+        else {
+            return false;
+        };
+        an != bn && protocol_registry.is_some_and(|r| r.has_protocol(&an) || r.has_protocol(&bn))
     }
 
     /// Builds a normalised [`Intersection`](Self::Intersection) — the sole
@@ -767,21 +800,14 @@ impl InferredType {
                     excluded,
                     provenance: neg_prov,
                 },
-                Self::Known { class_name, .. },
-            ) if Self::is_symbol_base(base) && Self::is_symbol_singleton(class_name) => {
-                Self::make_negation(
-                    (**base).clone(),
-                    Self::union_of(&[(**excluded).clone(), b.clone()]),
-                    neg_prov.clone().strip_alias(),
-                )
-            }
+                Self::Singleton { .. },
+            ) if Self::is_symbol_base(base) => Self::make_negation(
+                (**base).clone(),
+                Self::union_of(&[(**excluded).clone(), b.clone()]),
+                neg_prov.clone().strip_alias(),
+            ),
             // `Symbol \ #foo = Negation{Symbol, #foo}`.
-            (
-                Self::Known { class_name, .. },
-                Self::Known {
-                    class_name: sym, ..
-                },
-            ) if class_name == "Symbol" && Self::is_symbol_singleton(sym) => {
+            (Self::Known { class_name, .. }, Self::Singleton { .. }) if class_name == "Symbol" => {
                 Self::make_negation(a.clone(), b.clone(), provenance)
             }
             // `T \ T = Never` (exact structural equality, generics included).
@@ -801,10 +827,7 @@ impl InferredType {
             // are never hierarchy entries, so they are explicitly excluded —
             // they are handled by the dedicated `Symbol \ #foo` arm above.
             (Self::Known { class_name: an, .. }, Self::Known { class_name: bn, .. })
-                if an != bn
-                    && !Self::is_symbol_singleton(an)
-                    && !Self::is_symbol_singleton(bn)
-                    && hierarchy.is_some() =>
+                if an != bn && hierarchy.is_some() =>
             {
                 let h = hierarchy.unwrap_or_else(|| unreachable!("checked by guard above"));
                 if h.is_subclass_of(bn, an) {

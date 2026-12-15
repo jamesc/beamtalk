@@ -18,6 +18,7 @@
 use crate::ast::{Expression, MessageSelector};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::validation::UnionArgCompat;
+use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType, TypeChecker};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
@@ -176,6 +177,7 @@ impl TypeChecker {
         backing_module: &str,
         method: &crate::ast::MethodDefinition,
         is_class_method: bool,
+        hierarchy: &ClassHierarchy,
     ) {
         if !method.is_self_delegate() || crate::ast::is_beamtalk_erlang_module(backing_module) {
             return;
@@ -184,6 +186,7 @@ impl TypeChecker {
         let mut ctx = crate::semantic_analysis::type_checker::type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
             &mut self.referenced_aliases,
+            Some(hierarchy),
         );
         Self::set_param_types(
             &mut env,
@@ -315,11 +318,10 @@ impl TypeChecker {
                 continue;
             }
 
-            let InferredType::Known {
-                class_name: expected,
-                ..
-            } = &param.type_
-            else {
+            let (InferredType::Known { .. } | InferredType::Singleton { .. }) = &param.type_ else {
+                continue;
+            };
+            let Some(expected) = &rule_class_name(&param.type_) else {
                 continue;
             };
 
@@ -336,9 +338,10 @@ impl TypeChecker {
                 WellKnownClass::from_str(expected) == Some(WellKnownClass::Object);
 
             match arg_ty {
-                InferredType::Known {
-                    class_name: actual, ..
-                } => {
+                InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                    let Some(actual) = &rule_class_name(arg_ty) else {
+                        continue;
+                    };
                     // Use the same subtyping predicate the `Union` arm
                     // below already uses, rather than bare name equality — a
                     // lone singleton `#first` is a subtype of a `Symbol` param

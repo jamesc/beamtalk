@@ -289,6 +289,7 @@ impl TypeChecker {
                     let declared = type_resolver::ResolutionContext::new(
                         self.alias_registry.as_deref(),
                         &mut self.referenced_aliases,
+                        Some(hierarchy),
                     )
                     .resolve_type_annotation(
                         ann,

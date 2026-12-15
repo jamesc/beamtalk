@@ -100,10 +100,10 @@ pub use native_types::{
 };
 pub use shape_keyed::is_shape_keyed_selector;
 pub(in crate::semantic_analysis) use type_resolver::{
-    resolve_declared_type, resolve_type_annotation,
+    resolve_bare_declared_name, resolve_declared_type, resolve_type_annotation,
 };
+pub(in crate::semantic_analysis) use types::is_generic_type_param;
 pub use types::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance};
-pub(in crate::semantic_analysis) use types::{is_generic_type_param, is_type_var_placeholder};
 
 pub(crate) use env_key::EnvKey;
 pub(crate) use inference::TypeStringContext;
@@ -797,12 +797,14 @@ impl TypeChecker {
     /// self` as a whole, so it cannot be called in the same expression as
     /// another `&mut self`/`&self` reach (e.g. `self.diagnostics.push(...)`
     /// alongside it) — sequence them as separate statements instead.
-    pub(in crate::semantic_analysis) fn resolution_context(
-        &mut self,
-    ) -> type_resolver::ResolutionContext<'_> {
+    pub(in crate::semantic_analysis) fn resolution_context<'a>(
+        &'a mut self,
+        hierarchy: &'a ClassHierarchy,
+    ) -> type_resolver::ResolutionContext<'a> {
         type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
             &mut self.referenced_aliases,
+            Some(hierarchy),
         )
     }
 

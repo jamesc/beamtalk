@@ -567,7 +567,7 @@ mod tests {
                 InferredType::simple_union(&["#text", "#json"]),
             ),
             // A lone singleton (no union) parses to a bare `Known("#text")`.
-            ("single_singleton", "#text", InferredType::known("#text")),
+            ("single_singleton", "#text", InferredType::singleton("text")),
             ("trimmed", "  Integer  ", InferredType::known("Integer")),
         ]
     }
@@ -1181,7 +1181,7 @@ mod tests {
         assert_eq!(type_args.len(), 1);
         assert!(matches!(
             &type_args[0],
-            InferredType::Known { class_name, .. } if class_name.as_str() == "T"
+            InferredType::TypeVar { name, .. } if name.as_str() == "T"
         ));
     }
 

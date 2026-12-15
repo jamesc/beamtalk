@@ -19,7 +19,7 @@ use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
     DynamicReason, InferredType, ShapeFieldType, TypeChecker, TypeEnv,
 };
-use ecow::{EcoString, eco_format};
+use ecow::EcoString;
 
 impl TypeChecker {
     /// Joins the inferred element types of a collection literal into a single
@@ -130,7 +130,7 @@ impl TypeChecker {
             Literal::Integer(_) | Literal::BigInteger(_) => InferredType::known("Integer"),
             Literal::Float(_) => InferredType::known("Float"),
             Literal::String(_) => InferredType::known("String"),
-            Literal::Symbol(name) => InferredType::known(eco_format!("#{name}")),
+            Literal::Symbol(name) => InferredType::singleton(name.clone()),
             Literal::Character(_) => InferredType::known("Character"),
             Literal::List(_) => InferredType::known("List"),
         }
