@@ -63,7 +63,9 @@ use crate::source_analysis::{
 };
 use crate::span::Span;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, break_, concat, group, line, nest, nil};
+use beamtalk_cerl_doc::{
+    Document, break_, concat, group, if_broken, line, nest, nest_if_broken, nil,
+};
 
 use layout::{line_width, render, with_layout};
 
