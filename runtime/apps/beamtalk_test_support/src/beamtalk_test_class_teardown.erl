@@ -25,7 +25,7 @@ live in this app).
 """.
 
 -export([
-    stop_pg_class_processes/0,
+    stop_class_processes/0,
     stop_class_process/1,
     is_class_process/1,
     leak_free/1
@@ -47,19 +47,19 @@ leak_free(Tests) ->
 stop_classes_without_app() ->
     case lists:keymember(beamtalk_runtime, 1, application:which_applications()) of
         true -> ok;
-        false -> stop_pg_class_processes()
+        false -> stop_class_processes()
     end.
 
 -doc """
-Stop every live class process: the owners of this node's class-metadata rows (`all_classes/0`)
-(never a connected peer's, BT-5192),
-and every registered class gen_server not in it. An earlier suite that restarted
-`pg` leaves live class processes (still registered under their
-`beamtalk_class_<Name>` name) that the group no longer lists; left running, they
-shadow the classes a later bootstrap registers (BT-4934).
+Stop every live class process: this node's loaded classes (`all_classes/0`; never a
+connected peer's, BT-5192) and every registered class gen_server not in it. An
+earlier suite that stopped the runtime application leaves live class processes
+(still registered under their `beamtalk_class_<Name>` name) whose pid index is
+gone, so enumeration no longer lists them; left running, they shadow the classes
+a later bootstrap registers (BT-4934).
 """.
--spec stop_pg_class_processes() -> ok.
-stop_pg_class_processes() ->
+-spec stop_class_processes() -> ok.
+stop_class_processes() ->
     Members =
         try
             beamtalk_class_registry:all_classes()

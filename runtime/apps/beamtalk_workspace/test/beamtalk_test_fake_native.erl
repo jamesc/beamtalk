@@ -45,10 +45,10 @@ with_system_native(Classes, Fun) ->
     end.
 
 with_index(Pid, Classes, Fun) ->
-    beamtalk_class_registry:ensure_backing_module_index_table(),
+    beamtalk_class_metadata:new(),
     ClassProcs = [{C, start_class(C)} || C <- Classes],
     [
-        ok = beamtalk_class_registry:record_backing_module_entry(C, #{backing_module => ?MODULE}, P)
+        ok = beamtalk_test_class_row:put_backing_module(C, ?MODULE)
      || {C, P} <- ClassProcs
     ],
     try

@@ -105,7 +105,7 @@ native_loop() ->
 
 %% White-box: reads the native actor's process dictionary for its `'$initial_call'`, which the scan recognises; no public reader.
 native_actor_found_test() ->
-    beamtalk_class_registry:ensure_backing_module_index_table(),
+    beamtalk_class_metadata:new(),
     Class = 'Bt4944NativeClass',
     ClassPid = spawn(fun native_loop/0),
     register(beamtalk_class_registry:registry_name(Class), ClassPid),
@@ -116,9 +116,7 @@ native_actor_found_test() ->
         {dictionary, D} = erlang:process_info(Pid, dictionary),
         lists:keymember('$initial_call', 1, D)
     end),
-    ok = beamtalk_class_registry:record_backing_module_entry(
-        Class, #{backing_module => Backing}, ClassPid
-    ),
+    ok = beamtalk_test_class_row:put_backing_module(Class, Backing),
     try
         ?assertEqual([{Pid, Class, undefined}], beamtalk_actor_scan:info(Pid)),
         All = beamtalk_actor_scan:scan_actors(),

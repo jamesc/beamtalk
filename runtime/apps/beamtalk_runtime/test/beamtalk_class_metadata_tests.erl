@@ -551,6 +551,25 @@ delete_if_owner_when_fun_table_absent_test() ->
         ?assertEqual(not_found, beamtalk_class_metadata:snapshot('NoFunTable'))
     end).
 
+%% publish/3 maintains the backing-module reverse index (ADR 0056): a create
+%% indexes the class under its backing module, a reload that changes the module
+%% moves it rather than duplicating it, and a reload to `none` drops it.
+publish_maintains_backing_module_index_test() ->
+    with_clean_tables(fun() ->
+        ets:delete_all_objects(beamtalk_backing_module_index),
+        Facts = publish_facts(1),
+        ok = beamtalk_class_metadata:publish('Bt6238', create, Facts#{backing_module => bm_old}),
+        ?assertEqual(['Bt6238'], beamtalk_class_metadata:classes_backing_module(bm_old)),
+        ok = beamtalk_class_metadata:publish('Bt6238', reload, Facts#{backing_module => bm_new}),
+        ?assertEqual([], beamtalk_class_metadata:classes_backing_module(bm_old)),
+        ?assertEqual(['Bt6238'], beamtalk_class_metadata:classes_backing_module(bm_new)),
+        ok = beamtalk_class_metadata:publish('Bt6238', reload, Facts#{backing_module => none}),
+        ?assertEqual([], beamtalk_class_metadata:classes_backing_module(bm_new)),
+        ok = beamtalk_class_metadata:publish('Bt6238', reload, Facts#{backing_module => bm_new}),
+        ?assert(beamtalk_class_metadata:delete_if_owner('Bt6238', self())),
+        ?assertEqual([], beamtalk_class_metadata:classes_backing_module(bm_new))
+    end).
+
 %% The reload sequence: republish with the new identity and the new runtime
 %% fun for the same selector, as apply_class_info/2 does. Verifies the reload
 %% path replaces runtime class methods.
@@ -935,6 +954,7 @@ publish_facts(Tag) ->
         caller_safe_primitives => #{Sel("cm") => Sel("prim")},
         doc => list_to_binary("doc " ++ integer_to_list(Tag)),
         field_defaults => #{Sel("iv") => Tag},
+        backing_module => list_to_atom("backing_" ++ integer_to_list(Tag)),
         method_records => #{
             instance => #{
                 Sel("im") => #{

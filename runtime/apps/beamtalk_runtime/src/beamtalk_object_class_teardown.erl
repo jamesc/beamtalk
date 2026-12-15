@@ -30,8 +30,7 @@ backing-module entries, so the class is gone from every registry.
 -spec remove_class_registration(beamtalk_object_class:class_name()) -> ok.
 remove_class_registration(ClassName) ->
     remove_registration(ClassName, fun(Pid) ->
-        beamtalk_class_registry:forget_class_pids(Pid, ClassName),
-        beamtalk_class_registry:forget_backing_module_entries(ClassName, Pid)
+        beamtalk_class_registry:forget_class_pids(Pid, ClassName)
     end).
 
 -doc """
