@@ -62,6 +62,8 @@ REPL TCP-protocol tests that validate the complete compilation and execution pip
 | `spawn` | 🔧 | [actors.bt](cases/actors.bt) | Use `// @load` to load class definitions² |
 | Async messages | 🔧 | [actors.bt](cases/actors.bt) | Use `// @load` + stateful tests |
 | `await` | 🔧 | [actors.bt](cases/actors.bt) | Use `// @load` + stateful tests |
+| `:actors`, `:inspect`, `:kill` | ✅ | [actor_ops_round_trip.btscript](cases/actor_ops_round_trip.btscript) | One round trip per op (BT-6075) |
+| `:interrupt`, `:int` | ✅ | [interrupt.btscript](cases/interrupt.btscript) | Idle interrupt, session still works |
 | **Error Handling** | | | |
 | Division by zero | ✅ | [errors.bt](cases/errors.bt) | `1 / 0` → badarith |
 | **Semantic Analysis** | | | |

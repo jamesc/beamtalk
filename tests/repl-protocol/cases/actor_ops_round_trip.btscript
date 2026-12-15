@@ -1,0 +1,46 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// E2E round trip for the actor meta-commands (BT-6075): `actors`, `inspect`,
+// `kill` (and `interrupt`) ops handled by beamtalk_repl_ops_actors.
+//
+// The handler's branches are covered by EUnit
+// (beamtalk_repl_ops_actors_tests.erl); this case pins only the wire round
+// trip. The `:inspect <Class>` / `:kill <Class>` directives resolve the first
+// actor of the class through the `actors` op, then send `inspect` / `kill`.
+//
+// The REPL node is shared with every other case, so `:actors` lists other
+// actors too (at least the runtime's own, see release_console_default). The
+// class name is unique to this file, and `_` wildcards stand in for the pid
+// and for the surrounding lines.
+//
+// `:interrupt` with nothing running is already pinned by interrupt.btscript
+// (idle `:interrupt` and the `:int` alias), so it is not repeated here.
+
+// @load tests/repl-protocol/fixtures/actor_ops_counter.bt
+
+c := ActorOpsCounter spawn
+// => Actor(ActorOpsCounter, _)
+
+c increment
+// => 1
+
+c increment
+// => 2
+
+// `actors`: the spawned class is listed, with its pid.
+:actors
+// => _ActorOpsCounter (<_>)_
+
+// `inspect`: the response carries the actor's state — the field and its value.
+:inspect ActorOpsCounter
+// => {"value":2}
+
+// `kill`: the op is acknowledged ...
+:kill ActorOpsCounter
+// => ok
+
+// ... and the actor is gone: `actors` no longer lists the class, so the
+// directive cannot resolve a pid for it.
+:inspect ActorOpsCounter
+// => ERROR: No actor of class ActorOpsCounter found
