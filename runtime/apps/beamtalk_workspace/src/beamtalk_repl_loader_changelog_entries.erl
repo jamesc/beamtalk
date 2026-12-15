@@ -26,7 +26,7 @@ fails. Each entry kind passes its own span resolver as a fun.
 
 -export([
     %% Entry emitters (best effort; return `ok` or `{warning, Text}`, never raise).
-    emit_class_def_entry/3,
+    emit_class_def_entry/4,
     emit_rewrite_change_entry/2,
     emit_new_class_entry/3,
     emit_new_class_entry/4,
@@ -42,8 +42,6 @@ fails. Each entry kind passes its own span resolver as a fun.
     no_source_reason/1,
     class_module/1,
     %% Shared helpers the loader also uses outside ChangeLog emission.
-    new_class_author/0,
-    new_class_author_kind/0,
     method_selector_binary/1,
     method_source_binary/1,
     patch_side/1,
@@ -251,18 +249,6 @@ emit_new_class_entry(ClassNameBin, Source, SourceFile, {Author, AuthorKind}) ->
         end
     ).
 
-%% Audit author for a new-class entry. MCP `save_class` stamps `agent` into the
-%% process dictionary at the submission boundary (same mechanism `compile:source:`
-%% uses); a direct REPL call defaults to `human`/`repl`.
-%% The same resolution every other ChangeLog entry uses (BT-5805).
--spec new_class_author() -> binary().
-new_class_author() ->
-    element(1, beamtalk_refactor_support:current_author_context()).
-
--spec new_class_author_kind() -> human | agent.
-new_class_author_kind() ->
-    element(2, beamtalk_refactor_support:current_author_context()).
-
 %% Emit a ChangeLog entry for a live in-memory method patch (ADR 0082 Phase 1).
 %%
 %% Called from load_recompiled_method/7 *after* the patched class is installed in
@@ -320,8 +306,11 @@ change_entry(MethodInfo) ->
 %% Emit the durable `'class-def'` ChangeEntry for one redefined class. Best
 %% effort: a ChangeLog write must never fail or undo the in-memory install
 %% (the class is already live), mirroring emit_change_entry/1's contract.
--spec emit_class_def_entry(binary(), string(), string()) -> emit_result().
-emit_class_def_entry(ClassNameBin, NewSource, PrevSource) ->
+%% The author is the caller's, resolved where the edit entered (ADR 0157): this
+%% runs in an install job, which carries none of the caller's process state.
+-spec emit_class_def_entry(binary(), string(), string(), beamtalk_refactor_support:author()) ->
+    emit_result().
+emit_class_def_entry(ClassNameBin, NewSource, PrevSource, {Author, AuthorKind}) ->
     append_entry(
         "Failed to emit ChangeLog entry for class redefinition (class still installed)",
         #{class_name => ClassNameBin},
@@ -333,13 +322,8 @@ emit_class_def_entry(ClassNameBin, NewSource, PrevSource) ->
                 kind => 'class-def',
                 source => NewSourceBin,
                 intent => durable,
-                %% Reuses the generic (despite its name) newClass:at: author
-                %% helpers — both read the same `$beamtalk_author(_kind)`
-                %% process-dictionary convention an eval-driven install (this
-                %% path) shares with the FFI chokepoint, defaulting to
-                %% human/repl when unset.
-                author => new_class_author(),
-                author_kind => new_class_author_kind()
+                author => Author,
+                author_kind => AuthorKind
             },
             Base = maybe_put_prev_source(Base0, PrevSourceBin),
             add_class_def_flushability(Base, ClassNameBin)

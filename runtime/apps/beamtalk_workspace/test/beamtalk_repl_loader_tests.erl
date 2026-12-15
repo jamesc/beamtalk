@@ -2167,6 +2167,9 @@ loader_integration_test_() ->
             {"reload_method_definition existing method span", fun() ->
                 t_reload_method_definition_existing(Proj)
             end},
+            {"reload_method_definition records the caller's author", fun() ->
+                t_reload_method_definition_caller_author(Proj)
+            end},
             {"reload_method_definition autoflush", fun() ->
                 t_reload_method_definition_autoflush(Proj)
             end},
@@ -3025,6 +3028,58 @@ class_changelog_entries(NameBin) ->
      || E <- beamtalk_workspace_changelog:active_entries(),
         beamtalk_workspace_changelog:entry_class(E) =:= NameBin
     ].
+
+%% BT-6260: the method save runs in an install job, which carries none of the
+%% caller's process state, so the ChangeLog author is the one resolved in the
+%% caller. A session's `author` metadata and an `agent` stamp must both reach
+%% the entry.
+%% White-box: plants and clears `beamtalk_session_meta` and the `'$beamtalk_author_kind'` stamp, which `current_author_context/0` reads in the caller.
+t_reload_method_definition_caller_author(Proj) ->
+    Name = "AuthorCaller" ++ beamtalk_test_unique:id(),
+    NameBin = list_to_binary(Name),
+    Path = write_bt(
+        Proj,
+        Name ++ ".bt",
+        list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
+    ),
+    {ok, _, State} = beamtalk_repl_loader:handle_load(
+        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    Save = fun(Selector) ->
+        beamtalk_repl_loader:reload_method_definition(
+            #{
+                class_name => NameBin,
+                selector => Selector,
+                method_source => <<Selector/binary, " => self.v * 2">>
+            },
+            [],
+            Name ++ " >> " ++ binary_to_list(Selector) ++ " => self.v * 2",
+            State
+        )
+    end,
+    AuthorOf = fun() ->
+        E = lists:last(class_changelog_entries(NameBin)),
+        {
+            beamtalk_workspace_changelog:entry_author(E),
+            beamtalk_workspace_changelog:entry_author_kind(E)
+        }
+    end,
+    PrevMeta = erase(beamtalk_session_meta),
+    try
+        put(beamtalk_session_meta, #{author => <<"liveview:alice">>}),
+        {ok, _, _, _, _} = Save(<<"viaSession">>),
+        ?assertEqual({<<"liveview:alice">>, human}, AuthorOf()),
+        erase(beamtalk_session_meta),
+        put('$beamtalk_author_kind', agent),
+        {ok, _, _, _, _} = Save(<<"viaAgent">>),
+        ?assertEqual({<<"agent">>, agent}, AuthorOf())
+    after
+        erase('$beamtalk_author_kind'),
+        case PrevMeta of
+            undefined -> ok;
+            _ -> put(beamtalk_session_meta, PrevMeta)
+        end
+    end.
 
 t_reload_method_definition_no_source() ->
     %% No class source recorded for this name → compile_error, empty binary.
@@ -4233,8 +4288,8 @@ t_load_class_module_redefinition_disk_read_failed_not_flushable(_Proj) ->
 %% multi-class expression, not the `:def` tab's own shape — that tab always
 %% edits exactly one class) records no 'class-def' entry at all, rather than
 %% logging N misleading entries that all share the same whole-expression
-%% `source` text (see emit_class_def_entries/3's doc). Exercises
-%% emit_class_def_entries/3 directly (exported for testing) since driving two
+%% `source` text (see emit_class_def_entries/4's doc). Exercises
+%% emit_class_def_entries/4 directly (exported for testing) since driving two
 %% classes through one real eval is an orthogonal compiler-support question
 %% this test isn't about.
 t_load_class_module_multi_class_eval_no_class_def_entry(_Proj) ->
@@ -4245,13 +4300,15 @@ t_load_class_module_multi_class_eval_no_class_def_entry(_Proj) ->
         <<"DefMultiB">> => "Object subclass: DefMultiB\n"
     },
     Expression = "Object subclass: DefMultiA\nObject subclass: DefMultiB\n",
-    AnyEmitted = beamtalk_repl_loader:emit_class_def_entries(Classes, Expression, PrevSources),
+    AnyEmitted = beamtalk_repl_loader:emit_class_def_entries(
+        Classes, Expression, PrevSources, {<<"repl">>, human}
+    ),
     ?assertEqual(false, AnyEmitted),
     ?assertEqual([], beamtalk_workspace_changelog:active_entries()).
 
 %% A brand-new class defined inline (never previously loaded, no prior
 %% tracked source) is out of this issue's scope — see
-%% emit_class_def_entries/3's doc — so no 'class-def' entry is recorded for
+%% emit_class_def_entries/4's doc — so no 'class-def' entry is recorded for
 %% it. (It also doesn't get a 'new-class' entry either; that's the
 %% pre-existing, unrelated gap this issue does not close.)
 t_load_class_module_brand_new_inline_no_class_def_entry(_Proj) ->

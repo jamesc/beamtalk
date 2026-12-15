@@ -754,6 +754,7 @@ resolution, or rewrite failure — the FFI boundary raises it.
 -spec move_class(atom(), binary()) -> ok | {error, #beamtalk_error{}}.
 move_class(ClassName, NewPathBin) when is_atom(ClassName), is_binary(NewPathBin) ->
     ClassNameBin = atom_to_binary(ClassName, utf8),
+    Author = beamtalk_refactor_support:current_author_context(),
     Classification = beamtalk_repl_loader_changelog_entries:capture_class_removal_snapshot(
         ClassNameBin
     ),
@@ -766,7 +767,9 @@ move_class(ClassName, NewPathBin) when is_atom(ClassName), is_binary(NewPathBin)
                     Err;
                 ok ->
                     Source = maps:get(prev_source, Classification, undefined),
-                    move_class_rewrite(ClassName, ClassNameBin, OldPathBin, NewPathBin, Source)
+                    move_class_rewrite(
+                        ClassName, ClassNameBin, OldPathBin, NewPathBin, Source, Author
+                    )
             end
     end.
 
@@ -830,16 +833,23 @@ move_class_validate_target(ClassName, OldPathBin, NewPathBin) ->
             end
     end.
 
--spec move_class_rewrite(atom(), binary(), binary(), binary(), binary() | undefined) ->
+-spec move_class_rewrite(
+    atom(),
+    binary(),
+    binary(),
+    binary(),
+    binary() | undefined,
+    beamtalk_refactor_support:author()
+) ->
     ok | {error, #beamtalk_error{}}.
-move_class_rewrite(ClassName, _ClassNameBin, _OldPathBin, _NewPathBin, undefined) ->
+move_class_rewrite(ClassName, _ClassNameBin, _OldPathBin, _NewPathBin, undefined, _Author) ->
     {error,
         move_class_error(
             class_source_unavailable,
             ClassName,
             <<"moveClass:to: could not read this class's current tracked source">>
         )};
-move_class_rewrite(ClassName, ClassNameBin, OldPathBin, NewPathBin, Source) ->
+move_class_rewrite(ClassName, ClassNameBin, OldPathBin, NewPathBin, Source, Author) ->
     case beamtalk_compiler:resolve_class_span(Source, ClassNameBin) of
         {ok, #{start := Start, 'end' := End} = Span, _PrevSource} ->
             Text = binary:part(Source, Start, End - Start),
@@ -852,7 +862,7 @@ move_class_rewrite(ClassName, ClassNameBin, OldPathBin, NewPathBin, Source) ->
             case rewrite_sites(DefinitionSite, []) of
                 {ok, RewriteResult} ->
                     emit_move_class_change_entry(
-                        ClassNameBin, OldPathBin, NewPathBin, RewriteResult
+                        ClassNameBin, OldPathBin, NewPathBin, RewriteResult, Author
                     ),
                     ok;
                 {error, Reason} ->
@@ -870,8 +880,12 @@ move_class_rewrite(ClassName, ClassNameBin, OldPathBin, NewPathBin, Source) ->
                 )}
     end.
 
--spec emit_move_class_change_entry(binary(), binary(), binary(), rewrite_result()) -> ok.
-emit_move_class_change_entry(ClassNameBin, OldPathBin, NewPathBin, RewriteResult) ->
+-spec emit_move_class_change_entry(
+    binary(), binary(), binary(), rewrite_result(), beamtalk_refactor_support:author()
+) -> ok.
+emit_move_class_change_entry(
+    ClassNameBin, OldPathBin, NewPathBin, RewriteResult, {Author, AuthorKind}
+) ->
     Spec = #{
         kind => 'rename-class',
         class => ClassNameBin,
@@ -879,8 +893,8 @@ emit_move_class_change_entry(ClassNameBin, OldPathBin, NewPathBin, RewriteResult
         old_path => OldPathBin,
         new_path => NewPathBin,
         intent => durable,
-        author => ?ENTRIES:new_class_author(),
-        author_kind => ?ENTRIES:new_class_author_kind()
+        author => Author,
+        author_kind => AuthorKind
     },
     beamtalk_refactor_support:note_changelog_result(
         ?ENTRIES:emit_rewrite_change_entry(Spec, RewriteResult)
