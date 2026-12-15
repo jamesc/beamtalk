@@ -954,6 +954,7 @@ publish_facts(Tag) ->
         caller_safe_primitives => #{Sel("cm") => Sel("prim")},
         doc => list_to_binary("doc " ++ integer_to_list(Tag)),
         field_defaults => #{Sel("iv") => Tag},
+        is_constructible => Tag rem 2 =:= 0,
         backing_module => list_to_atom("backing_" ++ integer_to_list(Tag)),
         method_records => #{
             instance => #{
@@ -1070,6 +1071,43 @@ publish_reload_is_atomic_for_concurrent_readers_test_() ->
             exit(Writer, kill)
         end)
     end}.
+
+%% The explicit `isConstructible:` value is a field of the one whole-row insert
+%% (BT-6240), not a second update after it. The writer flips between a row naming
+%% `mod_1` with the flag `false` and one naming `mod_2` with `true`; a reader that
+%% takes the row whole (one `ets:lookup`) must find each module with its own flag,
+%% never a new row with the previous flag or an unset one.
+publish_row_never_lacks_its_is_constructible_flag_test() ->
+    with_clean_tables(fun() ->
+        Name = 'Bt6240Flag',
+        ok = beamtalk_class_metadata:publish(Name, create, publish_facts(2)),
+        ?assertMatch({ok, #{is_constructible := true}}, beamtalk_class_metadata:snapshot(Name)),
+        Writer = spawn_link(fun() -> writer_loop(Name, 1) end),
+        Readers = [
+            spawn_monitor(fun() -> flag_reader_loop(Name, 2000) end)
+         || _ <- lists:seq(1, 4)
+        ],
+        lists:foreach(
+            fun({Pid, Ref}) ->
+                receive
+                    {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
+                end
+            end,
+            Readers
+        ),
+        unlink(Writer),
+        exit(Writer, kill)
+    end).
+
+flag_reader_loop(_Name, 0) ->
+    ok;
+flag_reader_loop(Name, N) ->
+    {ok, Row} = beamtalk_class_metadata:snapshot(Name),
+    case Row of
+        #{module := mod_1, is_constructible := false} -> flag_reader_loop(Name, N - 1);
+        #{module := mod_2, is_constructible := true} -> flag_reader_loop(Name, N - 1);
+        _ -> exit({row_without_its_flag, Row})
+    end.
 
 writer_loop(Name, Tag) ->
     ok = beamtalk_class_metadata:publish(Name, reload, publish_facts(Tag)),

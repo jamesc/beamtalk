@@ -1729,11 +1729,7 @@ ADR 0036: Backs `@primitive "metaclassSuperclass"` in metaclass.bt.
 The superclass of Counter's metaclass is the metaclass of Counter's superclass.
 Example: `Counter class superclass == Actor class`.
 
-Previously used gen_server:call(Pid, superclass) directly (a fix to
-apply_class_info/2 made it update the gen_server superclass from
-__beamtalk_meta/0, so the gen_server always held the correct superclass).
-
-Now uses `beamtalk_object_class_read:superclass_safe/1` — the same
+Uses `beamtalk_object_class_read:superclass_safe/1` — the same
 unified-metadata ETS source `beamtalk_class_dispatch` reads — instead of a
 separate `gen_server:call`, so this and dispatch can never disagree mid-reload.
 

@@ -1484,7 +1484,7 @@ contains_calling_self_shapes_test() ->
 
 %% The real exit: OTP refuses a `gen_server:call` to the calling process.
 calling_self_exit_reason() ->
-    try gen_server:call(self(), get_doc) of
+    try gen_server:call(self(), class_name) of
         _ -> error(expected_calling_self)
     catch
         exit:Reason -> Reason

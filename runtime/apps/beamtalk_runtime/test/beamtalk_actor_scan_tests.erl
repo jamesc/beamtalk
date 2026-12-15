@@ -97,10 +97,7 @@ init(_) ->
 native_loop() ->
     receive
         stop ->
-            ok;
-        {'$gen_call', From, superclass} ->
-            gen_server:reply(From, none),
-            native_loop()
+            ok
     end.
 
 %% White-box: reads the native actor's process dictionary for its `'$initial_call'`, which the scan recognises; no public reader.

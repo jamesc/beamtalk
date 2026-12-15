@@ -8,9 +8,9 @@
 EUnit tests for `beamtalk_object_class_read` (BT-5369).
 
 Covers the paths `beamtalk_class_registry_tests` (BT-3826 / BT-3832) does not
-reach: the `self()` process-dictionary branches, registry misses, the blocking
-`gen_server:call` fallbacks taken for a pid with no published reflection row,
-and the `published_compiled_method/3` miss paths.
+reach: the `self()` process-dictionary branches, registry misses, the `noproc`
+exit for a pid with no row (the row is the only store, BT-6240), and the
+`published_compiled_method/3` miss paths.
 """.
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
@@ -22,7 +22,7 @@ and the `published_compiled_method/3` miss paths.
 
 %% A process that answers `gen_server:call/2` requests from `Replies`
 %% (`Request => Reply`), standing in for a class process the node-local
-%% reverse index does not know (the fallback path of every `*_safe` reader).
+%% reverse index does not know and that has no row.
 fake_class(Replies) ->
     Pid = spawn(fun() -> fake_class_loop(Replies) end),
     Pid.
@@ -122,61 +122,150 @@ registry_test_() ->
     end).
 
 %%====================================================================
-%% Fallback calls for a pid with no published reflection
+%% A pid with no row (BT-6240): the row is the only store
 %%====================================================================
 
-fallback_test_() ->
+%% The process is asked its name, never a fact: a process that answers only
+%% `class_name`, and names a class with no row, gets `noproc` from every reader.
+no_row_exits_noproc_test_() ->
     with_registry(fun() ->
-        Pid = fake_class(#{
-            methods => [foo, bar],
-            instance_variables => [x, y],
-            superclass => 'RemoteSuper',
-            get_instance_methods => {ok, #{foo => #{arity => 0}}},
-            {method, foo} => #{'__selector__' => foo},
-            {class_method, make} => #{'__selector__' => make}
-        }),
+        Pid = fake_class(#{class_name => 'BT6240NoRow'}),
+        Exits = fun(Tag, Fun) ->
+            ?assertExit({noproc, {gen_server, call, [Pid, Tag]}}, Fun(Pid))
+        end,
         [
             {"instance_methods_safe/1", fun() ->
-                ?assertEqual([foo, bar], beamtalk_object_class_read:instance_methods_safe(Pid))
+                Exits(methods, fun beamtalk_object_class_read:instance_methods_safe/1)
             end},
             {"instance_variables_safe/1", fun() ->
-                ?assertEqual([x, y], beamtalk_object_class_read:instance_variables_safe(Pid))
+                Exits(instance_variables, fun beamtalk_object_class_read:instance_variables_safe/1)
             end},
             {"superclass_safe/1", fun() ->
-                ?assertEqual('RemoteSuper', beamtalk_object_class_read:superclass_safe(Pid))
+                Exits(superclass, fun beamtalk_object_class_read:superclass_safe/1)
+            end},
+            {"module_safe/1", fun() ->
+                Exits(module_name, fun beamtalk_object_class_read:module_safe/1)
             end},
             {"local_instance_method_infos_safe/1", fun() ->
-                ?assertEqual(
-                    #{foo => #{arity => 0}},
-                    beamtalk_object_class_read:local_instance_method_infos_safe(Pid)
+                Exits(
+                    get_instance_methods,
+                    fun beamtalk_object_class_read:local_instance_method_infos_safe/1
                 )
             end},
-            {"compiled_method_safe/3 instance side", fun() ->
-                ?assertEqual(
-                    #{'__selector__' => foo},
-                    beamtalk_object_class_read:compiled_method_safe(Pid, instance, foo)
+            {"local_class_method_selectors_safe/1", fun() ->
+                Exits(
+                    get_local_class_methods,
+                    fun beamtalk_object_class_read:local_class_method_selectors_safe/1
                 )
             end},
-            {"compiled_method_safe/3 class side", fun() ->
-                ?assertEqual(
-                    #{'__selector__' => make},
-                    beamtalk_object_class_read:compiled_method_safe(Pid, class, make)
+            {"compiled_method_safe/3", fun() ->
+                Exits(
+                    {compiled_method, class, make},
+                    fun(P) -> beamtalk_object_class_read:compiled_method_safe(P, class, make) end
                 )
             end},
             {"stop", fun() -> stop_fake(Pid) end}
         ]
     end).
 
-local_class_method_selectors_fallback_test_() ->
+%% A pid on another node is asked its name (the one remote call) and answered from
+%% this node's row of that name, as a class reference from a peer resolves by name
+%% (ADR 0126); with no such class here the read raises `class_not_found`. The peer
+%% runs a stand-in class process that answers only `class_name`.
+remote_pid_is_read_by_name_test_() ->
+    {timeout, 60,
+        {setup,
+            fun() ->
+                {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer("bt6240_read"),
+                {Peer, PeerNode}
+            end,
+            fun({Peer, _PeerNode}) -> beamtalk_dist_test_helper:stop_peer(Peer) end, fun(
+                {_Peer, PeerNode}
+            ) ->
+                [
+                    {"a remote class with a local class of its name is read from this node's row",
+                        fun() ->
+                            Name = beamtalk_test_unique:atom("Bt6240RemoteKnown"),
+                            {ok, Remote} = rpc:call(PeerNode, test_wirecheck_fakeclass, start, [
+                                Name
+                            ]),
+                            ok = beamtalk_test_class_row:insert(Name, ?MODULE, [], none, false),
+                            ok = beamtalk_test_class_row:put_reflection(Name, #{
+                                instance_methods => [remoteFoo],
+                                instance_variables => [],
+                                method_return_types => #{},
+                                class_method_return_types => #{}
+                            }),
+                            try
+                                ?assertEqual(
+                                    [remoteFoo],
+                                    beamtalk_object_class_read:instance_methods_safe(Remote)
+                                ),
+                                ?assertEqual(
+                                    none, beamtalk_object_class_read:superclass_safe(Remote)
+                                )
+                            after
+                                beamtalk_test_class_row:delete(Name),
+                                rpc:call(PeerNode, gen_server, stop, [Remote])
+                            end
+                        end},
+                    {"a remote class with no local class of its name raises class_not_found",
+                        fun() ->
+                            Name = beamtalk_test_unique:atom("Bt6240RemoteUnknown"),
+                            {ok, Remote} = rpc:call(PeerNode, test_wirecheck_fakeclass, start, [
+                                Name
+                            ]),
+                            try
+                                ?assertBtError(
+                                    class_not_found,
+                                    Name,
+                                    methods,
+                                    beamtalk_object_class_read:instance_methods_safe(Remote)
+                                )
+                            after
+                                rpc:call(PeerNode, gen_server, stop, [Remote])
+                            end
+                        end}
+                ]
+            end}}.
+
+%% A live class the reverse index does not hold (the table was lost with its
+%% heir, BT-4934) says who it is and is then read from its row.
+live_class_missing_from_the_index_reads_its_row_test_() ->
     with_registry(fun() ->
-        {"local_class_method_selectors_safe/1 falls back to the class call", fun() ->
-            Pid = fake_class(#{get_local_class_methods => #{make => #{arity => 0}}}),
+        {"instance_methods_safe/1 and module_safe/1", fun() ->
+            beamtalk_class_registry:ensure_pg_started(),
+            {ok, Pid} = beamtalk_object_class:start_link('BT6240Lost', #{
+                superclass => 'Object',
+                module => bt6240_no_module,
+                instance_methods => #{bt6240Foo => #{block => fun() -> ok end, arity => 0}}
+            }),
             try
-                ?assertEqual(
-                    [make], beamtalk_object_class_read:local_class_method_selectors_safe(Pid)
-                )
+                ok = beamtalk_class_registry:forget_class_pids(Pid, 'BT6240Lost'),
+                ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Pid)),
+                ?assertEqual([bt6240Foo], beamtalk_object_class_read:instance_methods_safe(Pid)),
+                ?assertEqual(bt6240_no_module, beamtalk_object_class_read:module_safe(Pid))
             after
-                stop_fake(Pid)
+                gen_server:stop(Pid)
+            end
+        end}
+    end).
+
+%% A module-less (ClassBuilder) class stores no module in its row; its module is
+%% `undefined`, not an exit.
+module_less_class_answers_undefined_test_() ->
+    with_registry(fun() ->
+        {"module_safe/1", fun() ->
+            beamtalk_class_registry:ensure_pg_started(),
+            {ok, Pid} = beamtalk_object_class:start_link('BT6240ModuleLess', #{
+                superclass => 'Object',
+                module => undefined,
+                instance_methods => #{}
+            }),
+            try
+                ?assertEqual(undefined, beamtalk_object_class_read:module_safe(Pid))
+            after
+                gen_server:stop(Pid)
             end
         end}
     end).

@@ -151,7 +151,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_defines_user_class_new1/1,
     chain_has_user_new1/1,
     %% BT-4479: the unary counterpart.
-    put_is_constructible/2,
     lookup_is_constructible/1,
     lookup_defines_user_class_new0/1,
     chain_has_user_new0/1,
@@ -276,7 +275,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% `chain_has_user_new0/1` reads as "no user `new`" (today's behaviour).
     defines_user_class_new0 :: boolean() | undefined,
     %% The explicit `ClassBuilder isConstructible:` value, `undefined` when the
-    %% builder set none (BT-6237). Written only by `put_is_constructible/2`.
+    %% builder set none (BT-6237). Written by `publish/3` with the rest of the row
+    %% (BT-6240), nowhere else.
     is_constructible :: boolean() | undefined,
     %% ADR 0142 §1 rule 3 (BT-4299): `process_bound_class_selectors` from the
     %% compiled module's `__beamtalk_meta/0`, the class-side selectors that
@@ -355,6 +355,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     caller_safe_primitives := #{selector() => atom()},
     doc := term(),
     field_defaults := map(),
+    %% The explicit `ClassBuilder isConstructible:` value, `undefined` when none.
+    is_constructible := boolean() | undefined,
     %% The native backing module (ADR 0056), or `none`.
     backing_module := atom(),
     method_records := #{side() => #{selector() => method_record()}},
@@ -689,7 +691,8 @@ publish_row(Name, Mode, Facts, HasFuns) ->
             process_bound_selectors = maps:get(process_bound_selectors, Facts),
             constant_class_methods = maps:get(constant_class_methods, Facts),
             caller_safe_primitives = maps:get(caller_safe_primitives, Facts),
-            field_defaults = maps:get(field_defaults, Facts)
+            field_defaults = maps:get(field_defaults, Facts),
+            is_constructible = maps:get(is_constructible, Facts)
         },
         Facts,
         HasFuns
@@ -1493,17 +1496,6 @@ ancestors_have_user_new1(Start) ->
     %% cycle answer, so a warning would repeat on every send.
     beamtalk_hierarchy:walk_ancestors(Start, StepFun, ?MAX_HIERARCHY_DEPTH) =/= not_found.
 
--doc """
-Record the explicit `ClassBuilder isConstructible:` value (`undefined` when none
-was set) in `Name`'s row. Read only when a `new:` with a non-map argument, or
-`beamtalk_object_class:is_constructible/1`, asks; nothing is derived from it, so
-no cache is dropped. A no-op without a row.
-""".
--spec put_is_constructible(class_name(), boolean() | undefined) -> ok.
-put_is_constructible(Name, Value) when is_boolean(Value); Value =:= undefined ->
-    new(),
-    set_field(Name, #class_metadata.is_constructible, Value).
-
 -doc "The explicit `isConstructible:` value in `Name`'s row, or `unknown` when none was set.".
 -spec lookup_is_constructible(class_name()) -> {ok, boolean()} | unknown.
 lookup_is_constructible(Name) ->
@@ -1684,23 +1676,6 @@ has_runtime_class_methods(Name) ->
 %%====================================================================
 %% Internal
 %%====================================================================
-
-%% Write one field of an existing row in place (BT-4891). `ets:update_element/3`
-%% returns `false` for a missing row and raises `badarg` for a missing table;
-%% both are a no-op, so a setter never has to handle either.
-%%
-%% Safe as a single-call update (BT-5941): the one caller writes a single
-%% independent field (`is_constructible`), so there is no second field a reader
-%% could see out of step. A write that must change several facts together goes
-%% through `publish/3` or `publish_update/2` (one `ets:insert/2` of the row).
--spec set_field(class_name(), pos_integer(), term()) -> ok.
-set_field(Name, Pos, Value) ->
-    try
-        _ = ets:update_element(?TABLE, Name, {Pos, Value}),
-        ok
-    catch
-        error:badarg -> ok
-    end.
 
 %% Reconcile the {Superclass, ClassName, Owner} reverse-edge index with a
 %% row write that set Name's superclass to NewSuperclass, given the value it

@@ -1823,10 +1823,6 @@ bt3826_reflection_follows_class_mutation_test() ->
             lists:sort(beamtalk_object_class_read:instance_methods_safe(Pid))
         ),
         ?assertEqual(
-            lists:sort(gen_server:call(Pid, methods)),
-            lists:sort(beamtalk_object_class_read:instance_methods_safe(Pid))
-        ),
-        ?assertEqual(
             {error, not_found}, beamtalk_class_registry:get_method_return_type(Name, bt3826Foo)
         ),
         %% installing a class-side fun refreshes the class-side selectors.
@@ -1918,7 +1914,6 @@ bt3832_compiled_method_records_track_class_state_test() ->
         ?assertMatch(
             #{'__selector__' := bt3832Make, '__source__' := <<"class make => 1">>}, Inherited
         ),
-        ?assertEqual(Inherited, gen_server:call(SubPid, {class_method, bt3832Make})),
         ?assertEqual(
             nil, beamtalk_object_class_read:compiled_method_safe(SubPid, class, bt3832Nope)
         ),
@@ -1936,7 +1931,6 @@ bt3832_compiled_method_records_track_class_state_test() ->
             },
             Patched
         ),
-        ?assertEqual(Patched, gen_server:call(SuperPid, {method, bt3832Patched})),
         %% Stopping the class drops its records.
         gen_server:stop(SuperPid, normal, 5000),
         ?assertEqual(
@@ -2661,7 +2655,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [ping]}),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta) ->
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit) ->
         case maps:get(name, View) =:= New andalso self() =:= Pid of
             true ->
                 Test ! {bt4808_parked, self()},
@@ -2669,7 +2663,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
             false ->
                 ok
         end,
-        meck:passthrough([Mode, View, Meta])
+        meck:passthrough([Mode, View, Meta, Explicit])
     end),
     try
         Renamer = spawn_link(fun() ->

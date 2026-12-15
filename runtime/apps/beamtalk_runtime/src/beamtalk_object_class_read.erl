@@ -10,8 +10,8 @@ ETS-only reflection readers for a class, split out of `beamtalk_object_class` (B
 
 The `*_safe` and `published_*` readers answer from the class registry and the
 published class metadata tables, so they need no `gen_server:call` to the class
-process and cannot queue behind a long class-side call (BT-3820). Each falls
-back to the `beamtalk_object_class` call only on a miss.
+process and cannot queue behind a long class-side call (BT-3820). On a miss they
+ask the process only its name (`await_name/1`); a pid with no row exits `noproc`.
 
 Callers outside the class process call this module directly.
 """.
@@ -28,6 +28,7 @@ Callers outside the class process call this module directly.
     instance_methods_safe/1,
     instance_variables_safe/1,
     local_class_method_selectors_safe/1,
+    module_safe/1,
     local_instance_method_infos_safe/1,
     published_compiled_method/3,
     read_published/3,
@@ -88,14 +89,13 @@ Mirrors `beamtalk_object_class:module_name_safe/1`: resolves via
 `beamtalk_class_registry:class_name_for_pid/1` (a pure ETS reverse lookup, no
 message send) followed by `beamtalk_class_metadata:lookup_superclass/1` — the
 same ETS row `beamtalk_class_dispatch` reads on the dispatch hot path, kept in
-sync with the process dictionary by `beamtalk_class_publish:publish_class/3` at
-every `init/1` and `beamtalk_object_class:apply_class_info/2`. Falls back to `beamtalk_object_class:superclass/1`'s `gen_server:call` only if
-either lookup misses.
+sync with the process dictionary by `beamtalk_class_publish:publish_class/4` at
+every `init/1` and `beamtalk_object_class:apply_class_info/2`. The row is the
+only source: a pid with no row exits `noproc` (`row_missing/2`).
 
-Without this, `beamtalk_behaviour_intrinsics` would read the superclass via
-`gen_server:call(ClassPid, superclass)` — a second, independent source from
-the one dispatch uses, which could disagree with it mid-reload (ADR 0057).
-Prefer this function at any reflection/hierarchy-walk call site instead.
+A class process serves no `superclass` call (BT-6240), so there is no second
+source for the superclass that could disagree with the one dispatch uses
+mid-reload (ADR 0057).
 """.
 -spec superclass_safe(pid()) -> beamtalk_object_class:class_name() | none.
 superclass_safe(ClassPid) when ClassPid =:= self() ->
@@ -104,54 +104,79 @@ superclass_safe(ClassPid) ->
     read_published(
         ClassPid,
         fun beamtalk_class_metadata:lookup_superclass/1,
-        fun() -> beamtalk_object_class:superclass(ClassPid) end
+        superclass
     ).
 
 -doc """
 Local (non-inherited) instance-method selectors, preferring a message-free read.
 
-`beamtalk_object_class:methods/1`'s `gen_server:call(ClassPid, methods)` queues behind whatever
-`ClassPid` is running, so calling it from inside another class's handler
-(`Foo methods`, `allInstVarNames`, the protocol-conformance walk, ...) deadlocks
-two busy classes against each other until the 5s call timeout (BT-3826; the
-invariant is "a class process never makes a blocking call into another class
-process while handling a call"). This reads the selectors the owning class
-published with `beamtalk_class_publish:publish_reflection/1`.
+A call into the class process would queue behind whatever `ClassPid` is running,
+so calling it from inside another class's handler (`Foo methods`,
+`allInstVarNames`, the protocol-conformance walk, ...) would deadlock two busy
+classes against each other until the 5s call timeout (BT-3826; the invariant is
+"a class process never makes a blocking call into another class process while
+handling a call"). This reads the selectors the owning class published with
+`beamtalk_class_publish:publish_reflection/1`; the process serves no such call
+(BT-6240).
 
-Falls back to `beamtalk_object_class:methods/1` only when there is no row to read -- a remote pid
-(the node-local ETS cannot name it; the cross-node call path is unchanged), or
-a class that has not published yet.
+A pid with no row to read -- a removed class, or another node's pid, which this
+node's tables cannot name -- exits `noproc` (`row_missing/2`).
 """.
 -spec instance_methods_safe(pid()) -> [beamtalk_object_class:selector()].
 instance_methods_safe(ClassPid) ->
     read_published(
         ClassPid,
         fun beamtalk_class_metadata:lookup_instance_methods/1,
-        fun() -> beamtalk_object_class:methods(ClassPid) end
+        methods
+    ).
+
+-doc """
+The class's module, from its row; `undefined` for a class that has none (a
+ClassBuilder class), which the row stores as an unset module.
+
+A pid with no row exits `noproc`, as for `instance_methods_safe/1`.
+""".
+-spec module_safe(pid()) -> atom().
+module_safe(ClassPid) when ClassPid =:= self() ->
+    get(beamtalk_class_module);
+module_safe(ClassPid) ->
+    read_published(
+        ClassPid,
+        fun(ClassName) ->
+            case beamtalk_class_metadata:lookup_module(ClassName) of
+                {ok, Module} ->
+                    {ok, Module};
+                not_found ->
+                    case row_published(ClassName) of
+                        true -> {ok, undefined};
+                        false -> not_found
+                    end
+            end
+        end,
+        module_name
     ).
 
 -doc """
 Own declared instance variables (not inherited), preferring a message-free read.
 
-Same contract and fallback as `instance_methods_safe/1`, for
-`gen_server:call(ClassPid, instance_variables)`.
+Same contract as `instance_methods_safe/1`.
 """.
 -spec instance_variables_safe(pid()) -> [atom()].
 instance_variables_safe(ClassPid) ->
     read_published(
         ClassPid,
         fun beamtalk_class_metadata:lookup_instance_variables/1,
-        fun() -> beamtalk_object_class:instance_variables(ClassPid) end
+        instance_variables
     ).
 
 -doc """
 Local (non-inherited) class-side method selectors, preferring a message-free read.
 
 The selectors are the `selectors` field of the unified metadata row that
-`publish_class/3` keeps current (and `publish_reflection/1` refreshes), the same
+`publish_class/4` keeps current (and `publish_reflection/1` refreshes), the same
 source `beamtalk_class_dispatch` reads -- so unlike `beamtalk_object_class:local_class_methods/1` this
-never queues behind the owning class. Falls back to `beamtalk_object_class:local_class_methods/1`
-under the same conditions as `instance_methods_safe/1`.
+never queues behind the owning class. A pid with no row exits `noproc`, as for
+`instance_methods_safe/1`.
 """.
 -spec local_class_method_selectors_safe(pid()) -> [beamtalk_object_class:selector()].
 local_class_method_selectors_safe(ClassPid) ->
@@ -163,15 +188,15 @@ local_class_method_selectors_safe(ClassPid) ->
                 not_found -> not_found
             end
         end,
-        fun() -> beamtalk_object_class:local_class_methods(ClassPid) end
+        get_local_class_methods
     ).
 
 -doc """
 Local instance methods as `selector => MethodInfo`, preferring a message-free read.
 
 Reads the per-method records the owning class published with
-`beamtalk_class_publish:publish_reflection/1`; falls back to the `get_instance_methods` call under the
-same conditions as `instance_methods_safe/1`.
+`beamtalk_class_publish:publish_reflection/1`. A pid with no row exits `noproc`, as
+for `instance_methods_safe/1`.
 """.
 -spec local_instance_method_infos_safe(pid()) -> #{beamtalk_object_class:selector() => map()}.
 local_instance_method_infos_safe(ClassPid) ->
@@ -189,10 +214,7 @@ local_instance_method_infos_safe(ClassPid) ->
                     not_found
             end
         end,
-        fun() ->
-            {ok, InstanceMethods} = gen_server:call(ClassPid, get_instance_methods),
-            InstanceMethods
-        end
+        get_instance_methods
     ).
 
 -doc """
@@ -204,8 +226,7 @@ superclass chain's (the walk `{class_method, Sel}` has always done). Returns
 Message-free for a published local class: reads the per-method records
 `beamtalk_class_publish:publish_reflection/1` keeps current, so it never queues behind a busy class
 process (BT-3832 -- `beamtalk_method_resolver` runs inside class handlers via
-`Behaviour >>`). Falls back to the `{method, Sel}` / `{class_method, Sel}` call
-only for a remote pid or a class that has not published yet.
+`Behaviour >>`). A pid with no row exits `noproc` (`row_missing/2`).
 """.
 -spec compiled_method_safe(pid(), instance | class, beamtalk_object_class:selector()) ->
     map() | 'nil'.
@@ -214,38 +235,34 @@ compiled_method_safe(ClassPid, Side, Selector) ->
         {ok, ClassName} ->
             published_compiled_method(ClassName, Side, Selector);
         not_found ->
-            Msg =
-                case Side of
-                    instance -> {method, Selector};
-                    class -> {class_method, Selector}
-                end,
-            gen_server:call(ClassPid, Msg)
+            %% No row found by pid (see `read_published/3`): ask the process who it is.
+            case await_name(ClassPid) of
+                {ok, ClassName} ->
+                    case row_published(ClassName) of
+                        true -> published_compiled_method(ClassName, Side, Selector);
+                        false -> row_missing(ClassPid, {compiled_method, Side, Selector}, ClassName)
+                    end;
+                none ->
+                    row_missing(ClassPid, {compiled_method, Side, Selector}, none)
+            end
     end.
 
 -doc """
 The class doc from its published metadata row (BT-4262), preferring a message-free read.
 
 No message goes to the class, so it answers from inside the class's own process and
-while the class waits on another one. Falls back to the `get_doc` call for a class
-that has not published its doc, and for a pid on another node (whose doc this node's
-metadata does not hold).
+while the class waits on another one. A pid with no row exits `noproc`
+(`row_missing/2`).
 """.
 -spec class_doc_safe(pid()) -> term().
-class_doc_safe(ClassPid) when node(ClassPid) =/= node() ->
-    gen_server:call(ClassPid, get_doc);
 class_doc_safe(ClassPid) ->
-    read_published(
-        ClassPid,
-        fun beamtalk_class_metadata:lookup_class_doc/1,
-        fun() -> gen_server:call(ClassPid, get_doc) end
-    ).
+    read_published(ClassPid, fun beamtalk_class_metadata:lookup_class_doc/1, get_doc).
 
 -doc """
 Own field defaults (`field => default expression`), preferring a message-free read.
 
-The row publishes the whole map with the class (`publish_class/3`), so a class with a
-row answers without a call; `field_defaults` is only asked of the process for a remote
-pid or a class that has not published yet.
+The row publishes the whole map with the class (`publish_class/4`), so a class with a
+row answers without a call; a pid with no row exits `noproc` (`row_missing/2`).
 """.
 -spec field_defaults_safe(pid()) -> map().
 field_defaults_safe(ClassPid) ->
@@ -257,30 +274,95 @@ field_defaults_safe(ClassPid) ->
                 false -> not_found
             end
         end,
-        fun() -> gen_server:call(ClassPid, field_defaults) end
+        field_defaults
     ).
 
 %% The one shape shared by the `*_safe` accessors: resolve `ClassPid` to its class
 %% name through the node-local reverse index (no message; `self()` reads the
-%% process dictionary), then `Lookup(ClassName)` in the published metadata. A miss
-%% at either step runs `Fallback()`, the blocking `gen_server:call` the accessor
-%% exists to avoid, so a remote pid or an unpublished class behaves as before.
+%% process dictionary), then `Lookup(ClassName)` in the class row. The row is the
+%% only store for the fact (ADR 0158), so a hit never asks the process.
+%%
+%% A miss has causes that are not errors: a pid found through its registered name
+%% between `gen_server:start_link` and the end of `init/1`, which publishes the
+%% row; a live class whose pid the reverse index does not hold (a table lost
+%% with its heir, as in a test that stops the runtime application); and a pid on
+%% another node (a metaclass object still carries its pid on the wire, BT-5275).
+%% `await_name/1` asks the process who it is, with the one call it still serves
+%% for that (`class_name`; the name is identity, not a fact kept in the state),
+%% which also waits out `init/1`; the row is then read by that name, so a remote
+%% class is answered from this node's class of the same name, as a class
+%% reference from another node resolves by name (ADR 0126). Every other miss is
+%% `row_missing/2`.
 -spec read_published(
     pid(),
     fun((beamtalk_object_class:class_name()) -> {ok, Value} | not_found),
-    fun(() -> Value)
+    term()
 ) -> Value when
     Value :: term().
-read_published(ClassPid, Lookup, Fallback) ->
-    case reflection_class_name(ClassPid) of
-        {ok, ClassName} ->
-            case Lookup(ClassName) of
-                {ok, Value} -> Value;
-                not_found -> Fallback()
-            end;
+read_published(ClassPid, Lookup, Tag) ->
+    case read_row(ClassPid, Lookup) of
+        {ok, Value} ->
+            Value;
         not_found ->
-            Fallback()
+            case await_name(ClassPid) of
+                {ok, ClassName} ->
+                    case Lookup(ClassName) of
+                        {ok, Value} -> Value;
+                        not_found -> row_missing(ClassPid, Tag, ClassName)
+                    end;
+                none ->
+                    row_missing(ClassPid, Tag, none)
+            end
     end.
+
+-spec read_row(pid(), fun((beamtalk_object_class:class_name()) -> {ok, Value} | not_found)) ->
+    {ok, Value} | not_found
+when
+    Value :: term().
+read_row(ClassPid, Lookup) ->
+    case reflection_class_name(ClassPid) of
+        {ok, ClassName} -> Lookup(ClassName);
+        not_found -> not_found
+    end.
+
+%% The class's own name, asked of its process (which has finished `init/1` once it
+%% answers). A removed class exits `noproc` here, the contract the dead-class guards
+%% in `beamtalk_interface` and `beamtalk_repl_ops_browse` catch. The calling process
+%% is never asked: it would call itself.
+-spec await_name(pid()) -> {ok, beamtalk_object_class:class_name()} | none.
+await_name(ClassPid) when ClassPid =:= self() ->
+    none;
+await_name(ClassPid) ->
+    {ok, gen_server:call(ClassPid, class_name)}.
+
+%% `ClassPid` has no row to read even after `init/1`: it never published. Exits the
+%% way a `gen_server:call` to a gone process does, which the dead-class guards
+%% catch. A live class on another node is not gone: this node has no class of its
+%% name, so the read raises `class_not_found` naming the node.
+-spec row_missing(pid(), term(), beamtalk_object_class:class_name() | none) -> no_return().
+row_missing(ClassPid, Tag, Name) when node(ClassPid) =/= node(), Name =/= none ->
+    Selector =
+        case Tag of
+            {compiled_method, _Side, Sel} -> Sel;
+            _ -> Tag
+        end,
+    beamtalk_error:raise(
+        beamtalk_error:with_details(
+            beamtalk_error:with_hint(
+                beamtalk_error:new(class_not_found, Name, Selector),
+                beamtalk_error:chars_to_binary(
+                    io_lib:format(
+                        "the class process ~p is on node ~p and this node has no class ~p to "
+                        "answer for it",
+                        [ClassPid, node(ClassPid), Name]
+                    )
+                )
+            ),
+            #{node => node(ClassPid)}
+        )
+    );
+row_missing(ClassPid, Tag, _Name) ->
+    exit({noproc, {gen_server, call, [ClassPid, Tag]}}).
 
 %% A class name for a pid whose reflection state is in ETS, else `not_found`.
 -spec published_class_name(pid()) -> {ok, beamtalk_object_class:class_name()} | not_found.

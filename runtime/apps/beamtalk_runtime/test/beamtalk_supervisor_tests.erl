@@ -324,28 +324,20 @@ is_supervisor_returns_false_for_non_supervisor_class_test() ->
 
 current_returns_nil_when_not_running_test() ->
     %% current/1 returns nil when the supervisor is not started.
-    %% We need a class object with a ClassPid that has class_name and module_name.
-    %% Use a fake gen_server to provide those responses.
+    %% We need a class object with a ClassPid that has a name and a module:
+    %% a stand-in process published as a row.
     FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, 'BT1960NotRunning'),
-                    Loop();
-                {'$gen_call', From, module_name} ->
-                    gen_server:reply(From, bt1960_not_running_mod),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
+        receive
+            stop -> ok
+        end
     end),
+    publish_fake_class('BT1960NotRunning', bt1960_not_running_mod, FakeClassPid),
     try
         Self = class_arg('BT1960NotRunning', bt1960_not_running_mod, FakeClassPid),
         Result = beamtalk_supervisor:current(Self),
         ?assertEqual(nil, Result)
     after
-        FakeClassPid ! stop
+        retire_fake_class('BT1960NotRunning', FakeClassPid)
     end.
 
 current_returns_supervisor_tuple_when_running_test() ->
@@ -353,28 +345,31 @@ current_returns_supervisor_tuple_when_running_test() ->
     ModName = bt1960_current_mod,
     SupPid = start_named_supervisor(ModName),
     FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, 'BT1960Current'),
-                    Loop();
-                {'$gen_call', From, module_name} ->
-                    gen_server:reply(From, ModName),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
+        receive
+            stop -> ok
+        end
     end),
+    publish_fake_class('BT1960Current', ModName, FakeClassPid),
     try
         Self = class_arg('BT1960Current', ModName, FakeClassPid),
         Result = beamtalk_supervisor:current(Self),
         ?assertMatch({beamtalk_supervisor, 'BT1960Current', bt1960_current_mod, _}, Result),
         ?assertEqual(SupPid, element(4, Result))
     after
-        FakeClassPid ! stop,
+        retire_fake_class('BT1960Current', FakeClassPid),
         gen_server:stop(SupPid)
     end.
+
+%% A class process stand-in is known by its row and its pid-index entry, the only
+%% stores readers consult (BT-6240); the process itself answers nothing.
+publish_fake_class(Name, Module, Pid) ->
+    ok = beamtalk_test_class_row:insert(Name, Module, [], none, false),
+    beamtalk_class_registry:record_class_pid(Pid, Name).
+
+retire_fake_class(Name, Pid) ->
+    beamtalk_test_class_row:delete(Name),
+    beamtalk_class_registry:forget_class_pids(Pid, Name),
+    Pid ! stop.
 
 %%====================================================================
 %% Tests: whichChildren/1

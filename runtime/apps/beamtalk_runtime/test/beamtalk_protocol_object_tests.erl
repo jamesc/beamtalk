@@ -197,7 +197,7 @@ doc_propagation() ->
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Pid = beamtalk_class_registry:whereis_class('TestProtoWithDoc'),
-    Doc = gen_server:call(Pid, get_doc),
+    Doc = beamtalk_object_class_read:class_doc_safe(Pid),
     ?assertEqual(<<"A test protocol for rendering.">>, Doc).
 
 idempotent_reregistration() ->

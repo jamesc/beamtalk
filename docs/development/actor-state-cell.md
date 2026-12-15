@@ -933,7 +933,7 @@ over.
 | `beamtalk_result:tryDo/1` (`Result tryDo:`) | at home | `Result error:` | Wrap in `protect/1`: the block's partial writes are discarded, as `on:do:`. `^` passes through. |
 | `beamtalk_result:tryDo/2` (threaded) | at home | `{Result error:, StateAcc}` | Already returns the entry `StateAcc`; same rule, no change. |
 | `beamtalk_dispatch` (`dispatch/4` try/catch, both arms) | at home | returns `{error, _}` to the callback wrapper | The wrapper returns the pre-call state, so the writes are discarded (rule 3 above). Nothing to add. |
-| `beamtalk_class_dispatch` (`apply_class_method_fun/5`, `apply_compiled_class_method/7`) | in the caller, at home if the caller is an actor | re-raises (`class_send_dispatch/3`) | Does not carry on, so no rule. The caller's own catcher applies. |
+| `beamtalk_class_dispatch` (`apply_class_method_body/7,8`) | in the caller, at home if the caller is an actor | re-raises (`class_send_dispatch/3`) | Does not carry on, so no rule. The caller's own catcher applies. |
 | `beamtalk_telemetry` span (`Fun()`) | at home | re-raises | Does not carry on. |
 | `terminate/2` callback | at home | stops | Caught and ignored, cell erased (§5). |
 | `handle_continue(initialize)` | at home | stops | Stops with the state before the failing step (§5). |

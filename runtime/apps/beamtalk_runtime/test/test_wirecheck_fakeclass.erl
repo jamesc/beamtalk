@@ -8,9 +8,9 @@
 Minimal stand-in "class" gen_server for the ADR 0126 Phase 0.5 wire-check
 spike (BT-3579 (e), `beamtalk_dist_wirecheck_tests`).
 
-A real class gen_server (`beamtalk_object_class.erl`) answers `module_name`
-and `class_name` — see `beamtalk_behaviour_intrinsics:atom_to_class_object/1`,
-which the spike calls directly rather than standing up a full compiled `.bt`
+A real class gen_server (`beamtalk_object_class.erl`) answers `class_name`; its
+module is a fact of the class row, not a call (BT-6240). See
+`beamtalk_behaviour_intrinsics:atom_to_class_object/1`, which the spike calls directly rather than standing up a full compiled `.bt`
 class (and the real class-instantiation/registration machinery) on two peer
 nodes just to prove one rewrite. It also answers a `demo_call` selector
 whose reply names the node it ran on, so the spike test can tell which
@@ -35,8 +35,6 @@ start(ClassName) ->
 init(ClassName) ->
     {ok, ClassName}.
 
-handle_call(module_name, _From, ClassName) ->
-    {reply, ?MODULE, ClassName};
 handle_call(class_name, _From, ClassName) ->
     {reply, ClassName, ClassName};
 handle_call({demo_call, _Args}, _From, ClassName) ->

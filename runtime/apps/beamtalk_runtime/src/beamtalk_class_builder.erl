@@ -581,7 +581,7 @@ source_map_to_xref(_NotMap, _ClassSide, _Installed) ->
 Validate the arity of every class-method fun in a classMethods: spec.
 
 A class-method fun is dispatched as `apply(Fun, [ClassSelf | Args])`
-(`beamtalk_class_dispatch:apply_class_method_fun/5`), so a fun for `Selector`
+(`beamtalk_class_dispatch:apply_class_method_body/8`), so a fun for `Selector`
 must have arity `selector_arity(Selector) + 1`. The compiler enforces this for
 classMethods: *block* literals at compile time (a wrong-arity block is a
 CodeGenError). A *computed* (non-block) fun, however, only has its arity known

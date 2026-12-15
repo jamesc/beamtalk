@@ -97,6 +97,7 @@ insert(Name, Module, Selectors, Superclass, IsAbstract) ->
         caller_safe_primitives => #{},
         doc => undefined,
         field_defaults => #{},
+        is_constructible => undefined,
         backing_module => none,
         method_records => #{instance => #{}, class => #{}},
         runtime_funs => #{}
@@ -159,7 +160,8 @@ put_facts(Name, Changes) ->
                     constant_class_methods,
                     caller_safe_primitives,
                     doc,
-                    field_defaults
+                    field_defaults,
+                    is_constructible
                 ],
                 Row
             ),
@@ -385,7 +387,7 @@ install_instance_fun(ClassPid, Selector, Fun) ->
 -spec install_instance_fun(pid(), atom(), fun(), binary()) -> ok.
 install_instance_fun(ClassPid, Selector, Fun, Source) ->
     Name = beamtalk_object_class:class_name(ClassPid),
-    {ok, Methods} = gen_server:call(ClassPid, get_instance_methods),
+    Methods = beamtalk_object_class_read:local_instance_method_infos_safe(ClassPid),
     reload_with(ClassPid, #{
         instance_methods => Methods#{Selector => fun_info(Fun)},
         method_source => sources(Name, instance, Selector, Source),
@@ -418,7 +420,10 @@ a module, whose meta wins on reload; use `install_class_fun/3` there.
 -spec reload_class_fun(pid(), atom(), fun()) -> ok.
 reload_class_fun(ClassPid, Selector, Fun) ->
     Name = beamtalk_object_class:class_name(ClassPid),
-    Methods = gen_server:call(ClassPid, get_local_class_methods),
+    Methods = maps:map(
+        fun(_Sel, #{info := Info}) -> Info end,
+        beamtalk_class_metadata:lookup_method_records(Name, class)
+    ),
     reload_with(ClassPid, #{
         class_methods => Methods#{Selector => fun_info(Fun)},
         class_method_source => sources(Name, class, Selector, <<"">>),
@@ -479,7 +484,7 @@ fun_info(Fun) ->
 %% rest of its state: a reload clears `field_defaults` unless the info names them.
 reload_with(ClassPid, Changes) ->
     Name = beamtalk_object_class:class_name(ClassPid),
-    Info = Changes#{field_defaults => gen_server:call(ClassPid, field_defaults)},
+    Info = Changes#{field_defaults => beamtalk_object_class_read:field_defaults_safe(ClassPid)},
     {ok, _} = beamtalk_object_class:update_class(Name, Info),
     ok.
 

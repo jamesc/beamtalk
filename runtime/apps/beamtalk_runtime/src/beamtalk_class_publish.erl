@@ -13,7 +13,7 @@ contexts read facts *about* the class without messaging it. This module holds
 the writers for those facts, none of which touch the `#class_state{}` record:
 
 * the unified `beamtalk_class_metadata` ETS row, published whole in one insert
-  (`publish_class/3`, used by `init/1`, the reload path and rename;
+  (`publish_class/4`, used by `init/1`, the reload path and rename;
   `publish_reflection/1` for every later change, BT-5938), and the
   process-dictionary caches that mirror it (`cache_identity/3`);
 * the `beamtalk_xref` cross-reference index (`register_xref/2`,
@@ -39,7 +39,7 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     announce_class_lifecycle/2,
     notify_compiler_server_register/2,
     cache_identity/3,
-    publish_class/3,
+    publish_class/4,
     warn_stale_subclass_constructors/3,
     is_runtime_fun_info/1,
     publish_reflection/1,
@@ -231,12 +231,16 @@ flags, doc, plus the per-method records and runtime class-method funs that sit
 in their own tables (`beamtalk_class_metadata:publish/3` orders those around the
 row). `Mode` is `create` for `init/1` and `reload` for `apply_class_info/2`.
 
+`ExplicitConstructible` is the `ClassBuilder isConstructible:` value, `undefined`
+when none was set; it rides in the same insert, so a reader never sees the new
+row without it (BT-6240).
+
 A concurrent reader sees the previous row or the new one whole. The derived
 cache and the class's static call keys are invalidated once, after the row
 lands.
 """.
--spec publish_class(create | reload, reflection_view(), map()) -> ok.
-publish_class(Mode, #{name := ClassName} = View, Meta) ->
+-spec publish_class(create | reload, reflection_view(), map(), boolean() | undefined) -> ok.
+publish_class(Mode, #{name := ClassName} = View, Meta, ExplicitConstructible) ->
     #{
         module := Module,
         superclass := Superclass,
@@ -267,6 +271,7 @@ publish_class(Mode, #{name := ClassName} = View, Meta) ->
         caller_safe_primitives => caller_safe_primitives_fact(Meta),
         doc => maps:get(doc, View),
         field_defaults => maps:get(field_defaults, View),
+        is_constructible => ExplicitConstructible,
         backing_module => beamtalk_class_registry:meta_backing_module(Meta),
         method_records => #{
             instance => method_records(instance, InstanceMethods, View),
