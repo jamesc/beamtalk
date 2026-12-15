@@ -360,7 +360,7 @@ stale_verdict_warning_test_() ->
             }),
             try
                 Warnings = stale_warnings(stale_direct_constructors, fun() ->
-                    ok = beamtalk_test_class_row:install_class_fun(
+                    ok = beamtalk_test_class_row:reload_class_fun(
                         Parent, 'new:', fun(_Self, Args) -> Args end
                     )
                 end),
@@ -732,7 +732,7 @@ static_new_key_test_() ->
             Pid = beamtalk_test_class:start(Name, class_info(#{direct_constructors => [new]})),
             try
                 ?assertNotEqual(false, ctor_target(Name)),
-                ok = beamtalk_test_class_row:install_class_fun(Pid, new, fun(_Self) -> from_fun end),
+                ok = beamtalk_test_class_row:reload_class_fun(Pid, new, fun(_Self) -> from_fun end),
                 ?assertEqual(false, ctor_key_value(Name)),
                 ?assertEqual(false, ctor_target(Name)),
                 ?assertEqual(from_fun, beamtalk_class_dispatch:class_send(Pid, new, []))
