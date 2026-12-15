@@ -49,6 +49,7 @@ held, what broke, and what the next phase had to change.
 | [ADR 0115 Phase 1](adr-0115-phase1-spike-findings.md) | BT-3216: xref receiver-type key | historical (ADR 0115) |
 | [Test Overlap Report](test-overlap-report.md) | BT-6068: tests covering the same behaviour at more than one layer | current (measured 2026-12-12) |
 | [Test Overlap Report, generated](test-overlap-report-generated.md) | Tool output behind the report. Do not edit | current (generated 2026-12-12) |
+| [December Fast-Path Measurement](fast-path-measurement-bt-6323.md) | BT-6323: did the instantiation, derived-cache, value-dispatch and tracing-flag fast paths pay for themselves; per-path verdicts with the commands | current (measured 2026-12-15, on `d0b594874`) |
 
 ## When to add documents here
 
