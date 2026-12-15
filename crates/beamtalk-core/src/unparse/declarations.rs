@@ -14,7 +14,7 @@ use super::{
     unparse_comment_attachment_leading, unparse_expression, unparse_expression_statement,
     unparse_literal, unparse_literal_at, unparse_method_display_signature_doc,
     unparse_method_signature_doc_with, unparse_selector_and_params, unparse_type_annotation,
-    value_with_separator,
+    unparse_type_annotation_wrapping, value_with_separator,
 };
 
 /// One of the four top-level declaration kinds that can appear in a
@@ -427,7 +427,7 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
         "type ",
         leaf::ident(&type_alias.name.name),
         " = ",
-        unparse_type_annotation(&type_alias.annotation),
+        unparse_type_annotation_wrapping(&type_alias.annotation),
     ];
 
     // Trailing end-of-line comment on the declaration line, e.g.
