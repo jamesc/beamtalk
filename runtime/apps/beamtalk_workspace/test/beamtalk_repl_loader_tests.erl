@@ -1610,7 +1610,10 @@ t_edit_queued_behind_project_load_runs_between_files() ->
         end),
         ProjectLoad = spawn(fun() ->
             Indexes = beamtalk_repl_compiler:build_class_indexes(),
-            [{ok, _, _} = beamtalk_repl_shell:load_file(Session, F, Indexes) || F <- [PathA, PathB]],
+            [
+                {ok, _, _} = beamtalk_repl_shell:load_file(Session, F, Indexes)
+             || F <- [PathA, PathB]
+            ],
             Parent ! {race_result, self(), done}
         end),
         GatedJob =

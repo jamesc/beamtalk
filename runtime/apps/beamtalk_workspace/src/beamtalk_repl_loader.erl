@@ -98,7 +98,9 @@ handle_load_source(SourceBin, Label, State) ->
                 beamtalk_repl_compiler:build_class_indexes()
             ),
             install_compiled(
-                beamtalk_repl_compiler:compile_file(Source, Label, false, undefined, PrebuiltIndexes),
+                beamtalk_repl_compiler:compile_file(
+                    Source, Label, false, undefined, PrebuiltIndexes
+                ),
                 Source,
                 undefined,
                 State
