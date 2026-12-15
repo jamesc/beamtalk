@@ -76,17 +76,18 @@ Every generated project includes a `Justfile` with these targets:
 
 **Comment positions `fmt` supports (BT-5788).** A comment in one of these places is kept (it may move to its own line or to the end of the line before):
 
-- before or after a statement, at the end of a file, and on the first line of a method or block body;
+- before or after a statement (a `!` cast included), at the end of a file, after a method's `=>`, and on the first line of a method or block body;
 - before a class, a method or a class method, between methods, at the end of a class, after a method body and after a `state:` declaration;
-- inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:` and after a match arm;
-- between the pairs of a map literal and after a pair's `=>`, and between the elements of a list or array literal.
+- inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:`, after `match: [` and after a match arm;
+- before or after a class's `uses:` clause;
+- between the pairs of a map literal or map pattern and after a literal pair's `=>`, and between the elements of a list, array, tuple literal or tuple pattern.
 
 A comment in one of these places is refused: `fmt` leaves the file unchanged, exits non-zero and names the comment's line (`lost: // c on line 4`; if the same comment text is also written where it is kept, every line holding it is named):
 
 - inside a class header (`Object subclass: Foo`) or a method header (between selector parts, or before `=>`);
 - inside a `state:` declaration before its `=`, and inside any type annotation (`x :: Integer`, `-> Integer`);
 - inside a string interpolation (`"a{x // c\n}"`);
-- inside a map pattern or a destructuring pattern (`{a, // c\n b} := t`).
+- inside a map pattern after a pair's `=>` (`#{#a => // c\n v}`).
 
 Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comment_positions.rs`.
 

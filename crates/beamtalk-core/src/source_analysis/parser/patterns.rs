@@ -10,7 +10,8 @@
 //! Binary patterns (`<<...>>`) live in [`super::binary`].
 
 use crate::ast::{
-    Expression, Identifier, Literal, MapPatternDefault, MapPatternKey, MapPatternPair, Pattern,
+    Expression, Identifier, Literal, LiteralCommentSlots, MapPatternDefault, MapPatternKey,
+    MapPatternPair, Pattern,
 };
 use crate::source_analysis::{Span, Token, TokenKind};
 
@@ -387,15 +388,26 @@ impl Parser {
             .map_or_else(|| self.current_token().span(), |t: Token| t.span());
 
         let mut elements = Vec::new();
+        // The comments between the elements, kept like a tuple literal's
+        // (BT-6302).
+        let mut slots = LiteralCommentSlots::default();
+        let open_idx = self.current.saturating_sub(1);
 
         if !self.check(&TokenKind::RightBrace) {
-            elements.push(self.parse_pattern());
-            while self.match_binary_selector(",") {
-                if self.check(&TokenKind::RightBrace) {
-                    break; // trailing comma (ADR 0136)
-                }
+            loop {
+                let item_comments = self.collect_literal_item_leading(&slots, open_idx);
                 elements.push(self.parse_pattern());
+                let item_end = self.current - 1;
+                slots.items.push(item_comments);
+                let more = self.match_binary_selector(",");
+                self.collect_literal_item_trailing(&mut slots, item_end);
+                if !more || self.check(&TokenKind::RightBrace) {
+                    break; // end of the list, or a trailing comma (ADR 0136)
+                }
             }
+        }
+        if self.check(&TokenKind::RightBrace) {
+            self.collect_literal_closing(&mut slots, open_idx);
         }
 
         let end = self
@@ -403,6 +415,7 @@ impl Parser {
             .map_or(start, |t: Token| t.span());
 
         let span = start.merge(end);
+        self.record_literal_comments(span, slots);
         Pattern::Tuple { elements, span }
     }
 
@@ -736,12 +749,17 @@ impl Parser {
         let mut pairs: Vec<MapPatternPair> = Vec::new();
         // The `?` split off a `,?` separator, applied to the next pair.
         let mut pending_optional: Option<Span> = None;
+        // The comments between the pairs, kept like a map literal's
+        // (BT-6302).
+        let mut slots = LiteralCommentSlots::default();
+        let open_idx = self.current.saturating_sub(1);
 
         if !self.check(&TokenKind::RightBrace) {
             loop {
                 if self.is_at_end() {
                     break;
                 }
+                let item_comments = self.collect_literal_item_leading(&slots, open_idx);
                 let pair_start = self.current_token().span();
                 let optional = pending_optional.take().or_else(|| {
                     matches!(self.current_kind(), TokenKind::BinarySelector(s) if s.as_str() == "?")
@@ -787,11 +805,14 @@ impl Parser {
                         default,
                         span: pair_span,
                     });
+                    slots.items.push(item_comments);
                 }
+                let item_end = self.current - 1;
 
                 match self.current_kind() {
                     TokenKind::BinarySelector(s) if s.as_str() == "," => {
                         self.advance();
+                        self.collect_literal_item_trailing(&mut slots, item_end);
                         if self.check(&TokenKind::RightBrace) {
                             break; // trailing comma
                         }
@@ -799,20 +820,27 @@ impl Parser {
                     // `,?` lexes as one binary selector: split off the `?`.
                     TokenKind::BinarySelector(s) if s.as_str() == ",?" => {
                         pending_optional = Some(self.advance().span());
+                        self.collect_literal_item_trailing(&mut slots, item_end);
                     }
-                    _ => break,
+                    _ => {
+                        self.collect_literal_item_trailing(&mut slots, item_end);
+                        break;
+                    }
                 }
             }
+        }
+
+        if self.check(&TokenKind::RightBrace) {
+            self.collect_literal_closing(&mut slots, open_idx);
         }
 
         let end = self
             .expect(&TokenKind::RightBrace, "Expected '}' to close map pattern")
             .map_or(start, |t: Token| t.span());
 
-        Pattern::Map {
-            pairs,
-            span: start.merge(end),
-        }
+        let span = start.merge(end);
+        self.record_literal_comments(span, slots);
+        Pattern::Map { pairs, span }
     }
 
     /// Parses the `= default` after an optional map-pattern value (ADR 0155),

@@ -914,6 +914,7 @@ impl Parser {
     /// stored — there is no `ProtocolUse` field for it yet.
     pub(super) fn parse_protocol_use_line(&mut self) -> ProtocolUse {
         let start = self.current_token().span();
+        let mut comments = self.collect_comment_attachment();
         self.advance(); // consume `uses:`
 
         let first = self.parse_identifier("Expected protocol name after 'uses:'");
@@ -996,6 +997,8 @@ impl Parser {
             }
         }
 
+        comments.trailing = self.collect_trailing_comment();
+
         ProtocolUse {
             protocol,
             package,
@@ -1003,6 +1006,7 @@ impl Parser {
             excluding,
             overriding,
             span: start.merge(end),
+            comments,
         }
     }
 

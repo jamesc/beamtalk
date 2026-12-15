@@ -1883,6 +1883,18 @@ impl Parser {
         self.diagnostics.push(Diagnostic::error(message, span));
     }
 
+    /// Gives `last`, the statement a just-consumed `!` ended, the end-of-line
+    /// comment written after the `!` (`w bar!  // c`). The statement's own
+    /// trailing comment was read before the terminator, from the token before
+    /// it, so it holds no comment the `!` token carries (BT-6302).
+    pub(super) fn take_terminator_comment(&self, last: Option<&mut ExpressionStatement>) {
+        if let Some(stmt) = last
+            && stmt.comments.trailing.is_none()
+        {
+            stmt.comments.trailing = self.collect_trailing_comment();
+        }
+    }
+
     /// Applies a `!` statement terminator to the statement it ends, `last`
     /// (the one rule for every statement list: module, method body, block).
     ///
@@ -2482,6 +2494,7 @@ impl Parser {
                         self.apply_cast_terminator(
                             expressions.last_mut().map(|s| &mut s.expression),
                         );
+                        self.take_terminator_comment(expressions.last_mut());
                     }
                 }
             }

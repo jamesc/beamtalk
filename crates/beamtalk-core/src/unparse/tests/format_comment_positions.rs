@@ -107,6 +107,7 @@ fn gap_slot_fixture(slot: GapSlot) -> &'static str {
         GapSlot::BeforeValue => "x := // c\n  1\n",
         GapSlot::AfterKeyword => "x foo: // c\n  1\n",
         GapSlot::BeforeMatch => "x // c\n  match: [1 -> 2]\n",
+        GapSlot::AfterMatchOpen => "x match: [ // c\n  _ -> 3]\n",
         GapSlot::AfterMatchArm => "x match: [1 -> 2; // c\n  _ -> 3]\n",
     }
 }
@@ -145,6 +146,7 @@ gap_slots! {
     gap_before_value: BeforeValue;
     gap_after_keyword: AfterKeyword;
     gap_before_match: BeforeMatch;
+    gap_after_match_open: AfterMatchOpen;
     gap_after_match_arm: AfterMatchArm;
 }
 
@@ -157,6 +159,91 @@ positions! {
     after_a_list_element: Kept, "l := #(1, // c\n  2)\n";
     after_an_array_element: Kept, "a := #[1, // c\n  2]\n";
     between_unary_messages: Kept, "x foo // c\n  bar\n";
+}
+
+// --- Kept: positions the formatter lost before BT-6302 ---
+
+positions! {
+    after_a_method_arrow: Kept, "Object subclass: A\n  foo =>  // c\n    1\n";
+    after_a_method_arrow_multi_statement: Kept, "Object subclass: A\n  foo =>  // c\n    x := 1\n    x + 1\n";
+    after_an_interpolated_string_statement: Kept, "Object subclass: A\n  foo =>\n    x := \"bad {uri}\"  // c\n    x\n";
+    after_a_cast: Kept, "Object subclass: A\n  foo =>\n    w bar!  // c\n    1\n";
+    after_a_cast_at_module_level: Kept, "w bar!  // c\nx := 1\n";
+    after_a_cast_in_a_block: Kept, "b := [\n  w bar!  // c\n  1]\n";
+    before_a_uses_clause: Kept, "Object subclass: A\n  // c\n  uses: Foo\n  foo => 1\n";
+    after_a_uses_clause: Kept, "Object subclass: A\n  uses: Foo  // c\n  foo => 1\n";
+    after_a_tuple_pattern_element: Kept, "Object subclass: A\n  foo =>\n    {a,  // c\n    b} := c\n    a\n";
+    after_a_map_pattern_pair: Kept, "Object subclass: A\n  foo =>\n    #{\"a\" => a,  // c\n    \"b\" => b} := c\n    a\n";
+    before_a_map_pattern_pair: Kept, "Object subclass: A\n  foo =>\n    #{\n      // c\n      \"a\" => a} := c\n    a\n";
+}
+
+/// Each BT-6302 position keeps its comment *where it was written*, not only
+/// somewhere in the output: the exact text, which a second pass leaves alone.
+#[test]
+fn bt_6302_comments_stay_where_they_were_written() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "Object subclass: A\n  foo =>  // c\n    1\n",
+            "Object subclass: A\n\n  foo =>  // c\n    1\n",
+        ),
+        (
+            "Object subclass: A\n  foo =>  // c\n    x := 1\n    x + 1\n",
+            "Object subclass: A\n\n  foo =>  // c\n    x := 1\n    x + 1\n",
+        ),
+        (
+            "Object subclass: A\n  foo =>\n    x := \"bad {uri}\"  // c\n    x\n",
+            "Object subclass: A\n\n  foo =>\n    x := \"bad {uri}\"  // c\n    x\n",
+        ),
+        (
+            "Object subclass: A\n  foo =>\n    x match: [ // c\n      _ -> 3\n    ]\n",
+            "Object subclass: A\n\n  foo =>\n    x match: [  // c\n      _ -> 3\n    ]\n",
+        ),
+        (
+            "Object subclass: A\n  foo =>\n    w bar!  // c\n    1\n",
+            "Object subclass: A\n\n  foo =>\n    w bar!  // c\n    1\n",
+        ),
+        (
+            "Object subclass: A\n  // c\n  uses: Foo\n  foo => 1\n",
+            "Object subclass: A\n  // c\n  uses: Foo\n\n  foo => 1\n",
+        ),
+        (
+            "Object subclass: A\n  uses: Foo  // c\n  foo => 1\n",
+            "Object subclass: A\n  uses: Foo  // c\n\n  foo => 1\n",
+        ),
+        (
+            "Object subclass: A\n  foo =>\n    #{\"a\" => a,  // c\n    \"b\" => b} := c\n    a\n",
+            "Object subclass: A\n\n  foo =>\n    #{\n      \"a\" => a, // c\n      \"b\" => b\n    } := c\n    a\n",
+        ),
+        (
+            "Object subclass: A\n  foo =>\n    {a,  // c\n    b} := c\n    a\n",
+            "Object subclass: A\n\n  foo =>\n    {\n      a, // c\n      b\n    } := c\n    a\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        let formatted = format_source(source).unwrap_or_else(|e| panic!("{source:?}: {e}"));
+        assert_eq!(&formatted, expected, "for {source:?}");
+        assert_eq!(
+            format_source(&formatted).as_deref(),
+            Ok(formatted.as_str()),
+            "not idempotent for {source:?}"
+        );
+    }
+}
+
+/// A blank line before a `|>` stage is kept (BT-6302), not dropped.
+#[test]
+fn a_blank_line_before_a_pipeline_stage_is_kept() {
+    let source = "Object subclass: A\n  foo =>\n    b\n\n      |> size\n";
+    let formatted = format_source(source).expect("a blank line before `|>` formats");
+    assert!(
+        formatted.contains("b\n\n      |> size"),
+        "the blank line before `|>` was lost: {formatted:?}"
+    );
+    assert_eq!(
+        format_source(&formatted).as_deref(),
+        Ok(formatted.as_str()),
+        "fmt is not idempotent"
+    );
 }
 
 // --- Refused: headers, type annotations, interpolations and patterns ---
@@ -172,7 +259,6 @@ positions! {
     inside_a_return_type_annotation: Refused(2), "Object subclass: Foo\n  bar -> // c\n    Integer => 1\n";
     inside_an_interpolation: Refused(1), "s := \"a{x // c\n}b\"\n";
     inside_a_map_pattern: Refused(1), "x match: [#{#a => // c\n  v} -> v]\n";
-    inside_a_destructuring_pattern: Refused(1), "{a, // c\n  b} := t\n";
 }
 
 // --- The refusal names the line ---

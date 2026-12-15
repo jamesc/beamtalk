@@ -486,7 +486,7 @@ impl Parser {
     /// parsed (BT-3983): those on their own lines before it, and, for the
     /// first element, an end-of-line comment after the opening delimiter
     /// (token `open_idx`), which prints above the element.
-    fn collect_literal_item_leading(
+    pub(super) fn collect_literal_item_leading(
         &self,
         slots: &LiteralCommentSlots,
         open_idx: usize,
@@ -503,7 +503,7 @@ impl Parser {
 
     /// The end-of-line comment after the opening delimiter at `open_idx`, if
     /// that token has been consumed.
-    fn literal_open_trailing(&self, open_idx: usize) -> Option<Comment> {
+    pub(super) fn literal_open_trailing(&self, open_idx: usize) -> Option<Comment> {
         if open_idx < self.current && open_idx < self.tokens.len() {
             self.collect_trailing_comment_at(open_idx)
         } else {
@@ -515,7 +515,11 @@ impl Parser {
     /// `item_end`, or after the comma that followed it, as the last slot's
     /// trailing comment (BT-3983). Call after the comma was consumed, or when
     /// the closing delimiter follows.
-    fn collect_literal_item_trailing(&self, slots: &mut LiteralCommentSlots, item_end: usize) {
+    pub(super) fn collect_literal_item_trailing(
+        &self,
+        slots: &mut LiteralCommentSlots,
+        item_end: usize,
+    ) {
         let Some(slot) = slots.items.last_mut() else {
             return;
         };
@@ -530,7 +534,7 @@ impl Parser {
     /// Consumes the closing delimiter `close` of a collection literal,
     /// recording the comments before it (BT-3983), or reports `message` and
     /// leaves the current token. Returns the delimiter's span.
-    fn finish_literal(
+    pub(super) fn finish_literal(
         &mut self,
         close: &TokenKind,
         message: &'static str,
@@ -550,7 +554,7 @@ impl Parser {
     /// Records the comments before the closing delimiter (the current token)
     /// of the literal being parsed (BT-3983). For an empty literal this
     /// includes an end-of-line comment after the opening delimiter.
-    fn collect_literal_closing(&self, slots: &mut LiteralCommentSlots, open_idx: usize) {
+    pub(super) fn collect_literal_closing(&self, slots: &mut LiteralCommentSlots, open_idx: usize) {
         if slots.items.is_empty()
             && let Some(after_open) = self.literal_open_trailing(open_idx)
         {
@@ -563,7 +567,7 @@ impl Parser {
 
     /// Files a finished literal's comments on the parser (BT-3983); the
     /// owning definition takes them. Literals without comments are skipped.
-    fn record_literal_comments(&mut self, span: Span, slots: LiteralCommentSlots) {
+    pub(super) fn record_literal_comments(&mut self, span: Span, slots: LiteralCommentSlots) {
         if !slots.is_empty() {
             self.literal_comments.push((span, slots));
         }

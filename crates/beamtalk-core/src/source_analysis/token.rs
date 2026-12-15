@@ -554,9 +554,8 @@ impl Token {
         self.leading_trivia = trivia;
     }
 
-    #[cfg(test)]
     /// Sets the trailing trivia for this token.
-    pub fn set_trailing_trivia(&mut self, trivia: Vec<Trivia>) {
+    pub(crate) fn set_trailing_trivia(&mut self, trivia: Vec<Trivia>) {
         self.trailing_trivia = trivia;
     }
 

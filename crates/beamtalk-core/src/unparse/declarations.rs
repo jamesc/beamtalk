@@ -794,7 +794,9 @@ pub(super) fn unparse_method_definition_inner(
                 docs.push(unparse_comment(trail));
             }
         }
-        [single] if single.comments.leading.is_empty() => {
+        // A comment after the `=>` forces the multi-line shape below, which
+        // prints it right after the arrow (BT-6302).
+        [single] if single.comments.leading.is_empty() && method.comments.trailing.is_none() => {
             // Single expression with no leading comments — try inline,
             // break to indented next line if too wide or if body is multi-line.
             let body = unparse_expression(&single.expression);
@@ -967,7 +969,8 @@ pub(crate) fn unparse_state_declaration(state: &StateDeclaration) -> Document<'s
 /// [overriding: #(#sel, …)]`. No `aliasing:` clause yet — it is reserved
 /// but not stored on this node (not yet supported in v1).
 fn unparse_protocol_use(use_line: &ProtocolUse) -> Document<'static> {
-    let mut decl: Vec<Document<'static>> = vec![Document::Str("uses: ")];
+    let mut decl: Vec<Document<'static>> = unparse_comment_attachment_leading(&use_line.comments);
+    decl.push(Document::Str("uses: "));
 
     if let Some(pkg) = &use_line.package {
         decl.push(leaf::ident(&pkg.name));
@@ -994,6 +997,11 @@ fn unparse_protocol_use(use_line: &ProtocolUse) -> Document<'static> {
     if !use_line.overriding.is_empty() {
         decl.push(Document::Str(" overriding: "));
         decl.push(unparse_selector_symbol_list(&use_line.overriding));
+    }
+
+    if let Some(trail) = &use_line.comments.trailing {
+        decl.push(Document::Str("  "));
+        decl.push(unparse_comment(trail));
     }
 
     concat(decl)
