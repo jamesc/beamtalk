@@ -160,7 +160,7 @@ TestCase subclass: SystemNavigationLiveWalkTest
       #line => 2,
       #recv => #other
     })
-    grouped := SystemNavigation
+    grouped := SelectorAudit
       groupIndexedSends: rows
       excluding: Set new
       dnuScopes: Set new
