@@ -14,6 +14,7 @@ and the `published_compiled_method/3` miss paths.
 """.
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %%====================================================================
 %% Fixtures
@@ -242,3 +243,105 @@ compiled_method_map_shape_test() ->
         },
         Map
     ).
+
+%%====================================================================
+%% Reads during a slow write (BT-6240, ADR 0158)
+%%====================================================================
+
+%% A class row is the single store: a reader outside the class modules answers from
+%% it and never queues behind the class process. The class process is suspended
+%% (so a write sent to it is stuck in its mailbox, the shape of a slow write) while
+%% every row reader runs. Each must return at once with the *old* row; a reader that
+%% still called the process would hang until the 5 s `gen_server:call` timeout and
+%% exit. Once the process runs again, the write lands and the readers see the new row.
+reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
+    with_registry(fun() ->
+        {timeout, 30, fun() ->
+            beamtalk_class_registry:ensure_pg_started(),
+            Name = 'BT6240SlowWrite',
+            Old = #{
+                superclass => none,
+                module => bt6240_no_module,
+                instance_methods => #{oldMethod => #{arity => 0}},
+                class_methods => #{oldClassMethod => #{arity => 0}},
+                fields => [oldField],
+                field_defaults => #{oldField => <<"1">>},
+                doc => <<"Old doc.">>
+            },
+            New = Old#{
+                instance_methods => #{newMethod => #{arity => 0}},
+                class_methods => #{newClassMethod => #{arity => 0}},
+                fields => [newField],
+                field_defaults => #{newField => <<"2">>},
+                doc => <<"New doc.">>
+            },
+            {ok, Pid} = beamtalk_object_class:start_link(Name, Old),
+            Reads = fun() ->
+                #{
+                    methods => beamtalk_object_class_read:instance_methods_safe(Pid),
+                    api_methods => beamtalk_runtime_api:class_methods(Pid),
+                    api_local_instance_methods => beamtalk_runtime_api:local_instance_methods(Pid),
+                    class_methods => beamtalk_object_class_read:local_class_method_selectors_safe(
+                        Pid
+                    ),
+                    api_local_class_methods => beamtalk_runtime_api:local_class_methods(Pid),
+                    fields => beamtalk_object_class_read:instance_variables_safe(Pid),
+                    api_fields => beamtalk_runtime_api:instance_variables(Pid),
+                    defaults => beamtalk_object_class_read:field_defaults_safe(Pid),
+                    api_defaults => beamtalk_runtime_api:field_defaults(Pid),
+                    doc => beamtalk_object_class_read:class_doc_safe(Pid),
+                    api_doc => beamtalk_runtime_api:class_doc(Pid),
+                    superclass => beamtalk_runtime_api:superclass(Pid),
+                    name => beamtalk_object_class_read:class_name_safe(Pid),
+                    instance_method_selector => selector_of(
+                        beamtalk_runtime_api:compiled_method(Pid, instance, oldMethod)
+                    ),
+                    class_method_selector => selector_of(
+                        beamtalk_runtime_api:compiled_method(Pid, class, oldClassMethod)
+                    ),
+                    is_abstract => beamtalk_runtime_api:is_abstract(Pid),
+                    is_sealed => beamtalk_runtime_api:is_sealed(Pid)
+                }
+            end,
+            Self = self(),
+            try
+                Before = Reads(),
+                ?assertEqual([oldMethod], maps:get(methods, Before)),
+                ?assertEqual(<<"Old doc.">>, maps:get(doc, Before)),
+                ok = sys:suspend(Pid),
+                _Writer = spawn_link(fun() ->
+                    Self ! {write_done, gen_server:call(Pid, {update_class, New}, 30000)}
+                end),
+                %% The write is queued behind the suspended process, not applied.
+                ok = beamtalk_test_wait:until(fun() ->
+                    {message_queue_len, N} = erlang:process_info(Pid, message_queue_len),
+                    N >= 1
+                end),
+                Start = erlang:monotonic_time(millisecond),
+                During = Reads(),
+                Elapsed = erlang:monotonic_time(millisecond) - Start,
+                ?assertEqual(Before, During),
+                %% Far below the 5 s `gen_server:call` timeout a process read would burn.
+                ?assert(Elapsed < 1000),
+                receive
+                    {write_done, _} -> ?assert(false)
+                after 0 -> ok
+                end,
+                ok = sys:resume(Pid),
+                ?awaitMessage({write_done, _}, 10000),
+                After = Reads(),
+                ?assertEqual([newMethod], maps:get(methods, After)),
+                ?assertEqual([newMethod], maps:get(api_methods, After)),
+                ?assertEqual([newClassMethod], maps:get(class_methods, After)),
+                ?assertEqual([newField], maps:get(fields, After)),
+                ?assertEqual(#{newField => <<"2">>}, maps:get(defaults, After)),
+                ?assertEqual(<<"New doc.">>, maps:get(doc, After))
+            after
+                catch sys:resume(Pid),
+                gen_server:stop(Pid, normal, 5000)
+            end
+        end}
+    end).
+
+selector_of(#{'__selector__' := Selector}) -> Selector;
+selector_of(nil) -> nil.

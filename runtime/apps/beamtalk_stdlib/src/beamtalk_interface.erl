@@ -961,7 +961,7 @@ resolve_help_method(ClassName, ClassPid, SelectorAtom) ->
 -spec resolve_class_side_help_method(atom(), pid(), atom()) ->
     binary() | {error, #beamtalk_error{}}.
 resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom) ->
-    case gen_server:call(ClassPid, {class_method, SelectorAtom}, 5000) of
+    case beamtalk_object_class_read:compiled_method_safe(ClassPid, class, SelectorAtom) of
         ClassMethodObj when is_map(ClassMethodObj) ->
             DefiningClass = find_defining_class_method(ClassPid, SelectorAtom),
             format_method_help(ClassName, SelectorAtom, DefiningClass, ClassMethodObj);
@@ -1066,11 +1066,11 @@ ensure_atom(B) when is_binary(B) ->
 -doc "Format class-level help output.".
 -spec format_class_help(atom(), pid()) -> binary().
 format_class_help(ClassName, ClassPid) ->
-    Superclass = gen_server:call(ClassPid, superclass, 5000),
-    IsSealed = gen_server:call(ClassPid, is_sealed, 5000),
-    IsAbstract = gen_server:call(ClassPid, is_abstract, 5000),
+    Superclass = beamtalk_object_class_read:superclass_safe(ClassPid),
+    IsSealed = beamtalk_object_class:is_sealed(ClassPid),
+    IsAbstract = beamtalk_object_class:is_abstract(ClassPid),
     ModuleDoc =
-        case gen_server:call(ClassPid, get_doc, 5000) of
+        case beamtalk_object_class_read:class_doc_safe(ClassPid) of
             none -> none;
             %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
             nil -> none;
@@ -1231,7 +1231,7 @@ List(Integer) -> Binary`), or the bare selector when it carries none.
 -spec class_method_sig(pid(), atom()) -> {atom(), binary(), boolean()}.
 class_method_sig(ClassPid, Selector) ->
     SelBin = atom_to_binary(Selector, utf8),
-    case gen_server:call(ClassPid, {class_method, Selector}, 5000) of
+    case beamtalk_object_class_read:compiled_method_safe(ClassPid, class, Selector) of
         MethodObj when is_map(MethodObj) ->
             Sig =
                 case maps:get('__signature__', MethodObj, nil) of
@@ -1570,7 +1570,7 @@ render_own_methods_part(OwnDocs, Categories) ->
 -doc "Get method signature from a class pid.".
 -spec get_method_sig(pid(), atom()) -> {binary(), binary() | none}.
 get_method_sig(ClassPid, Selector) ->
-    case gen_server:call(ClassPid, {method, Selector}, 5000) of
+    case beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, Selector) of
         nil ->
             {atom_to_binary(Selector, utf8), none};
         MethodObj when is_map(MethodObj) ->

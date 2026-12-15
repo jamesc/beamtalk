@@ -9,13 +9,13 @@
 Unit tests for the pure helper functions in `beamtalk_repl_ops_browse_support`
 (BT-4907 helpers, split in BT-5012).
 
-The module's `safe_class_call/2` happy path and the error-builder functions are
+The module's `safe_class_read/1` happy path and the error-builder functions are
 exercised indirectly by `beamtalk_repl_ops_browse_tests` and
 `beamtalk_repl_ops_dev_tests`.  This file targets the branches those indirect
 tests do not reach:
 - `atom_or_null/1`'s `none` clause
 - `safe_bool/1`'s exception-catch arm
-- `safe_class_call/2`'s `exit:{noproc,_}` arm
+- `safe_class_read/1`'s `exit:{noproc,_}` arm
 - Direct, assertion-level checks on `arg_error/2` and `not_found_error/2`
 
 No workspace server or compiler is required — all five functions are pure or
@@ -77,16 +77,31 @@ not_found_error_returns_argument_error_mentioning_class_test() ->
     ?assertNotEqual(nomatch, binary:match(Msg, <<"Counter">>)).
 
 %%% -----------------------------------------------------------------------
-%%% safe_class_call/2 — noproc path
+%%% safe_class_read/1 — noproc path
 %%% -----------------------------------------------------------------------
 
 %% A dead PID triggers exit:{noproc,_} inside gen_server:call. Monitor the
 %% spawned process and wait for DOWN to guarantee the PID is gone before
 %% the call, covering the `exit:{noproc, _}` catch arm.
-safe_class_call_dead_pid_returns_undefined_test() ->
+safe_class_read_dead_pid_returns_undefined_test() ->
     Pid = spawn(fun() -> ok end),
     Ref = monitor(process, Pid),
     receive
         {'DOWN', Ref, process, Pid, _} -> ok
     end,
-    ?assertEqual(undefined, beamtalk_repl_ops_browse_support:safe_class_call(Pid, some_call)).
+    ?assertEqual(
+        undefined,
+        beamtalk_repl_ops_browse_support:safe_class_read(fun() ->
+            gen_server:call(Pid, some_call, 5000)
+        end)
+    ).
+
+%% A read that returns a value passes it through; one that raises (any class)
+%% degrades to `undefined` instead of crashing a browse.
+safe_class_read_passes_value_and_degrades_on_raise_test() ->
+    ?assertEqual(ok, beamtalk_repl_ops_browse_support:safe_class_read(fun() -> ok end)),
+    ?assertEqual(
+        undefined,
+        beamtalk_repl_ops_browse_support:safe_class_read(fun() -> error(boom) end)
+    ).
+

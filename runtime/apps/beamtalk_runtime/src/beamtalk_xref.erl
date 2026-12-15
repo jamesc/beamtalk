@@ -1374,8 +1374,8 @@ interrogate is not a useful source-scan target.
 -spec class_defines_methods(pid()) -> boolean().
 class_defines_methods(Pid) ->
     try
-        beamtalk_object_class:methods(Pid) =/= [] orelse
-            beamtalk_object_class:local_class_methods(Pid) =/= []
+        beamtalk_object_class_read:instance_methods_safe(Pid) =/= [] orelse
+            beamtalk_object_class_read:local_class_method_selectors_safe(Pid) =/= []
     catch
         _:_ -> false
     end.
