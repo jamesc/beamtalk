@@ -16,6 +16,7 @@ mod compile_method;
 pub(crate) mod completion;
 mod diagnostics_and_version;
 pub(crate) mod expression;
+mod hover_scan;
 pub(crate) mod inline_definitions;
 mod method_span;
 mod module_name;
@@ -31,6 +32,7 @@ pub(crate) use compile_method::{handle_compile_method, handle_complete_method_so
 pub(crate) use completion::handle_resolve_completion_type;
 pub(crate) use diagnostics_and_version::{handle_diagnostics, handle_version};
 pub(crate) use expression::{handle_compile_expression, handle_compile_expression_trace};
+pub(crate) use hover_scan::handle_hover_keyword_send;
 pub(crate) use method_span::{
     handle_find_class_reference_spans, handle_find_definition_selector_spans,
     handle_find_selector_send_spans, handle_reindent_method_source, handle_resolve_method_span,
