@@ -409,35 +409,28 @@ list_with_all_answers_a_list_as_is_test() ->
 list_factories_reject_a_non_collection_naming_the_selector_test_() ->
     [
         {atom_to_list(Selector), fun() ->
-            Error =
-                try
-                    Factory(42),
-                    no_error
-                catch
-                    error:#{error := E} -> E
-                end,
-            ?assertMatch(
-                #beamtalk_error{
-                    kind = type_error,
-                    class = 'List class',
-                    selector = Selector,
-                    details = #{
-                        argument := 1,
-                        parameter := Param,
-                        expected := 'Collection',
-                        actual := 'Integer'
+            Message = iolist_to_binary(
+                io_lib:format(
+                    "Argument 1 of '~ts' on List class expects Collection, got Integer",
+                    [Selector]
+                )
+            ),
+            ?assertError(
+                #{
+                    error := #beamtalk_error{
+                        kind = type_error,
+                        class = 'List class',
+                        selector = Selector,
+                        message = {beamtalk_string, Message},
+                        details = #{
+                            argument := 1,
+                            parameter := Param,
+                            expected := 'Collection',
+                            actual := 'Integer'
+                        }
                     }
                 },
-                Error
-            ),
-            ?assertEqual(
-                iolist_to_binary(
-                    io_lib:format(
-                        "Argument 1 of '~ts' on List class expects Collection, got Integer",
-                        [Selector]
-                    )
-                ),
-                element(2, Error#beamtalk_error.message)
+                Factory(42)
             )
         end}
      || {Selector, Param, Factory} <- [

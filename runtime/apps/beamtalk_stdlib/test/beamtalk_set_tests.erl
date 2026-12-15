@@ -328,32 +328,25 @@ set_algebra_type_error_wording_test_() ->
     Set = beamtalk_set:from_list([1, 2]),
     [
         {atom_to_list(Selector), fun() ->
-            Error =
-                try
-                    Op(Set, 42),
-                    no_error
-                catch
-                    error:#{error := E} -> E
-                end,
-            ?assertMatch(
-                #beamtalk_error{
-                    kind = type_error,
-                    class = 'Set',
-                    selector = Selector,
-                    details = #{
-                        argument := 1,
-                        parameter := other,
-                        expected := 'Set',
-                        actual := 'Integer'
+            Message = iolist_to_binary(
+                io_lib:format("Argument 1 of '~ts' on Set expects Set, got Integer", [Selector])
+            ),
+            ?assertError(
+                #{
+                    error := #beamtalk_error{
+                        kind = type_error,
+                        class = 'Set',
+                        selector = Selector,
+                        message = {beamtalk_string, Message},
+                        details = #{
+                            argument := 1,
+                            parameter := other,
+                            expected := 'Set',
+                            actual := 'Integer'
+                        }
                     }
                 },
-                Error
-            ),
-            ?assertEqual(
-                iolist_to_binary(
-                    io_lib:format("Argument 1 of '~ts' on Set expects Set, got Integer", [Selector])
-                ),
-                element(2, Error#beamtalk_error.message)
+                Op(Set, 42)
             )
         end}
      || {Selector, Op} <- [

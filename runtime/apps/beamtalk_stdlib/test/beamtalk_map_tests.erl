@@ -378,30 +378,24 @@ merge_accepts_a_tagged_map_test() ->
     ).
 
 merge_non_map_raises_the_one_wording_test() ->
-    Error =
-        try
-            beamtalk_map:merge(#{a => 1}, 42),
-            no_error
-        catch
-            error:#{error := E} -> E
-        end,
-    ?assertMatch(
-        #beamtalk_error{
-            kind = type_error,
-            class = 'Dictionary',
-            selector = 'merge:',
-            details = #{
-                argument := 1,
-                parameter := other,
-                expected := 'Dictionary',
-                actual := 'Integer'
+    ?assertError(
+        #{
+            error := #beamtalk_error{
+                kind = type_error,
+                class = 'Dictionary',
+                selector = 'merge:',
+                message =
+                    {beamtalk_string,
+                        <<"Argument 1 of 'merge:' on Dictionary expects Dictionary, got Integer">>},
+                details = #{
+                    argument := 1,
+                    parameter := other,
+                    expected := 'Dictionary',
+                    actual := 'Integer'
+                }
             }
         },
-        Error
-    ),
-    ?assertEqual(
-        <<"Argument 1 of 'merge:' on Dictionary expects Dictionary, got Integer">>,
-        element(2, Error#beamtalk_error.message)
+        beamtalk_map:merge(#{a => 1}, 42)
     ).
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
