@@ -666,12 +666,7 @@ ensure_rename_collision_free(OldName, NewName) ->
         {error, {restart_limit, _, _, _} = Limit} ->
             %% `NewName` exists but its crash-looping process is not restarted
             %% again (BT-6254): not free, and not a reportable collision either.
-            beamtalk_error:raise(
-                beamtalk_error:with_message(
-                    beamtalk_error:new(class_not_found, NewName),
-                    beamtalk_class_restart_limit:describe(Limit)
-                )
-            );
+            beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
         Recovered ->
             beamtalk_refactor_support:raise_if_colliding(
                 element(1, Recovered) =:= ok,

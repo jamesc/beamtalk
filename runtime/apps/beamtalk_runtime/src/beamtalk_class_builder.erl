@@ -341,7 +341,7 @@ validate_superclass_not_sealed(Name) when is_atom(Name) ->
             %% The superclass exists but its crash-looping process is not being
             %% restarted again (BT-6254): not "unknown superclass", whose
             %% registration would go ahead without the sealed check.
-            {error, restart_limit_error(Name, Limit)};
+            {error, beamtalk_class_restart_limit:limit_error(Limit)};
         {error, _} ->
             %% Unknown superclass — allow registration; name resolution will fail later
             ok
@@ -352,14 +352,6 @@ validate_superclass_not_sealed({?BT_CLASS_OBJECT_TAG, _Name, Pid}) ->
     check_superclass_not_sealed(Pid);
 validate_superclass_not_sealed({?BT_METACLASS_OBJECT_TAG, _Name, Pid}) ->
     check_superclass_not_sealed(Pid).
-
--spec restart_limit_error(atom(), {restart_limit, atom(), pos_integer(), pos_integer()}) ->
-    #beamtalk_error{}.
-restart_limit_error(ClassName, Limit) ->
-    beamtalk_error:with_message(
-        beamtalk_error:new(class_not_found, ClassName),
-        beamtalk_class_restart_limit:describe(Limit)
-    ).
 
 -spec check_superclass_not_sealed(pid()) -> ok | {error, #beamtalk_error{}}.
 check_superclass_not_sealed(ClassPid) ->

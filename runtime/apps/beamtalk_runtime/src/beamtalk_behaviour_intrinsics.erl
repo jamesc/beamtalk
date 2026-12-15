@@ -1374,12 +1374,7 @@ remove_from_system_locked(ClassName, Author) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {error, {restart_limit, _, _, _} = Limit} ->
             %% The class exists but is not restarted again (BT-6254).
-            beamtalk_error:raise(
-                beamtalk_error:with_message(
-                    beamtalk_error:new(class_not_found, ClassName),
-                    beamtalk_class_restart_limit:describe(Limit)
-                )
-            );
+            beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
         {error, _} ->
             Error0 = beamtalk_error:new(class_not_found, ClassName),
             Error1 = beamtalk_error:with_message(
