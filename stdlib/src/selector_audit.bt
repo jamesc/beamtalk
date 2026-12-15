@@ -262,13 +262,11 @@ sealed typed Object subclass: SelectorAudit
         skipForFfi := recv == #erlang_ffi
         handlesDnu := dnuScopes includes: (self dnuScopeKeyForOwner: (row at: #owner) classSide: (row at: #class_side))
         skipForDnu := handlesDnu and: [(recv == #self) or: [recv == #super]]
-        cls := ((excluded includes: sentSel) or: [
-          skipForFfi or: [skipForDnu]
-        ]) ifTrue: [
-          nil
-        ] ifFalse: [
-          SystemNavigation senderClassFor: (row at: #owner) classSide: (row at: #class_side)
-        ]
+        cls := ((excluded includes: sentSel) or: [skipForFfi or: [skipForDnu]])
+          ifTrue: [nil]
+          ifFalse: [
+            SystemNavigation senderClassFor: (row at: #owner) classSide: (row at: #class_side)
+          ]
         cls isNil
           ifTrue: [acc]
           ifFalse: [
