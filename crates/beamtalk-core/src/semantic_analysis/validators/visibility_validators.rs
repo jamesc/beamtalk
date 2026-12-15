@@ -492,7 +492,6 @@ fn check_method_signature_leaked(
 ///
 /// An internal class from the *same* package appearing in the public signature
 /// of a public class is a leaked-visibility error.
-#[allow(clippy::too_many_lines)] // ADR 0102 added an `Intersection` recursion arm
 fn check_type_annotation_leaked(
     ty: &TypeAnnotation,
     class_name: &ecow::EcoString,
@@ -515,22 +514,7 @@ fn check_type_annotation_leaked(
                 diagnostics,
             );
         }
-        TypeAnnotation::Union { types, .. } => {
-            for t in types {
-                check_type_annotation_leaked(
-                    t,
-                    class_name,
-                    method_selector,
-                    current_pkg,
-                    hierarchy,
-                    alias_registry,
-                    diagnostics,
-                );
-            }
-        }
-        TypeAnnotation::Generic {
-            base, parameters, ..
-        } => {
+        TypeAnnotation::Generic { base, .. } => {
             check_leaked_ref(
                 &base.name,
                 base.span,
@@ -541,9 +525,9 @@ fn check_type_annotation_leaked(
                 alias_registry,
                 diagnostics,
             );
-            for p in parameters {
+            for_each_type_child(ty, &mut |child| {
                 check_type_annotation_leaked(
-                    p,
+                    child,
                     class_name,
                     method_selector,
                     current_pkg,
@@ -551,60 +535,7 @@ fn check_type_annotation_leaked(
                     alias_registry,
                     diagnostics,
                 );
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            check_type_annotation_leaked(
-                base,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
-            check_type_annotation_leaked(
-                excluded,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            check_type_annotation_leaked(
-                left,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
-            check_type_annotation_leaked(
-                right,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for f in fields {
-                check_type_annotation_leaked(
-                    &f.value,
-                    class_name,
-                    method_selector,
-                    current_pkg,
-                    hierarchy,
-                    alias_registry,
-                    diagnostics,
-                );
-            }
+            });
         }
         TypeAnnotation::ClassOf {
             class_name: cls, ..
@@ -620,9 +551,25 @@ fn check_type_annotation_leaked(
                 diagnostics,
             );
         }
-        TypeAnnotation::Singleton { .. }
+        // Singleton, SelfType and SelfClass reference no classes (and have no
+        // children); the rest only nest further annotations.
+        TypeAnnotation::Union { .. }
+        | TypeAnnotation::Difference { .. }
+        | TypeAnnotation::Intersection { .. }
+        | TypeAnnotation::Shape { .. }
+        | TypeAnnotation::Singleton { .. }
         | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. } => {}
+        | TypeAnnotation::SelfClass { .. } => for_each_type_child(ty, &mut |child| {
+            check_type_annotation_leaked(
+                child,
+                class_name,
+                method_selector,
+                current_pkg,
+                hierarchy,
+                alias_registry,
+                diagnostics,
+            );
+        }),
     }
 }
 
