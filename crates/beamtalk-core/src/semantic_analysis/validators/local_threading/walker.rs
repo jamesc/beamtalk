@@ -151,7 +151,7 @@ pub(super) struct Walker<'d> {
     /// ADR 0131 §6 (BT-3756): the block literals of the method body that
     /// escape the method without a send — returned, stored in a field,
     /// or an element of a collection literal
-    /// ([`escape_sites`], the classification behind `escaping_blocks`). Keyed
+    /// ([`escape_sites`]). Keyed
     /// by the operand's span.
     escapes: HashMap<Span, EscapeShape>,
     diagnostics: &'d mut Vec<Diagnostic>,
