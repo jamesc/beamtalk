@@ -290,7 +290,8 @@ fn stop_gracefully(
         }
         Err(ShutdownError::Refused(reason)) => Err(miette!(
             "Workspace '{workspace_id}' refused the shutdown request: {reason}\n\
-             The workspace was not stopped."
+             The workspace was not stopped. If the stored cookie is stale, \
+             `beamtalk workspace stop --force {workspace_id}` kills the node by PID."
         )),
         Err(e @ ShutdownError::Failed(_)) => {
             // TCP shutdown failed (e.g. connection refused, timeout)
