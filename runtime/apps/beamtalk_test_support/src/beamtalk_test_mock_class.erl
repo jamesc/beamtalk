@@ -29,7 +29,9 @@ spawn(Name, ClassMethods, InstanceMethods) ->
     end,
     %% The class row is the only store readers consult (BT-6240): publish the
     %% mock's selectors there, and record the pid so a reader holding it finds the row.
-    ok = beamtalk_test_class_row:insert(Name, ?MODULE, maps:keys(ClassMethods), none, undefined),
+    ok = beamtalk_test_class_row:merge_identity(
+        Name, ?MODULE, maps:keys(ClassMethods), none, undefined
+    ),
     ok = beamtalk_test_class_row:put_reflection(Name, #{
         instance_methods => InstanceMethods,
         instance_variables => [],
