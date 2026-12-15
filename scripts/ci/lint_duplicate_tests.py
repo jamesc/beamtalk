@@ -58,7 +58,7 @@ def squeeze(code, keep_newlines=False):
     if keep_newlines:
         code = re.sub(r"[ \t]*\n\s*", "\n", code)
         code = re.sub(r"[ \t]+", " ", code)
-        return re.sub(r"(?<=[^\w\n]) | (?=[^\w\n])", "", code).strip()
+        return re.sub(r"(?<=[^\w\n]) | (?=[^\w\n])", "", code).strip(" \t")
     code = re.sub(r"\s+", " ", code)
     return re.sub(r"(?<=\W) | (?=\W)", "", code).strip()
 
@@ -68,7 +68,7 @@ def normalise(pieces, keep_newlines=False):
     out = []
     for kind, text in pieces:
         out.append(squeeze(text, keep_newlines) if kind == "code" else text)
-    return "".join(out)
+    return "".join(out).strip()
 
 
 def scope_of(path):
@@ -78,7 +78,7 @@ def scope_of(path):
     parts = path.split("/")
     if parts[0] in ("crates", "examples") and len(parts) > 1:
         return "/".join(parts[:2])
-    if len(parts) > 3 and parts[:2] == ["tests", "parity"] or parts[:1] == ["test-package-compiler"]:
+    if parts[:1] == ["test-package-compiler"] or (len(parts) > 3 and parts[:2] == ["tests", "parity"]):
         return "/".join(parts[:4])
     return ""
 
@@ -264,7 +264,7 @@ def erlang_tests(src):
     for m in re.finditer(r"\.(?=\s|$)", masked):
         form = masked[start:m.end()]
         h = re.match(r"\s*(\w+_test)\(\)\s*->", form)
-        if h and not re.search(r";\s*" + re.escape(h.group(1)) + r"\s*\(", masked[start:m.end()]):
+        if h:
             body = normalise(slice_pieces(pieces, start + h.end(), m.end()))
             found.append((h.group(1), body))
         start = m.end()

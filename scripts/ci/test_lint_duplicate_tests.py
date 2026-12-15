@@ -31,11 +31,9 @@ class Extractors(unittest.TestCase):
         bodies = dict(L.erlang_tests(src))
         self.assertNotEqual(bodies["a_test"], bodies["b_test"])
 
-    def test_erlang_case_bodies_are_extracted_but_multi_clause_tests_are_not(self):
+    def test_erlang_case_bodies_are_extracted(self):
         case = "-module(m).\nx_test() ->\n    case f() of\n        1 -> ok;\n        2 -> ok\n    end.\n"
         self.assertEqual([n for n, _ in L.erlang_tests(case)], ["x_test"])
-        multi = "-module(m).\nx_test() ->\n    ok;\nx_test() ->\n    ok.\n"
-        self.assertEqual(L.erlang_tests(multi), [])
 
     def test_erlang_only_zero_arity_test_functions(self):
         src = "-module(m).\nhelper() ->\n    ok.\nx_test(A) ->\n    A.\ny_test() ->\n    ok.\n"
@@ -72,6 +70,11 @@ class Extractors(unittest.TestCase):
 
     def test_bunit_newline_separates_statements(self):
         src = "TestCase subclass: T\n  testA =>\n    a foo\n    bar\n  testB =>\n    a foo bar\n"
+        bodies = dict(L.bunit_tests(src))
+        self.assertNotEqual(bodies["testA"], bodies["testB"])
+
+    def test_bunit_newline_next_to_a_string_separates_statements(self):
+        src = 'TestCase subclass: T\n  testA =>\n    self foo: "a"\n    bar\n  testB =>\n    self foo: "a" bar\n'
         bodies = dict(L.bunit_tests(src))
         self.assertNotEqual(bodies["testA"], bodies["testB"])
 
