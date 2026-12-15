@@ -60,6 +60,7 @@ impl TypeChecker {
     /// args would let `Array(String)` silently pass a check against a declared
     /// `Array(Integer)`. The `as_known()` guard is still used solely to skip the
     /// whole union when any member is `Dynamic`/`Union`/`Meta`/`Never`.
+    #[cfg(test)] // the string rule's text predicate, kept for the BT-6313 snapshot
     pub(in super::super) fn classify_union_members<F>(
         members: &[InferredType],
         pred: F,
@@ -103,6 +104,19 @@ impl TypeChecker {
             }
         }
         Some((compatible, members.len(), incompatible))
+    }
+
+    /// The class a union member's conformance is judged on: its own class
+    /// (type arguments aside), `Symbol` for a symbol singleton. Only called on
+    /// the members [`Self::classify_union_members_with`] passes (classes,
+    /// singletons, type variables).
+    pub(in super::super) fn conformance_class(member: &InferredType) -> &str {
+        match member {
+            InferredType::Known { class_name, .. } => class_name,
+            InferredType::Singleton { .. } => "Symbol",
+            InferredType::TypeVar { name, .. } => name,
+            _ => "",
+        }
     }
 
     /// Classifies a `Union` argument's members against `expected`, per
@@ -385,14 +399,16 @@ impl TypeChecker {
         if protocol_registry.get(base_protocol).is_none() {
             return; // Not a protocol — handled by normal type checking
         }
-        let Some((compat, total, non_conforming)) = Self::classify_union_members(members, |m| {
-            // Members carry type args (e.g. `Array(Integer)`);
-            // conformance is a property of the base class, so strip them.
-            let base = type_resolver::base_name_of_string(m);
-            protocol_registry
-                .check_conformance(base, base_protocol, hierarchy)
-                .is_ok()
-        }) else {
+        let Some((compat, total, non_conforming)) =
+            Self::classify_union_members_with(members, |member, _| {
+                // Conformance is a property of the member's class, not of its
+                // type arguments (`Array(Integer)`); a symbol singleton is a
+                // `Symbol`.
+                protocol_registry
+                    .check_conformance(Self::conformance_class(member), base_protocol, hierarchy)
+                    .is_ok()
+            })
+        else {
             return; // Contains Dynamic — skip
         };
         if compat == total {

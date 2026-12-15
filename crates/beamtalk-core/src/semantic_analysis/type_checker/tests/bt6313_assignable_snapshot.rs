@@ -1128,26 +1128,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         0,
     ),
     (
-        "A [set_operator_accepts] class -> negation | rule=true assignable=false",
-        4,
-        1,
-    ),
-    (
-        "A [set_operator_accepts] metatype -> intersection | rule=true assignable=false",
-        9,
-        0,
-    ),
-    (
-        "A [set_operator_accepts] union -> intersection | rule=true assignable=false",
-        11,
-        9,
-    ),
-    (
-        "A [set_operator_accepts] union -> negation | rule=true assignable=false",
-        40,
-        35,
-    ),
-    (
         "A [set_operator_accepts] union -> negation-or-nil | rule=true assignable=false",
         11,
         11,
@@ -1516,26 +1496,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         "B [metatype_assignable_to Strict] metatype -> shape | rule=true assignable=false",
         28,
         0,
-    ),
-    (
-        "B [set_operator_accepts] class -> negation | rule=true assignable=false",
-        4,
-        1,
-    ),
-    (
-        "B [set_operator_accepts] metatype -> intersection | rule=true assignable=false",
-        9,
-        0,
-    ),
-    (
-        "B [set_operator_accepts] union -> intersection | rule=true assignable=false",
-        11,
-        9,
-    ),
-    (
-        "B [set_operator_accepts] union -> negation | rule=true assignable=false",
-        40,
-        35,
     ),
     (
         "B [set_operator_accepts] union -> negation-or-nil | rule=true assignable=false",
