@@ -421,7 +421,7 @@ impl CoreErlangGenerator {
     /// to this same value (`constant_class_methods`, published from the
     /// module's `__beamtalk_meta/0` on registration and reload;
     /// `beamtalk_class_shadow_flags`, `key_body_holds/4`). A class-side
-    /// extension, a runtime fun (a ClassBuilder `classMethods:` fun), `removeSelector:` or a
+    /// extension, a runtime fun (a `ClassBuilder` `classMethods:` fun), `removeSelector:` or a
     /// reload that changes the body erases or declines the key, and the send
     /// then answers what the dynamic send answers. Sealing plays no part: the
     /// guard already proves the target (ADR 0025 amendment §3).
