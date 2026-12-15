@@ -14,13 +14,18 @@ comments and insignificant whitespace are stripped:
 
 A group is accepted in one of two ways:
 * delete all but one copy (a true duplicate), or
-* keep the copies and add `<lang> | <hash> | <reason>` to
+* keep the copies and add `<lang> | <hash> | <copies> | <reason>` to
   scripts/ci/duplicate-tests-allowlist.txt, when the copies differ in setup (a
   different fixture, module, `setUp` or helper gives the same body another
   meaning). `<hash>` is printed by this script. An entry whose group no longer
   has two members fails, so the list only shrinks.
 
 Files whose first lines say GENERATED are skipped: a generator owns their rows.
+
+Copies are only looked for inside one scope (a crate, an example project, a parity
+project, a package-compiler case, or "the rest"): the same class name in another
+project is another class. The scope is part of the hash. An allowlist entry also
+records the copy count, so a new copy of an allowlisted body fails.
 
 Bodies shorter than MIN_BODY normalised characters are not compared: a trivial
 body (`ok`, a one-line assert) is a coincidence, not a copy.
@@ -45,22 +50,41 @@ LANGS = ("rust", "eunit", "bunit")
 # Normalisation helpers
 # --------------------------------------------------------------------------
 
-def squeeze(code):
-    """Drop whitespace around punctuation, collapse the rest to one space."""
+def squeeze(code, keep_newlines=False):
+    """Drop whitespace around punctuation, collapse the rest to one space.
+
+    With `keep_newlines` (Beamtalk, where a newline ends a statement) a run of
+    blank space that holds a newline becomes one newline, not a space."""
+    if keep_newlines:
+        code = re.sub(r"[ \t]*\n\s*", "\n", code)
+        code = re.sub(r"[ \t]+", " ", code)
+        return re.sub(r"(?<=[^\w\n]) | (?=[^\w\n])", "", code).strip()
     code = re.sub(r"\s+", " ", code)
     return re.sub(r"(?<=\W) | (?=\W)", "", code).strip()
 
 
-def normalise(pieces):
+def normalise(pieces, keep_newlines=False):
     """`pieces` is [(kind, text)] with kind 'code' | 'str'; comments already gone."""
     out = []
     for kind, text in pieces:
-        out.append(squeeze(text) if kind == "code" else text)
+        out.append(squeeze(text, keep_newlines) if kind == "code" else text)
     return "".join(out)
 
 
-def digest(lang, body):
-    return hashlib.sha256((lang + "\n" + body).encode()).hexdigest()[:12]
+def scope_of(path):
+    """The compilation unit a test belongs to: the same class or helper name in
+    another project or crate is another thing, so copies are only looked for
+    inside one scope."""
+    parts = path.split("/")
+    if parts[0] in ("crates", "examples") and len(parts) > 1:
+        return "/".join(parts[:2])
+    if len(parts) > 3 and parts[:2] == ["tests", "parity"] or parts[:1] == ["test-package-compiler"]:
+        return "/".join(parts[:4])
+    return ""
+
+
+def digest(lang, scope, body):
+    return hashlib.sha256((lang + "\n" + scope + "\n" + body).encode()).hexdigest()[:12]
 
 
 # --------------------------------------------------------------------------
@@ -240,7 +264,7 @@ def erlang_tests(src):
     for m in re.finditer(r"\.(?=\s|$)", masked):
         form = masked[start:m.end()]
         h = re.match(r"\s*(\w+_test)\(\)\s*->", form)
-        if h and ";" not in form[h.end():]:
+        if h and not re.search(r";\s*" + re.escape(h.group(1)) + r"\s*\(", masked[start:m.end()]):
             body = normalise(slice_pieces(pieces, start + h.end(), m.end()))
             found.append((h.group(1), body))
         start = m.end()
@@ -268,7 +292,7 @@ def bunit_tests(src):
             j += 1
         start = offs[k] + m.start(3)
         end = offs[j - 1] + len(lines[j - 1]) if j > k + 1 else offs[k] + len(lines[k])
-        found.append((name, normalise(slice_pieces(pieces, start, end))))
+        found.append((name, normalise(slice_pieces(pieces, start, end), keep_newlines=True)))
         k = j
     return found
 
@@ -289,7 +313,7 @@ def find_groups(root):
     """{(lang, hash): [(path, name)]} for every group of two or more."""
     groups = {}
     for lang, (pattern, extract) in EXTRACT.items():
-        by_body = defaultdict(list)
+        by_body = defaultdict(list)  # (scope, body) -> members
         for path in tracked(root, pattern):
             try:
                 with open(os.path.join(root, path), encoding="utf-8") as fh:
@@ -300,10 +324,10 @@ def find_groups(root):
                 continue  # owned by a generator: dedupe there, not here
             for name, body in extract(src):
                 if len(body) >= MIN_BODY:
-                    by_body[body].append((path, name))
-        for body, members in by_body.items():
+                    by_body[(scope_of(path), body)].append((path, name))
+        for (scope, body), members in by_body.items():
             if len(members) > 1:
-                groups[(lang, digest(lang, body))] = sorted(members)
+                groups[(lang, digest(lang, scope, body))] = sorted(members)
     return groups
 
 
@@ -315,10 +339,13 @@ def read_allowlist(root):
                 line = raw.strip()
                 if not line or line.startswith("#"):
                     continue
-                parts = [p.strip() for p in line.split("|", 2)]
-                if len(parts) != 3 or parts[0] not in LANGS or not parts[1] or not parts[2]:
-                    raise SystemExit(f"{ALLOWLIST}:{no}: expected `<{'/'.join(LANGS)}> | <hash> | <reason>`")
-                entries[(parts[0], parts[1])] = no
+                parts = [p.strip() for p in line.split("|", 3)]
+                if len(parts) != 4 or parts[0] not in LANGS or not parts[1] or not parts[2].isdigit() or not parts[3]:
+                    raise SystemExit(f"{ALLOWLIST}:{no}: expected `<{'/'.join(LANGS)}> | <hash> | <copies> | <reason>`")
+                key = (parts[0], parts[1])
+                if key in entries:
+                    raise SystemExit(f"{ALLOWLIST}:{no}: `{parts[0]} | {parts[1]}` is listed twice (first on line {entries[key][0]})")
+                entries[key] = (no, int(parts[2]))
     except FileNotFoundError:
         pass
     return entries
@@ -328,13 +355,18 @@ def check(groups, allow):
     """Return problem lines for groups missing from / stale in the allowlist."""
     problems = []
     for key, members in sorted(groups.items()):
+        lines = "\n".join(f"    {p}::{n}" for p, n in members)
         if key not in allow:
-            lines = "\n".join(f"    {p}::{n}" for p, n in members)
             problems.append(
                 f"duplicate {key[0]} tests (identical bodies):\n{lines}\n"
-                f"  delete all but one, or add `{key[0]} | {key[1]} | <why they differ in setup>` to {ALLOWLIST}"
+                f"  delete all but one, or add `{key[0]} | {key[1]} | {len(members)} | <why they differ in setup>` to {ALLOWLIST}"
             )
-    for key, no in sorted(allow.items()):
+        elif allow[key][1] != len(members):
+            problems.append(
+                f"{ALLOWLIST}:{allow[key][0]}: `{key[0]} | {key[1]}` is allowlisted for {allow[key][1]} copies but has {len(members)}:\n{lines}\n"
+                f"  a new copy of an allowlisted body is a new group member: delete it, or raise the count with a reason"
+            )
+    for key, (no, _) in sorted(allow.items()):
         if key not in groups:
             problems.append(f"{ALLOWLIST}:{no}: stale entry `{key[0]} | {key[1]}`: no group of identical tests has this hash any more; remove it")
     return problems

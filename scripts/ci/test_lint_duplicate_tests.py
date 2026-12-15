@@ -31,6 +31,12 @@ class Extractors(unittest.TestCase):
         bodies = dict(L.erlang_tests(src))
         self.assertNotEqual(bodies["a_test"], bodies["b_test"])
 
+    def test_erlang_case_bodies_are_extracted_but_multi_clause_tests_are_not(self):
+        case = "-module(m).\nx_test() ->\n    case f() of\n        1 -> ok;\n        2 -> ok\n    end.\n"
+        self.assertEqual([n for n, _ in L.erlang_tests(case)], ["x_test"])
+        multi = "-module(m).\nx_test() ->\n    ok;\nx_test() ->\n    ok.\n"
+        self.assertEqual(L.erlang_tests(multi), [])
+
     def test_erlang_only_zero_arity_test_functions(self):
         src = "-module(m).\nhelper() ->\n    ok.\nx_test(A) ->\n    A.\ny_test() ->\n    ok.\n"
         self.assertEqual([n for n, _ in L.erlang_tests(src)], ["y_test"])
@@ -64,10 +70,18 @@ class Extractors(unittest.TestCase):
         self.assertEqual(sorted(bodies), ["testA", "testB"])
         self.assertEqual(bodies["testA"], bodies["testB"])
 
+    def test_bunit_newline_separates_statements(self):
+        src = "TestCase subclass: T\n  testA =>\n    a foo\n    bar\n  testB =>\n    a foo bar\n"
+        bodies = dict(L.bunit_tests(src))
+        self.assertNotEqual(bodies["testA"], bodies["testB"])
+
     def test_bunit_double_slash_in_string_is_not_a_comment(self):
         src = 'TestCase subclass: T\n  testA =>\n    self assert: "http://a" equals: "x"\n  testB =>\n    self assert: "http:" equals: "x"\n'
         bodies = dict(L.bunit_tests(src))
         self.assertNotEqual(bodies["testA"], bodies["testB"])
+
+
+BT = "TestCase subclass: T\n  testA =>\n    self assert: (Counter new increment) equals: 1\n"
 
 
 class Repo(unittest.TestCase):
@@ -114,20 +128,46 @@ class Repo(unittest.TestCase):
         groups = self.groups()
         self.assertEqual(len(L.check(groups, {})), 1)
         (key,) = groups
-        self.assertEqual(L.check(groups, {key: 1}), [])
+        self.assertEqual(L.check(groups, {key: (1, 2)}), [])
 
     def test_stale_allowlist_entry_fails(self):
         self.write("a_tests.erl", erl(("one_test", BODY)))
-        problems = L.check(self.groups(), {("eunit", "deadbeef0000"): 7})
+        problems = L.check(self.groups(), {("eunit", "deadbeef0000"): (7, 2)})
         self.assertEqual(len(problems), 1)
         self.assertIn("stale", problems[0])
 
     def test_allowlist_parsing(self):
-        self.write(L.ALLOWLIST, "# c\n\nrust | abc123 | because\n")
-        self.assertEqual(L.read_allowlist(self.root), {("rust", "abc123"): 3})
-        self.write(L.ALLOWLIST, "rust | abc123\n")
-        with self.assertRaises(SystemExit):
-            L.read_allowlist(self.root)
+        self.write(L.ALLOWLIST, "# c\n\nrust | abc123 | 2 | because\n")
+        self.assertEqual(L.read_allowlist(self.root), {("rust", "abc123"): (3, 2)})
+        for bad in ("rust | abc123 | because\n", "rust | abc123 | two | why\n", "rust | abc | 2 | a\nrust | abc | 2 | b\n"):
+            self.write(L.ALLOWLIST, bad)
+            with self.assertRaises(SystemExit):
+                L.read_allowlist(self.root)
+
+    def test_new_copy_in_an_allowlisted_group_fails(self):
+        for name in ("a", "b", "c"):
+            self.write(f"{name}_tests.erl", erl((f"{name}_test", BODY)))
+        groups = self.groups()
+        (key,) = groups
+        self.assertEqual(L.check(groups, {key: (1, 3)}), [])
+        problems = L.check(groups, {key: (1, 2)})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("3", problems[0])
+
+    def test_same_body_in_another_project_is_not_a_copy(self):
+        self.write("examples/one/test/c_test.bt", BT)
+        self.write("examples/two/test/c_test.bt", BT)
+        self.assertEqual(self.groups(), {})
+        self.write("examples/one/test/d_test.bt", BT)
+        self.assertEqual(len(self.groups()), 1)
+
+    def test_same_crate_rust_copies_and_other_crates_do_not_mix(self):
+        rs = "#[test]\nfn a() { assert_eq!(compute_something(1, 2, 3), 6); }\n"
+        self.write("crates/x/src/a.rs", rs)
+        self.write("crates/y/src/a.rs", rs)
+        self.assertEqual(self.groups(), {})
+        self.write("crates/x/src/b.rs", rs)
+        self.assertEqual(len(self.groups()), 1)
 
 
 if __name__ == "__main__":

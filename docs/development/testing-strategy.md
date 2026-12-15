@@ -1715,9 +1715,9 @@ and BUnit `test*` methods by their body after comments and whitespace are stripp
 test's attributes and signature count as part of the body), and fails on a group of two or more.
 Bodies under 40 normalised characters and files marked `GENERATED` are not compared. Delete
 the copy, or, when the copies differ in setup (a different fixture, helper, constant or
-implementation under test behind the same text), add `<lang> | <hash> | <reason>` to
+implementation under test behind the same text), add `<lang> | <hash> | <copies> | <reason>` to
 `scripts/ci/duplicate-tests-allowlist.txt`. `lint_duplicate_tests.py --list` prints every group
-and its hash. An entry whose group no longer has two members fails. This is about exact copies;
+and its hash. An entry whose group has another number of members fails; copies are only looked for inside one crate or example project. This is about exact copies;
 the same primitive covered by an EUnit test and a BUnit test is a separate matter (BT-6068).
 
 ### Opt-in CI checks

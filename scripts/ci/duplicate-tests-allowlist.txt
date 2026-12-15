@@ -1,31 +1,21 @@
 # Groups of tests with identical normalised bodies that stay (BT-6321).
 # `scripts/ci/lint_duplicate_tests.py` fails on a group that is not here; run it with
-# `--list` to see every group and its hash. Format: `<rust|eunit|bunit> | <hash> | <reason>`.
+# `--list` to see every group and its hash. Format: `<rust|eunit|bunit> | <hash> | <copies> | <reason>`; the copy count is exact, so a new copy of an allowlisted body fails.
 # Add a group only when the copies differ in setup (a different fixture, helper, constant
 # or implementation under test gives the same text another meaning); delete a true copy.
-# An entry whose group has fewer than two members fails, so this list only shrinks.
+# An entry whose group has another number of members fails, so this list only shrinks.
 
-# `ast/visitor.rs` tests the `Visitor` trait, `ast_walker.rs` the closure walker: two implementations, each with its own test-module helpers.
-rust | 000b5f9c09a2 | walk_match: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs)
-rust | 15fdd8ac34b8 | walk_match with guard: Visitor trait vs closure walker
-rust | 197d20f83de3 | walk_cascade: Visitor trait vs closure walker
-rust | 484b7ec68a48 | walk_field_access: Visitor trait vs closure walker
-rust | 732d82361700 | walk_parenthesized: Visitor trait vs closure walker
-rust | c422872758ac | walk_map_literal: Visitor trait vs closure walker
-rust | dc8d98209939 | walk_string_interpolation: Visitor trait vs closure walker
-rust | e38acac1e34e | walk_array_literal: Visitor trait vs closure walker
-
-# Same call, different file-local fixture (`repro()`, `programs()`, `SRC`) behind the identical text.
-rust | 0a66351a3ea5 | `repro()` is a different program in each corpus file
-rust | 57aa8f63fcdf | `programs()` is a different corpus in each file
-rust | 9b2ba51abb35 | `SRC` is a different source in each file
-
-# Different functions: beamtalk-mcp's wrapper returns Option, beamtalk-workspace's returns Result.
-rust | 5d806d0be345 | generate_workspace_id in beamtalk-mcp (Option wrapper) vs beamtalk-workspace (Result)
-
-# The second test only has a meaning as a second test: the suite fixture from `setUpOnce` must survive into another test.
-bunit | 40c84baedd86 | setUpOnce fixture shared across two tests of one class
-
-# Same text, different fixture actor behind `self.a`: a plain actor vs a sealed actor (different self-send dispatch).
-bunit | ab44436401fa | `self.a` is SelfSendRawErrorActor in one, SealedSelfSendErrorActor in the other
-bunit | e10596c924de | `self.a` is SelfSendRawErrorActor in one, SealedSelfSendErrorActor in the other
+rust | c92c13197026 | 2 | walk_match: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs): two implementations, each with its own test-module helpers
+rust | d2e425b27669 | 2 | walk_match with guard: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs): two implementations, each with its own test-module helpers
+rust | a3f0cb9b4733 | 2 | walk_cascade: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs): two implementations, each with its own test-module helpers
+rust | 6c020adf4c08 | 2 | walk_field_access: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs): two implementations, each with its own test-module helpers
+rust | b6b8d05ac239 | 2 | walk_parenthesized: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs): two implementations, each with its own test-module helpers
+rust | 30a732c271ba | 2 | walk_map_literal: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs): two implementations, each with its own test-module helpers
+rust | a4ce64d03358 | 2 | walk_string_interpolation: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs): two implementations, each with its own test-module helpers
+rust | 7e266dd992bd | 2 | walk_array_literal: Visitor trait (ast/visitor.rs) vs closure walker (ast_walker.rs): two implementations, each with its own test-module helpers
+rust | 58f553b654f9 | 2 | `repro()` is a different program in each corpus file
+rust | 5b6e9d5fa681 | 2 | `programs()` is a different corpus in each file
+rust | dfc1ce8dc253 | 2 | `SRC` is a different source in each file
+bunit | ccf1285a1ed8 | 2 | the second test shows the setUpOnce fixture survives into another test of the class
+bunit | d76e943497c3 | 2 | `self.a` is SelfSendRawErrorActor in one class, the sealed SealedSelfSendErrorActor in the other
+bunit | fbee79a8a33b | 2 | `self.a` is SelfSendRawErrorActor in one class, the sealed SealedSelfSendErrorActor in the other
