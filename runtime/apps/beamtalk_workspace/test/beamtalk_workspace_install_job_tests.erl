@@ -8,9 +8,9 @@
 -moduledoc """
 BT-5923 (ADR 0157, stage A1a): the install job. What the job boundary
 guarantees, apart from the loader: it outlives its caller, is the edit the
-executor's single writer runs (BT-5957: the class lock is gone), carries the
-caller's context both ways, raises what it raised, and ends at its own memory
-bound and deadline.
+executor's single writer runs (BT-5957: the class lock is gone), gets only the
+caller's group leader (its ChangeLog warnings come back with the reply), raises
+what it raised, and ends at its own memory bound and deadline.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -140,8 +140,9 @@ a_raise_comes_back_unchanged(_) ->
     end.
 
 %% White-box: plants the process-dictionary keys an install used to read from its
-%% caller (author stamp and kind, session metadata and id, propagated author) to pin that none reaches the job (ADR 0157: the author is an
-%% argument the edit's body closes over); only the group leader does.
+%% caller (author stamp and kind, session metadata and id, propagated author) to
+%% pin that none reaches the job (ADR 0157: the author is an argument the edit's
+%% body closes over); only the group leader does.
 only_the_group_leader_reaches_the_job(_) ->
     fun() ->
         Keys = [
