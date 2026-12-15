@@ -219,12 +219,19 @@ commit_bad_message(#{top := Top}) ->
             )
         end,
         [
-            #{},
             #{<<"message">> => 5},
             #{<<"message">> => null},
             #{<<"message">> => binary:copy(<<"a">>, 65537)},
             #{<<"message">> => <<"fix", 0, "secret">>}
         ]
+    ),
+    %% BT-6243: an absent `message` is `dispatch/4`'s `missing_parameter`.
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = missing_parameter,
+            details = #{op := <<"git-commit">>, parameter := <<"message">>}
+        }},
+        request(<<"git-commit">>, #{})
     ),
     %% A blank subject is refused by `beamtalk_git` itself, before git runs.
     ?assertMatch(
@@ -278,10 +285,15 @@ refuses_bad_paths(#{top := Top}) ->
         end,
         Ops
     ),
-    %% A missing path is the same refusal.
+    %% BT-6243: an absent path is `dispatch/4`'s `missing_parameter`.
     lists:foreach(
         fun(Op) ->
-            ?assertMatch({error, #beamtalk_error{kind = invalid_argument}}, request(Op, #{}))
+            ?assertMatch(
+                {error, #beamtalk_error{
+                    kind = missing_parameter, details = #{op := Op, parameter := <<"path">>}
+                }},
+                request(Op, #{})
+            )
         end,
         Ops
     ).

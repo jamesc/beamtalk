@@ -103,8 +103,8 @@ handle_term(<<"save-method">>, Params, _Msg, _SessionPid) ->
                 {error, _} = Err ->
                     Err
             end;
-        {missing, Key} ->
-            missing_param(<<"save-method">>, Key)
+        {blank, Key} ->
+            blank_param(<<"save-method">>, Key)
     end;
 handle_term(<<"save-class">>, Params, _Msg, _SessionPid) ->
     case
@@ -120,8 +120,8 @@ handle_term(<<"save-class">>, Params, _Msg, _SessionPid) ->
                 {error, _} = Err ->
                     Err
             end;
-        {missing, Key} ->
-            missing_param(<<"save-class">>, Key)
+        {blank, Key} ->
+            blank_param(<<"save-class">>, Key)
     end;
 handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
     case
@@ -144,8 +144,8 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
                 {error, _} = Err ->
                     Err
             end;
-        {missing, Key} ->
-            missing_param(<<"revert-method">>, Key)
+        {blank, Key} ->
+            blank_param(<<"revert-method">>, Key)
     end;
 handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
     case fields([{<<"path">>, beamtalk_repl_params:nonempty_binary(Params, <<"path">>)}]) of
@@ -171,8 +171,8 @@ handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
                 {error, _} = Err ->
                     Err
             end;
-        {missing, Key} ->
-            missing_param(<<"reload-file">>, Key)
+        {blank, Key} ->
+            blank_param(<<"reload-file">>, Key)
     end;
 handle_term(<<"remove-method">>, Params, _Msg, _SessionPid) ->
     Op = <<"remove-method">>,
@@ -276,8 +276,8 @@ handle_term(<<"rename-method">>, Params, _Msg, _SessionPid) ->
 %% Structural refactors (BT-5728)
 %%====================================================================
 
-%% Run `Fun` with the op's required params (as `fields/1` takes them), or
-%% answer which one is missing.
+%% Run `Fun` with the op's params (as `fields/1` takes them), or answer which
+%% one is blank or not a String.
 -spec with_fields(binary(), [{binary(), {ok, binary()} | error}], fun(([binary()]) -> Result)) ->
     Result | {error, #beamtalk_error{}}
 when
@@ -285,7 +285,7 @@ when
 with_fields(Op, Fields, Fun) ->
     case fields(Fields) of
         {ok, Values} -> Fun(Values);
-        {missing, Key} -> missing_param(Op, Key)
+        {blank, Key} -> blank_param(Op, Key)
     end.
 
 -spec with_method_side(binary(), map(), fun((instance | class) -> Result)) ->
@@ -609,9 +609,10 @@ author_kind(Op, _Other, _Author, _DefaultKind) ->
             <<"Omit author_kind to use the caller's own.">>
         )}.
 
-%% `{ok, Values}` when every required param is present, else the first missing
-%% one by name.
--spec fields([{binary(), {ok, binary()} | error}]) -> {ok, [binary()]} | {missing, binary()}.
+%% `{ok, Values}` when every param is a non-empty String, else the first one
+%% that is not, by name. Absence is `dispatch/4`'s (`missing_parameter`); this is
+%% the typed check on what is there.
+-spec fields([{binary(), {ok, binary()} | error}]) -> {ok, [binary()]} | {blank, binary()}.
 fields(Fields) ->
     fields(Fields, []).
 
@@ -620,10 +621,10 @@ fields([], Acc) ->
 fields([{_Key, {ok, Value}} | Rest], Acc) ->
     fields(Rest, [Value | Acc]);
 fields([{Key, error} | _Rest], _Acc) ->
-    {missing, Key}.
+    {blank, Key}.
 
--spec missing_param(binary(), binary()) -> {error, #beamtalk_error{}}.
-missing_param(Op, Key) ->
+-spec blank_param(binary(), binary()) -> {error, #beamtalk_error{}}.
+blank_param(Op, Key) ->
     {error,
         beamtalk_repl_errors:make(
             invalid_argument,

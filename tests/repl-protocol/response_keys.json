@@ -38,7 +38,9 @@
     "diagnostics",
     "methods",
     "nonce",
+    "op",
     "out",
+    "parameter",
     "prompt",
     "state_vars",
     "workspace_id"

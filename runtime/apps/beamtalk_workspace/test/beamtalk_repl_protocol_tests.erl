@@ -884,7 +884,11 @@ all_encoder_responses() ->
         beamtalk_repl_ops:encode({inherited_methods, []}, Msg),
         beamtalk_repl_ops:encode({class_list, []}, Msg),
         beamtalk_repl_ops:encode({health, <<"ws">>, <<"nonce">>}, Msg),
-        beamtalk_repl_ops:encode({load_project, [], [], <<"summary">>, Warn}, Msg)
+        beamtalk_repl_ops:encode({load_project, [], [], <<"summary">>, Warn}, Msg),
+        %% BT-6243: carries the `op` and `parameter` fields.
+        beamtalk_repl_ops:encode(
+            {error, beamtalk_repl_ops:missing_parameter(<<"git-diff">>, <<"path">>)}, Msg
+        )
     ],
     [json:decode(E) || E <- Encoded].
 

@@ -134,3 +134,18 @@ actor_pid_live_non_actor_is_unknown_actor_test() ->
         {error, #beamtalk_error{kind = unknown_actor}},
         beamtalk_repl_params:actor_pid(#{<<"actor">> => Pid})
     ).
+
+%% BT-6243: `absent/2` names the keys the map lacks, in order; a present key is
+%% never absent whatever its value.
+absent_names_only_keys_the_map_lacks_test() ->
+    ?assertEqual([], beamtalk_repl_params:absent(#{<<"a">> => <<"x">>}, [<<"a">>])),
+    ?assertEqual(
+        [<<"b">>, <<"c">>],
+        beamtalk_repl_params:absent(#{<<"a">> => 1}, [<<"b">>, <<"a">>, <<"c">>])
+    ),
+    ?assertEqual(
+        [],
+        beamtalk_repl_params:absent(
+            #{<<"a">> => null, <<"b">> => <<>>, <<"c">> => 5}, [<<"a">>, <<"b">>, <<"c">>]
+        )
+    ).

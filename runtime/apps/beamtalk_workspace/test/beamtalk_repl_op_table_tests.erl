@@ -623,6 +623,12 @@ call_use(
         true -> [{read, <<"side">>}];
         false -> []
     end;
+call_use(
+    {remote, _, {atom, _, beamtalk_repl_params}, {atom, _, absent}}, [_, _], _Ctx
+) ->
+    %% `dispatch/4`'s presence check reads exactly the keys the op table declares
+    %% (BT-6243), never one a handler chose, so it adds no read and hides none.
+    [];
 call_use({atom, _, Name}, Args, #{module := Module} = Ctx) ->
     follow(Module, Name, Args, Ctx);
 call_use({remote, _, {atom, _, M}, {atom, _, F}}, Args, #{is_params := IsParams} = Ctx) ->

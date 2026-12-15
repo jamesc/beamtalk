@@ -24,6 +24,7 @@ Covers:
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %%====================================================================
 %% Helpers
@@ -2029,16 +2030,14 @@ browse_tests(#{class_name := Class}) ->
             ),
             _ = beamtalk_test_repl:assert_error_response(Response)
         end},
-        {"browse-protocols: missing side is an argument error", fun() ->
-            Response = beamtalk_repl_ops_browse:handle(
-                <<"browse-protocols">>,
-                #{<<"class">> => Class},
-                beamtalk_test_repl:make_msg(<<"browse">>, <<"t1">>, <<"s1">>),
-                self()
-            ),
-            Decoded = beamtalk_test_repl:assert_error_response(Response),
-            ?assertNotEqual(
-                nomatch, binary:match(maps:get(<<"error">>, Decoded), <<"`side` is required">>)
+        {"browse-protocols: a missing side is a missing_parameter", fun() ->
+            %% BT-6243: refused by `dispatch/4`, not by the handler.
+            ?assertMatch(
+                {error, #beamtalk_error{
+                    kind = missing_parameter,
+                    details = #{op := <<"browse-protocols">>, parameter := <<"side">>}
+                }},
+                beamtalk_repl_ops:request(<<"browse-protocols">>, #{<<"class">> => Class}, self())
             )
         end},
         {"browse-protocols: a non-binary side is an argument error", fun() ->

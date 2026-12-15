@@ -30,6 +30,7 @@ format a remote pid in the form this node parses (BT-5205).
 """.
 
 -export([
+    absent/2,
     nonempty_binary/2,
     nonempty_or_undefined/1,
     existing_atom_param/2,
@@ -58,6 +59,16 @@ this atom, so every lookup keyed by it misses.
 """.
 -spec unknown_name() -> atom().
 unknown_name() -> '$beamtalk_unknown_name'.
+
+-doc """
+The keys of `Keys` that `Params` does not carry, in the order given (BT-6243).
+A key is absent only when it is not in the map: a `null`, empty or mistyped
+value is present, and the op's handler judges it. `beamtalk_repl_ops:dispatch/4`
+calls it with an op's required params from the op table.
+""".
+-spec absent(map(), [binary()]) -> [binary()].
+absent(Params, Keys) ->
+    [Key || Key <- Keys, not maps:is_key(Key, Params)].
 
 -doc "Fetch `Key` from `Params`: `{ok, Bin}` for a non-empty binary, else `error`.".
 -spec nonempty_binary(map(), binary()) -> {ok, binary()} | error.

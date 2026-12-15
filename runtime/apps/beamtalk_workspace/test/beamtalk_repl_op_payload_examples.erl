@@ -100,6 +100,9 @@ examples() ->
         {<<"describe/duplicate_request_id_error">>, <<"describe">>,
             {error, beamtalk_repl_errors:duplicate_request_id(<<"msg-1">>)}},
         {<<"get-traces/error">>, <<"get-traces">>, {error, ClassNotFound}},
+        %% BT-6243: a request without a required param, refused by `dispatch/4`.
+        {<<"git-diff/missing-parameter-error">>, <<"git-diff">>,
+            {error, beamtalk_repl_ops:missing_parameter(<<"git-diff">>, <<"path">>)}},
         %% BT-5802: an error reply names its kind, which is how MCP and the LSP
         %% tell an absent selector (their `ifAbsent` fallback) from a refusal.
         {<<"remove-method">>, <<"remove-method">>,
