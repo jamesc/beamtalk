@@ -452,7 +452,7 @@ impl TypeChecker {
             // regress the alias/protocol/union handling below by feeding
             // `resolve_type_param` an unrelated string it would otherwise
             // resolve to `Dynamic`.
-            // `type_string_references_class_param` and the compatibility
+            // `declared_references_class_param` and the compatibility
             // checks below are string-level helpers — render the structured
             // type once at this boundary (byte-
             // identical to the old stored string); `resolve_type_param`
@@ -471,7 +471,7 @@ impl TypeChecker {
             let substituted_expected;
             let (expected_ty, alias_reference): (&EcoString, AliasReference<'_>) = if !class_subst
                 .is_empty()
-                && Self::type_string_references_class_param(&expected_declared_str, class_subst)
+                && Self::declared_references_class_param(expected_declared, class_subst)
             {
                 substituted_resolved = super::super::TypeChecker::resolve_type_param(
                     expected_declared,

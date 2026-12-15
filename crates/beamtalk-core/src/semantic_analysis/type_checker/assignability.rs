@@ -325,28 +325,36 @@ fn arguments_assignable(
         .zip(expected_args)
         .enumerate()
         .all(|(i, (a, e))| {
-            // A nested union with a member that is no plain class (`Dynamic`,
-            // `Never`, a metatype, a nested union) cannot be judged without
-            // risking a false positive: skipped whole, as `classify_union_members`
-            // skips a top-level one.
-            if let InferredType::Union { members, .. } = a
-                && members.iter().any(|m| {
-                    !matches!(
-                        m,
-                        InferredType::Known { .. }
-                            | InferredType::Singleton { .. }
-                            | InferredType::TypeVar { .. }
-                    )
-                })
-            {
-                return true;
-            }
             if class == "Block" && i < last && (a.contains_shape() || e.contains_shape()) {
-                assignable_in(e, a, cx, Mode::Lenient)
+                argument_slot_assignable(e, a, cx)
             } else {
-                assignable_in(a, e, cx, Mode::Lenient)
+                argument_slot_assignable(a, e, cx)
             }
         })
+}
+
+/// One type-argument slot: [`assignable_in`], leniently, except that a union
+/// `actual` with a member that is no plain class (`Dynamic`, `Never`, a
+/// metatype, a nested union) is skipped whole — it cannot be judged without
+/// risking a false positive, as `classify_union_members` skips a top-level one.
+pub(super) fn argument_slot_assignable(
+    actual: &InferredType,
+    expected: &InferredType,
+    cx: &Judge<'_>,
+) -> bool {
+    if let InferredType::Union { members, .. } = actual
+        && members.iter().any(|m| {
+            !matches!(
+                m,
+                InferredType::Known { .. }
+                    | InferredType::Singleton { .. }
+                    | InferredType::TypeVar { .. }
+            )
+        })
+    {
+        return true;
+    }
+    assignable_in(actual, expected, cx, Mode::Lenient)
 }
 
 /// A map shape (`#{#a => Integer}`, ADR 0147) on either side. `shape_assignable`'s

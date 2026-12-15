@@ -35,6 +35,7 @@ use crate::source_analysis::Span;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
 
+use super::assignability::{Judge, argument_slot_assignable};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 
@@ -495,7 +496,7 @@ impl TypeChecker {
         if actual.contains_shape() || expected.contains_shape() {
             return Self::shape_assignable(actual, expected, hierarchy);
         }
-        if Self::type_args_compatible(expected, actual, hierarchy) {
+        if argument_slot_assignable(actual, expected, &Judge::new(hierarchy, None)) {
             Ok(())
         } else {
             Err(ShapeMismatch::Incompatible)
