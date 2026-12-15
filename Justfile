@@ -521,10 +521,10 @@ check-release-build:
     #    test_helpers. Without nm it would inspect nothing and still pass.
     command -v nm >/dev/null || { echo "❌ nm not found; cannot inspect the release binaries"; exit 1; }
     leak_re='beamtalk_codegen::core_erlang::(fault::registry|dropped_assignment_probe)::'
-    # Scan every binary the release packages, read from the one list that
-    # package-release.sh ships so the two cannot drift apart.
-    bins="$(sed -n 's/^BINARIES=(\(.*\))$/\1/p' scripts/ci/package-release.sh)"
-    [ -n "$bins" ] || { echo "❌ could not read BINARIES from scripts/ci/package-release.sh"; exit 1; }
+    # Scan every binary the release packages, read from the one list of shipped
+    # binaries (BT-6334) so the two cannot drift apart.
+    bins="$(grep -v '^[[:space:]]*\(#\|$\)' scripts/ci/release-binaries.txt)"
+    [ -n "$bins" ] || { echo "❌ could not read scripts/ci/release-binaries.txt"; exit 1; }
     leaked=0
     for name in $bins; do
         bin="$dir/release/$name"

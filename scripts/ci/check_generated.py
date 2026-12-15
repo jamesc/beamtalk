@@ -79,7 +79,7 @@ def load_allowlist(root):
 
 def dirty(root):
     """{path: digest} for every file git reports changed or untracked."""
-    out = git(root, "status", "--porcelain", "-z", "--untracked-files=all").split("\0")
+    out = git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all").split("\0")
     paths = [e[3:] for e in out if len(e) > 3]
     return {p: digest(root / p) for p in paths}
 
@@ -118,12 +118,16 @@ def check(root, update=False):
         return problems
 
     before = dirty(root)
+    # Contents of files that were already changed, so the restore can put them back too.
+    before_data = {p: ((root / p).read_bytes() if (root / p).is_file() else None) for p in before}
     watched = {p: (root / p).read_bytes() for p, g in found.items() if g}
     try:
         run_generators(root, generators)
         after = dirty(root)
         changed = sorted({p for p in watched if (root / p).read_bytes() != watched[p]}
-                         | {p for p, d in after.items() if before.get(p, "") != d})
+                         | {p for p, d in after.items() if before.get(p, "") != d}
+                         | {p for p, data in before_data.items()
+                            if ((root / p).read_bytes() if (root / p).is_file() else None) != data})
         for p in changed:
             gen = found.get(p)
             problems.append(f"{p}: differs from what {gen or 'its generator'} writes")
@@ -131,6 +135,9 @@ def check(root, update=False):
         if not update:
             for p, data in watched.items():
                 (root / p).write_bytes(data)
+            for p, data in before_data.items():
+                if data is not None:
+                    (root / p).write_bytes(data)
             for p in dirty(root):
                 if p not in before:
                     target = root / p
