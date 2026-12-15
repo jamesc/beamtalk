@@ -1265,15 +1265,15 @@ miss_policy_fallback_test_() ->
                 end
             end)},
         %%====================================================================
-        %% Miss-policy fallback for referencesTo: / implementorsOf: /
-        %% selectorsMatching: (ADR 0087 Phase 5)
+        %% Miss-policy fallback for referencesTo: / and index reads for
+        %% implementorsOf: / selectorsMatching: (ADR 0087 Phase 5)
         %%====================================================================
-        %% The three navigation queries share the `senders_of_bt/1`
-        %% partition shape: while a method-bearing class is indexed its rows come from
-        %% the index and it never appears as a fallback class; once artificially purged
-        %% (loaded-but-unindexed) it falls back and emits exactly one `xref_miss`
-        %% warning tagged with the right query name. This exercises all three new
-        %% `_bt/0,1` read APIs against the live runtime app.
+        %% `referencesTo:` keeps the `references_to_bt/1` partition: while a
+        %% method-bearing class is indexed it never appears as a fallback class;
+        %% once artificially purged (loaded-but-unindexed) it falls back and emits
+        %% exactly one `xref_miss` warning. `implementorsOf/1` and
+        %% `definedSelectors/0` have no partition: they return rows while indexed,
+        %% none once purged, and log nothing.
         {timeout, 30,
             ?_test(begin
                 Class = first_method_bearing_class(),
@@ -1320,21 +1320,16 @@ miss_policy_fallback_test_() ->
                     )
                 ),
 
-                #{indexed := ImplInst, fallback_classes := ImplFb0} =
-                    beamtalk_xref:implementors_of_bt('navProbeInstance'),
-                ?assertNot(lists:member(Class, ImplFb0)),
+                ImplInst = beamtalk_xref:implementorsOf('navProbeInstance'),
                 ?assert(
                     lists:member(#{owner => Class, class_side => false}, ImplInst)
                 ),
-                #{indexed := ImplCls} =
-                    beamtalk_xref:implementors_of_bt('navProbeClassSide'),
+                ImplCls = beamtalk_xref:implementorsOf('navProbeClassSide'),
                 ?assert(
                     lists:member(#{owner => Class, class_side => true}, ImplCls)
                 ),
 
-                #{indexed := SelRows, fallback_classes := SelFb0} =
-                    beamtalk_xref:defined_selectors_bt(),
-                ?assertNot(lists:member(Class, SelFb0)),
+                SelRows = beamtalk_xref:definedSelectors(),
                 ?assert(
                     lists:member(
                         #{owner => Class, class_side => false, selector => 'navProbeInstance'},
@@ -1352,15 +1347,28 @@ miss_policy_fallback_test_() ->
                     ?assert(lists:member(Class, RefFb1)),
                     assert_single_miss(Class, referencesTo),
 
-                    #{fallback_classes := ImplFb1} =
-                        beamtalk_xref:implementors_of_bt('navProbeInstance'),
-                    ?assert(lists:member(Class, ImplFb1)),
-                    assert_single_miss(Class, implementorsOf),
-
-                    #{fallback_classes := SelFb1} =
-                        beamtalk_xref:defined_selectors_bt(),
-                    ?assert(lists:member(Class, SelFb1)),
-                    assert_single_miss(Class, selectorsMatching)
+                    %% A purged class has no rows, so neither read answers for it
+                    %% and neither logs a miss (no fallback exists any more).
+                    ?assertNot(
+                        lists:member(
+                            #{owner => Class, class_side => false},
+                            beamtalk_xref:implementorsOf('navProbeInstance')
+                        )
+                    ),
+                    ?assertNot(
+                        lists:any(
+                            fun(#{owner := O}) -> O =:= Class end,
+                            beamtalk_xref:definedSelectors()
+                        )
+                    ),
+                    ?assertEqual(
+                        [],
+                        [
+                            M
+                         || M <- collect_xref_misses(Class),
+                            maps:get(query, M) =/= referencesTo
+                        ]
+                    )
                 after
                     beamtalk_test_log:stop_capture(HandlerId),
                     %% Restore so later tests in the same VM see a clean index.

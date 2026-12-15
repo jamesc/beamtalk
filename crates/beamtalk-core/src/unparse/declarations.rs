@@ -14,7 +14,7 @@ use super::{
     unparse_comment_attachment_leading, unparse_expression, unparse_expression_statement,
     unparse_literal, unparse_literal_at, unparse_method_display_signature_doc,
     unparse_method_signature_doc_with, unparse_selector_and_params, unparse_type_annotation,
-    value_with_separator,
+    unparse_type_annotation_wrapping, value_with_separator,
 };
 
 /// One of the four top-level declaration kinds that can appear in a
@@ -312,7 +312,12 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
     // State declarations — use nest(2, ...) so that leading comments and
     // doc-comment lines inside the declaration are also indented at column 2,
     // matching the `line()` inside nest() pattern used for instance methods.
-    for state in &class.state {
+    for (i, state) in class.state.iter().enumerate() {
+        // `next` (BT-6310) keeps one blank line between groups of
+        // declarations; several blank lines collapse to one.
+        if i > 0 && layout() == Layout::Next && state.comments.leading_blank_line {
+            docs.push(line());
+        }
         docs.push(nest(2, docvec![line(), unparse_state_declaration(state)]));
     }
 
@@ -427,7 +432,7 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
         "type ",
         leaf::ident(&type_alias.name.name),
         " = ",
-        unparse_type_annotation(&type_alias.annotation),
+        unparse_type_annotation_wrapping(&type_alias.annotation),
     ];
 
     // Trailing end-of-line comment on the declaration line, e.g.

@@ -277,7 +277,7 @@ comparing the string rules with a test-local reference to comparing them with th
 | Phase | Spec steps | Issue | Status |
 |---|---|---|---|
 | 1. The rule, the boundary function, the shared class-order leaf, real arms for set operators, metatypes, protocols and shapes, and the non-ignored snapshot test | 2a, 2b | BT-6313 | In review |
-| 2 | | BT-6314 | Not started |
+| 2. `InferredType::TypeVar` and `Singleton` variants; `Self` at the boundary (`SelfUnresolved`); structural alias expansion | 3a, 3b, 3c, 3f | BT-6314 | In review |
 | 3. `ProtocolMethodRequirement` stores `DeclaredType`; `DeclaredType::parse` reads `&` and `\` | 3d, 3e | BT-6315 | In progress |
 | 4 | | BT-6316 | Not started |
 | 5 | | BT-6317 | Not started |

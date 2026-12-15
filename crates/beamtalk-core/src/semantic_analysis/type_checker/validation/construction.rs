@@ -16,6 +16,7 @@ use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker, TypeEnv};
+use super::compat::{AliasReference, rule_class_name};
 
 impl TypeChecker {
     /// Check a field assignment `self.field := value` against the declared state type.
@@ -37,7 +38,7 @@ impl TypeChecker {
         let Some(declared_type) = hierarchy.state_field_type(&class_name, &field.name) else {
             return; // No type annotation on this field
         };
-        // `resolve_alias_structural` / `resolve_display_name` below
+        // `expand_alias_structural` / `resolve_display_name` below
         // key an alias lookup by exact bare name — only a `DeclaredType::
         // Simple` could ever be a registered alias reference to begin with,
         // matching `state_field_type`'s bare-`EcoString` return —
@@ -45,12 +46,13 @@ impl TypeChecker {
         // BT-4607: the structured slot type, so a protocol-typed slot
         // (`P`, `P | Nil`, `P1 & P2`) is judged by structural conformance
         // (`slot_accepts`) rather than by name.
-        let (declared_resolved, _) = type_resolver::resolve_declared_type_with_alias_deps(
+        let (declared_resolved, _) = type_resolver::resolve_declared_type_in_with_alias_deps(
             &declared_type,
             &type_resolver::SubstitutionMap::new(),
             self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             super::super::TypeStringContext::Declared,
+            Some(hierarchy),
         );
         // ADR 0147: a shape on either side is judged structurally;
         // `is_assignable_to` below knows no `#{...}` class.
@@ -69,7 +71,8 @@ impl TypeChecker {
         ) {
             return;
         }
-        let declared_type: EcoString = declared_type.to_string().into();
+        let declared_structured = declared_type;
+        let declared_type: EcoString = declared_structured.to_string().into();
         // `ClassHierarchy::state_field_type` predates ADR 0108 and
         // returns a bare `EcoString` with no alias provenance — unlike an
         // `InferredType`, which tags via
@@ -91,8 +94,12 @@ impl TypeChecker {
         // before it reaches `is_assignable_to`'s structural comparison below,
         // or an alias-typed field falsely rejects every one of its own union
         // members (no "unknown class" escape hatch in `is_assignable_to`).
-        let (declared_type, alias_deps) =
-            Self::resolve_alias_structural(&declared_type, self.alias_registry.as_deref());
+        let (declared_type, alias_deps) = Self::alias_expanded_text(
+            AliasReference::Declared(&declared_structured),
+            &declared_type,
+            self.alias_registry.as_deref(),
+            hierarchy,
+        );
         self.referenced_aliases.extend(alias_deps);
         // BT-4199: an explicit `:: Dynamic` annotation opts the slot out of
         // checking (ADR 0077), same as `check_state_defaults`;
@@ -101,10 +108,10 @@ impl TypeChecker {
             return;
         }
         match value_ty {
-            InferredType::Known {
-                class_name: value_type,
-                ..
-            } => {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                let Some(value_type) = &rule_class_name(value_ty) else {
+                    return;
+                };
                 if !Self::slot_accepts(
                     value_ty,
                     value_type,
@@ -257,7 +264,8 @@ impl TypeChecker {
             // `Intersection` (`P1 & P2`, ADR 0102) as the value's own
             // inferred type — skip conservatively.
             // A shape is judged before this match (ADR 0147).
-            InferredType::Dynamic(_)
+            InferredType::TypeVar { .. }
+            | InferredType::Dynamic(_)
             | InferredType::Never
             | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
@@ -779,14 +787,21 @@ impl TypeChecker {
         // scope); `is_assignable_to` below still needs the
         // alias's structural expansion, not the opaque unresolved name, or a
         // valid `spawnWith:` slot value falsely fails the check.
-        let (declared_structural, alias_deps) =
-            Self::resolve_alias_structural(declared_ty, self.alias_registry.as_deref());
+        let (declared_structural, alias_deps) = Self::alias_expanded_text(
+            AliasReference::Declared(declared),
+            declared_ty,
+            self.alias_registry.as_deref(),
+            hierarchy,
+        );
         self.referenced_aliases.extend(alias_deps);
+        let value_type_text = rule_class_name(&value_ty);
         match &value_ty {
-            InferredType::Known {
-                class_name: value_type,
-                ..
-            } if !Self::is_assignable_to(value_type, &declared_structural, hierarchy) => {
+            InferredType::Known { .. } | InferredType::Singleton { .. }
+                if value_type_text.as_ref().is_some_and(|t| {
+                    !Self::is_assignable_to(t, &declared_structural, hierarchy)
+                }) =>
+            {
+                let value_type = value_type_text.clone().unwrap_or_default();
                 let value_display = InferredType::class_name_for_diagnostic(value_type.as_str());
                 self.diagnostics.push(
                     Diagnostic::warning(
@@ -900,11 +915,12 @@ impl TypeChecker {
             // site passes an empty `SubstitutionMap`) round-trips unchanged,
             // so the `type_param_names` check below is unaffected.
             let (resolved_declared, alias_deps) =
-                type_resolver::resolve_type_annotation_with_alias_deps(
+                type_resolver::resolve_type_annotation_with_alias_deps_in(
                     type_annotation,
                     &type_resolver::SubstitutionMap::new(),
                     self.protocol_registry.as_deref(),
                     self.alias_registry.as_deref(),
+                    Some(hierarchy),
                 );
             self.referenced_aliases.extend(alias_deps);
             // BT-4032: an explicit `:: Dynamic` annotation opts the slot
@@ -963,19 +979,21 @@ impl TypeChecker {
             ) {
                 continue;
             }
+            let value_type_text = rule_class_name(&inferred);
             match &inferred {
-                InferredType::Known {
-                    class_name: value_type,
-                    ..
-                } if !Self::slot_accepts(
-                    &inferred,
-                    value_type,
-                    &resolved_declared,
-                    &declared_type,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
-                ) =>
+                InferredType::Known { .. } | InferredType::Singleton { .. }
+                    if value_type_text.as_ref().is_some_and(|value_type| {
+                        !Self::slot_accepts(
+                            &inferred,
+                            value_type,
+                            &resolved_declared,
+                            &declared_type,
+                            hierarchy,
+                            self.protocol_registry.as_deref(),
+                        )
+                    }) =>
                 {
+                    let value_type = value_type_text.clone().unwrap_or_default();
                     let declared_display = declared_display.clone();
                     // Render `UndefinedObject` as `Nil` in user-facing messages.
                     let value_display =

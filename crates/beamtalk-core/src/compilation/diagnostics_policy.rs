@@ -110,67 +110,43 @@ pub enum DiagnosticsTableError {
     },
 }
 
-/// Every valid `[diagnostics]` table key (kebab-case) and the
-/// [`DiagnosticCategory`] it configures — the single table both key lookup
-/// ([`diagnostic_category_from_kebab`]) and the "expected one of ..." error
-/// message are built from.
+/// The user-configurable [`DiagnosticCategory`]s, in the order the
+/// "expected one of ..." error message lists their `[diagnostics]` keys.
 ///
-/// Each key is the `Debug`-derived `PascalCase` variant name converted to
-/// kebab-case for TOML key ergonomics (e.g. `UnresolvedClass` →
-/// `unresolved-class`), except where a word is kept whole
-/// (`HandleInfoNoCatchAll` → `handleinfo-no-catch-all`, after the selector).
-/// Categories that are not user-configurable (`InternalVerifier`,
-/// `CodegenReport`, the ADR 0131 local-threading errors, and
-/// `MisplacedExtension`, which must never be turned off) have no key.
-const DIAGNOSTIC_CATEGORY_TABLE: &[(&str, DiagnosticCategory)] = &[
-    ("dnu", DiagnosticCategory::Dnu),
-    ("type", DiagnosticCategory::Type),
-    ("unused", DiagnosticCategory::Unused),
-    ("empty-body", DiagnosticCategory::EmptyBody),
-    ("lint", DiagnosticCategory::Lint),
-    ("dead-assignment", DiagnosticCategory::DeadAssignment),
-    ("actor-new", DiagnosticCategory::ActorNew),
-    ("visibility", DiagnosticCategory::Visibility),
-    ("unresolved-class", DiagnosticCategory::UnresolvedClass),
-    ("unresolved-ffi", DiagnosticCategory::UnresolvedFfi),
-    ("arity-mismatch", DiagnosticCategory::ArityMismatch),
-    ("type-annotation", DiagnosticCategory::TypeAnnotation),
-    ("inheritance", DiagnosticCategory::Inheritance),
-    ("sendability", DiagnosticCategory::Sendability),
-    (
-        "native-declaration-location",
-        DiagnosticCategory::NativeDeclarationLocation,
-    ),
-    (
-        "file-class-name-mismatch",
-        DiagnosticCategory::FileClassNameMismatch,
-    ),
-    (
-        "definite-assignment",
-        DiagnosticCategory::DefiniteAssignment,
-    ),
-    ("unguarded-late-read", DiagnosticCategory::UnguardedLateRead),
-    ("match-arm-block", DiagnosticCategory::MatchArmBlock),
-    (
-        "class-method-process-resource",
-        DiagnosticCategory::ClassMethodProcessResource,
-    ),
-    ("actor-state-abroad", DiagnosticCategory::ActorStateAbroad),
-    ("ffi-nested-string", DiagnosticCategory::FfiNestedString),
-    (
-        "binary-string-compare",
-        DiagnosticCategory::BinaryStringCompare,
-    ),
-    (
-        "cascade-drops-update",
-        DiagnosticCategory::CascadeDropsUpdate,
-    ),
-    ("discarded-update", DiagnosticCategory::DiscardedUpdate),
-    (
-        "handleinfo-no-catch-all",
-        DiagnosticCategory::HandleInfoNoCatchAll,
-    ),
-    ("narrowing-cast", DiagnosticCategory::NarrowingCast),
+/// The keys themselves are declared once, next to the category
+/// (`DiagnosticCategory::config_key`); this list only fixes the message order,
+/// and `diagnostic_category_order_covers_every_configurable_category` fails if
+/// it and the declaration disagree. Not configurable (no key):
+/// `InternalVerifier`, `CodegenReport`, the ADR 0131 local-threading errors,
+/// and `MisplacedExtension`, which must never be turned off.
+const DIAGNOSTIC_CATEGORY_ORDER: &[DiagnosticCategory] = &[
+    DiagnosticCategory::Dnu,
+    DiagnosticCategory::Type,
+    DiagnosticCategory::Unused,
+    DiagnosticCategory::EmptyBody,
+    DiagnosticCategory::Lint,
+    DiagnosticCategory::DeadAssignment,
+    DiagnosticCategory::ActorNew,
+    DiagnosticCategory::Visibility,
+    DiagnosticCategory::UnresolvedClass,
+    DiagnosticCategory::UnresolvedFfi,
+    DiagnosticCategory::ArityMismatch,
+    DiagnosticCategory::TypeAnnotation,
+    DiagnosticCategory::Inheritance,
+    DiagnosticCategory::Sendability,
+    DiagnosticCategory::NativeDeclarationLocation,
+    DiagnosticCategory::FileClassNameMismatch,
+    DiagnosticCategory::DefiniteAssignment,
+    DiagnosticCategory::UnguardedLateRead,
+    DiagnosticCategory::MatchArmBlock,
+    DiagnosticCategory::ClassMethodProcessResource,
+    DiagnosticCategory::ActorStateAbroad,
+    DiagnosticCategory::FfiNestedString,
+    DiagnosticCategory::BinaryStringCompare,
+    DiagnosticCategory::CascadeDropsUpdate,
+    DiagnosticCategory::DiscardedUpdate,
+    DiagnosticCategory::HandleInfoNoCatchAll,
+    DiagnosticCategory::NarrowingCast,
 ];
 
 /// Categories that are **off unless a `[diagnostics]` entry enables them**
@@ -190,20 +166,25 @@ pub fn drop_default_off_diagnostics(diagnostics: &mut Vec<Diagnostic>, table: &D
     });
 }
 
+/// The `[diagnostics]` keys and their categories, in [`DIAGNOSTIC_CATEGORY_ORDER`].
+fn diagnostic_category_table() -> impl Iterator<Item = (&'static str, DiagnosticCategory)> {
+    DIAGNOSTIC_CATEGORY_ORDER
+        .iter()
+        .filter_map(|&c| c.config_key().map(|k| (k, c)))
+}
+
 /// Maps a `[diagnostics]` table key (kebab-case) to its [`DiagnosticCategory`].
 fn diagnostic_category_from_kebab(key: &str) -> Option<DiagnosticCategory> {
-    DIAGNOSTIC_CATEGORY_TABLE
-        .iter()
+    diagnostic_category_table()
         .find(|(k, _)| *k == key)
-        .map(|(_, category)| *category)
+        .map(|(_, category)| category)
 }
 
 /// All valid `[diagnostics]` table keys, comma-separated, in table order —
 /// for the "expected one of ..." error message on an unrecognised key.
 fn diagnostic_category_keys() -> String {
-    DIAGNOSTIC_CATEGORY_TABLE
-        .iter()
-        .map(|(k, _)| *k)
+    diagnostic_category_table()
+        .map(|(k, _)| k)
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -1092,81 +1073,7 @@ fn apply_expect_directives_impl(
 /// `Object`, so any method call on the result produces a DNU hint — but the
 /// suppression applies unconditionally whenever `@expect type` is written.
 fn category_matches(expect_cat: ExpectCategory, diag_cat: Option<DiagnosticCategory>) -> bool {
-    expect_cat == ExpectCategory::All
-        || matches!(
-            (expect_cat, diag_cat),
-            // @expect type also covers method-not-found (Dnu) hints so that
-            // callers can use a single annotation for all type-related suppressions.
-            // @expect type also covers missing type-annotation warnings
-            // (TypeAnnotation) for backward compatibility.
-            (
-                ExpectCategory::Dnu | ExpectCategory::Type,
-                Some(DiagnosticCategory::Dnu)
-            ) | (ExpectCategory::Type, Some(DiagnosticCategory::Type))
-                | (
-                    ExpectCategory::Type | ExpectCategory::TypeAnnotation,
-                    Some(DiagnosticCategory::TypeAnnotation)
-                )
-                | (ExpectCategory::Unused, Some(DiagnosticCategory::Unused))
-                | (
-                    ExpectCategory::DeadAssignment,
-                    Some(DiagnosticCategory::DeadAssignment)
-                )
-                | (ExpectCategory::Lint, Some(DiagnosticCategory::Lint))
-                | (ExpectCategory::ActorNew, Some(DiagnosticCategory::ActorNew))
-                | (
-                    ExpectCategory::Visibility,
-                    Some(DiagnosticCategory::Visibility)
-                )
-                | (
-                    ExpectCategory::UnresolvedClass,
-                    Some(DiagnosticCategory::UnresolvedClass)
-                )
-                | (
-                    ExpectCategory::UnresolvedFfi,
-                    Some(DiagnosticCategory::UnresolvedFfi)
-                )
-                | (
-                    ExpectCategory::ArityMismatch,
-                    Some(DiagnosticCategory::ArityMismatch)
-                )
-                | (
-                    ExpectCategory::Inheritance,
-                    Some(DiagnosticCategory::Inheritance)
-                )
-                | (
-                    ExpectCategory::Sendability,
-                    Some(DiagnosticCategory::Sendability)
-                )
-                | (
-                    ExpectCategory::MatchArmBlock,
-                    Some(DiagnosticCategory::MatchArmBlock)
-                )
-                | (
-                    ExpectCategory::ClassMethodProcessResource,
-                    Some(DiagnosticCategory::ClassMethodProcessResource)
-                )
-                | (
-                    ExpectCategory::ActorStateAbroad,
-                    Some(DiagnosticCategory::ActorStateAbroad)
-                )
-                | (
-                    ExpectCategory::FfiNestedString,
-                    Some(DiagnosticCategory::FfiNestedString)
-                )
-                | (
-                    ExpectCategory::BinaryStringCompare,
-                    Some(DiagnosticCategory::BinaryStringCompare)
-                )
-                | (
-                    ExpectCategory::CascadeDropsUpdate,
-                    Some(DiagnosticCategory::CascadeDropsUpdate)
-                )
-                | (
-                    ExpectCategory::DiscardedUpdate,
-                    Some(DiagnosticCategory::DiscardedUpdate)
-                )
-        )
+    expect_cat == ExpectCategory::All || diag_cat.is_some_and(|c| c.is_covered_by(expect_cat))
 }
 
 /// Collects the `@expect` directives that sit directly in the statement list
@@ -1431,7 +1338,7 @@ narrowing-cast = "lint"
 "#;
         let value: toml::Value = toml::from_str(toml_str).unwrap();
         let table = parse_diagnostics_table(Some(&value)).unwrap();
-        assert_eq!(table.len(), DIAGNOSTIC_CATEGORY_TABLE.len());
+        assert_eq!(table.len(), DIAGNOSTIC_CATEGORY_ORDER.len());
         assert_eq!(
             table[&DiagnosticCategory::Dnu],
             DiagnosticSeverityOverride::Hint
@@ -1447,24 +1354,37 @@ narrowing-cast = "lint"
     }
 
     #[test]
+    fn diagnostic_category_order_covers_every_configurable_category() {
+        let mut ordered: Vec<_> = DIAGNOSTIC_CATEGORY_ORDER.to_vec();
+        ordered.sort_unstable();
+        let mut configurable: Vec<_> = DiagnosticCategory::ALL
+            .iter()
+            .copied()
+            .filter(|c| c.config_key().is_some())
+            .collect();
+        configurable.sort_unstable();
+        assert_eq!(ordered, configurable);
+    }
+
+    #[test]
     fn diagnostic_category_table_keys_name_their_category() {
         // Each `[diagnostics]` key spells its category's variant name
         // (hyphens dropped, case-folded), and no key or category repeats —
         // so a new row can't silently point a key at the wrong category.
         let mut keys = std::collections::BTreeSet::new();
         let mut categories = std::collections::BTreeSet::new();
-        for (key, category) in DIAGNOSTIC_CATEGORY_TABLE {
+        for (key, category) in diagnostic_category_table() {
             assert_eq!(
                 key.replace('-', ""),
                 format!("{category:?}").to_lowercase(),
                 "key `{key}` does not spell {category:?}"
             );
-            assert!(keys.insert(*key), "duplicate key `{key}`");
+            assert!(keys.insert(key), "duplicate key `{key}`");
             assert!(
-                categories.insert(*category),
+                categories.insert(category),
                 "duplicate category {category:?}"
             );
-            assert_eq!(diagnostic_category_from_kebab(key), Some(*category));
+            assert_eq!(diagnostic_category_from_kebab(key), Some(category));
         }
     }
 
@@ -2288,23 +2208,6 @@ dnu = "error"
     }
 
     // ── BT-5725: `@expect` never removes an error ──────────────────────────
-
-    /// `ExpectCategory::ALL` / `DiagnosticCategory::ALL` list every variant,
-    /// each at its (exhaustively matched) ordinal.
-    #[test]
-    fn all_lists_every_variant() {
-        fn check<T: Copy + std::fmt::Debug>(all: &[T], ordinal: impl Fn(T) -> usize) {
-            let mut ords: Vec<usize> = all.iter().map(|c| ordinal(*c)).collect();
-            for (i, c) in all.iter().enumerate() {
-                assert_eq!(ordinal(*c), i, "{c:?} is not at its ordinal");
-            }
-            ords.sort_unstable();
-            ords.dedup();
-            assert_eq!(ords, (0..all.len()).collect::<Vec<_>>());
-        }
-        check(ExpectCategory::ALL, ExpectCategory::ordinal);
-        check(DiagnosticCategory::ALL, DiagnosticCategory::ordinal);
-    }
 
     /// Every diagnostic category, plus none.
     fn all_diagnostic_categories() -> Vec<Option<DiagnosticCategory>> {

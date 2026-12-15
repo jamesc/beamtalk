@@ -222,7 +222,7 @@ fn argument_mismatch_on_alias_typed_parameter_names_the_alias() {
     // check) absorbed *every* argument against a bare alias-typed parameter
     // as compatible, so the mismatch branch this test targets never ran
     // end-to-end. Resolving `expected_ty` to its
-    // structural expansion (`resolve_alias_structural`) before it ever
+    // structural expansion (`expand_alias_structural`) before it ever
     // reaches `is_type_compatible`, so the scenario is now also reachable
     // through the full pipeline — see
     // `argument_of_an_invalid_alias_member_type_is_flagged` below for that
@@ -321,7 +321,7 @@ fn field_assignment_of_a_valid_alias_member_is_not_flagged() {
     // with an alias-typed field, including values that ARE valid members of
     // the alias (like `#transient` here). Resolving
     // the declared field type to its structural expansion
-    // (`resolve_alias_structural`) before it reaches `is_assignable_to` means
+    // (`expand_alias_structural`) before it reaches `is_assignable_to` means
     // a valid member does not produce a false "Type mismatch" warning.
     //
     // `just build-stdlib` hit this exact false

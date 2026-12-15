@@ -235,6 +235,7 @@ impl FileWalker {
     }
 
     /// Preset for collecting `.btscript` test files.
+    #[cfg(test)]
     pub fn btscript_files() -> Self {
         Self::new().extensions(&["btscript"])
     }

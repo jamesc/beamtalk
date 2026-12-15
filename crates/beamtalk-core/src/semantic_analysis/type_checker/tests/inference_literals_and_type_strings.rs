@@ -102,7 +102,7 @@ fn infer_literal_string() {
 fn infer_literal_symbol() {
     assert_eq!(
         TypeChecker::infer_literal(&Literal::Symbol("ok".into())),
-        InferredType::known("#ok")
+        InferredType::singleton("ok")
     );
 }
 
@@ -232,7 +232,7 @@ fn resolve_singleton_type_annotation() {
     };
     assert_eq!(
         TypeChecker::resolve_type_annotation(&ann),
-        InferredType::known("#north")
+        InferredType::singleton("north")
     );
 }
 
@@ -356,8 +356,8 @@ fn resolve_type_string_expands_alias_from_registry() {
     match result {
         InferredType::Union { members, .. } => {
             assert_eq!(members.len(), 2);
-            assert!(members.contains(&InferredType::known("#permanent")));
-            assert!(members.contains(&InferredType::known("#temporary")));
+            assert!(members.contains(&InferredType::singleton("permanent")));
+            assert!(members.contains(&InferredType::singleton("temporary")));
         }
         other => panic!("Expected Union (alias expansion), got {other:?}"),
     }
@@ -412,8 +412,8 @@ fn resolve_narrowing_variable_type_expands_alias_for_self_field() {
     match result {
         InferredType::Union { members, .. } => {
             assert_eq!(members.len(), 2);
-            assert!(members.contains(&InferredType::known("#permanent")));
-            assert!(members.contains(&InferredType::known("#temporary")));
+            assert!(members.contains(&InferredType::singleton("permanent")));
+            assert!(members.contains(&InferredType::singleton("temporary")));
         }
         other => panic!("Expected Union (alias expansion), got {other:?}"),
     }
