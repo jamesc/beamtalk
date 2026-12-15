@@ -4,8 +4,8 @@
 ## Type Annotations
 
 Beamtalk uses **gradual typing**: annotations are optional. Unannotated code
-runs without type errors. Adding annotations enables tooling (IDE hints,
-docs, future type checking) but never breaks existing code.
+runs without type errors. Adding annotations lets the compiler check them and
+drives tooling (IDE hints, docs), but never breaks existing code.
 
 Syntax:
 
@@ -19,9 +19,9 @@ The `::` delimiter was chosen because `:` alone is ambiguous in Smalltalk
 keyword syntax (it's the selector delimiter). Double-colon is borrowed from
 Haskell where it means "has type".
 
-> Note: Type annotations are currently parsed and stored in the AST, but
-> type checking is not yet enforced at compile time. They serve as
-> documentation and will drive future tooling.
+> Note: The compiler type-checks annotations and reports a mismatch as a
+> **warning**, never an error (chapter 27 covers the checker). Annotations
+> have no effect at runtime.
 
 ## Method parameter annotations
 
@@ -99,8 +99,9 @@ Any user class name works — these are resolved at class load time.
 ## Typed classes — the `typed` keyword
 
 Prefix your class declaration with `typed` to declare it as a typed class.
-This enables the compiler to verify annotation syntax and store type
-metadata for tooling.
+This opts the class into thorough checking: the compiler also warns about
+missing parameter, return and slot annotations, and about expressions it can
+only infer as `Dynamic`.
 
 ### A typed value class
 
@@ -156,15 +157,14 @@ typed Actor subclass: Ch15TypedCounter
 
 | Aspect | `Object subclass:` | `typed Object subclass:` |
 |--------|---------------------|--------------------------|
-| Annotations | Optional, ignored | Optional, stored as metadata |
+| Annotations | Optional; checked, mismatches warn | Expected; checked, mismatches warn |
+| Missing annotations | Fine | Warning |
 | Runtime behavior | Identical | Identical |
-| Tooling | None | IDE hints, generated docs |
-| Future checking | Not eligible | Opt-in type checking |
 
 ## Practical examples (runnable)
 
-Since annotations are ignored at runtime in the current implementation,
-these examples run identically to unannotated versions.
+Since annotations are ignored at runtime, these examples run identically to
+unannotated versions.
 We assert on behaviour, not on the annotations themselves.
 
 ```beamtalk
@@ -174,12 +174,12 @@ We assert on behaviour, not on the annotations themselves.
 
 ## Why bother with annotations?
 
-Even without enforcement, annotations give you:
+Annotations never stop code from compiling or running, and they give you:
 
 1. **Documentation** — readers know what types are expected
 2. **IDE tooling** — hover types, autocomplete (when LSP supports it)
 3. **Generated docs** — `beamtalk doc` includes types in HTML output
-4. **Future checking** — the type checker can be enabled incrementally
+4. **Checking** — the compiler warns where a call does not fit the annotation
 
 The philosophy: "Annotate what you know, leave unknown things unannotated."
 Don't annotate everything for the sake of it — annotate public APIs and
@@ -210,8 +210,8 @@ typed Actor subclass: ...      — typed actor
 - Union: `-> Integer | String`
 - Special: `-> Self`, `-> Nil`
 
-Annotations are optional and currently informational.
-Type checking is planned for a future release.
+Annotations are optional. The compiler checks them and reports mismatches as
+warnings; at runtime they have no effect.
 
 ## Exercises
 
@@ -232,7 +232,7 @@ add: a :: Integer to: b :: Integer -> Integer =>
 - `::` means "has type", `->` means "returns"
 </details>
 
-**2. Typed class.** Write a `typed Object subclass: Temperature` with a
+**2. Typed class.** Write a `typed Value subclass: Temperature` with a
 `degrees :: Float` slot and a `isFreezing -> Boolean` method that checks if
 degrees is below 0.
 
@@ -245,8 +245,8 @@ typed Value subclass: Temperature
   isFreezing -> Boolean => self.degrees < 0
 ```
 
-The `typed` keyword enables type metadata storage. Annotations are currently
-informational — they don't enforce types at runtime.
+The `typed` keyword asks for every slot and method to be annotated. A
+mismatch is a compile-time warning; nothing is enforced at runtime.
 </details>
 
 **3. When to annotate.** What's the practical difference between
@@ -256,8 +256,9 @@ choose one over the other?
 <details>
 <summary>Hint</summary>
 
-Both behave identically at runtime. `typed` stores annotation metadata for
-IDE tooling, generated docs (`beamtalk doc`), and future type checking.
+Both behave identically at runtime, and the annotations you write are checked
+in both. `typed` adds warnings for missing annotations and for expressions the
+checker can only infer as `Dynamic`, so the whole class stays checked.
 Choose `typed` for public APIs and libraries. Plain classes are fine for
 scripts, tests, and internal code where documentation overhead isn't worth it.
 </details>
