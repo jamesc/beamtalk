@@ -487,7 +487,7 @@ constant_value_cases({Kind, V1, V2}) ->
                 Key = {constant_value, V1, M, class_testSelf, T},
                 try
                     ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target(Name, Key, testSelf)),
-                    %% `put_class_method` (ADR 0084 runtime fun).
+                    %% a runtime fun (ADR 0084).
                     ok = beamtalk_test_class_row:install_class_fun(
                         Pid, testSelf, fun(_ClassSelf) -> from_runtime_fun end
                     ),

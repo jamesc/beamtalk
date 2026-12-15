@@ -352,7 +352,7 @@ inherited_object_send_makes_no_xref_call() ->
     end.
 
 runtime_method_changes_are_seen_by_next_send() ->
-    %% The dispatch-time lookup is memoised; put_method (publish_reflection ->
+    %% The dispatch-time lookup is memoised; installing a fun (publish_reflection ->
     %% put_method_records/3) must invalidate it.
     Pid = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, 'Object')),
     Self = #{'$beamtalk_class' => ?MODULE_LESS},

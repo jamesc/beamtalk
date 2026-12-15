@@ -35,7 +35,7 @@ setup() ->
 -doc """
 `setup/0` plus the scaffolding needed to start real class gen_server
 processes (the cache tests exercise class registration/hot-reload/
-put_method/removal, which `setup/0` alone doesn't need). Mirrors
+fun installs/removal, which `setup/0` alone doesn't need). Mirrors
 `beamtalk_object_class_tests:setup/0`.
 """.
 rt_setup() ->
@@ -512,7 +512,7 @@ conforms_to_invalidated_by_update_class_test() ->
     ),
     beamtalk_test_class_teardown:stop_class_process(Pid).
 
--doc "put_method/4 (instance-side hot patch) must invalidate a stale cached `false`.".
+-doc "Installing an instance-side fun must invalidate a stale cached `false`.".
 conforms_to_invalidated_by_put_method_test() ->
     rt_setup(),
     ok = beamtalk_protocol_registry:register_protocol(#{
@@ -537,7 +537,7 @@ conforms_to_invalidated_by_put_method_test() ->
     ),
     beamtalk_test_class_teardown:stop_class_process(Pid).
 
--doc "put_class_method/4 (class-side hot patch) must invalidate a stale cached `false`.".
+-doc "Installing a class-side fun must invalidate a stale cached `false`.".
 conforms_to_invalidated_by_put_class_method_test() ->
     rt_setup(),
     ok = beamtalk_protocol_registry:register_protocol(#{

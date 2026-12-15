@@ -1492,7 +1492,7 @@ test_self_instantiation_spawn_branch() ->
 runtime_class_method_fun_test_() ->
     {foreach, fun setup_minimal/0, fun teardown_pids/1, [
         {"register-time class-method fun is callable", fun test_runtime_fun_callable/0},
-        {"live put_class_method installs a callable class-method fun",
+        {"a reloaded class-method fun installs a callable class-method fun",
             fun test_put_class_method_live/0},
         {"subclass dispatches an inherited runtime class method via the store",
             fun test_inherited_runtime_class_method/0},
@@ -1524,7 +1524,7 @@ test_runtime_fun_callable() ->
         ?assertEqual(3, beamtalk_class_dispatch:class_send(Pid, 'add:', [2]))
     end).
 
-%% put_class_method/3 installs a class-method fun on a live class object.
+%% A reloaded class-method fun installs a class-method fun on a live class object.
 test_put_class_method_live() ->
     ClassName = 'BT2266LivePut',
     ClassInfo = #{

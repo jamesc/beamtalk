@@ -1693,7 +1693,7 @@ crash_recovery_restart_group() ->
             Selectors = beamtalk_object_class:local_instance_methods(Pid),
             ?assertEqual(['bar:', 'foo'], lists:sort(Selectors))
         end),
-        %% put_method/3 (3-arity variant) delegates to /4 with empty source (0% → covered).
+        %% Installing a fun without a source records an empty source.
         ?_test(begin
             ClassInfo = #{
                 name => 'BT1982PutMethod3',

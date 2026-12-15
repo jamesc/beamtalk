@@ -351,7 +351,7 @@ stale_verdict_warning_test_() ->
                 [beamtalk_test_proc:stop(P) || P <- [Child, Parent]]
             end
         end},
-        {"put_class_method installing new: warns naming the stale subclass", fun() ->
+        {"installing a class-side new: fun warns naming the stale subclass", fun() ->
             Parent = beamtalk_test_class:start(
                 'BT4126PutParent', class_info(#{class_method_info => #{}})
             ),
@@ -389,7 +389,7 @@ stale_verdict_warning_test_() ->
         {"class-method changes leave no stale static verdict to warn about", fun() ->
             %% BT-4301: every static class-method call site is guarded by
             %% `direct_call_ok/2` (ADR 0142 §2), which a runtime fun turns
-            %% off, so nothing is baked that a reload or `put_class_method`
+            %% off, so nothing is baked that a reload or a runtime fun
             %% could strand: the BT-4126 class-method warning is gone.
             Info = #{'x:y:' => #{arity => 2}, 'make' => #{arity => 0}},
             Pid = beamtalk_test_class:start(
@@ -727,7 +727,7 @@ static_new_key_test_() ->
                 beamtalk_test_proc:stop(Pid)
             end
         end},
-        {"a runtime new fun (put_class_method) erases the key and is honoured", fun() ->
+        {"a runtime new fun erases the key and is honoured", fun() ->
             Name = 'BT4409FunNew',
             Pid = beamtalk_test_class:start(Name, class_info(#{direct_constructors => [new]})),
             try
