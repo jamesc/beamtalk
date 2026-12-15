@@ -135,6 +135,9 @@ pub struct ParameterDefinition {
     pub name: Identifier,
     /// Optional type annotation (e.g., `Integer` in `amount: Integer`).
     pub type_annotation: Option<TypeAnnotation>,
+    /// The header was malformed and already reported (e.g. a single-colon
+    /// type). The name is real, but no "unused parameter" warning follows.
+    pub recovered: bool,
 }
 
 impl ParameterDefinition {
@@ -144,6 +147,7 @@ impl ParameterDefinition {
         Self {
             name,
             type_annotation: None,
+            recovered: false,
         }
     }
 
@@ -153,6 +157,7 @@ impl ParameterDefinition {
         Self {
             name,
             type_annotation: Some(type_annotation),
+            recovered: false,
         }
     }
 
@@ -432,20 +437,8 @@ impl MethodDefinition {
         span: Span,
     ) -> Self {
         Self {
-            selector,
-            parameters,
-            body,
             return_type: Some(return_type),
-            unchecked_params: Vec::new(),
-            is_sealed: false,
-            is_internal: false,
-            is_class_method: false,
-            expect: None,
-            comments: CommentAttachment::default(),
-            doc_comment: None,
-            pipeline_sends: super::PipelineSends::default(),
-            literal_comments: super::LiteralComments::default(),
-            span,
+            ..Self::new(selector, parameters, body, span)
         }
     }
 
@@ -460,20 +453,11 @@ impl MethodDefinition {
         span: Span,
     ) -> Self {
         Self {
-            selector,
-            parameters,
-            body,
             return_type,
-            unchecked_params: Vec::new(),
             is_sealed: modifiers.is_sealed,
             is_internal: modifiers.is_internal,
             is_class_method: modifiers.is_class_method,
-            expect: None,
-            comments: CommentAttachment::default(),
-            doc_comment: None,
-            pipeline_sends: super::PipelineSends::default(),
-            literal_comments: super::LiteralComments::default(),
-            span,
+            ..Self::new(selector, parameters, body, span)
         }
     }
 }

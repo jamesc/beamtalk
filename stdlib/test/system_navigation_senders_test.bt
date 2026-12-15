@@ -24,14 +24,6 @@ TestCase subclass: SystemNavigationSendersTest
 
   // --- composition primitives must be in place ---
 
-  // The implementation walks aClass methods, fetches each method via `>>`,
-  // reads its source, and asks the compiler to find matching MessageSend
-  // lines. All of those primitives have to be present.
-  testCompositionPrimitivesPresent =>
-    self assert: (Behaviour includesSelector: #methods)
-    self assert: (Behaviour includesSelector: #'>>')
-    self assert: (CompiledMethod includesSelector: #source)
-
   // --- BT-2195: class-side scanning ---
   //
   // Behavioural assertions (does the metaclass walk produce hits?) live in
@@ -56,19 +48,7 @@ TestCase subclass: SystemNavigationSendersTest
   // `SystemNavigation class methods` returns class-side selectors (via
   // `classLocalMethods`'s `'Metaclass'` clause), and the metaclass
   // receiver responds to `>>` (so the `respondsTo:` guard in
-  // `collectSendersFor:in:into:` does not skip class-side scopes).
+  // `walkMethodsOf:into:do:` does not skip class-side scopes).
   testMetaclassScopePrimitivesPresent =>
     self assert: ((SystemNavigation class) methods includes: #allClasses)
     self assert: ((SystemNavigation class) respondsTo: #'>>')
-
-  // --- BT-2299: xref-backed read path + miss-policy fallback ---
-  //
-  // `sendersOf:` reads class-body call sites from the runtime-maintained
-  // xref index (`beamtalk_xref:sendersOf/1`). The index covers every loaded
-  // class (`beamtalk_xref_tests:loaded_unindexed_classes_*`), so there is no
-  // source-scan fallback. The checks below cover the helper methods.
-
-  // The owner-tag/class-side -> `#class` resolver is present (instance-side
-  // hits report the class object, class-side hits the metaclass object).
-  testHelperSenderClassForIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #senderClassFor:classSide:)

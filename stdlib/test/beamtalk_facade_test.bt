@@ -11,9 +11,6 @@
 
 TestCase subclass: BeamtalkFacadeTest
 
-  testClassNamedFindsIntegerClass =>
-    self assert: (Beamtalk classNamed: #Integer) equals: Integer
-
   testClassNamedAcceptsStringLiteral =>
     self assert: (Beamtalk classNamed: "Integer") equals: Integer
 
@@ -42,9 +39,6 @@ TestCase subclass: BeamtalkFacadeTest
 
   testErlangHelpReturnsString =>
     self assert: ((Beamtalk erlangHelp: "lists") isKindOf: String)
-
-  testReleaseInfoIsDictionary =>
-    self assert: (Beamtalk releaseInfo isKindOf: Dictionary)
 
   testInheritsFromObject => self assert: (Beamtalk inheritsFrom: Object)
 

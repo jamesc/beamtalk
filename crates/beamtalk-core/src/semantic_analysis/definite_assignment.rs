@@ -138,11 +138,11 @@ pub fn is_nilable_type_annotation(annotation: &TypeAnnotation, aliases: &AliasRe
 /// `TypeAnnotation::type_name` rendered at the declaring file's compile
 /// time). Parses `name` via [`DeclaredType::parse`] before resolving, so it
 /// shares the exact same alias/set-operator handling as the AST-sourced
-/// path; only bare union/generic/singleton/self shapes parse back
-/// structurally (`DeclaredType::parse`'s documented grammar — no `&`/`\`
-/// support), so a stored `&`/`\` string degrades to an opaque non-nilable
-/// class name, matching that parser's existing "unparsed string becomes a
-/// nominal class name" fallback.
+/// path; `DeclaredType::parse` reads `&` and `\` structurally (ADR 0161 step
+/// 3e), so a stored `A & B` or `A \ B` string is the intersection or
+/// difference it spells, and only text no grammar reads (malformed, or a
+/// chain mixing `&` and `\` without parentheses) degrades to an opaque
+/// non-nilable class name.
 #[must_use]
 pub fn is_nilable_type_name(name: &str, aliases: &AliasRegistry) -> bool {
     is_nilable_declared_type(&DeclaredType::parse(name), aliases)
@@ -260,7 +260,10 @@ fn inferred_admits_nil(
         }
         InferredType::Dynamic(_) => dynamic_admits_nil,
         // A map shape (ADR 0147) is a dictionary, never `nil`.
-        InferredType::Meta { .. }
+        // Unknown names admit nothing, and a type variable is unknown here.
+        InferredType::TypeVar { .. }
+        | InferredType::Singleton { .. }
+        | InferredType::Meta { .. }
         | InferredType::ProtocolMeta { .. }
         | InferredType::Shape { .. }
         | InferredType::Never => false,

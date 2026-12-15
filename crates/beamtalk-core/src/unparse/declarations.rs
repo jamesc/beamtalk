@@ -11,9 +11,10 @@ use super::{
     ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind, StandaloneMethodDefinition,
     StateDeclaration, TypeAliasDefinition, break_, concat, docvec, group, join_docs,
     leading_ends_with_orphaned_doc_comment, leaf, line, nest, nil, unparse_comment,
-    unparse_comment_attachment_leading, unparse_expression, unparse_expression_statement,
-    unparse_literal, unparse_literal_at, unparse_method_display_signature_doc,
-    unparse_method_signature_doc_with, unparse_selector_and_params, unparse_type_annotation,
+    unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
+    unparse_expression_statement, unparse_literal, unparse_literal_at,
+    unparse_method_display_signature_doc, unparse_method_signature_doc_with,
+    unparse_selector_and_params, unparse_type_annotation, unparse_type_annotation_wrapping,
     value_with_separator,
 };
 
@@ -174,14 +175,7 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
 
     // Doc comment — emit `///` for empty lines (no trailing space)
     if let Some(doc) = &class.doc_comment {
-        for line_text in doc.lines() {
-            if line_text.is_empty() {
-                docs.push(Document::Str("///"));
-            } else {
-                docs.push(docvec!["/// ", leaf::raw_text(line_text)]);
-            }
-            docs.push(line());
-        }
+        docs.extend(unparse_doc_comment(doc, 0));
     }
 
     // Class header: `Superclass subclass: ClassName`
@@ -312,7 +306,12 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
     // State declarations — use nest(2, ...) so that leading comments and
     // doc-comment lines inside the declaration are also indented at column 2,
     // matching the `line()` inside nest() pattern used for instance methods.
-    for state in &class.state {
+    for (i, state) in class.state.iter().enumerate() {
+        // `next` (BT-6310) keeps one blank line between groups of
+        // declarations; several blank lines collapse to one.
+        if i > 0 && layout() == Layout::Next && state.comments.leading_blank_line {
+            docs.push(line());
+        }
         docs.push(nest(2, docvec![line(), unparse_state_declaration(state)]));
     }
 
@@ -406,14 +405,7 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
 
     // Doc comment
     if let Some(doc) = &type_alias.doc_comment {
-        for line_text in doc.lines() {
-            if line_text.is_empty() {
-                docs.push(Document::Str("///"));
-            } else {
-                docs.push(docvec!["/// ", leaf::raw_text(line_text)]);
-            }
-            docs.push(line());
-        }
+        docs.extend(unparse_doc_comment(doc, 0));
     }
 
     // `(internal )?type Name = <TypeAnnotation>`
@@ -427,7 +419,7 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
         "type ",
         leaf::ident(&type_alias.name.name),
         " = ",
-        unparse_type_annotation(&type_alias.annotation),
+        unparse_type_annotation_wrapping(&type_alias.annotation),
     ];
 
     // Trailing end-of-line comment on the declaration line, e.g.
@@ -467,14 +459,7 @@ fn unparse_protocol_definition(protocol: &ProtocolDefinition) -> Document<'stati
 
     // Doc comment
     if let Some(doc) = &protocol.doc_comment {
-        for line_text in doc.lines() {
-            if line_text.is_empty() {
-                docs.push(Document::Str("///"));
-            } else {
-                docs.push(docvec!["/// ", leaf::raw_text(line_text)]);
-            }
-            docs.push(line());
-        }
+        docs.extend(unparse_doc_comment(doc, 0));
     }
 
     // Protocol header: `Protocol define: Name`
@@ -570,14 +555,7 @@ fn unparse_native_declaration(native: &NativeDeclaration) -> Document<'static> {
 
     // Doc comment
     if let Some(doc) = &native.doc_comment {
-        for line_text in doc.lines() {
-            if line_text.is_empty() {
-                docs.push(Document::Str("///"));
-            } else {
-                docs.push(docvec!["/// ", leaf::raw_text(line_text)]);
-            }
-            docs.push(line());
-        }
+        docs.extend(unparse_doc_comment(doc, 0));
     }
 
     // Header: `declare native: <module>`
@@ -654,14 +632,7 @@ fn unparse_protocol_method_signature(
 
     // Doc comment
     if let Some(doc) = &sig.doc_comment {
-        for line_text in doc.lines() {
-            if line_text.is_empty() {
-                docs.push(Document::Str("///"));
-            } else {
-                docs.push(docvec!["/// ", leaf::raw_text(line_text)]);
-            }
-            docs.push(line());
-        }
+        docs.extend(unparse_doc_comment(doc, 2));
     }
 
     // Optional prefix (e.g. `class `) appears on the signature line, after doc comments
@@ -734,6 +705,9 @@ pub(super) fn unparse_method_definition_inner(
     // Non-doc leading comments (section dividers etc.) — emitted only on the
     // whole-file path; the per-method edit unit excludes them.
     let keep_trailing_gap = emit_leading == EmitLeadingComments::YesKeepingTrailingGap;
+    // A standalone method sits at column 0, a class member at column 2: the
+    // column its doc comment is reflowed at under `next` (BT-6345).
+    let doc_indent = if keep_trailing_gap { 0 } else { 2 };
     let emit_leading = emit_leading != EmitLeadingComments::No;
     if emit_leading {
         docs.extend(unparse_comment_attachment_leading(&method.comments));
@@ -761,14 +735,7 @@ pub(super) fn unparse_method_definition_inner(
         if emit_leading && !method.comments.leading.is_empty() {
             docs.push(line());
         }
-        for line_text in doc.lines() {
-            if line_text.is_empty() {
-                docs.push(Document::Str("///"));
-            } else {
-                docs.push(docvec!["/// ", leaf::raw_text(line_text)]);
-            }
-            docs.push(line());
-        }
+        docs.extend(unparse_doc_comment(doc, doc_indent));
     }
 
     // Emit @expect directive before the method declaration
@@ -937,14 +904,7 @@ pub(crate) fn unparse_state_declaration(state: &StateDeclaration) -> Document<'s
 
     // Doc comment — emit `///` for empty lines (no trailing space)
     if let Some(doc) = &state.doc_comment {
-        for line_text in doc.lines() {
-            if line_text.is_empty() {
-                docs.push(Document::Str("///"));
-            } else {
-                docs.push(docvec!["/// ", leaf::raw_text(line_text)]);
-            }
-            docs.push(line());
-        }
+        docs.extend(unparse_doc_comment(doc, 2));
     }
 
     // Emit @expect directive before the declaration

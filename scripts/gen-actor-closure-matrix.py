@@ -23,6 +23,10 @@ Outputs (checked in):
 """
 
 import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import genfmt  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "stdlib/test/fixtures/closure_matrix_subject.bt"
@@ -329,7 +333,12 @@ def away_cells():
 
 def method_source(name, code):
     lines = [f"  {name} =>"]
-    for line in code:
+    for i, line in enumerate(code):
+        # A `collect:` whose list is dropped (a statement, not the last
+        # expression and not assigned) draws `discarded_update`; the cell
+        # exists to run exactly that statement, so the hint is expected.
+        if line.startswith("#(1, 2, 3) collect:") and i < len(code) - 1:
+            lines.append("    @expect discarded_update")
         # A default-arm cell names an unknown selector: the `dnu` hint is
         # expected (the cell proves what the default arm does at runtime).
         if "noSuchZZZ" in line:
@@ -393,6 +402,7 @@ def main():
             test.append(f"    self should: [c {name}: runner] raise: #{error}")
         test.append(f"    self assert: c n equals: {n}")
     TEST.write_text("\n".join(test) + "\n")
+    genfmt.format_files([FIXTURE, FIXTURE_SUB, TEST])
     print(f"{len(home)} home cells, {len(away)} away cells")
 
 

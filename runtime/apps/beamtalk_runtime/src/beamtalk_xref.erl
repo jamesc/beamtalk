@@ -26,6 +26,13 @@ and reclaims the superseded generation's rows via an async sweep — readers
 filter by `current_gen` throughout, so they never observe a partially-built
 or stale generation.
 
+Restart (BT-6346): the tables have no heir and die with this process. `init/1`
+rebuilds them from the class's xref inputs (ADR 0158), which hold exactly what each class
+published (`method_xref`, `state_var_xref`), so a crash never leaves a loaded
+class unindexed and nothing is repopulated at read time. The rebuild runs inside
+`init/1`, so writers (`gen_server:call`s) queue behind it, and the rows become
+visible all at once when `xref_class_gen` is published (see `init/1`).
+
 Storage layout (all `protected, named_table, {read_concurrency, true}`):
 - `beamtalk_xref_methods` (bag): per-method definitions. ADR 0127 §12 adds a
   `protocol` `provenance` value plus an `origin` field (the protocol name)
@@ -75,11 +82,11 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
     references_to/1,
     referencesTo/1,
     implementors_of/1,
-    implementors_of_bt/1,
+    implementorsOf/1,
     defined_selectors/2,
-    defined_selectors_bt/0,
-    all_sends_bt/0,
-    all_sent_selectors_bt/0,
+    definedSelectors/0,
+    allSends/0,
+    allSentSelectors/0,
     callers_of_native_module/1,
     method_info/3,
     method_origin/3,
@@ -112,6 +119,11 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 %% O(1) reads instead of two full copies of `xref_class_gen` (BT-4071).
 -define(GEN_EPOCH_TABLE, xref_gen_epoch).
 -define(STATE_VARS_TABLE, beamtalk_xref_state_vars).
+
+%% The generation every rebuilt class is published under. A purge-then-register
+%% also restarts a class at gen 1 (`next_gen/1`), so the first write after the
+%% rebuild takes it to 2 and the sweep reclaims these rows like any other.
+-define(REBUILD_GEN, 1).
 
 %% Bound on `read_stable/1` revalidation retries (Phase 4). Converges
 %% in 0-1 retries in practice; the bound only caps spin under a write storm.
@@ -428,8 +440,8 @@ Used by the entry points that re-index a single method (`beamtalk_class_builder`
 `Source` is the method's bare body text; the method-relative definition line is
 1 (the signature is the first source line). When the compiler app is absent or
 `Source` is empty / unparseable, returns an entry with empty `sends` /
-`references` rather than failing — the index degrades gracefully, mirroring the
-miss-policy fallback. `SourceStatus` is the caller-chosen tag (`indexed` for a
+`references` rather than failing — the index degrades gracefully to an entry
+that names the method but records no sends. `SourceStatus` is the caller-chosen tag (`indexed` for a
 sourced patch, `unindexed_runtime_fun` for a sourceless one).
 `Provenance` records which mutation path produced the entry.
 """.
@@ -554,9 +566,9 @@ target_module_atom(_) ->
 Return all sites that send `Selector`. Direct ETS lookup — does not
 go through the gen_server.
 
-Phase 1: no miss-policy fallback. Callers should treat an
-empty result as "no known senders"; the source-scan fallback for
-unloaded / unindexed classes lands with Phase 3.
+There is no fallback here: an empty result means "no known senders". The index
+is complete for every loaded class (D12 of the SystemNavigation design), also
+after a restart of this process, which rebuilds it in `init/1` (BT-6346).
 
 Phase 4: rows are filtered to each owner class's current
 generation. Because `register_class/2` installs under a
@@ -906,32 +918,22 @@ implementors_of(Selector) when is_atom(Selector) ->
     end.
 
 -doc """
-Resolve the implementors of `Selector` with the ADR 0087 miss-policy applied,
-returning the partition `SystemNavigation implementorsOf:` needs.
+The implementors of `Selector` as `impl_row()`s (`#{owner, class_side}`), one per
+loaded class that defines `Selector` on either side. Bound by
+`SystemNavigation implementorsOf:`.
 
-`implementorsOf:` does not parse source — it asks each class which selectors it
-*defines*, which is exactly the methods-table channel. The return map mirrors
-the former `senders_of_bt/1` partition but the indexed rows carry no line / sent-selector data:
-
-- `indexed` — one `impl_row()` (`#{owner, class_side}`) per loaded class that
-  defines `Selector` (instance- or class-side), with **stale rows dropped**
-  (an implementor whose class is no longer loaded is discarded). The BT side
-  maps each row to the class object (instance-side) or the metaclass object
-  (class-side), de-duplicated against the source-scan results.
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes the BT
-  side must check directly via `includesSelector:`. One `xref_miss`
-  `?LOG_WARNING` is emitted per class. See `miss_partition/1` for rationale.
+`implementorsOf:` does not parse source: it asks which classes *define* the
+selector, which is exactly the methods-table channel. Rows whose owner class is
+no longer loaded are dropped (stale). Rows are in the sorted
+`{Class, Side}` order of `implementors_of/1`.
 """.
--spec implementors_of_bt(selector()) ->
-    #{indexed := [impl_row()], fallback_classes := [class_name()]}.
-implementors_of_bt(Selector) when is_atom(Selector) ->
-    {Loaded, FallbackClasses} = miss_partition(implementorsOf),
-    %% Stale-drop: keep only implementors whose class is still loaded.
-    IndexedRows = [
+-spec implementorsOf(selector()) -> [impl_row()].
+implementorsOf(Selector) when is_atom(Selector) ->
+    Loaded = loaded_class_set(),
+    [
         #{owner => Cls, class_side => CS}
      || {Cls, CS} <- implementors_of(Selector), sets:is_element(Cls, Loaded)
-    ],
-    #{indexed => IndexedRows, fallback_classes => FallbackClasses}.
+    ].
 
 -doc """
 Return the selectors defined on `Class` for the given side
@@ -960,141 +962,98 @@ defined_selectors(Class, ClassSide) when is_atom(Class), is_boolean(ClassSide) -
     end.
 
 -doc """
-Return every defined-selector row across the whole index with the ADR 0087
-miss-policy applied, the partition `SystemNavigation selectorsMatching:` needs
-Identical partition shape to the sibling _bt reads above.
+Every defined-selector row across the whole index, as `selector_row()`s
+(`#{owner, class_side, selector}`). Bound by `SystemNavigation selectorsMatching:`,
+which walks the universe of defined selectors and filters by substring BT-side.
 
-Unlike the per-key queries, `selectorsMatching:` walks the *universe* of defined
-selectors and filters by a substring pattern BT-side, so this returns all
-method-table rows rather than a single key's lookup. The return map mirrors the
-other `_bt` reads:
-
-- `indexed` — one `selector_row()` (`#{owner, class_side, selector}`) per
-  method-table row whose owner class is still loaded (**stale rows dropped**).
-  The BT side keeps the selector atoms and applies the lowercase substring
-  filter; the owner / side are carried so de-duplication against the source
-  selectors stays correct.
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes whose
-  selectors the BT side must gather directly from `methods` / `class methods`.
-  One `xref_miss` `?LOG_WARNING` is emitted per class. See `miss_partition/1`.
+Rows whose owner class is no longer loaded, or that survive only in a stale,
+un-swept generation, are dropped. Row order is the ETS bag order.
 """.
--spec defined_selectors_bt() ->
-    #{indexed := [selector_row()], fallback_classes := [class_name()]}.
-defined_selectors_bt() ->
-    {Loaded, FallbackClasses} = miss_partition(selectorsMatching),
-    IndexedRows =
-        case ets:whereis(?METHODS_TABLE) of
-            undefined ->
-                [];
-            _ ->
-                %% Whole-universe walk: pull full {Key, Info} rows (not just the
-                %% key fields) under one stable snapshot so the per-row `gen` is
-                %% available, then project to the selector_row() the BT layer
-                %% consumes. Drop rows whose owner is no longer loaded (stale
-                %% class) or that survive only in a stale, un-swept generation
-                %% (Phase 4) — mirrors `implementors_of/1`, but spans
-                %% every class so each row is filtered against its own class's
-                %% generation in the snapshot.
-                {Snapshot, Rows} = read_stable(all, fun() ->
-                    ets:match_object(?METHODS_TABLE, {{'_', '_', '_'}, '_'})
-                end),
-                [
-                    #{owner => Cls, class_side => CS, selector => Sel}
-                 || {{Cls, CS, Sel}, Info} <- Rows,
-                    sets:is_element(Cls, Loaded),
-                    is_live_gen(Cls, Info, Snapshot)
-                ]
-        end,
-    #{indexed => IndexedRows, fallback_classes => FallbackClasses}.
+-spec definedSelectors() -> [selector_row()].
+definedSelectors() ->
+    case ets:whereis(?METHODS_TABLE) of
+        undefined ->
+            [];
+        _ ->
+            Loaded = loaded_class_set(),
+            %% Full {Key, Info} rows under one stable snapshot so the per-row
+            %% `gen` is available for the current-generation filter.
+            {Snapshot, Rows} = read_stable(all, fun() ->
+                ets:match_object(?METHODS_TABLE, {{'_', '_', '_'}, '_'})
+            end),
+            [
+                #{owner => Cls, class_side => CS, selector => Sel}
+             || {{Cls, CS, Sel}, Info} <- Rows,
+                sets:is_element(Cls, Loaded),
+                is_live_gen(Cls, Info, Snapshot)
+            ]
+    end.
 
 -doc """
-Return every send site across the whole index with the ADR 0087 miss-policy
-applied, the partition `SelectorAudit unimplementedSelectors` needs to
-compute `allSentSelectors − allDefinedSelectors` without re-parsing every method
-(Phase 5).
+Return every send site across the whole index as a flat list of `send_row()`
+(`beamtalk_xref:allSends/0`). `SelectorAudit unimplementedSelectors` groups every send
+by its sent selector and reports the sites of any selector defined nowhere, so
+this returns the whole senders universe (not a single key's lookup).
 
-`unimplementedSelectors` groups *every* send by its sent selector and reports
-the sites of any selector defined nowhere, so this returns the whole senders
-universe (not a single key's lookup). It is the senders-table analogue of
-`defined_selectors_bt/0`. The return map mirrors the other `_bt` reads:
-
-- `indexed` — one `send_row()` per senders-table row whose owner class is still
-  loaded (**stale rows dropped**) and whose `gen` is live (Phase 4).
-  Each row carries the `sent` selector (the table key), the containing method's
-  `owner` / `class_side` / `method` / `line`, and the `recv` tag (mapped to the
-  FFI-facing `#self` / `#super` / `#erlang_ffi` / `#other` spelling) so the BT
-  side can apply the FFI and `doesNotUnderstand:` exclusions exactly as the
-  source-scan path does.
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes the BT
-  side must source-scan for sends. One `xref_miss` `?LOG_WARNING` is emitted per
-  class. See `miss_partition/1` for the full rationale.
+Each row carries the `sent` selector (the table key), the containing method's
+`owner` / `class_side` / `method` / `line`, and the `recv` tag (mapped to the
+`#self` / `#super` / `#erlang_ffi` / `#other` spelling) so the Beamtalk side can
+apply the FFI and `doesNotUnderstand:` exclusions. Rows whose owner class is no
+longer loaded, or whose `gen` is stale, are dropped; the audit re-checks each
+owner's liveness itself, so a class removed after this read is dropped there.
+Rows keep ETS bag order.
 """.
--spec all_sends_bt() ->
-    #{indexed := [send_row()], fallback_classes := [class_name()]}.
-all_sends_bt() ->
-    {Loaded, FallbackClasses} = miss_partition(unimplementedSelectors),
-    IndexedRows =
-        case ets:whereis(?SENDERS_TABLE) of
-            undefined ->
-                [];
-            _ ->
-                %% Whole-universe walk over the senders bag: each row is
-                %% `{SentSelector, Site}`. Pull every row under one stable
-                %% snapshot so the per-site `gen` is available, then keep only
-                %% sites whose owner is still loaded and whose generation is live
-                %% (mirrors `defined_selectors_bt/0`, but over senders).
-                {Snapshot, Rows} = read_stable(all, fun() ->
-                    ets:tab2list(?SENDERS_TABLE)
-                end),
-                [
-                    site_to_send_row(Sent, Site)
-                 || {Sent, Site} <- Rows,
-                    sets:is_element(maps:get(owner, Site), Loaded),
-                    is_live_gen(maps:get(owner, Site), Site, Snapshot)
-                ]
-        end,
-    #{indexed => IndexedRows, fallback_classes => FallbackClasses}.
+-spec allSends() -> [send_row()].
+allSends() ->
+    Loaded = loaded_class_name_set(),
+    case ets:whereis(?SENDERS_TABLE) of
+        undefined ->
+            [];
+        _ ->
+            {Snapshot, Rows} = read_stable(all, fun() ->
+                ets:tab2list(?SENDERS_TABLE)
+            end),
+            [
+                site_to_send_row(Sent, Site)
+             || {Sent, Site} <- Rows,
+                sets:is_element(maps:get(owner, Site), Loaded),
+                is_live_gen(maps:get(owner, Site), Site, Snapshot)
+            ]
+    end.
 
 -doc """
-Return the distinct set of *sent* selectors across the whole index with the ADR
-0087 miss-policy applied, the partition `SelectorAudit unusedSelectors` needs
-to compute `allDefinedSelectors − allSentSelectors` (Phase 5).
+Return the distinct set of *sent* selectors across the whole index
+(`beamtalk_xref:allSentSelectors/0`), the set `SelectorAudit unusedSelectors` needs to
+compute `allDefinedSelectors − allSentSelectors`.
 
-`unusedSelectors` only needs the *set* of selectors that are sent somewhere — it
-does not need the sites — so this projects the senders universe down to the
-distinct sent selectors, dropping Erlang-FFI sends (an `Erlang module …` chain
-carries an Erlang function name, not a Beamtalk selector, and counting it would
-spuriously mark a same-named Beamtalk selector as used — the same exclusion the
-BT source-scan applies). The return map mirrors the other `_bt` reads:
-
-- `indexed` — the distinct sent selectors (FFI sends excluded) drawn from rows
-  whose owner class is still loaded and whose generation is live (**stale rows
-  dropped**).
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes the BT
-  side must source-scan for sends. One `xref_miss` `?LOG_WARNING` is emitted per
-  class. See `miss_partition/1`.
+Erlang-FFI sends are excluded: an `Erlang module …` chain carries an Erlang
+function name, not a Beamtalk selector, and counting it would spuriously mark a
+same-named Beamtalk selector as used. Rows whose owner class is no longer loaded
+or whose generation is stale are dropped.
 """.
--spec all_sent_selectors_bt() ->
-    #{indexed := [selector()], fallback_classes := [class_name()]}.
-all_sent_selectors_bt() ->
-    {Loaded, FallbackClasses} = miss_partition(unusedSelectors),
-    Selectors =
-        case ets:whereis(?SENDERS_TABLE) of
-            undefined ->
-                [];
-            _ ->
-                {Snapshot, Rows} = read_stable(all, fun() ->
-                    ets:tab2list(?SENDERS_TABLE)
-                end),
-                lists:usort([
-                    Sent
-                 || {Sent, Site} <- Rows,
-                    maps:get(recv_kind, Site, other) =/= erlang_ffi,
-                    sets:is_element(maps:get(owner, Site), Loaded),
-                    is_live_gen(maps:get(owner, Site), Site, Snapshot)
-                ])
-        end,
-    #{indexed => Selectors, fallback_classes => FallbackClasses}.
+-spec allSentSelectors() -> [selector()].
+allSentSelectors() ->
+    Loaded = loaded_class_name_set(),
+    case ets:whereis(?SENDERS_TABLE) of
+        undefined ->
+            [];
+        _ ->
+            {Snapshot, Rows} = read_stable(all, fun() ->
+                ets:tab2list(?SENDERS_TABLE)
+            end),
+            lists:usort([
+                Sent
+             || {Sent, Site} <- Rows,
+                maps:get(recv_kind, Site, other) =/= erlang_ffi,
+                sets:is_element(maps:get(owner, Site), Loaded),
+                is_live_gen(maps:get(owner, Site), Site, Snapshot)
+            ])
+    end.
+
+-spec loaded_class_name_set() -> sets:set(class_name()).
+loaded_class_name_set() ->
+    Entries = beamtalk_class_registry:loaded_class_entries(),
+    sets:from_list([Name || {Name, _Pid} <- Entries], [{version, 2}]).
 
 -doc """
 Return the Beamtalk methods that call into native (Erlang) module `Module` via
@@ -1260,46 +1219,24 @@ state_var_line(Class, Name) when is_atom(Class), is_atom(Name) ->
 %%====================================================================
 
 -doc """
-Compute the ADR 0087 miss partition shared by every `_bt` read API:
-the set of loaded class names (for stale-dropping indexed rows) and the list of
-loaded-but-unindexed, method-bearing classes the BT side must fall back to
-source-scanning.
-
-`Query` names the navigation query for the per-class `xref_miss` warning so the
-gap surfaces with the right context (`sendersOf` / `referencesTo` /
-`implementorsOf` / `selectorsMatching`). One warning is emitted per fallback
-class. The method gate (a per-pid `gen_server:call`) runs only for the loaded
-set minus the indexed set, which is empty in steady state — so the cost is
-bounded by the miss count, not the workspace size, exactly as the original
-the former `senders_of_bt/1` partition was.
+The names of the currently loaded classes, from the loaded-class ETS index
+(pure ETS, no per-class messaging). Used to drop rows of classes that are gone.
 """.
--spec miss_partition(atom()) -> {sets:set(class_name()), [class_name()]}.
-miss_partition(Query) ->
-    %% The loaded-class set comes from the fast ETS loaded-class index
-    %% (`beamtalk_class_registry:loaded_class_entries/0`) — a single ETS scan
-    %% plus cheap local `is_process_alive/1` filtering — NOT the old
-    %% `live_class_entries/0` walk that issued one `gen_server:call` per loaded
-    %% class to fetch its name + module. This keeps the shared miss partition
-    %% O(loaded-classes) *pure-ETS*, with no per-class messaging.
-    Entries = beamtalk_class_registry:loaded_class_entries(),
-    Loaded = sets:from_list([Name || {Name, _Pid} <- Entries], [{version, 2}]),
-    Indexed = indexed_class_set(),
-    %% Index miss: loaded, absent from the index, and actually defines methods.
-    %% The `class_defines_methods/1` gate is the only remaining `gen_server:call`,
-    %% and it runs ONLY for the loaded-minus-indexed set, which is empty in
-    %% steady state — so the cost is bounded by the miss count, not the
-    %% workspace size.
-    FallbackClasses = unindexed_method_bearing(Entries, Indexed),
-    lists:foreach(fun(Class) -> log_xref_miss(Class, Query) end, FallbackClasses),
-    {Loaded, FallbackClasses}.
+-spec loaded_class_set() -> sets:set(class_name()).
+loaded_class_set() ->
+    sets:from_list(
+        [Name || {Name, _Pid} <- beamtalk_class_registry:loaded_class_entries()],
+        [{version, 2}]
+    ).
 
 -doc """
 The loaded, method-bearing classes that have no row in the index: the set
-`miss_partition/1` hands the BT side as `fallback_classes`, read without the
+the former `miss_partition/1` handed the BT side as `fallback_classes`, read without the
 per-class `xref_miss` warning. In steady state it is `[]`; a class listed here is
 one the writer did not index (BT-6289, step 0 of the SystemNavigation wrappers
-design), so a navigation query answers for it only through the source-scan
-fallback.
+design), so a navigation query does not see its sends. A restart of this
+process does not add to it: `init/1` rebuilds every indexed class from `beamtalk_class_xref_inputs`
+(BT-6346), so the set is the same before and after a crash.
 
 Step 1 (BT-6292) closed the one known entry, a `ClassBuilder` class built from
 `methods:` (runtime funs, no source text): `beamtalk_class_builder` now emits
@@ -1563,23 +1500,6 @@ recv_kind_to_bt(super_recv) -> super;
 recv_kind_to_bt(erlang_ffi) -> erlang_ffi;
 recv_kind_to_bt(_) -> other.
 
--doc """
-Emit the ADR 0087 miss-policy warning for an index miss on `Class` under the
-navigation query `Query`. A class loaded by the registry but absent from the
-index is a defect (the index should grow atomically with the class registry);
-the warning surfaces the gap so it self-heals at read time rather than hiding.
-""".
--spec log_xref_miss(class_name(), atom()) -> ok.
-log_xref_miss(Class, Query) ->
-    ?LOG_WARNING(#{
-        event => xref_miss,
-        class => Class,
-        query => Query,
-        reason => xref_miss,
-        domain => [beamtalk, runtime]
-    }),
-    ok.
-
 %%====================================================================
 %% gen_server callbacks
 %%====================================================================
@@ -1587,21 +1507,41 @@ log_xref_miss(Class, Query) ->
 init([]) ->
     beamtalk_logging_config:set_domain(runtime),
 
-    %% Create the six ETS tables, owned by this process. Heir is undefined
-    %% per the acceptance criteria — tables die with the process, supervisor
-    %% restart triggers re-population from the next round of register_class/0
-    %% calls (or from miss-policy fallback once Phase 3 lands).
+    %% BT-6346: the index is rebuilt from the classes' xref inputs (ADR 0158) before this
+    %% process finishes `init/1`, so a restart after a crash never leaves a
+    %% loaded class unindexed (D12 of the SystemNavigation design; there is no
+    %% read-time scan to refill it, D11). The rows' inputs are read first, so the
+    %% window in which the tables exist but are not yet complete is only the
+    %% inserts below.
+    Inputs = rebuild_inputs(),
+
+    %% Create the six ETS tables, owned by this process. There is no heir: the
+    %% tables die with the process and the next `init/1` rebuilds them.
+    %%
+    %% Visibility is all-or-nothing, and it is `xref_class_gen` that decides it.
+    %% Every reader drops a row whose `gen` is not its owner's published
+    %% generation, so the data rows below are invisible until `xref_class_gen`
+    %% exists and holds their class. That table is created last and filled by one
+    %% `ets:insert/2` of a list (atomic and isolated), so a reader sees no index
+    %% (the same as before the restart finished) or the whole one, never a part.
+    %% Writers (`register_class/2` and the rest) are `gen_server:call`s, so they
+    %% queue behind `init/1` and cannot interleave with the rebuild.
     BagOpts = [bag, protected, named_table, {read_concurrency, true}],
     SetOpts = [set, protected, named_table, {read_concurrency, true}],
     ?METHODS_TABLE = ets:new(?METHODS_TABLE, BagOpts),
     ?SENDERS_TABLE = ets:new(?SENDERS_TABLE, BagOpts),
     ?REFERENCES_TABLE = ets:new(?REFERENCES_TABLE, BagOpts),
-    ?CLASS_GEN_TABLE = ets:new(?CLASS_GEN_TABLE, SetOpts),
     %% `set`, not `bag` — `register_state_vars/2` replaces a class's
     %% rows outright rather than versioning them, so at most one row per
     %% {Class, Name} ever exists.
     ?STATE_VARS_TABLE = ets:new(?STATE_VARS_TABLE, SetOpts),
     ?GEN_EPOCH_TABLE = new_gen_epoch_table(),
+    Started = erlang:monotonic_time(microsecond),
+    Indexed = rebuild_index(Inputs),
+    ?CLASS_GEN_TABLE = ets:new(?CLASS_GEN_TABLE, SetOpts),
+    ok = bump_gen_epoch(),
+    true = ets:insert(?CLASS_GEN_TABLE, [{Class, ?REBUILD_GEN} || Class <- Indexed]),
+    Elapsed = erlang:monotonic_time(microsecond) - Started,
 
     ?LOG_INFO("xref started", #{
         tables => [
@@ -1611,7 +1551,9 @@ init([]) ->
             ?CLASS_GEN_TABLE,
             ?STATE_VARS_TABLE,
             ?GEN_EPOCH_TABLE
-        ]
+        ],
+        rebuilt_classes => length(Indexed),
+        rebuild_us => Elapsed
     }),
     {ok, #state{}}.
 
@@ -1644,7 +1586,7 @@ handle_call({register_state_vars, Class, StateVarXref}, _From, State) ->
     %% doc): instance variables are never hot-patched one at a time.
     OldNames = [Name || [Name] <- ets:match(?STATE_VARS_TABLE, {{Class, '$1'}, '_'})],
     NewNames = sets:from_list([Name || #{name := Name} <- StateVarXref], [{version, 2}]),
-    Rows = [{{Class, Name}, Line} || #{name := Name, line := Line} <- StateVarXref],
+    Rows = state_var_rows(Class, StateVarXref),
     true = ets:insert(?STATE_VARS_TABLE, Rows),
     [
         ets:delete(?STATE_VARS_TABLE, {Class, Name})
@@ -1682,13 +1624,61 @@ handle_info(_Info, State) ->
 
 terminate(_Reason, _State) ->
     %% ETS tables are owned by this process; they die automatically. The
-    %% supervisor restart brings up fresh empty tables — the miss-policy
-    %% fallback (Phase 3) repopulates them at read time as classes are
-    %% navigated, and subsequent reloads re-bake their rows via register_class.
+    %% supervisor restart runs `init/1`, which rebuilds them from the class
+    %% rows (BT-6346); nothing is repopulated at read time.
     ok.
 
 code_change(OldVsn, State, Extra) ->
     beamtalk_hot_reload:code_change(OldVsn, State, Extra).
+
+%%====================================================================
+%% Internal: rebuild on restart (BT-6346)
+%%====================================================================
+
+-doc """
+The xref inputs of every loaded class, read from `beamtalk_class_xref_inputs`.
+
+The class's xref inputs (`beamtalk_class_metadata:lookup_xref_inputs/1`, ADR 0158)
+are exactly what `beamtalk_class_publish` handed to `register_class/2` and
+`register_state_vars/2` at publish, so replaying them reproduces the index: the
+same lines, class references, synthetic accessors and provenance. A class with no
+method rows is not indexed (as at publish, where `register_xref/2` is a no-op for
+`[]`). The classes are the loaded ones (`loaded_class_entries/0`), so a class whose
+process is dead and waits for its auto-restart is not replayed; its rows come back
+when it restarts and publishes. Missing tables read as an empty node.
+""".
+-spec rebuild_inputs() -> [{class_name(), [method_xref_entry()], [map()]}].
+rebuild_inputs() ->
+    [
+        {Class, MethodXref, StateVarXref}
+     || {Class, _Pid} <- beamtalk_class_registry:loaded_class_entries(),
+        {ok, MethodXref, StateVarXref} <- [beamtalk_class_metadata:lookup_xref_inputs(Class)]
+    ].
+
+-doc """
+Insert every class's rows under generation `?REBUILD_GEN` and return the classes
+that have method rows, i.e. the ones that get an `xref_class_gen` row. The rows
+stay invisible to readers until that table is published (see `init/1`).
+""".
+-spec rebuild_index([{class_name(), [method_xref_entry()], [map()]}]) -> [class_name()].
+rebuild_index(Inputs) ->
+    StateVarRows = lists:append([state_var_rows(C, SV) || {C, _, SV} <- Inputs]),
+    true = ets:insert(?STATE_VARS_TABLE, StateVarRows),
+    lists:foldl(
+        fun
+            ({_Class, [], _}, Acc) ->
+                Acc;
+            ({Class, MethodXref, _}, Acc) ->
+                ok = insert_method_xref_rows(Class, MethodXref, ?REBUILD_GEN),
+                [Class | Acc]
+        end,
+        [],
+        Inputs
+    ).
+
+-spec state_var_rows(class_name(), [map()]) -> [{{class_name(), atom()}, term()}].
+state_var_rows(Class, StateVarXref) ->
+    [{{Class, Name}, Line} || #{name := Name, line := Line} <- StateVarXref].
 
 %%====================================================================
 %% Internal: generation management

@@ -125,6 +125,7 @@ fn set_param_types_resolves_generic_annotation() {
     // Parameter annotated as :: Result(Integer, Error) should be Known("Result")
     // with type_args
     let params = vec![ParameterDefinition {
+        recovered: false,
         name: ident("r"),
         type_annotation: Some(TypeAnnotation::Generic {
             base: ident("Result"),
@@ -141,7 +142,11 @@ fn set_param_types_resolves_generic_annotation() {
         &mut env,
         &params,
         None,
-        &mut type_resolver::ResolutionContext::new(None, &mut std::collections::HashSet::new()),
+        &mut type_resolver::ResolutionContext::new(
+            None,
+            &mut std::collections::HashSet::new(),
+            None,
+        ),
     );
 
     let r_type = env.get_local("r").expect("r should be in env");
@@ -357,8 +362,8 @@ fn constructor_inference_error_infers_e_from_symbol() {
                 type_args[0]
             );
             assert_eq!(
-                type_args[1].as_known().map(EcoString::as_str),
-                Some("#not_found"),
+                type_args[1],
+                InferredType::singleton("not_found"),
                 "E should be inferred as #not_found from symbol literal argument"
             );
         }
@@ -457,8 +462,8 @@ fn constructor_inference_error_flows_to_error_accessor() {
     );
 
     assert_eq!(
-        error_ty.as_known().map(EcoString::as_str),
-        Some("#not_found"),
+        error_ty,
+        InferredType::singleton("not_found"),
         "error on (GenResult error: #not_found) should return #not_found via constructor inference"
     );
 }

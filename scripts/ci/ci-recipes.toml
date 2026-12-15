@@ -42,6 +42,7 @@ verify-threaded-ir = "`ci-changed` runs `test`, whose test-stdlib and test-bunit
 reason = "The recipe is Unix-only (`just_recipes.py unix-only`, bash/escript/npm tooling): on Windows it prints `skipped on Windows (covered by Linux CI)` and Linux CI runs it."
 recipes = [
   "lint-arg-ratchet",
+  "check-generated",
   "lint-banned-patterns",
   "lint-binary-literal-encoding",
   "lint-compiler-made-names",
@@ -81,6 +82,7 @@ recipes = [
   "check-dependabot",
   "check-lint-parity",
   "check-pins",
+  "check-release-binaries",
   "lint",
   "lint-repo",
   "lint-rust",
@@ -92,6 +94,7 @@ recipes = [
   "lint-docs-refs",
   "lint-retired-syntax",
   "lint-env-docs",
+  "lint-duplicate-tests",
   "lint-path-test-modules",
   "fmt-check-beamtalk",
   "fmt-check-elixir",

@@ -258,13 +258,17 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) -> bool {
         match receiver_ty {
-            InferredType::Known { class_name, .. } => {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
                 let resolves_to_object = |class: &str| {
                     hierarchy
                         .find_method(class, THEN_SELECTOR)
                         .is_some_and(|m| m.defined_in.as_str() == WellKnownClass::Object.as_str())
                 };
-                let class = super::method_resolution_class(class_name);
+                // A symbol singleton resolves through `Symbol`.
+                let class = match receiver_ty {
+                    InferredType::Known { class_name, .. } => class_name.as_str(),
+                    _ => "Symbol",
+                };
                 // A known subclass overrides `then:` exactly when some class
                 // below `class` defines its own. Only the (few) classes that
                 // define `then:` locally need their superclass chain walked:
@@ -763,56 +767,18 @@ impl TypeChecker {
         in_abstract_method: bool,
     ) -> InferredType {
         if let Expression::Block(block) = arg {
-            // Block parameters are unannotated in the narrowing context (the
-            // selectors we enter here — ifTrue:/ifFalse:/ifTrue:ifFalse: —
-            // take zero-arity blocks, but be defensive for any future use).
-            let block_param_types: Vec<InferredType> = block
-                .parameters
-                .iter()
-                .map(|_| InferredType::Dynamic(DynamicReason::UnannotatedParam))
-                .collect();
-            let mut block_env = self.block_entry_env(
+            // The one block-checking path: `:: T` parameter annotations are
+            // honoured here exactly as for any other block (BT-6331), and
+            // the result carries the body type as the trailing type arg.
+            self.infer_block_with_typed_params_narrowed(
                 block,
-                &block_param_types,
+                arg.span(),
+                &[],
                 narrowings,
-                env,
                 hierarchy,
+                env,
                 in_abstract_method,
-            );
-            let deferring = std::mem::take(&mut self.defer_block_widening);
-            let epoch_before = self.self_send_epoch;
-            let body_ty =
-                self.infer_stmts(&block.body, hierarchy, &mut block_env, in_abstract_method);
-            self.forget_diverging_block_self_sends(epoch_before, block, &body_ty);
-            self.defer_block_widening = deferring;
-            // BT-4636: a write inside a narrowing arm (`found isNil ifTrue:
-            // [found := e]`) is joined into the enclosing scope too, so it
-            // reaches the method scope through the `do:` block around it.
-            // `before` is read from the un-narrowed `env`.
-            self.widen_outer_locals_written_by_block(block, &block_env, env, deferring);
-            // Build `Block(P1, ..., Pn, R)` so downstream generic inference
-            // (e.g. `infer_method_local_params` matching `Block(R) -> R`) can
-            // recover the block's return type.
-            //
-            // BT-4458: a branch ending in a top-level `^expr` never produces a
-            // local value, so it is `Never` (the `union_of` identity), exactly
-            // as in `infer_block_with_typed_params`.
-            let body_ty = if block_has_return(block) {
-                InferredType::Never
-            } else {
-                body_ty
-            };
-            let mut block_type_args = block_param_types;
-            block_type_args.push(body_ty);
-            let ty = InferredType::Known {
-                class_name: "Block".into(),
-                type_args: block_type_args,
-                provenance: crate::semantic_analysis::type_checker::TypeProvenance::Inferred(
-                    arg.span(),
-                ),
-            };
-            self.type_map.insert(arg.span(), ty.clone());
-            ty
+            )
         } else {
             // Not a block literal — just infer normally
             self.infer_expr(arg, hierarchy, env, in_abstract_method)
@@ -1229,17 +1195,17 @@ impl TypeChecker {
         let mut per_position: Vec<Vec<Vec<InferredType>>> = vec![Vec::new(); arguments.len()];
 
         for member in members {
-            let InferredType::Known {
-                class_name: member_name,
-                type_args,
-                ..
-            } = member
-            else {
-                continue; // Dynamic / other non-Known member: no method to resolve.
+            let (resolve_name, type_args): (&str, &[InferredType]) = match member {
+                InferredType::Known {
+                    class_name,
+                    type_args,
+                    ..
+                } => (class_name, type_args),
+                // A singleton member (`#foo`) resolves through `Symbol`,
+                // mirroring `infer_union_message_send`'s member resolution.
+                InferredType::Singleton { .. } => ("Symbol", &[]),
+                _ => continue, // Dynamic / other non-Known member: no method to resolve.
             };
-            // A singleton member (`#foo`) resolves through `Symbol`,
-            // mirroring `infer_union_message_send`'s member resolution.
-            let resolve_name: &str = super::method_resolution_class(member_name);
             // Nil is expected to be guarded by isNil/notNil checks;
             // it never contributes a block-param resolution here either.
             if WellKnownClass::from_str(resolve_name).is_some_and(WellKnownClass::is_nil_class) {
@@ -1590,6 +1556,7 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn stash_return_position_block_pushdown(
         &mut self,
         method: &crate::ast::MethodDefinition,
+        hierarchy: &ClassHierarchy,
     ) {
         use crate::ast::TypeAnnotation;
         let Some(ann) = &method.return_type else {
@@ -1607,6 +1574,7 @@ impl TypeChecker {
         let expected = type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
             &mut self.referenced_aliases,
+            Some(hierarchy),
         )
         .resolve_type_annotation(
             ann,

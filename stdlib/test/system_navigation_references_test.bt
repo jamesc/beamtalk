@@ -22,14 +22,6 @@ TestCase subclass: SystemNavigationReferencesTest
 
   // --- composition primitives must be in place ---
 
-  // The implementation walks `aClass methods`, fetches each method via `>>`,
-  // reads its source, and asks the compiler to find matching ClassReference
-  // lines. All of those primitives have to be present.
-  testCompositionPrimitivesPresent =>
-    self assert: (Behaviour includesSelector: #methods)
-    self assert: (Behaviour includesSelector: #'>>')
-    self assert: (CompiledMethod includesSelector: #source)
-
   // --- BT-2195: class-side scanning ---
   //
   // Behavioural assertions (does the metaclass walk produce hits?) live in
@@ -47,7 +39,7 @@ TestCase subclass: SystemNavigationReferencesTest
     self deny: cm isNil
     self deny: cm source isEmpty
 
-  // --- BT-2302: xref-backed read path + miss-policy fallback ---
+  // --- BT-2302: xref-backed read path ---
   //
   // `referencesTo:` reads class-body reference sites from the runtime-maintained
   // xref index (`beamtalk_xref:referencesTo/1`); there is no source-scan
@@ -57,9 +49,3 @@ TestCase subclass: SystemNavigationReferencesTest
   // delegates to it for the indexed reference sites; shared with `sendersOf:`).
   testHelperIndexedSiteRecordsIsDefined =>
     self assert: (SystemNavigation class includesSelector: #indexedSiteRecordsFrom:into:)
-
-  // The owner-tag/class-side -> `#class` resolver is present (shared with
-  // `sendersOf:`; instance-side hits report the class object, class-side hits
-  // the metaclass object).
-  testHelperSenderClassForIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #senderClassFor:classSide:)

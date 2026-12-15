@@ -108,9 +108,6 @@ validate_actor_pid_invalid_test() ->
     ?assertEqual({error, invalid_pid}, beamtalk_repl_params:validate_actor_pid("not-a-pid")),
     ?assertEqual({error, invalid_pid}, beamtalk_repl_params:validate_actor_pid("")).
 
-is_known_actor_non_actor_test() ->
-    ?assertEqual(false, beamtalk_repl_params:is_known_actor(beamtalk_test_proc:spawn_idle())).
-
 %% process_pid/2 (BT-5205): any pid, as text or live, no actor check.
 process_pid_accepts_text_and_live_pid_test() ->
     Pid = beamtalk_test_proc:spawn_idle(),

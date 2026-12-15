@@ -38,10 +38,12 @@ impl TypeChecker {
         env: &TypeEnv,
     ) -> Option<(EcoString, crate::source_analysis::Span)> {
         // Only track origin for generic type params (single uppercase letter)
-        let type_name = ty.as_known()?;
-        if !crate::semantic_analysis::type_checker::is_generic_type_param(type_name) {
+        let InferredType::TypeVar {
+            name: type_name, ..
+        } = ty
+        else {
             return None;
-        }
+        };
 
         // Extract the message send details
         if let Expression::MessageSend {
@@ -101,8 +103,8 @@ impl TypeChecker {
     /// spelling `P class`, and the name check accepts any `X class` it cannot
     /// find in the hierarchy.
     ///
-    /// Also `None` when either side is a bare type-variable placeholder
-    /// (`E`, `T` — see `is_type_var_placeholder`). Inside a method body a
+    /// Also `None` when either side is a bare type variable
+    /// ([`InferredType::TypeVar`]: `E`, `T`). Inside a method body a
     /// method-local or class-level type variable is an opaque placeholder
     /// with no binding (BT-4210), so it is symbolic and compatible with
     /// anything; `type_args_compatible` (validation/) treats generic type
@@ -113,7 +115,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<AssignmentTypeMismatch> {
-        if Self::assignment_unjudged(inferred_ty, declared, hierarchy) {
+        if Self::assignment_unjudged(inferred_ty, declared) {
             return None;
         }
         let set_operator_verdict = Self::set_operator_assignment_verdict(
@@ -222,25 +224,14 @@ impl TypeChecker {
     /// Whether [`Self::detect_assignment_type_mismatch`] leaves an
     /// assignment unjudged: a `Dynamic` or `Never` value, a `Dynamic`
     /// declared type, or a bare type-variable placeholder on either side.
-    fn assignment_unjudged(
-        inferred_ty: &InferredType,
-        declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-    ) -> bool {
-        let is_type_var = |ty: &InferredType| {
-            matches!(
-                ty,
-                InferredType::Known { class_name, type_args, .. }
-                    if type_args.is_empty()
-                        && crate::semantic_analysis::type_checker::is_type_var_placeholder(
-                            class_name, hierarchy,
-                        )
-            )
-        };
-        matches!(inferred_ty, InferredType::Dynamic(_) | InferredType::Never)
-            || matches!(declared, InferredType::Dynamic(_))
-            || is_type_var(inferred_ty)
-            || is_type_var(declared)
+    fn assignment_unjudged(inferred_ty: &InferredType, declared: &InferredType) -> bool {
+        matches!(
+            inferred_ty,
+            InferredType::Dynamic(_) | InferredType::Never | InferredType::TypeVar { .. }
+        ) || matches!(
+            declared,
+            InferredType::Dynamic(_) | InferredType::TypeVar { .. }
+        )
     }
 
     /// The verdict of the type algebra on assigning `inferred_ty` to a
@@ -580,11 +571,22 @@ impl TypeChecker {
                         _ => false,
                     };
                 }
-                // A singleton (`#foo`) is a `Symbol`, not an unknown class
-                // the open-world gate would wave through.
-                let conformer = super::method_resolution_class(value_class);
                 registry
-                    .check_conformance(conformer, protocol, hierarchy)
+                    .check_conformance(value_class, protocol, hierarchy)
+                    .is_ok()
+            }
+            // A singleton (`#foo`) is a `Symbol`, not an unknown class the
+            // open-world gate would wave through.
+            (
+                InferredType::Singleton { .. },
+                InferredType::Known {
+                    class_name: protocol,
+                    ..
+                },
+            ) if Self::is_protocol_type(protocol, hierarchy, registry) => {
+                let protocol = type_resolver::base_name_of_string(protocol);
+                registry
+                    .check_conformance("Symbol", protocol, hierarchy)
                     .is_ok()
             }
             // A class object is judged by the slot rule, never here.
@@ -709,6 +711,7 @@ impl TypeChecker {
             type_resolver::ResolutionContext::new(
                 self.alias_registry.as_deref(),
                 &mut self.referenced_aliases,
+                Some(hierarchy),
             )
             .resolve_type_annotation(
                 ann,

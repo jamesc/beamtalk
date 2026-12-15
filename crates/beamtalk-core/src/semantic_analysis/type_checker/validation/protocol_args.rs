@@ -13,6 +13,7 @@ use ecow::EcoString;
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{InferredType, TypeChecker};
+use super::compat::rule_class_name;
 
 /// Outcome of walking a `Union`-typed argument's members against one
 /// expected simple type, via [`TypeChecker::classify_union_members`] +
@@ -80,7 +81,14 @@ impl TypeChecker {
     {
         // Skip the whole union if any member is non-`Known` (Dynamic/Union/Meta/
         // Never) — we can't reason about those conservatively.
-        if members.iter().any(|m| m.as_known().is_none()) {
+        if members.iter().any(|m| {
+            !matches!(
+                m,
+                InferredType::Known { .. }
+                    | InferredType::Singleton { .. }
+                    | InferredType::TypeVar { .. }
+            )
+        }) {
             return None;
         }
         let mut compatible = 0;
@@ -98,6 +106,7 @@ impl TypeChecker {
 
     /// Classifies a `Union` argument's members against `expected`, per
     /// [`UnionArgCompat`].
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn classify_union_arg_compat(
         members: &[InferredType],
         expected: &EcoString,
@@ -204,8 +213,9 @@ impl TypeChecker {
     ) -> String {
         let mut all_missing: Vec<EcoString> = Vec::new();
         for member in members {
-            if let Some(name) = member.as_known()
-                && let Err(missing) = protocol_registry.check_conformance(name, protocol, hierarchy)
+            if let Some(name) = rule_class_name(member)
+                && let Err(missing) =
+                    protocol_registry.check_conformance(&name, protocol, hierarchy)
             {
                 for m in &missing {
                     if !all_missing.iter().any(|existing| existing == m) {
@@ -350,7 +360,10 @@ impl TypeChecker {
             // values belongs to the "Dynamic in typed class" lint, which warns on the
             // argument expression itself inside a `typed` class (BT-5345; not
             // for an explicit `Dynamic` annotation, nor outside `typed` classes).
-            InferredType::Dynamic(_)
+            // A symbol singleton is no class with selectors to conform by.
+            InferredType::TypeVar { .. }
+            | InferredType::Singleton { .. }
+            | InferredType::Dynamic(_)
             | InferredType::Never
             | InferredType::ProtocolMeta { .. }
             | InferredType::Negation { .. }

@@ -29,7 +29,7 @@ use crate::semantic_analysis::type_checker::{
     InferredType, MethodReturnKey, NativeTypeRegistry, infer_method_return_types,
 };
 use crate::source_analysis::{MethodSide, Span};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 use std::collections::HashMap;
 
 /// Build a `TypeAnnotation` from an `InferredType` for AST writeback.
@@ -74,6 +74,12 @@ fn writeback_annotation(ty: &InferredType, span: Span) -> Option<TypeAnnotation>
                 .collect::<Option<Vec<_>>>()?,
             span,
         }),
+        // An unbound type variable writes back as the bare name it always did.
+        InferredType::TypeVar { name, .. } => Some(TypeAnnotation::simple(name.clone(), span)),
+        // A symbol singleton writes back as the `#name` annotation it always did.
+        InferredType::Singleton { name, .. } => {
+            Some(TypeAnnotation::simple(eco_format!("#{name}"), span))
+        }
         InferredType::Never => Some(TypeAnnotation::simple(EcoString::from("Never"), span)),
         _ => None,
     }

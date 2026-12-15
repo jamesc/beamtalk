@@ -343,7 +343,7 @@ class DistRecipes(unittest.TestCase):
     def tree(self, root, windows=False):
         exe = ".exe" if windows else ""
         (root / "target/release").mkdir(parents=True)
-        for name, _ in j.RELEASE_BINARIES:
+        for name in j.RELEASE_BINARIES:
             (root / "target/release" / (name + exe)).write_bytes(b"bin")
         (root / "runtime/apps/beamtalk_runtime/include").mkdir(parents=True)
         (root / "runtime/apps/beamtalk_runtime/include/beamtalk.hrl").write_text("-define(X, 1).")
@@ -368,7 +368,7 @@ class DistRecipes(unittest.TestCase):
                 rc, calls, _ = self.install(root, windows, prefix)
                 exe = ".exe" if windows else ""
                 self.assertEqual(rc, 0)
-                for name, _ in j.RELEASE_BINARIES:
+                for name in j.RELEASE_BINARIES:
                     self.assertTrue((prefix / "bin" / (name + exe)).is_file(), name)
                 self.assertTrue((prefix / "lib/beamtalk/lib/beamtalk_runtime/include/beamtalk.hrl").is_file())
                 self.assertTrue((prefix / "lib/beamtalk/tools/rebar3").is_file())
@@ -384,7 +384,7 @@ class DistRecipes(unittest.TestCase):
             (root / "target/release/beamtalk-mcp").unlink()
             rc, calls, lines = self.install(root, False, root / "out")
         self.assertEqual((rc, calls), (1, []))
-        self.assertEqual(lines, ["❌ MCP server binary not found. Run 'just build-release' first."])
+        self.assertEqual(lines, ["❌ beamtalk-mcp not found. Run 'just build-release' first."])
 
     def test_install_layout_needs_headers_and_rebar3(self):
         for missing, text in (("runtime/apps/beamtalk_runtime/include/beamtalk.hrl", "No .hrl headers"),

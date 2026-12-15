@@ -256,7 +256,7 @@ fn bare_open_symbol_scrutinee_is_silent() {
 fn negation_scrutinee_is_silent() {
     let negation = InferredType::difference(
         &InferredType::known("Symbol"),
-        &InferredType::known("#foo"),
+        &InferredType::singleton("foo"),
         TypeProvenance::Inferred(Span::default()),
         None,
     );
@@ -279,7 +279,7 @@ fn negation_scrutinee_is_silent() {
 fn union_with_non_singleton_member_is_silent() {
     let mixed = InferredType::Union {
         members: vec![
-            InferredType::known("#north"),
+            InferredType::singleton("north"),
             InferredType::Dynamic(DynamicReason::Unknown),
         ],
         provenance: TypeProvenance::Inferred(Span::default()),

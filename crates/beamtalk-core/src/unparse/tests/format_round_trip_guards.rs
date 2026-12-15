@@ -24,7 +24,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::round_trip::{ast_fingerprint, comment_multiset};
+use super::super::round_trip::{ast_fingerprint, comment_multiset, comment_multiset_by_word};
 use super::super::{FormatError, Layout, format_source_with_layout};
 use crate::source_analysis::corpus_test_support::{bt_file_walker, read_corpus_file, repo_root};
 use crate::source_analysis::{Severity, lex_with_eof, parse};
@@ -184,6 +184,19 @@ pub(super) fn round_trip_report(
     format: impl Fn(&str) -> Result<String, FormatError>,
     pins: &[&str],
 ) -> Report {
+    round_trip_report_with(sources, format, pins, comment_multiset)
+}
+
+/// [`round_trip_report`] with the comment comparison supplied: the `next`
+/// layout re-fills long `///` paragraphs (BT-6345), so its guard compares
+/// doc comments word by word ([`comment_multiset_by_word`]), i.e. the text
+/// unchanged once whitespace is normalised.
+pub(super) fn round_trip_report_with(
+    sources: &[(String, String)],
+    format: impl Fn(&str) -> Result<String, FormatError>,
+    pins: &[&str],
+    comments_of: fn(&str) -> Vec<String>,
+) -> Report {
     let mut report = Report::default();
     for (shown, source) in sources {
         let pass1 = match format(source) {
@@ -217,7 +230,7 @@ pub(super) fn round_trip_report(
             );
         }
 
-        if comment_multiset(source) != comment_multiset(&pass1) {
+        if comments_of(source) != comments_of(&pass1) {
             report.fail(shown, "comment set changed");
         }
         let (before, _) = parse(lex_with_eof(source));
@@ -320,10 +333,11 @@ fn a_stale_pin_fails() {
 #[test]
 fn next_layout_round_trips_every_file() {
     let sources = corpus_sources();
-    let report = round_trip_report(
+    let report = round_trip_report_with(
         &sources,
         |source| format_source_with_layout(source, Layout::Next),
         NEGATIVE_FIXTURES,
+        comment_multiset_by_word,
     );
     assert!(
         report.failures.is_empty(),
@@ -356,8 +370,54 @@ fn next_layout_output_reparses_is_stable_and_keeps_every_comment() {
             Ok(again) if again == out => {}
             _ => problems.push(format!("{shown}: second pass changes the output")),
         }
-        if comment_multiset(&source) != comment_multiset(&out) {
+        if comment_multiset_by_word(&source) != comment_multiset_by_word(&out) {
             problems.push(format!("{shown}: comments lost or added"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The `///` lines the `next` doc reflow never touches (BT-6345): code
+/// fences and their contents, `// =>` lines, `@expect`, `<!-- btskip -->`
+/// markers, table rows and headings, trimmed. A fence is tracked across the
+/// `///` lines of one doc comment.
+fn untouched_doc_lines(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_fence = false;
+    for line in source.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("///") else {
+            in_fence = false;
+            continue;
+        };
+        let text = rest.trim();
+        let fence = text.starts_with("```") || text.starts_with("~~~");
+        if in_fence
+            || fence
+            || text.contains("// =>")
+            || text.starts_with("@expect")
+            || text.starts_with("<!--")
+            || text.starts_with('|')
+            || text.starts_with('#')
+        {
+            out.push(text.to_string());
+        }
+        if fence {
+            in_fence = !in_fence;
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn next_layout_never_touches_fences_examples_expects_tables_headings_or_markers() {
+    let mut problems: Vec<String> = Vec::new();
+    for (shown, source) in corpus_sources() {
+        let Ok(out) = format_source_with_layout(&source, Layout::Next) else {
+            continue;
+        };
+        if untouched_doc_lines(&source) != untouched_doc_lines(&out) {
+            problems.push(format!("{shown}: an untouched doc-comment line changed"));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));

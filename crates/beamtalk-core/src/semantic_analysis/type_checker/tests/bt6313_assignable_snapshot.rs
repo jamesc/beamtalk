@@ -76,6 +76,7 @@ use super::common::*;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::source_analysis::{lex_with_eof, parse};
 
 /// `B` = a builtin signature type, `S` = a seed, `BS` = both; a tab, then the
@@ -223,8 +224,8 @@ fn items(world: &World, expand: bool) -> Vec<Item> {
         }
         let item = Item {
             declared: DeclaredType::parse(&text),
-            plain: resolve_declared_boundary(&original, h, aliases, None).0,
-            full: resolve_declared_boundary(&original, h, aliases, Some(&world.protocols)).0,
+            plain: resolve_declared_boundary(&original, h, aliases, None, None).0,
+            full: resolve_declared_boundary(&original, h, aliases, Some(&world.protocols), None).0,
             production,
             text: text.clone(),
         };
@@ -286,7 +287,10 @@ fn has_arm_type(ty: &InferredType) -> bool {
         | InferredType::Shape { .. } => true,
         InferredType::Known { type_args, .. } => type_args.iter().any(has_arm_type),
         InferredType::Union { members, .. } => members.iter().any(has_arm_type),
-        InferredType::Dynamic(_) | InferredType::Never => false,
+        InferredType::Dynamic(_)
+        | InferredType::Never
+        | InferredType::TypeVar { .. }
+        | InferredType::Singleton { .. } => false,
     }
 }
 
@@ -500,14 +504,13 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
                     );
                 }
             }
-            if let InferredType::Known {
-                class_name,
-                type_args,
-                ..
-            } = sa
-            {
+            if let Some(class_name) = rule_class_name(sa) {
+                let type_args: &[InferredType] = match sa {
+                    InferredType::Known { type_args, .. } => type_args,
+                    _ => &[],
+                };
                 let rule =
-                    TypeChecker::known_type_compatible_with_expected(class_name, type_args, se, h);
+                    TypeChecker::known_type_compatible_with_expected(&class_name, type_args, se, h);
                 let ours = assignable_in(sa, se, &plain, Mode::Lenient);
                 if rule != ours {
                     note(
@@ -643,7 +646,11 @@ fn class_object_groups(world: &World, entries: &[Item], pass: char, table: &mut 
 fn set_operator_types(world: &World) -> Vec<(String, InferredType)> {
     let h = &world.hierarchy;
     let prov = || TypeProvenance::Inferred(Span::default());
-    let k = InferredType::known;
+    // A class, or a symbol singleton spelled `#name` (the text boundary).
+    let k = |name: &str| match name.strip_prefix('#') {
+        Some(symbol) => InferredType::singleton(symbol),
+        None => InferredType::known(name),
+    };
     let neg = |a: InferredType, b: InferredType| InferredType::difference(&a, &b, prov(), Some(h));
     let inter = |a: InferredType, b: InferredType| {
         InferredType::intersect(&a, &b, prov(), Some(h), Some(&world.protocols))
@@ -746,11 +753,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         1,
     ),
     (
-        "A [classify_union_arg_compat] union->generic | rule=(2, 1) assignable=(2, 0)",
-        6,
-        0,
-    ),
-    (
         "A [classify_union_arg_compat] union->metatype | rule=(0, 0) assignable=(2, 0)",
         414,
         0,
@@ -792,7 +794,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to] D1 | string=true assignable=false",
-        1410,
+        1395,
         0,
     ),
     (
@@ -847,8 +849,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to] D6 | string=true assignable=false",
-        121,
-        65,
+        73,
+        26,
     ),
     (
         "A [is_assignable_to] D7 | string=false assignable=true",
@@ -867,8 +869,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to] D9 | string=false assignable=true",
-        5,
-        5,
+        4,
+        4,
     ),
     (
         "A [is_assignable_to_with_variance] D1 | string=false assignable=true",
@@ -877,7 +879,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to_with_variance] D1 | string=true assignable=false",
-        1410,
+        1395,
         0,
     ),
     (
@@ -942,8 +944,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to_with_variance] D6 | string=true assignable=false",
-        121,
-        65,
+        103,
+        50,
     ),
     (
         "A [is_assignable_to_with_variance] D7 | string=false assignable=true",
@@ -996,24 +998,9 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         0,
     ),
     (
-        "A [is_return_type_refinement] generic->generic | rule=false assignable=true",
-        1,
-        1,
-    ),
-    (
-        "A [is_return_type_refinement] generic->generic | rule=true assignable=false",
-        29,
-        23,
-    ),
-    (
         "A [is_return_type_refinement] generic->union | rule=false assignable=true",
         85,
         73,
-    ),
-    (
-        "A [is_return_type_refinement] generic->union | rule=true assignable=false",
-        2,
-        0,
     ),
     (
         "A [is_return_type_refinement] singleton->class | rule=true assignable=false",
@@ -1042,7 +1029,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_type_compatible] D1 | string=true assignable=false",
-        6648,
+        6633,
         0,
     ),
     (
@@ -1062,7 +1049,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_type_compatible] D3 | string=true assignable=false",
-        60,
+        58,
         40,
     ),
     (
@@ -1087,8 +1074,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_type_compatible] D6 | string=true assignable=false",
-        239,
-        107,
+        179,
+        68,
     ),
     (
         "A [is_type_compatible] D7 | string=false assignable=true",
@@ -1097,8 +1084,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_type_compatible] D7 | string=true assignable=false",
-        10968,
-        7169,
+        10868,
+        7140,
     ),
     (
         "A [is_type_compatible] D8 | string=false assignable=true",
@@ -1107,8 +1094,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_type_compatible] D9 | string=false assignable=true",
-        133,
-        121,
+        132,
+        120,
     ),
     (
         "A [known_type_compatible_with_expected] class->metatype | rule=true assignable=false",
@@ -1271,11 +1258,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         1,
     ),
     (
-        "B [classify_union_arg_compat] union->generic | rule=(2, 1) assignable=(2, 0)",
-        6,
-        0,
-    ),
-    (
         "B [classify_union_arg_compat] union->metatype | rule=(0, 0) assignable=(2, 0)",
         414,
         0,
@@ -1317,7 +1299,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to] D1 | string=true assignable=false",
-        1679,
+        1664,
         0,
     ),
     (
@@ -1352,8 +1334,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to] D6 | string=true assignable=false",
-        109,
-        65,
+        61,
+        26,
     ),
     (
         "B [is_assignable_to] D7 | string=false assignable=true",
@@ -1372,8 +1354,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to] D9 | string=false assignable=true",
-        5,
-        5,
+        4,
+        4,
     ),
     (
         "B [is_assignable_to_with_variance] D1 | string=false assignable=true",
@@ -1382,7 +1364,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to_with_variance] D1 | string=true assignable=false",
-        1679,
+        1664,
         0,
     ),
     (
@@ -1427,8 +1409,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to_with_variance] D6 | string=true assignable=false",
-        109,
-        65,
+        91,
+        50,
     ),
     (
         "B [is_assignable_to_with_variance] D7 | string=false assignable=true",
@@ -1461,24 +1443,9 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         73,
     ),
     (
-        "B [is_return_type_refinement] generic->generic | rule=false assignable=true",
-        1,
-        1,
-    ),
-    (
-        "B [is_return_type_refinement] generic->generic | rule=true assignable=false",
-        29,
-        23,
-    ),
-    (
         "B [is_return_type_refinement] generic->union | rule=false assignable=true",
         85,
         73,
-    ),
-    (
-        "B [is_return_type_refinement] generic->union | rule=true assignable=false",
-        2,
-        0,
     ),
     (
         "B [is_return_type_refinement] union->class | rule=false assignable=true",
@@ -1497,7 +1464,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_type_compatible] D1 | string=true assignable=false",
-        6542,
+        6527,
         0,
     ),
     (
@@ -1527,8 +1494,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_type_compatible] D6 | string=true assignable=false",
-        239,
-        107,
+        179,
+        68,
     ),
     (
         "B [is_type_compatible] D7 | string=false assignable=true",
@@ -1537,8 +1504,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_type_compatible] D7 | string=true assignable=false",
-        10925,
-        7203,
+        10823,
+        7174,
     ),
     (
         "B [is_type_compatible] D8 | string=false assignable=true",
@@ -1547,8 +1514,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_type_compatible] D9 | string=false assignable=true",
-        134,
-        122,
+        133,
+        121,
     ),
     (
         "B [known_type_compatible_with_expected] class->metatype | rule=true assignable=false",

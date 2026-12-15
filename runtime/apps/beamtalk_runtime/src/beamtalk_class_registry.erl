@@ -236,7 +236,7 @@ live_class_entries() ->
 %%     for auto-restart recovery;
 %%   * inside `beamtalk_object_class:init/1`'s window before `record_class_pid/2`
 %%     (the metadata row is published whole, by `beamtalk_class_publish:
-%%     publish_class/4`) -- it appears once registration completes.
+%%     publish_class/5`) -- it appears once registration completes.
 %% Liveness is best-effort: a class that dies right after the check is still
 %% reported, exactly as a class dying right after the old call-based read.
 %%

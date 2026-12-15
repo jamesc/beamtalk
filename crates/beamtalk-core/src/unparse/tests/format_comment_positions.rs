@@ -109,6 +109,7 @@ fn gap_slot_fixture(slot: GapSlot) -> &'static str {
         GapSlot::BeforeMatch => "x // c\n  match: [1 -> 2]\n",
         GapSlot::AfterMatchOpen => "x match: [ // c\n  _ -> 3]\n",
         GapSlot::AfterMatchArm => "x match: [1 -> 2; // c\n  _ -> 3]\n",
+        GapSlot::AfterBlockOpen => "b := [:a | // c\n  a]\n",
     }
 }
 
@@ -148,6 +149,7 @@ gap_slots! {
     gap_before_match: BeforeMatch;
     gap_after_match_open: AfterMatchOpen;
     gap_after_match_arm: AfterMatchArm;
+    gap_after_block_open: AfterBlockOpen;
 }
 
 // --- Kept: collection literals and unary chains ---

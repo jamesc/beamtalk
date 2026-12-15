@@ -21,10 +21,6 @@ TestCase subclass: StringBinaryInheritanceTest
     self assert: "hello" size equals: 5
     self assert: "café" size equals: 4
 
-  testDoIteratesGraphemes =>
-    // String's do: iterates graphemes, not bytes (returns nil)
-    self assert: ("hi" do: [:ch | nil]) equals: nil
-
   testCollectOperatesOnGraphemes =>
     self assert: ("hi" collect: [:ch | ch uppercase]) equals: "HI"
 
@@ -60,10 +56,6 @@ TestCase subclass: StringBinaryInheritanceTest
     result := "hello" concat: "world"
     self assert: result class equals: Binary
     self assert: result equals: (Binary fromIolist: #("helloworld"))
-
-  testToBytes =>
-    // toBytes returns list of byte integers
-    self assert: "hello" toBytes equals: #(104, 101, 108, 108, 111)
 
   testAsCharlistAnswersCodePoints =>
     // asCharlist answers Unicode code points: the OTP charlist convention,

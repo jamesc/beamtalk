@@ -7,7 +7,7 @@ use crate::ast::{
     ExpressionStatement, Identifier, KeywordPart, MessageSelector, MethodDefinition,
     MethodModifiers, ParameterDefinition, StandaloneMethodDefinition, TypeAnnotation,
 };
-use crate::source_analysis::TokenKind;
+use crate::source_analysis::{Span, TokenKind};
 
 use super::declarations::{SelectorContext, is_state_like_declaration_keyword, is_uses_keyword};
 use super::{Diagnostic, DiagnosticCategory, Parser};
@@ -183,11 +183,52 @@ impl Parser {
 
     /// Parses a parameter name followed by an optional `:: Type` annotation.
     fn parse_param_definition(&mut self, missing_name_msg: &str) -> ParameterDefinition {
-        let param_name = self.parse_identifier(missing_name_msg);
+        let param_name = if matches!(self.current_kind(), TokenKind::Identifier(_)) {
+            self.parse_identifier(missing_name_msg)
+        } else {
+            // A parameter that failed to parse is a recovery node, not a
+            // parameter: give it the sentinel so no later pass names it.
+            let span = self.current_token().span();
+            self.error(missing_name_msg);
+            Identifier::recovery(span)
+        };
         match self.parse_optional_param_type() {
             Some(ta) => ParameterDefinition::with_type(param_name, ta),
             None => ParameterDefinition::new(param_name),
         }
+    }
+
+    /// Parses the parameter after a keyword part of a method header.
+    ///
+    /// Recognises the unspaced single-colon typo `deposit: amount: Integer`
+    /// (the lexer reads `amount:` as a keyword token) and reports ONE error at
+    /// the colon, suggesting `amount :: Integer`. The parameter is still
+    /// built (name `amount`, type `Integer`) so no cascade follows.
+    fn parse_keyword_param_definition(&mut self) -> ParameterDefinition {
+        // Only a capitalised identifier is a type; `at: put: value =>` is a
+        // missing parameter name, not a single-colon type.
+        if let TokenKind::Keyword(kw) = self.current_kind()
+            && matches!(
+                self.peek_at(1),
+                Some(TokenKind::Identifier(t)) if t.starts_with(|c: char| c.is_ascii_uppercase())
+            )
+        {
+            let name = kw.trim_end_matches(':').to_string();
+            let span = self.current_token().span();
+            let colon = Span::new(span.end().saturating_sub(1), span.end());
+            let name_span = Span::new(span.start(), colon.start());
+            self.advance();
+            let ty = self.parse_type_annotation();
+            let shown = crate::unparse::unparse_type_annotation_display(&ty);
+            self.diagnostics.push(
+                Diagnostic::error("Use `::` for type annotations, not `:`", colon)
+                    .with_hint(format!("Write `{name} :: {shown}`")),
+            );
+            let mut param = ParameterDefinition::with_type(Identifier::new(name, name_span), ty);
+            param.recovered = true;
+            return param;
+        }
+        self.parse_param_definition("Expected parameter name after keyword")
     }
 
     /// Parses a unary, binary, or keyword selector with its parameters.
@@ -263,8 +304,7 @@ impl Parser {
                     keywords.push(KeywordPart::new(keyword.clone(), span));
                     self.advance();
 
-                    parameters
-                        .push(self.parse_param_definition("Expected parameter name after keyword"));
+                    parameters.push(self.parse_keyword_param_definition());
                 }
 
                 Some((MessageSelector::Keyword(keywords), parameters))

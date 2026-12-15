@@ -456,12 +456,12 @@ Object subclass: Box(T)
     );
 
     match &ty {
-        InferredType::Known { class_name, .. } => assert_eq!(
-            class_name.as_str(),
+        InferredType::TypeVar { name, .. } => assert_eq!(
+            name.as_str(),
             "T",
             "expected `self value` to resolve to symbolic T placeholder, got {ty:?}"
         ),
-        other => panic!("expected Known(T), got {other:?}"),
+        other => panic!("expected TypeVar(T), got {other:?}"),
     }
 }
 
@@ -503,12 +503,12 @@ Object subclass: Pair(K, V)
     );
 
     match &ty {
-        InferredType::Known { class_name, .. } => assert_eq!(
-            class_name.as_str(),
+        InferredType::TypeVar { name, .. } => assert_eq!(
+            name.as_str(),
             "V",
             "expected `self second` on Pair(K,V) to resolve to V, got {ty:?}"
         ),
-        other => panic!("expected Known(V), got {other:?}"),
+        other => panic!("expected TypeVar(V), got {other:?}"),
     }
 }
 
@@ -555,12 +555,12 @@ Base(R) subclass: Sub(R)
     );
 
     match &ty {
-        InferredType::Known { class_name, .. } => assert_eq!(
-            class_name.as_str(),
+        InferredType::TypeVar { name, .. } => assert_eq!(
+            name.as_str(),
             "R",
             "expected `super peek` from Sub(R) extends Base(R) to resolve to R, got {ty:?}"
         ),
-        other => panic!("expected Known(R), got {other:?}"),
+        other => panic!("expected TypeVar(R), got {other:?}"),
     }
 }
 

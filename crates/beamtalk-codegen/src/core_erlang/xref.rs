@@ -65,10 +65,23 @@ enum RecvType {
 /// type checker's `TypeMap` by the receiver's span — onto [`RecvType`].
 fn project_recv_type(ty: &InferredType) -> RecvType {
     match ty {
+        // A symbol singleton keys on its source spelling (`#ok`), and an
+        // unbound type variable on its name, as they did when each was a
+        // `Known` (BT-6314): the generated metadata is unchanged.
+        InferredType::Singleton { name, provenance } => match provenance {
+            TypeProvenance::Extracted | TypeProvenance::Aliased { .. } => RecvType::Dynamic,
+            TypeProvenance::Declared(_)
+            | TypeProvenance::Inferred(_)
+            | TypeProvenance::Substituted(_) => RecvType::Name(ecow::eco_format!("#{name}")),
+        },
         InferredType::Known {
             class_name,
             provenance,
             ..
+        }
+        | InferredType::TypeVar {
+            name: class_name,
+            provenance,
         } => match provenance {
             // Neither an FFI/native type name nor an alias display name has
             // a `beamtalk_class_metadata` row the Phase 3 read path could

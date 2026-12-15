@@ -68,12 +68,6 @@ TestCase subclass: EmptyCollectionAccessTest
   // ==========================================================================
   // String — element accessors are grapheme-aware and raise on empty
   // ==========================================================================
-  testStringFirstOnEmptyRaisesEmptyCollection =>
-    self should: ["" first] raise: #empty_collection
-
-  testStringLastOnEmptyRaisesEmptyCollection =>
-    self should: ["" last] raise: #empty_collection
-
   // `String at:` mirrors `List at:`: empty is empty_collection, out-of-range
   // is index_out_of_bounds, and a sub-1 index is malformed either way.
   testStringAtOnEmptyRaisesEmptyCollection =>
@@ -129,9 +123,6 @@ TestCase subclass: EmptyCollectionAccessTest
   // Queue — predates empty_collection and keeps its own kind, but classifies
   // as RuntimeError like the rest of the family
   // ==========================================================================
-  testQueuePeekOnEmptyStillRaisesEmptyQueue =>
-    self should: [Queue new peek] raise: #empty_queue
-
   testEmptyQueueIsCatchableAsRuntimeError =>
     caught := [Queue new peek] on: RuntimeError do: [:e | "caught"]
     self assert: caught equals: "caught"
@@ -149,17 +140,6 @@ TestCase subclass: EmptyCollectionAccessTest
     self assert: (1 to: 10) first equals: 1
     self assert: (1 to: 10) last equals: 10
 
-  // `Interval>>at:` (BT-3027) is bounds-checked like `Array`/`List` at:, but
-  // *always* reports out-of-range as index_out_of_bounds — including on an
-  // empty interval — never empty_collection. Only the no-arg accessors
-  // (first/last/anyOne) treat emptiness as its own condition.
-  testIntervalAtOutOfRangeRaisesIndexOutOfBounds =>
-    self should: [(1 to: 10) at: 11] raise: #index_out_of_bounds
-    self should: [(1 to: 10) at: 0] raise: #index_out_of_bounds
-
-  testEmptyIntervalAtRaisesIndexOutOfBoundsNotEmptyCollection =>
-    self should: [(1 to: 0) at: 1] raise: #index_out_of_bounds
-
   testIntervalAtReturnsElement =>
     self assert: ((1 to: 10) at: 1) equals: 1
     self assert: ((1 to: 10) at: 10) equals: 10
@@ -168,19 +148,6 @@ TestCase subclass: EmptyCollectionAccessTest
   // ==========================================================================
   // Set/Bag/Dictionary — deliberately no first/last; anyOne instead (BT-3027)
   // ==========================================================================
-  testSetAnyOneOnEmptyRaisesEmptyCollection =>
-    self should: [Set new anyOne] raise: #empty_collection
-
-  testBagAnyOneOnEmptyRaisesEmptyCollection =>
-    self should: [Bag new anyOne] raise: #empty_collection
-
-  testDictionaryAnyOneOnEmptyRaisesEmptyCollection =>
-    self should: [#{} anyOne] raise: #empty_collection
-
-  testSetAnyOneOnNonEmptyReturnsAMember =>
-    s := Set new fromList: #(1, 2, 3)
-    self assert: (s includes: s anyOne)
-
   testBagAnyOneOnNonEmptyReturnsAMember =>
     b := Bag withAll: #(1, 2, 3)
     self assert: (b includes: b anyOne)

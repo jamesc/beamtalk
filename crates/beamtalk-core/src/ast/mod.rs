@@ -239,6 +239,15 @@ impl Module {
     /// flattener's rules. On a module that has not been flattened, every
     /// provided method is returned.
     pub fn unused_protocol_provided_methods(&self) -> impl Iterator<Item = &MethodDefinition> {
+        self.unused_protocol_provided_methods_with_owner()
+            .map(|(_, m)| m)
+    }
+
+    /// [`Self::unused_protocol_provided_methods`] paired with the owning
+    /// protocol, for passes that need its scope (its type parameters).
+    pub fn unused_protocol_provided_methods_with_owner(
+        &self,
+    ) -> impl Iterator<Item = (&ProtocolDefinition, &MethodDefinition)> {
         self.protocols
             .iter()
             .flat_map(|p| p.provided_methods.iter().map(move |m| (p, m)))
@@ -253,7 +262,6 @@ impl Module {
                             .any(|cm| cm.span == m.span && cm.selector == m.selector)
                 })
             })
-            .map(|(_, m)| m)
     }
 
     /// Iterate the methods written in class bodies (instance, then class side)

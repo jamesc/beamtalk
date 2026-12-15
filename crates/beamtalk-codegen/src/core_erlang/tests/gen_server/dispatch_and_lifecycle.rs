@@ -199,6 +199,7 @@ fn test_generate_has_method_lists_primary_class_methods() {
                 ..MethodDefinition::new(
                     MessageSelector::Keyword(vec![KeywordPart::new("setValue:", Span::new(0, 0))]),
                     vec![ParameterDefinition {
+                        recovered: false,
                         name: Identifier::new("value", Span::new(0, 0)),
                         type_annotation: None,
                     }],
@@ -323,10 +324,12 @@ fn catch_all_dnu_method() -> MethodDefinition {
             ]),
             vec![
                 ParameterDefinition {
+                    recovered: false,
                     name: Identifier::new("selector", Span::new(0, 0)),
                     type_annotation: None,
                 },
                 ParameterDefinition {
+                    recovered: false,
                     name: Identifier::new("args", Span::new(0, 0)),
                     type_annotation: None,
                 },

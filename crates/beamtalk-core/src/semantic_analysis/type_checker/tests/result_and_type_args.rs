@@ -385,6 +385,7 @@ fn type_args_for_non_generic_class_in_method_param_warns() {
     // Method parameter annotated as `:: Boolean(Integer)` — Boolean has no type params
     let method = MethodDefinition {
         parameters: vec![ParameterDefinition {
+            recovered: false,
             name: ident("flag"),
             type_annotation: Some(TypeAnnotation::Generic {
                 base: ident("Boolean"),
@@ -452,6 +453,7 @@ fn type_args_for_block_no_false_positive() {
     // This should NOT trigger the "no type parameters" warning
     let method = MethodDefinition {
         parameters: vec![ParameterDefinition {
+            recovered: false,
             name: ident("block"),
             type_annotation: Some(TypeAnnotation::Generic {
                 base: ident("Block"),

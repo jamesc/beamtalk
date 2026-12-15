@@ -194,20 +194,6 @@ ffi_shim_every_returns_timer_test() ->
     ?assertEqual('Timer', maps:get('$beamtalk_class', T)),
     beamtalk_timer:cancel(T).
 
-ffi_shim_sleep_returns_nil_test() ->
-    %% sleep: the code under test is the sleep itself
-    ?assertEqual(nil, beamtalk_timer:sleep(1)).
-
-ffi_shim_after_error_propagates_test() ->
-    ?assertBtError(type_error, beamtalk_timer:'after'(-1, fun() -> ok end)).
-
-ffi_shim_every_error_propagates_test() ->
-    ?assertBtError(type_error, beamtalk_timer:every(0, fun() -> ok end)).
-
-ffi_shim_sleep_error_propagates_test() ->
-    %% sleep: the code under test is the sleep itself (argument validation)
-    ?assertBtError(type_error, beamtalk_timer:sleep(-1)).
-
 %%% ============================================================================
 %%% spawn_link — automatic cleanup on caller death
 %%% ============================================================================

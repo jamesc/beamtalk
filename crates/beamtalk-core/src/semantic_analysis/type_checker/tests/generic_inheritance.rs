@@ -815,18 +815,29 @@ fn variance_covariant_class_subtyping() {
     );
 }
 
-/// `parse_generic_type_string` correctly parses type strings.
+/// `DeclaredType::parse` — the one reader of type text since BT-6316 step 4g
+/// removed `parse_generic_type_string` — reads generic type strings.
 #[test]
-fn parse_generic_type_string_basic() {
-    let (base, args) = TypeChecker::parse_generic_type_string("Array(Integer)");
+fn declared_type_parse_generic_basic() {
+    let parts = |text: &str| match DeclaredType::parse(text) {
+        DeclaredType::Generic { base, parameters } => (
+            base.to_string(),
+            parameters
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+        ),
+        other => (other.to_string(), Vec::new()),
+    };
+    let (base, args) = parts("Array(Integer)");
     assert_eq!(base, "Array");
     assert_eq!(args, vec!["Integer"]);
 
-    let (base, args) = TypeChecker::parse_generic_type_string("Result(Integer, Error)");
+    let (base, args) = parts("Result(Integer, Error)");
     assert_eq!(base, "Result");
     assert_eq!(args, vec!["Integer", "Error"]);
 
-    let (base, args) = TypeChecker::parse_generic_type_string("String");
+    let (base, args) = parts("String");
     assert_eq!(base, "String");
     assert!(args.is_empty());
 }
@@ -865,7 +876,7 @@ fn test_generic_type_param_binary_operand_hint_severity() {
     checker.check_binary_operand_types(
         &"String".into(),
         "++",
-        &"V".into(),
+        &InferredType::type_var("V"),
         span(),
         &hierarchy,
         None,
@@ -888,7 +899,7 @@ fn test_generic_type_param_binary_operand_hint_severity() {
     checker2.check_binary_operand_types(
         &"String".into(),
         "++",
-        &"Integer".into(),
+        &InferredType::known("Integer"),
         span(),
         &hierarchy,
         None,
@@ -965,7 +976,7 @@ fn test_binary_operand_with_origin_note() {
     checker.check_binary_operand_types(
         &"String".into(),
         "++",
-        &"V".into(),
+        &InferredType::type_var("V"),
         span(),
         &hierarchy,
         Some(&origin),

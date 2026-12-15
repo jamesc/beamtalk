@@ -7,16 +7,16 @@
 
 use std::collections::HashMap;
 
-use crate::ast::TypeAnnotation;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::string_utils::{
-    intersection_parts, is_symbol_singleton_name, split_top_level, union_members,
+    intersection_parts, is_symbol_singleton_name, union_members,
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
+use super::super::assignability::{Mode, assignable, resolve_declared_boundary};
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
 use super::super::shape_assignability::declared_type_has_shape;
 use super::super::type_resolver;
@@ -34,6 +34,39 @@ pub(in super::super) type CompatHook = fn(&EcoString, &EcoString, &ClassHierarch
 thread_local! {
     pub(in super::super) static COMPAT_HOOK: std::cell::Cell<Option<CompatHook>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// Whether the bare *text* `name`, as the string rules below receive it, is a
+/// type variable. The string rules have no structured type to match, so they
+/// ask the resolver, the one place that decides (BT-6314). Deleted with the
+/// string rules (ADR 0161 step 5).
+fn text_names_type_var(name: &str, hierarchy: &ClassHierarchy) -> bool {
+    matches!(
+        type_resolver::resolve_bare_declared_name(name, hierarchy),
+        InferredType::TypeVar { .. }
+    )
+}
+
+/// The class name of `ty` as the string rules below take it: a `Known` class,
+/// a type variable's name, or a symbol singleton in its source spelling
+/// (`#ok`). `None` for every other
+/// variant. The one place a structured type is rendered for the string rules;
+/// deleted with them (ADR 0161 step 5).
+pub(in super::super) fn rule_class_name(ty: &InferredType) -> Option<EcoString> {
+    match ty {
+        InferredType::Known { class_name, .. } => Some(class_name.clone()),
+        InferredType::TypeVar { name, .. } => Some(name.clone()),
+        InferredType::Singleton { name, .. } => Some(eco_format!("#{name}")),
+        _ => None,
+    }
+}
+
+/// What a caller holds when it asks whether a type reference names an alias:
+/// the declared type as the class stored it, or the type it resolved to.
+#[derive(Clone, Copy)]
+pub(super) enum AliasReference<'a> {
+    Declared(&'a DeclaredType),
+    Resolved(&'a InferredType),
 }
 
 impl TypeChecker {
@@ -111,13 +144,13 @@ impl TypeChecker {
         // must not fail just because it's unresolved.
         if is_symbol_singleton_name(expected) && !expected.contains('|') {
             return actual == expected
-                || super::super::is_type_var_placeholder(actual, hierarchy)
+                || text_names_type_var(actual, hierarchy)
                 || WellKnownClass::from_str(actual) == Some(WellKnownClass::Dynamic);
         }
         if is_symbol_singleton_name(actual) && !actual.contains('|') {
             // Singletons are subtypes of Symbol — check if expected is Symbol
             // or an ancestor of Symbol in the class hierarchy.
-            if super::super::is_type_var_placeholder(expected, hierarchy) {
+            if text_names_type_var(expected, hierarchy) {
                 return true;
             }
             let symbol: EcoString = "Symbol".into();
@@ -234,7 +267,7 @@ impl TypeChecker {
     fn declared_type_is_opaque(ty: &DeclaredType, hierarchy: &ClassHierarchy) -> bool {
         match ty {
             DeclaredType::Simple(name) => {
-                super::super::is_type_var_placeholder(name, hierarchy)
+                text_names_type_var(name, hierarchy)
                     || WellKnownClass::from_str(name) == Some(WellKnownClass::Dynamic)
                     || hierarchy.is_protocol_class(name)
             }
@@ -275,42 +308,23 @@ impl TypeChecker {
             && actual_len != expected_len
     }
 
-    /// Compare the *type arguments* of two same-base generic type
-    /// strings (e.g. `"Array(Integer)"` vs `"Array(String)"`).
-    ///
-    /// Returns `true` (compatible) unless both sides are parameterized with the
-    /// same arity and at least one arg pair is incompatible. When either side is
-    /// unparameterized (bare `Array`, which may stand for any `Array(_)`) or the
-    /// arities differ, we stay conservative and return `true` so this never
-    /// introduces a false positive on its own — except for a positional tuple,
-    /// where an arity difference is a definite mismatch
-    /// ([`Self::is_positional_arity_mismatch`]).
-    ///
-    /// Args are compared invariantly via [`is_type_compatible`], recursing into
-    /// nested generics (so `Array(Array(Integer))` vs `Array(Array(String))`
-    /// is also caught).
+    /// Compare two same-base generic type strings (e.g. `"Array(Integer)"` vs
+    /// `"Array(String)"`): read once through [`DeclaredType::parse`] and the
+    /// boundary, then judged by [`assignable`] (ADR 0161 step 4g) — the same
+    /// argument rule every structured caller applies. A bare side, an arity
+    /// difference (a positional tuple excepted), a type variable and a
+    /// `Dynamic` slot stay compatible; a union argument needs every member to
+    /// fit (D6).
     fn type_args_match(actual: &str, expected: &str, hierarchy: &ClassHierarchy) -> bool {
-        let (base, actual_args) = Self::parse_generic_type_string(actual);
-        let (_, expected_args) = Self::parse_generic_type_string(expected);
-        if Self::is_positional_arity_mismatch(&base, actual_args.len(), expected_args.len()) {
-            return false;
-        }
-        if actual_args.is_empty()
-            || expected_args.is_empty()
-            || actual_args.len() != expected_args.len()
-        {
-            return true; // Unparameterized or arity mismatch — conservative.
-        }
-        actual_args.iter().zip(expected_args.iter()).all(|(a, e)| {
-            // Generic placeholders (T, E, K, V) are symbolic — treat as
-            // compatible, with the same predicate `type_args_compatible` uses.
-            if super::super::is_type_var_placeholder(a, hierarchy)
-                || super::super::is_type_var_placeholder(e, hierarchy)
-            {
-                return true;
-            }
-            Self::is_type_compatible(&a.as_str().into(), &e.as_str().into(), hierarchy)
-        })
+        let resolve = |text: &str| {
+            resolve_declared_boundary(&DeclaredType::parse(text), hierarchy, None, None, None).0
+        };
+        assignable(
+            &resolve(actual),
+            &resolve(expected),
+            hierarchy,
+            Mode::Lenient,
+        )
     }
 
     /// Recursive structural compatibility for one type-arg slot.
@@ -339,6 +353,7 @@ impl TypeChecker {
     /// incompatible `Union` member like `Nil`. Generic type-param
     /// placeholders (T, E, K, V) are treated as compatible since they're
     /// symbolic.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn type_args_compatible(
         expected: &InferredType,
         actual: &InferredType,
@@ -349,38 +364,40 @@ impl TypeChecker {
             // member (nested Dynamic/Union/Never/etc.) means we can't reason
             // about the union precisely, so stay permissive for the whole
             // thing rather than risk a false positive.
-            if members.iter().any(|m| m.as_known().is_none()) {
+            if members.iter().any(|m| {
+                !matches!(
+                    m,
+                    InferredType::Known { .. }
+                        | InferredType::Singleton { .. }
+                        | InferredType::TypeVar { .. }
+                )
+            }) {
                 return true;
             }
             return members
                 .iter()
                 .all(|member| Self::type_args_compatible(expected, member, hierarchy));
         }
-        let (
-            InferredType::Known {
-                class_name: exp_name,
-                type_args: exp_inner,
-                ..
-            },
-            InferredType::Known {
-                class_name: act_name,
-                type_args: act_inner,
-                ..
-            },
-        ) = (expected, actual)
-        else {
-            return true; // Dynamic / Never on either side — skip
-        };
-        if super::super::is_type_var_placeholder(exp_name, hierarchy)
-            || super::super::is_type_var_placeholder(act_name, hierarchy)
+        // A type variable is symbolic: compatible with anything.
+        if matches!(expected, InferredType::TypeVar { .. })
+            || matches!(actual, InferredType::TypeVar { .. })
         {
             return true;
         }
-        if !Self::is_type_compatible(act_name, exp_name, hierarchy) {
+        let (Some(exp_name), Some(act_name)) = (rule_class_name(expected), rule_class_name(actual))
+        else {
+            return true; // Dynamic / Never on either side — skip
+        };
+        if !Self::is_type_compatible(&act_name, &exp_name, hierarchy) {
             return false;
         }
-        // Base classes match — recurse into inner type args.
-        Self::same_base_type_args_compatible(exp_name, exp_inner, act_inner, hierarchy)
+        // Base classes match — recurse into inner type args (a symbol
+        // singleton has none).
+        let inner = |ty: &InferredType| match ty {
+            InferredType::Known { type_args, .. } => type_args.clone(),
+            _ => Vec::new(),
+        };
+        Self::same_base_type_args_compatible(&exp_name, &inner(expected), &inner(actual), hierarchy)
     }
 
     /// Compare the type-arg lists of two compatible-base `Known` types
@@ -393,6 +410,7 @@ impl TypeChecker {
     /// `Tuple(A, B, C)` is a mismatch ([`Self::is_positional_arity_mismatch`],
     /// BT-4220). The single home of this rule for every `Known`-vs-`Known`
     /// return/arg comparison in this file.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(super) fn same_base_type_args_compatible(
         expected_base: &str,
         expected_args: &[InferredType],
@@ -472,7 +490,7 @@ impl TypeChecker {
     ) -> bool {
         if let Some(declared_base) = part.strip_suffix(" class") {
             let declared_base = declared_base.trim();
-            if super::super::is_type_var_placeholder(declared_base, hierarchy) {
+            if text_names_type_var(declared_base, hierarchy) {
                 return true;
             }
             if let Some(registry) =
@@ -518,7 +536,7 @@ impl TypeChecker {
         }
         // A type-parameter part (`T | Nil`, `T class`) cannot be judged until the
         // class is instantiated: accept, as `is_type_compatible` does.
-        if super::super::is_type_var_placeholder(part, hierarchy) {
+        if text_names_type_var(part, hierarchy) {
             return true;
         }
         let part: EcoString = if union {
@@ -756,8 +774,26 @@ impl TypeChecker {
         }
 
         // Both are generic — extract base names and type arg strings
-        let (declared_base, declared_args) = Self::parse_generic_type_string(declared_type);
-        let (value_base, value_args) = Self::parse_generic_type_string(value_type);
+        let (
+            DeclaredType::Generic {
+                base: declared_base,
+                parameters: declared_params,
+            },
+            DeclaredType::Generic {
+                base: value_base,
+                parameters: value_params,
+            },
+        ) = (
+            DeclaredType::parse(declared_type),
+            DeclaredType::parse(value_type),
+        )
+        else {
+            return Self::is_assignable_to(value_type, declared_type, hierarchy);
+        };
+        let render = |params: &[DeclaredType]| -> Vec<String> {
+            params.iter().map(ToString::to_string).collect()
+        };
+        let (declared_args, value_args) = (render(&declared_params), render(&value_params));
 
         // Different base types — check normal assignability
         if value_base != declared_base {
@@ -815,51 +851,28 @@ impl TypeChecker {
         }
     }
 
-    /// Parse a generic type string like `"Array(Integer)"` into base name and type arg strings.
+    /// Does `declared` reference one of `params`'s keys — a class's own
+    /// generic type-param names — either bare (`V`) or nested inside a generic
+    /// (`List(E)`, `Dictionary(K, V)`, recursing through deeper nesting like
+    /// `Pair(K, List(V))`)?
     ///
-    /// Returns `("Array", ["Integer"])` for `"Array(Integer)"`.
-    /// Returns `("Result", ["Integer", "Error"])` for `"Result(Integer, Error)"`.
-    /// Returns `("Map", ["Result(A, B)", "C"])` for `"Map(Result(A, B), C)"` —
-    /// nested multi-parameter generics split at the top level only, matching the
-    /// balanced splitter used elsewhere in the type checker.
-    /// For non-generic types, returns the full name and an empty vec.
-    pub(in super::super) fn parse_generic_type_string(type_str: &str) -> (String, Vec<String>) {
-        let (base, args_slice) = type_resolver::split_generic_base(type_str);
-        let args: Vec<String> = args_slice
-            .map(|s| {
-                split_top_level(s, ',')
-                    .into_iter()
-                    .map(|p| p.trim().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        (base.to_string(), args)
-    }
-
-    /// Does `type_str` reference one of `params`'s keys — a class's
-    /// own generic type-param names — either bare (`"V"`) or nested inside a
-    /// generic (`"List(E)"`, `"Dictionary(K, V)"`, recursing through deeper
-    /// nesting like `"Pair(K, List(V))"`)?
-    ///
-    /// Deliberately conservative: top-level union syntax (`"V | Nil"`) is
-    /// left unrecognized (returns `false`) rather than guessing which member
-    /// substitution should apply to — no builtin generic collection method
-    /// declares a union-shaped parameter naming a class type param today, so
-    /// this only means such a signature keeps the
-    /// unsubstituted behavior rather than risking a wrong substitution.
-    pub(in super::super) fn type_string_references_class_param(
-        type_str: &str,
+    /// Deliberately conservative: a union (`V | Nil`) is left unrecognized
+    /// (returns `false`) rather than guessing which member substitution should
+    /// apply to — no builtin generic collection method declares a
+    /// union-shaped parameter naming a class type param today, so this only
+    /// means such a signature keeps the unsubstituted behavior rather than
+    /// risking a wrong substitution.
+    pub(in super::super) fn declared_references_class_param(
+        declared: &DeclaredType,
         params: &HashMap<EcoString, InferredType>,
     ) -> bool {
-        if params.contains_key(type_str) {
-            return true;
+        match declared {
+            DeclaredType::Simple(name) => params.contains_key(name),
+            DeclaredType::Generic { parameters, .. } => parameters
+                .iter()
+                .any(|arg| Self::declared_references_class_param(arg, params)),
+            _ => false,
         }
-        if type_str.contains(" | ") {
-            return false;
-        }
-        let (_, args) = Self::parse_generic_type_string(type_str);
-        args.iter()
-            .any(|arg| Self::type_string_references_class_param(arg, params))
     }
 
     /// Widen a singleton (or union-of-singletons) type arg to
@@ -889,9 +902,9 @@ impl TypeChecker {
     /// singleton preserved for narrowing/exhaustiveness — widening there
     /// would lose real information a caller might depend on.
     pub(in super::super) fn widen_singleton_type_arg(ty: &InferredType) -> InferredType {
-        let is_singleton = |t: &InferredType| matches!(t, InferredType::Known { class_name, .. } if is_symbol_singleton_name(class_name));
+        let is_singleton = |t: &InferredType| matches!(t, InferredType::Singleton { .. });
         let widens = match ty {
-            InferredType::Known { .. } => is_singleton(ty),
+            InferredType::Singleton { .. } => true,
             InferredType::Union { members, .. } => {
                 !members.is_empty() && members.iter().all(is_singleton)
             }
@@ -951,21 +964,21 @@ impl TypeChecker {
     /// has one, so an unresolved alias name would make argument-type checking a
     /// silent no-op instead.
     ///
-    /// Reconstructs a `TypeAnnotation::Simple` reference to `name` (mirroring
-    /// [`AliasRegistry::resolve_display_name`]'s own approach) and routes it
-    /// through the shared [`type_resolver::resolve_type_annotation_with_alias_deps`]
-    /// resolver, so an alias-of-alias chain expands all the way down to a
-    /// plain structural type exactly like every other alias reference in the
-    /// checker. The second element of the returned pair is the (possibly
-    /// empty) set of alias names touched while resolving — callers fold this
-    /// into `self.referenced_aliases` (ADR 0108 hot-reload re-check trigger)
-    /// the same way every other alias-aware resolution site does.
+    /// Expands structurally (ADR 0161 step 3f): the reference is read as the
+    /// declared type or resolved type its caller holds, so no text is
+    /// re-parsed, and it is routed through the shared
+    /// [`type_resolver::resolve_declared_type_in_with_alias_deps`] resolver, so an
+    /// alias-of-alias chain expands all the way down to a plain structural type
+    /// exactly like every other alias reference in the checker. The second
+    /// element of the returned pair is the set of alias names touched while
+    /// resolving — callers fold it into `self.referenced_aliases` (ADR 0108
+    /// hot-reload re-check trigger) the same way every other alias-aware
+    /// resolution site does.
     ///
-    /// A name that is not a registered alias — an ordinary class name, a
-    /// singleton, or an annotation already spelled out as a union (e.g.
-    /// `"Integer | Symbol"` from a builtin) — is returned unchanged with no
-    /// alias deps, so non-alias assignability/compatibility behavior is
-    /// untouched.
+    /// A reference that does not name a registered alias — an ordinary class,
+    /// a singleton, or a type already spelled out as a union (e.g.
+    /// `Integer | Symbol` from a builtin) — gives `None`, so non-alias
+    /// assignability/compatibility behaviour is untouched.
     ///
     /// Deliberately not the more general
     /// [`type_resolver::resolve_declared_type`] (also
@@ -975,31 +988,48 @@ impl TypeChecker {
     /// `"Nil"` -> `"UndefinedObject"`) — a broader behavior change than this
     /// function's scope, and it doesn't report alias deps for hot-reload
     /// tracking. This function only ever touches a name that
-    /// `AliasRegistry::get` recognises, then reuses the same
-    /// `resolve_type_annotation_with_alias_deps`/`referenced_aliases`
-    /// convention `check_return_type`/`check_state_defaults` already use in
-    /// this file for their (AST-`TypeAnnotation`-sourced) alias resolution.
-    pub(super) fn resolve_alias_structural(
-        name: &EcoString,
+    /// `AliasRegistry::get` recognises.
+    pub(super) fn expand_alias_structural(
+        reference: AliasReference<'_>,
         alias_registry: Option<&AliasRegistry>,
-    ) -> (EcoString, Vec<EcoString>) {
-        let Some(registry) = alias_registry else {
-            return (name.clone(), Vec::new());
+        hierarchy: &ClassHierarchy,
+    ) -> Option<(InferredType, Vec<EcoString>)> {
+        let registry = alias_registry?;
+        let name = match reference {
+            AliasReference::Declared(DeclaredType::Simple(name)) => name,
+            AliasReference::Resolved(InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            }) if type_args.is_empty() => class_name,
+            _ => return None,
         };
-        let Some(alias_info) = registry.get(name) else {
-            return (name.clone(), Vec::new());
-        };
-        let reference = TypeAnnotation::Simple(crate::ast::Identifier {
-            name: alias_info.name.clone(),
-            span: alias_info.span,
-        });
-        let (resolved, deps) = type_resolver::resolve_type_annotation_with_alias_deps(
-            &reference,
+        registry.get(name)?;
+        Some(type_resolver::resolve_declared_type_in_with_alias_deps(
+            &DeclaredType::Simple(name.clone()),
             &type_resolver::SubstitutionMap::new(),
             None,
             Some(registry),
-        );
-        (resolved.display_annotation(), deps)
+            super::super::TypeStringContext::Declared,
+            Some(hierarchy),
+        ))
+    }
+
+    /// [`Self::expand_alias_structural`] rendered for the string rules: the
+    /// expansion's spelling and the aliases touched, or `unexpanded` (the
+    /// reference as the caller spelled it) and no dependencies when the
+    /// reference names no alias. The one place an alias expansion becomes
+    /// text; deleted with the string rules (ADR 0161 step 5).
+    pub(super) fn alias_expanded_text(
+        reference: AliasReference<'_>,
+        unexpanded: &EcoString,
+        alias_registry: Option<&AliasRegistry>,
+        hierarchy: &ClassHierarchy,
+    ) -> (EcoString, Vec<EcoString>) {
+        Self::expand_alias_structural(reference, alias_registry, hierarchy).map_or_else(
+            || (unexpanded.clone(), Vec::new()),
+            |(expanded, deps)| (expanded.display_annotation(), deps),
+        )
     }
 
     /// The right-hand side of the alias `name` names, as declared, following
@@ -1240,7 +1270,7 @@ impl TypeChecker {
             InferredType::Known { .. } if is_protocol(declared) => {
                 Self::conforms_to_protocol(value, declared, hierarchy, protocol_registry)
             }
-            InferredType::Known { .. } => {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
                 Self::fits_class_member(value, declared, hierarchy, protocol_registry)
             }
             // A class object (`C class`, `P class`) is never an instance.
@@ -1283,6 +1313,8 @@ impl TypeChecker {
         let fits_any = Self::fits_any_slot(value, hierarchy);
         match resolved {
             InferredType::Never => Some(fits_any),
+            // Any value fits an unbound type variable.
+            InferredType::TypeVar { .. } => Some(true),
             InferredType::Known { class_name, .. }
                 if !Self::names_protocol(class_name, hierarchy, protocol_registry) =>
             {
@@ -1291,6 +1323,9 @@ impl TypeChecker {
                         || Self::fits_class_member(value, resolved, hierarchy, protocol_registry),
                 )
             }
+            InferredType::Singleton { .. } => Some(
+                fits_any || Self::fits_class_member(value, resolved, hierarchy, protocol_registry),
+            ),
             // A spelled union whose `&` / `\` members all collapsed
             // (`(Animal & Dog) | Nil` to `Dog | Nil`, BT-5363).
             InferredType::Union { members, .. } => {
@@ -1306,11 +1341,8 @@ impl TypeChecker {
     /// a member. Like the nominal rules, these are never rejected.
     fn fits_any_slot(value: &InferredType, hierarchy: &ClassHierarchy) -> bool {
         let unjudged = |v: &InferredType| match v {
-            InferredType::Dynamic(_) => true,
-            InferredType::Known { class_name, .. } => {
-                super::super::is_type_var_placeholder(class_name, hierarchy)
-                    || (!hierarchy.has_class(class_name) && !is_symbol_singleton_name(class_name))
-            }
+            InferredType::Dynamic(_) | InferredType::TypeVar { .. } => true,
+            InferredType::Known { class_name, .. } => !hierarchy.has_class(class_name),
             _ => false,
         };
         match value {
@@ -1359,9 +1391,10 @@ impl TypeChecker {
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
         match value {
-            InferredType::Known { class_name, .. } => {
-                Self::is_type_compatible(class_name, &class.display_name(), hierarchy)
-            }
+            InferredType::Known { .. } | InferredType::Singleton { .. } => rule_class_name(value)
+                .is_none_or(|name| {
+                    Self::is_type_compatible(&name, &class.display_name(), hierarchy)
+                }),
             InferredType::Union { members, .. } => members
                 .iter()
                 .all(|m| Self::fits_class_member(m, class, hierarchy, protocol_registry)),
@@ -1532,7 +1565,9 @@ impl TypeChecker {
                 // skipped — a bound is a single protocol name, and checking
                 // it against one member of the intersection risks a false
                 // positive when a *different* member is the one that conforms.
-                InferredType::Meta { .. }
+                InferredType::TypeVar { .. }
+                | InferredType::Singleton { .. }
+                | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
                 | InferredType::Dynamic(_)
                 | InferredType::Never

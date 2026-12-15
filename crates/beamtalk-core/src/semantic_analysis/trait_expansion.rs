@@ -1211,6 +1211,7 @@ fn substitute_provision(
         .parameters
         .iter()
         .map(|p| ParameterDefinition {
+            recovered: p.recovered,
             name: p.name.clone(),
             type_annotation: p.type_annotation.as_ref().map(&substitute),
         })
@@ -2044,7 +2045,11 @@ fn check_signature_override_compatibility(
         };
         let own_name = own_ty.type_name();
         let dropped_name = dropped_ty.type_name();
-        if !TypeChecker::is_type_compatible(&own_name, &dropped_name, hierarchy) {
+        if !TypeChecker::declared_assignable(
+            &DeclaredType::from(own_ty),
+            &DeclaredType::from(dropped_ty),
+            hierarchy,
+        ) {
             diagnostics.push(
                 Diagnostic::warning(
                     format!(

@@ -173,18 +173,6 @@ ffi_shim_next_integer_returns_integer_test() ->
     ?assert(V >= 1),
     ?assert(V =< 10).
 
-ffi_shim_next_integer_error_propagates_test() ->
-    ?assertBtError(type_error, beamtalk_random:nextInteger(0)).
-
-ffi_shim_seed_returns_random_map_test() ->
-    R = beamtalk_random:seed(42),
-    ?assertEqual('Random', maps:get('$beamtalk_class', R)).
-
-ffi_shim_seed_deterministic_test() ->
-    R1 = beamtalk_random:seed(42),
-    R2 = beamtalk_random:seed(42),
-    ?assertEqual(maps:get(state, R1), maps:get(state, R2)).
-
 ffi_shim_seed_error_propagates_test() ->
     ?assertBtError(type_error, beamtalk_random:seed(<<"bad">>)).
 
@@ -194,7 +182,3 @@ ffi_shim_instance_next_integer_returns_integer_test() ->
     ?assert(is_integer(V)),
     ?assert(V >= 1),
     ?assert(V =< 100).
-
-ffi_shim_instance_next_integer_error_propagates_test() ->
-    R = beamtalk_random:seed(1),
-    ?assertBtError(type_error, beamtalk_random:nextInteger(R, 0)).

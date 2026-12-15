@@ -588,6 +588,7 @@ impl Token {
     /// boundary (e.g. `\n // comment \n`) do NOT count as a blank line.
     /// Used by the parser to preserve author-placed blank lines between
     /// statements in method and block bodies.
+    #[cfg(test)]
     #[must_use]
     pub fn has_preceding_blank_line(&self) -> bool {
         for trivia in &self.leading_trivia {

@@ -32,6 +32,7 @@
 
 mod comments;
 mod declarations;
+mod doc_reflow;
 mod expressions;
 mod layout;
 mod leaf;
@@ -63,17 +64,22 @@ use crate::source_analysis::{
 };
 use crate::span::Span;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, break_, concat, group, line, nest, nil};
+use beamtalk_cerl_doc::{
+    Document, break_, concat, group, if_broken, line, nest, nest_if_broken, nil,
+};
 
 use layout::{line_width, render, with_layout};
 
 use comments::{
     leading_ends_with_orphaned_doc_comment, unparse_comment, unparse_comment_attachment_leading,
+    unparse_doc_comment,
 };
 pub(crate) use declarations::*;
 pub use expressions::prints_as_pipeline;
 pub(crate) use expressions::*;
-use types::{unparse_type_annotation, unparse_type_annotation_opt};
+use types::{
+    unparse_type_annotation, unparse_type_annotation_opt, unparse_type_annotation_wrapping,
+};
 
 // --- Public entry points ---
 
@@ -357,7 +363,7 @@ pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String,
         formatted
     };
 
-    round_trip::verify_round_trip(source, &module, &formatted)?;
+    round_trip::verify_round_trip_with(source, &module, &formatted, layout)?;
     Ok(formatted)
 }
 

@@ -23,13 +23,11 @@
 // source — hence these checks stay structural.
 //
 // BT-2303 migrated the sent set to read the runtime-maintained xref index
-// (`beamtalk_xref:all_sent_selectors_bt/0`) with the BT-2299 miss-policy
-// fallback: a loaded-but-unindexed class falls back to the source-scan
-// `collectSentSelectorsIn:into:` helper for that class only. The defined
+// (`beamtalk_xref:allSentSelectors/0`); the source-scan fallback is gone
+// (BT-6296). The defined
 // candidates still come from the live class registry's method dictionaries
 // (a reflective read, not a source re-parse) so each candidate keeps its owning
-// class object. The legacy sent-scan helpers are retained as the fallback path,
-// so the structural assertions on them still hold. End-to-end correctness (an
+// class object. End-to-end correctness (an
 // unused method surfaces; the runtime-called / TestCase / primitive / FFI
 // exclusions hold) is covered by the E2E suite against the live index.
 //
@@ -39,7 +37,7 @@
 // change `unusedSelectors`: the *defined* candidate side reads each class's live
 // method dictionary (`cls methods`), where auto-accessors have always appeared
 // as real dispatchable methods — independent of the xref index — and the *sent*
-// side reads `all_sent_selectors_bt/0`, which the synthetic rows (empty `sends`)
+// side reads `allSentSelectors/0`, which the synthetic rows (empty `sends`)
 // do not extend. So the Phase 6 emission adds no new false `unused` positives.
 // Synthetic accessors that nothing sends to are framework-provided, not
 // user-written deletion candidates; their handling is unchanged by this phase.
@@ -87,14 +85,6 @@ TestCase subclass: SelectorAuditUnusedTest
 
   // --- the internal helpers must be defined ---
 
-  // The sent-set is built by walking methods, fetching source via `>>`, and
-  // collecting every send via `allSendsIn:` into a Set.
-  testHelperCollectSentSelectorsIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #collectSentSelectorsIn:into:)
-
-  testHelperAddSentSelectorsIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #addSentSelectorsIn:into:)
-
   // The candidate side walks owners and applies the exclusions per selector.
   testHelperCollectUnusedIsDefined =>
     self assert: (SelectorAudit class includesSelector: #collectUnusedFor:owner:sent:excluded:into:)
@@ -109,7 +99,7 @@ TestCase subclass: SelectorAuditUnusedTest
   testHelperIsPrimitiveMethodIsDefined =>
     self assert: (SelectorAudit class includesSelector: #isPrimitiveMethod:in:)
 
-  // The index-backed sent-set mapper (BT-2303): indexed `all_sent_selectors_bt`
+  // The index-backed sent-set mapper (BT-2303): indexed `allSentSelectors`
   // selectors are folded into the sent Set via this typed helper.
   testHelperSentSetFromIndexIsDefined =>
     self assert: (SelectorAudit class includesSelector: #sentSetFromIndex:into:)
@@ -142,12 +132,6 @@ TestCase subclass: SelectorAuditUnusedTest
     self assert: (Behaviour includesSelector: #allSuperclasses)
     self assert: (Behaviour includesSelector: #inheritsFrom:)
     self assert: (CompiledMethod includesSelector: #source)
-
-  // Set is the sent-set accumulator: `add:` builds it, `includes:` filters
-  // candidates against it.
-  testSetPrimitivesPresent =>
-    self assert: (Set includesSelector: #add:)
-    self assert: (Set includesSelector: #includes:)
 
   // String substring / prefix tests back the primitive and test-runner
   // heuristics.

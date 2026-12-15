@@ -35,6 +35,7 @@ use crate::source_analysis::Span;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
 
+use super::assignability::{Judge, argument_slot_assignable, class_slot_assignable};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 
@@ -200,7 +201,12 @@ impl InferredType {
             Self::Negation { base, excluded, .. } => {
                 base.contains_shape() || excluded.contains_shape()
             }
-            Self::Meta { .. } | Self::ProtocolMeta { .. } | Self::Dynamic(_) | Self::Never => false,
+            Self::TypeVar { .. }
+            | Self::Singleton { .. }
+            | Self::Meta { .. }
+            | Self::ProtocolMeta { .. }
+            | Self::Dynamic(_)
+            | Self::Never => false,
         }
     }
 }
@@ -252,6 +258,20 @@ impl TypeChecker {
                     _ => Err(ShapeMismatch::Incompatible),
                 }
             }
+            // A type variable is gradual on either side.
+            (InferredType::TypeVar { .. }, _) | (_, InferredType::TypeVar { .. }) => Ok(()),
+            // A symbol singleton is a `Symbol`; only the same singleton is
+            // below a singleton.
+            (InferredType::Singleton { name: a, .. }, InferredType::Singleton { name: e, .. }) => {
+                if a == e {
+                    Ok(())
+                } else {
+                    Err(ShapeMismatch::Incompatible)
+                }
+            }
+            (InferredType::Singleton { .. }, InferredType::Known { .. }) => {
+                Self::known_assignable(&InferredType::known("Symbol"), expected, hierarchy)
+            }
             (
                 InferredType::Shape {
                     fields: afields,
@@ -277,7 +297,9 @@ impl TypeChecker {
             ) => Self::known_assignable(actual, expected, hierarchy),
             // A shape against a class object / protocol metatype is a
             // mismatch; the reverse is judged by the callers' metatype paths.
-            (InferredType::Shape { .. }, _) | (_, InferredType::Shape { .. }) => {
+            (InferredType::Shape { .. }, _)
+            | (_, InferredType::Shape { .. })
+            | (InferredType::Known { .. }, InferredType::Singleton { .. }) => {
                 Err(ShapeMismatch::Incompatible)
             }
             // Intersections, negations, metatypes: not judged here.
@@ -399,23 +421,18 @@ impl TypeChecker {
         else {
             return Ok(());
         };
-        if super::is_type_var_placeholder(aname, hierarchy) {
-            return Ok(());
-        }
         // Against a shape: only a `Dictionary` (gradually) can stand in.
         if matches!(expected, InferredType::Shape { .. }) {
-            if !Self::is_type_compatible(aname, &"Dictionary".into(), hierarchy)
+            if !class_slot_assignable(aname, "Dictionary", hierarchy)
                 || (!is_dictionary(aname) && hierarchy.has_class(aname))
                     && !hierarchy.is_subclass_of(aname, "Dictionary")
             {
                 return Err(ShapeMismatch::Incompatible);
             }
             let gradual = aargs.is_empty()
-                || aargs.iter().any(|a| {
-                    matches!(a, InferredType::Dynamic(_))
-                        || a.as_known()
-                            .is_some_and(|n| super::is_type_var_placeholder(n, hierarchy))
-                });
+                || aargs
+                    .iter()
+                    .any(|a| matches!(a, InferredType::Dynamic(_) | InferredType::TypeVar { .. }));
             return if gradual {
                 Ok(())
             } else {
@@ -437,7 +454,7 @@ impl TypeChecker {
         if hierarchy.is_protocol_class(ename) {
             return Ok(());
         }
-        if !Self::is_type_compatible(aname, ename, hierarchy) {
+        if !class_slot_assignable(aname, ename, hierarchy) {
             return Err(ShapeMismatch::Incompatible);
         }
         // Same arity on both sides: judge each argument (covariantly — the
@@ -479,7 +496,7 @@ impl TypeChecker {
         if actual.contains_shape() || expected.contains_shape() {
             return Self::shape_assignable(actual, expected, hierarchy);
         }
-        if Self::type_args_compatible(expected, actual, hierarchy) {
+        if argument_slot_assignable(actual, expected, &Judge::new(hierarchy, None)) {
             Ok(())
         } else {
             Err(ShapeMismatch::Incompatible)

@@ -324,16 +324,12 @@ impl TypeChecker {
             // and lose the nullability in the inferred return. Nil-stripping is
             // only safe for the outer-generic path below (`List(T)` etc.) where
             // the union shape doesn't match the param shape anyway.
-            if crate::semantic_analysis::type_checker::is_type_var_placeholder(
-                param_type, hierarchy,
+            if matches!(
+                type_resolver::resolve_bare_declared_name(param_type, hierarchy),
+                InferredType::TypeVar { .. }
             ) {
                 let param_eco: EcoString = param_type.clone();
-                if !class_type_params.contains(&param_eco)
-                    && matches!(
-                        arg_ty,
-                        InferredType::Known { .. } | InferredType::Union { .. }
-                    )
-                {
+                if !class_type_params.contains(&param_eco) && Self::is_concrete_binding(arg_ty) {
                     Self::merge_method_local_binding(&mut method_subst, param_eco, arg_ty.clone());
                 }
             }
@@ -359,8 +355,10 @@ impl TypeChecker {
                 };
 
                 let is_method_local = |name: &EcoString| {
-                    crate::semantic_analysis::type_checker::is_type_var_placeholder(name, hierarchy)
-                        && !class_type_params.contains(name)
+                    matches!(
+                        type_resolver::resolve_bare_declared_name(name, hierarchy),
+                        InferredType::TypeVar { .. }
+                    ) && !class_type_params.contains(name)
                 };
 
                 if WellKnownClass::Block.is(declared_base) {
@@ -501,6 +499,19 @@ impl TypeChecker {
         InferredType::union_of(arms)
     }
 
+    /// Whether `ty` is a binding a method-local type parameter keeps against a
+    /// `Dynamic` one: a class, a type variable, a symbol singleton or a union of
+    /// them.
+    fn is_concrete_binding(ty: &InferredType) -> bool {
+        matches!(
+            ty,
+            InferredType::Known { .. }
+                | InferredType::TypeVar { .. }
+                | InferredType::Singleton { .. }
+                | InferredType::Union { .. }
+        )
+    }
+
     /// Merge a new binding for a method-local type parameter, preferring Known
     /// types over Dynamic — except an *explicitly declared*
     /// `Dynamic` binding, which is authoritative and always wins.
@@ -556,19 +567,10 @@ impl TypeChecker {
             method_subst.insert(key, new_ty);
             return;
         }
-        if matches!(
-            existing,
-            InferredType::Known { .. } | InferredType::Union { .. }
-        ) && matches!(new_ty, InferredType::Dynamic(_))
-        {
+        if Self::is_concrete_binding(&existing) && matches!(new_ty, InferredType::Dynamic(_)) {
             return; // Keep the existing Known/Union — Dynamic loses.
         }
-        if matches!(existing, InferredType::Dynamic(_))
-            && matches!(
-                new_ty,
-                InferredType::Known { .. } | InferredType::Union { .. }
-            )
-        {
+        if matches!(existing, InferredType::Dynamic(_)) && Self::is_concrete_binding(&new_ty) {
             method_subst.insert(key, new_ty);
             return;
         }

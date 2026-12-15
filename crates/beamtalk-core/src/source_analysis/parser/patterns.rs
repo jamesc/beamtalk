@@ -43,22 +43,110 @@ impl Parser {
         )
     }
 
+    /// `_`, or `_ :: ClassName` (BT-5294): a type test that binds nothing,
+    /// carried as a `Pattern::Type` whose binding is the discard name `_`,
+    /// which every consumer skips. Shared by the match-arm, constructor
+    /// binding and map-value positions.
+    fn parse_discard_pattern(&mut self) -> Pattern {
+        let span = self.advance().span();
+        if matches!(self.current_kind(), TokenKind::DoubleColon) {
+            self.finish_variable_or_type_pattern(Identifier::new("_", span), span)
+        } else {
+            Pattern::Wildcard(span)
+        }
+    }
+
+    /// A variable binding, or a type pattern if followed by `:: ClassName`
+    /// (ADR 0107 Phase A, BT-5294), at the current identifier.
+    fn parse_binding_pattern(&mut self) -> Pattern {
+        let token = self.advance();
+        let span = token.span();
+        let TokenKind::Identifier(name) = token.into_kind() else {
+            unreachable!()
+        };
+        self.finish_variable_or_type_pattern(Identifier::new(name, span), span)
+    }
+
+    /// `nil` (ADR 0107 Phase A) — a reserved identifier, not a variable name.
+    ///
+    /// A trailing `:: ClassName` is consumed and rejected with
+    /// `annotation_error`, so it cannot cascade into a second diagnostic.
+    fn parse_nil_pattern(&mut self, annotation_error: &str) -> Pattern {
+        let nil_span = self.advance().span();
+        if matches!(self.current_kind(), TokenKind::DoubleColon) {
+            let double_colon_span = self.advance().span(); // consume '::'
+            let tail_span = self.consume_type_pattern_tail();
+            let full_span = nil_span.merge(tail_span.unwrap_or(double_colon_span));
+            self.diagnostics
+                .push(Diagnostic::error(annotation_error, full_span));
+            Pattern::Wildcard(full_span)
+        } else {
+            Pattern::Nil(nil_span)
+        }
+    }
+
+    /// A bare `true`/`false`, which would otherwise bind a variable of that
+    /// name and match anything. Rejected with the diagnostic `message` builds
+    /// from the word; a trailing `:: ClassName` is consumed with it.
+    fn parse_bare_boolean_pattern(&mut self, message: impl FnOnce(&str) -> String) -> Pattern {
+        let TokenKind::Identifier(name) = self.current_kind().clone() else {
+            unreachable!()
+        };
+        let mut bad_span = self.advance().span();
+        if matches!(self.current_kind(), TokenKind::DoubleColon) {
+            let double_colon_span = self.advance().span(); // consume '::'
+            let tail_span = self.consume_type_pattern_tail();
+            bad_span = bad_span.merge(tail_span.unwrap_or(double_colon_span));
+        }
+        self.diagnostics
+            .push(Diagnostic::error(message(&name), bad_span));
+        Pattern::Wildcard(bad_span)
+    }
+
+    /// An integer, float, string, character or symbol literal pattern.
+    fn parse_literal_pattern(&mut self) -> Pattern {
+        let expr = self.parse_literal();
+        let span = expr.span();
+        if let Expression::Literal(lit, _) = expr {
+            Pattern::Literal(lit, span)
+        } else {
+            // parse_literal returned an error
+            Pattern::Wildcard(span)
+        }
+    }
+
+    /// A negative number pattern `-1`, `-3.14`, at the `-`. `on_missing`
+    /// reports a `-` not followed by a number (it gets the `-`'s span).
+    fn parse_negative_number_pattern(
+        &mut self,
+        on_missing: impl FnOnce(&mut Self, Span),
+    ) -> Pattern {
+        let start = self.advance().span();
+        match self.current_kind() {
+            TokenKind::Integer(_) | TokenKind::Float(_) => {
+                let expr = self.parse_literal();
+                let span = start.merge(expr.span());
+                if let Expression::Literal(lit, _) = expr {
+                    // `parse_literal` already rejects non-finite floats, so
+                    // negating `f` here cannot produce `inf`/`NaN`.
+                    Pattern::Literal(lit.negated(), span)
+                } else {
+                    Pattern::Wildcard(span)
+                }
+            }
+            _ => {
+                on_missing(self, start);
+                Pattern::Wildcard(start)
+            }
+        }
+    }
+
     /// [`Self::parse_pattern`] without the nesting guard.
     #[allow(clippy::too_many_lines)] // one arm per pattern kind
     fn parse_pattern_unguarded(&mut self) -> Pattern {
         match self.current_kind() {
             // Wildcard: `_`
-            TokenKind::Identifier(name) if name.as_str() == "_" => {
-                let span = self.advance().span();
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    // `_ :: ClassName` (BT-5294): a type test that binds
-                    // nothing. Carried as a `Pattern::Type` whose binding is
-                    // the discard name `_`, which every consumer skips.
-                    self.finish_variable_or_type_pattern(Identifier::new("_", span), span)
-                } else {
-                    Pattern::Wildcard(span)
-                }
-            }
+            TokenKind::Identifier(name) if name.as_str() == "_" => self.parse_discard_pattern(),
 
             // Constructor pattern: UpperCaseIdent followed by keyword(s)
             // e.g. `Result ok: v`, `Result error: _`
@@ -78,21 +166,9 @@ impl Parser {
             // rather than the generic pattern-parse-error cascade (an
             // unconsumed `::`/class-name would otherwise surface as a
             // confusing second "Expected '->' after pattern" error).
-            TokenKind::Identifier(name) if name.as_str() == "nil" => {
-                let nil_span = self.advance().span();
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    let double_colon_span = self.advance().span(); // consume '::'
-                    let tail_span = self.consume_type_pattern_tail();
-                    let full_span = nil_span.merge(tail_span.unwrap_or(double_colon_span));
-                    self.diagnostics.push(Diagnostic::error(
-                        "a 'nil' pattern cannot have a type annotation ('nil :: ClassName' is not allowed; 'nil' already fully determines the match)",
-                        full_span,
-                    ));
-                    Pattern::Wildcard(full_span)
-                } else {
-                    Pattern::Nil(nil_span)
-                }
-            }
+            TokenKind::Identifier(name) if name.as_str() == "nil" => self.parse_nil_pattern(
+                "a 'nil' pattern cannot have a type annotation ('nil :: ClassName' is not allowed; 'nil' already fully determines the match)",
+            ),
 
             // Bare `true`/`false` pattern: unlike `nil`, `true` and
             // `false` are *not* reserved pattern keywords — falling through
@@ -117,46 +193,23 @@ impl Parser {
             // unconsumed `::`/class-name would surface as a second, spurious
             // "Expected '->' after pattern" diagnostic.
             TokenKind::Identifier(name) if name.as_str() == "true" || name.as_str() == "false" => {
-                let name = name.clone();
-                let mut bad_span = self.advance().span();
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    let double_colon_span = self.advance().span(); // consume '::'
-                    let tail_span = self.consume_type_pattern_tail();
-                    bad_span = bad_span.merge(tail_span.unwrap_or(double_colon_span));
-                }
-                self.diagnostics.push(Diagnostic::error(
+                self.parse_bare_boolean_pattern(|name| {
                     format!(
                         "bare '{name}' in a match: pattern always matches — it binds any value to a variable named '{name}', it does not test for the boolean literal '{name}' (use 'x :: True' / 'x :: False' for an exact literal test, or 'x :: Boolean' to match either)"
-                    ),
-                    bad_span,
-                ));
-                Pattern::Wildcard(bad_span)
+                    )
+                })
             }
 
             // Variable binding, or a type pattern if followed by `:: ClassName`
             // (ADR 0107 Phase A: `binding :: ClassName`, reusing the `::`
             // tokenization from ADR 0053's parameter-annotation parsing).
-            TokenKind::Identifier(name) => {
-                let name = name.clone();
-                let token = self.advance();
-                let span = token.span();
-                self.finish_variable_or_type_pattern(Identifier::new(name, span), span)
-            }
+            TokenKind::Identifier(_) => self.parse_binding_pattern(),
 
             // Literal patterns: integer, float, string, character
             TokenKind::Integer(_)
             | TokenKind::Float(_)
             | TokenKind::String(_)
-            | TokenKind::Character(_) => {
-                let expr = self.parse_literal();
-                let span = expr.span();
-                if let Expression::Literal(lit, _) = expr {
-                    Pattern::Literal(lit, span)
-                } else {
-                    // parse_literal returned an error
-                    Pattern::Wildcard(span)
-                }
-            }
+            | TokenKind::Character(_) => self.parse_literal_pattern(),
 
             // Symbol patterns: #ok, #error, etc.
             TokenKind::Symbol(_) => {
@@ -171,24 +224,9 @@ impl Parser {
 
             // Negative number patterns: -1, -3.14
             TokenKind::BinarySelector(op) if op.as_str() == "-" => {
-                let start = self.advance().span();
-                match self.current_kind() {
-                    TokenKind::Integer(_) | TokenKind::Float(_) => {
-                        let expr = self.parse_literal();
-                        let span = start.merge(expr.span());
-                        if let Expression::Literal(lit, _) = expr {
-                            // `parse_literal` already rejects non-finite floats, so
-                            // negating `f` here cannot produce `inf`/`NaN`.
-                            Pattern::Literal(lit.negated(), span)
-                        } else {
-                            Pattern::Wildcard(span)
-                        }
-                    }
-                    _ => {
-                        self.error("Expected number after '-' in pattern");
-                        Pattern::Wildcard(start)
-                    }
-                }
+                self.parse_negative_number_pattern(|p, _| {
+                    p.error("Expected number after '-' in pattern");
+                })
             }
 
             // Tuple pattern: {p1, p2, ...}
@@ -625,60 +663,21 @@ impl Parser {
     fn parse_map_pattern_value(&mut self) -> Pattern {
         let value_span = self.current_token().span();
         match self.current_kind() {
-            TokenKind::Identifier(name) if name.as_str() == "_" => {
-                let span = self.advance().span();
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    // `_ :: ClassName` (BT-5294): a type test that binds nothing.
-                    self.finish_variable_or_type_pattern(Identifier::new("_", span), span)
-                } else {
-                    Pattern::Wildcard(span)
-                }
-            }
-            TokenKind::Identifier(_) => {
-                let token = self.advance();
-                let span = token.span();
-                let TokenKind::Identifier(name) = token.into_kind() else {
-                    unreachable!()
-                };
-                self.finish_variable_or_type_pattern(Identifier::new(name, span), span)
-            }
+            TokenKind::Identifier(name) if name.as_str() == "_" => self.parse_discard_pattern(),
+            TokenKind::Identifier(_) => self.parse_binding_pattern(),
             TokenKind::String(_)
             | TokenKind::Integer(_)
             | TokenKind::Float(_)
             | TokenKind::Character(_)
-            | TokenKind::Symbol(_) => {
-                let expr = self.parse_literal();
-                let span = expr.span();
-                if let Expression::Literal(lit, _) = expr {
-                    Pattern::Literal(lit, span)
-                } else {
-                    Pattern::Wildcard(span)
-                }
-            }
+            | TokenKind::Symbol(_) => self.parse_literal_pattern(),
             // Negative numeric literals: `-1`, `-3.14`
-            TokenKind::BinarySelector(op) if op.as_str() == "-" => {
-                let start = self.advance().span();
-                match self.current_kind() {
-                    TokenKind::Integer(_) | TokenKind::Float(_) => {
-                        let expr = self.parse_literal();
-                        let span = start.merge(expr.span());
-                        if let Expression::Literal(lit, _) = expr {
-                            // `parse_literal` already rejects non-finite floats, so
-                            // negating `f` here cannot produce `inf`/`NaN`.
-                            Pattern::Literal(lit.negated(), span)
-                        } else {
-                            Pattern::Wildcard(span)
-                        }
-                    }
-                    _ => {
-                        self.diagnostics.push(Diagnostic::error(
-                            "Expected integer or float after '-' in map pattern value",
-                            start,
-                        ));
-                        Pattern::Wildcard(start)
-                    }
-                }
-            }
+            TokenKind::BinarySelector(op) if op.as_str() == "-" => self
+                .parse_negative_number_pattern(|p, start| {
+                    p.diagnostics.push(Diagnostic::error(
+                        "Expected integer or float after '-' in map pattern value",
+                        start,
+                    ));
+                }),
             _ => {
                 let bad = self.advance();
                 self.diagnostics.push(Diagnostic::error(
@@ -1101,15 +1100,7 @@ impl Parser {
     /// rejected with a single diagnostic rather than left to cascade.
     fn parse_constructor_binding(&mut self) -> Pattern {
         match self.current_kind() {
-            TokenKind::Identifier(name) if name.as_str() == "_" => {
-                // `Result ok: _ :: T` (BT-5294) is a type test binding nothing.
-                let span = self.advance().span();
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    self.finish_variable_or_type_pattern(Identifier::new("_", span), span)
-                } else {
-                    Pattern::Wildcard(span)
-                }
-            }
+            TokenKind::Identifier(name) if name.as_str() == "_" => self.parse_discard_pattern(),
             // `nil` binding: mirrors `parse_pattern`'s top-level
             // `nil` handling — `nil` is a reserved identifier, not a plain
             // variable name, so `Result ok: nil` must test the wrapped value
@@ -1123,21 +1114,9 @@ impl Parser {
             // keyword loop and cascade into a second "Expected '->' after
             // pattern" diagnostic, exactly like the `true`/`false` and
             // generic-identifier arms below.
-            TokenKind::Identifier(name) if name.as_str() == "nil" => {
-                let nil_span = self.advance().span();
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    let double_colon_span = self.advance().span(); // consume '::'
-                    let tail_span = self.consume_type_pattern_tail();
-                    let full_span = nil_span.merge(tail_span.unwrap_or(double_colon_span));
-                    self.diagnostics.push(Diagnostic::error(
-                        "a 'nil' pattern cannot have a type annotation in a constructor binding position ('nil :: ClassName' is not allowed here)",
-                        full_span,
-                    ));
-                    Pattern::Wildcard(full_span)
-                } else {
-                    Pattern::Nil(nil_span)
-                }
-            }
+            TokenKind::Identifier(name) if name.as_str() == "nil" => self.parse_nil_pattern(
+                "a 'nil' pattern cannot have a type annotation in a constructor binding position ('nil :: ClassName' is not allowed here)",
+            ),
             // Bare `true`/`false` binding: falling through to the generic variable-binding
             // arm below would silently parse `Result ok: true` as
             // `Pattern::Variable(Identifier{name: "true"})` — an
@@ -1159,37 +1138,21 @@ impl Parser {
             // pattern" diagnostic, exactly the cascade the generic-identifier
             // arm below was fixed to avoid.
             TokenKind::Identifier(name) if name.as_str() == "true" || name.as_str() == "false" => {
-                let name = name.clone();
-                let mut bad_span = self.advance().span();
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    let double_colon_span = self.advance().span(); // consume '::'
-                    let tail_span = self.consume_type_pattern_tail();
-                    bad_span = bad_span.merge(tail_span.unwrap_or(double_colon_span));
-                }
-                let guard_example = if name == "true" {
-                    "v =:= true"
-                } else {
-                    "v =:= false"
-                };
-                self.diagnostics.push(Diagnostic::error(
+                self.parse_bare_boolean_pattern(|name| {
+                    let guard_example = if name == "true" {
+                        "v =:= true"
+                    } else {
+                        "v =:= false"
+                    };
                     format!(
                         "bare '{name}' in a constructor pattern binding always matches — it binds any value to a variable named '{name}', it does not test for the boolean literal '{name}' (bind a variable and test it in a guard clause instead, e.g. 'Result ok: v when: [{guard_example}]')"
-                    ),
-                    bad_span,
-                ));
-                Pattern::Wildcard(bad_span)
+                    )
+                })
             }
             // Variable binding, or a type pattern `Result ok: n :: Integer`
             // (BT-5294): a runtime class test of the wrapped value, lowered
             // after the constructor shape matches.
-            TokenKind::Identifier(_) => {
-                let token = self.advance();
-                let span = token.span();
-                let TokenKind::Identifier(name) = token.into_kind() else {
-                    unreachable!()
-                };
-                self.finish_variable_or_type_pattern(Identifier::new(name, span), span)
-            }
+            TokenKind::Identifier(_) => self.parse_binding_pattern(),
             // Nested destructuring patterns (BT-5277): `Result ok: {a, b}`,
             // `Result ok: #{#k => v}`. These are self-delimiting, so they
             // cannot swallow the next constructor keyword or the arm's `->`.

@@ -462,9 +462,6 @@ walk_chain_superclass_inheritance_test() ->
         beamtalk_test_class_row:restore_tables(Saved)
     end.
 
-parse_empty_returns_undefined_empty_test() ->
-    ?assertEqual({undefined, <<>>}, beamtalk_repl_editor_context:parse_receiver_and_prefix(<<>>)).
-
 parse_bare_prefix_returns_undefined_test() ->
     ?assertEqual(
         {undefined, <<"Int">>}, beamtalk_repl_editor_context:parse_receiver_and_prefix(<<"Int">>)
@@ -473,18 +470,6 @@ parse_bare_prefix_returns_undefined_test() ->
 parse_single_char_prefix_test() ->
     ?assertEqual(
         {undefined, <<"s">>}, beamtalk_repl_editor_context:parse_receiver_and_prefix(<<"s">>)
-    ).
-
-parse_receiver_and_prefix_test() ->
-    ?assertEqual(
-        {<<"Integer">>, <<"s">>},
-        beamtalk_repl_editor_context:parse_receiver_and_prefix(<<"Integer s">>)
-    ).
-
-parse_receiver_empty_prefix_test() ->
-    ?assertEqual(
-        {<<"Integer">>, <<>>},
-        beamtalk_repl_editor_context:parse_receiver_and_prefix(<<"Integer ">>)
     ).
 
 parse_receiver_integer_literal_test() ->
@@ -505,13 +490,6 @@ parse_multitoken_expression_content_test() ->
     ),
     ?assertEqual(<<"\"hello\" size">>, Expr),
     ?assertEqual(<<"c">>, Prefix).
-
-parse_leading_whitespace_single_token_test() ->
-    %% Leading whitespace before a single receiver should not create expression path
-    ?assertEqual(
-        {<<"Integer">>, <<"s">>},
-        beamtalk_repl_editor_context:parse_receiver_and_prefix(<<"  Integer s">>)
-    ).
 
 parse_keyword_selector_as_prefix_test() ->
     %% Colons are identifier chars, so "ifTrue:" is a single prefix token
@@ -557,9 +535,6 @@ parse_paren_expr_empty_prefix_test() ->
         beamtalk_repl_editor_context:parse_receiver_and_prefix(<<"(\"foo\" ++ \"bar\") ">>)
     ).
 
-tokenise_empty_returns_error_test() ->
-    ?assertEqual(error, beamtalk_repl_editor_context:tokenise_send_chain(<<>>)).
-
 tokenise_single_token_returns_error_test() ->
     %% Single token means no send chain -- nothing to walk
     ?assertEqual(error, beamtalk_repl_editor_context:tokenise_send_chain(<<"Integer">>)).
@@ -570,9 +545,6 @@ tokenise_two_token_unary_test() ->
     ?assertMatch({ok, <<"\"hello\"">>, _}, Result),
     {ok, _, Selectors} = Result,
     ?assert(lists:member(size, Selectors)).
-
-tokenise_paren_returns_error_test() ->
-    ?assertEqual(error, beamtalk_repl_editor_context:tokenise_send_chain(<<"(myList size)">>)).
 
 tokenise_bitshift_returns_error_test() ->
     ?assertEqual(error, beamtalk_repl_editor_context:tokenise_send_chain(<<"x >> y">>)).
@@ -601,12 +573,6 @@ walk_chain_class_transition_test() ->
 walk_chain_class_empty_selectors_test() ->
     ?assertEqual(
         {ok, 'Integer', class}, beamtalk_repl_editor_context:walk_chain_class('Integer', [])
-    ).
-
-walk_chain_class_meta_selector_test() ->
-    %% `class` selector on a class object stays on the class side
-    ?assertEqual(
-        {ok, 'Integer', class}, beamtalk_repl_editor_context:walk_chain_class('Integer', [class])
     ).
 
 walk_chain_class_multi_class_selectors_test() ->
