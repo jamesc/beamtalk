@@ -21,7 +21,7 @@ This directory contains documentation for **contributors and AI agents** working
 | [Environment Variables](environment-variables.md) | Every environment variable the code reads, with a check that keeps the list complete |
 | [CLI: `beamtalk workspace`](../cli-workspace.md) | Subcommand and flag reference, generated from clap help |
 | [Profiling Real Programs](profiling-real-programs.md) | Where time goes in the examples, a BUnit slice and two real packages (eprof/cprof, call-traced callers), the toolchain profile, the BT-3690 verdict and the ranked follow-ups |
-| [Type Compatibility on a Structured Type](type-compatibility-structured-spec.md) | BT-6064 spec: the string compatibility rules versus the structured type, a differential test, the disagreements grouped by cause, the migration plan and the measured cost; draft [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md) |
+| [Type Compatibility on a Structured Type](type-compatibility-structured-spec.md) | BT-6064 spec: the string compatibility rules versus the structured type, a differential test, the disagreements grouped by cause, the migration plan and the measured cost; [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md) |
 | [Actor State Cell](actor-state-cell.md) | How ADR 0137 keeps actor closures on live state: the sync-around-calls mechanism, `call_foreign/3`, verifier rules, costs and phase detail |
 | [AGENTS.md](../../AGENTS.md) | Complete guide for AI agents contributing to the codebase |
 

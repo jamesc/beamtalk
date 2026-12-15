@@ -1,7 +1,7 @@
 # Type compatibility on a structured type, not on type-name strings (BT-6064 spec)
 
-**Status:** report for owner review, revised after the independent review of #6542. No behaviour change: this
-document, draft [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md) (Proposed), and one `#[ignore]`d test
+**Status:** owner decisions 1–12 made 2026-12-15 (all recommended answers accepted); ADR 0161 Accepted. Revised after the independent review of #6542. No behaviour change: this
+document, [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md) (Accepted), and one `#[ignore]`d test
 module (`crates/beamtalk-core/src/semantic_analysis/type_checker/tests/bt6064_compat_differential.rs`) plus a
 `cfg(test)`-only hook in `compat.rs` that is unset by default.
 **Base:** `main` at `5802aa8`; line numbers below are at that commit.
@@ -201,53 +201,56 @@ against `Object \ Integer`", not analysed further. Pass 3 is dominated by pairs 
 the seeds (unknown to the *other* rule's hierarchy), so its counts are larger and mostly D2/D4/D5/D7; the group
 causes are unchanged.
 
-### Decisions for the owner (numbered; each with a recommended answer)
+### Decisions (owner, 2026-12-15): all twelve recommended answers accepted
+
+The owner accepted every recommended answer below on 2026-12-15; each is the decision, not an open question. ADR 0161
+accepts them as its Decision 5.
 
 Structure (the plan depends on these):
 
-1. **Singleton as a variant?** Recommended: **yes**, `InferredType::Singleton { name }` (step 3b). An accessor that
+1. **Singleton as a variant?** **Decided: yes**, `InferredType::Singleton { name }` (step 3b). An accessor that
    keeps `#` in `class_name` keeps the string encoding and violates the direction.
-2. **`TypeVar` required before caller migration?** Recommended: **yes**, step 3a before any step 4 PR, so
+2. **`TypeVar` required before caller migration?** **Decided: yes**, step 3a before any step 4 PR, so
    `is_type_var_placeholder` can be deleted and the rule never asks the hierarchy "is this name a class".
-3. **Protocol requirement types stored as `DeclaredType`?** Recommended: **yes** (step 3d), with the bounds stored
+3. **Protocol requirement types stored as `DeclaredType`?** **Decided: yes** (step 3d), with the bounds stored
    as a resolved protocol reference; this removes the render/re-parse and the `protocol.rs:190-199` patch.
 
-Semantics (each row below is one decision; string rule says → structured rule says):
+Semantics (each row of the table below is one decision; string rule says → structured rule says):
 
 4. **D4: a lowercase `nil` member in a union rejects non-members?** Today `Float` → `Integer | String | nil` is
-   accepted (any actual matches the unknown-class member `nil`). Recommended: **yes, reject.** Zero production
+   accepted (any actual matches the unknown-class member `nil`). **Decided: yes, reject.** Zero production
    occurrences; seeds only. Also `is_assignable_to("Nil", "UndefinedObject")` is false today: recommended **true**.
 5. **D6: `Array(A | B)` → `Array(A)` rejected?** Today accepted by both string rules (the union argument is taken as
-   one unknown name); `type_args_compatible` already requires every member to fit. Recommended: **yes, reject.**
+   one unknown name); `type_args_compatible` already requires every member to fit. **Decided: yes, reject.**
    May surface new warnings: step 4a-1's diagnostic-delta gate decides whether it ships with that PR.
 6. **D7: every member of an actual union must fit?** Today `is_type_compatible` accepts `Integer | String` →
-   `Integer` and rejects reordered equal singleton unions; `is_assignable_to` does neither. Recommended: **yes,
+   `Integer` and rejects reordered equal singleton unions; `is_assignable_to` does neither. **Decided: yes,
    all members**, one rule for both modes. Reachable through the override parameter checks.
 7. **D8: strict inside unions?** Today `is_assignable_to` is strict on a plain expected type but falls back to the
-   lenient rule for each union member. Recommended: **yes, strict throughout.** With aliases expanded and every
+   lenient rule for each union member. **Decided: yes, strict throughout.** With aliases expanded and every
    class known, D8 only manifests for classes unknown to the hierarchy, protocols and the `Class` shortcut (D9); it
    is a consistency fix more than a new-warning source.
 8. **D3/D5: `Self` and type variables gradual?** Today the strict rule rejects `A` → `B` and `Integer` → `Self`
-   (unknown classes), the lenient rule accepts. Recommended: **yes, gradual (true) everywhere**, `Self` explicit
+   (unknown classes), the lenient rule accepts. **Decided: yes, gradual (true) everywhere**, `Self` explicit
    and opaque as `is_return_type_refinement` already treats it.
 9. **D10: `Dynamic` → `Never` true?** Today false (compat) / false (strict); gradual typing (ADR 0100) says true.
-   Recommended: **true** for `Dynamic`; `Never` as actual is true in both modes (it is the bottom type).
-10. **D9: delete the `Class` shortcut once class literals infer `Meta`?** Recommended: **yes**, as its own step
+   **Decided: true** for `Dynamic`; `Never` as actual is true in both modes (it is the bottom type).
+10. **D9: delete the `Class` shortcut once class literals infer `Meta`?** **Decided: yes**, as its own step
     (4i), after a check that every class-reference expression infers `Meta`; today the shortcut is a workaround
     ("class references are currently inferred as their concrete class name") and misses generics.
 11. **Override-parameter contravariance as a separate issue?** Both override checks call the covariant rule with
-    (child, parent); a parameter should be contravariant. Recommended: **yes, file separately**; it is a
+    (child, parent); a parameter should be contravariant. **Decided: yes, file separately**; it is a
     behaviour change this spec does not make.
-12. **Keep the differential as a fixed oracle?** Recommended: **yes**: at step 2 commit a non-ignored test that
+12. **Keep the differential as a fixed oracle?** **Decided: yes**: at step 2 commit a non-ignored test that
     snapshots the group counts (for a fixed in-repo universe, not the live corpus, so a stdlib edit does not
     break it), and re-baseline it deliberately in each step 4 PR. Delete it only when step 5 has removed the
     string rules, keeping the reference-vs-oracle-table form.
 
-Rows D1/D2 need no decision (pre-routed; "structured" is the existing behaviour once the pre-routes become arms).
-Whatever the owner decides is recorded as a one-line change to the reference rule, and the group disappears from
-the report.
+Rows D1/D2 needed no decision (pre-routed; "structured" is the existing behaviour once the pre-routes become arms).
+Each decision is applied as a one-line change to the reference rule when it is promoted in step 2a, and the group
+disappears from the report.
 
-| # | Cause | Minimal example (hand-checked with `bt6064_explain`) | String / reference | Reach | Question |
+| # | Cause | Minimal example (hand-checked with `bt6064_explain`) | String / reference | Reach | Decision # |
 |---|---|---|---|---|---|
 | D1 | Map shape: the string rule has no `#{…}` class | `#{#a => Integer}` → `Integer` | compat true / false | P | none |
 | D2 | Metatype `X class` seen as an unknown class | `Integer` → `Integer class` | compat true / false | P | none |
@@ -271,7 +274,7 @@ therefore a consistency decision, not a source of new warnings.
 Honest limits of this measurement:
 
 * The reference is *my* port of the documented rules, not an oracle. Where it and a rule differ I verified the
-  rule's behaviour with `bt6064_explain`, but "recommended" is a judgement the owner may overrule. My first run of the new
+  rule's behaviour with `bt6064_explain`, but the recommended answers are my judgement (the owner accepted all twelve on 2026-12-15). My first run of the new
   modes showed the reference itself was wrong in four places (type variables nested in generics, the gradual cases,
   nominal disjointness for shapes and class objects, the documented `type_args_compatible` skip); they are fixed in
   the test and the counts above are from the fixed reference.
@@ -295,8 +298,8 @@ aliases are per-file (`alias_seeding_replay.rs`) and § 6 shows the parse is not
 
 | Step | What | Adds / deletes | Effort | Depends on |
 |---|---|---|---|---|
-| **0** | This PR: spec, ADR 0161 (Proposed), the differential. | docs + ~1,500 test | — | — |
-| **1** | The owner answers questions 1–12. | 0 | — | 0 |
+| **0** | This PR: spec, ADR 0161 (Accepted), the differential. | docs + ~1,500 test | — | — |
+| **1** | The owner answers questions 1–12: **done (2026-12-15), all recommended answers accepted.** | 0 | — | 0 |
 | **2a** | `type_checker/assignability.rs`: `assignable(actual: &InferredType, expected: &InferredType, h, Mode)` (the reference promoted, ~180 lines), plus the boundary function `resolve_declared_boundary(&DeclaredType, h, aliases) -> (InferredType, alias_deps)`. **A non-ignored test** snapshots the group counts of the differential over a fixed in-repo universe (builtins + a checked-in seed list, not the live corpus). Wired to nothing. | +~230 / 0 | M | 1 |
 | **2b** | Real reference arms and modes for what the differential cannot call yet: set-operator, metatype (with a `ProtocolRegistry` built from the corpus), protocol conformance, `shape_assignable`'s `Known` arm (breaking the re-entry), `known_type_compatible_with_*`, `fits_*`, `classify_union_members`; a hierarchy, protocol registry and alias registry built from the corpus and seeds with `\`/`&`, class-literal `Meta`, open and closed shapes, and `Dynamic` reasons. | +~250 (mostly in `assignability.rs`) | M | 2a |
 | **3a** | `InferredType::TypeVar { name }` replaces `is_type_var_placeholder` (27 uses) and the `has_class` ambiguity. **Prerequisite of every step 4 PR.** | +~120 / −~50 | M | 2a |

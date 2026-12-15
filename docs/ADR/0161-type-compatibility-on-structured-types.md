@@ -1,7 +1,7 @@
 # ADR 0161: Decide Type Compatibility on a Structured Type, Not on Type-Name Strings
 
 ## Status
-Proposed (2026-12-15)
+Accepted (2026-12-15)
 
 ## Context
 
@@ -99,8 +99,7 @@ The inventory, the differential measurement and the migration plan are in
    `lint-banned-patterns` entry forbids `&str` and `&EcoString` type-name parameters, and `contains('|')` /
    `starts_with('#')` on a type or class name, in `validation/`, `inference/`, `shape_assignability.rs`,
    `trait_expansion.rs` and `protocol_registry.rs`.
-5. **The disagreement groups are recorded as decisions** (recommended; the owner confirms each before the rule it
-   affects migrates):
+5. **The disagreement groups are decided** (owner, 2026-12-15; spec § 4, questions 1–12):
 
    | Row | Decision |
    |---|---|
