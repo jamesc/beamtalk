@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The pull-request time target and the per-job budgets (BT-6087, ADR 0159 decision 9).
-# Read by `bt-ci ci-budget` (`just ci-budget`; nightly.yml runs it daily) and checked
+# Read by `bt-ci ci-budget` (`just ci-budget`; ci-budget.yml runs it daily) and checked
 # against ci.yml's `timeout-minutes` by scripts/ci/ci_tool/tests/test_ci_budget.py.
 # Change a number in a pull request; docs/development/testing-strategy.md says how.
 
