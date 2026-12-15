@@ -46,8 +46,8 @@ body returns, raises, or the process dies. It waits at most
 `class_process_edit_deadline_ms` (4500 ms) unless it sets `wait`, because the
 running edit may be calling it. An edit of its own class is refused at
 once with a structured `load_error` that raises. With no executor running (a unit
-test, or a node without the workspace supervisor) the edit runs through
-`beamtalk_workspace_install_job:run/1`, which runs it in the caller or in a job.
+test, or a node without the workspace supervisor) the edit runs inline in the
+caller.
 
 **Restart gap.** While the executor is not registered but the job supervisor
 runs (the executor crashed and is being restarted), `run/2` waits up to two
