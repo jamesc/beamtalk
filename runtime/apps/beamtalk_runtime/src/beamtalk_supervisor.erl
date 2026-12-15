@@ -126,7 +126,6 @@ functions that call OTP APIs from the caller's process context.
 -endif.
 
 -include("beamtalk.hrl").
--include("beamtalk_supervisor_config.hrl").
 -include("beamtalk_supervisor_capacity.hrl").
 -include("beamtalk_supervisor_internal.hrl").
 -include_lib("kernel/include/logger.hrl").

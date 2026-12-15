@@ -173,10 +173,6 @@ pub(super) const GENERATED_BUILTINS_HRL_PATH: &str =
 const GENERATED_SENTINEL_TAGS_HRL_PATH: &str =
     "runtime/apps/beamtalk_runtime/include/beamtalk_sentinel_tags.hrl";
 
-/// Default path for the generated removed-supervisor-config header (ADR 0135).
-const GENERATED_SUPERVISOR_CONFIG_HRL_PATH: &str =
-    "runtime/apps/beamtalk_runtime/include/beamtalk_supervisor_config.hrl";
-
 /// Write generated `content` to `dest`, but only if it differs from what's
 /// already there — skips touching the file (and downstream recompilation)
 /// when a stdlib build produces byte-identical output.
@@ -414,17 +410,6 @@ pub(super) fn generate_sentinel_tags_hrl() -> Result<()> {
     write_generated_file_if_changed(
         &dest,
         &beamtalk_codegen::core_erlang::sentinel_tags::erlang_header(),
-    )
-}
-
-/// Generate `beamtalk_supervisor_config.hrl` from the compiler's list of
-/// removed class-side supervisor configuration selectors (ADR 0135 §2), so the
-/// runtime's override warning and the compile error share one source.
-pub(super) fn generate_supervisor_config_hrl() -> Result<()> {
-    let dest = Utf8PathBuf::from(GENERATED_SUPERVISOR_CONFIG_HRL_PATH);
-    write_generated_file_if_changed(
-        &dest,
-        &beamtalk_core::semantic_analysis::validators::removed_supervisor_config_erlang_header(),
     )
 }
 
