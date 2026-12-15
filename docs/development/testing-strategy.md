@@ -1852,9 +1852,10 @@ enables squash auto-merge when every updated dependency is a patch or minor bump
 is green. Majors, and anything without a semver type, are left for the weekly
 fold-in session. `Claude BeamTalk Review` needs no stand-in: `claude-review.yml`
 skips dependabot, and GitHub counts a skipped job as a passing required check.
-The workflow runs on `pull_request_target`, so it never checks out or runs PR
-code, and it runs only when both the PR author and the event's actor are
-`dependabot[bot]`. Because `main` no longer requires up-to-date branches, there is
+The workflow runs on `pull_request` (GitHub blocks `pull_request_target` on public
+repositories by default) and raises the token to write only in its job; it never
+checks out or runs PR code, and it runs only when both the PR author and the event's
+actor are `dependabot[bot]`. Because `main` no longer requires up-to-date branches, there is
 no branch-updater job. Two repo settings are needed: Settings → Actions → General →
 "Allow GitHub Actions to create and approve pull requests", and Settings →
 General → "Allow auto-merge". `ci-ok` is the only gate on a bump, so a 0.x minor
