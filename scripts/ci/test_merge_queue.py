@@ -57,6 +57,7 @@ NOT_REQUIRED = {
     "liveview-docker.yml": "path-filtered to the LiveView Dockerfile",
     "liveview-e2e.yml": "path-filtered to editors/liveview and the workspace app",
     "liveview.yml": "path-filtered to editors/liveview",
+    "dependabot-auto.yml": "runs only for Dependabot's own PRs (actor check) to approve and enable auto-merge; never a check other PRs could wait for",
 }
 
 # Every `changes` output a push to main sets to true. `corpus` is not here: a
