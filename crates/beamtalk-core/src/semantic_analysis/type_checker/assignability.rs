@@ -51,7 +51,7 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
-// Wired to nothing until ADR 0161 step 4a-1: only the tests call it.
+// Wired in piecemeal by ADR 0161 step 4: the rest is still called only by tests.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use ecow::EcoString;
