@@ -115,7 +115,14 @@ register_class() ->
         %% (bt@stdlib@class) provides the real instance_methods (name, printString, etc.)
         %% via update_class on its first on_load. classBuilder is discoverable via
         %% has_method/1 below (ADR 0038 Phase 1), not via the instance_methods map.
-        instance_methods => #{}
+        instance_methods => #{},
+        %% ADR 0087: these hand-coded methods have no source; bake their
+        %% `unindexed_runtime_fun` rows so the class is indexed at publish
+        %% (BT-6292: no load-time `class_loaded_unindexed` warning at boot).
+        method_xref => [
+            beamtalk_bootstrap:stub_method_entry(false, 'classBuilder'),
+            beamtalk_bootstrap:stub_method_entry(true, 'superclass')
+        ]
     },
     %% refresh_on_conflict is false: the compiled stdlib module manages
     %% instance_methods via its own update_class call. classBuilder remains

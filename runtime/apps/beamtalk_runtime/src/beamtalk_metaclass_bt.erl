@@ -113,7 +113,14 @@ register_class() ->
             'isMeta' => #{arity => 0},
             'isClass' => #{arity => 0},
             'isMetaclass' => #{arity => 0}
-        }
+        },
+        %% ADR 0087: bake the sourceless stub rows (BT-6292: no load-time
+        %% `class_loaded_unindexed` warning at boot).
+        method_xref => [
+            beamtalk_bootstrap:stub_method_entry(false, 'isMeta'),
+            beamtalk_bootstrap:stub_method_entry(false, 'isClass'),
+            beamtalk_bootstrap:stub_method_entry(false, 'isMetaclass')
+        ]
     },
     %% refresh_on_conflict is true: Metaclass was already registered (e.g.
     %% bootstrap ran twice or a prior test registered it) — refresh the

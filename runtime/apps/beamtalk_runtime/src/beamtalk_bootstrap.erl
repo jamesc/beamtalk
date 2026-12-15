@@ -30,7 +30,7 @@ ADR 0038 Phase 1: Bootstrap also registers the 'ClassBuilder' stub
 New sequence: ProtoObject → Object → Behaviour → Class → Metaclass → ClassBuilder → Actor.
 """.
 
--export([start_link/0, init/1]).
+-export([start_link/0, init/1, stub_method_entry/2]).
 
 -doc """
 Start the bootstrap process.
@@ -87,51 +87,12 @@ init(Parent) ->
     %% built-in has no `.bt` source, so register its class here.
     beamtalk_future_class_bt:register_class(),
 
-    %% ADR 0087 Phase 2: The Erlang stub classes above do not compile
-    %% through codegen, so their `register_class/0` carries no baked method_xref
-    %% (it defaults to []). Their methods are genuine sourceless runtime funs —
-    %% record them explicitly with `source_status => unindexed_runtime_fun` so
-    %% navigation queries report "defined here, sends not analysable" rather than
-    %% treating the selectors as absent. xref is the first non-pg supervisor child
-    %% (ahead of bootstrap), so it is alive by the time this runs.
-    register_stub_class_xref(),
-
+    %% ADR 0087 Phase 2: the Erlang stub classes (`Class`, `Metaclass`) carry
+    %% their sourceless `unindexed_runtime_fun` rows in their own ClassInfo
+    %% (`method_xref`), so they are indexed by the same path as every other
+    %% writer (BT-6292).
     proc_lib:init_ack(Parent, {ok, self()}),
     bootstrap_loop().
-
--doc """
-Register `unindexed_runtime_fun` xref rows for the Erlang stub classes
-(ADR 0087 Phase 2).
-
-The metaclass-tower scaffolding (`Behaviour`, `Class`, `Metaclass`,
-`ClassBuilder`) is hand-coded in Erlang, not compiled from `.bt` source, so
-its methods have no analysable Beamtalk body. Each is registered with empty
-`sends` / `references` and `source_status => unindexed_runtime_fun`, the
-genuine narrow sourceless category. `Behaviour` and `ClassBuilder` expose no
-stub methods, so they contribute no rows.
-
-Skipped silently if `beamtalk_xref` is not running (e.g. a minimal embedded
-runtime without the index).
-""".
--spec register_stub_class_xref() -> ok.
-register_stub_class_xref() ->
-    case whereis(beamtalk_xref) of
-        undefined ->
-            ok;
-        _Pid ->
-            %% 'Class': instance-side classBuilder (via has_method/1), class-side superclass.
-            ok = beamtalk_xref:register_class('Class', [
-                stub_method_entry(false, 'classBuilder'),
-                stub_method_entry(true, 'superclass')
-            ]),
-            %% 'Metaclass': instance-side isMeta / isClass / isMetaclass (via has_method/1).
-            ok = beamtalk_xref:register_class('Metaclass', [
-                stub_method_entry(false, 'isMeta'),
-                stub_method_entry(false, 'isClass'),
-                stub_method_entry(false, 'isMetaclass')
-            ]),
-            ok
-    end.
 
 -doc """
 Build a single `unindexed_runtime_fun` method_xref entry for a stub-class

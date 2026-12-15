@@ -1084,6 +1084,33 @@ loaded_unindexed_classes_test_() ->
         end)
     ]}.
 
+%% BT-6292: booting the runtime (bootstrap stubs `Class` / `Metaclass` included,
+%% and the refresh path they take) logs no `class_loaded_unindexed` warning, and
+%% the stubs are not in `loaded_unindexed_classes/0`.
+boot_logs_no_unindexed_warning_test_() ->
+    {timeout, 60,
+        ?_test(begin
+            Capture = beamtalk_test_log:start_capture(warning),
+            try
+                ok = setup_app(),
+                ok = beamtalk_metaclass_bt:register_class(),
+                ok = beamtalk_class_bt:register_class(),
+                Warned = [
+                    C
+                 || #{
+                        level := warning,
+                        msg := {report, #{event := class_loaded_unindexed, class := C}}
+                    } <-
+                        beamtalk_test_log:drain()
+                ],
+                ?assertEqual([], Warned),
+                ?assertNot(lists:member('Metaclass', beamtalk_xref:loaded_unindexed_classes())),
+                ?assertNot(lists:member('Class', beamtalk_xref:loaded_unindexed_classes()))
+            after
+                beamtalk_test_log:stop_capture(Capture)
+            end
+        end)}.
+
 %%====================================================================
 %% Miss-policy fallback (ADR 0087 Phase 3)
 %%====================================================================
