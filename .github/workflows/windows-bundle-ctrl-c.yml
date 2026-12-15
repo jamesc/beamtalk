@@ -42,15 +42,10 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache: 'false'
+          rust-cache-save-if: 'true'
 
       - name: Install cargo-nextest
         uses: ./.github/actions/install-nextest
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
 
       - name: Build
         run: just build

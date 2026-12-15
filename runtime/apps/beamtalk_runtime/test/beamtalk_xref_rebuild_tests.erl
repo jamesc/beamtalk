@@ -72,6 +72,9 @@ nothing_is_indexed_through_a_fallback() ->
             end,
             lists:usort(Selectors)
         ),
+        %% allSends/0 and referencesTo/1 have no fallback partition (BT-6296,
+        %% BT-6294): they read the index only, so the rebuilt index must answer
+        %% with real rows.
         ?assertMatch([_ | _], beamtalk_xref:allSends()),
         ?assertMatch([_ | _], beamtalk_xref:referencesTo(?USER_CLASS)),
         ?assertEqual([], beamtalk_xref:loaded_unindexed_classes()),

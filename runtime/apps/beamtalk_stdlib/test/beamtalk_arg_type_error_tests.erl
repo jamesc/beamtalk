@@ -402,18 +402,6 @@ interface_test() ->
     ),
     ?assertEqual(
         type_error(
-            'Beamtalk',
-            'ffiSitesIn:module:function:arity:',
-            <<
-                "ffiSitesIn:module:function:arity: expects a binary source, atom or "
-                "binary module and function, and a non-negative integer arity or the "
-                "atom any"
-            >>
-        ),
-        raised(fun() -> beamtalk_interface:ffiSitesIn(<<"x">>, lists, reverse, -1) end)
-    ),
-    ?assertEqual(
-        type_error(
             'Beamtalk', 'erlangHelp:', <<"erlangHelp: expects a binary module name">>
         ),
         raised(fun() -> beamtalk_interface:erlangHelp(1) end)

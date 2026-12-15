@@ -941,7 +941,8 @@ sealed typed Object subclass: SystemNavigation
   ///   call appears
   ///
   /// A method that calls the function multiple times produces one record per
-  /// occurrence. Iterates the navigation scope (`allClasses`) and walks both
+  /// occurrence, except that identical calls on the *same line* collapse into one
+  /// (the index stores a site once, as `sendersOf:` does). Iterates the navigation scope (`allClasses`) and walks both
   /// instance-side and class-side method dictionaries (BT-2195), so stdlib and
   /// user classes are covered on both. Returns an empty collection if no call
   /// sites are found (not an error).
@@ -959,30 +960,34 @@ sealed typed Object subclass: SystemNavigation
         self error: "SystemNavigation ffiSitesFor: requires a String argument of the form ""module:function"" or ""module:function/arity"""
       ]
     parsed := self parseFfiSpec: aSpec
-    targetModule := parsed at: #module
-    targetFunction := parsed at: #function
-    targetArity := parsed at: #arity
+    // ADR 0087 / BT-6297: FFI call sites are `erlang_ffi` send rows in the xref
+    // index; the runtime matches the function name and arity. The rows are
+    // regrouped below into the class / method walk order of the former scan.
+    rows := self
+      xrefFfiSitesModule: (parsed at: #module)
+      function: (parsed at: #function)
+      arity: (parsed at: #arity)
+    rows isEmpty ifTrue: [^List new]
+    instanceRows := self ffiRowsByOwner: rows classSide: false
+    classRows := self ffiRowsByOwner: rows classSide: true
     self
       liveClassesIn: self allClasses
       inject: List new
       into: [:acc :cls |
-        // BT-2195: Walk both instance side (`cls`) and class side
-        // (`cls class`, the metaclass) so class-method bodies are searched
-        // too. `collectFfiSitesFor:function:arity:in:into:` skips scopes for
-        // which `>>` is not yet supported, so the metaclass walk is safe even
-        // on registry entries that don't carry source.
-        withInstance := self
-          collectFfiSitesFor: targetModule
-          function: targetFunction
-          arity: targetArity
-          in: cls
-          into: acc
-        self
-          collectFfiSitesFor: targetModule
-          function: targetFunction
-          arity: targetArity
-          in: cls class
-          into: withInstance
+        name := cls liveName
+        name isNil
+          ifTrue: [acc]
+          ifFalse: [
+            // BT-2195: instance side, then class side (the metaclass).
+            withInstance := self
+              ffiRecordsFrom: (instanceRows at: name ifAbsent: [List new])
+              in: cls
+              into: acc
+            self
+              ffiRecordsFrom: (classRows at: name ifAbsent: [List new])
+              in: cls class
+              into: withInstance
+          ]
       ]
 
   /// Parse an FFI spec String into its components, raising on a malformed shape.
@@ -1025,45 +1030,47 @@ sealed typed Object subclass: SystemNavigation
       error: "SystemNavigation ffiSitesFor: expects a spec of the form ""module:function"" or ""module:function/arity"", got: "
         ++ aSpec
 
-  /// Append FFI call sites of `module`:`function` (constrained to `arity` unless
-  /// it is `#any`) found in any method of `aScope` to `result`. Returns the
-  /// (possibly extended) result list.
-  ///
-  /// Internal helper for `ffiSitesFor:`. Iterates `aScope methods`, fetches each
-  /// method's source via `>>`, and asks the compiler to find matching FFI call
-  /// line numbers. Mirrors `walkMethodsOf:into:do:`; the `>>` send is guarded
-  /// with `respondsTo:` so a scope for which `>>` is not yet supported (e.g.
-  /// metaclass-shaped registry entries) is silently skipped.
-  class collectFfiSitesFor: module :: String function: function :: String arity: arity :: Object in: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
-    self
-      walkMethodsOf: aScope
-      into: result
-      do: [:acc :method :methodSel |
-        self
-          appendFfiSitesIn: method source
-          module: module
-          function: function
-          arity: arity
-          owner: aScope
-          methodSelector: methodSel
-          into: acc
+  /// Group xref FFI `bt_row()`s by owning class name, keeping only the rows of
+  /// one side (`classSide` true = class-side methods). Internal helper for
+  /// `ffiSitesFor:`.
+  class ffiRowsByOwner: rows :: List(Dictionary) classSide: isClassSide :: Boolean -> Dictionary =>
+    rows
+      inject: Dictionary new
+      into: [:acc :row |
+        (row at: #class_side) == isClassSide
+          ifTrue: [
+            owner := row at: #owner
+            existing := acc at: owner ifAbsent: [List new]
+            acc at: owner put: (existing add: row)
+          ]
+          ifFalse: [acc]
       ]
 
-  /// Append one record per matching FFI call site found in `methodSource`.
-  ///
-  /// Internal helper for `collectFfiSitesFor:function:arity:in:into:`. Splits the
-  /// per-method FFI call out so the surrounding `inject:into:` body stays a
-  /// single expression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.
-  class appendFfiSitesIn: methodSource :: String module: module :: String function: function :: String arity: arity :: Object owner: ownerClass :: Behaviour methodSelector: methodSel :: Symbol into: result :: List(Dictionary) -> List(Dictionary) =>
-    lines := self
-      ffiSitesIn: methodSource
-      module: module
-      function: function
-      arity: arity
-    lines
-      inject: result
-      into: [:acc :line |
-        acc add: #{#class => ownerClass, #selector => methodSel, #line => line}
+  /// Append one `#{#class, #selector, #line}` record per FFI row of `aScope`,
+  /// in `aScope methods` order and, within a method, line order. `aScope` is the
+  /// class (instance side) or metaclass (class side) the rows belong to. Rows
+  /// whose method is not in `aScope methods` are dropped. Internal helper for
+  /// `ffiSitesFor:`.
+  class ffiRecordsFrom: rows :: List(Dictionary) in: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
+    rows isEmpty
+      ifTrue: [result]
+      ifFalse: [
+        aScope methods
+          inject: result
+          into: [:acc :methodSel |
+            mine := (rows select: [:r |
+              (r at: #method) == methodSel
+            ]) sort: [:x :y | (x at: #line) <= (y at: #line)]
+            mine
+              inject: acc
+              into: [:inner :row |
+                inner add: #{
+                  #class => aScope,
+                  #selector => methodSel,
+                  #line => (row at: #line)
+                }
+              ]
+          ]
       ]
 
   // ===== Source-Text Search (methodsMatching:) =====
@@ -1231,6 +1238,14 @@ sealed typed Object subclass: SystemNavigation
   class internal xrefReferencesTo: aSymbol :: Symbol -> List(Dictionary) =>
     (Erlang beamtalk_xref) referencesTo: aSymbol
 
+  /// FFI call-site rows of `aModule`:`aFunction` (`anArity` an Integer or `#any`)
+  /// from the xref index (ADR 0087, BT-6297).
+  class internal xrefFfiSitesModule: aModule :: String function: aFunction :: String arity: anArity :: Object -> List(Dictionary) =>
+    (Erlang beamtalk_xref)
+      ffiSites: aModule
+      function: aFunction
+      arity: anArity
+
   /// Defined-selector rows (`#{#owner, #class_side, #selector}`).
   class internal xrefDefinedSelectors -> List(Dictionary) =>
     (Erlang beamtalk_xref) definedSelectors
@@ -1255,12 +1270,3 @@ sealed typed Object subclass: SystemNavigation
   /// Line numbers writing field `aSym` within `aSource`.
   class internal fieldWritersIn: aSource :: String field: aSym :: Symbol -> List(Integer) =>
     (Erlang beamtalk_interface) findFieldWritersIn: aSource field: aSym
-
-  /// Line numbers of FFI call sites matching `aModule`:`aFunction`/`anArity`
-  /// within `aSource`.
-  class internal ffiSitesIn: aSource :: String | Binary module: aModule :: String function: aFunction :: String arity: anArity :: Object -> List(Integer) =>
-    (Erlang beamtalk_interface)
-      ffiSitesIn: aSource
-      module: aModule
-      function: aFunction
-      arity: anArity

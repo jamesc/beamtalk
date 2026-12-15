@@ -8729,8 +8729,8 @@
       "ffiSitesFor:",
       "parseFfiSpec:",
       "raiseFfiSpecError:",
-      "collectFfiSitesFor:function:arity:in:into:",
-      "appendFfiSitesIn:module:function:arity:owner:methodSelector:into:",
+      "ffiRowsByOwner:classSide:",
+      "ffiRecordsFrom:in:into:",
       "methodsMatching:",
       "collectMethodsMatching:in:into:",
       "selectorsMatching:"
@@ -8931,7 +8931,7 @@
       {
         "selector": "ffiSitesFor:",
         "signature": "ffiSitesFor: aSpec",
-        "doc": "Return a collection of the Erlang FFI call sites that invoke the named\nErlang function across the loaded class registry.\n\n`aSpec` is a String naming the target function in `\"module:function\"` form\n(e.g. `\"lists:reverse\"`), optionally arity-qualified as\n`\"module:function/arity\"` (e.g. `\"lists:reverse/1\"`). When an arity is\ngiven, only call sites with exactly that argument count match; without it,\nthe function matches at any arity. A spec that does not match the\n`module:function[/arity]` shape raises a typed error (kind `#user_error`).\n\nAn FFI call site is a send routed through the `Erlang` bridge —\n`(Erlang lists) reverse: xs` or `Erlang lists reverse: xs`. There is no\ndedicated AST node for these; the compiler recognises the\n`Erlang <module> <function>` send shape, recovers the module/function/arity\nthe same way codegen lowers the call, and matches them against the spec.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the call (the class object for\n  an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the method that contains the call\n- `#line` — the 1-based line number within the method source where the\n  call appears\n\nA method that calls the function multiple times produces one record per\noccurrence. Iterates the navigation scope (`allClasses`) and walks both\ninstance-side and class-side method dictionaries (BT-2195), so stdlib and\nuser classes are covered on both. Returns an empty collection if no call\nsites are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn\"\n  // => #(#{#class => Actor class, #line => 13, #selector => #spawn})\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn/1\"   // arity-qualified\nSystemNavigation ffiSitesFor: \"lists:noSuchFunctionXyzzy\"  // => #()\n```",
+        "doc": "Return a collection of the Erlang FFI call sites that invoke the named\nErlang function across the loaded class registry.\n\n`aSpec` is a String naming the target function in `\"module:function\"` form\n(e.g. `\"lists:reverse\"`), optionally arity-qualified as\n`\"module:function/arity\"` (e.g. `\"lists:reverse/1\"`). When an arity is\ngiven, only call sites with exactly that argument count match; without it,\nthe function matches at any arity. A spec that does not match the\n`module:function[/arity]` shape raises a typed error (kind `#user_error`).\n\nAn FFI call site is a send routed through the `Erlang` bridge —\n`(Erlang lists) reverse: xs` or `Erlang lists reverse: xs`. There is no\ndedicated AST node for these; the compiler recognises the\n`Erlang <module> <function>` send shape, recovers the module/function/arity\nthe same way codegen lowers the call, and matches them against the spec.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the call (the class object for\n  an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the method that contains the call\n- `#line` — the 1-based line number within the method source where the\n  call appears\n\nA method that calls the function multiple times produces one record per\noccurrence, except that identical calls on the *same line* collapse into one\n(the index stores a site once, as `sendersOf:` does). Iterates the navigation scope (`allClasses`) and walks both\ninstance-side and class-side method dictionaries (BT-2195), so stdlib and\nuser classes are covered on both. Returns an empty collection if no call\nsites are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn\"\n  // => #(#{#class => Actor class, #line => 13, #selector => #spawn})\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn/1\"   // arity-qualified\nSystemNavigation ffiSitesFor: \"lists:noSuchFunctionXyzzy\"  // => #()\n```",
         "class_side": true
       },
       {
@@ -8947,15 +8947,15 @@
         "class_side": true
       },
       {
-        "selector": "collectFfiSitesFor:function:arity:in:into:",
-        "signature": "collectFfiSitesFor: module function: function arity: arity in: aScope into: result",
-        "doc": "Append FFI call sites of `module`:`function` (constrained to `arity` unless\nit is `#any`) found in any method of `aScope` to `result`. Returns the\n(possibly extended) result list.\n\nInternal helper for `ffiSitesFor:`. Iterates `aScope methods`, fetches each\nmethod's source via `>>`, and asks the compiler to find matching FFI call\nline numbers. Mirrors `walkMethodsOf:into:do:`; the `>>` send is guarded\nwith `respondsTo:` so a scope for which `>>` is not yet supported (e.g.\nmetaclass-shaped registry entries) is silently skipped.",
+        "selector": "ffiRowsByOwner:classSide:",
+        "signature": "ffiRowsByOwner: rows classSide: isClassSide",
+        "doc": "Group xref FFI `bt_row()`s by owning class name, keeping only the rows of\none side (`classSide` true = class-side methods). Internal helper for\n`ffiSitesFor:`.",
         "class_side": true
       },
       {
-        "selector": "appendFfiSitesIn:module:function:arity:owner:methodSelector:into:",
-        "signature": "appendFfiSitesIn: methodSource module: module function: function arity: arity owner: ownerClass methodSelector: methodSel into: result",
-        "doc": "Append one record per matching FFI call site found in `methodSource`.\n\nInternal helper for `collectFfiSitesFor:function:arity:in:into:`. Splits the\nper-method FFI call out so the surrounding `inject:into:` body stays a\nsingle expression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.",
+        "selector": "ffiRecordsFrom:in:into:",
+        "signature": "ffiRecordsFrom: rows in: aScope into: result",
+        "doc": "Append one `#{#class, #selector, #line}` record per FFI row of `aScope`,\nin `aScope methods` order and, within a method, line order. `aScope` is the\nclass (instance side) or metaclass (class side) the rows belong to. Rows\nwhose method is not in `aScope methods` are dropped. Internal helper for\n`ffiSitesFor:`.",
         "class_side": true
       },
       {

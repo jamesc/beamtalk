@@ -88,6 +88,7 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
     allSends/0,
     allSentSelectors/0,
     callers_of_native_module/1,
+    ffiSites/3,
     method_info/3,
     method_origin/3,
     state_var_line/2,
@@ -291,8 +292,8 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 %% The receiver tag the BT layer matches on (`#self` / `#super` / `#erlang_ffi`
 %% / `#other`). It is the FFI-facing spelling produced by
 %% `beamtalk_interface:allSendsIn:`, NOT the internal `recv_kind()`
-%% (`self_recv | ...`); `recv_kind_to_bt/1` maps between them so the indexed and
-%% source-scan fallback paths feed `SystemNavigation` the same atoms.
+%% (`self_recv | ...`); `recv_kind_to_bt/1` maps between them so the index feeds
+%% `SystemNavigation` the same atoms the scanner produces.
 -type bt_recv_kind() :: self | super | erlang_ffi | other.
 
 %% A send site reduced to the fields `SelectorAudit unimplementedSelectors`
@@ -1073,6 +1074,13 @@ for the sentinel atom an unresolved module name decodes to.
 """.
 -spec callers_of_native_module(module()) -> [native_caller_row()].
 callers_of_native_module(Module) when is_atom(Module) ->
+    dedup_caller_rows([Site || {_Sent, Site} <- live_ffi_sites(Module)]).
+
+%% The live `erlang_ffi` send sites whose `target_module` is `Module`, stale
+%% rows (an un-swept reload) already dropped. Shared by
+%% `callers_of_native_module/1` and `ffiSites/3`.
+-spec live_ffi_sites(module()) -> [{selector(), site()}].
+live_ffi_sites(Module) ->
     case ets:whereis(?SENDERS_TABLE) of
         undefined ->
             [];
@@ -1081,19 +1089,84 @@ callers_of_native_module(Module) when is_atom(Module) ->
                 %% O(total sends): the senders table is keyed by sent selector,
                 %% not target_module, so this read scans the whole table — unlike
                 %% senders_of/1 / references_to/1 which do keyed O(callers) lookups.
-                %% Fine for the user-triggered "Callers" button; if this ever
-                %% becomes hot a target_module-keyed index would give O(callers).
+                %% Fine for the user-triggered "Callers" button and for
+                %% `ffiSitesFor:` (queried system-wide; design D16 in
+                %% docs/development/system-navigation-native-wrappers.md).
                 ets:tab2list(?SENDERS_TABLE)
             end),
-            Sites = [
-                Site
-             || {_Sent, Site} <- Rows,
+            [
+                {Sent, Site}
+             || {Sent, Site} <- Rows,
                 maps:get(recv_kind, Site, other) =:= erlang_ffi,
                 maps:get(target_module, Site, undefined) =:= Module,
                 is_live_gen(maps:get(owner, Site), Site, Snapshot)
-            ],
-            dedup_caller_rows(Sites)
+            ]
     end.
+
+-doc """
+Return the call sites of the native function `Module:Function` (constrained to
+`Arity` unless it is `any`) as `bt_row()` maps, for `SystemNavigation
+ffiSitesFor:`.
+
+FFI call sites are `erlang_ffi` send rows (see `callers_of_native_module/1`).
+The Erlang function name is the first keyword of the stored selector and the
+arity is its keyword count (a unary selector is arity 0; a binary selector
+never names an Erlang function). `Module` and `Function` arrive as binaries
+from Beamtalk (a bare or tagged `String`, or an atom). A module name that is not an existing atom cannot be
+the target of any indexed site and yields `[]`; the function name is compared
+as a binary (it need not be an atom).
+
+Rows come back in no particular order: the Beamtalk caller regroups them into
+the class / method walk order of the legacy scan.
+""".
+-spec ffiSites(
+    binary() | atom() | tuple(), binary() | atom() | tuple(), non_neg_integer() | any
+) -> [bt_row()].
+ffiSites(Module, Function, Arity) ->
+    case existing_atom(Module) of
+        {ok, ModAtom} ->
+            FunName = beamtalk_text:to_binary(Function),
+            [
+                site_to_bt_row(Site)
+             || {Sent, Site} <- live_ffi_sites(ModAtom),
+                %% The module-name send `Erlang lists` is itself an `erlang_ffi`
+                %% row (recv_type `Erlang class`) whose selector is the module
+                %% name, not a function call.
+                maps:get(recv_type, Site, dynamic) =/= 'Erlang class',
+                ffi_selector_matches(Sent, FunName, Arity)
+            ];
+        _ ->
+            []
+    end.
+
+%% The module name as an atom, only when that atom already exists: an index row
+%% can only carry a module atom that was interned when it was stored.
+-spec existing_atom(binary() | atom() | tuple()) -> {ok, atom()} | error.
+existing_atom(Name) ->
+    try
+        {ok, binary_to_existing_atom(beamtalk_text:to_binary(Name))}
+    catch
+        error:badarg -> error
+    end.
+
+%% Does the stored send selector name `FunName` at `Arity`?
+-spec ffi_selector_matches(selector(), binary(), non_neg_integer() | any) -> boolean().
+ffi_selector_matches(Selector, FunName, Arity) ->
+    case binary:split(atom_to_binary(Selector), <<":">>, [global]) of
+        %% Unary: `foo` is Erlang `foo/0`. A binary selector (`+`) is not an
+        %% identifier and names no Erlang function.
+        [FunName] ->
+            is_identifier(FunName) andalso (Arity =:= any orelse Arity =:= 0);
+        %% Keyword: `foo:bar:` is `foo/2`.
+        [FunName | Rest] when Rest =/= [] ->
+            Arity =:= any orelse Arity =:= length(Rest);
+        _ ->
+            false
+    end.
+
+-spec is_identifier(binary()) -> boolean().
+is_identifier(<<C, _/binary>>) when C >= $a, C =< $z; C >= $A, C =< $Z; C =:= $_ -> true;
+is_identifier(_) -> false.
 
 %% Collapse FFI send sites to one `native_caller_row()` per calling method,
 %% keeping the earliest call line as the goto anchor. Sorted for a stable,
