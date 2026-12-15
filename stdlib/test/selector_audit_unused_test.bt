@@ -1,13 +1,13 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-2207: BUnit-level coverage for `SystemNavigation unusedSelectors` — the
+// BT-2207: BUnit-level coverage for `SelectorAudit unusedSelectors` — the
 // conservative inverse of `unimplementedSelectors`. Reports dead-method
 // *candidates*: selectors DEFINED on some class but SENT nowhere, excluding the
 // known-invisible categories (runtime-called overrides, TestCase test-runner
 // methods, primitives/intrinsics, Erlang FFI uses).
 //
-// `unusedSelectors` is an instance method on `SystemNavigation`, reached via the
+// `unusedSelectors` is a class-side method on `SelectorAudit`, reached via the
 // `default` (or future scoped) constructor. See the note in
 // `system_navigation_implementors_test.bt` for why the class side is constructors only
 // and the queries live on the instance.
@@ -44,42 +44,42 @@
 // Synthetic accessors that nothing sends to are framework-provided, not
 // user-written deletion candidates; their handling is unchanged by this phase.
 
-TestCase subclass: SystemNavigationUnusedTest
+TestCase subclass: SelectorAuditUnusedTest
 
   // --- selector existence ---
   testIncludesSelectorUnusedSelectors =>
-    self assert: (SystemNavigation class includesSelector: #unusedSelectors)
+    self assert: (SelectorAudit class includesSelector: #unusedSelectors)
 
   // --- the documented runtime-called-overrides exclusion list ---
 
   // The exclusion list is present and non-empty (it is the static list of
   // framework selectors the runtime invokes without a source-visible send).
   testRuntimeCalledSelectorsIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #runtimeCalledSelectors)
+    self assert: (SelectorAudit class includesSelector: #runtimeCalledSelectors)
 
   testRuntimeCalledSelectorsIsNotEmpty =>
-    self deny: (SystemNavigation runtimeCalledSelectors) isEmpty
+    self deny: (SelectorAudit runtimeCalledSelectors) isEmpty
 
   // The verified-real entries must be present: the DNU override is
   // `doesNotUnderstand:args:` (NOT `doesNotUnderstand:`), and lifecycle /
   // display / hash overrides are runtime-called too.
   testRuntimeCalledSelectorsContainsDnuOverride =>
-    self assert: ((SystemNavigation runtimeCalledSelectors) includes: #doesNotUnderstand:args:)
+    self assert: ((SelectorAudit runtimeCalledSelectors) includes: #doesNotUnderstand:args:)
 
   testRuntimeCalledSelectorsContainsLifecycleHooks =>
-    rcs := SystemNavigation runtimeCalledSelectors
+    rcs := SelectorAudit runtimeCalledSelectors
     self assert: (rcs includes: #initialize)
     self assert: (rcs includes: #terminate:)
 
   // BT-5083: Server / Supervisor / Actor / JSON hooks the runtime calls.
   testRuntimeCalledSelectorsContainsFrameworkHooks =>
-    rcs := SystemNavigation runtimeCalledSelectors
+    rcs := SelectorAudit runtimeCalledSelectors
     #(#handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts, #restartWindow, #childClass, #maxChildren, #childShutdown, #supervisionSpec, #equals:, #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors) do: [:s |
       self assert: (rcs includes: s)
     ]
 
   testRuntimeCalledSelectorsContainsDisplayAndHash =>
-    rcs := SystemNavigation runtimeCalledSelectors
+    rcs := SelectorAudit runtimeCalledSelectors
     self assert: (rcs includes: #printString)
     self assert: (rcs includes: #displayString)
     self assert: (rcs includes: #inspect)
@@ -90,35 +90,35 @@ TestCase subclass: SystemNavigationUnusedTest
   // The sent-set is built by walking methods, fetching source via `>>`, and
   // collecting every send via `allSendsIn:` into a Set.
   testHelperCollectSentSelectorsIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #collectSentSelectorsIn:into:)
+    self assert: (SelectorAudit class includesSelector: #collectSentSelectorsIn:into:)
 
   testHelperAddSentSelectorsIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #addSentSelectorsIn:into:)
+    self assert: (SelectorAudit class includesSelector: #addSentSelectorsIn:into:)
 
   // The candidate side walks owners and applies the exclusions per selector.
   testHelperCollectUnusedIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #collectUnusedFor:owner:sent:excluded:into:)
+    self assert: (SelectorAudit class includesSelector: #collectUnusedFor:owner:sent:excluded:into:)
 
   testHelperRecordUnusedIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #recordUnused:scope:owner:isTestCase:sent:excluded:into:)
+    self assert: (SelectorAudit class includesSelector: #recordUnused:scope:owner:isTestCase:sent:excluded:into:)
 
   // The TestCase and primitive predicates back the exclusions.
   testHelperIsTestRunnerSelectorIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #isTestRunnerSelector:)
+    self assert: (SelectorAudit class includesSelector: #isTestRunnerSelector:)
 
   testHelperIsPrimitiveMethodIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #isPrimitiveMethod:in:)
+    self assert: (SelectorAudit class includesSelector: #isPrimitiveMethod:in:)
 
   // The index-backed sent-set mapper (BT-2303): indexed `all_sent_selectors_bt`
   // selectors are folded into the sent Set via this typed helper.
   testHelperSentSetFromIndexIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #sentSetFromIndex:into:)
+    self assert: (SelectorAudit class includesSelector: #sentSetFromIndex:into:)
 
   // --- the predicates compute correctly (these do not need the compiler port) ---
 
   // The test-runner predicate matches setUp / tearDown / test* and nothing else.
   testIsTestRunnerSelectorMatchesRunnerMethods =>
-    nav := SystemNavigation
+    nav := SelectorAudit
     self assert: (nav isTestRunnerSelector: #setUp)
     self assert: (nav isTestRunnerSelector: #tearDown)
     self assert: (nav isTestRunnerSelector: #testSomething)
@@ -127,7 +127,7 @@ TestCase subclass: SystemNavigationUnusedTest
   // The primitive predicate reads the `@intrinsic` / `@primitive` source text:
   // `Object >> #hash` is intrinsic; `Object >> #displayString` is ordinary.
   testIsPrimitiveMethodDetectsIntrinsics =>
-    nav := SystemNavigation
+    nav := SelectorAudit
     self assert: (nav isPrimitiveMethod: #hash in: Object)
     self deny: (nav isPrimitiveMethod: #displayString in: Object)
 

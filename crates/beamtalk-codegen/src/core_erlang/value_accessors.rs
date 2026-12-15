@@ -561,7 +561,7 @@ impl CoreErlangGenerator {
         // The class-side keyword constructor (`Point x: 1 y: 2`). It is a
         // compiler-synthesized method like the accessors, so it needs a row too:
         // otherwise a send of it is "defined nowhere" and
-        // `SystemNavigation unimplementedSelectors` flags it (BT-6196). It is
+        // `SelectorAudit unimplementedSelectors` flags it (BT-6196). It is
         // attributed to the first slot's declaration line.
         // A selector too long to be a Core Erlang atom (a value class with very
         // many slots) gets no row, as for the type references below.
