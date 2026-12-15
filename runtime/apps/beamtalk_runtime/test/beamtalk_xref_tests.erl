@@ -1054,8 +1054,7 @@ build_method_entry_sends_always_carry_dynamic_recv_type_test_() ->
 %% pinned there too.
 loaded_unindexed_classes_test_() ->
     {foreach, fun setup_app/0, fun cleanup_app/1, [
-        {timeout, 30,
-            ?_test(begin
+        ?_test(begin
                 Class = first_method_bearing_class(),
                 ?assertNotEqual(undefined, Class),
                 StubRows = [
@@ -1082,7 +1081,7 @@ loaded_unindexed_classes_test_() ->
                     ok = beamtalk_xref:register_class(Class, StubRows)
                 end,
                 ?assertNot(lists:member(Class, beamtalk_xref:loaded_unindexed_classes()))
-            end)}
+        end)
     ]}.
 
 %%====================================================================
