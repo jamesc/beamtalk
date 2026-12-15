@@ -54,6 +54,8 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_EUNIT_PROGRESS_STALL_S` | `beamtalk_eunit_progress`'s stall threshold in seconds; default 60. |
 | `BT_CORPUS_SEEDS` | Tests only (`beamtalk_workspace_edit_interleaving_tests`, BT-5957). How many seeds of the edit-executor interleaving corpus run; default 8. Raise it for a soak. |
 | `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
+| `BT6064_PAIRS` | Tests only (`type_checker/tests/bt6064_compat_differential.rs`, BT-6064, `#[ignore]`d). `Actual =>> Expected; …` pairs the explain helper prints both compatibility answers for. |
+| `BT6064_MAX_TYPES` | Tests only (same file). Caps the number of type texts the differential pairs up; default no cap. |
 | `BEAMTALK_CODEGEN_DIAGNOSTICS` | `1` enables codegen diagnostics. |
 | `BEAMTALK_WARN_STATEACC` | `1` enables the state-accumulator warning. |
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |
