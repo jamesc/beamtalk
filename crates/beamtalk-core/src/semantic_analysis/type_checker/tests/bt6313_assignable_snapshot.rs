@@ -224,8 +224,8 @@ fn items(world: &World, expand: bool) -> Vec<Item> {
         }
         let item = Item {
             declared: DeclaredType::parse(&text),
-            plain: resolve_declared_boundary(&original, h, aliases, None).0,
-            full: resolve_declared_boundary(&original, h, aliases, Some(&world.protocols)).0,
+            plain: resolve_declared_boundary(&original, h, aliases, None, None).0,
+            full: resolve_declared_boundary(&original, h, aliases, Some(&world.protocols), None).0,
             production,
             text: text.clone(),
         };

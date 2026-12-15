@@ -65,6 +65,15 @@ pub enum DynamicReason {
     /// root cause and the send's result is `DynamicReceiver` instead, so the
     /// "Dynamic in typed class" warning does not repeat it.
     UnresolvedSelector,
+    /// A `Self` / `Self class` annotation resolved where no receiver was
+    /// supplied (ADR 0161 Gap 3, BT-6314). The type is opaque: it is the
+    /// enclosing class, which the free-function resolver cannot know.
+    ///
+    /// Behaves exactly as [`Unknown`](Self::Unknown) did for this case (no
+    /// diagnostic of its own, no description); it exists so the boundary
+    /// can tell "opaque `Self`" from "no information" without re-reading
+    /// the annotation.
+    SelfUnresolved,
     /// Fallback — no specific reason available.
     Unknown,
 }
@@ -84,7 +93,7 @@ impl DynamicReason {
             Self::ExplicitDynamic => Some("explicitly declared Dynamic"),
             Self::DynamicBranch => Some("dynamic branch"),
             Self::UnresolvedSelector => Some("unresolved selector"),
-            Self::Unknown => None,
+            Self::SelfUnresolved | Self::Unknown => None,
         }
     }
 }

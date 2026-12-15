@@ -727,7 +727,7 @@ fn resolve_declared_type_inner(
                     provenance: declared_type_provenance(ctx),
                 };
             }
-            InferredType::Dynamic(DynamicReason::Unknown)
+            InferredType::Dynamic(DynamicReason::SelfUnresolved)
         }
         DeclaredType::SelfType => {
             // `Self` needs the static receiver class. A caller that knows it
@@ -755,7 +755,7 @@ fn resolve_declared_type_inner(
             if let Some(self_ty) = subst.get("Self") {
                 return self_ty.clone();
             }
-            InferredType::Dynamic(DynamicReason::Unknown)
+            InferredType::Dynamic(DynamicReason::SelfUnresolved)
         }
         DeclaredType::Singleton(name) => InferredType::Singleton {
             name: name.clone(),

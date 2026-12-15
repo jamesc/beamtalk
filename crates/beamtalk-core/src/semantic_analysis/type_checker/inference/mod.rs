@@ -1088,7 +1088,7 @@ impl TypeChecker {
     ///
     /// Only warns for root-cause Dynamic reasons: not `DynamicReceiver`
     /// (propagated from a receiver that already produced its own warning),
-    /// not `Unknown` (no actionable message), and not `ExplicitDynamic`
+    /// not `Unknown` or `SelfUnresolved` (no actionable message), and not `ExplicitDynamic`
     /// (the author already wrote `Dynamic` in a type annotation,
     /// so "add a type annotation" would be nonsensical advice for something
     /// that already has one), and not `DynamicBranch` (a branch join whose
@@ -1107,6 +1107,7 @@ impl TypeChecker {
             DynamicReason::DynamicReceiver
                 | DynamicReason::DynamicSpec
                 | DynamicReason::Unknown
+                | DynamicReason::SelfUnresolved
                 | DynamicReason::ExplicitDynamic
                 | DynamicReason::DynamicBranch
         ) {

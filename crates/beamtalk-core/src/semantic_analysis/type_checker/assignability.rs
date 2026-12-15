@@ -116,7 +116,10 @@ impl Mode {
 /// of every alias touched are returned, for the hot-reload dependency set
 /// (`referenced_aliases`, ADR 0108).
 ///
-/// `Self` resolves to `Dynamic` (an unresolved receiver is opaque: D3), `Nil`
+/// `Self` resolves to `receiver` when one is given (the static receiver type
+/// the declaration is read against, so a nested `Result(Self, Error)` keeps the
+/// full receiver), and otherwise to `Dynamic(SelfUnresolved)` (an unresolved
+/// receiver is opaque: D3). `Nil`
 /// and the lowercase `nil`/`true`/`false` to their classes (D4), a `X class`
 /// of a registered protocol to a protocol metatype (ADR 0144). The rule never
 /// re-parses what this returns.
@@ -125,10 +128,15 @@ pub(super) fn resolve_declared_boundary(
     hierarchy: &ClassHierarchy,
     aliases: Option<&AliasRegistry>,
     protocols: Option<&ProtocolRegistry>,
+    receiver: Option<&InferredType>,
 ) -> (InferredType, Vec<EcoString>) {
+    let mut subst = type_resolver::SubstitutionMap::new();
+    if let Some(receiver) = receiver {
+        subst.insert("Self".into(), receiver.clone());
+    }
     type_resolver::resolve_declared_type_in_with_alias_deps(
         declared,
-        &type_resolver::SubstitutionMap::new(),
+        &subst,
         protocols,
         aliases,
         TypeStringContext::Declared,
