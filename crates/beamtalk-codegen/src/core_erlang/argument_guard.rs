@@ -122,13 +122,20 @@ pub(in crate::core_erlang) fn class_is_guarded(name: &str) -> bool {
 /// parameter is a `Block`. The callee prologue and every call-site emitter
 /// ask here, so they cannot disagree on a partly migrated class.
 pub(in crate::core_erlang) fn class_guards_param_type(name: &str, ty: &DeclaredType) -> bool {
-    match class_guard_scope(name) {
-        None => false,
-        Some(GuardScope::All) => true,
-        Some(GuardScope::BlockOnly) => matches!(
-            ty,
-            DeclaredType::Simple(head) | DeclaredType::Generic { base: head, .. } if head == "Block"
-        ),
+    class_guard_scope(name).is_some_and(|scope| scope.covers(ty))
+}
+
+impl GuardScope {
+    /// Whether a parameter declared `ty` is inside this scope.
+    fn covers(self, ty: &DeclaredType) -> bool {
+        match self {
+            Self::All => true,
+            Self::BlockOnly => matches!(
+                ty,
+                DeclaredType::Simple(head) | DeclaredType::Generic { base: head, .. }
+                    if head == "Block"
+            ),
+        }
     }
 }
 

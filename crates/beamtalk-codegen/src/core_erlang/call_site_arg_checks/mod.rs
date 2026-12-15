@@ -212,8 +212,12 @@ impl CoreErlangGenerator {
             .collect();
         let args: Vec<(usize, &str)> = checked.iter().map(|&i| (i, vars[i + 1].as_str())).collect();
         let plan = self.call_site_check_plan(declaring_class, selector, Some(&vars[0]), &args);
-        let call =
-            Self::apply_check_plan(plan, build(vars.iter().cloned().map(leaf::var).collect()));
+        // The checks nest the send in a `case` inside the `let`s below, out of
+        // reach of the send's whole-document annotation, so it carries the
+        // send's line itself (BT-4366), as `close_prelude` does for its call.
+        let send =
+            self.annotate_current_send_call(build(vars.iter().cloned().map(leaf::var).collect()));
+        let call = Self::apply_check_plan(plan, send);
         vars.into_iter()
             .zip(operands)
             .rev()

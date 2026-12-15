@@ -166,8 +166,21 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) valueOrDo: [:e | 0]       // => 42
   /// (Result error: #x) valueOrDo: [:e | -1]   // => -1
   /// ```
-  valueOrDo: block :: Block(E, T) -> T =>
-    self.isOk ifTrue: [self.okValue] ifFalse: [block value: self.errReason]
+  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) valueOrDo: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `valueOrDo:`.
+  valueOrDo: block :: Block(E, T) -> T @unchecked(block) =>
+    self.isOk
+      ifTrue: [self.okValue]
+      ifFalse: [
+        block match: [
+          b :: Block -> b value: self.errReason;
+          other :: Object -> (self
+            rejectArgument: block
+            selector: #valueOrDo:
+            position: 1
+            parameter: #block
+            expected: #Block)
+        ]
+      ]
 
   /// Unwrap the success value, or raise an exception.
   ///
@@ -230,10 +243,21 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   ///   // => Result error: "wrapped: #x"
   /// (Result ok: 42) mapError: [:e | "oops"]   // => Result ok: 42
   /// ```
-  mapError: block :: Block(E, F) -> Result(T, F) =>
-    self.isOk ifTrue: [
-      self
-    ] ifFalse: [Result error: (block value: self.errReason)]
+  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) mapError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `mapError:`.
+  mapError: block :: Block(E, F) -> Result(T, F) @unchecked(block) =>
+    self.isOk
+      ifTrue: [self]
+      ifFalse: [
+        block match: [
+          b :: Block -> Result error: (b value: self.errReason);
+          other :: Object -> (self
+            rejectArgument: block
+            selector: #mapError:
+            position: 1
+            parameter: #block
+            expected: #Block)
+        ]
+      ]
 
   /// Evaluate a block with the error reason if this is an error; return self if ok.
   ///
@@ -247,8 +271,21 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// chain := (Result ok: 1) andThen: [:v | Result error: #fail].
   /// chain ifError: [:_ | "handled"]                // => "handled"
   /// ```
-  ifError: block :: Block(E, Object) -> Object =>
-    self.isOk ifTrue: [self] ifFalse: [block value: self.errReason]
+  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) ifError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifError:`.
+  ifError: block :: Block(E, Object) -> Object @unchecked(block) =>
+    self.isOk
+      ifTrue: [self]
+      ifFalse: [
+        block match: [
+          b :: Block -> b value: self.errReason;
+          other :: Object -> (self
+            rejectArgument: block
+            selector: #ifError:
+            position: 1
+            parameter: #block
+            expected: #Block)
+        ]
+      ]
 
   // ===== Instance Methods — Pattern Matching =====
 
@@ -259,10 +296,21 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) ifOk: [:v | v + 1] ifError: [:e | -1]    // => 43
   /// (Result error: #x) ifOk: [:v | v] ifError: [:e | 0]      // => 0
   /// ```
-  ifOk: okBlock :: Block(T, R) ifError: errorBlock :: Block(E, R) -> R =>
-    self.isOk ifTrue: [
-      okBlock value: self.okValue
-    ] ifFalse: [errorBlock value: self.errReason]
+  /// unchecked(errorBlock): evaluated only for an error, so `(Result ok: 1) ifOk: [...] ifError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifOk:ifError:`. `okBlock` stays checked at entry.
+  ifOk: okBlock :: Block(T, R) ifError: errorBlock :: Block(E, R) -> R @unchecked(errorBlock) =>
+    self.isOk
+      ifTrue: [okBlock value: self.okValue]
+      ifFalse: [
+        errorBlock match: [
+          b :: Block -> b value: self.errReason;
+          other :: Object -> (self
+            rejectArgument: errorBlock
+            selector: #ifOk:ifError:
+            position: 2
+            parameter: #errorBlock
+            expected: #Block)
+        ]
+      ]
 
   // ===== Instance Methods — Display =====
 

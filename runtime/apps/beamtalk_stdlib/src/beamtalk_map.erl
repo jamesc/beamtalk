@@ -24,10 +24,26 @@ Replaces the former beamtalk_map.erl hand-written dispatch module.
     do/2,
     do_with_key/2,
     includes/2,
+    merge/2,
     lookup_for_threading/3,
     pairs_for_threading/2,
     print_string/1
 ]).
+
+-doc """
+Merge `Other` into `Map` (`Other`'s entries win on conflict).
+
+`Other` is any map: a `Dictionary`, or a tagged map such as a `Value` instance,
+which has always been accepted. Anything else is the ADR 0160 `type_error` for
+`merge:`, in the one wording. `Dictionary>>merge:` declares `Object` because a
+declared `Dictionary` would be narrower than that, so no generated guard
+covers it.
+""".
+-spec merge(map(), term()) -> map().
+merge(Map, Other) when is_map(Other) ->
+    maps:merge(Map, Other);
+merge(_Map, Other) ->
+    beamtalk_error:raise_arg_type('Dictionary', 'merge:', 1, other, 'Dictionary', Other).
 
 -doc "Get value at key, or evaluate block if absent.".
 -spec at_if_absent(map(), term(), fun(() -> term())) -> term().

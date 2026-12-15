@@ -235,10 +235,18 @@ fn generate_list_misc_bif(selector: &str, params: &[String]) -> Option<Document<
                 ", Self), 'join:')",
             ])
         }
-        // Class-side factory: List class withAll: list is identity (list is already a List)
+        // Class-side factory: `List class withAll:` answers a collection as is
+        // (BT-6211: anything that is not a collection is the ADR 0160
+        // `type_error`, which `beamtalk_collection:listWithAll/1` raises). A
+        // direct call, not an FFI forward, whose wrapper costs more than the
+        // check.
         "withAll:" => {
             let p0 = param(params, 0, "_List");
-            Some(leaf::var(p0.to_string()))
+            Some(docvec![
+                "call 'beamtalk_collection':'listWithAll'(",
+                leaf::var(p0.to_string()),
+                ")"
+            ])
         }
         _ => None,
     }
@@ -510,7 +518,12 @@ mod tests {
                     &["Sep"],
                     "call 'beamtalk_string':'join'(call 'lists':'join'(Sep, Self), 'join:')",
                 ),
-                ("test_with_all_factory", "withAll:", &["List"], "List"),
+                (
+                    "test_with_all_factory",
+                    "withAll:",
+                    &["List"],
+                    "call 'beamtalk_collection':'listWithAll'(List)",
+                ),
             ],
         );
     }

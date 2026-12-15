@@ -19,7 +19,8 @@
 //!   the one wording, a right one answers what it did before.
 
 use super::{
-    GuardScope, allowlisted_classes, class_guards_param_type, class_is_guarded, parse_allowlist,
+    GuardScope, allowlist_entries, allowlisted_classes, class_guards_param_type, class_is_guarded,
+    parse_allowlist,
 };
 use crate::core_erlang::fault;
 use crate::core_erlang::tests::{erlc_available, repo_root};
@@ -621,20 +622,64 @@ fn an_actor_prologue_error_reaches_the_caller_in_the_shape_of_a_body_raised_one(
 
 #[test]
 fn a_block_only_entry_guards_block_parameters_and_no_others() {
-    // BT-6187: `List block-only` is a class migrated in two steps. The shipped
-    // list carries it, so the scope is read from the one file.
+    // BT-6187: `Class block-only` is a class migrated in two steps. The scope is
+    // kept for the next class that needs it; BT-6211 finished the nine that
+    // used it, so none of them carries it any more (next test).
     let block = DeclaredType::generic("Block", vec![DeclaredType::simple("E")]);
     let bare_block = DeclaredType::simple("Block");
     let integer = DeclaredType::simple("Integer");
-    for class in ["List", "Object", "UndefinedObject", "Dictionary"] {
-        assert!(class_guards_param_type(class, &block), "{class} Block(E)");
-        assert!(class_guards_param_type(class, &bare_block), "{class} Block");
-        assert!(!class_guards_param_type(class, &integer), "{class} Integer");
-    }
+    let entries: Vec<_> = parse_allowlist("Partial block-only\nWhole # a comment\n").collect();
+    assert_eq!(
+        entries,
+        [
+            ("Partial", GuardScope::BlockOnly),
+            ("Whole", GuardScope::All)
+        ]
+    );
+    assert!(GuardScope::BlockOnly.covers(&block), "Block(E)");
+    assert!(GuardScope::BlockOnly.covers(&bare_block), "Block");
+    assert!(!GuardScope::BlockOnly.covers(&integer), "Integer");
     // A class listed without the suffix guards every table type, and one that
     // is not listed guards nothing.
+    assert!(GuardScope::All.covers(&integer));
     assert!(class_guards_param_type("String", &integer));
     assert!(!class_guards_param_type("NotAStdlibClass", &block));
+}
+
+#[test]
+fn the_nine_block_only_classes_are_fully_migrated() {
+    // BT-6211 dropped `block-only` from List, Collection, Dictionary, Interval,
+    // Array, Tuple, Block, Object and UndefinedObject, and added the classes the
+    // probe covers: every non-block row of them is checked too.
+    let integer = DeclaredType::simple("Integer");
+    for class in [
+        "List",
+        "Collection",
+        "Dictionary",
+        "Interval",
+        "Array",
+        "Tuple",
+        "Block",
+        "Object",
+        "UndefinedObject",
+        "Set",
+        "Bag",
+        "Boolean",
+        "True",
+        "False",
+        "Result",
+    ] {
+        assert_eq!(
+            allowlist_entries().find(|(name, _)| *name == class),
+            Some((class, GuardScope::All)),
+            "{class}"
+        );
+        assert!(class_guards_param_type(class, &integer), "{class} Integer");
+    }
+    assert!(
+        allowlist_entries().all(|(_, scope)| scope == GuardScope::All),
+        "no class is left on the `block-only` scope"
+    );
 }
 
 #[test]

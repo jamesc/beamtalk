@@ -1262,13 +1262,105 @@ fn assert_body_answers_param_value(method: &MethodDefinition, class_name: &str, 
     );
 }
 
+/// The `and:`/`or:` half of [`single_branch_boolean_bodies_match_codegen_recognizer`].
+fn assert_and_or_evaluate_the_block_in_the_taken_arm() {
+    // `and:`/`or:` delegate to `self ifTrue:ifFalse:` with the argument
+    // block evaluated in the taken arm (index 0 for `and:`, 1 for `or:`).
+    // BT-6211: the parameter is `@unchecked` (ADR 0160 decision 9), so the taken
+    // arm is the literal block `[<param> match: [b :: Block -> b value; _ -> ...]]`
+    // — the block's value, which the recognizer routes on, tested with an
+    // inline typed arm — and the other arm is a literal block, so the unchecked
+    // argument never flows into another method's guarded parameter.
+    for (selector, taken_index) in [("and:", 0usize), ("or:", 1usize)] {
+        let Some(method) = stdlib_instance_method("stdlib/src/boolean.bt", "Boolean", selector)
+        else {
+            return;
+        };
+        let param = method.parameters.first().map(|p| p.name.name.to_string());
+        let ok = match method.body.as_slice() {
+            [stmt] => match &stmt.expression {
+                Expression::MessageSend {
+                    receiver,
+                    selector: sent,
+                    arguments,
+                    is_cast: false,
+                    ..
+                } => {
+                    matches!(receiver.as_ref(), Expression::Identifier(id) if id.name == "self")
+                        && sent.name() == "ifTrue:ifFalse:"
+                        && arguments.len() == 2
+                        && arguments.iter().enumerate().all(|(i, arm)| {
+                            let Expression::Block(block) = arm else {
+                                return false;
+                            };
+                            if i != taken_index {
+                                return true;
+                            }
+                            // `<param> match: [b :: Block -> b value; _ -> ...]`: the
+                            // block's value on the Block arm.
+                            matches!(
+                                block.body.as_slice(),
+                                [stmt] if matches!(
+                                    &stmt.expression,
+                                    Expression::Match { value, arms, exhaustive: false, .. }
+                                        if matches!(value.as_ref(), Expression::Identifier(id)
+                                            if Some(id.name.to_string()) == param)
+                                            && matches!(
+                                                arms.as_slice(),
+                                                [typed, _] if matches!(
+                                                    &typed.pattern,
+                                                    beamtalk_core::ast::Pattern::Type { class, .. }
+                                                        if class.name == "Block"
+                                                ) && matches!(
+                                                    &typed.body,
+                                                    Expression::MessageSend {
+                                                        receiver,
+                                                        selector: value_sel,
+                                                        arguments: value_args,
+                                                        is_cast: false,
+                                                        ..
+                                                    } if value_args.is_empty()
+                                                        && matches!(value_sel, MessageSelector::Unary(n) if n == "value")
+                                                        && matches!(
+                                                            receiver.as_ref(),
+                                                            Expression::Identifier(b)
+                                                                if matches!(&typed.pattern,
+                                                                    beamtalk_core::ast::Pattern::Type { binding, .. }
+                                                                        if binding.name == b.name)
+                                                        )
+                                                )
+                                            )
+                                )
+                            )
+                        })
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        assert!(
+            ok,
+            "Boolean>>{selector} must be `self ifTrue:ifFalse:` with literal block arms, the {} \
+             arm evaluating `<param> match: [b :: Block -> b value; ...]` — update \
+             is_character_typed_receiver to match",
+            if taken_index == 0 {
+                "ifTrue:"
+            } else {
+                "ifFalse:"
+            }
+        );
+    }
+}
+
 /// BT-4181: enforces the stdlib bodies the single-branch arm of
 /// `is_character_typed_receiver` (`single_branch_result_is_character_typed`)
 /// depends on. On the taken path, `True>>ifTrue:` and `False>>ifFalse:`
 /// must answer `<block> value`, and `Boolean>>and:`/`or:` must delegate to
-/// `self ifTrue:ifFalse:` with the argument block in the taken position
-/// (`and:` → `self ifTrue: aBlock ifFalse: [false]`, `or:` → `self ifTrue:
-/// [true] ifFalse: aBlock`), so with the `True`/`False>>ifTrue:ifFalse:`
+/// `self ifTrue:ifFalse:` with the argument block evaluated in the taken
+/// position (`and:` → `self ifTrue: [aBlock match: [b :: Block -> b value; _ ->
+/// ...]] ifFalse: [false]`, `or:` → `self ifTrue: [true] ifFalse: [aBlock match:
+/// [b :: Block -> b value; _ -> ...]]`; BT-6211 checks the unchecked argument
+/// where it is evaluated), so with the `True`/`False>>ifTrue:ifFalse:`
 /// rule pinned above `true and: B` / `false or: B` answer `B value`. On the
 /// untaken path, `True>>ifFalse:` and `False>>ifTrue:` must answer `self` —
 /// a Boolean, never a Character — which is why the recognizer only accepts
@@ -1324,45 +1416,7 @@ fn single_branch_boolean_bodies_match_codegen_recognizer() {
         );
     }
 
-    // `and:`/`or:` delegate to `self ifTrue:ifFalse:` with the argument
-    // block as the taken arm (index 0 for `and:`, 1 for `or:`).
-    for (selector, taken_index) in [("and:", 0usize), ("or:", 1usize)] {
-        let Some(method) = stdlib_instance_method("stdlib/src/boolean.bt", "Boolean", selector)
-        else {
-            return;
-        };
-        let param = method.parameters.first().map(|p| p.name.name.to_string());
-        let ok = match method.body.as_slice() {
-            [stmt] => match &stmt.expression {
-                Expression::MessageSend {
-                    receiver,
-                    selector: sent,
-                    arguments,
-                    is_cast: false,
-                    ..
-                } => {
-                    matches!(receiver.as_ref(), Expression::Identifier(id) if id.name == "self")
-                        && sent.name() == "ifTrue:ifFalse:"
-                        && matches!(
-                            arguments.get(taken_index),
-                            Some(Expression::Identifier(id)) if Some(id.name.to_string()) == param
-                        )
-                }
-                _ => false,
-            },
-            _ => false,
-        };
-        assert!(
-            ok,
-            "Boolean>>{selector} must be `self ifTrue:ifFalse:` with its block \
-             argument as the {} arm — update is_character_typed_receiver to match",
-            if taken_index == 0 {
-                "ifTrue:"
-            } else {
-                "ifFalse:"
-            }
-        );
-    }
+    assert_and_or_evaluate_the_block_in_the_taken_arm();
 }
 
 /// Codegen for `(Character value: 10) asString` must emit a

@@ -71,7 +71,11 @@ pub(crate) fn generate_dictionary_bif(
         }
         "includesKey:" => Some(call_p0_self("maps", "is_key", param(params, 0, "_Key"))),
         "removeKey:" => Some(call_p0_self("maps", "remove", param(params, 0, "_Key"))),
-        "merge:" => Some(call_self_p0("maps", "merge", param(params, 0, "_Other"))),
+        "merge:" => Some(call_self_p0(
+            "beamtalk_map",
+            "merge",
+            param(params, 0, "_Other"),
+        )),
         "doWithKey:" => Some(call_self_p0(
             "beamtalk_map",
             "do_with_key",
