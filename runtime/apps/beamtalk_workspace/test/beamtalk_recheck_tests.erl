@@ -1000,10 +1000,10 @@ receiver_type_filter_narrows_pool_before_cap_test_() ->
                 %% hierarchy-membership test rather than fall through to
                 %% Amendment 2's "unresolvable name, default relevant"
                 %% branch, which would defeat this test's whole point.
-                ok = beamtalk_class_metadata:insert(
+                ok = beamtalk_test_class_row:insert(
                     ChangedClass, undefined, undefined, none, undefined
                 ),
-                ok = beamtalk_class_metadata:insert(
+                ok = beamtalk_test_class_row:insert(
                     UnrelatedClass, undefined, undefined, none, undefined
                 ),
                 try
@@ -1062,8 +1062,8 @@ receiver_type_filter_narrows_pool_before_cap_test_() ->
                         lists:sort(CheckedOwners)
                     )
                 after
-                    beamtalk_class_metadata:delete(ChangedClass),
-                    beamtalk_class_metadata:delete(UnrelatedClass)
+                    beamtalk_test_class_row:delete(ChangedClass),
+                    beamtalk_test_class_row:delete(UnrelatedClass)
                 end
             end)
         ]}}.

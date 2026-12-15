@@ -185,6 +185,28 @@ ProtoObject subclass: Object
       ]
     [:x | self value: x]
 
+  /// Raise the ADR 0160 `type_error` for `arg` as the `position`-th argument (named
+  /// `parameter`, declared `expected`) of `selector`, in the one wording
+  /// (`Argument 1 of 'and:' on True expects Block, got Integer`). Never answers.
+  ///
+  /// For a parameter the generator does not guard. The stdlib methods whose
+  /// `Block` parameter is `@unchecked` because it is only evaluated on some paths
+  /// (`and:`, `or:`, `detect:ifNone:`, the `Result` blocks, ADR 0160 decision 9)
+  /// test it with a typed `match:` arm on the path that evaluates it (an inline
+  /// guard from the same table, so the happy path costs nothing) and call this in
+  /// the other arm, so a bad value names the selector the user called; passing the
+  /// argument on to another method's guarded parameter instead would name that
+  /// method's selector. The collection factories (`withAll:`) declare `List(E)`,
+  /// narrower than the contract, and do the same for `Collection`.
+  internal rejectArgument: arg selector: selector :: Symbol position: position :: Integer parameter: parameter :: Symbol expected: expected :: Symbol -> Never =>
+    (Erlang beamtalk_error)
+      raise_arg_type: ((Erlang beamtalk_primitive) class_of: self)
+      selector: selector
+      n: position
+      name: parameter
+      expected: expected
+      value: arg
+
   // === Printing and inspecting ===
 
   /// Return the developer-readable (Debug) string representation.
@@ -320,7 +342,9 @@ ProtoObject subclass: Object
   /// ```beamtalk
   /// 42 respondsTo: #abs    // => true
   /// ```
-  sealed respondsTo: selector :: Symbol -> Boolean => @intrinsic respondsTo
+  /// unchecked(selector): a predicate answers `false` for anything that is not a selector (`42 respondsTo: 42` is `false`), on the lowered call and on `perform:` alike (ADR 0160 decision 9).
+  sealed respondsTo: selector :: Symbol -> Boolean @unchecked(selector) =>
+    @intrinsic respondsTo
 
   /// Return the names of fields.
   ///
@@ -366,7 +390,9 @@ ProtoObject subclass: Object
   /// c hasField: #proc      // => true
   /// 42 hasField: #anything // => false — primitives have no fields
   /// ```
-  sealed hasField: name :: Symbol -> Boolean => @intrinsic hasField
+  /// unchecked(name): a presence test that never raises, so a name that is not a Symbol is a field that is not there and answers `false` (ADR 0160 decision 9).
+  sealed hasField: name :: Symbol -> Boolean @unchecked(name) =>
+    @intrinsic hasField
 
   /// Return a `late` field to the unassigned state (ADR 0124), so it can be
   /// assigned again (e.g. re-acquiring a resource). Joins `fieldAt:`/
@@ -477,7 +503,8 @@ ProtoObject subclass: Object
   /// Integer isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower
   /// Integer isKindOf: Class     // => true  // Integer class inherits from Class
   /// ```
-  isKindOf: aClass :: Behaviour -> Boolean =>
+  /// unchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR 0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false` (decision 9).
+  isKindOf: aClass :: Behaviour -> Boolean @unchecked(aClass) =>
     // `self class includesBehaviour: aClass`, answered from the class table
     // in the caller rather than by messaging class processes (BT-4065).
     // Lowered to a direct `beamtalk_behaviour_intrinsics:objectIsKindOf/2`

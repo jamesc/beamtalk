@@ -359,6 +359,45 @@ pairs_for_threading_tagged_map_raises_type_error_test() ->
 pairs_for_threading_non_map_raises_type_error_test() ->
     ?assertBtError(type_error, _, 'doWithKey:', beamtalk_map:pairs_for_threading(42, 'doWithKey:')).
 
+%%% ============================================================================
+%%% merge/2 (BT-6211)
+%%% ============================================================================
+
+merge_other_wins_test() ->
+    ?assertEqual(
+        #{a => 1, b => 3, c => 4}, beamtalk_map:merge(#{a => 1, b => 2}, #{b => 3, c => 4})
+    ).
+
+merge_accepts_a_tagged_map_test() ->
+    %% A `Value` instance is a map tagged with its class; `merge:` has always
+    %% accepted it, so the declaration is not a `Dictionary` guard.
+    Tagged = #{'$beamtalk_class' => 'Point', x => 1},
+    ?assertEqual(
+        #{a => 1, '$beamtalk_class' => 'Point', x => 1},
+        beamtalk_map:merge(#{a => 1}, Tagged)
+    ).
+
+merge_non_map_raises_the_one_wording_test() ->
+    ?assertError(
+        #{
+            error := #beamtalk_error{
+                kind = type_error,
+                class = 'Dictionary',
+                selector = 'merge:',
+                message =
+                    {beamtalk_string,
+                        <<"Argument 1 of 'merge:' on Dictionary expects Dictionary, got Integer">>},
+                details = #{
+                    argument := 1,
+                    parameter := other,
+                    expected := 'Dictionary',
+                    actual := 'Integer'
+                }
+            }
+        },
+        beamtalk_map:merge(#{a => 1}, 42)
+    ).
+
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
 %%% class processes; with no runtime app to own them they would outlive this suite.
 eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).

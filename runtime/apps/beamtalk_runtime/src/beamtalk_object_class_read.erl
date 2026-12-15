@@ -20,9 +20,11 @@ Callers outside the class process call this module directly.
 -include_lib("kernel/include/logger.hrl").
 -export([
     class_name_or_undefined/1,
+    class_doc_safe/1,
     class_name_safe/1,
     compiled_method_map/7,
     compiled_method_safe/3,
+    field_defaults_safe/1,
     instance_methods_safe/1,
     instance_variables_safe/1,
     local_class_method_selectors_safe/1,
@@ -146,7 +148,7 @@ instance_variables_safe(ClassPid) ->
 Local (non-inherited) class-side method selectors, preferring a message-free read.
 
 The selectors are the `selectors` field of the unified metadata row that
-`publish_class/3` keeps current (and `put_class_method` refreshes), the same
+`publish_class/3` keeps current (and `publish_reflection/1` refreshes), the same
 source `beamtalk_class_dispatch` reads -- so unlike `beamtalk_object_class:local_class_methods/1` this
 never queues behind the owning class. Falls back to `beamtalk_object_class:local_class_methods/1`
 under the same conditions as `instance_methods_safe/1`.
@@ -176,14 +178,14 @@ local_instance_method_infos_safe(ClassPid) ->
     read_published(
         ClassPid,
         fun(ClassName) ->
-            case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
-                {ok, _} ->
+            case row_published(ClassName) of
+                true ->
                     {ok,
                         maps:map(
                             fun(_Sel, #{info := Info}) -> Info end,
                             beamtalk_class_metadata:lookup_method_records(ClassName, instance)
                         )};
-                not_found ->
+                false ->
                     not_found
             end
         end,
@@ -220,6 +222,44 @@ compiled_method_safe(ClassPid, Side, Selector) ->
             gen_server:call(ClassPid, Msg)
     end.
 
+-doc """
+The class doc from its published metadata row (BT-4262), preferring a message-free read.
+
+No message goes to the class, so it answers from inside the class's own process and
+while the class waits on another one. Falls back to the `get_doc` call for a class
+that has not published its doc, and for a pid on another node (whose doc this node's
+metadata does not hold).
+""".
+-spec class_doc_safe(pid()) -> term().
+class_doc_safe(ClassPid) when node(ClassPid) =/= node() ->
+    gen_server:call(ClassPid, get_doc);
+class_doc_safe(ClassPid) ->
+    read_published(
+        ClassPid,
+        fun beamtalk_class_metadata:lookup_class_doc/1,
+        fun() -> gen_server:call(ClassPid, get_doc) end
+    ).
+
+-doc """
+Own field defaults (`field => default expression`), preferring a message-free read.
+
+The row publishes the whole map with the class (`publish_class/3`), so a class with a
+row answers without a call; `field_defaults` is only asked of the process for a remote
+pid or a class that has not published yet.
+""".
+-spec field_defaults_safe(pid()) -> map().
+field_defaults_safe(ClassPid) ->
+    read_published(
+        ClassPid,
+        fun(ClassName) ->
+            case row_published(ClassName) of
+                true -> {ok, beamtalk_class_metadata:lookup_field_defaults(ClassName)};
+                false -> not_found
+            end
+        end,
+        fun() -> gen_server:call(ClassPid, field_defaults) end
+    ).
+
 %% The one shape shared by the `*_safe` accessors: resolve `ClassPid` to its class
 %% name through the node-local reverse index (no message; `self()` reads the
 %% process dictionary), then `Lookup(ClassName)` in the published metadata. A miss
@@ -247,12 +287,22 @@ read_published(ClassPid, Lookup, Fallback) ->
 published_class_name(ClassPid) ->
     case reflection_class_name(ClassPid) of
         {ok, ClassName} ->
-            case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
-                {ok, _} -> {ok, ClassName};
-                not_found -> not_found
+            case row_published(ClassName) of
+                true -> {ok, ClassName};
+                false -> not_found
             end;
         not_found ->
             not_found
+    end.
+
+%% Has `ClassName` published its reflection row? The one rule behind every reader
+%% that needs a row to exist before it trusts an empty answer (a class with no
+%% fields or defaults is indistinguishable from an unpublished one otherwise).
+-spec row_published(beamtalk_object_class:class_name()) -> boolean().
+row_published(ClassName) ->
+    case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
+        {ok, _} -> true;
+        not_found -> false
     end.
 
 -spec published_compiled_method(

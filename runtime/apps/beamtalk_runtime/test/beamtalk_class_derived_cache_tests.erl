@@ -76,8 +76,8 @@ invalid_hit_is_recomputed() ->
 metadata_writes_invalidate() ->
     Class = 'DerivedCacheTestClass',
     Writes = [
-        fun() -> beamtalk_class_metadata:insert(Class, m1, [], none, false) end,
-        fun() -> beamtalk_class_metadata:merge_identity(Class, m2, [], none, false) end,
+        fun() -> beamtalk_test_class_row:insert(Class, m1, [], none, false) end,
+        fun() -> beamtalk_test_class_row:merge_identity(Class, m2, [], none, false) end,
         %% ADR 0142 §2 (BT-4299): a runtime fun at an ancestor changes a
         %% descendant's resolved owner, so it must drop derived facts too.
         fun() ->
@@ -89,9 +89,11 @@ metadata_writes_invalidate() ->
         end,
         %% BT-4299: so must a change to the process-bound list (it feeds the
         %% in-caller owner memo).
-        fun() -> beamtalk_class_metadata:put_process_bound_selectors(Class, [new]) end,
-        fun() -> beamtalk_class_metadata:put_process_bound_selectors(Class, [new, spawn]) end,
-        fun() -> beamtalk_class_metadata:delete(Class) end
+        fun() -> beamtalk_test_class_row:put_facts(Class, #{process_bound_selectors => [new]}) end,
+        fun() ->
+            beamtalk_test_class_row:put_facts(Class, #{process_bound_selectors => [new, spawn]})
+        end,
+        fun() -> beamtalk_test_class_row:delete(Class) end
     ],
     lists:foreach(
         fun(Write) ->
@@ -108,14 +110,14 @@ superclass_cycle_terminates() ->
     %% must answer, not loop.
     A = 'DerivedCacheCycleA',
     B = 'DerivedCacheCycleB',
-    ok = beamtalk_class_metadata:insert(A, ma, [], B, false),
-    ok = beamtalk_class_metadata:insert(B, mb, [], A, false),
+    ok = beamtalk_test_class_row:insert(A, ma, [], B, false),
+    ok = beamtalk_test_class_row:insert(B, mb, [], A, false),
     try
         ?assert(beamtalk_class_derived_cache:inherits_from(A, B)),
         ?assertNot(beamtalk_class_derived_cache:inherits_from(A, 'DerivedCacheCycleMissing'))
     after
-        beamtalk_class_metadata:delete(A),
-        beamtalk_class_metadata:delete(B)
+        beamtalk_test_class_row:delete(A),
+        beamtalk_test_class_row:delete(B)
     end.
 
 key() ->

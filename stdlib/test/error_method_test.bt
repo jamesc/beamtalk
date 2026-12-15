@@ -48,14 +48,21 @@ TestCase subclass: ErrorMethodTest
     self assert: (v check: 5) equals: 5
 
   testErrorWithNonStringArgument =>
-    // Integer error message is coerced — raises user_error not type_error
+    // ADR 0160 (BT-6211): a non-String message is a `type_error` naming `error:`;
+    // it used to be coerced into a `user_error` whose message was `42`.
     @expect type
-    self should: [42 error: 99] raise: #user_error
-    // Verify kind and errorClass via on:do:
+    self should: [42 error: 99] raise: #type_error
+    // Verify kind, message and errorClass via on:do:
     @expect type
     self assert: ([
       42 error: 99
-    ] on: Exception do: [:e | e kind]) equals: #user_error
+    ] on: Exception do: [:e | e kind]) equals: #type_error
+    @expect type
+    self assert: ([
+      42 error: 99
+    ] on: Exception do: [:e |
+      e message
+    ]) equals: "Argument 1 of 'error:' on Integer expects String, got Integer"
     @expect type
     self assert: ([
       42 error: 99

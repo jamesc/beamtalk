@@ -1537,7 +1537,7 @@ class_source_survives_restart_for_packaged_project_test() ->
     _ = file:delete(MetaFile),
     ModuleAtom = load_fake_class_module_qualified('Bt3108Pkg', <<"bt3108pkg">>),
     ok = beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert('Bt3108Pkg', ModuleAtom, [], 'Object', false),
+    ok = beamtalk_test_class_row:insert('Bt3108Pkg', ModuleAtom, [], 'Object', false),
     try
         Init = #{
             workspace_id => WsId,
@@ -1555,7 +1555,7 @@ class_source_survives_restart_for_packaged_project_test() ->
         gen_server:stop(Pid2)
     after
         application:unset_env(beamtalk_runtime, root_package),
-        _ = beamtalk_class_metadata:delete('Bt3108Pkg'),
+        _ = beamtalk_test_class_row:delete('Bt3108Pkg'),
         _ = file:delete(MetaFile),
         _ = file:del_dir_r(ProjectDir),
         beamtalk_test_module:unload(ModuleAtom)
@@ -1574,7 +1574,7 @@ class_source_survives_restart_for_subdirectory_class_test() ->
         'Bt4868Sub', <<"bt4868pkg">>, "util@bt4868_sub_file"
     ),
     ok = beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert('Bt4868Sub', ModuleAtom, [], 'Object', false),
+    ok = beamtalk_test_class_row:insert('Bt4868Sub', ModuleAtom, [], 'Object', false),
     try
         Init = #{
             workspace_id => WsId,
@@ -1591,7 +1591,7 @@ class_source_survives_restart_for_subdirectory_class_test() ->
         ?assertEqual(Source, beamtalk_workspace_meta:get_class_source(<<"Bt4868Sub">>)),
         gen_server:stop(Pid2)
     after
-        _ = beamtalk_class_metadata:delete('Bt4868Sub'),
+        _ = beamtalk_test_class_row:delete('Bt4868Sub'),
         _ = file:delete(MetaFile),
         _ = code:purge(ModuleAtom),
         _ = code:delete(ModuleAtom)

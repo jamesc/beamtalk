@@ -2500,7 +2500,7 @@ class_row_dead_pid_is_filtered_out_test() ->
     ).
 
 state_slots_dead_pid_degrades_to_empty_list_test() ->
-    %% Both `instance_variables` and `field_defaults` safe_class_call/2 reads
+    %% Both `instance_variables` and `field_defaults` safe_class_read/1 reads
     %% degrade to `undefined` against a dead pid, so FieldList/DefaultsMap
     %% both fall back to their empty defaults.
     ?assertEqual([], beamtalk_repl_ops_browse:state_slots(beamtalk_test_proc:dead_pid(), #{})).

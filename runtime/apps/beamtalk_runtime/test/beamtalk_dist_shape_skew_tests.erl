@@ -30,7 +30,7 @@ name feeds straight into `beamtalk_release:shape_manifest/0`'s
 project-class filter via `beamtalk_class_registry:live_class_entries/0`,
 and a `bt_...`-style name would silently drop the class from the manifest
 instead of skewing its version. The metadata swap
-(`beamtalk_class_metadata:merge_identity/5`) is a real change —
+(`beamtalk_test_class_row:merge_identity/5`) is a real change —
 `beamtalk_release_shapes:class_shape_entry/1` genuinely reports the new
 version afterward, exactly as it would for a real second module — so a
 scenario needing a `ClassLoaded` announcement (the reload one) fires it
@@ -159,7 +159,7 @@ install_shape_version_stub(ClassName, StubBasename, ShapeVersion) ->
     ok = beamtalk_shape_migration_tests:build_delegate_proxy(RealMod, StubMod, [
         {{'__beamtalk_meta', 0}, OverrideSrc}
     ]),
-    ok = beamtalk_class_metadata:merge_identity(
+    ok = beamtalk_test_class_row:merge_identity(
         ClassName, StubMod, Selectors, Superclass, IsAbstract
     ),
     ok.
@@ -447,7 +447,7 @@ reload_to_real_module(ClassName, Basename) ->
     {ok, _StubMod, Selectors} = beamtalk_class_metadata:lookup_methods(ClassName),
     {ok, Superclass} = beamtalk_class_metadata:lookup_superclass(ClassName),
     {ok, IsAbstract} = beamtalk_class_metadata:lookup_is_abstract(ClassName),
-    ok = beamtalk_class_metadata:merge_identity(
+    ok = beamtalk_test_class_row:merge_identity(
         ClassName, RealMod, Selectors, Superclass, IsAbstract
     ),
     beamtalk_announcements:system_announce('ClassLoaded', #{className => ClassName}).
@@ -1131,7 +1131,7 @@ removal_seen_mid_teardown_cleared(Peer, PeerNode) ->
     Pid = whereis(Name),
     ok = sys:suspend(beamtalk_node_monitor),
     beamtalk_node_monitor ! {'$beamtalk_class_removed', Class},
-    ok = beamtalk_class_metadata:delete(Class),
+    ok = beamtalk_test_class_row:delete(Class),
     ok = sys:resume(beamtalk_node_monitor),
     ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
     beamtalk_test_wait:until(fun() -> round_idle(PeerNode) end, 10000),

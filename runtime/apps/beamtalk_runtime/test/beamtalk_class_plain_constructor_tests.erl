@@ -54,7 +54,7 @@ runtime_fun_flips_verdict() ->
         ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
-        ok = beamtalk_object_class:put_class_method(Pid, new, fun(_Self) -> installed end),
+        ok = beamtalk_test_class_row:install_class_fun(Pid, new, fun(_Self) -> installed end),
         ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         %% Same object, slow path: still one `new/0` call, no throwaway instance.
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
@@ -100,9 +100,9 @@ ancestor_user_new_flips_verdict() ->
     try
         with_class(Parent, fun(_Pid) ->
             ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-            ok = beamtalk_class_metadata:put_defines_user_class_new0(Parent, true),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => true}),
             ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-            ok = beamtalk_class_metadata:put_defines_user_class_new0(Parent, false),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => false}),
             ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS))
         end)
     after
@@ -131,7 +131,7 @@ init_arg_errors_unchanged() ->
         ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         Check(),
         %% The same errors once the class is on the slow path.
-        ok = beamtalk_object_class:put_class_method(Pid, new, fun(_Self) -> installed end),
+        ok = beamtalk_test_class_row:install_class_fun(Pid, new, fun(_Self) -> installed end),
         ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         Check()
     end).

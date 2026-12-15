@@ -161,7 +161,7 @@ resolution_follows_class_redefinition() ->
     Self = #{'$beamtalk_class' => ?CLASS, x => 1, y => 2},
     try
         ?assertEqual(1, beamtalk_primitive:send(Self, getX, [])),
-        ok = beamtalk_class_metadata:merge_identity(?CLASS, ?MOD2, [], none, false),
+        ok = beamtalk_test_class_row:merge_identity(?CLASS, ?MOD2, [], none, false),
         ?assertEqual(?MOD2, beamtalk_primitive:class_name_to_module(?CLASS)),
         ?assertEqual(2, beamtalk_primitive:send(Self, getX, []))
     after
@@ -286,11 +286,11 @@ exception_bit_follows_superclass_change() ->
     try
         ?assert(beamtalk_primitive:responds_to(Self, getX)),
         ?assertNot(beamtalk_class_derived_cache:inherits_from(?CLASS, 'Exception')),
-        ok = beamtalk_class_metadata:merge_identity(?CLASS, ?MOD, [], 'Exception', false),
+        ok = beamtalk_test_class_row:merge_identity(?CLASS, ?MOD, [], 'Exception', false),
         ?assert(beamtalk_class_derived_cache:inherits_from(?CLASS, 'Exception')),
         %% Now dispatched by bt@stdlib@exception, which has no getX.
         ?assertNot(beamtalk_primitive:responds_to(Self, getX)),
-        ok = beamtalk_class_metadata:merge_identity(?CLASS, ?MOD, [], none, false),
+        ok = beamtalk_test_class_row:merge_identity(?CLASS, ?MOD, [], none, false),
         ?assertNot(beamtalk_class_derived_cache:inherits_from(?CLASS, 'Exception')),
         ?assert(beamtalk_primitive:responds_to(Self, getX))
     after
@@ -352,17 +352,17 @@ inherited_object_send_makes_no_xref_call() ->
     end.
 
 runtime_method_changes_are_seen_by_next_send() ->
-    %% The dispatch-time lookup is memoised; put_method (publish_reflection ->
+    %% The dispatch-time lookup is memoised; installing a fun (publish_reflection ->
     %% put_method_records/3) must invalidate it.
     Pid = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, 'Object')),
     Self = #{'$beamtalk_class' => ?MODULE_LESS},
     try
         ?assertBtError(does_not_understand, _, answer, beamtalk_primitive:send(Self, answer, [])),
         ?assertNot(beamtalk_primitive:responds_to(Self, answer)),
-        ok = beamtalk_object_class:put_method(Pid, answer, fun(_Self) -> 42 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, answer, fun(_Self) -> 42 end),
         ?assertEqual(42, beamtalk_primitive:send(Self, answer, [])),
         ?assert(beamtalk_primitive:responds_to(Self, answer)),
-        ok = beamtalk_object_class:put_method(Pid, answer, fun(_Self) -> 43 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, answer, fun(_Self) -> 43 end),
         ?assertEqual(43, beamtalk_primitive:send(Self, answer, []))
     after
         beamtalk_test_proc:stop(Pid)
@@ -373,13 +373,13 @@ runtime_method_changes_are_seen_by_next_send() ->
         ?assertEqual(
             not_found, beamtalk_method_resolver:instance_method_info(?MODULE_LESS, 'hasField:')
         ),
-        ok = beamtalk_class_metadata:merge_identity(
+        ok = beamtalk_test_class_row:merge_identity(
             ?MODULE_LESS, ?MODULE_LESS, [], 'Object', false
         ),
         ?assertMatch(
             {ok, _}, beamtalk_method_resolver:instance_method_info(?MODULE_LESS, 'hasField:')
         ),
-        ok = beamtalk_class_metadata:merge_identity(?MODULE_LESS, ?MODULE_LESS, [], none, false),
+        ok = beamtalk_test_class_row:merge_identity(?MODULE_LESS, ?MODULE_LESS, [], none, false),
         ?assertEqual(
             not_found, beamtalk_method_resolver:instance_method_info(?MODULE_LESS, 'hasField:')
         )
@@ -399,8 +399,8 @@ perform_finds_runtime_fun_methods() ->
     Child = beamtalk_test_class:start('PkgHotModuleLessChild', class_info(undefined, ?MODULE_LESS)),
     Self = #{'$beamtalk_class' => 'PkgHotModuleLessChild'},
     try
-        ok = beamtalk_object_class:put_method(Parent, answer, fun(_S) -> 42 end),
-        ok = beamtalk_object_class:put_method(Parent, 'plus:', fun(_S, N) -> N + 1 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Parent, answer, fun(_S) -> 42 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Parent, 'plus:', fun(_S, N) -> N + 1 end),
         ?assertEqual(42, beamtalk_primitive:send(Self, answer, [])),
         ?assertEqual(42, beamtalk_primitive:send(Self, 'perform:', [answer])),
         ?assertEqual(
@@ -422,7 +422,9 @@ perform_finds_runtime_fun_methods() ->
         ),
         %% A fun overriding a selector a compiled ancestor (Object) defines must
         %% win under perform: exactly as under a direct send.
-        ok = beamtalk_object_class:put_method(Parent, 'printString', fun(_S) -> <<"foo">> end),
+        ok = beamtalk_test_class_row:install_instance_fun(Parent, 'printString', fun(_S) ->
+            <<"foo">>
+        end),
         ?assertEqual(<<"foo">>, beamtalk_primitive:send(Self, 'printString', [])),
         ?assertEqual(
             <<"foo">>, beamtalk_primitive:send(Self, 'perform:', ['printString'])
@@ -440,7 +442,7 @@ perform_relays_nlr_and_script_exit_from_runtime_fun() ->
     Self = #{'$beamtalk_class' => ?MODULE_LESS},
     Nlr = ?NLR(make_ref(), 7, #{}),
     try
-        ok = beamtalk_object_class:put_method(Pid, 'do:', fun(_S, Blk) -> Blk(1) end),
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, 'do:', fun(_S, Blk) -> Blk(1) end),
         Throwing = fun(_) -> erlang:throw(Nlr) end,
         ?assertThrow(Nlr, beamtalk_primitive:send(Self, 'do:', [Throwing])),
         ?assertThrow(
@@ -506,7 +508,7 @@ memo_follows_reregistration() ->
     try
         ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertMatch({_, {value, ?MOD}}, memo(?CLASS)),
-        ok = beamtalk_class_metadata:merge_identity(?CLASS, ?MOD2, [], none, false),
+        ok = beamtalk_test_class_row:merge_identity(?CLASS, ?MOD2, [], none, false),
         ?assertEqual({value, ?CLASS, ?MOD2}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertMatch({_, {value, ?MOD2}}, memo(?CLASS))
     after
@@ -522,7 +524,7 @@ memo_follows_ancestor_reparent() ->
     try
         ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertMatch({_, {value, ?MOD}}, memo(?CLASS)),
-        ok = beamtalk_class_metadata:merge_identity(
+        ok = beamtalk_test_class_row:merge_identity(
             'ZzMemoParent', 'ZzMemoParent', [], 'Exception', false
         ),
         ?assertEqual(
@@ -632,10 +634,10 @@ fast_reregistration_is_seen_by_next_send() ->
         ok = fast_load(?FMOD2, ?FCLASS, other, [x], none),
         ?assertEqual({v1, x}, fast_send(Self, x)),
         ?assertEqual({v1, x}, fast_send(Self, x)),
-        ok = beamtalk_class_metadata:merge_identity(?FCLASS, ?FMOD2, [], none, false),
+        ok = beamtalk_test_class_row:merge_identity(?FCLASS, ?FMOD2, [], none, false),
         ?assertEqual({other, x}, fast_send(Self, x)),
         ?assertEqual({other, x}, fast_send(Self, x)),
-        ok = beamtalk_class_metadata:merge_identity(?FCLASS, ?FMOD, [], none, false),
+        ok = beamtalk_test_class_row:merge_identity(?FCLASS, ?FMOD, [], none, false),
         ?assertEqual({v1, x}, fast_send(Self, x))
     after
         beamtalk_test_proc:stop(Pid)
@@ -659,7 +661,7 @@ fast_inherited_follows_superclass_reload() ->
         ),
         ?assertEqual({v1, x}, fast_send(Self, x)),
         %% the superclass becomes an Exception: the subclass follows it
-        ok = beamtalk_class_metadata:merge_identity(
+        ok = beamtalk_test_class_row:merge_identity(
             ?FPARENT, ?FPARENT, [], 'Exception', false
         ),
         ?assertEqual({module, 'bt@stdlib@exception'}, beamtalk_primitive:tagged_map_dispatch(Self))

@@ -102,8 +102,8 @@ re-introduces the per-call cost the index was meant to remove.
   loaded class) that the miss policy needs to partition
   loaded-vs-stale-vs-missing — not by the ETS lookup itself, which is
   sub-microsecond. BT-2384 replaced that walk with a fast loaded-class ETS index
-  (`beamtalk_loaded_classes`, maintained by the class lifecycle in
-  `beamtalk_object_class:init/1` + `terminate/1`), so `miss_partition/1` now
+  (since BT-6238 the owners of the class-metadata rows,
+  `beamtalk_class_metadata:owners/0`), so `miss_partition/1` now
   reads the loaded-class set in pure ETS with no per-class messaging. The
   remaining ~0.42 ms is dominated by the fallback source-scan of the handful of
   unindexed classes below, not the loaded-set computation.

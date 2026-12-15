@@ -24,7 +24,7 @@ setup() ->
 teardown(_) ->
     %% Clean up all registered class processes (BT-3815: unwatched first so
     %% beamtalk_class_monitor cannot resurrect them mid-teardown).
-    beamtalk_test_class_teardown:stop_pg_class_processes().
+    beamtalk_test_class_teardown:stop_class_processes().
 
 %%====================================================================
 %% Bootstrap Tests
@@ -127,7 +127,7 @@ all_three_classes_in_pg_group_test_() ->
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
 
-                Members = beamtalk_local_pg:local_members(beamtalk_classes),
+                Members = beamtalk_class_registry:all_classes(),
 
                 ProtoObjectClassPid = beamtalk_class_registry:whereis_class('ProtoObject'),
                 ObjectClassPid = beamtalk_class_registry:whereis_class('Object'),

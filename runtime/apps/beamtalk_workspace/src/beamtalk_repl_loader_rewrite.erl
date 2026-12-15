@@ -280,22 +280,15 @@ rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
     Classes = beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites),
     %% BT-5955: one edit of the single writer (ADR 0157 A2); inside a rename's
     %% edit it runs inline.
-    OnBusy = fun(Busy) -> {error, Busy} end,
-    beamtalk_repl_loader_support:run_edit(
+    beamtalk_repl_loader_support:edit_module_classes(
         Classes,
         fun() ->
-            beamtalk_repl_loader_support:edit_module_classes(
-                Classes,
-                fun() ->
-                    case validate_and_group_sites(DefinitionSite, ReferenceSites) of
-                        {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);
-                        {error, _} = Err -> Err
-                    end
-                end,
-                OnBusy
-            )
+            case validate_and_group_sites(DefinitionSite, ReferenceSites) of
+                {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);
+                {error, _} = Err -> Err
+            end
         end,
-        OnBusy
+        fun(Busy) -> {error, Busy} end
     ).
 
 -doc """

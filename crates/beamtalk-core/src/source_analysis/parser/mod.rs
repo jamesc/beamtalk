@@ -1293,7 +1293,7 @@ pub(super) struct Parser {
     /// terminating the current method's body) sits at *this* column, not a
     /// hardcoded `2`: a canonically-nested method has its header at col 2,
     /// but `ParsedMethodSource`'s synthetic-wrap strategy
-    /// (`Object subclass: __SyntheticMethodScope\n<bare method text>`)
+    /// (`METHOD_SCOPE_PREFIX` followed by the bare method text)
     /// puts the header at col 0, so its body's own statements sit at col 2 —
     /// indistinguishable from a *canonical* declaration boundary if that
     /// were hardcoded. Set in `parse_method_definition` from the

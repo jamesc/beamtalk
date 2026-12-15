@@ -16,6 +16,17 @@
 #     of Integer/Float's wording. Character has no guard of its own (decision 3:
 #     a Character is an integer at run time), so listing it guards only its
 #     `Integer`/`String` parameters (`value:`).
+#   BT-6187 (phase 5d): the `Block` parameters of List, Collection, Dictionary,
+#     Interval, Array, Tuple, Block, Object, UndefinedObject (`block-only`).
+#   BT-6211, BT-6189 (phase 5b): the rest of those nine classes (the
+#     `block-only` suffix is gone), and Set, Bag, Boolean, True, False, Result.
+#
+# An entry is a class name, optionally followed by `block-only`: only the
+# parameters declared `Block` (or `Block(...)`) of that class get a generated
+# check, wherever it is emitted (the callee prologue and the call-site
+# emitters read the one scope). It lets a class migrate in two steps without
+# `@unchecked` markers that would read as permanent exemptions. No class uses it
+# now; it stays for the next class that needs it.
 # A class not listed generates no check, so its `.core` is unchanged. `native:`
 # actors (Subprocess, ReactiveSubprocess) are out of v1 and must not be listed.
 
@@ -32,3 +43,18 @@ DateTime
 Duration
 Time
 Uuid
+List
+Collection
+Dictionary
+Interval
+Array
+Tuple
+Block
+Object
+UndefinedObject
+Set
+Bag
+Boolean
+True
+False
+Result

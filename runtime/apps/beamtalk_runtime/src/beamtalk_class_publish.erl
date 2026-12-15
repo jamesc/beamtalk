@@ -17,7 +17,7 @@ the writers for those facts, none of which touch the `#class_state{}` record:
   `publish_reflection/1` for every later change, BT-5938), and the
   process-dictionary caches that mirror it (`cache_identity/3`);
 * the `beamtalk_xref` cross-reference index (`register_xref/2`,
-  `register_state_var_xref/2`, `refresh_xref/2`, `put_method_xref/4`);
+  `register_state_var_xref/2`, `refresh_xref/2`);
 * the compiler-server registration (`notify_compiler_server_register/2`) and the
   `ClassLoaded`/`ClassRemoved` system announcements
   (`announce_class_lifecycle/2`).
@@ -36,7 +36,6 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     register_xref/2,
     register_state_var_xref/2,
     refresh_xref/2,
-    put_method_xref/4,
     announce_class_lifecycle/2,
     notify_compiler_server_register/2,
     cache_identity/3,
@@ -169,33 +168,6 @@ and dispatched caller-side, fire-and-forget.
 announce_class_lifecycle(EventClass, ClassName) ->
     beamtalk_announcements:system_announce_safe(EventClass, #{className => ClassName}).
 
--doc """
-Re-index a single hot-patched method in `beamtalk_xref` (ADR 0087 Phase 4).
-
-Called from the `{put_method, ...}` / `{put_class_method, ...}` handlers after
-a live `>>` edit (ADR 0082). Re-parses the one method's `Source` via the
-compiler AST FFI (`beamtalk_xref:build_method_entry/5`) and replaces just that
-`{Class, ClassSide, Selector}` row set via `beamtalk_xref:put_method/4`;
-sibling methods on the same class are untouched.
-
-A no-op when `beamtalk_xref` is not running. Hot-patched methods are tagged
-`source_status = indexed` (they carry source like any compiled method) with
-`provenance = put_method`.
-""".
--spec put_method_xref(class_name(), boolean(), selector(), binary()) -> ok.
-put_method_xref(ClassName, ClassSide, Selector, Source) ->
-    %% build_method_entry/5 is pure; only the put_method/4 gen_server call must
-    %% be best-effort. A bare whereis/1 guard is racy: beamtalk_xref can die or
-    %% restart between the check and the call, which would crash this class
-    %% gen_server mid hot-patch. Degrade to a no-op on xref unavailability
-    %% instead, matching the documented behaviour.
-    Entry = beamtalk_xref:build_method_entry(
-        ClassSide, Selector, Source, indexed, put_method
-    ),
-    beamtalk_xref:safe_xref(fun() ->
-        beamtalk_xref:put_method(ClassName, ClassSide, Selector, Entry)
-    end).
-
 %%====================================================================
 %% Compiler server
 %%====================================================================
@@ -253,7 +225,8 @@ cache_identity(Module, Superclass, IsAbstract) ->
 -doc """
 Publish the class's whole metadata row in one `ets:insert` (BT-5908): identity,
 selectors, the facts derived from `Meta` (direct constructors, constants,
-caller-safe primitives, process-bound selectors), field defaults, reflection,
+caller-safe primitives, process-bound selectors, the native backing module and its
+reverse index, ADR 0056), field defaults, reflection,
 flags, doc, plus the per-method records and runtime class-method funs that sit
 in their own tables (`beamtalk_class_metadata:publish/3` orders those around the
 row). `Mode` is `create` for `init/1` and `reload` for `apply_class_info/2`.
@@ -294,6 +267,7 @@ publish_class(Mode, #{name := ClassName} = View, Meta) ->
         caller_safe_primitives => caller_safe_primitives_fact(Meta),
         doc => maps:get(doc, View),
         field_defaults => maps:get(field_defaults, View),
+        backing_module => beamtalk_class_registry:meta_backing_module(Meta),
         method_records => #{
             instance => method_records(instance, InstanceMethods, View),
             class => method_records(class, ClassMethods, View)
@@ -372,15 +346,15 @@ class-side `new:` at its compile time (Rust's `chain_has_user_new_init`).
 Since BT-4409 the chain is also decided at run time: a dynamic `new:` builds
 in the caller only while `beamtalk_class_metadata:chain_has_user_new1/1`
 finds no ancestor publishing a user `new:` (nor an ancestor's runtime-fun
-`new:`), so if `ClassName` *gains* one (by a compiled reload or a runtime-fun
-`put_class_method`), its subclasses route through it at once, without being
+`new:`), so if `ClassName` *gains* one (by a compiled reload or a ClassBuilder
+runtime fun), its subclasses route through it at once, without being
 recompiled. This warning is therefore informational: it names the subclasses
 whose baked verdict no longer matches their ancestors, which a recompile
 brings back in line. Losing a `new:` needs no warning.
 
 "Has a class-side `new:`" is read from the class-method map, which for a
 compiled class is the module's `class_method_info` (user primary methods only,
-no synthesized `new:`) and for a runtime patch includes the installed fun.
+no synthesized `new:`) and for a ClassBuilder class includes the installed fun.
 `class_new:/2` exports cannot be used because `erlang:function_exported/3`
 answers `false` while a reloading module's `on_load` is still running, which
 is when a reload arrives.
@@ -433,7 +407,7 @@ without a `gen_server:call` -- which, issued from inside another class's
 handler, deadlocks two busy classes against each other.
 
 Called after every state change to those facts that is not a registration or a
-reload: `put_method`, `put_class_method`, `remove_class_method`, `set_doc` and
+reload: `remove_class_method`, `set_doc` and
 `set_method_doc`. BT-5938 (ADR 0158 D1): the row lands whole in one
 `ets:insert/2` (`beamtalk_class_metadata:publish_update/2`), so a concurrent
 reader sees the previous row or the new one, never a mix.

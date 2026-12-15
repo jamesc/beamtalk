@@ -182,7 +182,7 @@ named_scope_global_resolves_remote_registrant(PeerNode) ->
     InsertedRow = beamtalk_class_metadata:lookup_module('Counter') =:= not_found,
     case InsertedRow of
         true ->
-            ok = beamtalk_class_metadata:insert('Counter', test_counter, undefined, none, false);
+            ok = beamtalk_test_class_row:insert('Counter', test_counter, undefined, none, false);
         false ->
             ok
     end,
@@ -211,7 +211,7 @@ named_scope_global_resolves_remote_registrant(PeerNode) ->
         %% table other EUnit modules in the same VM also read — so it must
         %% be cleaned up here, mirroring beamtalk_class_metadata_tests.erl
         %% and beamtalk_supervisor_tests.erl's own after-block convention.
-        InsertedRow andalso beamtalk_class_metadata:delete('Counter'),
+        InsertedRow andalso beamtalk_test_class_row:delete('Counter'),
         rpc:call(PeerNode, gen_server, stop, [PeerPid])
     end.
 

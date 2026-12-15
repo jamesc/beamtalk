@@ -100,7 +100,7 @@ cache read, not an xref generation snapshot.
 Reads only the per-method records and superclass links each class publishes
 to `beamtalk_class_metadata` (no `gen_server:call`, so it is deadlock-free
 from inside any class process), memoised in `beamtalk_class_derived_cache`.
-`beamtalk_class_metadata:put_method_records/3` and `delete/1` invalidate that
+`beamtalk_class_metadata:publish/3`, `publish_update/2` and `delete_if_owner/2` invalidate that
 cache, so a method added, replaced or removed at runtime is seen by the next
 send.
 

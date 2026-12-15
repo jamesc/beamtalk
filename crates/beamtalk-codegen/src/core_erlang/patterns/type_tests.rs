@@ -107,6 +107,8 @@ pub(in crate::core_erlang) fn argument_guard_test(
     let subject = || subject.clone();
     match check {
         ArgumentCheck::Number => form::call("erlang", "is_number", [subject()]),
+        // BT-6249: short-circuits, see `symbol_argument_test`.
+        ArgumentCheck::Guard(Guard::Symbol) => symbol_argument_test(&subject()),
         ArgumentCheck::Guard(guard) => {
             if let Some(test) = guard_boolean_test(guard, &subject()) {
                 return test;
@@ -188,6 +190,47 @@ pub(in crate::core_erlang) fn argument_guard_test(
             }
         }
     }
+}
+
+/// The argument form of `Symbol` (BT-6249): `is_atom` first, then one `case`
+/// on the three non-Symbol atoms, which the BEAM compiles to a single value
+/// dispatch. [`guard_boolean_test`] chains four BIF calls through
+/// `erlang:and/2`, which evaluates all of them (`bench_guard.escript` measures
+/// +6..27 ns); the routing guards keep it because they need an expression.
+fn symbol_argument_test(subject: &Document<'static>) -> Document<'static> {
+    let subject = || subject.clone();
+    form::case_of(
+        form::call("erlang", "is_atom", [subject()]),
+        [
+            form::clause(
+                [leaf::atom("true")],
+                None,
+                form::case_of(
+                    subject(),
+                    NON_SYMBOL_ATOMS
+                        .iter()
+                        .map(|excluded| {
+                            form::clause(
+                                [leaf::atom(*excluded)],
+                                None,
+                                false_doc(),
+                                form::Layout::Flat,
+                            )
+                        })
+                        .chain(std::iter::once(form::clause(
+                            [leaf::var("_Cor_AnySymbol")],
+                            None,
+                            true_doc(),
+                            form::Layout::Flat,
+                        ))),
+                    form::Layout::Flat,
+                ),
+                form::Layout::Flat,
+            ),
+            form::clause([leaf::atom("false")], None, false_doc(), form::Layout::Flat),
+        ],
+        form::Layout::Flat,
+    )
 }
 
 /// The guard form of `x :: Tuple` ([`Guard::UnreservedTuple`], BT-5853):

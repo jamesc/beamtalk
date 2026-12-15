@@ -437,7 +437,7 @@ check(Seed, Names, Scripts, Results) ->
 %% The executor has nothing queued and runs the next edit at once.
 probe_executor(_Seed) ->
     ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
-    case beamtalk_workspace_edit_executor:run(#{keys => []}, fun(_) -> probed end) of
+    case beamtalk_workspace_edit_executor:run(#{keys => []}, fun() -> probed end) of
         {ok, probed} -> ok;
         Other -> {not_idle, Other}
     end.

@@ -124,12 +124,7 @@ register(BuilderState) when is_map(BuilderState) ->
                     %% change before this lookup is not detected.
                     SuperclassPid = beamtalk_class_registry:ensure_class(SuperclassName),
                     ClassInfo = build_class_info(
-                        ClassName,
-                        SuperclassName,
-                        FieldSpecs,
-                        MethodSpecs,
-                        Modifiers,
-                        BuilderState
+                        ClassName, SuperclassName, FieldSpecs, MethodSpecs, Modifiers, BuilderState
                     ),
                     case register_locked(ClassName, ClassInfo, SuperclassPid, BuilderPid) of
                         {ok, ClassPid} ->
@@ -406,38 +401,6 @@ build_class_info(ClassName, SuperclassName, FieldSpecs, MethodSpecs, Modifiers, 
     IsSealed = lists:member(sealed, Modifiers),
     IsAbstract = lists:member(abstract, Modifiers),
     Fields = maps:keys(FieldSpecs),
-    build_compiled_class_info(
-        ClassName,
-        SuperclassName,
-        Fields,
-        MethodSpecs,
-        Modifiers,
-        IsSealed,
-        IsAbstract,
-        BuilderState
-    ).
-
--doc "Build ClassInfo for a compiled class.".
--spec build_compiled_class_info(
-    atom(),
-    atom(),
-    [atom()],
-    map(),
-    list(),
-    boolean(),
-    boolean(),
-    map()
-) -> map().
-build_compiled_class_info(
-    ClassName,
-    SuperclassName,
-    Fields,
-    MethodSpecs,
-    _Modifiers,
-    IsSealed,
-    IsAbstract,
-    BuilderState
-) ->
     InstanceMethods = build_method_map(MethodSpecs),
     Module = maps:get(moduleName, BuilderState, ClassName),
     %% ADR 0084: wrap class-method specs the same way instance methods
@@ -481,87 +444,42 @@ build_compiled_class_info(
         is_abstract => IsAbstract,
         shape_version => ShapeVersion
     },
-    %% Per-instance-variable declaration-line index, the state-var
-    %% analogue of methodXref below. Wrapped as the outermost maybe_put
-    %% (rather than nested inside the existing pyramid, next to methodXref)
-    %% purely to avoid hand-formatting yet another level of an already very
-    %% deeply nested expression — key ordering in the resulting map is not
-    %% otherwise significant. Unlike methodXref there is no source-derivation
-    %% fallback for a runtime-built ClassBuilder class: it simply has no
-    %% declaration lines, same as it has no source file for
-    %% `beamtalk.navigateToStateVar`'s "no source file recorded" case.
-    maybe_put(
-        state_var_xref,
-        maps:get(stateVarXref, BuilderState, []),
-        %% Pass through optional compiler metadata if present
-        maybe_put(
-            is_constructible,
-            IsConstructible,
-            maybe_put(
-                method_source,
-                maps:get(methodSource, BuilderState, undefined),
-                %% Class-side method source is the symmetric companion to
-                %% method_source. Used by SystemNavigation source-text scanners.
-                maybe_put(
-                    class_method_source,
-                    maps:get(classMethodSource, BuilderState, undefined),
-                    maybe_put(
-                        method_signatures,
-                        maps:get(methodSignatures, BuilderState, undefined),
-                        maybe_put(
-                            class_method_signatures,
-                            maps:get(classMethodSignatures, BuilderState, undefined),
-                            maybe_put(
-                                method_return_types,
-                                maps:get(methodReturnTypes, BuilderState, undefined),
-                                maybe_put(
-                                    class_method_return_types,
-                                    maps:get(classMethodReturnTypes, BuilderState, undefined),
-                                    maybe_put(
-                                        doc,
-                                        maps:get(classDoc, BuilderState, undefined),
-                                        maybe_put(
-                                            method_docs,
-                                            maps:get(methodDocs, BuilderState, undefined),
-                                            maybe_put(
-                                                class_method_docs,
-                                                maps:get(
-                                                    classMethodDocs, BuilderState, undefined
-                                                ),
-                                                %% ADR 0050 Phase 5: Pass meta map from BuilderState so
-                                                %% beamtalk_object_class:init/1 can use it during on_load
-                                                %% (erlang:function_exported/3 returns false at that time).
-                                                maybe_put(
-                                                    meta,
-                                                    maps:get(meta, BuilderState, undefined),
-                                                    %% ADR 0087 Phase 2:
-                                                    %% per-method xref index baked by
-                                                    %% codegen. Defaults to [] (not
-                                                    %% undefined) so init/1 always gets
-                                                    %% a list; maybe_put inserts [] as-is.
-                                                    %% ADR 0087 Phase 4: when
-                                                    %% codegen did not bake methodXref
-                                                    %% (runtime-built ClassBuilder with
-                                                    %% only methodSource: populated),
-                                                    %% derive the index from the method
-                                                    %% sources so built methods are still
-                                                    %% discoverable in beamtalk_xref.
-                                                    maybe_put(
-                                                        method_xref,
-                                                        builder_method_xref(BuilderState),
-                                                        Base
-                                                    )
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
+    %% Optional metadata, each put only when set (`maybe_put/3`). Key order in
+    %% the resulting map is not significant.
+    lists:foldl(
+        fun({Key, Value}, Acc) -> maybe_put(Key, Value, Acc) end,
+        Base,
+        [
+            %% Per-instance-variable declaration-line index, the state-var
+            %% analogue of method_xref below. Unlike method_xref there is no
+            %% source-derivation fallback for a runtime-built ClassBuilder class:
+            %% it simply has no declaration lines, same as it has no source file
+            %% for `beamtalk.navigateToStateVar`'s "no source file recorded" case.
+            %% Defaults to [] (not undefined), which `maybe_put/3` inserts as-is.
+            {state_var_xref, maps:get(stateVarXref, BuilderState, [])},
+            {is_constructible, IsConstructible},
+            {method_source, maps:get(methodSource, BuilderState, undefined)},
+            %% Class-side method source is the symmetric companion to
+            %% method_source. Used by SystemNavigation source-text scanners.
+            {class_method_source, maps:get(classMethodSource, BuilderState, undefined)},
+            {method_signatures, maps:get(methodSignatures, BuilderState, undefined)},
+            {class_method_signatures, maps:get(classMethodSignatures, BuilderState, undefined)},
+            {method_return_types, maps:get(methodReturnTypes, BuilderState, undefined)},
+            {class_method_return_types, maps:get(classMethodReturnTypes, BuilderState, undefined)},
+            {doc, maps:get(classDoc, BuilderState, undefined)},
+            {method_docs, maps:get(methodDocs, BuilderState, undefined)},
+            {class_method_docs, maps:get(classMethodDocs, BuilderState, undefined)},
+            %% ADR 0050 Phase 5: pass the meta map from BuilderState so
+            %% beamtalk_object_class:init/1 can use it during on_load
+            %% (erlang:function_exported/3 returns false at that time).
+            {meta, maps:get(meta, BuilderState, undefined)},
+            %% ADR 0087 Phase 2: per-method xref index baked by codegen, or, when
+            %% codegen did not bake it (a runtime-built ClassBuilder with only
+            %% methodSource: populated), derived from the method sources
+            %% (Phase 4) so built methods are still discoverable in
+            %% beamtalk_xref. Defaults to [] so init/1 always gets a list.
+            {method_xref, builder_method_xref(BuilderState)}
+        ]
     ).
 
 -doc """

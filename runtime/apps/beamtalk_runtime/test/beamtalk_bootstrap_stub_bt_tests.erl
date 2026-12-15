@@ -46,7 +46,7 @@ register_class_test_() ->
 %% because of where they ran in the suite). Unwatched stop first so
 %% beamtalk_class_monitor cannot resurrect the classes mid-teardown (BT-3815).
 setup_bootstrap() ->
-    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    beamtalk_test_class_teardown:stop_class_processes(),
     beamtalk_test_boot:registry(),
     case beamtalk_bootstrap:start_link() of
         {ok, _} -> ok;
@@ -55,7 +55,7 @@ setup_bootstrap() ->
     ok.
 
 teardown_bootstrap(_) ->
-    beamtalk_test_class_teardown:stop_pg_class_processes().
+    beamtalk_test_class_teardown:stop_class_processes().
 
 %% Bootstrap already registered the class; verify it is there.
 registered(Class) ->

@@ -27,7 +27,7 @@
 //! ([`class_is_guarded`]); with it empty no emitter changes the `.core`.
 
 use super::CoreErlangGenerator;
-use super::argument_guard::class_is_guarded;
+use super::argument_guard::{class_guards_param_type, class_is_guarded};
 use super::patterns::argument_guard_test;
 use super::routing::{argument_check_for_class, argument_check_for_param};
 use beamtalk_cerl_doc::docvec;
@@ -98,6 +98,9 @@ impl CoreErlangGenerator {
             else {
                 continue;
             };
+            if !class_guards_param_type(proven_class, ty) {
+                continue;
+            }
             let unchecked = method.unchecked_params.contains(name);
             let (Ok(check), Some(expected)) = (
                 argument_check_for_param(Some(ty), name, unchecked),
@@ -209,8 +212,12 @@ impl CoreErlangGenerator {
             .collect();
         let args: Vec<(usize, &str)> = checked.iter().map(|&i| (i, vars[i + 1].as_str())).collect();
         let plan = self.call_site_check_plan(declaring_class, selector, Some(&vars[0]), &args);
-        let call =
-            Self::apply_check_plan(plan, build(vars.iter().cloned().map(leaf::var).collect()));
+        // The checks nest the send in a `case` inside the `let`s below, out of
+        // reach of the send's whole-document annotation, so it carries the
+        // send's line itself (BT-4366), as `close_prelude` does for its call.
+        let send =
+            self.annotate_current_send_call(build(vars.iter().cloned().map(leaf::var).collect()));
+        let call = Self::apply_check_plan(plan, send);
         vars.into_iter()
             .zip(operands)
             .rev()

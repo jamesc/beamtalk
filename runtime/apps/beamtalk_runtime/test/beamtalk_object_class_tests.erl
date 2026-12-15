@@ -27,7 +27,7 @@ setup() ->
     %% the stdlib `Counter` loaded by the dispatch/actor tests, which the
     %% still-running beamtalk_class_monitor watches) must not leak into this
     %% module. Stop them exactly as teardown does.
-    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    beamtalk_test_class_teardown:stop_class_processes(),
     ok.
 
 teardown(_) ->
@@ -39,7 +39,7 @@ teardown(_) ->
     end,
     %% Terminate each class process and wait for them to die
     %% gen_server will auto-unregister names when processes terminate
-    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    beamtalk_test_class_teardown:stop_class_processes(),
 
     %% Force unregister any stragglers that didn't auto-unregister
     %% (shouldn't be necessary with gen_server, but defensive cleanup)
@@ -163,7 +163,6 @@ all_groups_test_() ->
             fun qualified_drain_isolates_packages_group/0,
             fun apply_class_info_corrects_stale_superclass_group/0,
             fun local_call_group/0,
-            fun put_class_method_arity_group/0,
             fun crash_recovery_restart_group/0,
             fun bt1982_new_on_abstract_class_errors_group/0,
             fun bt1982_update_class_unknown_group/0,
@@ -209,7 +208,7 @@ start_link_group() ->
                 superclass => none
             },
             {ok, Pid} = beamtalk_object_class:start_link('PgMembershipTestClass', ClassInfo),
-            Members = beamtalk_local_pg:local_members(beamtalk_classes),
+            Members = beamtalk_class_registry:all_classes(),
             ?assert(lists:member(Pid, Members))
         end),
         %% BT-3810 regression guard: stopping a class that `beamtalk_class_monitor` is
@@ -229,7 +228,7 @@ start_link_group() ->
                 },
                 {ok, Pid} = beamtalk_object_class:start('BT3810GuardClass', ClassInfo),
                 ?assert(is_process_alive(Pid)),
-                beamtalk_test_class_teardown:stop_pg_class_processes(),
+                beamtalk_test_class_teardown:stop_class_processes(),
                 ?assertNot(is_process_alive(Pid)),
                 %% Give an (erroneous) eager restart ample time to land.
                 %% sleep: asserts nothing happens within a window (class 4)
@@ -424,7 +423,7 @@ start_link_group() ->
             %% Add a new method
             NewFun = fun() -> 42 end,
             Source = <<"newMethod => 42">>,
-            ok = beamtalk_object_class:put_method(Pid, newMethod, NewFun, Source),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, newMethod, NewFun, Source),
 
             %% Verify it's in the method list
             Methods = beamtalk_object_class:methods(Pid),
@@ -449,7 +448,7 @@ start_link_group() ->
 
             %% Replace with new implementation
             NewFun = fun() -> new_behavior end,
-            ok = beamtalk_object_class:put_method(Pid, someMethod, NewFun, <<"new">>),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, someMethod, NewFun, <<"new">>),
 
             %% Verify replacement
             MethodObj = beamtalk_object_class:method(Pid, someMethod),
@@ -1353,58 +1352,6 @@ test_local_call_passes_receiver() ->
     ?assertEqual(Obj, beamtalk_object_class:local_call(Obj, lcSelf, [])).
 
 %%====================================================================
-%% put_class_method/4 arity gate (ADR 0130 §3, BT-3708)
-%%====================================================================
-
-put_class_method_arity_group() ->
-    {foreach, fun setup/0, fun teardown/1, [
-        {"accepts an n+1 fun", fun test_put_class_method_accepts_n_plus_1/0},
-        {"rejects an old n+2 fun naming the selector", fun test_put_class_method_rejects_n_plus_2/0}
-    ]}.
-
-pcm_class(Name) ->
-    ClassInfo = #{
-        name => Name,
-        module => bt3708_no_module,
-        superclass => none,
-        class_methods => #{}
-    },
-    {ok, Pid} = beamtalk_object_class:start_link(Name, ClassInfo),
-    Pid.
-
-test_put_class_method_accepts_n_plus_1() ->
-    Pid = pcm_class('BT3708PcmOk'),
-    ?assertEqual(
-        ok, beamtalk_object_class:put_class_method(Pid, 'at:put:', fun(_, _, _) -> ok end)
-    ),
-    ?assertEqual(ok, beamtalk_object_class:put_class_method(Pid, make, fun(_) -> ok end)).
-
-test_put_class_method_rejects_n_plus_2() ->
-    Pid = pcm_class('BT3708PcmOld'),
-    ?assertBtErrorDetails(
-        arity_mismatch,
-        'BT3708PcmOld',
-        'at:put:',
-        #{expected := 3, actual := 4},
-        beamtalk_object_class:put_class_method(Pid, 'at:put:', fun(_, _, _, _) -> ok end)
-    ),
-    ?assertBtError(
-        arity_mismatch,
-        _,
-        make,
-        beamtalk_object_class:put_class_method(Pid, make, fun(_, _) -> ok end)
-    ),
-    %% The message is built after the class is known, never naming `undefined`.
-    #{error := #beamtalk_error{message = Msg}} =
-        try
-            beamtalk_object_class:put_class_method(Pid, 'at:put:', fun(_, _, _, _) -> ok end)
-        catch
-            error:E -> E
-        end,
-    ?assertNotEqual(nomatch, binary:match(element(2, Msg), <<"BT3708PcmOld">>)),
-    ?assertEqual(nomatch, binary:match(element(2, Msg), <<"undefined">>)).
-
-%%====================================================================
 %% Class Process Crash Detection and Recovery
 %%====================================================================
 
@@ -1746,7 +1693,7 @@ crash_recovery_restart_group() ->
             Selectors = beamtalk_object_class:local_instance_methods(Pid),
             ?assertEqual(['bar:', 'foo'], lists:sort(Selectors))
         end),
-        %% put_method/3 (3-arity variant) delegates to /4 with empty source (0% → covered).
+        %% Installing a fun without a source records an empty source.
         ?_test(begin
             ClassInfo = #{
                 name => 'BT1982PutMethod3',
@@ -1756,7 +1703,7 @@ crash_recovery_restart_group() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start_link('BT1982PutMethod3', ClassInfo),
-            ok = beamtalk_object_class:put_method(Pid, 'greet', fun() -> hi end),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, 'greet', fun() -> hi end),
             %% Verify it was installed with default empty source.
             MethodObj = beamtalk_object_class:method(Pid, 'greet'),
             ?assertEqual('CompiledMethod', maps:get('$beamtalk_class', MethodObj)),
@@ -1802,7 +1749,7 @@ bt1982_new_on_abstract_class_errors_group() ->
             {ok, Pid} = beamtalk_object_class:start_link('BT1982HasMethodFb', ClassInfo),
             ?assertNot(beamtalk_object_class:has_method(Pid, 'neverDefined')),
             %% Positive case: method present in gen_server state.
-            ok = beamtalk_object_class:put_method(Pid, 'ping', fun() -> pong end),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, 'ping', fun() -> pong end),
             ?assert(beamtalk_object_class:has_method(Pid, 'ping'))
         end)
     ]}.
@@ -1972,28 +1919,6 @@ xref_setup() ->
 xref_teardown(PgPid) ->
     beamtalk_test_repl:clear_xref(),
     teardown(PgPid).
-
-%% True when the compiler AST FFI walker that backs runtime xref send-parsing
-%% is loaded and the compiler server is reachable. In a bare EUnit node the
-%% compiler app / port may not be running, in which case build_method_entry/5
-%% degrades to empty sends — tests that assert *parsed* send rows must gate on
-%% this rather than fail spuriously.
-compiler_walker_available() ->
-    %% function_exported/3 reports false for a not-yet-loaded module; ensure the
-    %% compiler module is loaded first so we don't get a false negative when the
-    %% beam exists but hasn't been demand-loaded yet.
-    _ = code:ensure_loaded(beamtalk_compiler),
-    erlang:function_exported(beamtalk_compiler, find_all_sends_in_source, 1) andalso
-        case
-            try
-                beamtalk_compiler:find_all_sends_in_source(<<"x => self foo">>)
-            catch
-                _:_ -> error
-            end
-        of
-            {ok, [_ | _]} -> true;
-            _ -> false
-        end.
 
 %% A class compiled with two instance methods, one class-side method, two sends
 %% across them, and one class reference — the fixture the AC calls for. This is
@@ -2168,84 +2093,6 @@ method_xref_forwarded_on_class_creation_group() ->
             ),
             Info = beamtalk_xref:method_info('XrefRedefClass', false, realMethod),
             ?assertEqual(indexed, maps:get(source_status, Info))
-        end),
-        %%====================================================================
-        %% ADR 0087 Phase 4: put_method/4 re-indexes the patched
-        %% method in beamtalk_xref from its Source.
-        %%====================================================================
-        ?_test(begin
-            %% Start a class carrying an initial xref row for `greet` whose
-            %% body sends `#asString`.
-            ClassInfo = #{
-                name => 'XrefPatchClass',
-                module => xref_patch,
-                instance_methods => #{},
-                method_xref => [
-                    #{
-                        class_side => false,
-                        selector => 'greet',
-                        line => 1,
-                        sends => [#{selector => 'asString', line => 1, recv_kind => self_recv}],
-                        references => [],
-                        source_status => indexed,
-                        provenance => class_body
-                    }
-                ]
-            },
-            {ok, Pid} = beamtalk_object_class:start_link('XrefPatchClass', ClassInfo),
-
-            %% Baseline: `greet` is an implementor and sends `asString`.
-            ?assertEqual(
-                [{'XrefPatchClass', false}], beamtalk_xref:implementors_of('greet')
-            ),
-            AsStringBefore = beamtalk_xref:senders_of('asString'),
-            ?assert(
-                lists:any(
-                    fun(S) -> maps:get(method, S) =:= 'greet' end, AsStringBefore
-                )
-            ),
-
-            %% Live-patch `greet` with a body whose sends are DISJOINT from
-            %% the pre-patch body (#asString → #asUppercase only). Keeping the
-            %% selectors disjoint lets us assert the old `asString` send row is
-            %% gone *and* the new `asUppercase` row appears, without the result
-            %% depending on whether the walker happens to re-parse `asString`.
-            NewFun = fun(_Args, Self, State) -> {Self, State} end,
-            PatchedSource = <<"greet => self asUppercase">>,
-            ok = beamtalk_object_class:put_method(Pid, greet, NewFun, PatchedSource),
-
-            %% `greet` still an implementor (one row, replaced not duplicated
-            %% in the live view via method_info gen selection).
-            ?assertEqual(
-                [{'XrefPatchClass', false}], beamtalk_xref:implementors_of('greet')
-            ),
-            Info = beamtalk_xref:method_info('XrefPatchClass', false, 'greet'),
-            ?assertEqual(put_method, maps:get(provenance, Info)),
-
-            %% The old `asString` send row from the pre-patch body is gone:
-            %% put_method replaced the method's rows wholesale.
-            ?assertEqual([], beamtalk_xref:senders_of('asString')),
-
-            %% When the compiler app is available the patched body's
-            %% `asUppercase` send is re-parsed and indexed under greet. In a
-            %% bare EUnit node without the compiler port the index degrades
-            %% to empty sends — assert the parsed-send visibility only when
-            %% the walker is actually present.
-            case compiler_walker_available() of
-                false ->
-                    ok;
-                true ->
-                    UpperSites = beamtalk_xref:senders_of('asUppercase'),
-                    ?assert(
-                        lists:any(
-                            fun(S) ->
-                                maps:get(owner, S) =:= 'XrefPatchClass' andalso
-                                    maps:get(method, S) =:= 'greet'
-                            end,
-                            UpperSites
-                        )
-                    )
-            end
         end)
     ]}.
 

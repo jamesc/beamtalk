@@ -312,10 +312,10 @@ pub(super) fn verify_checkout(name: &str, repo_path: &Utf8Path, expected_sha: &s
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::get_git_sha;
     use super::*;
     use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
-    use std::process::Command;
     use tempfile::TempDir;
 
     /// BT-5107/BT-5135: plaintext fails on first resolve and locked builds
@@ -399,15 +399,6 @@ mod tests {
         }
         let url = format!("file://{path_str}");
         (repo_dir, url, sha)
-    }
-
-    fn get_git_sha(dir: &std::path::Path) -> String {
-        let output = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
     #[test]

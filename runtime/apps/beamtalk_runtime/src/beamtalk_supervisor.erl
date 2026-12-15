@@ -60,7 +60,6 @@ functions that call OTP APIs from the caller's process context.
     dynamic_init/3,
     args/1,
     configured_flags/1,
-    warn_removed_class_side_config/2,
     whichChildren/1,
     childInfos/1,
     childWithId/2,
@@ -127,7 +126,6 @@ functions that call OTP APIs from the caller's process context.
 -endif.
 
 -include("beamtalk.hrl").
--include("beamtalk_supervisor_config.hrl").
 -include("beamtalk_supervisor_capacity.hrl").
 -include("beamtalk_supervisor_internal.hrl").
 -include_lib("kernel/include/logger.hrl").
@@ -743,8 +741,8 @@ the members of the `pg` group each joins from its own `init/1` (ADR 0135
 instance is not listed. Used by process navigation and `Node current
 supervisors` to find anonymous instances.
 
-Scope (BT-5729): the node-local scope (`beamtalk_local_pg`), shared with
-`beamtalk_classes`. Its name is unique to this VM, so `pg` never replicates
+Scope (BT-5729): the node-local scope (`beamtalk_local_pg`), the
+runtime's only `pg` group. Its name is unique to this VM, so `pg` never replicates
 it to a connected node (in the default scope, as BT-3994 had it, every start
 and stop was broadcast to every peer and the whole group re-sent at connect,
 though nothing reads another node's instances). Another node's instances are
@@ -1044,42 +1042,6 @@ args({beamtalk_supervisor, _ClassName, _Module, Pid} = Self) ->
         Unavailable ->
             beamtalk_supervisor_errors:supervisor_unavailable_error(Self, args, Unavailable)
     end.
-
--doc """
-Warn when an ADR 0084 runtime class-method override installs a class-side
-supervisor configuration selector that ADR 0135 §2 removed (`children`,
-`strategy`, ..., `initialize:`) on a Supervisor or DynamicSupervisor class.
-The compiler rejects these in source; an override installed at runtime is
-never read, so it is reported instead of silently doing nothing. The list is
-generated from the compiler's (`beamtalk_supervisor_config.hrl`).
-""".
--spec warn_removed_class_side_config(pid(), atom()) -> ok.
-warn_removed_class_side_config(ClassPid, Selector) ->
-    case lists:member(Selector, ?BT_REMOVED_CLASS_SIDE_SUPERVISOR_CONFIG) of
-        true -> warn_if_supervisor(beamtalk_object_class_read:class_name_safe(ClassPid), Selector);
-        false -> ok
-    end.
-
--spec warn_if_supervisor(term(), atom()) -> ok.
-warn_if_supervisor(ClassName, Selector) ->
-    case is_atom(ClassName) andalso ClassName =/= undefined andalso is_supervisor(ClassName) of
-        true ->
-            ?LOG_WARNING(
-                "Class-side supervisor configuration override is never read (ADR 0135)",
-                #{
-                    class => ClassName,
-                    selector => Selector,
-                    hint => <<
-                        "configuration and initialize are instance-side; install an "
-                        "instance method instead"
-                    >>,
-                    domain => [beamtalk, runtime]
-                }
-            );
-        false ->
-            ok
-    end,
-    ok.
 
 -doc """
 Return the configuration a supervisor's `init/1` read from its instance

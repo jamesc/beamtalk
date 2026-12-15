@@ -187,7 +187,7 @@ it is re-raised rather than swallowed.
 
 A class object whose pid is on another node answers `nil` without a message
 (BT-5192). The walk enumerates this node's classes only (`allClasses` reads the
-node-local members of `beamtalk_classes`), and a class object that crosses a
+live owners of this node's class-metadata rows), and a class object that crosses a
 node is resolved by name on the receiving node (ADR 0126 §5), so a remote class
 pid never belongs to it; calling into a peer's class process would block the
 walk for the call timeout while that peer is silently partitioned.
@@ -961,7 +961,7 @@ resolve_help_method(ClassName, ClassPid, SelectorAtom) ->
 -spec resolve_class_side_help_method(atom(), pid(), atom()) ->
     binary() | {error, #beamtalk_error{}}.
 resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom) ->
-    case gen_server:call(ClassPid, {class_method, SelectorAtom}, 5000) of
+    case beamtalk_object_class_read:compiled_method_safe(ClassPid, class, SelectorAtom) of
         ClassMethodObj when is_map(ClassMethodObj) ->
             DefiningClass = find_defining_class_method(ClassPid, SelectorAtom),
             format_method_help(ClassName, SelectorAtom, DefiningClass, ClassMethodObj);
@@ -1066,11 +1066,11 @@ ensure_atom(B) when is_binary(B) ->
 -doc "Format class-level help output.".
 -spec format_class_help(atom(), pid()) -> binary().
 format_class_help(ClassName, ClassPid) ->
-    Superclass = gen_server:call(ClassPid, superclass, 5000),
-    IsSealed = gen_server:call(ClassPid, is_sealed, 5000),
-    IsAbstract = gen_server:call(ClassPid, is_abstract, 5000),
+    Superclass = beamtalk_object_class_read:superclass_safe(ClassPid),
+    IsSealed = beamtalk_object_class:is_sealed(ClassPid),
+    IsAbstract = beamtalk_object_class:is_abstract(ClassPid),
     ModuleDoc =
-        case gen_server:call(ClassPid, get_doc, 5000) of
+        case beamtalk_object_class_read:class_doc_safe(ClassPid) of
             none -> none;
             %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
             nil -> none;
@@ -1203,8 +1203,8 @@ Sealed}]` for the class methods `ClassName` itself defines (sorted by
 selector), with `Sig` the method's `__signature__` (falling back to the bare
 selector); `InheritedGrouped` is the class methods inherited from ancestors,
 grouped by defining class via `group_by_class/1`. The hierarchy walk is the
-one `beamtalk_repl_docs` (`:h ClassName class`) and the `inherited-methods`
-ws op share (`beamtalk_hierarchy_docs:collect_flattened_class_methods/2`).
+one the `inherited-methods` ws op shares
+(`beamtalk_hierarchy_docs:collect_flattened_class_methods/2`).
 """.
 -spec class_side_methods(atom(), pid()) ->
     {[{atom(), binary(), boolean()}], [{atom(), [atom()]}]}.
@@ -1231,7 +1231,7 @@ List(Integer) -> Binary`), or the bare selector when it carries none.
 -spec class_method_sig(pid(), atom()) -> {atom(), binary(), boolean()}.
 class_method_sig(ClassPid, Selector) ->
     SelBin = atom_to_binary(Selector, utf8),
-    case gen_server:call(ClassPid, {class_method, Selector}, 5000) of
+    case beamtalk_object_class_read:compiled_method_safe(ClassPid, class, Selector) of
         MethodObj when is_map(MethodObj) ->
             Sig =
                 case maps:get('__signature__', MethodObj, nil) of
@@ -1570,7 +1570,7 @@ render_own_methods_part(OwnDocs, Categories) ->
 -doc "Get method signature from a class pid.".
 -spec get_method_sig(pid(), atom()) -> {binary(), binary() | none}.
 get_method_sig(ClassPid, Selector) ->
-    case gen_server:call(ClassPid, {method, Selector}, 5000) of
+    case beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, Selector) of
         nil ->
             {atom_to_binary(Selector, utf8), none};
         MethodObj when is_map(MethodObj) ->

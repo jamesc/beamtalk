@@ -33,6 +33,7 @@ See also: docs/internal/design-self-as-object.md Section 3.3
     class_name_from_tag/1,
     runtime_instance_method/2,
     print_string/1,
+    symbol_literal/1,
     display_string/1,
     process_label/1,
     pid_label/1,
@@ -1372,7 +1373,7 @@ so it must not reach `code_server` for a class that is already known
    (`bt@point`) or a module-less builder class — has no stdlib dispatch
    module, so the answer is `undefined` without probing the code path.
    That row is written by the class gen_server at `init/1` and on every
-   hot reload (`merge_identity/5`) and removed in `terminate/2`, so this is
+   hot reload (`publish/3`) and removed in `terminate/2`, so this is
    not a cache that can go stale on redefinition.
 3. Only for a class with no metadata row (unregistered, or a stdlib module
    on disk that has not been loaded yet) fall back to `code:ensure_loaded/1`,
@@ -1494,8 +1495,7 @@ Deadlock-free resolution of a fun-backed instance method from inside the class
 gen_server.
 
 Reads the local class's instance methods from the process-dictionary cache
-seeded by `beamtalk_object_class:init/1` (and kept current by `put_method` and
-hot reload). On a miss, walks the superclass chain — those are distinct
+seeded by `beamtalk_object_class:init/1` (and kept current by hot reload). On a miss, walks the superclass chain — those are distinct
 processes, so the ordinary `gen_server:call`-based resolution is safe.
 """.
 -spec runtime_instance_method_self(atom()) -> {ok, fun()} | none.
@@ -1613,7 +1613,7 @@ instance, so the common case must not touch `code_server`):
    read. This is how package-qualified (`bt@{package}@{snake_case}`) and
    stdlib (`bt@stdlib@{snake_case}`) classes resolve. The row is maintained
    by the class gen_server itself (written at `init/1`, updated by
-   `merge_identity/5` on hot reload or redefinition, deleted in
+   `publish/3` on hot reload or redefinition, deleted in
    `terminate/2`), so there is no separate cache to invalidate.
 3. Cold path, for a class with no metadata row: `code:ensure_loaded/1` on
    the static name, then the class registry, then the static name as a

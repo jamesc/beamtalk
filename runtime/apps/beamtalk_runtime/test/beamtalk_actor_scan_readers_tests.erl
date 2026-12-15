@@ -177,7 +177,7 @@ init(_) ->
 %% `A removeFromSystem` leaves B's instance and the bare process alive.
 %% White-box: reads the native actor's process dictionary for its `'$initial_call'`, which the scan recognises; no public reader.
 native_fallback_is_listing_only_test() ->
-    beamtalk_class_registry:ensure_backing_module_index_table(),
+    beamtalk_class_metadata:new(),
     ModAtom = bt4947_removable_mod,
     ok = beamtalk_test_module:load(ModAtom, [
         {attribute, 1, module, ModAtom}, {attribute, 2, export, []}
@@ -209,12 +209,8 @@ native_fallback_is_listing_only_test() ->
             [Shared, Bare]
         )
     end),
-    ok = beamtalk_class_registry:record_backing_module_entry(
-        ClassA, #{backing_module => ?MODULE}, PidA
-    ),
-    ok = beamtalk_class_registry:record_backing_module_entry(
-        ClassB, #{backing_module => ?MODULE}, PidB
-    ),
+    ok = beamtalk_test_class_row:put_backing_module(ClassA, ?MODULE),
+    ok = beamtalk_test_class_row:put_backing_module(ClassB, ?MODULE),
     try
         %% listing: every process running the backing module, under each class
         ?assert(lists:member(Shared, beamtalk_runtime_api:all_instances(ClassA))),

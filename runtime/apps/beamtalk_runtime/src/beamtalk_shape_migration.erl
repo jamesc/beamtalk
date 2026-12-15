@@ -239,7 +239,7 @@ warn_migrations_outside_table(Class, Migrations) ->
             ClassPid ->
                 Stray = [
                     S
-                 || S <- beamtalk_object_class:local_class_methods(ClassPid),
+                 || S <- beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid),
                     is_migrate_from_v_selector(S),
                     not sets:is_element(S, TableSelectors)
                 ],

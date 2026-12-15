@@ -228,7 +228,7 @@ Runs ON the peer node (via `rpc:call/4`), installing a delegate-proxy stub
 (`beamtalk_shape_migration_tests:build_delegate_proxy/3`) that overrides
 `ShapeChainCart`'s `'__beamtalk_meta'/0` to report `shape_version = 3` with
 a real two-step `migrateFromV1:`/`migrateFromV2:` chain, by rewriting its
-class-registry module row (`beamtalk_class_metadata:merge_identity/5`) to
+class-registry module row (`beamtalk_test_class_row:merge_identity/5`) to
 the stub. The `migrateFromV1:`/`migrateFromV2:` hooks themselves are real,
 compiled `ShapeChainCart` class methods, untouched by the stub — only the
 meta lookup `resolve_migrations/1` reads is faked, exactly like
@@ -255,14 +255,14 @@ install_meta_stub(ShapeVersion, Migrations) ->
     {ok, OrigModule, Selectors} = beamtalk_class_metadata:lookup_methods('ShapeChainCart'),
     {ok, Superclass} = beamtalk_class_metadata:lookup_superclass('ShapeChainCart'),
     {ok, IsAbstract} = beamtalk_class_metadata:lookup_is_abstract('ShapeChainCart'),
-    ok = beamtalk_class_metadata:merge_identity(
+    ok = beamtalk_test_class_row:merge_identity(
         'ShapeChainCart', StubMod, Selectors, Superclass, IsAbstract
     ),
     {OrigModule, Selectors, Superclass, IsAbstract}.
 
 -doc "Runs ON the peer node — reverts install_meta_stub/2's class-registry row swap and purges the stub module.".
 restore_meta_stub({OrigModule, Selectors, Superclass, IsAbstract}) ->
-    beamtalk_class_metadata:merge_identity(
+    beamtalk_test_class_row:merge_identity(
         'ShapeChainCart', OrigModule, Selectors, Superclass, IsAbstract
     ),
     StubMod = bt_3601_shape_chain_cart_meta_stub,

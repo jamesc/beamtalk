@@ -483,9 +483,8 @@ runtime funs, so a runtime fun at an ancestor counts as that ancestor's method
 chain or a fact unpublished): the next metadata
 write flushes it. A pid with no registered class, or a class with no metadata
 row, is never memoised. Every input is a class-metadata row field whose
-writers invalidate the cache after the write lands: `insert/5`,
-`merge_identity/5`, `publish/3` and `publish_update/2` (selectors, superclass,
-module) and `put_process_bound_selectors/2`.
+writers invalidate the cache after the write lands: `publish/3` and `publish_update/2` (selectors, superclass,
+module, process-bound selectors).
 """.
 -spec class_method_owner(pid(), selector()) -> verdict().
 class_method_owner(ClassPid, Selector) ->
@@ -1659,7 +1658,7 @@ class_method_body(DefiningClass, Selector) ->
     %% One `persistent_term` read first (BT-5161): the `runtime_fun` raw flag
     %% is raised before a class's fun gate opens and cleared only after it
     %% closes (`beamtalk_class_metadata:publish_update/2`,
-    %% `reset_runtime_class_methods/1`), so while it is clear the gated fun
+    %% `publish/3`), so while it is clear the gated fun
     %% lookup would answer `error`. A class with no funs, which is every
     %% compiled class on the in-caller hot path, pays no ETS read.
     case beamtalk_class_shadow_flags:is_shadowed(DefiningClass) of

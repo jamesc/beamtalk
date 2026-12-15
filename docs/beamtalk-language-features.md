@@ -1589,10 +1589,11 @@ also auto-indexed for `SystemNavigation` source-text queries.
 with the same `>>` patcher used for instance methods (see *Live Patching* and
 *Same-File Extension Methods* below), e.g. `Counter class >> limit => 100`.
 The class-side dispatch path picks up the new class method immediately (ADR 0084).
-Separately, a runtime class-method fun (a builder `classMethods:` fun, or one
-installed from Erlang with `beamtalk_object_class:put_class_method/3,4`) is
-removable: `X class removeSelector: #sel` takes it back and restores the
-compiled method it replaced, if any (BT-4438; see *Removing methods* below).
+Separately, a runtime class-method fun (a builder `classMethods:` fun) is
+removable: `X class removeSelector: #sel` takes it back (BT-4438; see
+*Removing methods* below). To add or replace a method on a running class from
+Erlang, send `compile:source:` through the executor; there is no Erlang
+call that installs a bare fun as a class method (BT-6239).
 This does not apply to a `>>` live edit like the one above: that recompiles the
 class, so `removeSelector:` removes the edited method outright.
 
@@ -6433,25 +6434,20 @@ including one added by a live `>>` patch or folded in from a same-file `>>`;
 there is no separate extension layer to remove from (ADR 0152).
 
 On the class side, `removeSelector:` also removes a runtime class-method fun
-(ADR 0084) installed with `beamtalk_object_class:put_class_method/3,4`. It
-checks the runtime fun first, then the compiled class method: the order
-dispatch resolves them. Removing the fun gives the
-selector back what it had before the first fun replaced it: the class's
-compiled method, or nothing, so the send falls through to an inherited method
-or `does_not_understand`. A static send compiled while the fun was installed
-takes the restored method on its next call. `X class includesSelector: #sel`
-answers `true` while such a fun is installed (BT-4438):
-
-```erlang
-%% Erlang side: hot-patch a class method, then take the patch back.
-ok = beamtalk_object_class:put_class_method(Pid, answer, fun(_ClassSelf) -> patched end).
-```
+(ADR 0084), such as a `ClassBuilder` `classMethods:` fun. It checks the runtime
+fun first, then the compiled class method: the order dispatch resolves them.
+Removing the fun drops the selector, so the send falls through to an inherited
+method or `does_not_understand`. A static send compiled while the fun was
+installed takes the change on its next call. `X class includesSelector: #sel`
+answers `true` while such a fun is installed (BT-4438). Erlang code cannot
+install a bare fun as a class method any more (BT-6239); to add or replace a
+method on a running class, send `compile:source:` through the executor.
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
-Counter answer                          // => #patched
+Counter answer                          // => #fromBuilderFun
 Counter class removeSelector: #answer
-Counter answer                          // the compiled method's answer again
+Counter answer                          // raises does_not_understand
 ```
 
 **The bare form raises; `removeSelector:ifAbsent:` is the paired escape

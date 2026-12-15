@@ -35,7 +35,7 @@ OPERATORS = {"+", "-", "*", "/", "<", ">", "<=", ">=", "%", "**", "++", "=:=", "
 # `@intrinsic` methods and the `Construct::Ensure`/`OnDo` lowerings (§2a).
 INTRINSICS = {
     "perform:", "perform:withArguments:", "whileTrue:", "whileFalse:", "valueWithArguments:",
-    "respondsTo:", "hasField:", "fieldAt:", "clearField:", "error:", "ensure:", "on:do:",
+    "respondsTo:", "hasField:", "fieldAt:", "fieldAt:put:", "clearField:", "error:", "ensure:", "on:do:",
 }
 
 CALLEE, CALL_SITE = "callee-reachable", "call-site lowered"

@@ -499,10 +499,10 @@ backing-module match: `pid_class_candidates/1` and `beamtalk_actor_scan`
 -spec native_class_candidates(term()) -> [atom()].
 native_class_candidates({Backing, init, 1}) when is_atom(Backing) ->
     %% The index can hold a stale row for a class whose process died
-    %% (`forget_backing_module_entries/2`), so keep live classes only.
+    %% (a crashed class keeps its rows until it re-registers or is removed), so keep live classes only.
     lists:usort([
         C
-     || C <- beamtalk_class_registry:classes_backing_module(Backing),
+     || C <- beamtalk_class_metadata:classes_backing_module(Backing),
         beamtalk_class_registry:whereis_class(C) =/= undefined
     ]);
 native_class_candidates(_) ->

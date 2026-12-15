@@ -7,21 +7,23 @@
 -moduledoc """
 Pins what `beamtalk_object_class` publishes about a class: the
 `beamtalk_class_metadata` writes (`put_reflection`, `put_flags`,
-`put_method_records`, `put_class_doc`, and since BT-5938 the single whole-row
+`put_class_doc`, and since BT-5938 the single whole-row
 `publish_update`, which the hot patch now uses instead of the four per-field
 writers, so the traces assert those four are no longer called) and the
-hot-patch notification to the compiler server, in call order.
+notification to the compiler server, in call order.
 
 Captured for a value class, an actor class, and a class with class methods and
 return types, at registration, after a hot reload (`update_class/2`) and after a
-hot-patch (`put_method/4`). The expected traces were recorded from the code
-before `publish_reflection/1` and `notify_hot_patch/1` moved into
-`beamtalk_class_publish`, so they guard that move against behaviour change.
+doc update (the `{set_doc, _}` call, a later change that is not a reload).
+BT-6239: the third phase used to be a hot-patch (`put_method/4`), which is gone;
+the doc update takes its place as the one whole-row `publish_update` writer a
+test can reach without a runtime fun, so the traces are re-recorded for it. The
+first two phases are unchanged.
 """.
 -include_lib("eunit/include/eunit.hrl").
 
 -define(WATCHED, [
-    put_reflection, put_flags, put_method_records, put_class_doc, publish_update
+    put_reflection, put_flags, put_class_doc, publish_update
 ]).
 
 setup() ->
@@ -29,8 +31,6 @@ setup() ->
     meck:new(beamtalk_class_metadata, [passthrough, no_link]),
     meck:new(beamtalk_compiler_server, [non_strict, no_link]),
     meck:expect(beamtalk_compiler_server, register_class, fun(_, _) -> ok end),
-    %% put_method re-indexes xref from source; no compiler app in this test.
-    meck:expect(beamtalk_compiler_server, find_all_sends_in_source, fun(_) -> {ok, []} end),
     ok.
 
 teardown(_) ->
@@ -121,7 +121,7 @@ class_side_info() ->
         class_method_return_types => #{create => 'PinFactory', default => 'PinFactory'}
     }.
 
-%% Registration, hot reload, hot patch for one class; returns the three traces.
+%% Registration, hot reload, doc update for one class; returns the three traces.
 run(Name, Info, ReloadInfo) ->
     reset(),
     {ok, Pid} = beamtalk_object_class:start_link(Name, Info),
@@ -130,7 +130,7 @@ run(Name, Info, ReloadInfo) ->
     {ok, _} = beamtalk_object_class:update_class(Name, ReloadInfo),
     Reloaded = trace(Name),
     reset(),
-    ok = beamtalk_object_class:put_method(Pid, pinned, fun() -> 1 end, <<"pinned => 1">>),
+    ok = gen_server:call(Pid, {set_doc, <<"Updated doc.">>}),
     Patched = trace(Name),
     {Registered, Reloaded, Patched}.
 

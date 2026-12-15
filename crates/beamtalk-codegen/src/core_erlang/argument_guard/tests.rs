@@ -5,8 +5,9 @@
 //!
 //! The prologue is emitted from the method-head emitters, outside `ThreadedIr`,
 //! so ADR 0111's `verify()` does not see it; this module is its own check. The
-//! shipped allowlist is not the subject here: the tests do not depend on it, so each installs a
-//! test class with [`fault::with_argument_guard_classes`].
+//! shipped allowlist is not the subject here: the `.core` tests do not depend on it, so each
+//! installs a test class with [`fault::with_argument_guard_classes`]. The two
+//! scope tests at the end read the shipped file on purpose: they pin its grammar.
 //!
 //! * `.core` shape: a prologue is a chain of `case`s over total tests, each
 //!   failing arm one `raise_arg_type/6`, and **removing exactly that text gives
@@ -17,10 +18,14 @@
 //! * Behaviour (needs `erlc` and the built runtime): a wrong argument raises
 //!   the one wording, a right one answers what it did before.
 
-use super::{allowlisted_classes, class_is_guarded};
+use super::{
+    GuardScope, allowlist_entries, allowlisted_classes, class_guards_param_type, class_is_guarded,
+    parse_allowlist,
+};
 use crate::core_erlang::fault;
 use crate::core_erlang::tests::{erlc_available, repo_root};
 use crate::core_erlang::{CodegenOptions, generate_module};
+use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -613,4 +618,85 @@ fn an_actor_prologue_error_reaches_the_caller_in_the_shape_of_a_body_raised_one(
     // still works through `perform:` (2 + 3).
     assert_eq!(value("SURVIVES"), "2", "{text}");
     assert_eq!(value("PERFORM_OK"), "5", "{text}");
+}
+
+#[test]
+fn a_block_only_entry_guards_block_parameters_and_no_others() {
+    // BT-6187: `Class block-only` is a class migrated in two steps. The scope is
+    // kept for the next class that needs it; BT-6211 finished the nine that
+    // used it, so none of them carries it any more (next test).
+    let block = DeclaredType::generic("Block", vec![DeclaredType::simple("E")]);
+    let bare_block = DeclaredType::simple("Block");
+    let integer = DeclaredType::simple("Integer");
+    let entries: Vec<_> = parse_allowlist("Partial block-only\nWhole # a comment\n").collect();
+    assert_eq!(
+        entries,
+        [
+            ("Partial", GuardScope::BlockOnly),
+            ("Whole", GuardScope::All)
+        ]
+    );
+    assert!(GuardScope::BlockOnly.covers(&block), "Block(E)");
+    assert!(GuardScope::BlockOnly.covers(&bare_block), "Block");
+    assert!(!GuardScope::BlockOnly.covers(&integer), "Integer");
+    // A class listed without the suffix guards every table type, and one that
+    // is not listed guards nothing.
+    assert!(GuardScope::All.covers(&integer));
+    assert!(class_guards_param_type("String", &integer));
+    assert!(!class_guards_param_type("NotAStdlibClass", &block));
+}
+
+#[test]
+fn the_nine_block_only_classes_are_fully_migrated() {
+    // BT-6211 dropped `block-only` from List, Collection, Dictionary, Interval,
+    // Array, Tuple, Block, Object and UndefinedObject, and added the classes the
+    // probe covers: every non-block row of them is checked too.
+    let integer = DeclaredType::simple("Integer");
+    for class in [
+        "List",
+        "Collection",
+        "Dictionary",
+        "Interval",
+        "Array",
+        "Tuple",
+        "Block",
+        "Object",
+        "UndefinedObject",
+        "Set",
+        "Bag",
+        "Boolean",
+        "True",
+        "False",
+        "Result",
+    ] {
+        assert_eq!(
+            allowlist_entries().find(|(name, _)| *name == class),
+            Some((class, GuardScope::All)),
+            "{class}"
+        );
+        assert!(class_guards_param_type(class, &integer), "{class} Integer");
+    }
+    assert!(
+        allowlist_entries().all(|(_, scope)| scope == GuardScope::All),
+        "no class is left on the `block-only` scope"
+    );
+}
+
+#[test]
+fn the_allowlist_grammar_is_a_class_with_an_optional_block_only() {
+    let parsed: Vec<_> = parse_allowlist("# c\nA\nB block-only  # why\n\n  C\n").collect();
+    assert_eq!(
+        parsed,
+        [
+            ("A", GuardScope::All),
+            ("B", GuardScope::BlockOnly),
+            ("C", GuardScope::All)
+        ]
+    );
+}
+
+#[test]
+#[should_panic(expected = "unexpected text after the scope")]
+fn text_after_the_scope_word_is_rejected() {
+    let _ = parse_allowlist("List block-only typo\n").count();
 }

@@ -25,7 +25,6 @@ beamtalk_class_warnings
 beamtalk_debug_targets
 beamtalk_fifo_locks
 beamtalk_install_job_commits
-beamtalk_loaded_classes
 beamtalk_object_watch_pids
 beamtalk_pending_load_errors
 beamtalk_protocol_conforms_cache

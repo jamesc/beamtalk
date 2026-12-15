@@ -59,10 +59,8 @@ TestCase subclass: ClassLiteralSignalTest
     self assert: (self outcomeOf: [
       self raiseFun: "x"
     ] on: Bt4270RaiseFunErr) equals: #(#raised, Bt4270RaiseFunErr, "x")
-    pid := Erlang beamtalk_class_registry whereis_class: #Bt4270RaiseFunErr
-    @expect type
-    Erlang beamtalk_object_class
-      put_class_method: pid
+    RuntimeFunShadow
+      install: #Bt4270RaiseFunErr
       selector: #signal:
       fun: [:classSelf :msg | #fromRuntimeFun]
     [
@@ -81,10 +79,8 @@ TestCase subclass: ClassLiteralSignalTest
     self assert: (self outcomeOf: [
       self raiseLeaf: "x"
     ] on: Bt4270RaiseLeaf) equals: #(#raised, Bt4270RaiseLeaf, "x")
-    pid := Erlang beamtalk_class_registry whereis_class: #Bt4270RaiseMid
-    @expect type
-    Erlang beamtalk_object_class
-      put_class_method: pid
+    RuntimeFunShadow
+      install: #Bt4270RaiseMid
       selector: #signal:
       fun: [:classSelf :msg | classSelf name]
     // The fun runs with the receiving class as `self`, as the dynamic path does.

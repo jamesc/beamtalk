@@ -166,7 +166,7 @@ execution_mode_has_one_input() ->
             beamtalk_class_dispatch:in_caller_owner(Pid, testSelf)
         ),
         ?assertEqual(self(), beamtalk_class_dispatch:class_send(Pid, testSelf, [])),
-        ok = beamtalk_class_metadata:put_process_bound_selectors(Name, []),
+        ok = beamtalk_test_class_row:put_facts(Name, #{process_bound_selectors => []}),
         [
             ?assertMatch({S, {owner, Name, _, _, Name, _, _}}, {
                 S, beamtalk_class_dispatch:in_caller_owner(Pid, S)

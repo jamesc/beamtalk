@@ -761,11 +761,11 @@ class_of_object_by_name_test_() ->
             %% restore the row (in an after-clause, so it survives an assertion
             %% failure) since 'Integer' is a shared bootstrap class other tests in
             %% this suite depend on.
-            {ok, SavedModule} = beamtalk_class_metadata:lookup_module('Integer'),
-            {ok, SavedSuperclass} = beamtalk_class_metadata:lookup_superclass('Integer'),
-            {ok, _, SavedSelectors} = beamtalk_class_metadata:lookup_methods('Integer'),
-            {ok, SavedIsAbstract} = beamtalk_class_metadata:lookup_is_abstract('Integer'),
-            beamtalk_class_metadata:delete('Integer'),
+            %% The row is put back whole, owner included (a re-insert would make
+            %% this test process the owner, and `Integer` would leave
+            %% `all_classes/0`).
+            Saved = beamtalk_test_class_row:snapshot_tables(),
+            beamtalk_test_class_row:delete('Integer'),
             try
                 ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Integer')),
                 Result = beamtalk_primitive:class_of_object_by_name('Integer'),
@@ -774,9 +774,7 @@ class_of_object_by_name_test_() ->
                 %% row gone the object still resolves and has no module.
                 ?assertEqual(undefined, beamtalk_class_object:module(Result))
             after
-                beamtalk_class_metadata:insert(
-                    'Integer', SavedModule, SavedSelectors, SavedSuperclass, SavedIsAbstract
-                )
+                beamtalk_test_class_row:restore_tables(Saved)
             end
         end},
         {"class object is cached: repeated calls are structurally equal (BT-4117)", fun() ->
@@ -803,7 +801,7 @@ class_of_object_by_name_test_() ->
                     {?BT_CLASS_OBJECT_TAG, 'Bt4117Redefined', Pid},
                     beamtalk_primitive:class_of_object_by_name('Bt4117Redefined')
                 ),
-                ok = beamtalk_class_metadata:merge_identity(
+                ok = beamtalk_test_class_row:merge_identity(
                     'Bt4117Redefined', 'bt@redefined@mod', [], 'Object', false
                 ),
                 Redefined = beamtalk_primitive:class_of_object_by_name('Bt4117Redefined'),
@@ -851,7 +849,7 @@ class_of_object_by_name_test_() ->
                 )
             after
                 %% No terminate/2 ran, so drop the rows it would have.
-                ok = beamtalk_class_metadata:delete('Bt4117Killed'),
+                ok = beamtalk_test_class_row:delete('Bt4117Killed'),
                 _ =
                     (try
                         ok = beamtalk_class_registry:forget_class_pids(Pid, 'Bt4117Killed')

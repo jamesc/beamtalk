@@ -210,7 +210,7 @@ with_spawn_kind_classes(Fun) ->
     ],
     lists:foreach(
         fun({Name, Mod, Super}) ->
-            ok = beamtalk_class_metadata:insert(Name, Mod, undefined, Super, false)
+            ok = beamtalk_test_class_row:insert(Name, Mod, undefined, Super, false)
         end,
         Rows
     ),
@@ -508,7 +508,7 @@ test_compute_value_type() ->
 test_explicit_constructible_flag_wins() ->
     code:ensure_loaded('bt@stdlib@dictionary'),
     Name = 'BtciExplicitConstructible',
-    beamtalk_class_metadata:insert(Name, 'bt@stdlib@dictionary', undefined, undefined, false),
+    beamtalk_test_class_row:insert(Name, 'bt@stdlib@dictionary', undefined, undefined, false),
     try
         ?assertEqual(
             true, beamtalk_class_instantiation:is_constructible(Name, 'bt@stdlib@dictionary')
@@ -522,7 +522,7 @@ test_explicit_constructible_flag_wins() ->
         ok = beamtalk_class_metadata:put_is_constructible(Name, undefined),
         ?assertEqual(false, beamtalk_class_instantiation:is_constructible(Name, erlang))
     after
-        beamtalk_class_metadata:delete(Name)
+        beamtalk_test_class_row:delete(Name)
     end.
 
 %%====================================================================
@@ -1121,7 +1121,7 @@ test_declared_fields_reparent_invalidates() ->
     register_ivar_class(Child, OldParent, [b]),
     try
         ?assertEqual(#{a => 1}, check_new(Child, #{a => 1})),
-        ok = beamtalk_class_metadata:merge_identity(Child, undefined, undefined, NewParent, false),
+        ok = beamtalk_test_class_row:merge_identity(Child, undefined, undefined, NewParent, false),
         ?assertEqual(#{z => 1}, check_new(Child, #{z => 1})),
         ?assertBtErrorDetails(unknown_field, _, _, #{key := a}, check_new(Child, #{a => 1}))
     after
@@ -1155,7 +1155,7 @@ test_declared_fields_ignore_stale_meta() ->
     Class = 'Bt4281StaleMetaClass',
     Module = bt4281_stale_meta_mod,
     load_meta_module(Module, [x, y]),
-    ok = beamtalk_class_metadata:insert(Class, Module, undefined, none, false),
+    ok = beamtalk_test_class_row:insert(Class, Module, undefined, none, false),
     ok = beamtalk_test_class_row:put_reflection(Class, reflection([x])),
     try
         ?assertEqual(#{x => 1}, check_new(Class, #{x => 1})),
@@ -1174,7 +1174,7 @@ load_meta_module(Module, Fields) ->
 %% A module-less metadata row whose only declared names are its published
 %% instance variables (the builder-class shape `own_declared_fields/1` reads).
 register_ivar_class(Name, Superclass, IVars) ->
-    ok = beamtalk_class_metadata:insert(Name, undefined, undefined, Superclass, false),
+    ok = beamtalk_test_class_row:insert(Name, undefined, undefined, Superclass, false),
     ok = beamtalk_test_class_row:put_reflection(Name, reflection(IVars)).
 
 reflection(IVars) ->
@@ -1189,7 +1189,7 @@ check_new(Class, Args) ->
     beamtalk_class_instantiation:check_init_args(Class, 'new:', #{}, Args, []).
 
 delete_classes(Names) ->
-    lists:foreach(fun beamtalk_class_metadata:delete/1, Names).
+    lists:foreach(fun beamtalk_test_class_row:delete/1, Names).
 
 test_generic_new_multi_args() ->
     Pid = register_builder_class('BT2275GNewMulti', 'Object', #{a => 1}, #{}),
@@ -1352,7 +1352,7 @@ test_self_new_inherited_instance_method_dispatch() ->
 %% registers real (non-abstract) metadata rather than relying on the old
 %% permissive fall-through — see test_generic_new_abstract_with_args below.
 test_module_loaded_with_new_non_atom() ->
-    beamtalk_class_metadata:insert('BtciNonAtomMod', undefined, undefined, undefined, false),
+    beamtalk_test_class_row:insert('BtciNonAtomMod', undefined, undefined, undefined, false),
     try
         %% 42 is an integer, so is_module_loaded_with_new(42) hits the catch-all.
         %% Generic path yields a tagged map with no fields (superclass chain
@@ -1360,13 +1360,13 @@ test_module_loaded_with_new_non_atom() ->
         Result = beamtalk_class_instantiation:handle_new([], 'BtciNonAtomMod', 42),
         ?assertMatch({ok, #{'$beamtalk_class' := 'BtciNonAtomMod'}}, Result)
     after
-        beamtalk_class_metadata:delete('BtciNonAtomMod')
+        beamtalk_test_class_row:delete('BtciNonAtomMod')
     end.
 
 %% A genuine beamtalk_class_metadata miss on the
 %% generic `new` path must fail toward *rejecting* instantiation (an
 %% internal_error), not toward silently treating the class as non-abstract.
-%% No beamtalk_class_metadata:insert/5 call here — 'BtciTrulyUnregistered'
+%% No beamtalk_test_class_row:insert/5 call here — 'BtciTrulyUnregistered'
 %% is never registered, so lookup_is_abstract/1 returns not_found.
 test_generic_new_metadata_miss_rejects() ->
     Result = beamtalk_class_instantiation:handle_new(
@@ -1387,7 +1387,7 @@ test_generic_new_metadata_miss_rejects() ->
 %% `start_child_via_class_method_rejects_abstract_class_test`) — so we
 %% register real metadata here instead of seeding the process dictionary.
 test_generic_new_abstract_with_args() ->
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         'AbstractShape', nonexistent_module_xyz, undefined, undefined, true
     ),
     try
@@ -1405,7 +1405,7 @@ test_generic_new_abstract_with_args() ->
             Result
         )
     after
-        beamtalk_class_metadata:delete('AbstractShape')
+        beamtalk_test_class_row:delete('AbstractShape')
     end.
 
 %% Line 363: handle_new_compiled falls back to new/0 when the caller

@@ -10,9 +10,8 @@ The node-local `pg` scope for the runtime's own process groups (BT-5729).
 
 `pg` synchronises a scope with the scope of the **same name** on every
 connected node: at connect each side sends the other its whole membership, and
-every later join and leave is broadcast. The runtime's class group
-(`beamtalk_classes`) and spawn-family supervisor-instance group
-(`beamtalk_supervisor_instances`) are read node-locally only (BT-5192), so in
+every later join and leave is broadcast. The runtime's spawn-family supervisor-instance group
+(`beamtalk_supervisor_instances`) is read node-locally only (BT-5192), so in
 `pg`'s default scope that replication bought nothing and cost
 O(classes × peers) memory and connect-time sync on every node.
 
@@ -31,8 +30,8 @@ first needed it (a class gen_server, a REPL shell, a test fixture), and it is
 the same owner whether or not the application is running. As a `temporary`
 child it is never restarted by the supervisor, so a scope that keeps crashing
 cannot exhaust `kernel_safe_sup`'s restart intensity; the next
-`ensure_started/0` (every class start and every supervisor-instance start
-calls it) starts it again.
+`ensure_started/0` (every supervisor-instance start, through `join/2`) starts it
+again.
 
 `kernel_safe_sup` is internal to kernel, not a documented API. This module
 depends on it being a registered `supervisor` that accepts `start_child/2`
@@ -50,7 +49,7 @@ starter's child and none waits for one: two concurrent starts both reach
 `pg:start_link/1` (one at a time, in the owner), the second finds the name
 taken and answers `{already_started, Pid}` with the first's scope (BT-5816).
 
-A restarted scope is empty: every class and supervisor instance that had
+A restarted scope is empty: every supervisor instance that had
 joined is no longer listed until it starts again. `pg` scopes do not crash in
 normal operation, so this is not recovered automatically; a restart under a
 name chosen earlier logs a warning that says so.

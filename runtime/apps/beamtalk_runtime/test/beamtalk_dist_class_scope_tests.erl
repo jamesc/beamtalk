@@ -11,8 +11,9 @@ groups (BT-5192, BT-5729).
 
 The `beamtalk_repl_shells` group uses `pg`'s default scope, which `pg`
 synchronises with every connected node, so its reads take the local members
-only. The `beamtalk_classes` and `beamtalk_supervisor_instances` groups live in
-the node-local scope (`beamtalk_local_pg`), which no peer replicates:
+only. Class enumeration reads node-local ETS rows and the
+`beamtalk_supervisor_instances` group lives in the node-local scope
+(`beamtalk_local_pg`), which no peer replicates:
 
 1. `all_classes/0`, `live_class_entries/0` and `user_classes/0` on this node
    list none of the peer's class processes (before BT-5192 they listed them and
@@ -168,24 +169,20 @@ class_groups_not_replicated(PeerNode) ->
         await_peer_sync(PeerNode),
         %% Nothing of the peer's reached this node, in any scope it could be in.
         Here = [
-            pg:get_members(beamtalk_classes),
+            beamtalk_class_registry:all_classes(),
             pg:get_members(?INSTANCES_GROUP),
-            pg:get_members(beamtalk_local_pg:scope(), beamtalk_classes),
             pg:get_members(beamtalk_local_pg:scope(), ?INSTANCES_GROUP)
         ],
-        ?assertEqual([[], [], [], []], [[P || P <- Ps, node(P) =:= PeerNode] || Ps <- Here]),
+        ?assertEqual([[], [], []], [[P || P <- Ps, node(P) =:= PeerNode] || Ps <- Here]),
 
         %% Here → peer: this node's own classes (the runtime's stub classes at
         %% least) never reach the peer's view.
         Local = beamtalk_class_registry:all_classes(),
         ?assertNotEqual([], Local),
         await_sync_on(PeerNode),
-        There = [
-            rpc:call(PeerNode, pg, get_members, [beamtalk_classes]),
-            rpc:call(PeerNode, pg, get_members, [PeerScope, beamtalk_classes])
-        ],
+        There = [rpc:call(PeerNode, beamtalk_class_registry, all_classes, [])],
         Node = node(),
-        ?assertEqual([[], []], [[P || P <- Ps, node(P) =:= Node] || Ps <- There])
+        ?assertEqual([[]], [[P || P <- Ps, node(P) =:= Node] || Ps <- There])
     after
         RemoteSup ! stop,
         rpc:call(PeerNode, gen_server, stop, [RemoteClass])

@@ -168,8 +168,8 @@ transcript_stream_class_registered_test() ->
     ?assertNotEqual(undefined, Pid),
     ?assertEqual('TranscriptStream', beamtalk_object_class:class_name(Pid)).
 
-%% The backing-module reverse index (write side: beamtalk_object_class
-%% :init/1's beamtalk_class_registry:record_backing_module_entry/3 call) is
+%% The backing-module reverse index (write side: beamtalk_class_metadata:publish/3, called from
+%% beamtalk_object_class:init/1) is
 %% populated from each class's *real, compiled* `__beamtalk_meta/0` here —
 %% unlike the beamtalk_class_registry_tests.erl coverage, which passes a
 %% hand-built `meta` map directly in ClassInfo. `Subprocess` / `TranscriptStream`
@@ -180,23 +180,23 @@ transcript_stream_class_registered_test() ->
 %% with no unrelated classes bleeding into the wrong bucket.
 backing_module_index_reflects_real_stdlib_native_classes_test() ->
     ?assertEqual(
-        ['Subprocess'], beamtalk_class_registry:classes_backing_module(beamtalk_subprocess)
+        ['Subprocess'], beamtalk_class_metadata:classes_backing_module(beamtalk_subprocess)
     ),
     %% BT-5862: TranscriptStream is a plain Beamtalk actor, with no native backing module.
     ?assertEqual(
         [],
-        beamtalk_class_registry:classes_backing_module(beamtalk_transcript_stream)
+        beamtalk_class_metadata:classes_backing_module(beamtalk_transcript_stream)
     ),
     ?assertEqual(
         ['ReactiveSubprocess'],
-        beamtalk_class_registry:classes_backing_module(beamtalk_reactive_subprocess)
+        beamtalk_class_metadata:classes_backing_module(beamtalk_reactive_subprocess)
     ),
     %% A module that backs no stdlib class stays the honest empty state.
     ?assertEqual(
-        [], beamtalk_class_registry:classes_backing_module(bt_no_such_native_backing_module_xyz)
+        [], beamtalk_class_metadata:classes_backing_module(bt_no_such_native_backing_module_xyz)
     ),
     %% A plain (non-native) class is never indexed under its own module name.
-    ?assertEqual([], beamtalk_class_registry:classes_backing_module('Integer')).
+    ?assertEqual([], beamtalk_class_metadata:classes_backing_module('Integer')).
 
 %% These method-bearing stdlib classes each need their own baked method_xref
 %% so they appear in `xref_class_gen` rather than falling to the miss-policy

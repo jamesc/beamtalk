@@ -40,7 +40,7 @@ Storage layout (all `protected, named_table, {read_concurrency, true}`):
 - `beamtalk_xref_state_vars` (set): {class, var name} → declaration line.
   Unlike the method tables, this has no generation/sweep
   machinery: instance variables are never hot-patched one at a time (there
-  is no `put_state_var/3` counterpart to `put_method/4`) — they only ever
+  is no per-variable counterpart to `purge_method/3`) — they only ever
   change via a whole-class (re)register, so `register_state_vars/2` simply
   replaces a class's rows outright. No `current_gen` filtering is needed on
   the read side, but see that function's own doc for the (narrower, biased
@@ -61,7 +61,6 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
     start_link/0,
     register_class/2,
     purge_class/1,
-    put_method/4,
     purge_method/3,
     register_state_vars/2,
     safe_xref/1
@@ -129,7 +128,7 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 %% `protocol` (ADR 0127 §12): a method flattened into the class from a
 %% `uses:`d trait's provision. Its companion `origin` field (below) names the
 %% protocol; every other provenance leaves `origin` `undefined`.
--type provenance() :: class_body | class_builder | put_method | protocol.
+-type provenance() :: class_body | class_builder | protocol.
 -type recv_kind() :: self_recv | super_recv | erlang_ffi | other.
 
 %% ADR 0115 Phase 2: a message send's receiver, projected onto
@@ -377,28 +376,9 @@ purge_class(Class) when is_atom(Class) ->
     gen_server:call(?MODULE, {purge_class, Class}).
 
 -doc """
-Replace the xref rows for a single method without touching siblings.
-
-Used for method-level edits (`put_method/4` source patches, ADR 0082) where
-only one method's data changes.
-Synchronous. Unlike `register_class/2`, a single-method patch does NOT bump
-the class generation — the unbumped sibling methods must stay on the current
-generation rather than being stranded behind the reader's `current_gen`
-filter. The addressed method's prior rows are deleted synchronously and the
-new rows installed under the class's current generation (establishing
-generation 1 for a never-before-registered class).
-""".
--spec put_method(class_name(), class_side(), selector(), method_xref_entry()) -> ok.
-put_method(Class, ClassSide, Selector, MethodXref) when
-    is_atom(Class), is_boolean(ClassSide), is_atom(Selector), is_map(MethodXref)
-->
-    gen_server:call(?MODULE, {put_method, Class, ClassSide, Selector, MethodXref}).
-
--doc """
 Remove the xref rows for a single method without touching siblings.
 
-The narrow counterpart to `put_method/4` (which replaces). Used for
-method-level *removal* — e.g. `removeSelector:` (ADR 0112) drops a method, so
+Used for method-level *removal* — e.g. `removeSelector:` (ADR 0112) drops a method, so
 its `{Class, ClassSide, Selector}` method row plus every sender / reference row
 owned by that method must be purged while sibling methods on the same class
 stay intact. Synchronous. Idempotent —
@@ -442,8 +422,7 @@ sent selectors + receiver kind, `find_references_to_in_source/2` — there is no
 runtime "all references" walker, so class references are left empty for live
 edits; the class-reference channel is fully populated only at compile time).
 
-Used by the method-level mutation entry points that re-index a single method:
-`beamtalk_object_class:put_method/4` (live `>>` patch, ADR 0082).
+Used by the entry points that re-index a single method (`beamtalk_class_builder`).
 
 `Source` is the method's bare body text; the method-relative definition line is
 1 (the signature is the first source line). When the compiler app is absent or
@@ -579,7 +558,7 @@ empty result as "no known senders"; the source-scan fallback for
 unloaded / unindexed classes lands with Phase 3.
 
 Phase 4: rows are filtered to each owner class's current
-generation. Because `register_class/2` and `put_method/4` install under a
+generation. Because `register_class/2` installs under a
 new generation without synchronously purging the old one (the sweep is
 async), the bag can transiently hold stale rows from an earlier
 generation. Filtering by the owner's `current_gen` guarantees a reader
@@ -1239,8 +1218,8 @@ Used by the LSP `nav-query` op to surface the method-header line
 number to `textDocument/implementation` consumers. Direct ETS
 lookup — does not go through the gen_server.
 
-Phase 4: `?METHODS_TABLE` is a bag, and `register_class/2` /
-`put_method/4` install under a new generation without synchronously
+Phase 4: `?METHODS_TABLE` is a bag, and `register_class/2`
+installs under a new generation without synchronously
 purging the old one (the sweep is async). Multiple rows can therefore
 share `{Class, ClassSide, Selector}`. The lookup is filtered to `Class`'s
 current generation: the live row wins over any un-swept predecessor, and
@@ -1374,8 +1353,8 @@ interrogate is not a useful source-scan target.
 -spec class_defines_methods(pid()) -> boolean().
 class_defines_methods(Pid) ->
     try
-        beamtalk_object_class:methods(Pid) =/= [] orelse
-            beamtalk_object_class:local_class_methods(Pid) =/= []
+        beamtalk_object_class_read:instance_methods_safe(Pid) =/= [] orelse
+            beamtalk_object_class_read:local_class_method_selectors_safe(Pid) =/= []
     catch
         _:_ -> false
     end.
@@ -1716,34 +1695,6 @@ handle_call({register_state_vars, Class, StateVarXref}, _From, State) ->
 handle_call({purge_class, Class}, _From, State) ->
     do_purge_class(Class),
     {reply, ok, State};
-handle_call({put_method, Class, ClassSide, Selector, MethodXref}, _From, State) ->
-    %% `put_method/4` is a SURGICAL single-method patch, not a whole-class
-    %% reload, so it must NOT bump the class generation: the class's sibling
-    %% methods keep their existing rows, all of which carry the current gen,
-    %% and a gen bump here would strand every sibling behind the reader's
-    %% `current_gen` filter. Instead, install the one method's rows under the
-    %% class's *current* generation (1 for a never-registered class) and delete
-    %% the addressed method's prior rows synchronously. Siblings stay live
-    %% throughout. The addressed method itself is delete-then-insert on the same
-    %% generation, so a reader can observe a sub-call window where just that one
-    %% method is absent — the documented single-method-patch semantics (same as
-    %% `purge_method/3`); whole-class atomicity is `register_class/2`'s job.
-    %%
-    %% For a never-registered class the gen-1 publish is deferred until AFTER
-    %% the row insert (insert-before-publish, ADR 0087 §Atomicity): publishing
-    %% gen 1 first would let a `read_stable` observer snapshot a stable gen 1
-    %% while the row is not yet inserted and report the fresh method as absent.
-    {Gen, NeedsPublish} = put_method_gen(Class),
-    delete_method_rows(Class, ClassSide, Selector),
-    %% Force the entry's class_side/selector to match the addressed slot —
-    %% protects against accidental drift between the call args and the map.
-    Normalised = MethodXref#{class_side => ClassSide, selector => Selector},
-    insert_method_xref_rows(Class, [Normalised], Gen),
-    case NeedsPublish of
-        true -> publish_gen(Class, Gen);
-        false -> ok
-    end,
-    {reply, ok, State};
 handle_call({purge_method, Class, ClassSide, Selector}, _From, State) ->
     delete_method_rows(Class, ClassSide, Selector),
     {reply, ok, State};
@@ -1810,26 +1761,6 @@ publish_gen(Class, Gen) ->
     ok = bump_gen_epoch(),
     true = ets:insert(?CLASS_GEN_TABLE, {Class, Gen}),
     ok.
-
--doc """
-Resolve the generation under which a `put_method/4` patch installs its row,
-returning `{Gen, NeedsPublish}`.
-
-A single-method patch does NOT bump the class generation (that would strand
-the unbumped siblings behind the reader's `current_gen` filter); it joins the
-class's current generation, so `NeedsPublish` is `false`. A class that has
-never been registered has no gen row, so the patch establishes generation 1
-and `NeedsPublish` is `true` — but the caller must publish *after* inserting
-the row (insert-before-publish), so the publish is the caller's job, not this
-function's. Establishing the gen here (rather than publishing it) keeps this
-read-only: it never makes a half-built generation visible.
-""".
--spec put_method_gen(class_name()) -> {gen(), boolean()}.
-put_method_gen(Class) ->
-    case ets:lookup(?CLASS_GEN_TABLE, Class) of
-        [] -> {1, true};
-        [{_, Current}] -> {Current, false}
-    end.
 
 -doc """
 Asynchronously reclaim rows for `Class` carrying a generation other than

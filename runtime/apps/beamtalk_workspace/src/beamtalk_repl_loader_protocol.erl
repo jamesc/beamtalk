@@ -145,7 +145,7 @@ reload_protocol_fanout(
             %% user's own first load, compiled against the old protocol while
             %% this runs, re-checks the protocol's source after it installs:
             %% `recheck_users/3`, BT-5743.)
-            run_protocol_edit(
+            beamtalk_repl_loader_support:run_edit(
                 maps:get(protocols, ProtocolInfo),
                 fun() ->
                     {TargetAtoms, SkippedNameBins} = discover_fanout_targets(ProtocolAtoms),
@@ -242,7 +242,7 @@ recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
                 warn_recheck_skipped(ClassAtoms, Snapshot),
                 Result
             end,
-            run_protocol_edit(
+            beamtalk_repl_loader_support:run_edit(
                 beamtalk_repl_loader_support:class_keys(Classes),
                 fun() -> recheck_users_locked(Result, ClassAtoms, Snapshot) end,
                 fun(_Refusal) -> Skipped() end
@@ -452,17 +452,7 @@ loaded_protocol_sources(ProtocolAtoms, Snapshot) ->
 %% A refusal where nothing ran answers `{error, #beamtalk_error{}}`.
 -spec with_protocol_locked(binary(), fun(() -> T)) -> T | {error, #beamtalk_error{}}.
 with_protocol_locked(ProtocolBin, Fun) ->
-    run_protocol_edit([ProtocolBin], Fun, fun(Refusal) -> {error, Refusal} end).
-
-%% One protocol edit as one edit of the single writer (ADR 0157 A2, BT-5954):
-%% queued behind earlier edits and run in an install job (A1) with its journal.
-%% `OnRefused` answers a refusal where nothing ran.
--spec run_protocol_edit([binary()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
-run_protocol_edit(Keys, Fun, OnRefused) ->
-    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) -> Fun() end) of
-        {ok, Result} -> Result;
-        {error, Refusal} -> OnRefused(Refusal)
-    end.
+    beamtalk_repl_loader_support:run_edit([ProtocolBin], Fun, fun(Refusal) -> {error, Refusal} end).
 
 -spec fanout_users(
     {ok, protocol_definition, map()}, string(), string(), map(), [atom()], [atom()], [binary()]

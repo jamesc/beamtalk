@@ -1027,10 +1027,10 @@ mod tests {
 
     use super::*;
     use crate::commands::deps::lockfile::LOCKFILE_NAME;
+    use crate::commands::deps::test_support::get_git_sha;
     use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
     use clap::Parser;
-    use std::process::Command;
     use tempfile::TempDir;
 
     /// Create a minimal beamtalk.toml in a temp dir.
@@ -1090,15 +1090,6 @@ mod tests {
         }
         let url = format!("file://{path_str}");
         (dir, url, sha)
-    }
-
-    fn get_git_sha(dir: &std::path::Path) -> String {
-        let output = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
     // -----------------------------------------------------------------------

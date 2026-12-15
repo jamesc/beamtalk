@@ -34,23 +34,39 @@ Limits: one wrong value per parameter, so a method that checks some wrong types 
 * **Declarations widened first** (decision 3): `DateTime parse:format:`, `format:`, `fromString:`, `Duration fromString:`, `Uuid fromString:`, `isValid:` take `String | Binary`, because their Erlang code accepted a bare `Binary` (the valid-value ratchet found it). A union has no generated guard, so these keep one hand-written check, now in the one wording.
 * **Hand-written checks re-worded** where the declared type has no generated guard: `DateTime`/`Duration`/`Uuid` arguments (`-`, `<`, `<=`, `sameInstant:`, `differentInstant:`, ...) and `Time` `unit :: TimeUnit` (a union alias). `<=` and `differentInstant:` used to name `=<`/`=:=`; they now name the selector the caller sent.
 
+**Phase 5d (BT-6187): the `Block` parameters of List, Collection, Dictionary, Interval, Array, Tuple, Block, Object, UndefinedObject.** A `Block` parameter now accepts only a real block (owner decision, ADR 0160 decision 3); a non-block raises `Argument N of 'sel' on Class expects Block, got Integer`. What is deliberately not done:
+
+* **`block-only` scope.** The nine classes were on `argument_guard_classes.txt` as `Class block-only` for this phase: both emitters (callee prologue and call-site checks) read the one scope and guard only parameters declared `Block`. Phase 5b dropped it (below).
+* **`inject:into:`** converts any receiver with `to_list`, so no class is proven (Rule 1) and the inlined fold never reaches the callee. Its non-literal callable is checked where it is bound, keyed on the declaring class (`Collection`), and the error names `class_of(receiver)` (`List`, `Array`, ...). A literal block needs no check.
+* **`detect:ifNone:`** `noneBlock`/`default` is conditionally evaluated (decision 9). It is `Block`-typed, so the scope would guard it and `#(1, 2) detect: [...] ifNone: 42` would start raising; both are marked `@unchecked` with a reason so it keeps answering.
+
+**Phase 5b (BT-6211, BT-6189): the rest of those classes, Set, Bag, Boolean, True, False, Result.** The `block-only` suffix is gone, the six classes are on the list, and the 6 raw rows (`Block valueWithArguments:`, `Dictionary merge:`, `Object perform:`, `perform:withArguments:`, `Tuple withAll:`, `Tuple new:`) are `type_error`s in the one wording. What is deliberately not done, so no row hides:
+
+* **The eight conditionally evaluated exemptions** (`Boolean and:`, `or:`, `Result valueOrDo:`, `mapError:`, `ifError:`, `ifOk:ifError:` `errorBlock`, `Collection`/`List detect:ifNone:`) are `@unchecked` and their rows stay "accepted" on the path that does not evaluate the argument. On the path that does, each is rewritten to check the argument itself, so a non-block raises `type_error` naming the selector the user called (`Argument 1 of 'and:' on True expects Block, got Integer`), never the selector of a method it would be forwarded to. `List detect:ifNone:` keeps answering the value (Rule 2).
+* **`Dictionary at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:` and `Tuple unwrapOrElse:` stay checked** at entry, in the branch not taken too: decision 9 names exactly eight exemptions and these four are not among them (ADR "Branch not taken").
+* **`Object respondsTo:`, `hasField:`, `isKindOf:` are `@unchecked`** (they answer `false` for any argument; `Behaviour` has no guard), so their rows are exempt, not hidden.
+* **Declarations narrower than the contract** (found by the valid-value ratchet): `List class withAll:`/`new:`, `Collection class withAll:`, `Bag class withAll:` (an `Array`, `Interval` or `Set` is accepted) and `Dictionary merge:` (a tagged map is accepted) keep their declared type, are `@unchecked`, and check by hand in the one wording (`Collection`, any map), so `List withAll: 42` and `Dictionary merge: 42` raise where the first answered `42`.
+* **`Set union:`/`intersection:`/`difference:`/`isSubsetOf:`** take a `Set`, which has no generated guard, and raise the one wording from `beamtalk_set`.
+* **`Object fieldAt:put:`** is lowered at the call site like `fieldAt:`, so its `name` is checked there; the coverage table now says so. The probe row was "callee-reachable" and `immutable_value` before.
+* **Unchanged on purpose:** the 28 `*FromNumber:` DNU rows, `Symbol` ordering, `Integer to:do:` limits and the `Character` rows belong to earlier phases and are not touched.
+
 <!-- BEGIN GENERATED (report.py) -->
 
 ## Counts
 
-Typed parameters probed: **343** (of 1082 typed parameters in `stdlib/src`).
+Typed parameters probed: **343** (of 1086 typed parameters in `stdlib/src`).
 
 | Outcome | Count |
 |---|---:|
-| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 138 |
-| Structured error, any other wording | 110 |
-| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 33 |
-| Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 46 |
-| Silently accepted (a result came back) | 49 |
+| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 263 |
+| Structured error, any other wording | 35 |
+| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 0 |
+| Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 0 |
+| Silently accepted (a result came back) | 45 |
 | Probe crashed / hung the node | 0 |
-| Skipped (parameters) | 739 |
+| Skipped (parameters) | 743 |
 
-The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. It is now also the most common one: 138 of the 248 structured errors; every other wording counts as "other wording" until a class PR re-words it.
+The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. It is now also the most common one: 263 of the 298 structured errors; every other wording counts as "other wording" until a class PR re-words it.
 
 ### Coverage split and exemptions
 
@@ -58,97 +74,16 @@ The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' o
 
 | Outcome | callee-reachable | call-site lowered | Exempt (of both) |
 |---|---:|---:|---:|
-| correct | 118 | 20 | 0 |
-| inconsistent | 70 | 40 | 37 |
-| raw | 18 | 28 | 1 |
-| accepted | 23 | 26 | 27 |
+| correct | 202 | 61 | 14 |
+| inconsistent | 7 | 28 | 31 |
+| raw | 0 | 0 | 0 |
+| accepted | 19 | 26 | 38 |
 | crash | 0 | 0 | 0 |
-| **all** | 229 | 114 | 65 |
+| **all** | 228 | 115 | 83 |
 
 ## Raw Erlang errors a user can reach
 
 `Exception>>reason` carries the Erlang term for each. Grouped by reason; every row is one (class, selector, parameter).
-
-### `function_clause` — 26
-
-Surfaces as: `#internal_error` “internal error (function_clause) - this is a bug in Beamtalk” ×26
-
-| Class | Selector | Parameter | Declared | Passed |
-|---|---|---|---|---|
-| Collection | `do:` | _block | `Block(E, Object)` | Integer 42 |
-| Collection | `collect:` | block | `Block(E, R)` | Integer 42 |
-| Collection | `select:` | block | `Block(E, Boolean)` | Integer 42 |
-| Collection | `anySatisfy:` | block | `Block(E, Boolean)` | Integer 42 |
-| Collection | `allSatisfy:` | block | `Block(E, Boolean)` | Integer 42 |
-| Collection | `noneSatisfy:` | block | `Block(E, Boolean)` | Integer 42 |
-| Collection | `count:` | block | `Block(E, Boolean)` | Integer 42 |
-| Dictionary | `at:ifAbsent:` | block | `Block(T)` | Integer 42 |
-| Dictionary | `at:ifPresent:` | block | `Block(V, R)` | Integer 42 |
-| Dictionary | `at:ifPresent:ifAbsent:` | presentBlock | `Block(V, R)` | Integer 42 |
-| Dictionary | `at:ifPresent:ifAbsent:` | absentBlock | `Block(T)` | Integer 42 |
-| Dictionary | `do:` | block | `Block(V, Object)` | Integer 42 |
-| Dictionary | `doWithKey:` | block | `Block(K, V, Object)` | Integer 42 |
-| Dictionary | `keysAndValuesDo:` | block | `Block(K, V, Object)` | Integer 42 |
-| Interval | `collect:` | block | `Block(Integer, R)` | Integer 42 |
-| Interval | `select:` | block | `Block(Integer, Boolean)` | Integer 42 |
-| List | `do:` | block | `Block(E, Object)` | Integer 42 |
-| List | `collect:` | block | `Block(E, R)` | Integer 42 |
-| List | `select:` | block | `Block(E, Boolean)` | Integer 42 |
-| List | `flatMap:` | block | `Block(E, List)` | Integer 42 |
-| List | `count:` | block | `Block(E, Boolean)` | Integer 42 |
-| List | `anySatisfy:` | block | `Block(E, Boolean)` | Integer 42 |
-| List | `allSatisfy:` | block | `Block(E, Boolean)` | Integer 42 |
-| List | `takeWhile:` | block | `Block(E, Boolean)` | Integer 42 |
-| List | `dropWhile:` | block | `Block(E, Boolean)` | Integer 42 |
-| Tuple | `do:` | block | `Block(Object, Object)` | Integer 42 |
-
-### `badfun` — 12
-
-Surfaces as: `#runtime_error` “{badfun,42}” ×12
-
-| Class | Selector | Parameter | Declared | Passed |
-|---|---|---|---|---|
-| Array | `inject:into:` | block | `Block(A, E, A)` | Integer 42 |
-| Collection | `inject:into:` | block | `Block(A, E, A)` | Integer 42 |
-| Collection | `reject:` | block | `Block(E, Boolean)` | Integer 42 |
-| Interval | `reject:` | block | `Block(Integer, Boolean)` | Integer 42 |
-| List | `reject:` | block | `Block(E, Boolean)` | Integer 42 |
-| List | `inject:into:` | block | `Block(A, E, A)` | Integer 42 |
-| Object | `ifNotNil:` | notNilBlock | `Block` | Integer 42 |
-| Object | `ifNil:ifNotNil:` | notNilBlock | `Block` | Integer 42 |
-| Object | `ifNotNil:ifNil:` | notNilBlock | `Block` | Integer 42 |
-| UndefinedObject | `ifNil:` | nilBlock | `Block(R)` | Integer 42 |
-| UndefinedObject | `ifNil:ifNotNil:` | nilBlock | `Block(R)` | Integer 42 |
-| UndefinedObject | `ifNotNil:ifNil:` | nilBlock | `Block(R)` | Integer 42 |
-
-### `badarg` — 5
-
-Surfaces as: `#argument_error` “invalid argument” ×5
-
-| Class | Selector | Parameter | Declared | Passed |
-|---|---|---|---|---|
-| Block | `valueWithArguments:` | args | `List` | Integer 42 |
-| Object | `perform:` | selector | `Symbol` | Integer 42 |
-| Object | `perform:withArguments:` | selector | `Symbol` | Integer 42 |
-| Tuple class | `withAll:` | list | `List` | Integer 42 |
-| Tuple class | `new:` | elements | `List` | Integer 42 |
-
-### `case_clause` — 2
-
-Surfaces as: `#internal_error` “internal error (case_clause) - this is a bug in Beamtalk” ×2
-
-| Class | Selector | Parameter | Declared | Passed |
-|---|---|---|---|---|
-| Block | `whileTrue:` | bodyBlock | `Block(R)` | Integer 42 |
-| Block | `whileFalse:` | bodyBlock | `Block(R)` | Integer 42 |
-
-### `badmap` — 1
-
-Surfaces as: `#type_error` “expected a Dictionary but got a non-map value” ×1
-
-| Class | Selector | Parameter | Declared | Passed |
-|---|---|---|---|---|
-| Dictionary | `merge:` | other | `Dictionary(K, V)` | Integer 42 |
 
 ## Silently accepted
 
@@ -164,7 +99,6 @@ A wrong-typed argument and a result came back. Two causes: the argument is never
 | Boolean | `ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | True | `true` |
 | Boolean | `and:` | aBlock | `Block(Boolean)` | Integer 42 | False | `false` |
 | Boolean | `or:` | aBlock | `Block(Boolean)` | Integer 42 | True | `true` |
-| Boolean | `xor:` | other | `Boolean` | Integer 42 | Integer | `false` |
 | Character | `=:=` | other | `Character` | Integer 42 | False | `$a` |
 | Character | `=/=` | other | `Character` | Integer 42 | True | `$a` |
 | Character | `/=` | other | `Character` | Integer 42 | True | `$a` |
@@ -172,7 +106,6 @@ A wrong-typed argument and a result came back. Two causes: the argument is never
 | Character | `>` | other | `Character` | Integer 42 | True | `$a` |
 | Character | `<=` | other | `Character` | Integer 42 | False | `$a` |
 | Character | `>=` | other | `Character` | Integer 42 | True | `$a` |
-| Collection class | `withAll:` | list | `List(E)` | Integer 42 | Integer | `Collection` |
 | Collection | `detect:ifNone:` | noneBlock | `Block(T)` | Integer 42 | Integer | `#(1, 2, 3)` |
 | False | `ifTrue:ifFalse:` | _trueBlock | `Block(R)` | Integer 42 | Integer | `false` |
 | False | `ifFalse:ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | Integer | `false` |
@@ -183,8 +116,6 @@ A wrong-typed argument and a result came back. Two causes: the argument is never
 | Integer | `=:=` | other | `Number` | String "bad" | False | `5` |
 | Integer | `=/=` | other | `Number` | String "bad" | True | `5` |
 | Integer | `/=` | other | `Number` | String "bad" | True | `5` |
-| List class | `withAll:` | list | `List(E)` | Integer 42 | Integer | `List` |
-| List class | `new:` | elements | `List(E)` | Integer 42 | Integer | `List` |
 | List | `detect:ifNone:` | default | `Block(T)` | Integer 42 | Integer | `#(1, 2, 3)` |
 | Object | `ifNil:` | _nilBlock | `Block(R)` | Integer 42 | Integer | `5` |
 | Object | `ifNil:ifNotNil:` | _nilBlock | `Block` | Integer 42 | Integer | `5` |
@@ -212,68 +143,52 @@ Structured errors, message normalised (quoted selectors → `'<sel>'`, class nam
 
 | Count | Kind | Wording | Example (class selector) | Example message |
 |---:|---|---|---|---|
-| 72 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `do:` | Argument 1 of 'do:' on Binary expects Block, got Integer |
-| 60 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
-| 33 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
-| 30 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Binary `deserialize:` | Argument 1 of 'deserialize:' on Binary class expects Binary, got Integer |
-| 10 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `part:size:` | Argument 2 of 'part:size:' on Binary expects Integer, got String |
+| 167 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Array `at:` | Argument 1 of 'at:' on Array expects Integer, got String |
+| 42 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Array `withAll:` | Argument 1 of 'withAll:' on Array class expects List, got Integer |
+| 28 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Float `+` | String does not understand 'plusFromNumber:' |
+| 27 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Array `inject:into:` | Argument 2 of 'inject:into:' on Array expects Block, got Integer |
 | 7 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:` | Argument 2 of 'year:month:day:' on DateTime class expects Integer, got String |
 | 6 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class> \| <Class>, got <Class>` | Binary `withAll:` | Argument 1 of 'withAll:' on Binary class expects List \| Binary, got Integer |
 | 3 | `#type_error` | `<Class> 3 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:` | Argument 3 of 'year:month:day:' on DateTime class expects Integer, got String |
-| 3 | `#immutable_value` | `<Class> call '<sel>' on <Class> (immutable value)` | Object `fieldAt:` | Cannot call 'fieldAt:' on Integer (immutable value) |
-| 2 | `#type_error` | `<Class>>><: cannot order a <Class> against <Class>` | Bag `add:withCount:` | String>><: cannot order a String against Integer |
-| 2 | `#type_error` | `<Class>>>>: cannot order a <Class> against <Class>` | Collection `parallelCollect:maxConcurrency:` | String>>>: cannot order a String against Integer |
 | 2 | `#type_error` | `<Class> 4 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:hour:minute:second:` | Argument 4 of 'year:month:day:hour:minute:second:' on DateTime class expects In… |
 | 2 | `#type_error` | `<Class> 5 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:hour:minute:second:` | Argument 5 of 'year:month:day:hour:minute:second:' on DateTime class expects In… |
 | 2 | `#type_error` | `<Class> 6 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:hour:minute:second:` | Argument 6 of 'year:month:day:hour:minute:second:' on DateTime class expects In… |
+| 2 | `#type_error` | `<Class> 3 of '<sel>' on <Class> expects <Class>, got <Class>` | Dictionary `at:ifPresent:ifAbsent:` | Argument 3 of 'at:ifPresent:ifAbsent:' on Dictionary expects Block, got Integer |
 | 2 | `#type_error` | `<Class> limit must be a number` | Integer `to:do:` | Interval limit must be a number |
-| 2 | `#type_error` | `<Class>>>>=: cannot order a <Class> against <Class>` | Interval `at:` | String>>>=: cannot order a String against Integer |
 | 1 | `#type_error` | `<Class> 7 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:hour:minute:second:offsetMinutes:` | Argument 7 of 'year:month:day:hour:minute:second:offsetMinutes:' on DateTime cl… |
 | 1 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class> \| <Class>, got <Class>` | DateTime `parse:format:` | Argument 2 of 'parse:format:' on DateTime class expects String \| Binary, got I… |
 | 1 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class> \| <Class>, got <Class>` | DateTime `format:` | Argument 1 of 'format:' on DateTime expects String \| Binary, got Integer |
 | 1 | `#type_error` | `<Class> step must be a number` | Integer `to:by:do:` | Interval step must be a number |
-| 1 | `#type_error` | `<Class> 3 of '<sel>' on <Class> expects <Class>, got <Class>` | Integer `to:by:do:` | Argument 3 of 'to:by:do:' on Integer expects Block, got Integer |
-| 1 | `#runtime_error` | `{bad_generator,42}` | List `++` | {bad_generator,42} |
-| 1 | `#user_error` | `42` | Object `error:` | 42 |
-| 1 | `#type_error` | `tryDo: expected a zero-arity block, got: 42` | Result `tryDo:` | tryDo: expected a zero-arity block, got: 42 |
-| 1 | `#type_error` | `fromTuple: expected an {ok, <Class>} or {error, <Class>} tuple, got: 42` | Result `fromTuple:` | fromTuple: expected an {ok, Value} or {error, Reason} tuple, got: 42 |
+| 1 | `#type_error` | `<Class>>><: cannot order a <Class> against <Class>` | Symbol `<` | Symbol>><: cannot order a Symbol against Integer |
+| 1 | `#type_error` | `<Class>>>>: cannot order a <Class> against <Class>` | Symbol `>` | Symbol>>>: cannot order a Symbol against Integer |
 | 1 | `#type_error` | `<Class>>><=: cannot order a <Class> against <Class>` | Symbol `<=` | Symbol>><=: cannot order a Symbol against Integer |
+| 1 | `#type_error` | `<Class>>>>=: cannot order a <Class> against <Class>` | Symbol `>=` | Symbol>>>=: cannot order a Symbol against Integer |
 
 Raw Erlang errors surface with these messages:
 
 | Count | Kind | Message |
 |---:|---|---|
-| 26 | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk |
-| 12 | `#runtime_error` | {badfun,42} |
-| 5 | `#argument_error` | invalid argument |
-| 2 | `#internal_error` | internal error (case_clause) - this is a bug in Beamtalk |
-| 1 | `#type_error` | expected a Dictionary but got a non-map value |
 
-In 3 of the 33 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
+In 0 of the 0 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
 
 | Class | Called | Message says |
 |---|---|---|
-| Array | `new:` | `withAll:` |
-| Set | `withAll:` | `fromList:` |
-| Set | `new:` | `fromList:` |
 
 ## BT-6187 reconciliation: methods versus probe rows
 
-The ADR counts 44 methods and 40 raw probe rows. The probe has **40 raw rows** for a `Block` parameter in these classes (Array, Block, Collection, Dictionary, Interval, List, Object, Tuple, UndefinedObject), and they belong to **39 distinct methods**: `Dictionary at:ifPresent:ifAbsent:` has two `Block` parameters and two raw rows. Every other group below is a method that takes a `Block` in the same classes but has no raw row.
+The ADR counts 44 methods and 40 raw probe rows. The probe has **0 raw rows** for a `Block` parameter in these classes (Array, Block, Collection, Dictionary, Interval, List, Object, Tuple, UndefinedObject), and they belong to **0 distinct methods**: `Dictionary at:ifPresent:ifAbsent:` has two `Block` parameters and two raw rows. Every other group below is a method that takes a `Block` in the same classes but has no raw row.
 
 | Group | Methods | Meaning |
 |---|---:|---|
-| raw | 39 | a raw Erlang error today (the 40 rows) |
+| raw | 0 | a raw Erlang error today (the 40 rows) |
 | not probed | 2 | skipped by the probe, so no row (`Block ensure:` and `Block on:do:` show `{badfun, 42}`, ADR 0160 decision 2a) |
-| does_not_understand | 10 | a non-block reaches `value`: structured, but names the internal selector (counted as wording-inconsistent) |
-| accepted | 4 | the argument is not evaluated on the probed path (lazy or unused `_` parameter) |
-| type_error | 9 | already a `type_error` (wording only) |
+| does_not_understand | 0 | a non-block reaches `value`: structured, but names the internal selector (counted as wording-inconsistent) |
+| accepted | 8 | the argument is not evaluated on the probed path (lazy or unused `_` parameter) |
+| type_error | 54 | already a `type_error` (wording only) |
 
 **not probed** (2): Block `ensure:`, Block `on:do:`
 
-**does_not_understand** (10): Collection `do:separatedBy:`, Collection `eachWithIndex:`, Collection `parallelCollect:`, Collection `parallelCollect:maxConcurrency:`, Dictionary `collect:`, Dictionary `reject:`, Dictionary `select:`, Interval `do:`, List `withoutDuplicatesBy:`, Tuple `unwrapOrElse:`
-
-**accepted** (4): Collection `detect:ifNone:`, List `detect:ifNone:`, Object `ifNil:`, UndefinedObject `ifNotNil:`
+**accepted** (8): Collection `detect:ifNone:`, List `detect:ifNone:`, Object `ifNil:`, Object `ifNil:ifNotNil:`, Object `ifNotNil:ifNil:`, UndefinedObject `ifNil:ifNotNil:`, UndefinedObject `ifNotNil:`, UndefinedObject `ifNotNil:ifNil:`
 
 
 ## Full table
@@ -282,61 +197,14 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 
 | Class | Selector | Parameter | Declared | Passed | Outcome | Coverage | Exempt | Kind | Message / reason |
 |---|---|---|---|---|---|---|---|---|---|
-| Array | `inject:into:` | block | `Block(A, E, A)` | Integer 42 | raw | callee-reachable |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| Block | `valueWithArguments:` | args | `List` | Integer 42 | raw | call-site lowered |  | `#argument_error` | invalid argument — reason `#badarg` |
-| Block | `whileFalse:` | bodyBlock | `Block(R)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (case_clause) - this is a bug in Beamtalk — reason `{#case_clause, 1}` |
-| Block | `whileTrue:` | bodyBlock | `Block(R)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (case_clause) - this is a bug in Beamtalk — reason `{#case_clause, 1}` |
-| Collection | `allSatisfy:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Collection | `anySatisfy:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Collection | `collect:` | block | `Block(E, R)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Collection | `count:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Collection | `do:` | _block | `Block(E, Object)` | Integer 42 | raw | call-site lowered | unused (_) | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Collection | `inject:into:` | block | `Block(A, E, A)` | Integer 42 | raw | callee-reachable |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| Collection | `noneSatisfy:` | block | `Block(E, Boolean)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Collection | `reject:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| Collection | `select:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Dictionary | `at:ifAbsent:` | block | `Block(T)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Dictionary | `at:ifPresent:` | block | `Block(V, R)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Dictionary | `at:ifPresent:ifAbsent:` | presentBlock | `Block(V, R)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Dictionary | `at:ifPresent:ifAbsent:` | absentBlock | `Block(T)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Dictionary | `do:` | block | `Block(V, Object)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Dictionary | `doWithKey:` | block | `Block(K, V, Object)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Dictionary | `keysAndValuesDo:` | block | `Block(K, V, Object)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Dictionary | `merge:` | other | `Dictionary(K, V)` | Integer 42 | raw | callee-reachable |  | `#type_error` | expected a Dictionary but got a non-map value — reason `{#badmap, 42}` |
-| Interval | `collect:` | block | `Block(Integer, R)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Interval | `reject:` | block | `Block(Integer, Boolean)` | Integer 42 | raw | callee-reachable |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| Interval | `select:` | block | `Block(Integer, Boolean)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `allSatisfy:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `anySatisfy:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `collect:` | block | `Block(E, R)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `count:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `do:` | block | `Block(E, Object)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `dropWhile:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `flatMap:` | block | `Block(E, List)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `inject:into:` | block | `Block(A, E, A)` | Integer 42 | raw | callee-reachable |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| List | `reject:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| List | `select:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| List | `takeWhile:` | block | `Block(E, Boolean)` | Integer 42 | raw | call-site lowered |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Object | `ifNil:ifNotNil:` | notNilBlock | `Block` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| Object | `ifNotNil:` | notNilBlock | `Block` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| Object | `ifNotNil:ifNil:` | notNilBlock | `Block` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| Object | `perform:` | selector | `Symbol` | Integer 42 | raw | call-site lowered |  | `#argument_error` | invalid argument — reason `#badarg` |
-| Object | `perform:withArguments:` | selector | `Symbol` | Integer 42 | raw | call-site lowered |  | `#argument_error` | invalid argument — reason `#badarg` |
-| Tuple | `do:` | block | `Block(Object, Object)` | Integer 42 | raw | callee-reachable |  | `#internal_error` | internal error (function_clause) - this is a bug in Beamtalk — reason `#function_clause` |
-| Tuple class | `new:` | elements | `List` | Integer 42 | raw | callee-reachable |  | `#argument_error` | invalid argument — reason `#badarg` |
-| Tuple class | `withAll:` | list | `List` | Integer 42 | raw | callee-reachable |  | `#argument_error` | invalid argument — reason `#badarg` |
-| UndefinedObject | `ifNil:` | nilBlock | `Block(R)` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| UndefinedObject | `ifNil:ifNotNil:` | nilBlock | `Block(R)` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| UndefinedObject | `ifNotNil:ifNil:` | nilBlock | `Block(R)` | Integer 42 | raw | call-site lowered |  | `#runtime_error` | {badfun,42} — reason `{#badfun, 42}` |
-| Boolean | `and:` | aBlock | `Block(Boolean)` | Integer 42 | accepted | callee-reachable |  |  | result: False |
+| Boolean | `and:` | aBlock | `Block(Boolean)` | Integer 42 | accepted | callee-reachable | unchecked |  | result: False |
 | Boolean | `ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: True |
 | Boolean | `ifFalse:ifTrue:` | _falseBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
 | Boolean | `ifFalse:ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
 | Boolean | `ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: False |
 | Boolean | `ifTrue:ifFalse:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
 | Boolean | `ifTrue:ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
-| Boolean | `or:` | aBlock | `Block(Boolean)` | Integer 42 | accepted | callee-reachable |  |  | result: True |
-| Boolean | `xor:` | other | `Boolean` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
+| Boolean | `or:` | aBlock | `Block(Boolean)` | Integer 42 | accepted | callee-reachable | unchecked |  | result: True |
 | Character | `/=` | other | `Character` | Integer 42 | accepted | call-site lowered |  |  | result: True |
 | Character | `<` | other | `Character` | Integer 42 | accepted | call-site lowered |  |  | result: False |
 | Character | `<=` | other | `Character` | Integer 42 | accepted | call-site lowered |  |  | result: False |
@@ -344,8 +212,7 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Character | `=:=` | other | `Character` | Integer 42 | accepted | call-site lowered |  |  | result: False |
 | Character | `>` | other | `Character` | Integer 42 | accepted | call-site lowered |  |  | result: True |
 | Character | `>=` | other | `Character` | Integer 42 | accepted | call-site lowered |  |  | result: True |
-| Collection | `detect:ifNone:` | noneBlock | `Block(T)` | Integer 42 | accepted | call-site lowered |  |  | result: Integer |
-| Collection class | `withAll:` | list | `List(E)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
+| Collection | `detect:ifNone:` | noneBlock | `Block(T)` | Integer 42 | accepted | call-site lowered | unchecked |  | result: Integer |
 | False | `ifFalse:ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
 | False | `ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: False |
 | False | `ifTrue:ifFalse:` | _trueBlock | `Block(R)` | Integer 42 | accepted | callee-reachable | unused (_) |  | result: Integer |
@@ -355,19 +222,17 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer | `/=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: True |
 | Integer | `=/=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: True |
 | Integer | `=:=` | other | `Number` | String "bad" | accepted | call-site lowered | unchecked |  | result: False |
-| List | `detect:ifNone:` | default | `Block(T)` | Integer 42 | accepted | call-site lowered |  |  | result: Integer |
-| List class | `new:` | elements | `List(E)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
-| List class | `withAll:` | list | `List(E)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
-| Object | `hasField:` | name | `Symbol` | Integer 42 | accepted | call-site lowered |  |  | result: False |
+| List | `detect:ifNone:` | default | `Block(T)` | Integer 42 | accepted | call-site lowered | unchecked |  | result: Integer |
+| Object | `hasField:` | name | `Symbol` | Integer 42 | accepted | call-site lowered | unchecked |  | result: False |
 | Object | `ifNil:` | _nilBlock | `Block(R)` | Integer 42 | accepted | call-site lowered | unused (_) |  | result: Integer |
 | Object | `ifNil:ifNotNil:` | _nilBlock | `Block` | Integer 42 | accepted | call-site lowered | unused (_) |  | result: Integer |
 | Object | `ifNotNil:ifNil:` | _nilBlock | `Block` | Integer 42 | accepted | call-site lowered | unused (_) |  | result: Integer |
-| Object | `isKindOf:` | aClass | `Behaviour` | Integer 42 | accepted | callee-reachable |  |  | result: False |
-| Object | `respondsTo:` | selector | `Symbol` | Integer 42 | accepted | call-site lowered |  |  | result: False |
-| Result | `ifError:` | block | `Block(E, Object)` | Integer 42 | accepted | callee-reachable |  |  | result: Result |
-| Result | `ifOk:ifError:` | errorBlock | `Block(E, R)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
-| Result | `mapError:` | block | `Block(E, F)` | Integer 42 | accepted | callee-reachable |  |  | result: Result |
-| Result | `valueOrDo:` | block | `Block(E, T)` | Integer 42 | accepted | callee-reachable |  |  | result: Integer |
+| Object | `isKindOf:` | aClass | `Behaviour` | Integer 42 | accepted | callee-reachable | unchecked |  | result: False |
+| Object | `respondsTo:` | selector | `Symbol` | Integer 42 | accepted | call-site lowered | unchecked |  | result: False |
+| Result | `ifError:` | block | `Block(E, Object)` | Integer 42 | accepted | callee-reachable | unchecked |  | result: Result |
+| Result | `ifOk:ifError:` | errorBlock | `Block(E, R)` | Integer 42 | accepted | callee-reachable | unchecked |  | result: Integer |
+| Result | `mapError:` | block | `Block(E, F)` | Integer 42 | accepted | callee-reachable | unchecked |  | result: Result |
+| Result | `valueOrDo:` | block | `Block(E, T)` | Integer 42 | accepted | callee-reachable | unchecked |  | result: Integer |
 | Symbol | `/=` | other | `Symbol` | Integer 42 | accepted | call-site lowered | unchecked |  | result: True |
 | Symbol | `=/=` | other | `Symbol` | Integer 42 | accepted | call-site lowered | unchecked |  | result: True |
 | Symbol | `=:=` | other | `Symbol` | Integer 42 | accepted | call-site lowered | unchecked |  | result: False |
@@ -377,42 +242,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | UndefinedObject | `ifNil:ifNotNil:` | _notNilBlock | `Block(R)` | Integer 42 | accepted | call-site lowered | unused (_) |  | result: Integer |
 | UndefinedObject | `ifNotNil:` | _notNilBlock | `Block` | Integer 42 | accepted | call-site lowered | unused (_) |  | result: UndefinedObject |
 | UndefinedObject | `ifNotNil:ifNil:` | _notNilBlock | `Block(R)` | Integer 42 | accepted | call-site lowered | unused (_) |  | result: Integer |
-| Array | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at:' on Array |
-| Array | `at:put:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at:put:' on Array |
-| Array | `collect:` | block | `Block(E, R)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'collect:' on Array |
-| Array | `do:` | block | `Block(E, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'do:' on Array |
-| Array | `drop:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'drop:' on Array |
-| Array class | `new:` | elements | `List(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'withAll:' on Array |
-| Array | `select:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'select:' on Array |
-| Array | `sort:` | comparator | `Block(E, E, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'sort:' on Array |
-| Array | `take:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'take:' on Array |
-| Array class | `withAll:` | list | `List(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'withAll:' on Array |
-| Bag | `add:withCount:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>><: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| Bag | `do:` | block | `Block(E, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Bag class | `withAll:` | list | `List(E)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'do:' |
-| Boolean | `and:` | aBlock | `Block(Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| Boolean | `ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
-| Boolean | `ifFalse:ifTrue:` | _falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
-| Boolean | `ifFalse:ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
-| Boolean | `ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
-| Boolean | `ifTrue:ifFalse:` | _trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
-| Boolean | `ifTrue:ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
-| Boolean | `or:` | aBlock | `Block(Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| Boolean | `xor:` | other | `Boolean` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'not' |
-| Collection | `detect:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'detect:' on List |
-| Collection | `detect:ifNone:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'detect:ifNone:' on List |
-| Collection | `do:separatedBy:` | block | `Block(E, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Collection | `do:separatedBy:` | separatorBlock | `Block(Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| Collection | `eachWithIndex:` | block | `Block(E, Integer, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:value:' |
-| Collection | `parallelCollect:` | block | `Block(E, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Collection | `parallelCollect:maxConcurrency:` | block | `Block(E, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Collection | `parallelCollect:maxConcurrency:` | maxConcurrency | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>>>: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| Dictionary | `collect:` | block | `Block(V, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Dictionary | `reject:` | block | `Block(V, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Dictionary | `select:` | block | `Block(V, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| False | `ifFalse:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| False | `ifFalse:ifTrue:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| False | `ifTrue:ifFalse:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | Float | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'timesFromNumber:' |
 | Float | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'plusFromNumber:' |
 | Float | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'minusFromNumber:' |
@@ -432,22 +261,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer | `to:by:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be a number |
 | Integer | `to:by:do:` | step | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval step must be a number |
 | Integer | `to:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be a number |
-| Interval | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>>>=: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| Interval | `do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| List | `++` | other | `List(E)` | Integer 42 | inconsistent | call-site lowered |  | `#runtime_error` | {bad_generator,42} — reason `{#bad_generator, 42}` |
-| List | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at:' on List |
-| List | `detect:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'detect:' on List |
-| List | `detect:ifNone:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'detect:ifNone:' on List |
-| List | `drop:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'drop:' on List |
-| List | `from:to:` | start | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'from:to:' on List |
-| List | `from:to:` | end | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'from:to:' on List |
-| List | `groupBy:` | block | `Block(E, Object)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'groupBy:' on List |
-| List | `join:` | separator | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'join:' on String |
-| List | `partition:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'partition:' on List |
-| List | `sort:` | comparator | `Block(E, E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'sort:' on List |
-| List | `take:` | n | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'take:' on List |
-| List | `withoutDuplicatesBy:` | block | `Block(E, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| List | `zip:` | other | `List` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'zip:' on List |
 | Number | `*` | _other | `Number` | String "bad" | inconsistent | call-site lowered | unused (_) | `#does_not_understand` | String does not understand 'timesFromNumber:' |
 | Number | `+` | _other | `Number` | String "bad" | inconsistent | call-site lowered | unused (_) | `#does_not_understand` | String does not understand 'plusFromNumber:' |
 | Number | `-` | _other | `Number` | String "bad" | inconsistent | call-site lowered | unused (_) | `#does_not_understand` | String does not understand 'minusFromNumber:' |
@@ -460,33 +273,24 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Number | `between:and:` | max | `Number` | String "bad" | inconsistent | callee-reachable |  | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
 | Number | `max:` | other | `Number` | String "bad" | inconsistent | callee-reachable |  | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
 | Number | `min:` | other | `Number` | String "bad" | inconsistent | callee-reachable |  | `#does_not_understand` | String does not understand 'lessThanFromNumber:' |
-| Object | `clearField:` | name | `Symbol` | Integer 42 | inconsistent | call-site lowered |  | `#immutable_value` | Cannot call 'clearField:' on Integer (immutable value) |
-| Object | `error:` | message | `String` | Integer 42 | inconsistent | call-site lowered |  | `#user_error` | 42 |
-| Object | `fieldAt:` | name | `Symbol` | Integer 42 | inconsistent | call-site lowered |  | `#immutable_value` | Cannot call 'fieldAt:' on Integer (immutable value) |
-| Object | `fieldAt:put:` | name | `Symbol` | Integer 42 | inconsistent | callee-reachable |  | `#immutable_value` | Cannot call 'fieldAt:put:' on Integer (immutable value) |
-| Object | `perform:withArguments:` | args | `List` | Integer 42 | inconsistent | call-site lowered |  | `#does_not_understand` | Integer does not understand 'a' |
-| Result | `andThen:` | block | `Block(T, Result(R, E))` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Result class | `fromTuple:` | tuple | `Tuple` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | fromTuple: expected an {ok, Value} or {error, Reason} tuple, got: 42 |
-| Result | `ifOk:ifError:` | okBlock | `Block(T, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Result | `map:` | block | `Block(T, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Result class | `tryDo:` | block | `Block(T)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | tryDo: expected a zero-arity block, got: 42 |
-| Set | `difference:` | other | `Set(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'difference:' on Set |
-| Set | `do:` | block | `Block(E, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'do:' on Set |
-| Set | `fromList:` | list | `List` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromList:' on Set |
-| Set | `intersection:` | other | `Set(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'intersection:' on Set |
-| Set | `isSubsetOf:` | other | `Set(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'isSubsetOf:' on Set |
-| Set class | `new:` | elements | `List(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromList:' on Set |
-| Set | `union:` | other | `Set(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'union:' on Set |
-| Set class | `withAll:` | list | `List(E)` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromList:' on Set |
 | Symbol | `<` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>><: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Symbol | `<=` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>><=: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Symbol | `>` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>>>: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Symbol | `>=` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>>>=: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| True | `ifFalse:ifTrue:` | trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| True | `ifTrue:` | trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| True | `ifTrue:ifFalse:` | trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| Tuple | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at:' on Tuple |
-| Tuple | `unwrapOrElse:` | block | `Block(Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
+| Array | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on Array expects Integer, got String |
+| Array | `at:put:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:put:' on Array expects Integer, got String |
+| Array | `collect:` | block | `Block(E, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'collect:' on Array expects Block, got Integer |
+| Array | `do:` | block | `Block(E, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:' on Array expects Block, got Integer |
+| Array | `drop:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'drop:' on Array expects Integer, got String |
+| Array | `inject:into:` | block | `Block(A, E, A)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'inject:into:' on Array expects Block, got Integer |
+| Array class | `new:` | elements | `List(E)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'new:' on Array class expects List, got Integer |
+| Array | `select:` | block | `Block(E, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'select:' on Array expects Block, got Integer |
+| Array | `sort:` | comparator | `Block(E, E, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'sort:' on Array expects Block, got Integer |
+| Array | `take:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'take:' on Array expects Integer, got String |
+| Array class | `withAll:` | list | `List(E)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on Array class expects List, got Integer |
+| Bag | `add:withCount:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'add:withCount:' on Bag expects Integer, got String |
+| Bag | `do:` | block | `Block(E, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:' on Bag expects Block, got Integer |
+| Bag class | `withAll:` | list | `List(E)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 1 of 'withAll:' on Bag class expects Collection, got Integer |
 | Binary | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on Binary expects Integer, got String |
 | Binary | `byteAt:` | offset | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'byteAt:' on Binary expects Integer, got String |
 | Binary | `concat:` | other | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'concat:' on Binary expects Binary, got Integer |
@@ -502,7 +306,38 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Binary | `part:size:` | offset | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'part:size:' on Binary expects Integer, got String |
 | Binary | `part:size:` | length | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'part:size:' on Binary expects Integer, got String |
 | Binary class | `withAll:` | elements | `List \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on Binary class expects List \| Binary, got … |
+| Block | `valueWithArguments:` | args | `List` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'valueWithArguments:' on Block expects List, got Integer |
+| Block | `whileFalse:` | bodyBlock | `Block(R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'whileFalse:' on Block expects Block, got Integer |
+| Block | `whileTrue:` | bodyBlock | `Block(R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'whileTrue:' on Block expects Block, got Integer |
+| Boolean | `and:` | aBlock | `Block(Boolean)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 1 of 'and:' on True expects Block, got Integer |
+| Boolean | `ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | correct | callee-reachable | unused (_) | `#type_error` | Argument 1 of 'ifFalse:' on False expects Block, got Integer |
+| Boolean | `ifFalse:ifTrue:` | _falseBlock | `Block(R)` | Integer 42 | correct | callee-reachable | unused (_) | `#type_error` | Argument 1 of 'ifFalse:ifTrue:' on False expects Block, got Integer |
+| Boolean | `ifFalse:ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | correct | callee-reachable | unused (_) | `#type_error` | Argument 2 of 'ifFalse:ifTrue:' on True expects Block, got Integer |
+| Boolean | `ifTrue:` | _trueBlock | `Block(R)` | Integer 42 | correct | callee-reachable | unused (_) | `#type_error` | Argument 1 of 'ifTrue:' on True expects Block, got Integer |
+| Boolean | `ifTrue:ifFalse:` | _trueBlock | `Block(R)` | Integer 42 | correct | callee-reachable | unused (_) | `#type_error` | Argument 1 of 'ifTrue:ifFalse:' on True expects Block, got Integer |
+| Boolean | `ifTrue:ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | correct | callee-reachable | unused (_) | `#type_error` | Argument 2 of 'ifTrue:ifFalse:' on False expects Block, got Integer |
+| Boolean | `or:` | aBlock | `Block(Boolean)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 1 of 'or:' on False expects Block, got Integer |
+| Boolean | `xor:` | other | `Boolean` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'xor:' on Boolean expects Boolean, got Integer |
+| Boolean | `xor:` | other | `Boolean` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'xor:' on Boolean expects Boolean, got Integer |
 | Character class | `value:` | codepoint | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'value:' on Character class expects Integer, got String |
+| Collection | `allSatisfy:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'allSatisfy:' on List expects Block, got Integer |
+| Collection | `anySatisfy:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'anySatisfy:' on List expects Block, got Integer |
+| Collection | `collect:` | block | `Block(E, R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'collect:' on List expects Block, got Integer |
+| Collection | `count:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'count:' on List expects Block, got Integer |
+| Collection | `detect:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'detect:' on List expects Block, got Integer |
+| Collection | `detect:ifNone:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'detect:ifNone:' on List expects Block, got Integer |
+| Collection | `do:` | _block | `Block(E, Object)` | Integer 42 | correct | call-site lowered | unused (_) | `#type_error` | Argument 1 of 'do:' on List expects Block, got Integer |
+| Collection | `do:separatedBy:` | block | `Block(E, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:separatedBy:' on Collection expects Block, got Inte… |
+| Collection | `do:separatedBy:` | separatorBlock | `Block(Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'do:separatedBy:' on Collection expects Block, got Inte… |
+| Collection | `eachWithIndex:` | block | `Block(E, Integer, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'eachWithIndex:' on Collection expects Block, got Integ… |
+| Collection | `inject:into:` | block | `Block(A, E, A)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'inject:into:' on List expects Block, got Integer |
+| Collection | `noneSatisfy:` | block | `Block(E, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'noneSatisfy:' on Collection expects Block, got Integer |
+| Collection | `parallelCollect:` | block | `Block(E, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parallelCollect:' on Collection expects Block, got Int… |
+| Collection | `parallelCollect:maxConcurrency:` | block | `Block(E, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parallelCollect:maxConcurrency:' on Collection expects… |
+| Collection | `parallelCollect:maxConcurrency:` | maxConcurrency | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'parallelCollect:maxConcurrency:' on Collection expects… |
+| Collection | `reject:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'reject:' on List expects Block, got Integer |
+| Collection | `select:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'select:' on List expects Block, got Integer |
+| Collection class | `withAll:` | list | `List(E)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 1 of 'withAll:' on Collection class expects Collection, got … |
 | DateTime | `-` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '-' on DateTime expects DateTime, got Integer |
 | DateTime | `<` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<' on DateTime expects DateTime, got Integer |
 | DateTime | `<=` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<=' on DateTime expects DateTime, got Integer |
@@ -536,6 +371,17 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | mi | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 5 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
 | DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | s | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 6 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
 | DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | off | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 7 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
+| Dictionary | `at:ifAbsent:` | block | `Block(T)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'at:ifAbsent:' on Dictionary expects Block, got Integer |
+| Dictionary | `at:ifPresent:` | block | `Block(V, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'at:ifPresent:' on Dictionary expects Block, got Integer |
+| Dictionary | `at:ifPresent:ifAbsent:` | presentBlock | `Block(V, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'at:ifPresent:ifAbsent:' on Dictionary expects Block, g… |
+| Dictionary | `at:ifPresent:ifAbsent:` | absentBlock | `Block(T)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 3 of 'at:ifPresent:ifAbsent:' on Dictionary expects Block, g… |
+| Dictionary | `collect:` | block | `Block(V, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'collect:' on Dictionary expects Block, got Integer |
+| Dictionary | `do:` | block | `Block(V, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:' on Dictionary expects Block, got Integer |
+| Dictionary | `doWithKey:` | block | `Block(K, V, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'doWithKey:' on Dictionary expects Block, got Integer |
+| Dictionary | `keysAndValuesDo:` | block | `Block(K, V, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'keysAndValuesDo:' on Dictionary expects Block, got Int… |
+| Dictionary | `merge:` | other | `Dictionary(K, V)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 1 of 'merge:' on Dictionary expects Dictionary, got Integer |
+| Dictionary | `reject:` | block | `Block(V, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'reject:' on Dictionary expects Block, got Integer |
+| Dictionary | `select:` | block | `Block(V, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'select:' on Dictionary expects Block, got Integer |
 | Digest class | `hmacSha256:key:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'hmacSha256:key:' on Digest class expects Binary, got I… |
 | Digest class | `hmacSha256:key:` | key | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'hmacSha256:key:' on Digest class expects Binary, got I… |
 | Digest class | `hmacSha512:key:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'hmacSha512:key:' on Digest class expects Binary, got I… |
@@ -556,6 +402,9 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Duration class | `milliseconds:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'milliseconds:' on Duration class expects Number, got S… |
 | Duration class | `minutes:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'minutes:' on Duration class expects Number, got String |
 | Duration class | `seconds:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'seconds:' on Duration class expects Number, got String |
+| False | `ifFalse:` | falseBlock | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'ifFalse:' on False expects Block, got Integer |
+| False | `ifFalse:ifTrue:` | falseBlock | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'ifFalse:ifTrue:' on False expects Block, got Integer |
+| False | `ifTrue:ifFalse:` | falseBlock | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'ifTrue:ifFalse:' on False expects Block, got Integer |
 | Float | `**` | other | `Number` | String "bad" | correct | call-site lowered |  | `#type_error` | Argument 1 of '**' on Float expects Number, got String |
 | Float | `atan2:` | other | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'atan2:' on Float expects Number, got String |
 | Float | `raisedTo:` | exponent | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'raisedTo:' on Float expects Number, got String |
@@ -581,10 +430,65 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer | `to:by:do:` | block | `Block(Number, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 3 of 'to:by:do:' on Integer expects Block, got Integer |
 | Integer | `to:do:` | block | `Block(Integer, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'to:do:' on Integer expects Block, got Integer |
 | Integer | `truncateTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'truncateTo:' on Integer expects Number, got String |
+| Interval | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on Interval expects Integer, got String |
+| Interval | `collect:` | block | `Block(Integer, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'collect:' on Interval expects Block, got Integer |
+| Interval | `do:` | block | `Block(Integer, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:' on Interval expects Block, got Integer |
+| Interval | `reject:` | block | `Block(Integer, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'reject:' on Interval expects Block, got Integer |
+| Interval | `select:` | block | `Block(Integer, Boolean)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'select:' on Interval expects Block, got Integer |
 | Json class | `parse:` | jsonString | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parse:' on Json class expects Binary, got Integer |
+| List | `++` | other | `List(E)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '++' on List expects List, got Integer |
+| List | `allSatisfy:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'allSatisfy:' on List expects Block, got Integer |
+| List | `anySatisfy:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'anySatisfy:' on List expects Block, got Integer |
+| List | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on List expects Integer, got String |
+| List | `collect:` | block | `Block(E, R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'collect:' on List expects Block, got Integer |
+| List | `count:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'count:' on List expects Block, got Integer |
+| List | `detect:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'detect:' on List expects Block, got Integer |
+| List | `detect:ifNone:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'detect:ifNone:' on List expects Block, got Integer |
+| List | `do:` | block | `Block(E, Object)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'do:' on List expects Block, got Integer |
+| List | `drop:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'drop:' on List expects Integer, got String |
+| List | `dropWhile:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'dropWhile:' on List expects Block, got Integer |
+| List | `flatMap:` | block | `Block(E, List)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'flatMap:' on List expects Block, got Integer |
+| List | `from:to:` | start | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'from:to:' on List expects Integer, got String |
+| List | `from:to:` | end | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'from:to:' on List expects Integer, got String |
+| List | `groupBy:` | block | `Block(E, Object)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'groupBy:' on List expects Block, got Integer |
+| List | `inject:into:` | block | `Block(A, E, A)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'inject:into:' on List expects Block, got Integer |
+| List | `join:` | separator | `String` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'join:' on List expects String, got Integer |
+| List class | `new:` | elements | `List(E)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 1 of 'new:' on List class expects Collection, got Integer |
+| List | `partition:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'partition:' on List expects Block, got Integer |
+| List | `reject:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'reject:' on List expects Block, got Integer |
+| List | `select:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'select:' on List expects Block, got Integer |
+| List | `sort:` | comparator | `Block(E, E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'sort:' on List expects Block, got Integer |
+| List | `take:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'take:' on List expects Integer, got String |
+| List | `takeWhile:` | block | `Block(E, Boolean)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'takeWhile:' on List expects Block, got Integer |
+| List class | `withAll:` | list | `List(E)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 1 of 'withAll:' on List class expects Collection, got Integer |
+| List | `withoutDuplicatesBy:` | block | `Block(E, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withoutDuplicatesBy:' on List expects Block, got Integ… |
+| List | `zip:` | other | `List` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'zip:' on List expects List, got Integer |
+| Object | `clearField:` | name | `Symbol` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'clearField:' on Integer expects Symbol, got Integer |
+| Object | `error:` | message | `String` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'error:' on Integer expects String, got Integer |
+| Object | `fieldAt:` | name | `Symbol` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'fieldAt:' on Integer expects Symbol, got Integer |
+| Object | `fieldAt:put:` | name | `Symbol` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'fieldAt:put:' on Integer expects Symbol, got Integer |
+| Object | `ifNil:ifNotNil:` | notNilBlock | `Block` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 2 of 'ifNil:ifNotNil:' on Integer expects Block, got Integer |
+| Object | `ifNotNil:` | notNilBlock | `Block` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'ifNotNil:' on Integer expects Block, got Integer |
+| Object | `ifNotNil:ifNil:` | notNilBlock | `Block` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'ifNotNil:ifNil:' on Integer expects Block, got Integer |
+| Object | `perform:` | selector | `Symbol` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'perform:' on Integer expects Symbol, got Integer |
+| Object | `perform:withArguments:` | selector | `Symbol` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'perform:withArguments:' on Integer expects Symbol, got… |
+| Object | `perform:withArguments:` | args | `List` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 2 of 'perform:withArguments:' on Integer expects List, got I… |
 | Regex class | `from:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'from:' on Regex class expects Binary, got Integer |
 | Regex class | `from:options:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'from:options:' on Regex class expects Binary, got Inte… |
 | Regex class | `from:options:` | opts | `List(RegexOption)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'from:options:' on Regex class expects List, got Integer |
+| Result | `andThen:` | block | `Block(T, Result(R, E))` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'andThen:' on Result expects Block, got Integer |
+| Result class | `fromTuple:` | tuple | `Tuple` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromTuple:' on Result class expects Tuple, got Integer |
+| Result | `ifOk:ifError:` | okBlock | `Block(T, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'ifOk:ifError:' on Result expects Block, got Integer |
+| Result | `map:` | block | `Block(T, R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'map:' on Result expects Block, got Integer |
+| Result class | `tryDo:` | block | `Block(T)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'tryDo:' on Result class expects Block, got Integer |
+| Set | `difference:` | other | `Set(E)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'difference:' on Set expects Set, got Integer |
+| Set | `do:` | block | `Block(E, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:' on Set expects Block, got Integer |
+| Set | `fromList:` | list | `List` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromList:' on Set expects List, got Integer |
+| Set | `intersection:` | other | `Set(E)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'intersection:' on Set expects Set, got Integer |
+| Set | `isSubsetOf:` | other | `Set(E)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'isSubsetOf:' on Set expects Set, got Integer |
+| Set class | `new:` | elements | `List(E)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'new:' on Set class expects List, got Integer |
+| Set | `union:` | other | `Set(E)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'union:' on Set expects Set, got Integer |
+| Set class | `withAll:` | list | `List(E)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on Set class expects List, got Integer |
 | String | `++` | other | `String` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '++' on String expects String, got Integer |
 | String | `asIntegerRadix:` | radix | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'asIntegerRadix:' on String expects Integer, got String |
 | String | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on String expects Integer, got String |
@@ -619,6 +523,17 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | String class | `withAll:` | list | `List` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on String class expects List, got Integer |
 | Time class | `monotonic:` | unit | `TimeUnit` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'monotonic:' on Time class expects TimeUnit, got Integer |
 | Time class | `systemTime:` | unit | `TimeUnit` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'systemTime:' on Time class expects TimeUnit, got Integ… |
+| True | `ifFalse:ifTrue:` | trueBlock | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'ifFalse:ifTrue:' on True expects Block, got Integer |
+| True | `ifTrue:` | trueBlock | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'ifTrue:' on True expects Block, got Integer |
+| True | `ifTrue:ifFalse:` | trueBlock | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'ifTrue:ifFalse:' on True expects Block, got Integer |
+| Tuple | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on Tuple expects Integer, got String |
+| Tuple | `do:` | block | `Block(Object, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'do:' on Tuple expects Block, got Integer |
+| Tuple class | `new:` | elements | `List` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'new:' on Tuple class expects List, got Integer |
+| Tuple | `unwrapOrElse:` | block | `Block(Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'unwrapOrElse:' on Tuple expects Block, got Integer |
+| Tuple class | `withAll:` | list | `List` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on Tuple class expects List, got Integer |
+| UndefinedObject | `ifNil:` | nilBlock | `Block(R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'ifNil:' on UndefinedObject expects Block, got Integer |
+| UndefinedObject | `ifNil:ifNotNil:` | nilBlock | `Block(R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'ifNil:ifNotNil:' on UndefinedObject expects Block, got… |
+| UndefinedObject | `ifNotNil:ifNil:` | nilBlock | `Block(R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 2 of 'ifNotNil:ifNil:' on UndefinedObject expects Block, got… |
 | Uuid | `<` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<' on Uuid expects Uuid, got Integer |
 | Uuid | `<=` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<=' on Uuid expects Uuid, got Integer |
 | Uuid | `>` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>' on Uuid expects Uuid, got Integer |
@@ -646,10 +561,10 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | 17 | global handlers | Telemetry |
 | 16 | global announcer | Announcer, SystemAnnouncer |
 | 16 | test framework | TestCase, TestRunner |
+| 15 | internal (not user-callable) | JsonMapping, Object, ProcessNavigation, Result, RetryPolicy |
 | 15 | workspace mutation | Workspace |
 | 14 | VM tracing | Tracing |
 | 12 | console I/O | Console, Transcript, TranscriptStream |
-| 11 | internal (not user-callable) | JsonMapping, ProcessNavigation, Result, RetryPolicy |
 | 11 | timers / processes | Timer |
 | 8 | process messaging | Pid, ReplyTo, TimeoutProxy |
 | 7 | workspace / image access | Beamtalk |

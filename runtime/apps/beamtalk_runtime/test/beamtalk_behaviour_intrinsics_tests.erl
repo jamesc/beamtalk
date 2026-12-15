@@ -1618,16 +1618,18 @@ meta_fast_path_reflection_test_() ->
 %% (`classCanUnderstandFromName/2`) must give one answer, read from the row.
 reflection_agrees_with_row_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        %% A method put on the live class shows in every view.
+        %% A method added to the live class (BT-6239: by reloading its module,
+        %% the effect of an edit) shows in every view.
         ?_test(begin
+            Meta = #{method_info => #{'compiled' => #{arity => 0}}, class_method_info => #{}},
             with_meta_class(
                 'BTAgreeAdded',
                 bt_agree_added_mod,
-                #{method_info => #{'compiled' => #{arity => 0}}, class_method_info => #{}},
+                Meta,
                 #{'compiled' => #{arity => 0}},
                 none,
-                fun(Pid, Obj, Name) ->
-                    ok = beamtalk_object_class:put_method(Pid, 'added', fun(_, _) -> 1 end),
+                fun(_Pid, Obj, Name) ->
+                    ok = reload_with_method(Name, bt_agree_added_mod, Meta, 'added'),
                     assert_instance_agree(Obj, Name, 'added', true),
                     assert_instance_agree(Obj, Name, 'compiled', true),
                     assert_instance_agree(Obj, Name, 'bogus', false)
@@ -1645,7 +1647,7 @@ reflection_agrees_with_row_test_() ->
                 none,
                 fun(Pid, Obj, _Name) ->
                     Meta = beamtalk_class_object:to_meta(Obj),
-                    ok = beamtalk_object_class:put_class_method(Pid, 'gone', fun(_) -> 4 end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'gone', fun(_) -> 4 end),
                     ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, 'gone')),
                     removed = beamtalk_object_class:remove_class_method(Pid, 'gone'),
                     ?assertNot(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, 'gone')),
@@ -1673,23 +1675,20 @@ reflection_agrees_with_row_test_() ->
                 none,
                 fun(Pid, Obj, _Name) ->
                     Meta = beamtalk_class_object:to_meta(Obj),
-                    ok = beamtalk_object_class:put_method(Pid, 'runtimeInst', fun(_, _) -> 1 end),
-                    ok = beamtalk_object_class:put_class_method(Pid, 'runtimeCls', fun(_) -> 2 end),
-                    ok = beamtalk_object_class:put_class_method(Pid, 'shadowed', fun(_) -> 3 end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'runtimeCls', fun(_) ->
+                        2
+                    end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'shadowed', fun(_) -> 3 end),
                     ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, 'inst')),
-                    ?assertNot(
-                        beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, 'runtimeInst')
-                    ),
                     ?assert(
                         beamtalk_behaviour_intrinsics:compiled_includes_selector(Meta, 'shadowed')
                     ),
                     ?assertNot(
                         beamtalk_behaviour_intrinsics:compiled_includes_selector(Meta, 'runtimeCls')
                     ),
-                    %% ... while reflection sees every one of them.
-                    ?assert(
-                        beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, 'runtimeInst')
-                    ),
+                    %% ... while reflection sees every one of them. (BT-6239: the
+                    %% instance-side runtime fun that was part of this check can no
+                    %% longer be put on a module-backed class.)
                     ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, 'runtimeCls'))
                 end
             )
@@ -1703,7 +1702,7 @@ reflection_agrees_with_row_test_() ->
                 #{},
                 none,
                 fun(Pid, Obj, _Name) ->
-                    ok = beamtalk_object_class:put_class_method(Pid, 'built', fun(_) -> 2 end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'built', fun(_) -> 2 end),
                     Meta = beamtalk_class_object:to_meta(Obj),
                     lists:foreach(
                         fun(Sel) ->
@@ -1724,16 +1723,17 @@ reflection_agrees_with_row_test_() ->
                 end
             )
         end),
-        %% A method put on a superclass is understood by the subclass, and is
+        %% A method added to a superclass is understood by the subclass, and is
         %% not one of the subclass's own.
         ?_test(begin
+            ParentMeta = #{method_info => #{}, class_method_info => #{}},
             with_meta_class(
                 'BTAgreeParent',
                 bt_agree_parent_mod,
-                #{method_info => #{}, class_method_info => #{}},
+                ParentMeta,
                 #{},
                 none,
-                fun(ParentPid, _ParentObj, _ParentName) ->
+                fun(_ParentPid, _ParentObj, ParentName) ->
                     with_meta_class(
                         'BTAgreeChild',
                         bt_agree_child_mod,
@@ -1741,8 +1741,8 @@ reflection_agrees_with_row_test_() ->
                         #{},
                         'BTAgreeParent',
                         fun(_ChildPid, ChildObj, ChildName) ->
-                            ok = beamtalk_object_class:put_method(
-                                ParentPid, 'inherited', fun(_, _) -> 3 end
+                            ok = reload_with_method(
+                                ParentName, bt_agree_parent_mod, ParentMeta, 'inherited'
                             ),
                             assert_instance_agree(ChildObj, ChildName, 'inherited', inherited)
                         end
@@ -1770,6 +1770,16 @@ with_meta_class(Name, ModAtom, Meta0, InstanceMethods, Super, Fun) ->
         beamtalk_test_proc:stop(Pid),
         purge_meta_module(MetaMod)
     end.
+
+%% Reload `Name` from a new version of its meta module that also defines `Sel`:
+%% the effect an edit has on a module-backed class.
+reload_with_method(Name, ModAtom, Meta0, Sel) ->
+    MethodInfo = maps:get(method_info, Meta0),
+    load_meta_module(ModAtom, Meta0#{
+        superclass => nil, fields => [], method_info => MethodInfo#{Sel => #{arity => 0}}
+    }),
+    {ok, _} = beamtalk_object_class:update_class(Name, #{module => ModAtom}),
+    ok.
 
 %% `Expected` is true | false (local and understood), or `inherited`
 %% (understood, not local).
@@ -2302,11 +2312,11 @@ object_is_kind_of_test_() ->
                     class = 'BT4065Bottom', class_mod = undefined, pid = self()
                 },
                 ?assert(beamtalk_behaviour_intrinsics:objectIsKindOf(Instance, Grand)),
-                ok = beamtalk_class_metadata:merge_identity(
+                ok = beamtalk_test_class_row:merge_identity(
                     'BT4065Bottom', undefined, undefined, 'Object', undefined
                 ),
                 ?assertNot(beamtalk_behaviour_intrinsics:objectIsKindOf(Instance, Grand)),
-                ok = beamtalk_class_metadata:merge_identity(
+                ok = beamtalk_test_class_row:merge_identity(
                     'BT4065Bottom', undefined, undefined, 'BT4065Grand', undefined
                 ),
                 ?assert(beamtalk_behaviour_intrinsics:objectIsKindOf(Instance, Grand))

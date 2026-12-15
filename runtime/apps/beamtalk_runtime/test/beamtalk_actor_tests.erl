@@ -3820,7 +3820,7 @@ bt4657_wait() ->
     end.
 
 pid_class_name_native_backing_module_test() ->
-    beamtalk_class_registry:ensure_backing_module_index_table(),
+    beamtalk_class_metadata:new(),
     Live = 'Bt4657LiveClass',
     Other = 'Bt4657OtherLiveClass',
     Stale = 'Bt4657StaleClass',
@@ -3837,18 +3837,12 @@ pid_class_name_native_backing_module_test() ->
     register(beamtalk_class_registry_name(Other), OtherPid),
     try
         %% A stale row (class process gone) is ignored.
-        ok = beamtalk_class_registry:record_backing_module_entry(
-            Stale, #{backing_module => Backing}, self()
-        ),
-        ok = beamtalk_class_registry:record_backing_module_entry(
-            Live, #{backing_module => Backing}, LivePid
-        ),
+        ok = beamtalk_test_class_row:put_backing_module(Stale, Backing),
+        ok = beamtalk_test_class_row:put_backing_module(Live, Backing),
         ?assertEqual(Live, beamtalk_actor_registry:pid_class_name(Pid)),
         ?assertEqual(nil, beamtalk_actor_registry:pid_class_name(Helper)),
         %% Two live classes sharing the module are ambiguous.
-        ok = beamtalk_class_registry:record_backing_module_entry(
-            Other, #{backing_module => Backing}, OtherPid
-        ),
+        ok = beamtalk_test_class_row:put_backing_module(Other, Backing),
         ?assertEqual(nil, beamtalk_actor_registry:pid_class_name(Pid)),
         %% BT-4664: the candidates stay visible, and `named:` resolves
         %% through them instead of reporting a non-Beamtalk process.

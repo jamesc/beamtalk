@@ -81,7 +81,7 @@ dispatch_test_() ->
             {"responds_to missing method", fun test_responds_to_missing_method/0},
             {"responds_to nonexistent class", fun test_responds_to_nonexistent_class/0},
             {"responds_to inherited method", fun test_responds_to_inherited_method/0},
-            {"BT-283: dynamic method found after put_method",
+            {"BT-283: dynamic method found after installing a fun",
                 fun test_dynamic_method_responds_to/0},
             {"BT-283: inherited dynamic method found via chain walk",
                 fun test_inherited_responds_to_dynamic_method/0},
@@ -350,34 +350,43 @@ test_responds_to_inherited_method() ->
 %% Test that a dynamically added method is immediately discoverable via responds_to.
 %% ADR 0032 Phase 1: no flattened table invalidation needed — chain walk is always current.
 test_dynamic_method_responds_to() ->
-    ok = beamtalk_test_class:ensure_counter_loaded(),
-
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
-
-    %% Add a new dynamic method
-    TestMethod = fun(_Self, [], State) -> {reply, test_result, State} end,
-    ok = beamtalk_object_class:put_method(CounterPid, testNewDynMethod, TestMethod),
-
-    %% Method is immediately discoverable — chain walk reads current instance_methods
-    ?assert(beamtalk_dispatch:responds_to(testNewDynMethod, 'Counter')).
+    {ok, Pid} = beamtalk_object_class:start_link('BT283Dyn', #{
+        superclass => 'Object', instance_methods => #{}
+    }),
+    try
+        ?assertNot(beamtalk_dispatch:responds_to(testNewDynMethod, 'BT283Dyn')),
+        %% BT-6239: a fun-backed method now enters a class through the
+        %% ClassBuilder reload path, not put_method.
+        TestMethod = fun(_Self, [], State) -> {reply, test_result, State} end,
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, testNewDynMethod, TestMethod),
+        %% Method is immediately discoverable — chain walk reads current instance_methods
+        ?assert(beamtalk_dispatch:responds_to(testNewDynMethod, 'BT283Dyn'))
+    after
+        beamtalk_test_class:stop_graceful('BT283Dyn')
+    end.
 
 %% Test that a method added to a parent class is immediately visible in subclass responds_to.
 %% ADR 0032 Phase 1: chain walk traverses live gen_server state; no broadcast needed.
 test_inherited_responds_to_dynamic_method() ->
-    ok = beamtalk_test_class:ensure_counter_loaded(),
-
-    ActorPid = beamtalk_class_registry:whereis_class('Actor'),
-    ?assertNotEqual(undefined, ActorPid),
-
-    %% Counter shouldn't have this method initially
-    ?assertNot(beamtalk_dispatch:responds_to(inheritedDynTestMethod, 'Counter')),
-
-    %% Add to Actor (parent of Counter)
-    ParentMethod = fun(_Self, [], State) -> {reply, parent_result, State} end,
-    ok = beamtalk_object_class:put_method(ActorPid, inheritedDynTestMethod, ParentMethod),
-
-    %% Chain walk finds it immediately in Actor — no async rebuild required
-    ?assert(beamtalk_dispatch:responds_to(inheritedDynTestMethod, 'Counter')).
+    {ok, ParentPid} = beamtalk_object_class:start_link('BT283Parent', #{
+        superclass => 'Object', instance_methods => #{}
+    }),
+    {ok, _ChildPid} = beamtalk_object_class:start_link('BT283Child', #{
+        superclass => 'BT283Parent', instance_methods => #{}
+    }),
+    try
+        %% The child shouldn't have this method initially
+        ?assertNot(beamtalk_dispatch:responds_to(inheritedDynTestMethod, 'BT283Child')),
+        ParentMethod = fun(_Self, [], State) -> {reply, parent_result, State} end,
+        ok = beamtalk_test_class_row:install_instance_fun(
+            ParentPid, inheritedDynTestMethod, ParentMethod
+        ),
+        %% Chain walk finds it immediately in the parent — no async rebuild required
+        ?assert(beamtalk_dispatch:responds_to(inheritedDynTestMethod, 'BT283Child'))
+    after
+        beamtalk_test_class:stop_graceful('BT283Child'),
+        beamtalk_test_class:stop_graceful('BT283Parent')
+    end.
 
 %% Test that registering a parent class AFTER a child class works correctly.
 %% ADR 0032 Phase 1: chain walk reads the registry at dispatch time, so
@@ -1359,7 +1368,7 @@ test_hot_patch_invalidates_cached_owner() ->
         [{_, _, {owner, Base, _}}] = derived_row({defining_method, Leaf, bt3482DeepMethod}),
         MidPid = beamtalk_class_registry:whereis_class(Mid),
         ?assertNotEqual(undefined, MidPid),
-        ok = beamtalk_object_class:put_method(
+        ok = beamtalk_test_class_row:install_instance_fun(
             MidPid, bt3482DeepMethod, fun(_S, [], St) -> {reply, patched, St} end
         ),
         ?assertEqual(
@@ -1554,7 +1563,7 @@ test_reparent_invalidates_cached_owner() ->
         %% info map, so metadata-less stubs cannot reparent through it; merge
         %% the identity row directly, as the reload path does.
         {ok, LeafMod, LeafSels} = beamtalk_class_metadata:lookup_methods(Leaf),
-        beamtalk_class_metadata:merge_identity(
+        beamtalk_test_class_row:merge_identity(
             Leaf, LeafMod, LeafSels, 'DifOrphanParent', false
         ),
         ?assertEqual(

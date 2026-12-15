@@ -397,3 +397,44 @@ keyed_foldl_receiver_guard_test_() ->
 from_list_like_dictionary_receiver_test() ->
     ?assertEqual(#{a => 1}, beamtalk_collection:from_list_like(#{b => 2}, [{a, 1}])),
     ?assertEqual(#{}, beamtalk_collection:from_list_like(#{b => 2}, [])).
+
+%%% ============================================================================
+%%% List class>>withAll: / new: (BT-6211)
+%%% ============================================================================
+
+list_with_all_answers_a_list_as_is_test() ->
+    ?assertEqual([1, 2], beamtalk_collection:listWithAll([1, 2])),
+    ?assertEqual([1, 2], beamtalk_collection:listNew([1, 2])).
+
+list_factories_reject_a_non_collection_naming_the_selector_test_() ->
+    [
+        {atom_to_list(Selector), fun() ->
+            Message = iolist_to_binary(
+                io_lib:format(
+                    "Argument 1 of '~ts' on List class expects Collection, got Integer",
+                    [Selector]
+                )
+            ),
+            ?assertError(
+                #{
+                    error := #beamtalk_error{
+                        kind = type_error,
+                        class = 'List class',
+                        selector = Selector,
+                        message = {beamtalk_string, Message},
+                        details = #{
+                            argument := 1,
+                            parameter := Param,
+                            expected := 'Collection',
+                            actual := 'Integer'
+                        }
+                    }
+                },
+                Factory(42)
+            )
+        end}
+     || {Selector, Param, Factory} <- [
+            {'withAll:', list, fun beamtalk_collection:listWithAll/1},
+            {'new:', elements, fun beamtalk_collection:listNew/1}
+        ]
+    ].

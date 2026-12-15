@@ -49,9 +49,34 @@ same rule as `max`/`min`.
 %% case conversion, hence camelCase.
 -export([raiseEmpty/2, raiseDetectNotFound/1, raiseIndexOutOfBounds/2]).
 
+%% `List class>>withAll:` / `new:` (BT-6211): identity for any collection, the
+%% ADR 0160 `type_error` for anything else. FFI naming as above.
+-export([listWithAll/1, listNew/1]).
+
 %%% ============================================================================
 %%% Public API
 %%% ============================================================================
+
+-doc """
+`List class>>withAll:`: answers `Elements` as is when it is a collection.
+
+The declared `List(E)` is narrower than the contract: an `Array`, `Interval`
+or `Set` has always been accepted and answered unchanged (ADR 0160 decision
+3), which a generated `List` guard would reject, so the parameter is
+`@unchecked` and this makes the check, in the one wording.
+""".
+-spec listWithAll(term()) -> term().
+listWithAll(Elements) ->
+    require_collection('withAll:', list, Elements).
+
+-doc """
+`List class>>new:`: as `listWithAll/1`, but the error names `new:`, the selector
+the user called. A separate function, not a forward to `withAll:`, so `new:`
+keeps the plain FFI-forward shape that lets it run in the caller.
+""".
+-spec listNew(term()) -> term().
+listNew(Elements) ->
+    require_collection('new:', elements, Elements).
 
 -doc """
 Fold a block over the collection with an accumulator.
@@ -762,4 +787,28 @@ discard_posted(Ref) ->
             discard_posted(Ref)
     after 0 ->
         ok
+    end.
+
+%%% ============================================================================
+%%% Argument checks
+%%% ============================================================================
+
+%% `Elements` when it is a collection, else the ADR 0160 `type_error` for the
+%% first argument of `List class>>Selector`. A list is the common case and
+%% needs no class lookup.
+-spec require_collection(atom(), atom(), term()) -> term().
+require_collection(_Selector, _Param, Elements) when is_list(Elements) ->
+    Elements;
+require_collection(Selector, Param, Elements) ->
+    case
+        beamtalk_class_derived_cache:inherits_from(
+            beamtalk_primitive:class_of(Elements), 'Collection'
+        )
+    of
+        true ->
+            Elements;
+        false ->
+            beamtalk_error:raise_arg_type(
+                'List class', Selector, 1, Param, 'Collection', Elements
+            )
     end.

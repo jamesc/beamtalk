@@ -7,7 +7,7 @@
 EUnit tests for `beamtalk_xref` (ADR 0087 Phase 1).
 
 Covers: insert via register_class/2, query via the four read APIs,
-purge via purge_class/1, per-class generation increments, put_method/4
+purge via purge_class/1, per-class generation increments, purge_method/3
 isolation, and concurrent reader during a write.
 """.
 
@@ -243,16 +243,6 @@ recv_type_propagates_through_senders_of_test_() ->
             [FooSite] = beamtalk_xref:senders_of('foo'),
             ?assertEqual(dynamic, maps:get(recv_type, FooSite))
         end),
-        %% A `put_method/4` single-method patch (the ADR 0082 live-edit path) carries
-        %% the same compile-time-populated `recv_type` through, identically to a
-        %% whole-class `register_class/2`.
-        ?_test(begin
-            [Entry] = typed_xref(),
-            ok = beamtalk_xref:put_method('Runner', false, 'run:', Entry),
-
-            [PingSite] = beamtalk_xref:senders_of('ping'),
-            ?assertEqual('Widget', maps:get(recv_type, PingSite))
-        end),
         ?_test(begin
             ok = beamtalk_xref:register_class('Counter', counter_xref()),
             ok = beamtalk_xref:register_class('Point', point_xref()),
@@ -430,95 +420,9 @@ recv_type_propagates_through_senders_of_test_() ->
             ok = beamtalk_xref:register_class('Counter', counter_xref()),
             ?assertEqual(2, current_gen('Counter')),
 
-            %% put_method is a surgical single-method patch and must NOT
-            %% bump the class generation (Phase 4) — a bump would
-            %% strand the unbumped sibling methods behind the reader's
-            %% current-gen filter. The patched method joins the class's
-            %% current generation, leaving it unchanged at 2.
-            NewEntry = #{
-                class_side => false,
-                selector => 'increment',
-                line => 14,
-                sends => [],
-                references => [],
-                source_status => indexed,
-                provenance => put_method
-            },
-            ok = beamtalk_xref:put_method('Counter', false, 'increment', NewEntry),
-            ?assertEqual(2, current_gen('Counter')),
-
             %% A fresh class starts at gen 1.
             ok = beamtalk_xref:register_class('Point', point_xref()),
             ?assertEqual(1, current_gen('Point'))
-        end),
-        %%====================================================================
-        %% put_method isolation
-        %%====================================================================
-        ?_test(begin
-            ok = beamtalk_xref:register_class('Counter', counter_xref()),
-
-            %% Sanity: the sibling 'value' method is present and 'increment'
-            %% sends '+'.
-            ?assert(lists:member('value', beamtalk_xref:defined_selectors('Counter', false))),
-            ?assertEqual(1, length(beamtalk_xref:senders_of('+'))),
-
-            %% Replace `increment` with a version that sends `-` instead.
-            NewEntry = #{
-                class_side => false,
-                selector => 'increment',
-                line => 14,
-                sends => [
-                    #{selector => '-', line => 17, recv_kind => self_recv}
-                ],
-                references => [
-                    #{class => 'Float', line => 16}
-                ],
-                source_status => indexed,
-                provenance => put_method
-            },
-            ok = beamtalk_xref:put_method('Counter', false, 'increment', NewEntry),
-
-            %% Sibling `value` untouched.
-            ?assert(lists:member('value', beamtalk_xref:defined_selectors('Counter', false))),
-            %% Class-side `new` untouched.
-            ?assertEqual(['new'], beamtalk_xref:defined_selectors('Counter', true)),
-            %% Class-side `basicNew` site preserved (was on `new`, not `increment`).
-            ?assertEqual(1, length(beamtalk_xref:senders_of('basicNew'))),
-
-            %% Old `+` send from `increment` is gone, new `-` send is present.
-            ?assertEqual([], beamtalk_xref:senders_of('+')),
-            MinusSites = beamtalk_xref:senders_of('-'),
-            ?assertEqual(1, length(MinusSites)),
-            [MinusSite] = MinusSites,
-            ?assertEqual('increment', maps:get(method, MinusSite)),
-
-            %% References updated: Integer dropped, Float added.
-            ?assertEqual([], beamtalk_xref:references_to('Integer')),
-            FloatRefs = beamtalk_xref:references_to('Float'),
-            ?assertEqual(1, length(FloatRefs))
-        end),
-        ?_test(begin
-            ok = beamtalk_xref:register_class('Counter', counter_xref()),
-
-            %% Even if the entry omits class_side/selector or has stale
-            %% values, the call args win — the entry is addressed by
-            %% {Class, ClassSide, Selector}.
-            BareEntry = #{
-                line => 20,
-                sends => [#{selector => 'foo', line => 21}],
-                references => [],
-                source_status => indexed,
-                provenance => put_method
-            },
-            ok = beamtalk_xref:put_method('Counter', false, 'value', BareEntry),
-
-            %% The row lands under 'value', not under whatever was in the map.
-            ?assert(lists:member('value', beamtalk_xref:defined_selectors('Counter', false))),
-            FooSites = beamtalk_xref:senders_of('foo'),
-            ?assertEqual(1, length(FooSites)),
-            [FooSite] = FooSites,
-            ?assertEqual('value', maps:get(method, FooSite)),
-            ?assertEqual(false, maps:get(class_side, FooSite))
         end),
         %%====================================================================
         %% method_info reads — current generation wins on stale bag rows
@@ -726,28 +630,6 @@ recv_type_propagates_through_senders_of_test_() ->
             %% The view is still complete after the sweep.
             ?assertEqual(1, length(beamtalk_xref:senders_of('+'))),
             ?assert(lists:member('value', beamtalk_xref:defined_selectors('Counter', false)))
-        end),
-        %% A never-registered class patched via put_method/4 establishes generation 1
-        %% and the patched method is immediately visible through the read path — the
-        %% reader's current-gen filter must not hide it.
-        ?_test(begin
-            Entry = #{
-                class_side => false,
-                selector => 'ping',
-                line => 3,
-                sends => [#{selector => 'pong', line => 4, recv_kind => self_recv}],
-                references => [#{class => 'Boolean', line => 5}],
-                source_status => indexed,
-                provenance => put_method
-            },
-            ok = beamtalk_xref:put_method('Fresh', false, 'ping', Entry),
-
-            ?assertEqual(1, current_gen('Fresh')),
-            ?assert(lists:member('ping', beamtalk_xref:defined_selectors('Fresh', false))),
-            ?assertEqual([{'Fresh', false}], beamtalk_xref:implementors_of('ping')),
-            ?assertEqual(1, length(beamtalk_xref:senders_of('pong'))),
-            ?assertEqual(1, length(beamtalk_xref:references_to('Boolean'))),
-            #{owner := 'Fresh'} = beamtalk_xref:method_info('Fresh', false, 'ping')
         end),
         %%====================================================================
         %% callers_of_native_module/1
@@ -1102,14 +984,14 @@ build_method_entry_sourceless_test_() ->
             %% A sourceless (`unindexed_runtime_fun`) entry carries empty sends
             %% and references, regardless of whether the compiler app is loaded.
             Entry = beamtalk_xref:build_method_entry(
-                false, 'doubled', <<>>, unindexed_runtime_fun, put_method
+                false, 'doubled', <<>>, unindexed_runtime_fun, class_builder
             ),
             ?assertEqual(false, maps:get(class_side, Entry)),
             ?assertEqual('doubled', maps:get(selector, Entry)),
             ?assertEqual([], maps:get(sends, Entry)),
             ?assertEqual([], maps:get(references, Entry)),
             ?assertEqual(unindexed_runtime_fun, maps:get(source_status, Entry)),
-            ?assertEqual(put_method, maps:get(provenance, Entry))
+            ?assertEqual(class_builder, maps:get(provenance, Entry))
         end)
     ].
 
@@ -1120,13 +1002,13 @@ build_method_entry_indexed_shape_test_() ->
             %% compiler app is present the sends are parsed from source; when it
             %% is absent the call degrades to empty sends rather than failing.
             Entry = beamtalk_xref:build_method_entry(
-                true, 'increment', <<"increment => self count + 1">>, indexed, put_method
+                true, 'increment', <<"increment => self count + 1">>, indexed, class_builder
             ),
             ?assertEqual(true, maps:get(class_side, Entry)),
             ?assertEqual('increment', maps:get(selector, Entry)),
             ?assertEqual(1, maps:get(line, Entry)),
             ?assertEqual(indexed, maps:get(source_status, Entry)),
-            ?assertEqual(put_method, maps:get(provenance, Entry)),
+            ?assertEqual(class_builder, maps:get(provenance, Entry)),
             ?assert(is_list(maps:get(sends, Entry))),
             ?assertEqual([], maps:get(references, Entry))
         end)
@@ -1685,14 +1567,14 @@ bt3218_cleanup(Pid) ->
 bt3218_hierarchy_setup() ->
     lists:foreach(
         fun({Name, Super}) ->
-            ok = beamtalk_class_metadata:insert(Name, undefined, undefined, Super, undefined)
+            ok = beamtalk_test_class_row:insert(Name, undefined, undefined, Super, undefined)
         end,
         bt3218_hierarchy_classes()
     ).
 
 bt3218_hierarchy_cleanup() ->
     lists:foreach(
-        fun({Name, _Super}) -> beamtalk_class_metadata:delete(Name) end,
+        fun({Name, _Super}) -> beamtalk_test_class_row:delete(Name) end,
         bt3218_hierarchy_classes()
     ).
 
@@ -2148,13 +2030,13 @@ composed_recv_type_test_() ->
         fun() ->
             Pid = setup(),
             bt3218_hierarchy_setup(),
-            ok = beamtalk_class_metadata:insert(
+            ok = beamtalk_test_class_row:insert(
                 'Bt3215Standalone', undefined, undefined, none, undefined
             ),
             Pid
         end,
         fun(Pid) ->
-            beamtalk_class_metadata:delete('Bt3215Standalone'),
+            beamtalk_test_class_row:delete('Bt3215Standalone'),
             bt3218_hierarchy_cleanup(),
             cleanup(Pid)
         end,

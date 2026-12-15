@@ -183,9 +183,9 @@ errors_match() ->
         %% Listing the selectors as process-bound sends the same sends
         %% through the class process (a runtime-fun shadow no longer does:
         %% ADR 0153 §5, BT-5161).
-        ok = beamtalk_class_metadata:put_process_bound_selectors(
-            'Bt4300Errors', [testSelf | Selectors]
-        ),
+        ok = beamtalk_test_class_row:put_facts('Bt4300Errors', #{
+            process_bound_selectors => [testSelf | Selectors]
+        }),
         ?assertEqual(Pid, send(Pid, testSelf, [])),
         ?assertEqual(InCaller, [outcome(Pid, S) || S <- Selectors])
     end).
@@ -388,7 +388,7 @@ runtime_fun_test_() ->
                     {?BT_CLASS_OBJECT_TAG, _, _},
                     beamtalk_class_shadow_flags:static_call_key_value(Key)
                 ),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Pid, testSelf, fun(_Self) -> {from_fun, self()} end
                 ),
                 %% The fun answers, in the caller.
@@ -413,7 +413,7 @@ runtime_fun_test_() ->
                 Self = self(),
                 Looper = spawn_link(fun() -> loop_until_fun(Pid, Self, 0) end),
                 ?awaitMessage({looping, Looper}),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Pid, testSelf, fun(_Self) -> {from_fun, self()} end
                 ),
                 %% Every send after the first that saw the fun sees it too,
@@ -568,15 +568,15 @@ static_guard_test_() ->
             Parent = 'Bt4301UnpubParent',
             Leaf = 'Bt4301UnpubLeaf',
             beamtalk_class_metadata:new(),
-            ok = beamtalk_class_metadata:insert(Parent, undefined, [], 'Object', false),
-            ok = beamtalk_class_metadata:insert(Leaf, undefined, [], Parent, false),
+            ok = beamtalk_test_class_row:insert(Parent, undefined, [], 'Object', false),
+            ok = beamtalk_test_class_row:insert(Leaf, undefined, [], Parent, false),
             try
                 ?assert(beamtalk_class_shadow_flags:direct_call_ok(tag(Leaf), Leaf)),
-                ok = beamtalk_class_metadata:delete(Parent),
+                ok = beamtalk_test_class_row:delete(Parent),
                 ?assert(beamtalk_class_shadow_flags:direct_call_ok(tag(Leaf), Leaf))
             after
-                beamtalk_class_metadata:delete(Leaf),
-                beamtalk_class_metadata:delete(Parent)
+                beamtalk_test_class_row:delete(Leaf),
+                beamtalk_test_class_row:delete(Parent)
             end
         end},
         {"a legacy direct_class_methods meta key is never read", fun() ->
@@ -615,8 +615,8 @@ invalidation_test_() ->
                 Leaf = 'Bt4301RaceLeaf',
                 LeafTag = tag(Leaf),
                 beamtalk_class_metadata:new(),
-                ok = beamtalk_class_metadata:insert(Base, undefined, [], 'Object', false),
-                ok = beamtalk_class_metadata:insert(Leaf, undefined, [], Base, false),
+                ok = beamtalk_test_class_row:insert(Base, undefined, [], 'Object', false),
+                ok = beamtalk_test_class_row:insert(Leaf, undefined, [], Base, false),
                 _ = persistent_term:erase(LeafTag),
                 Self = self(),
                 %% The install: under Leaf's lock, having derived `true` from
@@ -651,8 +651,8 @@ invalidation_test_() ->
                 after
                     exit(Installer, kill),
                     exit(Writer, kill),
-                    beamtalk_class_metadata:delete(Leaf),
-                    beamtalk_class_metadata:delete(Base),
+                    beamtalk_test_class_row:delete(Leaf),
+                    beamtalk_test_class_row:delete(Base),
                     persistent_term:erase(LeafTag)
                 end
             end},
@@ -669,8 +669,8 @@ invalidation_test_() ->
             Leaf = 'Bt4301DelLeaf',
             LeafTag = tag(Leaf),
             beamtalk_class_metadata:new(),
-            ok = beamtalk_class_metadata:insert(Base, undefined, [], 'Object', false),
-            ok = beamtalk_class_metadata:insert(Leaf, undefined, [], Base, false),
+            ok = beamtalk_test_class_row:insert(Base, undefined, [], 'Object', false),
+            ok = beamtalk_test_class_row:insert(Leaf, undefined, [], Base, false),
             _ = persistent_term:erase(LeafTag),
             Self = self(),
             Installer = spawn(fun() ->
@@ -683,7 +683,7 @@ invalidation_test_() ->
             end),
             ?awaitMessage(derived),
             Writer = spawn(fun() ->
-                ok = beamtalk_class_metadata:delete(Base),
+                ok = beamtalk_test_class_row:delete(Base),
                 Self ! {deleted, self()}
             end),
             try
@@ -693,28 +693,9 @@ invalidation_test_() ->
             after
                 exit(Installer, kill),
                 exit(Writer, kill),
-                beamtalk_class_metadata:delete(Leaf),
+                beamtalk_test_class_row:delete(Leaf),
                 persistent_term:erase(LeafTag)
             end
-        end},
-        {"put_process_bound_selectors drops derived facts only on a change", fun() ->
-            with_class('Bt4300Bound2', none, fun(Pid) ->
-                Key = {Pid, testSelf},
-                Miss = fun() -> {nocache, miss} end,
-                ?assertEqual(self(), send(Pid, testSelf, [])),
-                ?assertMatch(
-                    {owner, _, _, _, _, _, _, _}, beamtalk_class_derived_cache:fetch(Key, Miss)
-                ),
-                ok = beamtalk_class_metadata:put_process_bound_selectors(
-                    'Bt4300Bound2', maps:get(process_bound_class_selectors, ?META)
-                ),
-                ?assertMatch(
-                    {owner, _, _, _, _, _, _, _}, beamtalk_class_derived_cache:fetch(Key, Miss)
-                ),
-                ok = beamtalk_class_metadata:put_process_bound_selectors('Bt4300Bound2', [testSelf]),
-                ?assertEqual(miss, beamtalk_class_derived_cache:fetch(Key, Miss)),
-                ?assertEqual(Pid, send(Pid, testSelf, []))
-            end)
         end}
     ]}.
 
@@ -770,7 +751,7 @@ class_in_variable_test_() ->
                     ),
                     %% A shadowed definer: the derived flag misses, readiness and
                     %% the raw flag are read once each, then the fun store.
-                    ok = beamtalk_object_class:put_class_method(
+                    ok = beamtalk_test_class_row:install_class_fun(
                         RootPid, testSelf, fun(_Self) -> from_fun end
                     ),
                     ?assertEqual(
@@ -799,7 +780,7 @@ class_in_variable_test_() ->
                             tag('Bt5267ShadowRoot'), 'Bt5267ShadowRoot'
                         )
                     ),
-                    ok = beamtalk_object_class:put_class_method(
+                    ok = beamtalk_test_class_row:install_class_fun(
                         RootPid, testSelf, fun(_Self) -> {from_fun, self()} end
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
@@ -815,7 +796,7 @@ class_in_variable_test_() ->
                     'Bt5267RemoveLeaf', class_info('Bt5267RemoveRoot', #{})
                 ),
                 try
-                    ok = beamtalk_object_class:put_class_method(
+                    ok = beamtalk_test_class_row:install_class_fun(
                         RootPid, testSelf, fun(_Self) -> {from_fun, self()} end
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),

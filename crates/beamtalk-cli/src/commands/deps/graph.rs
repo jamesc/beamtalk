@@ -943,7 +943,6 @@ mod tests {
     use crate::commands::test_support::run_git;
     use crate::commands::util::to_forward_slash;
     use std::fs;
-    use std::process::Command;
     use tempfile::TempDir;
 
     #[test]
@@ -1651,15 +1650,6 @@ dep_pkg = {{ path = "{dep_str}" }}"#
         }
         let url = format!("file://{path_str}");
         (dir, url, sha)
-    }
-
-    fn get_git_sha(dir: &std::path::Path) -> String {
-        let output = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
     /// Commit `beamtalk.toml` for `pkg_name` into the (already `git init`ed)

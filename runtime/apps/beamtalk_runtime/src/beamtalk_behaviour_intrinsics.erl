@@ -721,10 +721,10 @@ classIncludesSelector(Self, Selector) ->
 %% method to recompile away. The answer is the row (a selector the class no longer
 %% lists is not compiled, whatever a stale module meta says) narrowed to what the
 %% module's `__beamtalk_meta/0` lists. A class with no meta (ClassBuilder) differs
-%% by side. Class side: a runtime fun (ADR 0084 `put_class_method`) is the only way
+%% by side. Class side: a runtime fun (ADR 0084, a ClassBuilder `classMethods:` fun) is the only way
 %% in and has no source, so the answer is the row minus runtime funs. Instance
 %% side: there is no meta to narrow by, so every selector the row lists counts,
-%% runtime funs (`put_method`) included.
+%% ClassBuilder runtime funs included.
 -spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
 compiled_includes_selector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
     lists:member(Selector, row_fact(class_selectors, ClassPid)) andalso
@@ -1218,7 +1218,7 @@ The class gen_server stores `none` internally; we return `nil` for Beamtalk.
 -spec classDoc(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classDoc(Self) ->
     ClassPid = beamtalk_class_object:pid(Self),
-    case class_doc(ClassPid) of
+    case beamtalk_object_class_read:class_doc_safe(ClassPid) of
         %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
         none -> nil;
         nil -> nil;
@@ -1226,25 +1226,6 @@ classDoc(Self) ->
         %% to a String at the read boundary.
         {beamtalk_string, _} = Tagged -> Tagged;
         Doc when is_binary(Doc) -> beamtalk_primitive:string_from_binary(Doc)
-    end.
-
-%% BT-4262: the class doc from its published metadata row (no message to the
-%% class, so it answers from inside the class's own process and while the
-%% class waits on another one), falling back to asking the class process for
-%% a class that has not published it, or on another node (whose doc this
-%% node's metadata does not hold).
--spec class_doc(pid()) -> term().
-class_doc(ClassPid) when node(ClassPid) =/= node() ->
-    gen_server:call(ClassPid, get_doc);
-class_doc(ClassPid) ->
-    case beamtalk_object_class_read:class_name_safe(ClassPid) of
-        undefined ->
-            gen_server:call(ClassPid, get_doc);
-        ClassName ->
-            case beamtalk_class_metadata:lookup_class_doc(ClassName) of
-                {ok, Doc} -> Doc;
-                not_found -> gen_server:call(ClassPid, get_doc)
-            end
     end.
 
 -doc """

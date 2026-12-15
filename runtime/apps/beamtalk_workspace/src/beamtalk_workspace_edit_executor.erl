@@ -46,8 +46,8 @@ body returns, raises, or the process dies. It waits at most
 `class_process_edit_deadline_ms` (4500 ms) unless it sets `wait`, because the
 running edit may be calling it. An edit of its own class is refused at
 once with a structured `load_error` that raises. With no executor running (a unit
-test, or a node without the workspace supervisor) the edit runs through
-`beamtalk_workspace_install_job:run/1`, which runs it in the caller or in a job.
+test, or a node without the workspace supervisor) the edit runs inline in the
+caller.
 
 **Restart gap.** While the executor is not registered but the job supervisor
 runs (the executor crashed and is being restarted), `run/2` waits up to two
@@ -76,13 +76,11 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
 -type wait() :: infinity | {deadline, pos_integer()} | no_wait.
 -type edit() :: #{
     keys := [binary() | atom() | string()],
-    author => {binary(), human | agent},
     wait => wait()
 }.
-%% What `Fun` is called with: the edit with `keys` normalised and `wait` filled in.
+%% The edit as the executor holds it: `keys` normalised and `wait` filled in.
 -type edit_ctx() :: #{
     keys := [binary()],
-    author => {binary(), human | agent},
     wait := wait()
 }.
 
@@ -112,7 +110,7 @@ start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
 -doc """
-Run `Fun(Ctx)` as one edit: after every edit submitted before it, in an install
+Run `Fun()` as one edit: after every edit submitted before it, in an install
 job, answering `{ok, Result}`. What `Fun` raises is raised again in the caller,
 as is a job that died without answering (memory bound, deadline, killed).
 `{error, #beamtalk_error{}}` is a refusal where nothing ran: the `wait` was
@@ -126,17 +124,19 @@ whether the edit started is not known, and a started edit still finishes.
 or strings). They are for the queue's refusal message, for logging and for the
 own-class rule above; they lock nothing.
 """.
--spec run(edit(), fun((edit_ctx()) -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
+-spec run(edit(), fun(() -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
 run(Edit, Fun) ->
     Ctx = context(Edit),
     ok = beamtalk_workspace_install_job:refuse_own_class(maps:get(keys, Ctx)),
     case beamtalk_workspace_install_job:in_edit() of
         true ->
-            {ok, Fun(Ctx)};
+            {ok, Fun()};
         false ->
             case executor() of
                 undefined ->
-                    {ok, beamtalk_workspace_install_job:run(fun() -> Fun(Ctx) end)};
+                    %% No job supervisor either (a unit test, or a node without the
+                    %% workspace supervisor): nothing to hand the edit to.
+                    {ok, Fun()};
                 restarting ->
                     {error, stopped_error(Ctx)};
                 Executor ->
@@ -178,9 +178,9 @@ context(#{keys := Keys} = Edit) ->
         wait => maps:get(wait, Edit, infinity)
     }.
 
--spec submit(pid(), edit_ctx(), fun((edit_ctx()) -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
+-spec submit(pid(), edit_ctx(), fun(() -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
 submit(Executor, Ctx, Fun) ->
-    Job = beamtalk_workspace_install_job:new_job(fun() -> Fun(Ctx) end),
+    Job = beamtalk_workspace_install_job:new_job(Fun),
     %% Before the executor hears of it, so an interrupt that arrives while the
     %% edit waits already finds it and cancels it.
     ok = beamtalk_workspace_install_job:track_caller(self()),
@@ -262,7 +262,7 @@ class_process_ctx(Edit, Ctx) ->
 %% A class process runs its edit itself, holding the executor's slot (see the
 %% module doc). The body is `Fun` called here; the slot is released after it, and
 %% by the executor if this process dies first.
--spec run_in_slot(pid(), edit_ctx(), fun((edit_ctx()) -> T)) ->
+-spec run_in_slot(pid(), edit_ctx(), fun(() -> T)) ->
     {ok, T} | {error, #beamtalk_error{}}.
 run_in_slot(Executor, Ctx, Fun) ->
     Answer =
@@ -275,7 +275,7 @@ run_in_slot(Executor, Ctx, Fun) ->
         granted ->
             ok = beamtalk_workspace_install_job:mark_edit(),
             try
-                {ok, Fun(Ctx)}
+                {ok, Fun()}
             after
                 ok = beamtalk_workspace_install_job:unmark_edit(),
                 gen_server:cast(Executor, {release, self()})

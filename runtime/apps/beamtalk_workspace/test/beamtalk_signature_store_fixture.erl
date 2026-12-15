@@ -10,7 +10,7 @@ Static `__beamtalk_meta/0` fixture for `beamtalk_workspace_signature_store_tests
 Hand-written to match the exact shape the Rust codegen emits for
 `method_info`/`class_method_info` entries (`meta_method_info_map` in
 `crates/beamtalk-core/src/codegen/core_erlang/gen_server/methods.rs`), so a
-test registering this module via `beamtalk_class_metadata:insert/4` exercises
+test registering this module via `beamtalk_test_class_row:insert/5` exercises
 `beamtalk_workspace_signature_store:seed_from_meta/3` against a realistic
 never-patched original signature — the fallback case a compile-response
 capture never touches.
