@@ -1402,6 +1402,38 @@ fn is_one_token(expr: &Expression) -> bool {
     matches!(expr, Expression::Literal(..) | Expression::Identifier(..))
 }
 
+/// The parameter prefix of a block: `:x :y | ` (nothing without parameters).
+/// With `opener_comment`, the `|` is not followed by a space: the comment
+/// after it brings its own two-space gap (BT-6310).
+fn block_params_doc(
+    block: &Block,
+    param_gaps: &[Option<GapComments>],
+    bar_gap: Option<&GapComments>,
+    opener_comment: bool,
+) -> Document<'static> {
+    if block.parameters.is_empty() {
+        return nil();
+    }
+    let mut p: Vec<Document<'static>> = Vec::new();
+    for (i, (param, gap)) in block.parameters.iter().zip(param_gaps).enumerate() {
+        match gap {
+            Some(gap) => p.push(nest(2, gap_break(gap))),
+            None if i > 0 => p.push(Document::Str(" ")),
+            None => {}
+        }
+        p.push(unparse_block_parameter(param));
+    }
+    match bar_gap {
+        Some(gap) => {
+            p.push(nest(2, gap_break(gap)));
+            p.push(Document::Str("| "));
+        }
+        None if opener_comment => p.push(Document::Str(" |")),
+        None => p.push(Document::Str(" | ")),
+    }
+    concat(p)
+}
+
 fn block_shape(block: &Block) -> BlockShape {
     // Comments between the parameters and the `|`, and before the `]`
     // (BT-5183). Either forces the block onto several lines.
@@ -1413,74 +1445,60 @@ fn block_shape(block: &Block) -> BlockShape {
         .map(|param| gap_comments(param.span.start(), GapSlot::BeforeBlockParam))
         .collect();
 
-    // Build the parameter prefix: `:x :y | ` (if any)
-    let params_doc: Document<'static> = if block.parameters.is_empty() {
-        nil()
+    // BT-6310: under `next`, a comment on the line of the `[` (or the `|`)
+    // stays there. The AST also holds it as the first statement's leading
+    // comment, so that statement is printed without those comments.
+    let opener = if layout() == Layout::Next {
+        gap_comments(block.span.start(), GapSlot::AfterBlockOpen)
     } else {
-        let mut p: Vec<Document<'static>> = Vec::new();
-        for (i, (param, gap)) in block.parameters.iter().zip(&param_gaps).enumerate() {
-            match gap {
-                Some(gap) => p.push(nest(2, gap_break(gap))),
-                None if i > 0 => p.push(Document::Str(" ")),
-                None => {}
-            }
-            p.push(unparse_block_parameter(param));
-        }
-        match &bar_gap {
-            Some(gap) => {
-                p.push(nest(2, gap_break(gap)));
-                p.push(Document::Str("| "));
-            }
-            None => p.push(Document::Str(" | ")),
-        }
-        concat(p)
+        None
     };
-    let open = docvec!["[", params_doc.clone()];
+    let trimmed_body: Vec<ExpressionStatement>;
+    let body: &[ExpressionStatement] = match &opener {
+        Some(gap) if !block.body.is_empty() => {
+            let mut stmts = block.body.clone();
+            let kept = stmts[0].comments.leading.split_off(gap.same_line.len());
+            stmts[0].comments.leading = kept;
+            trimmed_body = stmts;
+            &trimmed_body
+        }
+        _ => &block.body,
+    };
 
-    if bar_gap.is_some() || close_gap.is_some() || param_gaps.iter().any(Option::is_some) {
+    let params_doc = block_params_doc(block, &param_gaps, bar_gap.as_ref(), opener.is_some());
+    let mut open = docvec!["[", params_doc.clone()];
+    if let Some(gap) = &opener {
+        for comment in &gap.same_line {
+            open = docvec![open, "  ", unparse_comment(comment)];
+        }
+    }
+
+    if bar_gap.is_some()
+        || close_gap.is_some()
+        || param_gaps.iter().any(Option::is_some)
+        || opener.is_some()
+    {
         return BlockShape::Forced {
             open,
             inner: unparse_block_broken_inner(
                 !block.parameters.is_empty(),
-                &block.body,
+                body,
                 close_gap.as_ref(),
             ),
         };
     }
 
-    match block.body.as_slice() {
+    match body {
         // Empty block: `[]`
         [] => BlockShape::Inline(docvec!["[", params_doc, "]"]),
 
         // Multi-statement block: always break, statements separated by newlines.
         // Newlines act as statement separators — no `.` needed.
         // Closed bracket goes on its own line.
-        stmts if stmts.len() > 1 => {
-            let mut body_docs: Vec<Document<'static>> = Vec::new();
-            for (i, stmt) in stmts.iter().enumerate() {
-                if i > 0 {
-                    // Emit an extra blank line if present in source
-                    if stmt.preceding_blank_line {
-                        body_docs.push(line());
-                    }
-                    body_docs.push(line());
-                }
-                // Leading comments
-                body_docs.extend(unparse_comment_attachment_leading(&stmt.comments));
-                // Expression
-                body_docs.push(unparse_expression(&stmt.expression));
-                // Trailing comment (on the same line)
-                if let Some(trail) = &stmt.comments.trailing {
-                    body_docs.push(Document::Str("  "));
-                    body_docs.push(unparse_comment(trail));
-                }
-            }
-            let body = concat(body_docs);
-            BlockShape::Forced {
-                open,
-                inner: docvec![line(), body],
-            }
-        }
+        stmts if stmts.len() > 1 => BlockShape::Forced {
+            open,
+            inner: unparse_block_broken_inner(false, stmts, None),
+        },
 
         // Single-statement block with a trailing LINE comment must break:
         // rendering `[stmt // comment]` inline would put `]` inside the comment.
@@ -2142,7 +2160,11 @@ fn unparse_commented_literal(
             body.push(doc);
         }
         if let Some(trailing) = slot.and_then(|s| s.trailing.as_ref()) {
-            body.push(Document::Str(" "));
+            // One trailing-comment gap, two spaces, under `next` (BT-6310).
+            body.push(Document::Str(match layout() {
+                Layout::Current => " ",
+                Layout::Next => "  ",
+            }));
             body.push(unparse_comment(trailing));
         }
     }

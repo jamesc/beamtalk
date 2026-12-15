@@ -735,11 +735,21 @@ impl Parser {
                 || self.is_at_late_state_or_field_keyword()
             {
                 if let Some(mut state_decl) = self.parse_state_declaration() {
+                    // `apply_to` replaces a comment-less attachment with the
+                    // pending one, whose blank-line flag is `false` when there
+                    // was no `@expect`; the declaration's own flag is the one
+                    // that says whether a blank line separated it from the
+                    // declaration before it (BT-6310).
+                    let own_blank_line = state_decl.comments.leading_blank_line;
+                    let had_expect = pending.expect.is_some();
                     pending.apply_to(
                         &mut state_decl.expect,
                         &mut state_decl.doc_comment,
                         &mut state_decl.comments,
                     );
+                    if !had_expect {
+                        state_decl.comments.leading_blank_line = own_blank_line;
+                    }
                     state.push(state_decl);
                 }
             }
