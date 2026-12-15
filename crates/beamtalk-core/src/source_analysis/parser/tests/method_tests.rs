@@ -1591,4 +1591,10 @@ fn missing_param_name_is_not_read_as_single_colon_type() {
         diags.iter().all(|d| !d.message.contains("Use `::`")),
         "{diags:?}"
     );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("Expected parameter name after keyword")),
+        "{diags:?}"
+    );
 }
