@@ -30,7 +30,7 @@ impl Parser {
         // `current_method_header_indent`'s doc comment).
         let header_indent = self.current_token().indentation_after_newline();
         let doc_comment = self.collect_doc_comment();
-        let comments = self.collect_comment_attachment();
+        let mut comments = self.collect_comment_attachment();
         let mut method_is_sealed = false;
         let mut method_is_internal = false;
         let mut method_is_class = false;
@@ -75,6 +75,11 @@ impl Parser {
             self.error("Expected '=>' after method selector");
             return None;
         }
+
+        // A `//` comment on the `=>` line (`foo =>  // why`) rides on the
+        // arrow's trailing trivia, which no statement collector reads. Keep it
+        // as the method's own trailing comment (BT-6302).
+        comments.trailing = self.collect_trailing_comment();
 
         // Parse method body
         self.in_method_body = true;
@@ -473,6 +478,7 @@ impl Parser {
                 // Cast terminator — mark the last expression as a cast if it's a MessageSend.
                 // If the expression is not a MessageSend (e.g. `x := foo bar!`), emit an error.
                 self.apply_cast_terminator(body.last_mut().map(|s| &mut s.expression));
+                self.take_terminator_comment(body.last_mut());
                 // Check if next token starts a new method/state/class (same as period)
                 if self.is_at_member_boundary() {
                     break;

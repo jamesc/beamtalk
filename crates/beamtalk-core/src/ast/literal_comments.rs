@@ -106,6 +106,9 @@ pub enum GapSlot {
     /// Between a `match:`/`matchExhaustive:` receiver and the keyword (the
     /// AST keeps no span for the keyword): anchored at the receiver's end.
     BeforeMatch,
+    /// On the line of a match's `[`, before the first arm (BT-6302):
+    /// anchored at the receiver's end, like [`Self::BeforeMatch`].
+    AfterMatchOpen,
     /// After a match arm's body (and its `;`), and for the last arm before
     /// the `]`: anchored at the arm body's end.
     AfterMatchArm,

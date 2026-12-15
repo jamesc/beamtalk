@@ -1806,6 +1806,7 @@ impl Parser {
                 // Cast terminator — mark the last expression as a cast if it's a MessageSend.
                 // If the expression is not a MessageSend (e.g. `x := foo bar!`), emit an error.
                 self.apply_cast_terminator(body.last_mut().map(|s| &mut s.expression));
+                self.take_terminator_comment(body.last_mut());
                 // Continue (same as period)
             } else if !self.is_at_end()
                 && !self.check(&TokenKind::RightBracket)
@@ -1932,6 +1933,15 @@ impl Parser {
         let bracket_start = self
             .expect(&TokenKind::LeftBracket, "Expected '[' after match:")
             .map_or_else(|| self.current_token().span(), |t: Token| t.span());
+
+        // A comment on the line of the `[` (`x match: [ // c`) is the `[`
+        // token's trailing trivia; the own-line comments before the first arm
+        // are that arm's (BT-6302).
+        let open_gap = GapComments {
+            same_line: self.gap_before_current().same_line,
+            ..GapComments::default()
+        };
+        self.record_gap(receiver.span().end(), GapSlot::AfterMatchOpen, open_gap);
 
         let mut arms = Vec::new();
 

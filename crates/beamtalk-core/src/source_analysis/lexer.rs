@@ -608,7 +608,15 @@ impl<'src> Lexer<'src> {
 
         // Collect trailing trivia (whitespace on same line, up to newline)
         self.collect_trailing_trivia();
-        let trailing_trivia = std::mem::take(&mut self.pending_trivia);
+        let mut trailing_trivia = std::mem::take(&mut self.pending_trivia);
+
+        // An interpolated string was lexed into a run of tokens, `kind` the
+        // first; the trivia just collected follows the *last* one (`StringEnd`),
+        // which is where the parser reads an end-of-line comment (BT-6302).
+        // The first token, whose own end is mid-string, keeps none.
+        if let Some(last) = self.pending_tokens.first_mut() {
+            last.set_trailing_trivia(std::mem::take(&mut trailing_trivia));
+        }
 
         let mut token = Token::with_trivia(kind, span, leading_trivia, trailing_trivia);
         // Only a string literal's first token is marked: a re-read string

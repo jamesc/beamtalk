@@ -138,7 +138,14 @@ pub(crate) fn unparse_expression(expr: &Expression) -> Document<'static> {
                 return pipeline.unparse();
             }
             let gap = gap_comments(value.span().end(), GapSlot::BeforeMatch);
-            unparse_match(unparse_expression(value), gap.as_ref(), arms, *exhaustive)
+            let open = gap_comments(value.span().end(), GapSlot::AfterMatchOpen);
+            unparse_match(
+                unparse_expression(value),
+                gap.as_ref(),
+                open.as_ref(),
+                arms,
+                *exhaustive,
+            )
         }
         Expression::MapLiteral { pairs, span } => unparse_map_literal(pairs, *span),
         Expression::ListLiteral {
@@ -875,7 +882,9 @@ impl<'e> SpineMessage<'e> {
                 arguments,
                 is_cast,
             } => unparse_message_laid_out(receiver_doc, selector, arguments, is_cast, layout),
-            Self::Match { arms, exhaustive } => unparse_match(receiver_doc, None, arms, exhaustive),
+            Self::Match { arms, exhaustive } => {
+                unparse_match(receiver_doc, None, None, arms, exhaustive)
+            }
         }
     }
 }
@@ -995,16 +1004,22 @@ impl<'e> Pipeline<'e> {
             })
             .collect();
         let spans_lines = |doc: &Document<'static>| doc.to_pretty_string().contains('\n');
-        let always_break =
-            self.stages.iter().any(|stage| {
-                !stage.comments.leading.is_empty() || stage.comments.trailing.is_some()
-            }) || spans_lines(&head_doc)
-                || stage_docs.iter().any(spans_lines);
+        let always_break = self.stages.iter().any(|stage| {
+            !stage.comments.leading.is_empty()
+                || stage.comments.trailing.is_some()
+                || stage.comments.leading_blank_line
+        }) || spans_lines(&head_doc)
+            || stage_docs.iter().any(spans_lines);
 
         let mut rest: Vec<Document<'static>> = Vec::new();
         for (stage, stage_doc) in self.stages.iter().zip(stage_docs) {
             if let Some(trail) = &stage.comments.trailing {
                 rest.push(docvec!["  ", unparse_comment(trail)]);
+            }
+            // A blank line before the stage (or before its leading comments)
+            // stays (BT-6302).
+            if stage.comments.leading_blank_line {
+                rest.push(line());
             }
             rest.push(if always_break {
                 line()
@@ -1406,10 +1421,12 @@ fn unparse_cascade(receiver: &Expression, messages: &[CascadeMessage]) -> Docume
 
 /// `value_doc match: [arms]`. Comments written between the receiver and
 /// `match:` (`gap`, BT-5183) put the keyword and its arms on the next line,
-/// indented.
+/// indented. A comment on the `[` line (`open`, BT-6302) stays after the `[`
+/// and puts the arms on their own lines.
 fn unparse_match(
     value_doc: Document<'static>,
     gap: Option<&GapComments>,
+    open: Option<&GapComments>,
     arms: &[MatchArm],
     exhaustive: bool,
 ) -> Document<'static> {
@@ -1426,7 +1443,11 @@ fn unparse_match(
         .iter()
         .map(|arm| gap_comments(arm.body.span().end(), GapSlot::AfterMatchArm))
         .collect();
-    let rest = if arm_docs.len() <= 1 && gap.is_none() && arm_gaps.iter().all(Option::is_none) {
+    let rest = if arm_docs.len() <= 1
+        && gap.is_none()
+        && open.is_none()
+        && arm_gaps.iter().all(Option::is_none)
+    {
         // Single arm: try inline, break if too wide
         let joined = join_docs(arm_docs, "; ");
         return group(docvec![value_doc, " ", keyword, joined, "]"]);
@@ -1464,7 +1485,18 @@ fn unparse_match(
                 }
             }
         }
-        docvec![keyword, nest(2, concat(body)), line(), "]"]
+        let open_comments: Vec<Document<'static>> = open
+            .iter()
+            .flat_map(|g| &g.same_line)
+            .flat_map(|comment| [Document::Str("  "), unparse_comment(comment)])
+            .collect();
+        docvec![
+            keyword,
+            concat(open_comments),
+            nest(2, concat(body)),
+            line(),
+            "]"
+        ]
     };
     match gap {
         Some(gap) => docvec![value_doc, nest(2, docvec![gap_break(gap), rest])],
@@ -1505,8 +1537,11 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
                 leaf::ident(&class.name)
             ]
         }
-        Pattern::Tuple { elements, .. } => {
+        Pattern::Tuple { elements, span } => {
             let elem_docs: Vec<Document<'static>> = elements.iter().map(unparse_pattern).collect();
+            if let Some(slots) = literal_comment_slots(*span) {
+                return unparse_commented_literal("{", "}", elem_docs, None, &slots);
+            }
             let joined = join_comma_separated(elem_docs);
             docvec!["{", joined, "}"]
         }
@@ -1538,7 +1573,7 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
                 docvec!["#[", joined, "]"]
             }
         }
-        Pattern::Map { pairs, .. } => {
+        Pattern::Map { pairs, span } => {
             let pair_docs: Vec<Document<'static>> = pairs
                 .iter()
                 .map(|p| {
@@ -1564,6 +1599,9 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
                     ]
                 })
                 .collect();
+            if let Some(slots) = literal_comment_slots(*span) {
+                return unparse_commented_literal("#{", "}", pair_docs, None, &slots);
+            }
             unparse_wrapped_map(pair_docs)
         }
         Pattern::Constructor {

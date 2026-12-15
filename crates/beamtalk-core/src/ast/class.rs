@@ -605,6 +605,9 @@ pub struct ProtocolUse {
     pub overriding: Vec<Identifier>,
     /// Source location of the entire `uses:` line.
     pub span: Span,
+    /// Comments before the line and the end-of-line comment after it
+    /// (BT-6302).
+    pub comments: CommentAttachment,
 }
 
 /// A type alias definition (ADR 0108, Phase 1).
