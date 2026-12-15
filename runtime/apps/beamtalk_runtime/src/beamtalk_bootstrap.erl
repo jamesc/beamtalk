@@ -30,7 +30,7 @@ ADR 0038 Phase 1: Bootstrap also registers the 'ClassBuilder' stub
 New sequence: ProtoObject → Object → Behaviour → Class → Metaclass → ClassBuilder → Actor.
 """.
 
--export([start_link/0, init/1, stub_method_entry/2]).
+-export([start_link/0, init/1]).
 
 -doc """
 Start the bootstrap process.
@@ -93,23 +93,6 @@ init(Parent) ->
     %% writer (BT-6292).
     proc_lib:init_ack(Parent, {ok, self()}),
     bootstrap_loop().
-
--doc """
-Build a single `unindexed_runtime_fun` method_xref entry for a stub-class
-method. The `line` is a placeholder (`1`): these methods have no source, but
-`beamtalk_xref` requires a `pos_integer()`.
-""".
--spec stub_method_entry(boolean(), atom()) -> map().
-stub_method_entry(ClassSide, Selector) ->
-    #{
-        class_side => ClassSide,
-        selector => Selector,
-        line => 1,
-        sends => [],
-        references => [],
-        source_status => unindexed_runtime_fun,
-        provenance => class_body
-    }.
 
 -doc "Bootstrap process loop - stays alive as part of the supervision tree".
 bootstrap_loop() ->

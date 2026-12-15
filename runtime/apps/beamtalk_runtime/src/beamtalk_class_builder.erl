@@ -541,7 +541,7 @@ builder_method_xref(BuilderState) ->
             ),
             %% BT-6292 (D10): an installed selector with no source text (a
             %% `methods:` / `classMethods:` runtime fun) still gets a row, tagged
-            %% `unindexed_runtime_fun`, the way `beamtalk_bootstrap:stub_method_entry/2`
+            %% `unindexed_runtime_fun`, the way `beamtalk_xref:build_method_entry/5`
             %% records a sourceless stub. A builder that mixes sourced and
             %% sourceless methods therefore gains implementors for the latter.
             InstanceEntries ++ ClassEntries ++

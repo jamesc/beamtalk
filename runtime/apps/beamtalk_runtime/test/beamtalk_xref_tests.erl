@@ -1086,7 +1086,8 @@ loaded_unindexed_classes_test_() ->
 
 %% BT-6292: booting the runtime (bootstrap stubs `Class` / `Metaclass` included,
 %% and the refresh path they take) logs no `class_loaded_unindexed` warning, and
-%% the stubs are not in `loaded_unindexed_classes/0`.
+%% the stubs' own ClassInfo carries baked rows (global index state is not asserted:
+%% other fixtures here clear the index).
 boot_logs_no_unindexed_warning_test_() ->
     {timeout, 60,
         ?_test(begin
@@ -1104,8 +1105,16 @@ boot_logs_no_unindexed_warning_test_() ->
                         beamtalk_test_log:drain()
                 ],
                 ?assertEqual([], Warned),
-                ?assertNot(lists:member('Metaclass', beamtalk_xref:loaded_unindexed_classes())),
-                ?assertNot(lists:member('Class', beamtalk_xref:loaded_unindexed_classes()))
+                %% Pin the stubs' own ClassInfo: method-bearing, with baked rows, and
+                %% the publish check stays silent for it (independent of whether the
+                %% stub is already registered on this VM).
+                lists:foreach(
+                    fun(Info) ->
+                        ?assertNotEqual([], maps:get(method_xref, Info, [])),
+                        ok = beamtalk_class_publish:warn_if_unindexed('BT6292StubProbe', Info)
+                    end,
+                    [beamtalk_class_bt:class_info(), beamtalk_metaclass_bt:class_info()]
+                )
             after
                 beamtalk_test_log:stop_capture(Capture)
             end

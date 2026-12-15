@@ -1003,7 +1003,7 @@ Protocol class objects share the Erlang dispatch module
 `beamtalk_protocol_object`, so `requiredMethods` / `conformingClasses` have no
 analysable Beamtalk source. They are recorded with empty `sends` / `references`
 and `source_status => unindexed_runtime_fun`, matching the sourceless stub-class
-convention in `beamtalk_bootstrap:stub_method_entry/2`. The `line` is a
+convention in `beamtalk_xref:build_method_entry/5`. The `line` is a
 placeholder (`1`) because `beamtalk_xref` requires a `pos_integer()`.
 """.
 -spec protocol_class_xref_entry(atom()) -> map().
