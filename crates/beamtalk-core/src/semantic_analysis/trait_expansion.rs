@@ -90,7 +90,7 @@ use crate::ast::{
     MethodDefinition, Module, ParameterDefinition, ProtocolDefinition, ProtocolMethodSignature,
     ProtocolUse, TypeAnnotation, TypeParamDecl,
 };
-use crate::ast_walker::{walk_expression, walk_expression_mut};
+use crate::ast_walker::{for_each_type_child, walk_expression, walk_expression_mut};
 use crate::method_source_walker::collect_self_sends;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, ClassInfo, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -1309,33 +1309,10 @@ fn collect_local_type_vars(
                 out.push(id.name.clone());
             }
         }
-        TypeAnnotation::Union { types, .. } => {
-            for t in types {
-                collect_local_type_vars(t, protocol_type_params, out);
-            }
-        }
-        TypeAnnotation::Generic { parameters, .. } => {
-            for t in parameters {
-                collect_local_type_vars(t, protocol_type_params, out);
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            collect_local_type_vars(base, protocol_type_params, out);
-            collect_local_type_vars(excluded, protocol_type_params, out);
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            collect_local_type_vars(left, protocol_type_params, out);
-            collect_local_type_vars(right, protocol_type_params, out);
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for field in fields {
-                collect_local_type_vars(&field.value, protocol_type_params, out);
-            }
-        }
-        TypeAnnotation::Singleton { .. }
-        | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. }
-        | TypeAnnotation::ClassOf { .. } => {}
+        // Every other form only nests further annotations (or has none).
+        _ => for_each_type_child(ty, &mut |child| {
+            collect_local_type_vars(child, protocol_type_params, out);
+        }),
     }
 }
 

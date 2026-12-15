@@ -12,7 +12,9 @@ import copy
 import hashlib
 import io
 import json
+import contextlib
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -719,6 +721,135 @@ class OutputsTest(unittest.TestCase):
         payload = good_payload()
         payload["ide_image"] = None
         self.assertEqual(pv.accepted_outputs(payload)["ide_image"], "")
+
+
+class CommandTest(unittest.TestCase):
+    """`pv.main` end to end against the fake GitHub: exit code, stdout, stderr, $GITHUB_OUTPUT and downloads (BT-6342).
+
+    The reasons themselves are pinned one by one by VerifyTest and ManifestTest above; these tests pin what the
+    command prints and writes for them, and the cases those tests reach only through the fake's internals.
+    """
+
+    def drive(self, argv_for, gh=None, payload=None, drop_env=()):
+        """Run `main(argv_for(payload_file, output_file))`; return (exit, stdout, stderr, outputs, downloads)."""
+        gh = gh or FakeGitHub()
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as d:
+            pfile, ofile = os.path.join(d, "p.json"), os.path.join(d, "out")
+            if payload is not None:
+                with open(pfile, "w") as f:
+                    json.dump(payload, f)
+            env = {k: v for k, v in os.environ.items() if k not in drop_env}
+            with mock.patch.object(pv, "GitHub", lambda repo, image_repo, uat_token=None: gh), \
+                    mock.patch.dict(os.environ, env, clear=True), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    code = pv.main(argv_for(pfile, ofile))
+                except SystemExit as e:
+                    code = e.code
+            outputs = None
+            if os.path.exists(ofile):
+                with open(ofile) as f:
+                    # name<<EOF_xxxx\nvalue\nEOF_xxxx\n, in the order written
+                    outputs = [(m[0], m[2]) for m in re.findall(r"(\w+)<<(EOF_\w+)\n(.*?)\n\2\n", f.read(), re.S)]
+        return code, out.getvalue(), err.getvalue(), outputs, sorted(gh.downloads)
+
+    @staticmethod
+    def verify_argv(pf, out, *extra):
+        return ["verify", "--repo", REPO, "--image-repo", IMAGE_REPO, "--payload", pf, "--github-output", out, *extra]
+
+    def refused(self, *reasons):
+        return [("refused", "true"), ("refusal", json.dumps(list(reasons)))]
+
+    def assertRefusedWith(self, result, *reasons, downloads=()):
+        code, out, err, outputs, downloaded = result
+        self.assertEqual((code, err, downloaded), (0, "", sorted(downloads)))
+        self.assertEqual(out, "".join(f"::error::{r}\n" for r in reasons))
+        self.assertEqual(outputs, self.refused(*reasons))
+
+    def accepted_outputs_list(self):
+        compact = json.dumps(good_payload(), sort_keys=True, separators=(",", ":"))
+        return [("refused", "false"), ("refusal", "[]"), ("tag", "v0.6.0"), ("version", "0.6.0"), ("sha", SHA),
+                ("ide_image", f"{IMAGE_REPO}@{DIGEST}"), ("vsix_sha256", sha256(b"vsix")), ("payload", compact),
+                ("gate_attempt", "1"), ("gate_artifact", f"beamtalk-artifact-{RUN_ID}-1")]
+
+    def test_an_accepted_candidate_prints_one_line_writes_every_output_and_downloads_every_asset(self):
+        result = self.drive(self.verify_argv, payload=good_payload())
+        self.assertEqual(result, (0, f"v0.6.0 ({SHA}): every check passed.\n", "", self.accepted_outputs_list(), sorted(BYTES)))
+
+    def test_a_waiver_run_prints_the_same_and_writes_the_same_outputs_except_the_gate_attempt(self):
+        result = self.drive(lambda pf, out: self.verify_argv(pf, out, "--waiver"), payload=good_payload())
+        self.assertEqual(result, (0, f"v0.6.0 ({SHA}): every check passed.\n", "", self.accepted_outputs_list()[:-2],
+                                  sorted(BYTES)))
+
+    def test_every_refusal_is_one_error_line_in_order_and_one_json_list(self):
+        gh, payload = FakeGitHub(), good_payload()
+        payload["result"] = "failure"
+        gh.tags["v0.6.0"] = OTHER_SHA
+        self.assertRefusedWith(
+            self.drive(self.verify_argv, gh, payload),
+            "uat's gate result is 'failure'; only success is promoted",
+            f"tag v0.6.0 now resolves to {OTHER_SHA}, not the tested {SHA}: it was moved")
+
+    def test_a_replaced_asset_is_refused_after_every_asset_was_downloaded(self):
+        gh = FakeGitHub()
+        gh.files["install.sh"] = b"#!/bin/sh\necho owned\n"
+        self.assertRefusedWith(
+            self.drive(self.verify_argv, gh, good_payload()),
+            f"asset install.sh hashes to {sha256(gh.files['install.sh'])}, not the tested {sha256(BYTES['install.sh'])}: "
+            "it was replaced", downloads=BYTES)
+
+    def test_a_payload_without_an_image_while_the_runs_manifest_records_one_is_refused(self):
+        payload = good_payload()
+        payload["ide_image"] = None
+        manifest = "beamtalk-artifact-4242-1/manifest.json"
+        self.assertRefusedWith(
+            self.drive(self.verify_argv, payload=payload),
+            f"the uat run's {manifest} records ide_image '{IMAGE_REPO}@{DIGEST}', not the payload's None")
+
+    def test_a_manifest_zip_that_cannot_be_read_is_refused_with_the_token_hint(self):
+        gh = FakeGitHub()
+        gh.manifests[900] = (None, "the zip is corrupt")
+        self.assertRefusedWith(
+            self.drive(self.verify_argv, gh, good_payload()),
+            "uat run 4242's beamtalk-artifact-4242-1 has no readable manifest.json: the zip is corrupt (promote.yml "
+            "reads it with UAT_ACTIONS_READ_TOKEN if set, else github.token; docs/development/releasing.md \u00a7 Promotion)")
+
+    def test_waiver_payload_prints_the_payload_the_waiver_run_will_verify(self):
+        result = self.drive(lambda pf, out: ["waiver-payload", "--repo", REPO, "--image-repo", IMAGE_REPO,
+                                              "--tag", "v0.6.0", "--sha", SHA])
+        expected = {"assets": {n: sha256(b) for n, b in BYTES.items()}, "ide_image": f"{IMAGE_REPO}@{DIGEST}",
+                    "sha": SHA, "tag": "v0.6.0", "version": "0.6.0"}
+        self.assertEqual(result, (0, json.dumps(expected, sort_keys=True, separators=(",", ":")) + "\n", "", None, []))
+
+    def recheck_argv(self, pf, out):
+        return ["recheck", "--repo", REPO, "--image-repo", IMAGE_REPO, "--payload", pf]
+
+    def test_recheck_of_an_unchanged_release_says_so(self):
+        self.assertEqual(self.drive(self.recheck_argv, payload=good_payload()),
+                         (0, "v0.6.0: every asset still matches the verified payload.\n", "", None, []))
+
+    def test_recheck_of_a_replaced_asset_fails_without_downloading_when_github_reports_a_new_digest(self):
+        gh = FakeGitHub()
+        gh.files["install.sh"] = b"changed"
+        gh.digests["install.sh"] = "sha256:" + "e" * 64
+        self.assertEqual(self.drive(self.recheck_argv, gh, good_payload()), (
+            1, f"::error::asset install.sh is now {'e' * 64}, not the verified {sha256(BYTES['install.sh'])}: "
+               "it was replaced\n", "", None, []))
+
+    def test_file_bug_without_a_linear_key_fails_and_says_the_refusal_was_not_filed(self):
+        result = self.drive(lambda pf, out: ["file-bug", "--tag", "v0.6.0", "--run-url", "https://example.invalid/run/1",
+                                              "--refusal-file", pf], payload=["refused"], drop_env=("LINEAR_API_KEY",))
+        self.assertEqual(result, (1, "::error::LINEAR_API_KEY is not set: the refusal was not filed as a Linear Bug\n",
+                                  "", None, []))
+
+    def test_no_repo_argument_and_no_environment_is_a_usage_error(self):
+        code, out, err, outputs, downloads = self.drive(
+            lambda pf, out: ["recheck", "--image-repo", IMAGE_REPO, "--payload", pf], payload=good_payload(),
+            drop_env=("GITHUB_REPOSITORY",))
+        self.assertEqual((code, out, outputs, downloads), (2, "", None, []))
+        self.assertTrue(err.startswith("usage: "), err)
+        self.assertTrue(err.endswith(": error: --repo or GITHUB_REPOSITORY is required\n"), err)
 
 
 class ReadManifestZipTest(unittest.TestCase):

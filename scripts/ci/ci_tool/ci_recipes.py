@@ -8,6 +8,9 @@ scripts/ci/ci-recipes.toml has the explicit "CI-only" list: recipes ci.yml calls
 that `just ci` deliberately does not reach, each with a reason.
 
 This check fails when:
+  * (BT-6339) any workflow or composite action under .github/ runs `just X` where X is not
+    a recipe (a deleted or renamed recipe a workflow still calls; ci.yml is not the only
+    caller: nightly.yml, release.yml, coverage.yml and the actions call recipes too);
   * a job's recipes (parsed from ci.yml and the composite actions it uses)
     differ from the table row for that job;
   * ci.yml calls a recipe that is neither reachable from `ci` nor CI-only;
@@ -64,6 +67,47 @@ def recipes_called(text: str, known: set[str]) -> set[str]:
                 if word in known:
                     found.add(word)
     return found
+
+
+_JUST_FIRST = re.compile(r"(?<![\w./-])just\s+(?:--[\w-]+(?:=\S+)?\s+)*([A-Za-z][\w-]*)")
+
+
+def unknown_calls(text: str, known: set[str]) -> set[str]:
+    """Words a `just <word>` in a shell snippet names as the recipe that are not recipes.
+
+    Only the first word after `just` (and its `--flags`) is the recipe; the rest are
+    arguments or further recipes, which `recipes_called` handles. Comment lines are skipped.
+    """
+    unknown: set[str] = set()
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for m in _JUST_FIRST.finditer(line):
+            if m.group(1) not in known:
+                unknown.add(m.group(1))
+    return unknown
+
+
+def step_texts(doc: dict[str, Any]) -> list[str]:
+    """Every `run:` body in a workflow's jobs or a composite action's steps."""
+    steps: list[Any] = []
+    for spec in (doc.get("jobs") or {}).values():
+        steps += spec.get("steps") or []
+    steps += (doc.get("runs") or {}).get("steps") or []
+    return [str(step["run"]) for step in steps if isinstance(step, dict) and "run" in step]
+
+
+def unknown_recipe_errors(recipes: dict[str, Any], docs: dict[str, dict[str, Any]]) -> list[str]:
+    """`just X` calls, in any workflow or action, that name no recipe."""
+    known = set(recipes)
+    errors: list[str] = []
+    for name, doc in sorted(docs.items()):
+        called: set[str] = set()
+        for text in step_texts(doc):
+            called |= unknown_calls(text, known)
+        for word in sorted(called):
+            errors.append(f"{name} runs `just {word}`, which is not a recipe in the Justfile")
+    return errors
 
 
 def load_recipes() -> dict[str, Any]:
@@ -307,9 +351,15 @@ def run(args: argparse.Namespace) -> int:
     }
     justfile = (ROOT / "Justfile").read_text(encoding="utf-8")
     errors = check(recipes, workflow, table, windows_roots=windows_ci_roots(justfile))
+    docs = {
+        str(path.relative_to(ROOT)): doc
+        for path in core.github_yaml_files(ROOT)
+        if isinstance(doc := core.load_yaml(path), dict)
+    }
+    errors += unknown_recipe_errors(recipes, docs)
     for e in errors:
         core.err(f"❌ {e}")
     if errors:
         return core.EXIT_FAIL
-    core.out("✅ ci-recipes: every recipe ci.yml calls is reachable from `just ci` or listed CI-only")
+    core.out("✅ ci-recipes: every recipe ci.yml calls is reachable from `just ci` or listed CI-only, and every `just X` in any workflow or action is a recipe")
     return core.EXIT_OK

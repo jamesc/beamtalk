@@ -8,6 +8,11 @@ wall-clock and 78 runner-minutes. Once a day `ci-budget.yml` runs this over the 
 the job summary, and exits 1 when either median is more than 10% over target.
 It reports; it is not a required check and not a `needs` of `ci-ok`.
 
+Interim target (BT-6158): `[targets] interim_wall_clock_minutes`, when present, is the wall-clock
+figure the check fails against (with the same tolerance) until the changes that reach the real
+14 minutes land. The report prints both, and the distance to the real target; the real target
+is never replaced, and the runner-minutes target has no interim.
+
 The targets, the tolerance and the per-job budgets live in one file,
 `scripts/ci/ci-budget.toml`, changed by pull request. A job's `timeout-minutes` in
 `ci.yml` is twice its budget (`timeout = "2x"`) or generous (`timeout = "generous"`
@@ -178,20 +183,41 @@ def job_rows(stats: Sequence[Mapping[str, Any]], budgets: Mapping[str, Any]) -> 
     return sorted(rows, key=lambda r: -r[1])
 
 
+def wall_clock_target(targets: Mapping[str, Any]) -> tuple[float, float | None]:
+    """(the figure the check fails against, the interim figure or None). The interim one is dated
+    and may not be below the real target: a typo cannot make the check stricter than ADR 0159."""
+    real = float(targets["wall_clock_minutes"])
+    interim = targets.get("interim_wall_clock_minutes")
+    if interim is None:
+        return real, None
+    if float(interim) < real:
+        raise ValueError(f"interim_wall_clock_minutes {interim} is below the real target {real:g}")
+    return float(interim), float(interim)
+
+
 def render(stats: Sequence[Mapping[str, Any]], budget: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     """The report's lines and the failures (one message each)."""
     targets, tol = budget["targets"], float(budget["targets"]["tolerance_pct"])
+    real_wall = float(targets["wall_clock_minutes"])
+    wall_target, interim = wall_clock_target(targets)
     wall, runner = median([s["wall"] for s in stats]), median([s["runner"] for s in stats])
     first, last = min(s["started"] for s in stats)[:10], max(s["started"] for s in stats)[:10]
-    wall_status, wall_fail = status(wall, targets["wall_clock_minutes"], tol)
+    wall_status, wall_fail = status(wall, wall_target, tol)
     run_status, run_fail = status(runner, targets["runner_minutes"], tol)
     rows = job_rows(stats, budget["jobs"])
+    label = "wall-clock (min)" if interim is None else "wall-clock (interim)"
     lines = [
         f"PR runs: {len(stats)} ({first} .. {last})",
         f"{'':20} {'median':>8} {'target':>8}   status",
-        f"{'wall-clock (min)':20} {wall:8.1f} {targets['wall_clock_minutes']:8.1f}   {wall_status}",
-        f"{'runner-minutes':20} {runner:8.1f} {targets['runner_minutes']:8.1f}   {run_status}",
+        f"{label:20} {wall:8.1f} {wall_target:8.1f}   {wall_status}",
     ]
+    if interim is not None:
+        gap = wall - real_wall
+        distance = f"{gap:.1f} min to go ({over_pct(wall, real_wall):+.0f}%)" if gap > 0 else "met: the interim target can go"
+        lines.append(f"{'wall-clock (real)':20} {wall:8.1f} {real_wall:8.1f}   {distance}")
+        if budget["targets"].get("interim_ends"):
+            lines.append(f"  interim ends: {budget['targets']['interim_ends']}")
+    lines.append(f"{'runner-minutes':20} {runner:8.1f} {targets['runner_minutes']:8.1f}   {run_status}")
     name, med, _, jb = rows[0]
     lines.append(f"slowest job: {name}  {med:.1f} min  (budget {jb:g})" if jb is not None
                  else f"slowest job: {name}  {med:.1f} min  (no budget)")
@@ -201,7 +227,11 @@ def render(stats: Sequence[Mapping[str, Any]], budget: Mapping[str, Any]) -> tup
         lines.append(f"{name:28} {med:7.1f} {p90:7.1f} {('-' if jb is None else format(jb, 'g')):>7}{flag}")
     failures = []
     if wall_fail:
-        failures.append(f"PR wall-clock median is {over_pct(wall, targets['wall_clock_minutes']):.0f}% over target.")
+        if interim is None:
+            failures.append(f"PR wall-clock median is {over_pct(wall, wall_target):.0f}% over target.")
+        else:
+            failures.append(f"PR wall-clock median is {over_pct(wall, wall_target):.0f}% over the interim target "
+                            f"({wall_target:g} min; the real target is {real_wall:g}, {wall - real_wall:.1f} min away).")
     if run_fail:
         failures.append(f"PR runner-minutes median is {over_pct(runner, targets['runner_minutes']):.0f}% over target.")
     return lines, failures
@@ -222,6 +252,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def run(args: argparse.Namespace) -> int:
     budget = load_budget(args.budget)
+    try:
+        wall_clock_target(budget["targets"])
+    except (KeyError, ValueError) as e:
+        core.err(f"error: {args.budget}: {e}")
+        return core.EXIT_FAIL
     try:
         stats = collect(gh_get, args.repo, args.runs)
     except (subprocess.CalledProcessError, OSError, KeyError, ValueError) as e:

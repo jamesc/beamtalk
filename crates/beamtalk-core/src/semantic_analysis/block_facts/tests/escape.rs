@@ -16,30 +16,23 @@ fn span_text(src: &str, span: Span) -> String {
     src[span.start() as usize..span.end() as usize].to_string()
 }
 
-/// The source text of each block literal `escape_sites` reports as
-/// returned, and of each one `escaping_blocks` reports, for `src`.
-fn returned_blocks(src: &str) -> (Vec<String>, Vec<String>) {
+/// The source text of each block literal `escape_sites` reports as returned,
+/// for `src`.
+fn returned_blocks(src: &str) -> Vec<String> {
     let body = module_body(src);
-    let sites = escape_sites(&body)
+    escape_sites(&body)
         .into_iter()
         .filter(|&(span, shape)| {
             shape == EscapeShape::Returned && src[span.start() as usize..].starts_with('[')
         })
         .map(|(span, _)| span_text(src, span))
-        .collect();
-    let blocks = escaping_blocks(&body)
-        .into_iter()
-        .filter(|(_, shape)| *shape == EscapeShape::Returned)
-        .map(|(block, _)| span_text(src, block.span))
-        .collect();
-    (sites, blocks)
+        .collect()
 }
 
 /// `escape_sites` (ADR 0131 §6) follows a returned value through a local
-/// assignment and the value arms of inlined constructs; `escaping_blocks`
-/// (the census) keeps taking it as written, so its counts do not move.
+/// assignment and the value arms of inlined constructs.
 #[test]
-fn escape_sites_follow_returned_values_and_escaping_blocks_do_not() {
+fn escape_sites_follow_returned_values() {
     for (src, followed) in [
         ("b := [1]", "[1]"),
         ("^b := [1]", "[1]"),
@@ -54,10 +47,9 @@ fn escape_sites_follow_returned_values_and_escaping_blocks_do_not() {
         ("[2] on: Error do: [:e | [1]]", "[1]"),
         ("[[1]] ensure: [2]", "[1]"),
         ("#a match: [#a -> [1]; _ -> 2]", "[1]"),
+        ("^[1]", "[1]"),
     ] {
-        let (sites, blocks) = returned_blocks(src);
-        assert_eq!(sites, vec![followed.to_string()], "{src}");
-        assert!(blocks.is_empty(), "{src}: {blocks:?}");
+        assert_eq!(returned_blocks(src), vec![followed.to_string()], "{src}");
     }
     // Not the construct's value: the cleanup of `ensure:`, a non-last arm
     // statement, the block a `value` send evaluates, a non-inlined send,
@@ -69,14 +61,9 @@ fn escape_sites_follow_returned_values_and_escaping_blocks_do_not() {
         "c foo: [[1]]",
         "x := c ifTrue: [[1]]\nnil",
     ] {
-        let (sites, blocks) = returned_blocks(src);
+        let sites = returned_blocks(src);
         assert!(sites.is_empty(), "{src}: {sites:?}");
-        assert!(blocks.is_empty(), "{src}: {blocks:?}");
     }
-    // As written, both agree.
-    let (sites, blocks) = returned_blocks("^[1]");
-    assert_eq!(sites, blocks);
-    assert_eq!(sites, vec!["[1]".to_string()]);
 }
 
 #[test]

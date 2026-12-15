@@ -91,8 +91,9 @@ class Steps(unittest.TestCase):
         self.assertEqual(s["run"].strip(), "just check-rust-platform-partition ${{ matrix.shards }}")
 
     def test_one_shard_saves_the_shared_rust_cache(self):
-        s = step("Cache Rust dependencies")
-        self.assertIn("(!matrix.shard || matrix.shard == matrix.shards)", s["with"]["save-if"])
+        # The cache is the setup-beamtalk action's (BT-6339): the input is rust-cache's `save-if`.
+        s = step("Set up Beamtalk toolchain")
+        self.assertIn("(!matrix.shard || matrix.shard == matrix.shards)", s["with"]["rust-cache-save-if"])
 
 
 class Partition(unittest.TestCase):

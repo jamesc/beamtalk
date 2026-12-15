@@ -179,6 +179,20 @@ def cmd_runtime(args):
     return 0
 
 
+def cmd_isolation(args):
+    """`run-test-isolation` (BT-6158): `eunit-isolation.escript` over the build in the tree.
+
+    The run-only form of `test-isolation`: it checks the build is there and sets
+    BEAMTALK_RUN_ONLY=1 (the `rebar3 eunit` pre-hook skips its `cargo build`, as in `cmd_runtime`);
+    the escript's own preparation still compiles the test profile. Run from `runtime/`.
+    """
+    if not require_build("run-test-isolation"):
+        return 1
+    env = {**os.environ, "BEAMTALK_RUN_ONLY": "1"}
+    env["ERL_EPMD_PORT"] = os.environ.get("ERL_EPMD_PORT") or args.epmd_port
+    return run(["escript", "../scripts/ci/eunit-isolation.escript", *args.isolation_args], env=env)
+
+
 # ── test-runtime-paths ─────────────────────────────────────────────────────────
 
 
@@ -1258,6 +1272,10 @@ def main(argv=None):
     s.add_argument("--epmd-port", required=True)
     s.add_argument("--run-only", action="store_true")
     s.set_defaults(fn=cmd_runtime)
+    s = sub.add_parser("isolation")
+    s.add_argument("--epmd-port", required=True)
+    s.add_argument("isolation_args", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_isolation)
     sub.add_parser("runtime-paths").set_defaults(fn=cmd_runtime_paths)
     sub.add_parser("check-path-modules").set_defaults(fn=cmd_check_path_modules)
     s = sub.add_parser("slow-cli")

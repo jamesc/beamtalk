@@ -46,12 +46,12 @@ jobs:
         with:
           tool: cargo-audit@0.23.0
 
-      - name: Install Erlang/OTP + Elixir
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
         with:
-          version-file: .tool-versions
-          version-type: strict
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          rust: 'false'
+          just: 'false'
+          rust-cache: 'false'
 
       - name: Install Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6

@@ -29,7 +29,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -78,7 +78,16 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache: 'false'
+          erlang-cache: 'true'
+          # Only main saves. A cache saved from a PR is scoped to that PR's ref, so
+          # it never helps another PR and only crowds main's entries out (BT-4609).
+          # PR runs restore main's entry.
+          # The macOS shards share one key (the matrix is not part of it), so only
+          # the last shard saves: it lints too, so its target dir has everything
+          # (each shard builds every test binary), and two shards racing to save
+          # would keep whichever ended first.
+          rust-cache-save-if: ${{ github.ref == 'refs/heads/main' && (!matrix.shard || matrix.shard == matrix.shards) }}
+          rust-cache-on-failure: 'true'
 
       - name: Install cargo-nextest
         uses: ./.github/actions/install-nextest
@@ -91,43 +100,6 @@ jobs:
           node-version-file: .tool-versions
           cache: 'npm'
           cache-dependency-path: editors/vscode/package-lock.json
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
-          # Only main saves. A cache saved from a PR is scoped to that PR's ref, so
-          # it never helps another PR and only crowds main's entries out (BT-4609).
-          # PR runs restore main's entry.
-          # The macOS shards share one key (the matrix is not part of it), so only
-          # the last shard saves: it lints too, so its target dir has everything
-          # (each shard builds every test binary), and two shards racing to save
-          # would keep whichever ended first.
-          save-if: ${{ github.ref == 'refs/heads/main' && (!matrix.shard || matrix.shard == matrix.shards) }}
-          cache-on-failure: true
-
-      - name: Cache Erlang/rebar3 artifacts (Unix)
-        if: runner.os != 'Windows'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/.cache/rebar3
-            runtime/_build
-            ~/.rebar3
-          key: ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
-          restore-keys: |
-            ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
-
-      - name: Cache Erlang/rebar3 artifacts (Windows)
-        if: runner.os == 'Windows'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/AppData/Local/rebar3
-            runtime/_build
-          key: ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
-          restore-keys: |
-            ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
 
       - name: Use toolchain cargo directly (macOS)
         if: runner.os == 'macOS'

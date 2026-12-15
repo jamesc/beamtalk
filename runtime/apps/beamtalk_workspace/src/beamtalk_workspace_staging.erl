@@ -25,15 +25,19 @@ filesystem, so the commit is one atomic rename, and never in `src/`.
 **No fallback into the source tree (BT-6282).** A hard kill (Windows has no
 SIGTERM: the harness's kill is `TerminateProcess`) runs no cleanup, so the
 only way no temporary file is left in `src/` is that none is ever put there.
-A target inside the project is therefore staged under `_build/` or the flush
-fails (`{error, {write, _}}`, its entries stay pending and the next flush
-writes them); it is never staged beside the target because the staging
-directory could not be created or written, or because a device check said
-`_build` is elsewhere. Only a workspace with no project, and a target outside
-the project, stage beside the target. A commit that meets `exdev` (a `_build`
-that really is on another volume) stages again next to the target and
-renames that at once; that is the one window where a file is in the target's
-directory, and it is as long as one `write` and one `rename`.
+Every target of a workspace with a project is therefore staged under `_build/`
+or the flush fails (`{error, {write, _}}`, its entries stay pending and the next
+flush writes them); it is never staged beside the target because the staging
+directory could not be created or written, because a device check said `_build`
+is elsewhere, or because a test said the target is not inside the project.
+That last test (BT-6348) is gone: four fixes (BT-5409, BT-5878, BT-6026,
+BT-6282) made it recognise more spellings of one directory (Windows 8.3 names,
+a marker file), and each remaining spelling it missed put a file in `src/`.
+Only a workspace with no project stages beside the target. A commit that meets
+`exdev` (a `_build` that really is on another volume, or a target outside the
+project on another one) stages again next to the target and renames that at
+once; that is the one window where a file is in the target's directory, and it
+is as long as one `write` and one `rename`.
 A `beamtalk clean` that deletes `_build` between the staging write and the
 rename makes that flush fail with `rename_failed`; its entries stay pending
 and the next flush writes them.
@@ -85,8 +89,8 @@ With no server running (a unit test calling the flush modules directly),
 
 -define(TABLE, beamtalk_workspace_staging).
 -define(CLOSED_KEY, '$closed').
-%% `{?ROOT_KEY, ProjectRoot, StagingDir, MarkerToken}`: where files of the project are
-%% staged. Not a 2-tuple, so the `{Tmp, Tag}` scans of recorded files skip it.
+%% `{?ROOT_KEY, StagingDir, root}`: where files of the project are staged. Not a
+%% 2-tuple, so the `{Tmp, Tag}` scans of recorded files skip it.
 -define(ROOT_KEY, '$staging_root').
 
 %%% Public API
@@ -276,111 +280,31 @@ terminate(_Reason, _State) ->
 %%% Internal
 
 %% Where `temp_path/1` builds the staging name: `{ok, <staging dir>/<basename>}`
-%% for a target inside the project, so the staging file is never in the source
-%% tree (BT-5648: a flush outlives a client that dies mid-call, and that
-%% client, or a `git add -A`, must not find `src/<file>.bt-staging.*.tmp`);
-%% `beside` for a target the project does not own (or no project), staged next
-%% to itself; `{error, _}` when a project target's staging directory cannot be
-%% created. Never `beside` for a project target (BT-6282).
+%% for every target of a workspace that has a project, `beside` only when the
+%% workspace has no project, `{error, _}` when the staging directory cannot be
+%% created.
+%%
+%% There is deliberately NO "is this target inside the project?" test (BT-6348).
+%% It was asked four times (BT-5409, BT-5878, BT-6026, BT-6282), each time with a
+%% better way to compare two spellings of one directory (lexical, device+inode,
+%% a marker file), and each time "no" meant `beside`: a file in `src/` that a
+%% hard kill (Windows `taskkill /F`/`TerminateProcess` runs no handler) leaves
+%% behind. A predicate whose wrong answer puts a file in `src/` is only as good
+%% as the worst path spelling the platform produces. Staging under `_build/`
+%% needs no answer to it: a target on another filesystem than `_build` (inside
+%% the project or not) is handled at commit by the `exdev` path, whose window is
+%% one `write` and one `rename`. A file in `src/` now needs a workspace with no
+%% project, or that `exdev` window.
 -spec staging_name(string()) -> {ok, string()} | beside | {error, term()}.
 staging_name(Path) ->
     case staging_root() of
-        {ok, Root, Dir} ->
-            case in_project(Root, Path) of
-                true ->
-                    case filelib:ensure_path(Dir) of
-                        ok -> {ok, filename:join(Dir, filename:basename(Path))};
-                        {error, Reason} -> {error, {staging_dir, Reason}}
-                    end;
-                false ->
-                    beside
+        {ok, Dir} ->
+            case filelib:ensure_path(Dir) of
+                ok -> {ok, filename:join(Dir, filename:basename(Path))};
+                {error, Reason} -> {error, {staging_dir, Reason}}
             end;
         none ->
             beside
-    end.
-
-%% Is `Path` in the project at `Root`? Lexically (`path_inside/2`), or, when
-%% the two are spelled differently for the same directory, by marker: some
-%% ancestor of `Path` holds this node's root marker (`marker_file/1`), so it is
-%% the project root whatever its spelling. A spelling `path_inside/2` cannot
-%% equate (a Windows 8.3 short name such as `RUNNER~1` against the long one)
-%% must not send the staging file into `src/`, where a hard kill (Windows
-%% `taskkill /F` runs no SIGTERM handler) leaves it behind (BT-5878). A marker,
-%% not an inode: OTP reports inode 0 on Windows. No device check: a device
-%% number is not reliable on every platform, and a wrong "other device" would
-%% send a project target into `src/` (BT-6282); `commit/2` handles `exdev`.
--spec in_project(string(), string()) -> boolean().
-in_project(Root, Path) ->
-    beamtalk_workspace_file:path_inside(Root, Path) orelse
-        (not lists:member("..", filename:split(Path)) andalso
-            marked_project(Root, filename:dirname(Path))).
-
-%% `has_marker_above/2` after making sure the marker exists. `_build` is not
-%% ours to keep: `beamtalk clean` (or anything else) deletes it while the node
-%% runs, and with the marker gone every differently spelled path would stage
-%% beside its target, in `src/`, for a hard kill to leave behind (BT-6026).
-%% `staging_name/1` has just recreated the staging directory, so the marker
-%% is written back with the token the node already holds.
--spec marked_project(string(), string()) -> boolean().
-marked_project(Root, Dir) ->
-    case root_token() of
-        undefined ->
-            false;
-        Token ->
-            ensure_marker(Root, Token),
-            has_marker_above(Token, Dir)
-    end.
-
--spec ensure_marker(string(), binary()) -> ok.
-ensure_marker(Root, Token) ->
-    Marker = marker_file(Root),
-    case file:read_file(Marker) of
-        {ok, Token} ->
-            ok;
-        _ ->
-            %% Stages run in their callers, so another may be reading the marker
-            %% now: write a temp file and rename it over, never truncate in place.
-            Tmp = Marker ++ "." ++ integer_to_list(erlang:unique_integer([positive])) ++ ".tmp",
-            _ = filelib:ensure_path(filename:dirname(Marker)),
-            case file:write_file(Tmp, Token) of
-                ok ->
-                    case file:rename(Tmp, Marker) of
-                        ok ->
-                            ok;
-                        {error, _} ->
-                            _ = file:delete(Tmp),
-                            ok
-                    end;
-                {error, _} ->
-                    ok
-            end
-    end.
-
-%% The file in `<root>/_build/` that proves a directory is this workspace's
-%% project root: it holds the random token this node wrote at start.
--spec marker_file(string()) -> string().
-marker_file(Root) ->
-    filename:join([Root, "_build", ".bt-flush-staging-root"]).
-
--spec has_marker_above(binary(), string()) -> boolean().
-has_marker_above(Token, Dir) ->
-    case file:read_file(marker_file(Dir)) of
-        {ok, Token} ->
-            true;
-        _ ->
-            case filename:dirname(Dir) of
-                Dir -> false;
-                Parent -> has_marker_above(Token, Parent)
-            end
-    end.
-
--spec root_token() -> binary() | undefined.
-root_token() ->
-    try ets:lookup(?TABLE, ?ROOT_KEY) of
-        [{?ROOT_KEY, _Root, _Dir, Token}] -> Token;
-        _ -> undefined
-    catch
-        error:badarg -> undefined
     end.
 
 %% Record the project's staging directory. It is recorded even when it cannot
@@ -390,8 +314,7 @@ root_token() ->
 %% flush can own them.
 -spec set_staging_root(binary() | string() | undefined) -> ok.
 set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root =/= [] ->
-    RootStr = unicode:characters_to_list(Root),
-    Dir = staging_dir(RootStr),
+    Dir = staging_dir(unicode:characters_to_list(Root)),
     case filelib:ensure_path(Dir) of
         ok ->
             _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir);
@@ -400,10 +323,7 @@ set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root 
                 staging_dir => Dir, reason => Reason
             })
     end,
-    Token = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
-    %% Best effort: without the marker only the lexical check applies.
-    _ = file:write_file(marker_file(RootStr), Token),
-    true = ets:insert(?TABLE, {?ROOT_KEY, RootStr, Dir, Token}),
+    true = ets:insert(?TABLE, {?ROOT_KEY, Dir, root}),
     ok;
 set_staging_root(_None) ->
     ok.
@@ -413,7 +333,7 @@ set_staging_root(_None) ->
 -spec sweep_after(string()) -> ok.
 sweep_after(Tmp) ->
     case staging_root() of
-        {ok, _Root, Dir} ->
+        {ok, Dir} ->
             case filename:dirname(Tmp) =:= Dir of
                 true ->
                     _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir),
@@ -425,10 +345,10 @@ sweep_after(Tmp) ->
             ok
     end.
 
--spec staging_root() -> {ok, string(), string()} | none.
+-spec staging_root() -> {ok, string()} | none.
 staging_root() ->
     try ets:lookup(?TABLE, ?ROOT_KEY) of
-        [{?ROOT_KEY, Root, Dir, _Token}] -> {ok, Root, Dir};
+        [{?ROOT_KEY, Dir, root}] -> {ok, Dir};
         [] -> none
     catch
         error:badarg -> none

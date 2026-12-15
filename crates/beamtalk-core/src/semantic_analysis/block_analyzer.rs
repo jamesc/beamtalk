@@ -6,14 +6,11 @@
 //! **DDD Context:** Semantic Analysis
 //!
 //! This module handles block-specific analysis within the `Analyser`:
-//! - Block context determination (control flow, stored, passed)
 //! - Variable capture tracking
 //! - Mutation tracking and diagnostics
 
 use crate::ast::Expression;
-use crate::semantic_analysis::{
-    BlockContext, BlockInfo, CapturedVar, ExprContext, Mutation, MutationKind,
-};
+use crate::semantic_analysis::{BlockInfo, CapturedVar, ExprContext, Mutation, MutationKind};
 use crate::source_analysis::Diagnostic;
 
 use super::Analyser;
@@ -25,14 +22,6 @@ impl Analyser {
         parent_context: Option<ExprContext>,
     ) {
         self.scope.push(); // Enter block scope (depth 3+)
-
-        // Determine block context
-        let context = match parent_context {
-            Some(ExprContext::ControlFlowArg) => BlockContext::ControlFlow,
-            Some(ExprContext::MessageArg) => BlockContext::Passed,
-            Some(ExprContext::Assignment | ExprContext::FieldAssignment) => BlockContext::Stored,
-            None => BlockContext::Unknown,
-        };
 
         // Define block parameters
         for param in &block.parameters {
@@ -53,13 +42,9 @@ impl Analyser {
             self.analyse_expression(&stmt.expression, None);
         }
 
-        // Store block info before emitting diagnostics (avoids unnecessary clones)
-        let block_info = BlockInfo {
-            context,
-            captures,
-            mutations: mutations.clone(), // Clone only mutations (needed for diagnostics below)
-        };
-        self.result.block_info.insert(block.span, block_info);
+        self.result
+            .block_info
+            .insert(block.span, BlockInfo { captures });
 
         // Emit diagnostics for mutations based on block context
         for mutation in &mutations {
@@ -310,46 +295,8 @@ impl Analyser {
 
 #[cfg(test)]
 mod tests {
-    use crate::semantic_analysis::{BlockContext, analyse};
+    use crate::semantic_analysis::analyse;
     use crate::test_helpers::test_support::parse_bt;
-
-    #[test]
-    fn control_flow_block_has_control_flow_context() {
-        let src = "Object subclass: Foo\n  bar => true ifTrue: [42]";
-        let module = parse_bt(src);
-        let result = analyse(&module);
-        assert!(
-            result
-                .block_info
-                .values()
-                .any(|b| b.context == BlockContext::ControlFlow),
-            "Expected ControlFlow block context, got: {:?}",
-            result
-                .block_info
-                .values()
-                .map(|b| b.context)
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn stored_block_has_stored_context() {
-        let src = "Object subclass: Foo\n  bar =>\n    f := [42].\n    f";
-        let module = parse_bt(src);
-        let result = analyse(&module);
-        assert!(
-            result
-                .block_info
-                .values()
-                .any(|b| b.context == BlockContext::Stored),
-            "Expected Stored block context, got: {:?}",
-            result
-                .block_info
-                .values()
-                .map(|b| b.context)
-                .collect::<Vec<_>>()
-        );
-    }
 
     #[test]
     fn outer_variable_captured_in_block() {
@@ -452,34 +399,12 @@ mod tests {
     }
 
     // The tests below close specific gaps left by the tests above —
-    // an `Unknown` block context, mutation-kind/context combinations that
+    // mutation-kind/context combinations that
     // must produce *no* diagnostic, and `collect_captures_and_mutations`
     // recursion arms (message sends, cascades, plain field reads, returns,
     // parenthesized expressions, match arms, literals, destructuring, string
     // interpolation, and the deliberate no-recursion into nested blocks)
     // that no prior test in this file exercised.
-
-    #[test]
-    fn bare_block_statement_has_unknown_context() {
-        // A block literal used as a standalone statement — not assigned,
-        // not passed as a message argument, not a control-flow argument —
-        // gets `parent_context: None`, i.e. `BlockContext::Unknown`.
-        let src = "Object subclass: Foo\n  bar =>\n    [42]";
-        let module = parse_bt(src);
-        let result = analyse(&module);
-        assert!(
-            result
-                .block_info
-                .values()
-                .any(|b| b.context == BlockContext::Unknown),
-            "Expected Unknown block context, got: {:?}",
-            result
-                .block_info
-                .values()
-                .map(|b| b.context)
-                .collect::<Vec<_>>()
-        );
-    }
 
     #[test]
     fn field_mutation_in_passed_block_produces_no_error() {
@@ -681,25 +606,6 @@ mod tests {
         assert!(
             captures.contains("q"),
             "Expected 'q' captured: {captures:?}"
-        );
-    }
-
-    #[test]
-    fn block_passed_as_message_arg_has_passed_context() {
-        let src = "Object subclass: Foo\n  bar => self doWith: [42]";
-        let module = parse_bt(src);
-        let result = analyse(&module);
-        assert!(
-            result
-                .block_info
-                .values()
-                .any(|b| b.context == BlockContext::Passed),
-            "Expected Passed block context, got: {:?}",
-            result
-                .block_info
-                .values()
-                .map(|b| b.context)
-                .collect::<Vec<_>>()
         );
     }
 }
