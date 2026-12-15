@@ -474,16 +474,29 @@ remove_class_removes() ->
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Gizmo')).
 
 missing_params() ->
+    %% BT-6243: an absent param is `dispatch/4`'s `missing_parameter`, naming the
+    %% op and the param; a blank one is present, so the handler's own
+    %% `invalid_argument` stays.
     [
-        ?assertMatch({error, #beamtalk_error{kind = invalid_argument}}, request(Op, Params))
-     || {Op, Params} <- [
-            {<<"remove-method">>, #{<<"class">> => <<"Bt5728Gadget">>}},
-            {<<"remove-method">>, #{<<"class">> => <<>>, <<"selector">> => <<"v">>}},
-            {<<"remove-class">>, #{}},
-            {<<"rename-class">>, #{<<"class">> => <<"Bt5728Gadget">>}},
-            {<<"rename-method">>, #{<<"class">> => <<"Bt5728Gadget">>, <<"selector">> => <<"v">>}}
+        ?assertMatch(
+            {error, #beamtalk_error{
+                kind = missing_parameter, details = #{op := Op, parameter := Key}
+            }},
+            request(Op, Params)
+        )
+     || {Op, Key, Params} <- [
+            {<<"remove-method">>, <<"selector">>, #{<<"class">> => <<"Bt5728Gadget">>}},
+            {<<"remove-class">>, <<"class">>, #{}},
+            {<<"rename-class">>, <<"new_name">>, #{<<"class">> => <<"Bt5728Gadget">>}},
+            {<<"rename-method">>, <<"new_selector">>, #{
+                <<"class">> => <<"Bt5728Gadget">>, <<"selector">> => <<"v">>
+            }}
         ]
-    ].
+    ],
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request(<<"remove-method">>, #{<<"class">> => <<>>, <<"selector">> => <<"v">>})
+    ).
 
 bad_side() ->
     [

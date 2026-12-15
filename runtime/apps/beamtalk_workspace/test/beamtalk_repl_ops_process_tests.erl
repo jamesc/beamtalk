@@ -134,6 +134,19 @@ children_of_a_dead_supervisor_is_stale_handle_test() ->
         request(<<"children">>, #{<<"supervisor">> => Dead})
     ).
 
+%% BT-6243: an absent `supervisor` is `dispatch/4`'s `missing_parameter`.
+children_without_a_supervisor_is_a_missing_parameter_test_() ->
+    [
+        ?_assertMatch(
+            {error, #beamtalk_error{
+                kind = missing_parameter,
+                details = #{op := <<"children">>, parameter := <<"supervisor">>}
+            }},
+            request(<<"children">>, Params)
+        )
+     || Params <- [#{}, #{<<"actor">> => <<"<0.1.0>">>}]
+    ].
+
 children_refuses_a_bad_pid_test_() ->
     [
         ?_assertMatch(
@@ -141,12 +154,10 @@ children_refuses_a_bad_pid_test_() ->
             request(<<"children">>, Params)
         )
      || Params <- [
-            #{},
             #{<<"supervisor">> => <<"not-a-pid">>},
             #{<<"supervisor">> => <<>>},
             #{<<"supervisor">> => 42},
-            #{<<"supervisor">> => null},
-            #{<<"actor">> => <<"<0.1.0>">>}
+            #{<<"supervisor">> => null}
         ]
     ].
 
@@ -255,13 +266,22 @@ process_info_of_a_remote_pid_reads_as_not_alive_test() ->
         {value, #{<<"alive">> := false}}, request(<<"process-info">>, #{<<"pid">> => Remote})
     ).
 
+%% BT-6243: an absent `pid` is `dispatch/4`'s `missing_parameter`.
+process_info_without_a_pid_is_a_missing_parameter_test() ->
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = missing_parameter, details = #{op := <<"process-info">>, parameter := <<"pid">>}
+        }},
+        request(<<"process-info">>, #{})
+    ).
+
 process_info_refuses_a_bad_pid_test_() ->
     [
         ?_assertMatch(
             {error, #beamtalk_error{kind = invalid_pid}},
             request(<<"process-info">>, Params)
         )
-     || Params <- [#{}, #{<<"pid">> => <<"nope">>}, #{<<"pid">> => 1}, #{<<"pid">> => #{}}]
+     || Params <- [#{<<"pid">> => <<"nope">>}, #{<<"pid">> => 1}, #{<<"pid">> => #{}}]
     ].
 
 %%% the actor param takes a live pid

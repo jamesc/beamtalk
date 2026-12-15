@@ -135,6 +135,17 @@ error_record_fields_test() ->
     ?assertEqual(7, tuple_size(Err)),
     ?assertEqual(beamtalk_error, element(1, Err)).
 
+%% BT-6243: a request without a required param is `missing_parameter`, naming
+%% the op and the param as `details` fields a client matches on.
+missing_parameter_error_kind_test() ->
+    {error, #beamtalk_error{kind = missing_parameter, details = Details}} =
+        beamtalk_repl_ops:request(<<"inspect">>, #{}, self()),
+    ?assertMatch(#{op := <<"inspect">>, parameter := <<"actor">>}, Details),
+    %% The workspace-formatted text names both, for a client that only renders.
+    #{formatted := Text} = Details,
+    ?assertNotEqual(nomatch, binary:match(Text, <<"inspect">>)),
+    ?assertNotEqual(nomatch, binary:match(Text, <<"actor">>)).
+
 unknown_op_error_kind_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = unknown_op}},

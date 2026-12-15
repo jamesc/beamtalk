@@ -5310,7 +5310,7 @@
   {
     "name": "Metaclass",
     "superclass": "Class",
-    "doc": "Metaclass — The class of all metaclass objects in the Beamtalk system.\n\nImplements the full metaclass protocol (ADR 0036). Every class Foo has\na corresponding metaclass `Foo class`, which is an instance of Metaclass.\nMetaclass is sealed — users cannot subclass it.\n\n## Metaclass Tower\n\n```\nCounter class class        => Metaclass  (instance of Metaclass)\nMetaclass class class      => Metaclass class  (self-grounding fixed point)\nCounter class superclass   => Actor class      (parallel hierarchy)\n```\n\n## Examples\n```beamtalk\n42 class class isMeta           // => true\n42 class class name             // => #Integer class\n42 class class thisClass        // => Integer\nMetaclass class class == Metaclass class  // => true\n```",
+    "doc": "Metaclass — The class of all metaclass objects in the Beamtalk system.\n\nImplements the full metaclass protocol (ADR 0036). Every class Foo has\na corresponding metaclass `Foo class`, which is an instance of Metaclass.\nMetaclass is sealed — users cannot subclass it.\n\n## Metaclass Tower\n\n```\nCounter class class        => Metaclass  (instance of Metaclass)\nMetaclass class class      => Metaclass class  (self-grounding fixed point)\nCounter class superclass   => Actor class      (parallel hierarchy)\n```\n\n## Examples\n```beamtalk\n42 class class isMeta           // => true\n42 class class name             // => #'Integer class'\n42 class class thisClass        // => Integer\nMetaclass class class == Metaclass class  // => true\n```",
     "methods": [
       "isMeta",
       "isClass",
@@ -5351,7 +5351,7 @@
       {
         "selector": "name",
         "signature": "name",
-        "doc": "Return the name of this metaclass as a Symbol (e.g. `#'Integer class'`).\n\nOverrides `Behaviour>>name` to append ` class`, matching the symbol the\nruntime registers the metaclass under. Returns a `Symbol` so the contract\nstays consistent with `Class`/`Behaviour` name (both `Symbol`).\n\n## Examples\n```beamtalk\n42 class class name   // => #Integer class\n```"
+        "doc": "Return the name of this metaclass as a Symbol (e.g. `#'Integer class'`).\n\nOverrides `Behaviour>>name` to append ` class`, matching the symbol the\nruntime registers the metaclass under. Returns a `Symbol` so the contract\nstays consistent with `Class`/`Behaviour` name (both `Symbol`).\n\n## Examples\n```beamtalk\n42 class class name   // => #'Integer class'\n```"
       },
       {
         "selector": "printString",
@@ -5500,7 +5500,7 @@
       {
         "selector": "named:",
         "signature": "named: aName",
-        "doc": "A Node value for `aName`. Pure: validates the `name@host` shape only and\nnever touches the network. A malformed name answers an error Result with\n`kind = invalid_node_name`.\n\n## Examples\n```beamtalk\n(Node named: #'worker@localhost') unwrap name  // => #worker@localhost\n(Node named: #nohost) error kind              // => #invalid_node_name\n```",
+        "doc": "A Node value for `aName`. Pure: validates the `name@host` shape only and\nnever touches the network. A malformed name answers an error Result with\n`kind = invalid_node_name`.\n\n## Examples\n```beamtalk\n(Node named: #'worker@localhost') unwrap name  // => #'worker@localhost'\n(Node named: #nohost) error kind              // => #invalid_node_name\n```",
         "class_side": true
       },
       {

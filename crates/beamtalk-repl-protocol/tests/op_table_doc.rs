@@ -35,7 +35,7 @@ fn code_list(items: &[String]) -> String {
 
 fn render(table: &[serde_json::Value]) -> String {
     let mut out = String::new();
-    out.push_str("| Op | Params | Optional | Capability | Access | Handler |\n");
+    out.push_str("| Op | Required | Optional | Capability | Access | Handler |\n");
     out.push_str("|----|--------|----------|------------|--------|---------|\n");
     for entry in table {
         let op = entry["op"].as_str().expect("op");

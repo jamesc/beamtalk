@@ -939,7 +939,10 @@ Initiates graceful OTP supervisor tree shutdown. Requires cookie authentication.
 Every op the server understands, generated from the one Erlang op table
 (`beamtalk_repl_op_table`, BT-4673) through its pinned JSON snapshot
 `runtime/apps/beamtalk_workspace/test/fixtures/repl_op_table.json`. The
-`describe` op returns the same `params` / `optional` lists. The sections above
+`describe` op returns the same `params` / `optional` lists. *Required* params are
+the ones `dispatch/4` checks: a request without one is refused with
+`missing_parameter` (see [Missing required parameters](#missing-required-parameters));
+*Optional* params may be left out. The sections above
 give the wire examples for the commonly used ops; this table is the complete
 list. *Capability* is the node class from ADR 0125 §1.5: `compiler` ops need a
 compiler on the node, `workspace` ops need a working tree, and `always` ops run
@@ -957,7 +960,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 `BEAMTALK_BLESS_OP_TABLE_DOC=1 cargo test -p beamtalk-repl-protocol --test op_table_doc`.
 
 <!-- op-table:begin -->
-| Op | Params | Optional | Capability | Access | Handler |
+| Op | Required | Optional | Capability | Access | Handler |
 |----|--------|----------|------------|--------|---------|
 | `eval` | `code` | `trace` | `compiler` | `execute` | `beamtalk_repl_ops_eval` |
 | `stdin` | `value` | — | `always` | `execute` | `beamtalk_ws_handler` |
@@ -1416,6 +1419,36 @@ matching `error`'s text; MCP's `remove_method` and the LSP's
 does not recognise has the generic kind `internal_error`. A server older than
 this field sends none, so such a client sees an absent selector as a plain
 refusal.
+
+### Missing required parameters
+
+Each op declares its required params in the op table (`params` in the
+`describe` reply). A request that omits one is refused
+before the op runs, with one error kind for every op, `missing_parameter` (BT-6243).
+The reply names the op and the parameter as fields, so a client does not parse
+the text:
+
+```json
+{
+  "id": "msg-002",
+  "error": "git-diff requires parameter `path`\nHint: Pass `path` in the git-diff request.",
+  "error_kind": "missing_parameter",
+  "op": "git-diff",
+  "parameter": "path",
+  "status": ["done", "error"]
+}
+```
+
+`op` and `parameter` appear only on a `missing_parameter` reply. When several
+params are missing, `parameter` is the first in the op's declared order. A param
+that is present but empty or of the wrong type is not missing: the op judges it
+and answers its own error (`invalid_argument`, `invalid_pid`, `empty_expression`,
+…). Over distribution the term is `{error, #beamtalk_error{kind = missing_parameter,
+details = #{op, parameter, formatted}}}`. Ops that need one of several params
+(`show-codegen`, `browse-native-source`) or a param that depends on another
+(`nav-query`'s per-`kind` params) keep their own error; the table cannot
+express them. The WebSocket-served ops (`stdin`, `run-entry`) do not pass
+through `dispatch/4` and are not covered.
 
 Error types include:
 - **Parse errors** — Invalid Beamtalk syntax with source location

@@ -29,11 +29,16 @@ use crate::source_analysis::{Diagnostic, Severity, Span, lex_with_eof, parse};
 pub const METHOD_SCOPE_CLASS: &str = "__SyntheticMethodScope";
 
 /// The text put before a method's source so a bare method parses as a class
-/// member. One line, which [`METHOD_SCOPE_PREFIX_LINES`] counts.
-pub const METHOD_SCOPE_PREFIX: &str = "Object subclass: __SyntheticMethodScope\n";
+/// member. Two lines, which [`METHOD_SCOPE_PREFIX_LINES`] counts.
+///
+/// The second line is a state declaration so the class header is closed
+/// before the method begins: without it a method whose selector is `native:`
+/// or `shapeVersion:` reads as a class header clause (BT-6253).
+pub const METHOD_SCOPE_PREFIX: &str =
+    "Object subclass: __SyntheticMethodScope\n  state: __scope = nil\n";
 
 /// Lines [`METHOD_SCOPE_PREFIX`] adds ahead of the method's own first line.
-pub const METHOD_SCOPE_PREFIX_LINES: u32 = 1;
+pub const METHOD_SCOPE_PREFIX_LINES: u32 = 2;
 
 /// A method's source text, wrapped and parsed.
 #[derive(Debug)]
@@ -85,6 +90,13 @@ impl ParsedMethodSource {
         u32::try_from(METHOD_SCOPE_PREFIX.len()).unwrap_or(u32::MAX)
     }
 
+    /// A byte offset of `wrapped` as a byte offset of the method source, or
+    /// `None` when it lies inside the synthetic prefix.
+    #[must_use]
+    pub fn input_offset(offset: u32) -> Option<u32> {
+        offset.checked_sub(Self::prefix_len())
+    }
+
     /// A 1-based line of `wrapped` as a 1-based line of the method source,
     /// clamped to the method's first line.
     #[must_use]
@@ -124,7 +136,22 @@ mod tests {
     }
 
     #[test]
-    fn prefix_is_one_line_and_names_the_scope_class() {
+    fn header_clause_selectors_parse_as_methods() {
+        for source in [
+            "native: x => x foo: Counter",
+            "shapeVersion: x => x bar: Counter",
+        ] {
+            let parsed = ParsedMethodSource::parse(source);
+            assert!(!parsed.has_errors(), "{source}: {:?}", parsed.diagnostics);
+            let class = &parsed.module.classes[0];
+            assert!(class.backing_module.is_none(), "{source}");
+            assert!(class.shape_version.is_none(), "{source}");
+            assert_eq!(class.methods.len(), 1, "{source}");
+        }
+    }
+
+    #[test]
+    fn prefix_is_two_lines_and_names_the_scope_class() {
         assert_eq!(
             METHOD_SCOPE_PREFIX.matches('\n').count(),
             usize::try_from(METHOD_SCOPE_PREFIX_LINES).unwrap()
@@ -135,7 +162,19 @@ mod tests {
     #[test]
     fn coordinates_translate_back_to_the_input() {
         assert_eq!(ParsedMethodSource::input_line(1), 1);
-        assert_eq!(ParsedMethodSource::input_line(3), 2);
+        assert_eq!(ParsedMethodSource::input_offset(0), None);
+        assert_eq!(
+            ParsedMethodSource::input_offset(ParsedMethodSource::prefix_len() + 3),
+            Some(3)
+        );
+        assert_eq!(
+            ParsedMethodSource::input_line(METHOD_SCOPE_PREFIX_LINES + 1),
+            1
+        );
+        assert_eq!(
+            ParsedMethodSource::input_line(METHOD_SCOPE_PREFIX_LINES + 3),
+            3
+        );
         let p = ParsedMethodSource::prefix_len();
         assert_eq!(
             ParsedMethodSource::input_span(Span::new(p + 4, p + 9)),

@@ -459,20 +459,29 @@ save_method_bad_author_kind() ->
     ?assertEqual(1, current_v(<<"EditOpsKind">>)).
 
 missing_params() ->
+    %% BT-6243: an absent param is `dispatch/4`'s `missing_parameter`, naming the
+    %% op and the param; a blank one is present, so the handler's own
+    %% `invalid_argument` stays.
     [
         ?assertMatch(
-            {error, #beamtalk_error{kind = invalid_argument}}, request(Op, Params)
-        )
-     || {Op, Params} <- [
-            {<<"save-method">>, #{<<"class">> => <<"C">>, <<"selector">> => <<"v">>}},
-            {<<"save-method">>, #{
-                <<"class">> => <<>>, <<"selector">> => <<"v">>, <<"source">> => <<"1">>
+            {error, #beamtalk_error{
+                kind = missing_parameter, details = #{op := Op, parameter := Key}
             }},
-            {<<"save-class">>, #{<<"source">> => <<"Object subclass: Foo">>}},
-            {<<"revert-method">>, #{<<"class">> => <<"C">>}},
-            {<<"reload-file">>, #{}}
+            request(Op, Params)
+        )
+     || {Op, Key, Params} <- [
+            {<<"save-method">>, <<"source">>, #{<<"class">> => <<"C">>, <<"selector">> => <<"v">>}},
+            {<<"save-class">>, <<"path">>, #{<<"source">> => <<"Object subclass: Foo">>}},
+            {<<"revert-method">>, <<"selector">>, #{<<"class">> => <<"C">>}},
+            {<<"reload-file">>, <<"path">>, #{}}
         ]
     ],
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request(<<"save-method">>, #{
+            <<"class">> => <<>>, <<"selector">> => <<"v">>, <<"source">> => <<"1">>
+        })
+    ),
     {error, Err} = request(<<"save-class">>, #{<<"source">> => <<"Object subclass: Foo">>}),
     ?assertNotEqual(nomatch, binary:match(element(2, Err#beamtalk_error.message), <<"path">>)).
 

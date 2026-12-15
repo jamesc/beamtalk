@@ -943,6 +943,21 @@
         }
       }
     },
+    "git-diff/missing-parameter-error": {
+      "op": "git-diff",
+      "response": {
+        "error": "git-diff requires parameter `path`\nHint: Pass `path` in the git-diff request.",
+        "error_kind": "missing_parameter",
+        "id": "msg-1",
+        "op": "git-diff",
+        "parameter": "path",
+        "session": "sess-1",
+        "status": [
+          "done",
+          "error"
+        ]
+      }
+    },
     "git-log": {
       "op": "git-log",
       "response": {

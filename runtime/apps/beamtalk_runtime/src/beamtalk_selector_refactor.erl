@@ -1197,9 +1197,11 @@ owner_method_rewrite_sites(
 %% distinct `{Owner, ClassSide, Method}` triples first, same rationale as
 %% `confirmed_reference_rewrite_sites/3` (multiple occurrences in one
 %% method need only one candidate entry — nothing here is ever spliced
-%% per-occurrence anyway). A triple whose owner has no tracked source or no
-%% resolvable `source_file` is dropped: `candidate_site()`'s `source_file`
-%% field is non-optional, and there is nothing meaningful to point at.
+%% per-occurrence anyway). A triple whose owner has no tracked source, no
+%% resolvable `source_file`, or whose method span cannot be resolved (the
+%% compiler is down, or the method is not found or ambiguous) is dropped:
+%% `candidate_site()`'s `source_file` field is non-optional, there is nothing
+%% meaningful to point at, and a review-only listing never refuses.
 -spec candidate_site_maps([map()]) -> [map()].
 candidate_site_maps(Sites) ->
     Triples = lists:usort([

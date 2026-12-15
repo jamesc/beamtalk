@@ -35,6 +35,34 @@ rename_references_conformance_test_() ->
         ]
     end}.
 
+%% BT-6253: a method whose selector is also a class-header clause
+%% (`native:`, `shapeVersion:`) mentions the class and is renamed like any
+%% other, not refused as a parse error. Not in the shared JSON: the Rust
+%% planner case there embeds the method as the first member of a host class,
+%% where such a selector really is a header clause.
+header_clause_selector_methods_are_renamed_test_() ->
+    {setup, fun() -> beamtalk_test_boot:compiler() end, fun(_) -> ok end, fun(_) ->
+        [
+            {unicode:characters_to_list(Selector), fun() ->
+                {ok, Spans} = beamtalk_compiler:find_class_reference_spans(Method, <<"Foo">>),
+                Edits = [{S, E, <<"Bar">>} || #{start := S, 'end' := E} <- Spans],
+                ?assertEqual(Expected, splice(Method, Edits))
+            end}
+         || {Selector, Method, Expected} <- [
+                {
+                    <<"native:">>,
+                    <<"native: x => x foo: Foo new">>,
+                    <<"native: x => x foo: Bar new">>
+                },
+                {
+                    <<"shapeVersion:">>,
+                    <<"shapeVersion: x => Foo new: x">>,
+                    <<"shapeVersion: x => Bar new: x">>
+                }
+            ]
+        ]
+    end}.
+
 run_case(#{
     <<"kind">> := <<"class">>,
     <<"old">> := Old,

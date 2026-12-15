@@ -143,11 +143,20 @@ edit_landed_metadata(Reason) ->
 The `error_kind` field of an error reply: the kind of the `#beamtalk_error{}`
 `beamtalk_repl_errors:ensure_structured_error/1` reduces the reason to (an
 unrecognised reason is its generic `internal_error`). A reason that cannot be
-reduced adds nothing; the reply keeps its `error` text.
+reduced adds nothing; the reply keeps its `error` text. A `missing_parameter`
+reply also carries `op` and `parameter` (BT-6243).
 """.
 -spec error_kind_metadata(term()) -> map().
 error_kind_metadata(Reason) ->
     try beamtalk_repl_errors:ensure_structured_error(Reason) of
+        #beamtalk_error{kind = missing_parameter, details = #{op := Op, parameter := Key}} ->
+            %% BT-6243: the refused op and the missing param as fields, so a
+            %% client need not parse the message.
+            #{
+                <<"error_kind">> => <<"missing_parameter">>,
+                <<"op">> => Op,
+                <<"parameter">> => Key
+            };
         #beamtalk_error{kind = Kind} when is_atom(Kind), Kind =/= undefined ->
             #{<<"error_kind">> => atom_to_binary(Kind, utf8)};
         _ ->

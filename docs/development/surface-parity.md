@@ -528,6 +528,15 @@ text across surfaces:
   `#notAssigned` vocabulary (ADR 0124 §9/B7). Produced by the same shared
   structural renderer (`beamtalk_object_printer:structural_from_state/1`), so
   this is likewise not surface-specific.
+- A **Symbol** value prints as a source literal: `#foo` (BT-6228), and `#'foo bar'`
+  when the bare spelling would not read back as the same symbol (BT-6247). This
+  holds on every surface that shows a value: the REPL result line, MCP
+  `evaluate`, the stdlib test runner's failure text
+  (`beamtalk_stdlib_test:format_result/1` calls the REPL formatter), and the
+  `inspect`, trace and `profile` output, where a Symbol value now shows as
+  `#foo` rather than `foo`. The JSON-document MCP tools (`list_packages`,
+  `package_classes`, ...) still read the raw name; `ReplResponse::value_json_string`
+  unwraps a top-level Symbol (the `#` and any quotes) for them.
 - **`displayString` (Display)** is the **string-interpolation hook**: every
   `{...}` segment in a string literal renders its value via `displayString`
   (defaults to `printString`). Because interpolation is a language feature, this

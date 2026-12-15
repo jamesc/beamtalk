@@ -1059,8 +1059,6 @@ validate_side(Params) ->
             {ok, false};
         {ok, class} ->
             {ok, true};
-        {ok, undefined} ->
-            {error, <<"`side` is required (one of instance/class)">>};
         {error, Other} when is_binary(Other) ->
             {error,
                 iolist_to_binary([

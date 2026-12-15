@@ -82,10 +82,28 @@ format_result_nil_test() ->
 %%% ============================================================================
 
 format_result_atom_lowercase_test() ->
-    ?assertEqual(<<"hello">>, beamtalk_stdlib_test:format_result(hello)).
+    %% BT-6247: a Symbol result prints as `#hello`, as at the REPL.
+    ?assertEqual(<<"#hello">>, beamtalk_stdlib_test:format_result(hello)).
 
 format_result_atom_mixed_case_test() ->
-    ?assertEqual(<<"MyClass">>, beamtalk_stdlib_test:format_result('MyClass')).
+    ?assertEqual(<<"#MyClass">>, beamtalk_stdlib_test:format_result('MyClass')).
+
+%% BT-6247: format_result/1 is the REPL's formatter, so a Symbol result is
+%% identical on both paths, including a quoted one.
+format_result_atom_matches_repl_display_test() ->
+    lists:foreach(
+        fun(Atom) ->
+            ?assertEqual(
+                beamtalk_repl_json:term_to_json(Atom),
+                beamtalk_stdlib_test:format_result(Atom)
+            )
+        end,
+        [hello, 'foo bar', 'rename-class', '+', 'at:put:']
+    ).
+
+format_result_quoted_symbol_test() ->
+    ?assertEqual(<<"#'foo bar'">>, beamtalk_stdlib_test:format_result('foo bar')),
+    ?assertEqual(<<"#'foo bar'">>, beamtalk_repl_json:term_to_json('foo bar')).
 
 %%% ============================================================================
 %%% format_result/1 — Binary
