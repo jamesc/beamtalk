@@ -156,9 +156,19 @@ def render(data, facts, stdlib_src):
     w(f"| Probe crashed / hung the node | {cats['crash']} |")
     w(f"| Skipped (parameters) | {len(skipped)} |")
     w("")
-    w(f"The reference wording is pinned to ADR 0160 decision 4 (`{REFERENCE_SHOWN}`), not to the most common wording. "
-      f"The most common wording today is `{tc.most_common(1)[0][0].replace(LEGACY_TEMPLATE, LEGACY)}`, used by {tc.most_common(1)[0][1]} of the "
-      f"{sum(tc.values())} structured errors; rows in it count as \"other wording\" until a class PR re-words them.")
+    # The reference wording is one wording whatever the argument number, so count it whole.
+    total = sum(tc.values())
+    ref_n = cats["correct"]
+    others = collections.Counter({t: n for t, n in tc.items() if not (t.startswith("<Class> ") and " of '<sel>' on <Class> expects " in t)})
+    common, common_n = others.most_common(1)[0]
+    if ref_n >= common_n:
+        w(f"The reference wording is pinned to ADR 0160 decision 4 (`{REFERENCE_SHOWN}`), not to the most common wording. "
+          f"It is now also the most common one: {ref_n} of the {total} structured errors; "
+          f"every other wording counts as \"other wording\" until a class PR re-words it.")
+    else:
+        w(f"The reference wording is pinned to ADR 0160 decision 4 (`{REFERENCE_SHOWN}`), not to the most common wording. "
+          f"The most common wording today is `{common.replace(LEGACY_TEMPLATE, LEGACY)}`, used by {common_n} of the "
+          f"{total} structured errors; rows in it count as \"other wording\" until a class PR re-words them.")
     w("")
     w("### Coverage split and exemptions")
     w("")

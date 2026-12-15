@@ -97,9 +97,7 @@ success, `Result error:` if `Str` isn't a syntactically valid Uuid string.
 """.
 -spec fromString(binary() | beamtalk_string:t()) -> beamtalk_result:t().
 fromString(Arg) ->
-    Str = beamtalk_text:unwrap_or_raise(
-        Arg, 'Uuid', 'fromString:', <<"Argument must be a String">>
-    ),
+    Str = string_arg(Arg, 'fromString:'),
     case parse_uuid_string(Str) of
         {ok, Bytes} ->
             beamtalk_result:from_tagged_tuple({ok, make_uuid(Bytes)});
@@ -124,9 +122,7 @@ version/variant bits to be one this class would generate.
 """.
 -spec isValid(binary() | beamtalk_string:t()) -> boolean().
 isValid(Arg) ->
-    Str = beamtalk_text:unwrap_or_raise(
-        Arg, 'Uuid', 'isValid:', <<"Argument must be a String">>
-    ),
+    Str = string_arg(Arg, 'isValid:'),
     case parse_uuid_string(Str) of
         {ok, _Bytes} -> true;
         error -> false
@@ -172,32 +168,39 @@ version(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := <<_:48, Version:4, _:76>>}) ->
 -spec '<'(t(), t()) -> boolean().
 '<'(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
     A < B;
-'<'(_, _) ->
-    beamtalk_error:raise_type_error('Uuid', '<', <<"Argument must be a Uuid">>).
+'<'(_, Other) ->
+    beamtalk_error:raise_arg_type('Uuid', '<', 1, other, 'Uuid', Other).
 
 -spec '>'(t(), t()) -> boolean().
 '>'(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
     A > B;
-'>'(_, _) ->
-    beamtalk_error:raise_type_error('Uuid', '>', <<"Argument must be a Uuid">>).
+'>'(_, Other) ->
+    beamtalk_error:raise_arg_type('Uuid', '>', 1, other, 'Uuid', Other).
 
 -spec '=<'(t(), t()) -> boolean().
-'=<'(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
-    A =< B;
-'=<'(_, _) ->
-    beamtalk_error:raise_type_error('Uuid', '=<', <<"Argument must be a Uuid">>).
+'=<'(Self, Other) -> less_or_equal(Self, Other).
 
 -spec '>='(t(), t()) -> boolean().
 '>='(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
     A >= B;
-'>='(_, _) ->
-    beamtalk_error:raise_type_error('Uuid', '>=', <<"Argument must be a Uuid">>).
+'>='(_, Other) ->
+    beamtalk_error:raise_arg_type('Uuid', '>=', 1, other, 'Uuid', Other).
 
 %% Beamtalk spells "less-or-equal" `<=`, not `=<` — this is the same-named
 %% function `self delegate` needs to reach for the `<=` method (a quoted
 %% atom is a valid Erlang function name for any selector, operators included).
 -spec '<='(t(), t()) -> boolean().
-'<='(Self, Other) -> '=<'(Self, Other).
+'<='(Self, Other) -> less_or_equal(Self, Other).
+
+%% One implementation for `<=` and its Erlang spelling `=<`; a wrong argument
+%% is reported under the selector the user wrote, `<=`.
+-spec less_or_equal(t(), term()) -> boolean().
+less_or_equal(
+    #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}
+) ->
+    A =< B;
+less_or_equal(_, Other) ->
+    beamtalk_error:raise_arg_type('Uuid', '<=', 1, other, 'Uuid', Other).
 
 %%% ============================================================================
 %%% FFI Shims — (Erlang beamtalk_uuid) dispatch
@@ -239,4 +242,13 @@ parse_uuid_string(Str) ->
             {ok, binary:decode_hex(Hex)};
         nomatch ->
             error
+    end.
+
+%% The bytes of a String argument, or the one ADR 0160 `type_error` naming the
+%% selector the user called (the class-side `fromString:` and `isValid:`).
+-spec string_arg(term(), atom()) -> binary().
+string_arg(Arg, Selector) ->
+    case beamtalk_text:unwrap(Arg) of
+        {ok, Bin} -> Bin;
+        error -> beamtalk_error:raise_arg_type('Uuid class', Selector, 1, str, 'String | Binary', Arg)
     end.

@@ -267,6 +267,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv value: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Collection `parallelCollect:maxConcurrency:`, parameter `maxConcurrency` :: `Integer`, passed String "bad".
   testCollectionParallelCollectMaxConcurrencyP2 =>
@@ -308,6 +310,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:`, parameter `m` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayP2 =>
@@ -323,6 +327,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:`, parameter `d` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayP3 =>
@@ -338,6 +344,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:`, parameter `y` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondP1 =>
@@ -359,6 +367,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:`, parameter `m` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondP2 =>
@@ -380,6 +390,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:`, parameter `d` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondP3 =>
@@ -401,6 +413,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:`, parameter `h` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondP4 =>
@@ -422,6 +436,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:`, parameter `mi` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondP5 =>
@@ -443,6 +459,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:`, parameter `s` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondP6 =>
@@ -464,6 +482,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:offsetMinutes:`, parameter `y` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondOffsetMinutesP1 =>
@@ -487,6 +507,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:offsetMinutes:`, parameter `m` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondOffsetMinutesP2 =>
@@ -510,6 +532,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:offsetMinutes:`, parameter `d` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondOffsetMinutesP3 =>
@@ -533,6 +557,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:offsetMinutes:`, parameter `h` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondOffsetMinutesP4 =>
@@ -556,6 +582,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:offsetMinutes:`, parameter `mi` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondOffsetMinutesP5 =>
@@ -579,6 +607,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:offsetMinutes:`, parameter `s` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondOffsetMinutesP6 =>
@@ -602,6 +632,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `year:month:day:hour:minute:second:offsetMinutes:`, parameter `off` :: `Integer`, passed String "bad".
   testDateTimeClassYearMonthDayHourMinuteSecondOffsetMinutesP7 =>
@@ -625,6 +657,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     ]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime class `fromTimestamp:`, parameter `ts` :: `Integer`, passed String "bad".
   testDateTimeClassFromTimestampP1 =>
@@ -633,16 +667,20 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv fromTimestamp: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
-  /// DateTime class `fromString:`, parameter `str` :: `String`, passed Integer 42.
+  /// DateTime class `fromString:`, parameter `str` :: `String | Binary`, passed Integer 42.
   testDateTimeClassFromStringP1 =>
     recv := self id: DateTime
     x0 := self id: 42
     call := [recv fromString: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
-  /// DateTime class `parse:format:`, parameter `str` :: `String`, passed Integer 42.
+  /// DateTime class `parse:format:`, parameter `str` :: `String | Binary`, passed Integer 42.
   testDateTimeClassParseFormatP1 =>
     recv := self id: DateTime
     x0 := self id: 42
@@ -650,8 +688,10 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv parse: x0 format: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
-  /// DateTime class `parse:format:`, parameter `pattern` :: `String`, passed Integer 42.
+  /// DateTime class `parse:format:`, parameter `pattern` :: `String | Binary`, passed Integer 42.
   testDateTimeClassParseFormatP2 =>
     recv := self id: DateTime
     x0 := self id: "a"
@@ -659,6 +699,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv parse: x0 format: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `toOffset:`, parameter `minutes` :: `Integer`, passed String "bad".
   testDateTimeToOffsetP1 =>
@@ -667,14 +709,18 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv toOffset: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
-  /// DateTime `format:`, parameter `pattern` :: `String`, passed Integer 42.
+  /// DateTime `format:`, parameter `pattern` :: `String | Binary`, passed Integer 42.
   testDateTimeFormatP1 =>
     recv := self id: (DateTime fromTimestamp: 0)
     x0 := self id: 42
     call := [recv format: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `addSeconds:`, parameter `secs` :: `Integer`, passed String "bad".
   testDateTimeAddSecondsP1 =>
@@ -683,6 +729,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv addSeconds: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `addDays:`, parameter `days` :: `Integer`, passed String "bad".
   testDateTimeAddDaysP1 =>
@@ -691,6 +739,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv addDays: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `addDuration:`, parameter `d` :: `Duration`, passed Integer 42.
   testDateTimeAddDurationP1 =>
@@ -699,6 +749,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv addDuration: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `diffSeconds:`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeDiffSecondsP1 =>
@@ -707,6 +759,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv diffSeconds: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `-`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeOpMinusP1 =>
@@ -715,6 +769,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv - x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `<`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeOpLtP1 =>
@@ -723,6 +779,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv < x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `>`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeOpGtP1 =>
@@ -731,6 +789,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv > x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `<=`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeOpLtEqP1 =>
@@ -739,6 +799,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv <= x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `>=`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeOpGtEqP1 =>
@@ -747,6 +809,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv >= x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `sameInstant:`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeSameInstantP1 =>
@@ -755,6 +819,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv sameInstant: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// DateTime `differentInstant:`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeDifferentInstantP1 =>
@@ -763,6 +829,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv differentInstant: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Dictionary `merge:`, parameter `other` :: `Dictionary(K, V)`, passed Integer 42.
   testDictionaryMergeP1 =>
@@ -853,6 +921,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv milliseconds: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration class `seconds:`, parameter `n` :: `Number`, passed String "bad".
   testDurationClassSecondsP1 =>
@@ -861,6 +931,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv seconds: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration class `minutes:`, parameter `n` :: `Number`, passed String "bad".
   testDurationClassMinutesP1 =>
@@ -869,6 +941,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv minutes: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration class `hours:`, parameter `n` :: `Number`, passed String "bad".
   testDurationClassHoursP1 =>
@@ -877,6 +951,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv hours: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration class `days:`, parameter `n` :: `Number`, passed String "bad".
   testDurationClassDaysP1 =>
@@ -885,14 +961,18 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv days: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Duration class `fromString:`, parameter `str` :: `String`, passed Integer 42.
+  /// Duration class `fromString:`, parameter `str` :: `String | Binary`, passed Integer 42.
   testDurationClassFromStringP1 =>
     recv := self id: Duration
     x0 := self id: 42
     call := [recv fromString: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration `+`, parameter `other` :: `Duration`, passed Integer 42.
   testDurationOpPlusP1 =>
@@ -901,6 +981,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv + x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration `-`, parameter `other` :: `Duration`, passed Integer 42.
   testDurationOpMinusP1 =>
@@ -909,6 +991,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv - x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration `*`, parameter `scalar` :: `Number`, passed String "bad".
   testDurationOpTimesP1 =>
@@ -917,6 +1001,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv * x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration `<`, parameter `other` :: `Duration`, passed Integer 42.
   testDurationOpLtP1 =>
@@ -925,6 +1011,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv < x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration `>`, parameter `other` :: `Duration`, passed Integer 42.
   testDurationOpGtP1 =>
@@ -933,6 +1021,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv > x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration `<=`, parameter `other` :: `Duration`, passed Integer 42.
   testDurationOpLtEqP1 =>
@@ -941,6 +1031,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv <= x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Duration `>=`, parameter `other` :: `Duration`, passed Integer 42.
   testDurationOpGtEqP1 =>
@@ -949,6 +1041,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv >= x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Float `**`, parameter `other` :: `Number`, passed String "bad".
   testFloatOpTimesTimesP1 =>
@@ -957,6 +1051,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv ** x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Float `roundTo:`, parameter `quantum` :: `Number`, passed String "bad".
   testFloatRoundToP1 =>
@@ -995,6 +1091,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv raisedTo: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer class `parse:radix:`, parameter `text` :: `Binary`, passed Integer 42.
   testIntegerClassParseRadixP1 =>
@@ -1045,6 +1143,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv ** x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `roundTo:`, parameter `quantum` :: `Number`, passed String "bad".
   testIntegerRoundToP1 =>
@@ -1085,6 +1185,17 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     out := self kindOf: call
     self assert: out equals: #type_error
 
+  /// Integer `to:do:`, parameter `block` :: `Block(Integer, Object)`, passed Integer 42.
+  testIntegerToDoP2 =>
+    recv := self id: 5
+    x0 := self id: 10
+    x1 := self id: 42
+    call := [recv to: x0 do: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Integer `to:by:do:`, parameter `end` :: `Integer`, passed String "bad".
   testIntegerToByDoP1 =>
     recv := self id: 5
@@ -1115,6 +1226,23 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     out := self kindOf: call
     self assert: out equals: #type_error
 
+  /// Integer `to:by:do:`, parameter `block` :: `Block(Number, Object)`, passed Integer 42.
+  testIntegerToByDoP3 =>
+    recv := self id: 5
+    x0 := self id: 10
+    x1 := self id: 10
+    x2 := self id: 42
+    call := [
+      recv
+        to: x0
+        by: x1
+        do: x2
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Integer `to:`, parameter `stop` :: `Integer`, passed String "bad".
   testIntegerToP1 =>
     recv := self id: 5
@@ -1122,6 +1250,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv to: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `to:by:`, parameter `stop` :: `Integer`, passed String "bad".
   testIntegerToByP1 =>
@@ -1131,6 +1261,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv to: x0 by: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `to:by:`, parameter `step` :: `Integer`, passed String "bad".
   testIntegerToByP2 =>
@@ -1140,6 +1272,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv to: x0 by: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Integer `bitAnd:`, parameter `other` :: `Integer`, passed String "bad".
   testIntegerBitAndP1 =>
@@ -1208,6 +1342,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv raisedTo: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Interval `at:`, parameter `index` :: `Integer`, passed String "bad".
   testIntervalAtP1 =>
@@ -1809,6 +1945,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv monotonic: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Time class `systemTime:`, parameter `unit` :: `TimeUnit`, passed Integer 42.
   testTimeClassSystemTimeP1 =>
@@ -1817,6 +1955,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv systemTime: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Tuple `at:`, parameter `index` :: `Integer`, passed String "bad".
   testTupleAtP1 =>
@@ -1826,21 +1966,25 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     out := self kindOf: call
     self assert: out equals: #type_error
 
-  /// Uuid class `fromString:`, parameter `str` :: `String`, passed Integer 42.
+  /// Uuid class `fromString:`, parameter `str` :: `String | Binary`, passed Integer 42.
   testUuidClassFromStringP1 =>
     recv := self id: Uuid
     x0 := self id: 42
     call := [recv fromString: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Uuid class `isValid:`, parameter `str` :: `String`, passed Integer 42.
+  /// Uuid class `isValid:`, parameter `str` :: `String | Binary`, passed Integer 42.
   testUuidClassIsValidP1 =>
     recv := self id: Uuid
     x0 := self id: 42
     call := [recv isValid: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Uuid `<`, parameter `other` :: `Uuid`, passed Integer 42.
   testUuidOpLtP1 =>
@@ -1849,6 +1993,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv < x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Uuid `>`, parameter `other` :: `Uuid`, passed Integer 42.
   testUuidOpGtP1 =>
@@ -1857,6 +2003,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv > x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Uuid `<=`, parameter `other` :: `Uuid`, passed Integer 42.
   testUuidOpLtEqP1 =>
@@ -1865,6 +2013,8 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv <= x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
 
   /// Uuid `>=`, parameter `other` :: `Uuid`, passed Integer 42.
   testUuidOpGtEqP1 =>
@@ -1873,3 +2023,5 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     call := [recv >= x0]
     out := self kindOf: call
     self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true

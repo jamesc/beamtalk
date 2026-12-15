@@ -95,8 +95,7 @@ sealed typed Number subclass: Float
   /// 2.5 ** 2      // => 6.25
   /// 6.25 ** 0.5   // => 2.5
   /// ```
-  /// unchecked(other): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
-  ** other :: Number -> Float @unchecked(other) => @primitive
+  ** other :: Number -> Float => @primitive
 
   // === Comparison ===
 
@@ -454,5 +453,4 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// 2.0 raisedTo: 10     // => 1024.0
   /// ```
-  /// unchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).
-  raisedTo: exponent :: Number -> Float @unchecked(exponent) => @primitive
+  raisedTo: exponent :: Number -> Float => @primitive

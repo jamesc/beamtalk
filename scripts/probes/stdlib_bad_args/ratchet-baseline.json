@@ -397,7 +397,17 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "DateTime class>>fromString: #0 on DateTime ~ String": {
+   "form": "other",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "DateTime class>>parse:format: #0 on DateTime ~ Binary": {
+   "class": "Result",
+   "display": "Result error: parse_error error in 'parse:format:' on DateTime\nHint: Input does not match the given pattern",
+   "status": "ok"
+  },
+  "DateTime class>>parse:format: #0 on DateTime ~ String": {
    "class": "Result",
    "display": "Result error: parse_error error in 'parse:format:' on DateTime\nHint: Input does not match the given pattern",
    "status": "ok"
@@ -407,7 +417,17 @@
    "display": "Result error: parse_error error in 'parse:format:' on DateTime\nHint: Input does not match the given pattern",
    "status": "ok"
   },
+  "DateTime class>>parse:format: #1 on DateTime ~ String": {
+   "class": "Result",
+   "display": "Result error: parse_error error in 'parse:format:' on DateTime\nHint: Input does not match the given pattern",
+   "status": "ok"
+  },
   "DateTime>>format: #0 on DateTime fromTimestamp: 0 ~ Binary": {
+   "class": "String",
+   "display": "\"ab\"",
+   "status": "ok"
+  },
+  "DateTime>>format: #0 on DateTime fromTimestamp: 0 ~ String": {
    "class": "String",
    "display": "\"ab\"",
    "status": "ok"
@@ -538,7 +558,7 @@
    "status": "ok"
   },
   "Duration class>>days: #0 on Duration ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -547,28 +567,33 @@
    "kind": "#type_error",
    "status": "error"
   },
-  "Duration class>>hours: #0 on Duration ~ user numeric type with the ADR 0116 hooks": {
+  "Duration class>>fromString: #0 on Duration ~ String": {
    "form": "other",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Duration class>>hours: #0 on Duration ~ user numeric type with the ADR 0116 hooks": {
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration class>>milliseconds: #0 on Duration ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration class>>minutes: #0 on Duration ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration class>>seconds: #0 on Duration ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration>>* #0 on Duration seconds: 5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -608,7 +633,7 @@
    "status": "ok"
   },
   "Float>>** #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -668,7 +693,7 @@
    "status": "error"
   },
   "Float>>raisedTo: #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -703,7 +728,7 @@
    "status": "ok"
   },
   "Integer>>** #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -758,7 +783,7 @@
    "status": "error"
   },
   "Integer>>raisedTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -778,14 +803,14 @@
    "status": "error"
   },
   "Integer>>to:by:do: #2 on 5 ~ user object implementing value": {
-   "class": "UndefinedObject",
-   "display": "nil",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Integer>>to:do: #1 on 5 ~ user object implementing value": {
-   "class": "UndefinedObject",
-   "display": "nil",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Integer>>truncateTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "arg",
@@ -1487,7 +1512,17 @@
    "display": "Result error: parse_error error in 'fromString:' on Uuid\nHint: Expected canonical UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (hex digits)",
    "status": "ok"
   },
+  "Uuid class>>fromString: #0 on Uuid ~ String": {
+   "class": "Result",
+   "display": "Result error: parse_error error in 'fromString:' on Uuid\nHint: Expected canonical UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (hex digits)",
+   "status": "ok"
+  },
   "Uuid class>>isValid: #0 on Uuid ~ Binary": {
+   "class": "False",
+   "display": "false",
+   "status": "ok"
+  },
+  "Uuid class>>isValid: #0 on Uuid ~ String": {
    "class": "False",
    "display": "false",
    "status": "ok"
@@ -1745,7 +1780,7 @@
    "status": "error"
   },
   "Character class>>value: #0 on Character": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1880,167 +1915,167 @@
    "status": "error"
   },
   "DateTime class>>fromString: #0 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>fromTimestamp: #0 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>parse:format: #0 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>parse:format: #1 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day: #0 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day: #1 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day: #2 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second: #0 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second: #1 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second: #2 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second: #3 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second: #4 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second: #5 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second:offsetMinutes: #0 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second:offsetMinutes: #1 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second:offsetMinutes: #2 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second:offsetMinutes: #3 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second:offsetMinutes: #4 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second:offsetMinutes: #5 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second:offsetMinutes: #6 on DateTime": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>- #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>< #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>><= #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>> #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>>= #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>addDays: #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>addDuration: #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>addSeconds: #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>diffSeconds: #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>differentInstant: #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>format: #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>sameInstant: #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "DateTime>>toOffset: #0 on DateTime fromTimestamp: 0": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2135,67 +2170,67 @@
    "status": "error"
   },
   "Duration class>>days: #0 on Duration": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration class>>fromString: #0 on Duration": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration class>>hours: #0 on Duration": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration class>>milliseconds: #0 on Duration": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration class>>minutes: #0 on Duration": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration class>>seconds: #0 on Duration": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration>>* #0 on Duration seconds: 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration>>+ #0 on Duration seconds: 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration>>- #0 on Duration seconds: 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration>>< #0 on Duration seconds: 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration>><= #0 on Duration seconds: 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration>>> #0 on Duration seconds: 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Duration>>>= #0 on Duration seconds: 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2235,7 +2270,7 @@
    "status": "error"
   },
   "Float>>** #0 on 2.5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2295,7 +2330,7 @@
    "status": "error"
   },
   "Float>>raisedTo: #0 on 2.5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2330,7 +2365,7 @@
    "status": "error"
   },
   "Integer>>** #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2420,7 +2455,7 @@
    "status": "error"
   },
   "Integer>>raisedTo: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2435,17 +2470,17 @@
    "status": "error"
   },
   "Integer>>to: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>to:by: #0 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Integer>>to:by: #1 on 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2460,8 +2495,8 @@
    "status": "error"
   },
   "Integer>>to:by:do: #2 on 5": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Integer>>to:do: #0 on 5": {
@@ -2470,8 +2505,8 @@
    "status": "error"
   },
   "Integer>>to:do: #1 on 5": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Integer>>truncateTo: #0 on 5": {
@@ -3085,12 +3120,12 @@
    "status": "error"
   },
   "Time class>>monotonic: #0 on Time": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Time class>>systemTime: #0 on Time": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -3180,32 +3215,32 @@
    "status": "error"
   },
   "Uuid class>>fromString: #0 on Uuid": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Uuid class>>isValid: #0 on Uuid": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Uuid>>< #0 on Uuid v4": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Uuid>><= #0 on Uuid v4": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Uuid>>> #0 on Uuid v4": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Uuid>>>= #0 on Uuid v4": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   }

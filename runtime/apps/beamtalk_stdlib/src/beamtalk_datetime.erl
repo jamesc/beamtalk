@@ -55,7 +55,7 @@ adopted.
 -export([year/1, month/1, day/1, weekday/1, hour/1, minute/1, second/1, 'offsetMinutes'/1]).
 -export(['asTimestamp'/1, 'asString'/1, 'printString'/1]).
 -export([addSeconds/2, addDays/2, addDuration/2, diffSeconds/2]).
--export(['<'/2, '>'/2, '=<'/2, '>='/2, '=:='/2, '/='/2, '-'/2, '<='/2, 'sameInstant'/2]).
+-export(['<'/2, '>'/2, '=<'/2, '>='/2, '=:='/2, '/='/2, '-'/2, '<='/2, 'sameInstant'/2, 'differentInstant'/2]).
 -export(['toUtc'/1, toOffset/2, format/2]).
 
 %% Entry points for (Erlang beamtalk_datetime) dispatch — also the functions
@@ -192,9 +192,7 @@ DateTime fromString: "2026-07-25T14:30:00+02:00"
 -spec fromString(binary() | beamtalk_string:t()) -> t().
 %% BT-4173: strings arrive tagged from Beamtalk — unwrap to bytes.
 fromString(Arg) ->
-    Str = beamtalk_text:unwrap_or_raise(
-        Arg, 'DateTime', 'fromString:', <<"Argument must be a String">>
-    ),
+    Str = string_arg(Arg, 'DateTime class', 'fromString:', 1, str),
     case parse_iso8601(Str) of
         {ok, Y, Mo, D, H, Mi, S, Off} ->
             validate_offset(Off, 'fromString:'),
@@ -230,9 +228,8 @@ DateTime parse: "2026-07-25 14:30:00" format: "yyyy-MM-dd HH:mm:ss"
 -spec parse(binary() | beamtalk_string:t(), binary() | beamtalk_string:t()) ->
     beamtalk_result:t().
 parse(StrArg, PatternArg) ->
-    ArgHint = <<"Both arguments must be Strings">>,
-    Str = beamtalk_text:unwrap_or_raise(StrArg, 'DateTime', 'parse:format:', ArgHint),
-    Pattern = beamtalk_text:unwrap_or_raise(PatternArg, 'DateTime', 'parse:format:', ArgHint),
+    Str = string_arg(StrArg, 'DateTime class', 'parse:format:', 1, str),
+    Pattern = string_arg(PatternArg, 'DateTime class', 'parse:format:', 2, pattern),
     case parse_with_pattern(Str, Pattern) of
         {ok, Y, Mo, D, H, Mi, S} ->
             beamtalk_result:from_tagged_tuple({ok, make_datetime(Y, Mo, D, H, Mi, S, 0)});
@@ -371,9 +368,7 @@ numeric tokens (e.g. `M/d`, not `Md`) — without one, an unpadded field's
 """.
 -spec format(t(), Pattern :: binary() | beamtalk_string:t()) -> beamtalk_string:t().
 format(Self, PatternArg) ->
-    Pattern = beamtalk_text:unwrap_or_raise(
-        PatternArg, 'DateTime', 'format:', <<"Argument must be a String pattern">>
-    ),
+    Pattern = string_arg(PatternArg, 'DateTime', 'format:', 1, pattern),
     Tokens = tokenize_pattern(Pattern, 'format:'),
     beamtalk_primitive:string_from_binary(
         iolist_to_binary([render_pattern_token(Token, Self) || Token <- Tokens])
@@ -406,8 +401,8 @@ Duration are truncated toward zero.
 -spec addDuration(t(), beamtalk_duration:t()) -> t().
 addDuration(Self, #{?BT_CLASS_TAG_KEY := 'Duration'} = D) ->
     add_seconds(Self, beamtalk_duration:'asSeconds'(D), 'addDuration:');
-addDuration(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', 'addDuration:', <<"Argument must be a Duration">>).
+addDuration(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', 'addDuration:', 1, d, 'Duration', Other).
 
 -doc """
 Difference between two DateTimes as a Duration.
@@ -417,15 +412,15 @@ Difference between two DateTimes as a Duration.
 -spec '-'(t(), t()) -> beamtalk_duration:t().
 '-'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     beamtalk_duration:seconds(diffSeconds(Self, Other));
-'-'(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', '-', <<"Argument must be a DateTime">>).
+'-'(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', '-', 1, other, 'DateTime', Other).
 
 -doc "Difference in seconds between this and another DateTime.".
 -spec diffSeconds(t(), t()) -> integer().
 diffSeconds(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) - 'asTimestamp'(Other);
-diffSeconds(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', 'diffSeconds:', <<"Argument must be a DateTime">>).
+diffSeconds(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', 'diffSeconds:', 1, other, 'DateTime', Other).
 
 %%% ============================================================================
 %%% Instance Methods — Comparison
@@ -434,44 +429,49 @@ diffSeconds(_, _) ->
 -spec '<'(t(), t()) -> boolean().
 '<'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) < 'asTimestamp'(Other);
-'<'(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', '<', <<"Argument must be a DateTime">>).
+'<'(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', '<', 1, other, 'DateTime', Other).
 
 -spec '>'(t(), t()) -> boolean().
 '>'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) > 'asTimestamp'(Other);
-'>'(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', '>', <<"Argument must be a DateTime">>).
+'>'(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', '>', 1, other, 'DateTime', Other).
 
 -spec '=<'(t(), t()) -> boolean().
-'=<'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) =< 'asTimestamp'(Other);
-'=<'(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', '=<', <<"Argument must be a DateTime">>).
+'=<'(Self, Other) -> less_or_equal(Self, Other).
 
 -spec '>='(t(), t()) -> boolean().
 '>='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) >= 'asTimestamp'(Other);
-'>='(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', '>=', <<"Argument must be a DateTime">>).
+'>='(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', '>=', 1, other, 'DateTime', Other).
 
 %% Beamtalk spells "less-or-equal" `<=`, not `=<` — this is the same-named
 %% function `self delegate` needs to reach for the `<=` method (a quoted
 %% atom is a valid Erlang function name for any selector, operators included).
 -spec '<='(t(), t()) -> boolean().
-'<='(Self, Other) -> '=<'(Self, Other).
+'<='(Self, Other) -> less_or_equal(Self, Other).
+
+%% One implementation for `<=` and its Erlang spelling `=<`; a wrong argument
+%% is reported under the selector the user wrote, `<=`.
+-spec less_or_equal(t(), term()) -> boolean().
+less_or_equal(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
+    'asTimestamp'(Self) =< 'asTimestamp'(Other);
+less_or_equal(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', '<=', 1, other, 'DateTime', Other).
 
 -spec '=:='(t(), t()) -> boolean().
 '=:='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) =:= 'asTimestamp'(Other);
-'=:='(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', '=:=', <<"Argument must be a DateTime">>).
+'=:='(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', '=:=', 1, other, 'DateTime', Other).
 
 -spec '/='(t(), t()) -> boolean().
 '/='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) /= 'asTimestamp'(Other);
-'/='(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', '/=', <<"Argument must be a DateTime">>).
+'/='(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', '/=', 1, other, 'DateTime', Other).
 
 %%% ============================================================================
 %%% FFI Shims — (Erlang beamtalk_datetime) dispatch
@@ -507,7 +507,18 @@ eql(Self, Other) -> '=:='(Self, Other).
 
 %% `sameInstant:` → strips to `sameInstant`, arity 2
 -spec 'sameInstant'(t(), t()) -> boolean().
-'sameInstant'(Self, Other) -> eql(Self, Other).
+'sameInstant'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
+    'asTimestamp'(Self) =:= 'asTimestamp'(Other);
+'sameInstant'(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', 'sameInstant:', 1, other, 'DateTime', Other).
+
+%% `differentInstant:` → strips to `differentInstant`, arity 2. Its own
+%% function (not `not sameInstant:`) so a wrong argument names `differentInstant:`.
+-spec 'differentInstant'(t(), t()) -> boolean().
+'differentInstant'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
+    'asTimestamp'(Self) =/= 'asTimestamp'(Other);
+'differentInstant'(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', 'differentInstant:', 1, other, 'DateTime', Other).
 
 %% `neq:with:` → strips to `neq`, arity 2
 -spec neq(t(), t()) -> boolean().
@@ -517,8 +528,8 @@ neq(Self, Other) -> '/='(Self, Other).
 -spec sneq(t(), t()) -> boolean().
 sneq(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) =/= 'asTimestamp'(Other);
-sneq(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', sneq, <<"Argument must be a DateTime">>).
+sneq(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', '=/=', 1, other, 'DateTime', Other).
 
 %%% ============================================================================
 %%% Internal Functions
@@ -557,6 +568,15 @@ make_datetime(Y, Mo, D, H, Mi, S, Off) ->
     }.
 
 -doc "Add `Secs` seconds to `Self`, preserving its offset; `Selector` names the caller in errors.".
+%% The bytes of a String argument, or the one ADR 0160 `type_error` naming the
+%% selector the user called.
+-spec string_arg(term(), atom(), atom(), pos_integer(), atom()) -> binary().
+string_arg(Arg, Class, Selector, N, ParamName) ->
+    case beamtalk_text:unwrap(Arg) of
+        {ok, Bin} -> Bin;
+        error -> beamtalk_error:raise_arg_type(Class, Selector, N, ParamName, 'String | Binary', Arg)
+    end.
+
 -spec add_seconds(t(), integer(), atom()) -> t().
 add_seconds(Self, Secs, Selector) ->
     Ts = 'asTimestamp'(Self) + Secs,

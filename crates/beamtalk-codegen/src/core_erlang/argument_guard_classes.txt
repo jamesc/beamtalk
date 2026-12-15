@@ -11,8 +11,11 @@
 # The migrated classes, one PR each:
 #   BT-6210 (phase 5a): String, Symbol, Binary, Regex, Json, Digest (the probe
 #     covers all six, instance and class side).
-#   BT-6188 (phase 5b): Integer, Float (the `badarith` rows; the rest of their
-#     wording is BT-6212).
+#   BT-6188 (phase 5b): Integer, Float (the `badarith` rows).
+#   BT-6212 (phase 5c): Character, DateTime, Duration, Time, Uuid, and the rest
+#     of Integer/Float's wording. Character has no guard of its own (decision 3:
+#     a Character is an integer at run time), so listing it guards only its
+#     `Integer`/`String` parameters (`value:`).
 # A class not listed generates no check, so its `.core` is unchanged. `native:`
 # actors (Subprocess, ReactiveSubprocess) are out of v1 and must not be listed.
 
@@ -24,3 +27,8 @@ Json
 Digest
 Integer
 Float
+Character
+DateTime
+Duration
+Time
+Uuid

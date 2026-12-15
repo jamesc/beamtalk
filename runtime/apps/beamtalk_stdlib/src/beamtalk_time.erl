@@ -92,7 +92,7 @@ otherwise).
 """.
 -spec convertTime(integer(), time_unit(), time_unit()) -> integer().
 convertTime(T, _From, _To) when not is_integer(T) ->
-    beamtalk_error:raise_type_error('Time', 'convertTime:from:to:', <<"t must be an Integer">>);
+    beamtalk_error:raise_arg_type('Time class', 'convertTime:from:to:', 1, t, 'Integer', T);
 convertTime(T, From, To) ->
     erlang:convert_time_unit(
         T,
@@ -116,13 +116,13 @@ check_unit(_Selector, _Arg, Unit) when
     Unit =:= native
 ->
     Unit;
-check_unit(Selector, Arg, _Other) ->
-    beamtalk_error:raise_type_error('Time', Selector, unit_hint(Arg)).
+check_unit(Selector, Arg, Other) ->
+    %% `unit` is declared `TimeUnit`, a union of symbol literals (ADR 0108), so
+    %% it has no generated guard (ADR 0160 decision 3); this is its one check,
+    %% in the one wording.
+    beamtalk_error:raise_arg_type('Time class', Selector, unit_position(Arg), Arg, 'TimeUnit', Other).
 
--doc "The `type_error` hint for a bad unit, naming the argument and valid units.".
--spec unit_hint(atom()) -> binary().
-unit_hint(Arg) ->
-    iolist_to_binary([
-        atom_to_binary(Arg),
-        " must be a Symbol: #second | #millisecond | #microsecond | #nanosecond | #native"
-    ]).
+-spec unit_position(atom()) -> pos_integer().
+unit_position(unit) -> 1;
+unit_position(from) -> 2;
+unit_position(to) -> 3.

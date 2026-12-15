@@ -133,7 +133,7 @@ from_string_type_error_for_non_binary_test() ->
         error:Caught ->
             ?assertBtErrorValue(type_error, _, _, Caught),
             #{error := Inner} = Caught,
-            ?assertEqual('Uuid', Inner#beamtalk_error.class),
+            ?assertEqual('Uuid class', Inner#beamtalk_error.class),
             ?assertEqual('fromString:', Inner#beamtalk_error.selector)
     end.
 
@@ -160,7 +160,7 @@ is_valid_type_error_for_non_binary_test() ->
         error:Caught ->
             ?assertBtErrorValue(type_error, _, _, Caught),
             #{error := Inner} = Caught,
-            ?assertEqual('Uuid', Inner#beamtalk_error.class),
+            ?assertEqual('Uuid class', Inner#beamtalk_error.class),
             ?assertEqual('isValid:', Inner#beamtalk_error.selector)
     end.
 

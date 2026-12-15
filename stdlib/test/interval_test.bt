@@ -153,7 +153,7 @@ TestCase subclass: IntervalTest
 
   testFloatStepIsCaughtAsTypeErrorWithMessage =>
     message := [self intervalBy: 0.5] on: TypeError do: [:e | e message]
-    self assert: message equals: "Interval step must be an Integer"
+    self assert: message equals: "Argument 2 of 'to:by:' on Integer expects Integer, got Float"
 
   testWholeFloatStepRaisesTypeError =>
     self should: [self intervalBy: 2.0] raise: #type_error
@@ -185,11 +185,11 @@ TestCase subclass: IntervalTest
     self should: [self intervalTo: nil] raise: #type_error
     self should: [self intervalToBy: nil] raise: #type_error
 
-  testFloatLimitMessageIsIntervalLimitMustBeAnInteger =>
+  testFloatLimitMessageNamesTheSelectorAndExpectedType =>
     msg1 := [self intervalTo: 2.5] on: TypeError do: [:e | e message]
-    self assert: msg1 equals: "Interval limit must be an Integer"
+    self assert: msg1 equals: "Argument 1 of 'to:' on Integer expects Integer, got Float"
     msg2 := [self intervalToBy: 2.5] on: TypeError do: [:e | e message]
-    self assert: msg2 equals: "Interval limit must be an Integer"
+    self assert: msg2 equals: "Argument 1 of 'to:by:' on Integer expects Integer, got Float"
 
   loopTo: limit =>
     seen := #()
