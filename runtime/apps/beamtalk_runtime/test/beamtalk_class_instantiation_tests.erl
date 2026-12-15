@@ -513,13 +513,13 @@ test_explicit_constructible_flag_wins() ->
         ?assertEqual(
             true, beamtalk_class_instantiation:is_constructible(Name, 'bt@stdlib@dictionary')
         ),
-        ok = beamtalk_class_metadata:put_is_constructible(Name, false),
+        ok = beamtalk_test_class_row:put_facts(Name, #{is_constructible => false}),
         ?assertEqual(
             false, beamtalk_class_instantiation:is_constructible(Name, 'bt@stdlib@dictionary')
         ),
-        ok = beamtalk_class_metadata:put_is_constructible(Name, true),
+        ok = beamtalk_test_class_row:put_facts(Name, #{is_constructible => true}),
         ?assertEqual(true, beamtalk_class_instantiation:is_constructible(Name, erlang)),
-        ok = beamtalk_class_metadata:put_is_constructible(Name, undefined),
+        ok = beamtalk_test_class_row:put_facts(Name, #{is_constructible => undefined}),
         ?assertEqual(false, beamtalk_class_instantiation:is_constructible(Name, erlang))
     after
         beamtalk_test_class_row:delete(Name)

@@ -168,17 +168,66 @@ no_row_exits_noproc_test_() ->
         ]
     end).
 
-%% A pid on another node has no row in this node's tables and is never asked.
-remote_pid_exits_noproc_without_a_call_test() ->
-    %% White-box: a pid term for another node, built from a local pid's external form.
-    Remote = binary_to_term(
-        <<131, 88, 100, 0, 13, "other@nowhere", 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3>>
-    ),
-    ?assertNotEqual(node(), node(Remote)),
-    ?assertExit(
-        {noproc, {gen_server, call, [Remote, methods]}},
-        beamtalk_object_class_read:instance_methods_safe(Remote)
-    ).
+%% A pid on another node is asked its name (the one remote call) and answered from
+%% this node's row of that name, as a class reference from a peer resolves by name
+%% (ADR 0126); with no such class here the read raises `class_not_found`. The peer
+%% runs a stand-in class process that answers only `class_name`.
+remote_pid_is_read_by_name_test_() ->
+    {timeout, 60,
+        {setup,
+            fun() ->
+                {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer("bt6240_read"),
+                {Peer, PeerNode}
+            end,
+            fun({Peer, _PeerNode}) -> beamtalk_dist_test_helper:stop_peer(Peer) end, fun(
+                {_Peer, PeerNode}
+            ) ->
+                [
+                    {"a remote class with a local class of its name is read from this node's row",
+                        fun() ->
+                            Name = beamtalk_test_unique:atom("Bt6240RemoteKnown"),
+                            {ok, Remote} = rpc:call(PeerNode, test_wirecheck_fakeclass, start, [
+                                Name
+                            ]),
+                            ok = beamtalk_test_class_row:insert(Name, ?MODULE, [], none, false),
+                            ok = beamtalk_test_class_row:put_reflection(Name, #{
+                                instance_methods => [remoteFoo],
+                                instance_variables => [],
+                                method_return_types => #{},
+                                class_method_return_types => #{}
+                            }),
+                            try
+                                ?assertEqual(
+                                    [remoteFoo],
+                                    beamtalk_object_class_read:instance_methods_safe(Remote)
+                                ),
+                                ?assertEqual(
+                                    none, beamtalk_object_class_read:superclass_safe(Remote)
+                                )
+                            after
+                                beamtalk_test_class_row:delete(Name),
+                                rpc:call(PeerNode, gen_server, stop, [Remote])
+                            end
+                        end},
+                    {"a remote class with no local class of its name raises class_not_found",
+                        fun() ->
+                            Name = beamtalk_test_unique:atom("Bt6240RemoteUnknown"),
+                            {ok, Remote} = rpc:call(PeerNode, test_wirecheck_fakeclass, start, [
+                                Name
+                            ]),
+                            try
+                                ?assertBtError(
+                                    class_not_found,
+                                    Name,
+                                    methods,
+                                    beamtalk_object_class_read:instance_methods_safe(Remote)
+                                )
+                            after
+                                rpc:call(PeerNode, gen_server, stop, [Remote])
+                            end
+                        end}
+                ]
+            end}}.
 
 %% A live class the reverse index does not hold (the table was lost with its
 %% heir, BT-4934) says who it is and is then read from its row.

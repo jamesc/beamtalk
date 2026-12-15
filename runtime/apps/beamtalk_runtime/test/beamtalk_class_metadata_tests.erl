@@ -1088,7 +1088,11 @@ publish_row_never_lacks_its_is_constructible_flag_test() ->
          || _ <- lists:seq(1, 4)
         ],
         lists:foreach(
-            fun({Pid, Ref}) -> ?awaitMessage({'DOWN', Ref, process, Pid, normal}) end,
+            fun({Pid, Ref}) ->
+                receive
+                    {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
+                end
+            end,
             Readers
         ),
         unlink(Writer),

@@ -420,7 +420,10 @@ a module, whose meta wins on reload; use `install_class_fun/3` there.
 -spec reload_class_fun(pid(), atom(), fun()) -> ok.
 reload_class_fun(ClassPid, Selector, Fun) ->
     Name = beamtalk_object_class:class_name(ClassPid),
-    Methods = beamtalk_object_class_read:local_class_method_infos_safe(ClassPid),
+    Methods = maps:map(
+        fun(_Sel, #{info := Info}) -> Info end,
+        beamtalk_class_metadata:lookup_method_records(Name, class)
+    ),
     reload_with(ClassPid, #{
         class_methods => Methods#{Selector => fun_info(Fun)},
         class_method_source => sources(Name, class, Selector, <<"">>),
