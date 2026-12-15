@@ -1344,6 +1344,7 @@ const KNOWN_TAGGED_BUILTINS: &[&str] = &[
     "ReplyTo",
     "Result",
     "RetryPolicy",
+    "SelectorAudit",
     "Session",
     "Set",
     "StackFrame",
