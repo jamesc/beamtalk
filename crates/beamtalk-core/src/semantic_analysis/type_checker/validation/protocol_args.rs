@@ -106,6 +106,7 @@ impl TypeChecker {
 
     /// Classifies a `Union` argument's members against `expected`, per
     /// [`UnionArgCompat`].
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn classify_union_arg_compat(
         members: &[InferredType],
         expected: &EcoString,

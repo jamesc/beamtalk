@@ -49,7 +49,7 @@ fn bt2847_nested_union_incompatible_member_warns() {
         "Array",
         vec![InferredType::union_of(&[
             InferredType::known("String"),
-            InferredType::known("Nil"),
+            InferredType::known("UndefinedObject"),
         ])],
     );
 
