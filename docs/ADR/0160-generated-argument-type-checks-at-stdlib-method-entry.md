@@ -221,7 +221,7 @@ Reasons:
 * Cost: a guard on every typed user method adds cost to code we cannot measure, whereas the stdlib set is measured per PR.
 * The callee-prologue generator runs only in `stdlib_mode` (`options.rs` `with_stdlib_mode`), so a user-defined method's parameters are never guarded. `stdlib_mode` is all-or-nothing, so it cannot by itself migrate class by class.
 
-**The class switch (decision for this ADR): a compiler allowlist.** A data file of class names (`crates/beamtalk-codegen/src/core_erlang/argument_guard_classes.txt`) lists the classes whose parameters get a generated guard; a class PR adds its class(es) there. Chosen over a class pragma because it needs no parser or grammar change, it is read in one place, and it is compiled in. The cost: class PRs are **not purely stdlib**: each also touches that file. The allowlist is **permanent**, not a migration scaffold: decision 8a keeps classes the probe does not cover off it indefinitely, so it does not go away when the last probed class migrates.
+**The class switch (decision for this ADR): a compiler allowlist.** A data file of class names (`crates/beamtalk-codegen/src/core_erlang/argument_guard_classes.txt`) lists the classes whose parameters get a generated guard; a class PR adds its class(es) there. Chosen over a class pragma because it needs no parser or grammar change, it is read in one place, and it is compiled in. The cost: class PRs are **not purely stdlib**: each also touches that file. An entry may carry the scope `block-only` (`List block-only`, BT-6187): only the parameters declared `Block` get a check, in the callee prologue and the call-site emitters alike (both ask `class_guards_param_type`). It lets a class migrate its `Block` parameters before the rest (BT-6211), without `@unchecked` markers that would read as permanent exemptions. The allowlist is **permanent**, not a migration scaffold: decision 8a keeps classes the probe does not cover off it indefinitely, so it does not go away when the last probed class migrates.
 
 **Where each check runs.** The callee prologue is generated while compiling stdlib sources (`stdlib_mode`). The **call-site emitters (2a) run in every compilation, user code included**, because the code that calls `list collect: 5` is user code, compiled with `stdlib_mode` false (`options.rs:112`). They read the same compiled-in allowlist and key on the class their branch has *proven* (an `is_list`-true arm proves `List`), never on a guess about the receiver. "User classes do not get the checks" means a user-defined method's own parameters are not guarded; calls from user code *to* allowlisted stdlib classes are checked at the call site.
 
@@ -422,6 +422,7 @@ Affected components: codegen (`routing/`, `patterns/type_tests.rs`, method-head 
 | 1a. `raise_arg_type/6`, the type→guard table, the `unchecked` marker | BT-6206 | Done (#6452) |
 | 1d. Wrong-value and valid-value ratchets, probe report columns, ADR 0025 amendment, BT-6187 reconciliation, surface-parity row | BT-6209 | In review |
 | 1b. Callee prologue emitter (`argument_guard.rs`) and the class allowlist (`argument_guard_classes.txt`, ships empty) | BT-6207 | In progress |
+| 5d. `Block` parameters of List, Collection, Dictionary, Interval, Array, Tuple, Block, Object, UndefinedObject (`block-only`) | BT-6187 | In review |
 
 ## Migration Path
 

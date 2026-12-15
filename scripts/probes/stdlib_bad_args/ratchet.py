@@ -267,7 +267,10 @@ def test_method(name, c, doc, final):
 def migrated_classes():
     if not ALLOWLIST.exists():
         return set()
-    return {ln.strip() for ln in ALLOWLIST.read_text().splitlines() if ln.strip() and not ln.strip().startswith("#")}
+    # `Class` or `Class block-only`: either way its `Block` parameters are guarded, which is all
+    # the one expected-to-change valid-value case (a non-block for a `Block`) concerns.
+    lines = (ln.split("#")[0].strip() for ln in ALLOWLIST.read_text().splitlines())
+    return {ln.split()[0] for ln in lines if ln}
 
 
 def gen_wrong(wrong_cases, baseline):
