@@ -11,8 +11,15 @@ name: Dependabot auto-merge
 # dependency metadata cannot classify, are left for the weekly fold-in session.
 # With the merge queue (BT-5247) auto-merge enqueues the PR once `ci-ok` is green.
 #
-# Safety (the `pull_request_target` pitfall): that trigger gives a write token and
-# runs the workflow file from the base branch, so nothing here may run PR code.
+# Trigger: `pull_request`, not `pull_request_target`. Since 2026-12-02 GitHub blocks
+# `pull_request_target` on public repositories by default (every run was a startup
+# failure). On a `pull_request` run that dependabot triggers, the token is read-only
+# and only Dependabot secrets are available unless the job's `permissions:` raises
+# it, which the auto-merge job does; GitHub's own auto-merge example uses this shape.
+# Runs for anyone else's PR get the default read-only token and skip at the `if`.
+#
+# Safety: the write token is still given to a workflow running on a PR, so nothing
+# here may run PR code.
 # * No checkout, no action that builds or runs the PR's files. fetch-metadata
 #   reads the PR's title/body/commits through the API only.
 # * Every job runs only when both the PR author and the event's actor are
@@ -24,7 +31,7 @@ name: Dependabot auto-merge
 # (Settings -> Actions -> General) and "Allow auto-merge" (Settings -> General).
 # CI (`ci-ok`) is the only gate on a bump: a 0.x minor counts as a minor. Pinned by scripts/ci/test_dependabot_auto.py.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}

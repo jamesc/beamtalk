@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """dependabot-auto.yml is safe and only handles patch/minor dependabot PRs (BT-5254).
 
-It runs on `pull_request_target` (a write token), so these tests pin that it
+It runs on `pull_request` (GitHub blocks `pull_request_target` on public repos by
+default), and its job raises dependabot's token to write, so these tests pin that it
 never checks out or runs PR code, that every job is keyed on the dependabot
 author and actor, that untrusted values stay out of `run:` text, and that the
 patch/minor filter really rejects majors. They also pin the other half of the
@@ -40,8 +41,9 @@ class DependabotAuto(unittest.TestCase):
         self.doc = load(AUTO)
         self.job = self.doc["jobs"]["auto-merge"]
 
-    def test_trigger_is_pull_request_target_only(self):
-        self.assertEqual(triggers(self.doc), {"pull_request_target"})
+    def test_trigger_is_pull_request_only(self):
+        # Not pull_request_target: GitHub blocks it on public repos by default.
+        self.assertEqual(triggers(self.doc), {"pull_request"})
 
     def test_no_checkout_or_pr_code(self):
         for step in self.job["steps"]:
