@@ -83,7 +83,8 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
     callers_of_native_module/1,
     method_info/3,
     method_origin/3,
-    state_var_line/2
+    state_var_line/2,
+    loaded_unindexed_classes/0
 ]).
 
 %% API — xref-entry construction helpers (ADR 0087 Phase 4)
@@ -1333,14 +1334,36 @@ miss_partition(Query) ->
     %% and it runs ONLY for the loaded-minus-indexed set, which is empty in
     %% steady state — so the cost is bounded by the miss count, not the
     %% workspace size.
-    FallbackClasses = [
+    FallbackClasses = unindexed_method_bearing(Entries, Indexed),
+    lists:foreach(fun(Class) -> log_xref_miss(Class, Query) end, FallbackClasses),
+    {Loaded, FallbackClasses}.
+
+-doc """
+The loaded, method-bearing classes that have no row in the index: the set
+`miss_partition/1` hands the BT side as `fallback_classes`, read without the
+per-class `xref_miss` warning. In steady state it is `[]`; a class listed here is
+one the writer did not index (BT-6289, step 0 of the SystemNavigation wrappers
+design), so a navigation query answers for it only through the source-scan
+fallback.
+
+Today the one known entry is a `ClassBuilder` class built from `methods:` (a
+runtime fun with no source text). `system_navigation_characterisation.btscript`
+pins it; step 1 (BT-6292) emits `unindexed_runtime_fun` rows for such a class and this set
+becomes `[]` for every loaded class.
+""".
+-spec loaded_unindexed_classes() -> [class_name()].
+loaded_unindexed_classes() ->
+    unindexed_method_bearing(beamtalk_class_registry:loaded_class_entries(), indexed_class_set()).
+
+-spec unindexed_method_bearing([{class_name(), pid()}], sets:set(class_name())) ->
+    [class_name()].
+unindexed_method_bearing(Entries, Indexed) ->
+    [
         Name
      || {Name, Pid} <- Entries,
         not sets:is_element(Name, Indexed),
         class_defines_methods(Pid)
-    ],
-    lists:foreach(fun(Class) -> log_xref_miss(Class, Query) end, FallbackClasses),
-    {Loaded, FallbackClasses}.
+    ].
 
 -doc """
 Whether the class behind `Pid` defines at least one method (instance- or
