@@ -41,7 +41,6 @@ dictionary or ETS state is required.
     classesNamed/1,
     liveClassName/1,
     classNamed/1,
-    findClass/1,
     help/1, help/2,
     erlangHelp/1, erlangHelp/2,
     version/0,
@@ -217,17 +216,6 @@ classNamed(ClassName) ->
     end.
 
 -doc """
-Look up a class by name (atom or binary). Called via findClass: FFI.
-Alias for classNamed/1 — used because classNamed: selector triggers compile-time validation.
-""".
--spec findClass(binary() | atom() | term()) -> tuple() | 'nil'.
-findClass(ClassName) ->
-    case handle_class_named(ClassName) of
-        {error, Err} -> beamtalk_error:raise(Err);
-        Result -> Result
-    end.
-
--doc """
 Format class documentation (help: aClass).
 Called via `(Erlang beamtalk_interface) help: aClass`.
 """.
@@ -381,7 +369,7 @@ ClassBin}' is converted to a 2-TUPLE `{Line, ClassNameBinary}' accessed via
 `entry at: N' (mirroring `allSendsIn:'). `ClassNameBinary' is the resolved
 announcement class name, or the empty binary `<<>>' when the argument is
 unresolvable (`Dynamic'-typed / indirect). The caller resolves the binary to a
-live class via `findClass:' (which answers `nil' for the empty binary), so no
+live class via `Beamtalk classNamed:' (which answers `nil' for the empty binary), so no
 atom is interned here for an unresolvable site.
 
 Returns a list of 2-tuples; returns `[]' if the source has no emissions, cannot
@@ -745,6 +733,10 @@ handle_erlang_help(ModuleArg, SelectorArg) ->
 -doc "Look up a class by name and return a wrapped class object or nil.".
 -spec handle_class_named(binary() | atom() | term()) ->
     beamtalk_object() | 'nil' | {error, #beamtalk_error{}}.
+%% A Beamtalk String is the tagged term `{beamtalk_string, Bin}` (BT-4173); the
+%% `beamtalk` coercion mode passes it through unchanged, so unwrap it here.
+handle_class_named({beamtalk_string, Bin}) when is_binary(Bin) ->
+    handle_class_named(Bin);
 handle_class_named(ClassName) when is_binary(ClassName) ->
     case beamtalk_text:to_existing_atom(ClassName) of
         {ok, ClassAtom} ->
@@ -785,7 +777,7 @@ removed while the call is in flight makes it exit `normal` / `shutdown`
 surface to the caller as an `erlang_exit` error. This mirrors the
 noproc/timeout guard already in `handle_help/1`, and in particular keeps batch
 callers such as `SystemNavigation classesInPackage:` — which resolves *every*
-class in a package via `findClass:` — from crashing the whole query on a
+class in a package via `Beamtalk classNamed:` — from crashing the whole query on a
 single transiently-unavailable class (nil results are filtered out by the
 caller, consistent with the "stale entries dropped silently" miss policy).
 
@@ -814,10 +806,10 @@ class_object_for_pid(ClassName, Pid) ->
 
 -doc """
 Resolve a metaclass display name (`'Foo class'`, as a user writes it to
-`findClass:`/`classNamed:`) to the `Foo class` metaclass object, or nil when the
+`classNamed:`) to the `Foo class` metaclass object, or nil when the
 name is not a metaclass name or names no live class.
 
-`whereis_class/1` has no entry for that name, so `findClass:`/`classNamed:` would
+`whereis_class/1` has no entry for that name, so `classNamed:` would
 otherwise return nil for it. The name is decoded by
 `beamtalk_class_registry:class_side_key_parse/1`, the one reader of the display
 convention, the base class is resolved, and its metaclass object is returned

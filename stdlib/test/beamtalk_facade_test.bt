@@ -14,6 +14,14 @@ TestCase subclass: BeamtalkFacadeTest
   testClassNamedFindsIntegerClass =>
     self assert: (Beamtalk classNamed: #Integer) equals: Integer
 
+  testClassNamedAcceptsStringLiteral =>
+    self assert: (Beamtalk classNamed: "Integer") equals: Integer
+
+  testClassNamedAcceptsStringVariable =>
+    name := "Integer"
+    self assert: (Beamtalk classNamed: name) equals: Integer
+    self assert: (Beamtalk classNamed: "NoSuchClassAnywhere") isNil
+
   testClassNamedUnknownIsNil =>
     self assert: (Beamtalk classNamed: #NoSuchClassAnywhere) isNil
 

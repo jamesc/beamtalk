@@ -38,8 +38,8 @@ TestCase subclass: RenameToTest
     self.renamedClass := target renameTo: #Bt3278RenameFixtureRenamed
 
     self assert: self.renamedClass name equals: #Bt3278RenameFixtureRenamed
-    self assert: (SystemNavigation findClass: #Bt3278RenameFixtureRenamed) equals: self.renamedClass
-    self assert: (SystemNavigation findClass: #Bt3278RenameFixtureTarget) isNil
+    self assert: (Beamtalk classNamed: #Bt3278RenameFixtureRenamed) equals: self.renamedClass
+    self assert: (Beamtalk classNamed: #Bt3278RenameFixtureTarget) isNil
 
   // Collision refusal (ADR 0114 § Decision): renaming to an already-loaded
   // class name raises rather than silently overwriting.
@@ -80,4 +80,4 @@ TestCase subclass: RenameToTest
     self should: [
       self.renamedClass renameTo: #bt5803lower
     ] raise: #invalid_argument
-    self assert: (SystemNavigation findClass: #Bt5803RenameBadName) equals: self.renamedClass
+    self assert: (Beamtalk classNamed: #Bt5803RenameBadName) equals: self.renamedClass

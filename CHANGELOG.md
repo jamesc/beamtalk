@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`Beamtalk classNamed:` accepts a Symbol or a String (BT-6290).** `Beamtalk classNamed: "Integer"` now resolves the class the same as `#Integer`; before, the declared parameter type was `Symbol` only. `beamtalk_interface:findClass/1`, an identical alias, is removed; call `classNamed/1`. `SystemNavigation` no longer has the internal `findClass:` seam and resolves classes through `Beamtalk classNamed:`.
+
 - **Moved from `SystemNavigation` to `SelectorAudit`: `unimplementedSelectors` and `unusedSelectors` (BT-6268).** The two system-wide selector audits are now class-side methods of the new sealed `SelectorAudit` (`stdlib/src/selector_audit.bt`); `SystemNavigation` no longer answers them and keeps no forwarder, so `SystemNavigation unusedSelectors` now raises `does_not_understand`. Send `SelectorAudit unimplementedSelectors` and `SelectorAudit unusedSelectors` instead; the results are unchanged. The audit-only helpers moved with them (`runtimeProvidedSelectors`, `runtimeCalledSelectors`, `protocolRequiredSelectors`, `isTestRunnerSelector:`, `isPrimitiveMethod:in:` and the rest).
 
 - **Removed: nodes from before BT-5939 can no longer exchange class objects with this release (BT-6238; ADR 0158 D2).** The pre-BT-5939 spellings of a class object, `{beamtalk_object, 'Foo class', Mod, Pid}`, and of a metaclass object, the `'Metaclass'`-tagged tuple, were accepted for one release after BT-5939 and are no longer: `beamtalk_class_object:from_legacy/1` and `legacy_shape/1` are gone, and a send, the wire decoder and the wire encoder treat such a tuple as an ordinary actor reference. Upgrade every node of a cluster together; a mixed cluster across BT-5939 is not supported. Nothing on disk holds the old shapes.

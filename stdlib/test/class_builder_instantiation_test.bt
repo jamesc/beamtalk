@@ -15,7 +15,7 @@
 // concern; the runtime fun calling convention for field read/write is covered
 // directly in beamtalk_class_instantiation_tests.erl.
 //
-// The class is looked up by its registered name via findClass: (register's
+// The class is looked up by its registered name via classNamed: (register's
 // return is an unusable wrapper today, BT-2258).
 
 TestCase subclass: ClassBuilderInstantiationTest
@@ -23,13 +23,13 @@ TestCase subclass: ClassBuilderInstantiationTest
 
   tearDown => self.cls isNil ifFalse: [self.cls removeFromSystem]
 
-  // AC: `(findClass: #X) new` returns a usable instance with field a = 1.
+  // AC: `(Beamtalk classNamed: #X) new` returns a usable instance with field a = 1.
   testNewUsesFieldDefaults =>
     Object classBuilder name: #BT2275New;
       superclass: Object;
       fields: #{#a => 1};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2275New
+    self.cls := Beamtalk classNamed: #BT2275New
     instance := self.cls new
     self assert: (instance fieldAt: #a) equals: 1
     // The instance reports the builder class as its class.
@@ -41,7 +41,7 @@ TestCase subclass: ClassBuilderInstantiationTest
       superclass: Object;
       fields: #{#a => 1, #b => 2};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2275NewWith
+    self.cls := Beamtalk classNamed: #BT2275NewWith
     instance := self.cls new: #{#a => 9}
     self assert: (instance fieldAt: #a) equals: 9
     self assert: (instance fieldAt: #b) equals: 2
@@ -53,7 +53,7 @@ TestCase subclass: ClassBuilderInstantiationTest
       fields: #{#a => 1};
       methods: #{#answer => [:inst | 42], #double: => [:inst :n | n * 2]};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2275Methods
+    self.cls := Beamtalk classNamed: #BT2275Methods
     instance := self.cls new
     self assert: instance answer equals: 42
     self assert: (instance double: 21) equals: 42
@@ -65,6 +65,6 @@ TestCase subclass: ClassBuilderInstantiationTest
       fields: #{#a => 7};
       classMethods: #{#make => [:self | self new]};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2275SelfNewBt
+    self.cls := Beamtalk classNamed: #BT2275SelfNewBt
     instance := self.cls make
     self assert: (instance fieldAt: #a) equals: 7

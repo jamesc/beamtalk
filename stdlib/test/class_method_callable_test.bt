@@ -93,10 +93,10 @@ TestCase subclass: ClassMethodCallableTest
 
   testAClassBuilderFunAfterAnInvocationAnswersItsBareValue =>
     ClassMethodCallableFixture buildAfter: [1]
-    self.cls := (Erlang beamtalk_interface) findClass: #ClassMethodCallableBuiltAfter
+    self.cls := Beamtalk classNamed: #ClassMethodCallableBuiltAfter
     self assert: self.cls hi equals: 42
 
   testAClassBuilderFunBeforeAnInvocationAnswersItsBareValue =>
     ClassMethodCallableFixture buildBefore: [1]
-    self.cls := (Erlang beamtalk_interface) findClass: #ClassMethodCallableBuiltBefore
+    self.cls := Beamtalk classNamed: #ClassMethodCallableBuiltBefore
     self assert: self.cls hi equals: 42

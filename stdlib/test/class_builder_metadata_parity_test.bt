@@ -13,7 +13,7 @@
 //   * instance / class-method return types → `beamtalk_class_registry`
 //   * `isConstructible` → `beamtalk_object_class:is_constructible/1`
 //
-// The class is dispatched by registered name via `findClass:` because the
+// The class is dispatched by registered name via `classNamed:` because the
 // builder cascade's return value is an unusable wrapper today (BT-2258, fixed
 // separately) — the registry entry is the genuine, dispatchable class.
 
@@ -31,7 +31,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       methodSignatures: #{#ping => "ping -> Integer"};
       methodDocs: #{#ping => "Returns the canned ping value."};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2268SigDoc
+    self.cls := Beamtalk classNamed: #BT2268SigDoc
     // `help:selector:` FFI spec returns `binary()` (String | Binary, BT-2254);
     // the runtime always builds a UTF-8 String. Prove it at runtime — not just
     // to the type checker — with a guard-and-return (BT-2825): this narrows
@@ -54,7 +54,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       classMethodSignatures: #{#tally => "tally -> Integer"};
       classMethodDocs: #{#tally => "The starting tally."};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2268ClassSigDoc
+    self.cls := Beamtalk classNamed: #BT2268ClassSigDoc
     // See BT-2254 note on the instance-side test above.
     helpText := (Erlang beamtalk_interface) help: #BT2268ClassSigDoc selector: #tally
     (helpText isKindOf: String) ifFalse: [
@@ -71,7 +71,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       methods: #{#noop => [:_self | nil]};
       classDoc: "A documented builder-defined class.";
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2268ClassDoc
+    self.cls := Beamtalk classNamed: #BT2268ClassDoc
     // See BT-2254 note on the instance-side test above.
     helpText := (Erlang beamtalk_interface) help: #BT2268ClassDoc
     (helpText isKindOf: String) ifFalse: [
@@ -87,7 +87,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       methods: #{#count => [:_self | 0]};
       methodReturnTypes: #{#count => #Integer};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2268RetType
+    self.cls := Beamtalk classNamed: #BT2268RetType
     result := (Erlang beamtalk_class_registry) get_method_return_type: #BT2268RetType selector: #count
     self assert: result ok
     self assert: result value equals: #Integer
@@ -100,7 +100,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       classMethods: #{#make => [:self | self]};
       classMethodReturnTypes: #{#make => #BT2268ClassRetType};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2268ClassRetType
+    self.cls := Beamtalk classNamed: #BT2268ClassRetType
     result := (Erlang beamtalk_class_registry) get_class_method_return_type: #BT2268ClassRetType selector: #make
     self assert: result ok
     self assert: result value equals: #BT2268ClassRetType
@@ -112,7 +112,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       superclass: Object;
       isConstructible: false;
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2268NotConstructible
+    self.cls := Beamtalk classNamed: #BT2268NotConstructible
     // `whereis_class/1` is spec'd `pid() | undefined` since a class may not be
     // registered. It was registered just above, so prove that at runtime with
     // a guard-and-return (BT-2825) rather than merely declaring it — fails
@@ -130,7 +130,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       superclass: Object;
       isConstructible: true;
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2268Constructible
+    self.cls := Beamtalk classNamed: #BT2268Constructible
     // See `whereis_class/1` note on the false-case test above.
     pid := (Erlang beamtalk_class_registry) whereis_class: #BT2268Constructible
     (pid isKindOf: Pid) ifFalse: [
@@ -146,5 +146,5 @@ TestCase subclass: ClassBuilderMetadataParityTest
       methods: #{#answer => [:_self | 42]};
       meta: #{#is_abstract => false};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2268Meta
+    self.cls := Beamtalk classNamed: #BT2268Meta
     self assert: (self.cls includesSelector: #answer)

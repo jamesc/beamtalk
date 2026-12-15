@@ -43,7 +43,7 @@ TestCase subclass: ClassBuilderTest
   // to the registry reference for the same name.
   testRegisterReturnEqualsRegistryReference =>
     self.cls := Object classBuilder name: #BTBuilderIdentity; superclass: Object; register
-    registryRef := (Erlang beamtalk_interface) findClass: #BTBuilderIdentity
+    registryRef := Beamtalk classNamed: #BTBuilderIdentity
     self assert: self.cls == registryRef
 
   // BT-3895: removeFromSystem on the object register answers, inline in the
@@ -55,4 +55,4 @@ TestCase subclass: ClassBuilderTest
       register
     self assert: inlineCls hi equals: 42
     inlineCls removeFromSystem
-    self assert: ((Erlang beamtalk_interface) findClass: #BT3895Probe) isNil
+    self assert: (Beamtalk classNamed: #BT3895Probe) isNil
