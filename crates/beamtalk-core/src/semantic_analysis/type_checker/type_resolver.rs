@@ -813,6 +813,8 @@ fn declared_type_provenance(ctx: TypeStringContext) -> TypeProvenance {
 fn stamp_substituted_provenance(mut ty: InferredType) -> InferredType {
     match &mut ty {
         InferredType::Known { provenance, .. }
+        | InferredType::TypeVar { provenance, .. }
+        | InferredType::Singleton { provenance, .. }
         | InferredType::Union { provenance, .. }
         | InferredType::Meta { provenance, .. }
         | InferredType::ProtocolMeta { provenance, .. }

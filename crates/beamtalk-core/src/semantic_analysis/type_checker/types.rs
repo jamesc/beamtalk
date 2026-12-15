@@ -797,6 +797,14 @@ impl InferredType {
                 | Self::Shape {
                     provenance: TypeProvenance::Aliased { name, .. },
                     ..
+                }
+                | Self::Singleton {
+                    provenance: TypeProvenance::Aliased { name, .. },
+                    ..
+                }
+                | Self::TypeVar {
+                    provenance: TypeProvenance::Aliased { name, .. },
+                    ..
                 } => Some(name),
                 _ => None,
             },
@@ -1299,6 +1307,28 @@ mod display_tests {
         assert_eq!(
             intersection.display_for_diagnostic().unwrap(),
             "Sortable (Printable & Comparable)"
+        );
+    }
+
+    #[test]
+    fn aliased_singleton_and_type_variable_display_as_the_alias_name() {
+        // `type Scheme = #https`: the expansion is a lone `Singleton`, which
+        // must carry the alias name like every other variant (BT-6314).
+        let singleton =
+            InferredType::singleton("https").tag_alias_expansion("Scheme".into(), Span::new(0, 1));
+        assert_eq!(
+            singleton.alias_display_name().map(EcoString::as_str),
+            Some("Scheme")
+        );
+        assert_eq!(
+            singleton.display_for_diagnostic().unwrap(),
+            "Scheme (#https)"
+        );
+        let type_var =
+            InferredType::type_var("T").tag_alias_expansion("Elem".into(), Span::new(0, 1));
+        assert_eq!(
+            type_var.alias_display_name().map(EcoString::as_str),
+            Some("Elem")
         );
     }
 
