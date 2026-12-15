@@ -278,16 +278,30 @@ impl CoreErlangGenerator {
             let body_var = self.fresh_temp_var("temp");
             let body_code =
                 self.non_literal_callable_doc(body, Construct::InjectInto.selector(), 2)?;
+            let swapped = form::fun_of(
+                [leaf::var("Elem"), leaf::var("Acc")],
+                self.annotate_current_send_call(docvec![
+                    "apply ",
+                    leaf::var(body_var.clone()),
+                    " (Acc, Elem)"
+                ]),
+                Layout::Flat,
+            );
+            // ADR 0160 §2a: `inject:into:` converts any receiver with
+            // `to_list`, so no class is proven here (Rule 1) and the inlined
+            // fold never reaches the callee's own guard. The check is keyed on
+            // the declaring class (`Collection`) and names `class_of(receiver)`,
+            // as the callee prologue does. It runs where the callable is bound,
+            // before the fold starts (the receiver, `initial` and the callable
+            // are all evaluated by then).
             docvec![
                 form::let_prefix(leaf::var(body_var.clone()), body_code),
-                form::fun_of(
-                    [leaf::var("Elem"), leaf::var("Acc")],
-                    self.annotate_current_send_call(docvec![
-                        "apply ",
-                        leaf::var(body_var),
-                        " (Acc, Elem)"
-                    ]),
-                    Layout::Flat,
+                self.with_call_site_arg_checks(
+                    "Collection",
+                    Construct::InjectInto.selector(),
+                    Some(&list_var),
+                    &[(1, &body_var)],
+                    swapped,
                 ),
             ]
         };

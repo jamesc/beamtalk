@@ -27,7 +27,7 @@
 //! ([`class_is_guarded`]); with it empty no emitter changes the `.core`.
 
 use super::CoreErlangGenerator;
-use super::argument_guard::class_is_guarded;
+use super::argument_guard::{class_guards_param_type, class_is_guarded};
 use super::patterns::argument_guard_test;
 use super::routing::{argument_check_for_class, argument_check_for_param};
 use beamtalk_cerl_doc::docvec;
@@ -98,6 +98,9 @@ impl CoreErlangGenerator {
             else {
                 continue;
             };
+            if !class_guards_param_type(proven_class, ty) {
+                continue;
+            }
             let unchecked = method.unchecked_params.contains(name);
             let (Ok(check), Some(expected)) = (
                 argument_check_for_param(Some(ty), name, unchecked),

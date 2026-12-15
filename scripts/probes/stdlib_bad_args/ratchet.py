@@ -267,7 +267,15 @@ def test_method(name, c, doc, final):
 def migrated_classes():
     if not ALLOWLIST.exists():
         return set()
-    return {ln.strip() for ln in ALLOWLIST.read_text().splitlines() if ln.strip() and not ln.strip().startswith("#")}
+    # `Class` or `Class block-only`: either way its `Block` parameters are guarded, which is all
+    # the one expected-to-change valid-value case (a non-block for a `Block`) concerns.
+    lines = (ln.split("#")[0].strip() for ln in ALLOWLIST.read_text().splitlines())
+    entries = [ln.split() for ln in lines if ln]
+    for words in entries:
+        # Checks the grammar of argument_guard_classes.txt; `parse_allowlist` (argument_guard.rs)
+        # rejects the same lines, and its test parses the shipped file.
+        assert len(words) == 1 or words[1:] == ["block-only"], f"unknown allowlist scope: {words}"
+    return {words[0] for words in entries}
 
 
 def gen_wrong(wrong_cases, baseline):
@@ -343,7 +351,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
         b = baseline["valid"].get(c["key"])
         if not b:
             continue
-        unchecked = (c["class"], c["class_side"], c["selector"], c["param"]) in exempt
+        # Rule A: a `_`-prefixed (unused) parameter is not guarded either.
+        unchecked = (c["class"], c["class_side"], c["selector"], c["param"]) in exempt or c["param"].startswith("_")
         if c["alt_head"] not in EXPECTED_TO_CHANGE and b["status"] != "ok":
             continue  # rejected today: nothing to keep; an improvement is not a failure
         n = nm.name(c, "With" + re.sub(r"[^A-Za-z0-9]", "", c["alt"].title())[:14])
