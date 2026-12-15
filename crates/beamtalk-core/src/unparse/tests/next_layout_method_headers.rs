@@ -26,20 +26,19 @@ fn in_class(header: &str, body: &str) -> String {
     format!("Object subclass: Foo\n\n  {header}\n    {body}\n")
 }
 
-const LONG_HEADER_TAIL: &str =
-    "fetch: aKey from: aSource timeout: aTimeout retries: aCount onFailure: aHandler =>";
+/// 99 columns: over the limit at indent 2 (101).
+const LONG_HEADER_TAIL: &str = "fetch: aKey from: aSource timeout: aTimeout retries: aCount onFailure: aHandler logging: aLogger =>";
 
 #[test]
 fn a_header_that_fits_stays_on_one_line_up_to_the_limit() {
-    // The header sits at indent 2, so 78 columns of header fill the line.
-    let src = in_class(&header_of_len(78), "aSource at: aKey");
+    // The header sits at indent 2, so 98 columns of header fill the 100-column line.
+    let src = in_class(&header_of_len(98), "aSource at: aKey");
     assert_eq!(next(&src), src);
-    assert_eq!(next(&src), current(&src));
 }
 
 #[test]
 fn a_header_one_column_too_wide_wraps_one_keyword_per_line() {
-    let src = in_class(&header_of_len(79), "aSource at: aKey");
+    let src = in_class(&header_of_len(99), "aSource at: aKey");
     assert_eq!(
         next(&src),
         format!(
@@ -50,10 +49,10 @@ fn a_header_one_column_too_wide_wraps_one_keyword_per_line() {
     timeout: tx{} =>
     aSource at: aKey
 ",
-            "x".repeat(78 - "fetch: aKey from: aSource timeout: t =>".len())
+            "x".repeat(98 - "fetch: aKey from: aSource timeout: t =>".len())
         )
     );
-    // `current` keeps the 81-column line.
+    // `current` never wraps a header.
     assert_eq!(current(&src), src);
 }
 
@@ -61,7 +60,7 @@ fn a_header_one_column_too_wide_wraps_one_keyword_per_line() {
 fn a_header_that_fits_keeps_its_line_when_only_the_body_does_not_fit() {
     let src = in_class(
         "fetch: aKey from: aSource =>",
-        "aSource at: aKey ifAbsent: [self fallbackFor: aKey source: aSource using: aSource defaults]",
+        "aSource at: aKey ifAbsent: [self fallbackFor: aKey source: aSource using: aSource defaults withTail: aSource moreDefaults]",
     );
     let out = next(&src);
     assert!(
@@ -81,7 +80,8 @@ fn a_wrapped_header_ends_in_the_arrow_and_indents_one_level() {
     from: aSource
     timeout: aTimeout
     retries: aCount
-    onFailure: aHandler =>
+    onFailure: aHandler
+    logging: aLogger =>
     aSource at: aKey
 "
     );
@@ -98,7 +98,8 @@ fn wrapped_headers_keep_their_prefixes_and_suffixes() {
     from: aSource
     timeout: aTimeout
     retries: aCount
-    onFailure: aHandler =>
+    onFailure: aHandler
+    logging: aLogger =>
     aSource at: aKey
 "
         );
@@ -139,7 +140,7 @@ fn a_wrapped_header_in_front_of_a_multi_statement_body() {
     let src = in_class(LONG_HEADER_TAIL, "aSource at: aKey\n    aHandler value");
     let out = next(&src);
     assert!(
-        out.ends_with("onFailure: aHandler =>\n    aSource at: aKey\n    aHandler value\n"),
+        out.ends_with("logging: aLogger =>\n    aSource at: aKey\n    aHandler value\n"),
         "{out}"
     );
 }
@@ -154,12 +155,12 @@ fn a_standalone_method_header_measures_from_column_0() {
             "t".repeat(len - base)
         )
     };
-    let fits = standalone(80);
-    assert_eq!(fits.lines().next().map(str::len), Some(80));
+    let fits = standalone(100);
+    assert_eq!(fits.lines().next().map(str::len), Some(100));
     assert_eq!(next(&fits), fits);
 
-    let wide = standalone(81);
-    assert_eq!(wide.lines().next().map(str::len), Some(81));
+    let wide = standalone(101);
+    assert_eq!(wide.lines().next().map(str::len), Some(101));
     assert_eq!(
         next(&wide),
         format!(
@@ -169,23 +170,26 @@ fn a_standalone_method_header_measures_from_column_0() {
   retries: r =>
   aSource at: aKey
 ",
-            "t".repeat(81 - "Foo >> fetch: aKey from: aSource timeout: t retries: r =>".len())
+            "t".repeat(101 - "Foo >> fetch: aKey from: aSource timeout: t retries: r =>".len())
         )
     );
 }
 
 #[test]
 fn unary_and_binary_headers_are_unchanged() {
-    let src = in_class(
-        "+ anotherVeryLongParameterNameThatKeepsGoing :: SomeVeryLongTypeNameThatKeepsGoingToo -> Number =>",
-        "self",
-    );
-    assert_eq!(next(&src), current(&src));
-    let src = in_class(
-        "aVeryLongUnarySelectorNameThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnForever =>",
-        "self",
-    );
-    assert_eq!(next(&src), current(&src));
+    // Longer than the line, and still one line each: only keyword headers wrap.
+    let binary = "+ anotherVeryLongParameterNameThatKeepsGoingAndGoingAndGoing :: SomeVeryLongTypeNameThatKeepsGoingTooAndTooAndTooAndToo -> Number =>";
+    let unary = "aVeryLongUnarySelectorNameThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnForever =>";
+    for header in [binary, unary] {
+        assert!(header.len() > 100);
+        let src = in_class(header, "self");
+        assert!(
+            next(&src).contains(&format!("\n  {header}\n")),
+            "{}",
+            next(&src)
+        );
+        assert_eq!(next(&next(&src)), next(&src));
+    }
 }
 
 #[test]
@@ -209,6 +213,6 @@ fn the_display_signature_stays_on_one_line_under_next() {
     });
     assert_eq!(
         shown,
-        "fetch: aKey from: aSource timeout: aTimeout retries: aCount onFailure: aHandler"
+        "fetch: aKey from: aSource timeout: aTimeout retries: aCount onFailure: aHandler logging: aLogger"
     );
 }

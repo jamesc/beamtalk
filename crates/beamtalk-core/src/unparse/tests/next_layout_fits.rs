@@ -28,28 +28,36 @@ fn longest_line(text: &str) -> usize {
     text.lines().map(|l| l.chars().count()).max().unwrap_or(0)
 }
 
-const CHAIN: &str = r#""alpha alpha alpha" ++ a printString ++ "beta beta beta" ++ b printString"#;
-const CASCADE: &str =
-    r#"Transcript show: "aaaaaaaaaaaa"; show: "bbbbbbbbbbbb"; show: "cccccccccccc""#;
+/// Layout widths: `next` fits lines into 100 columns.
+const WIDTH: usize = 100;
+
+/// 94 columns on its own: fits at indent 4 (98) and indent 6 (100), not at
+/// indent 8 (102).
+const CHAIN: &str = r#""alpha alpha alpha alpha alpha alpha" ++ a printString ++ "beta beta beta..." ++ b printString"#;
+/// 93 columns on its own: 97 at indent 4, 99 at indent 6, 101 at indent 8.
+const CASCADE: &str = r#"Transcript show: "aaaaaaaaaaaaaaaaaaa"; show: "bbbbbbbbbbbbbbbbbbb"; show: "cccccccccccccccc""#;
 
 #[test]
 fn a_concat_chain_that_fits_where_it_stands_stays_on_one_line() {
-    // 74 columns: fits at indent 4 and, inside one block, at indent 6.
+    assert_eq!(CHAIN.len(), 94);
+    // Fits at indent 4 and, inside one block, at indent 6 (100 columns).
     for depth in 0..=1 {
         let src = nested_in_blocks(CHAIN, depth);
         let out = next(&src);
         assert!(out.contains(CHAIN), "depth {depth}:\n{out}");
-        assert_eq!(out, current(&src), "depth {depth}");
+        assert!(longest_line(&out) <= WIDTH, "depth {depth}:\n{out}");
     }
+    // One column more and the same chain no longer fits at indent 6.
+    let wider = format!("{CHAIN} ++ \"!\"");
+    let out = next(&nested_in_blocks(&wider, 1));
+    assert!(!out.contains(&wider), "{out}");
 }
 
 #[test]
 fn a_concat_chain_breaks_when_it_does_not_fit_at_its_real_column() {
-    // At column 0 the chain is 74 wide and `current` keeps it on one line at
-    // every depth, so it reaches 82 and 84 columns. `next` measures where
-    // the chain stands.
+    // At column 0 the chain is 94 wide, so it fits however it is measured
+    // there. `next` measures where the chain stands: 102 columns at depth 2.
     let src = nested_in_blocks(CHAIN, 2);
-    assert!(longest_line(&current(&src)) > 80);
     assert_eq!(
         next(&src),
         "Object subclass: Foo
@@ -57,9 +65,9 @@ fn a_concat_chain_breaks_when_it_does_not_fit_at_its_real_column() {
   run: a and: b =>
     [:a |
       [:a |
-        \"alpha alpha alpha\"
+        \"alpha alpha alpha alpha alpha alpha\"
           ++ a printString
-          ++ \"beta beta beta\"
+          ++ \"beta beta beta...\"
           ++ b printString
       ]
     ]
@@ -75,9 +83,9 @@ fn a_concat_chain_breaks_when_it_does_not_fit_at_its_real_column() {
     [:a |
       [:a |
         [:a |
-          \"alpha alpha alpha\"
+          \"alpha alpha alpha alpha alpha alpha\"
             ++ a printString
-            ++ \"beta beta beta\"
+            ++ \"beta beta beta...\"
             ++ b printString
         ]
       ]
@@ -88,17 +96,16 @@ fn a_concat_chain_breaks_when_it_does_not_fit_at_its_real_column() {
 
 #[test]
 fn a_concat_chain_in_a_statement_breaks_by_its_real_column() {
-    // `x := ` puts the chain at column 9: 83 wide, over the limit.
+    // `x := ` puts the chain at column 9: 103 wide, over the limit.
     let src = format!("Object subclass: Foo\n\n  run: a and: b =>\n    x := {CHAIN}\n    x\n");
-    assert!(longest_line(&current(&src)) > 80);
     assert_eq!(
         next(&src),
         "Object subclass: Foo
 
   run: a and: b =>
-    x := \"alpha alpha alpha\"
+    x := \"alpha alpha alpha alpha alpha alpha\"
       ++ a printString
-      ++ \"beta beta beta\"
+      ++ \"beta beta beta...\"
       ++ b printString
     x
 "
@@ -107,13 +114,14 @@ fn a_concat_chain_in_a_statement_breaks_by_its_real_column() {
 
 #[test]
 fn a_cascade_breaks_when_it_does_not_fit_at_its_real_column() {
-    // 73 columns: one line at indent 4 (both layouts), but 81 at indent 8.
-    let src = nested_in_blocks(CASCADE, 0);
-    assert_eq!(next(&src), current(&src));
-    assert!(next(&src).contains(CASCADE));
+    // 93 columns: one line at indent 4 and 6, but 101 at indent 8.
+    assert_eq!(CASCADE.len(), 93);
+    for depth in 0..=1 {
+        let src = nested_in_blocks(CASCADE, depth);
+        assert!(next(&src).contains(CASCADE), "depth {depth}");
+    }
 
     let src = nested_in_blocks(CASCADE, 2);
-    assert!(longest_line(&current(&src)) > 80);
     assert_eq!(
         next(&src),
         "Object subclass: Foo
@@ -121,9 +129,9 @@ fn a_cascade_breaks_when_it_does_not_fit_at_its_real_column() {
   run: a and: b =>
     [:a |
       [:a |
-        Transcript show: \"aaaaaaaaaaaa\";
-          show: \"bbbbbbbbbbbb\";
-          show: \"cccccccccccc\"
+        Transcript show: \"aaaaaaaaaaaaaaaaaaa\";
+          show: \"bbbbbbbbbbbbbbbbbbb\";
+          show: \"cccccccccccccccc\"
       ]
     ]
 "
@@ -132,7 +140,8 @@ fn a_cascade_breaks_when_it_does_not_fit_at_its_real_column() {
 
 #[test]
 fn a_cascade_that_breaks_at_column_0_breaks_everywhere() {
-    let long = r#"Transcript show: "aaaaaaaaaaaaaaaaaaaa"; show: "bbbbbbbbbbbbbbbbbbbb"; show: "cccccccccccccccccccc""#;
+    let long = r#"Transcript show: "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"; show: "bbbbbbbbbbbbbbbbbbbbbbbbbbbb"; show: "cccccccccccccccccccccccccccc""#;
+    assert!(long.len() > WIDTH);
     for depth in 0..3 {
         let src = nested_in_blocks(long, depth);
         assert_eq!(next(&src), current(&src), "depth {depth}");
