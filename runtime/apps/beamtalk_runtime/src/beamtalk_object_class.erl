@@ -1622,15 +1622,31 @@ do_remove_class_method(Selector, #class_state{name = ClassName} = State) ->
     %% flags and static call keys of this class and its descendants first.
     beamtalk_class_shadow_flags:invalidate(ClassName),
     OldClassMethods = State#class_state.class_methods,
-    NewClassMethods = maps:remove(Selector, OldClassMethods),
-    NewState = State#class_state{
-        class_methods = NewClassMethods,
-        class_method_source = maps:remove(Selector, State#class_state.class_method_source),
-        class_method_signatures = maps:remove(Selector, State#class_state.class_method_signatures),
-        class_method_return_types = maps:remove(
-            Selector, State#class_state.class_method_return_types
-        )
-    },
+    %% Only an entry that is itself a runtime fun is dropped: a fun that shadows
+    %% a compiled method lives in the funs table alone, and removing it leaves
+    %% the compiled entry (and its source and types) in place.
+    DropsEntry = beamtalk_class_publish:is_runtime_fun_info(
+        maps:get(Selector, OldClassMethods, undefined)
+    ),
+    NewState =
+        case DropsEntry of
+            true ->
+                State#class_state{
+                    class_methods = maps:remove(Selector, OldClassMethods),
+                    class_method_source = maps:remove(
+                        Selector, State#class_state.class_method_source
+                    ),
+                    class_method_signatures = maps:remove(
+                        Selector, State#class_state.class_method_signatures
+                    ),
+                    class_method_return_types = maps:remove(
+                        Selector, State#class_state.class_method_return_types
+                    )
+                };
+            false ->
+                State
+        end,
+    NewClassMethods = NewState#class_state.class_methods,
     %% A concurrent dispatch in another process that already resolved
     %% `Selector` to this class may read the funs table after the publish below
     %% drops the fun and run the compiled branch instead (ADR 0084's lock-free
@@ -1642,9 +1658,14 @@ do_remove_class_method(Selector, #class_state{name = ClassName} = State) ->
     beamtalk_class_publish:warn_stale_subclass_constructors(
         ClassName, OldClassMethods, NewClassMethods
     ),
-    beamtalk_xref:safe_xref(fun() ->
-        beamtalk_xref:purge_method(ClassName, true, Selector)
-    end),
+    case DropsEntry of
+        true ->
+            beamtalk_xref:safe_xref(fun() ->
+                beamtalk_xref:purge_method(ClassName, true, Selector)
+            end);
+        false ->
+            ok
+    end,
     View = reflection_view(NewState),
     ok = beamtalk_class_publish:publish_reflection(View),
     beamtalk_class_publish:notify_hot_patch(View),
