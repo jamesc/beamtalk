@@ -12,7 +12,7 @@
 
 use super::generators::{
     generate_app_file, generate_app_src_file, generate_builtins_rs, generate_erlang_builtins_hrl,
-    generate_sentinel_tags_hrl, generate_supervisor_config_hrl,
+    generate_sentinel_tags_hrl,
 };
 use super::metadata::{
     AliasSource, ClassMeta, alias_source_texts_sorted_by_name, collect_stdlib_alias_sources,
@@ -265,7 +265,6 @@ fn write_stdlib_generated_outputs(
     // replacing the hand-typed `beamtalk_class_metadata:all_builtins/0` table.
     generate_erlang_builtins_hrl(class_metadata)?;
     generate_sentinel_tags_hrl()?;
-    generate_supervisor_config_hrl()?;
     Ok(())
 }
 

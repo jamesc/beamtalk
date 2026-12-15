@@ -15,7 +15,6 @@ recorded child MFAs call keep their module and name there.
 """.
 
 -include("beamtalk.hrl").
--include("beamtalk_supervisor_config.hrl").
 -include("beamtalk_supervisor_capacity.hrl").
 -include_lib("kernel/include/logger.hrl").
 -include("beamtalk_supervisor_internal.hrl").
