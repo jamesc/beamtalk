@@ -1,0 +1,53 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-6317 (ADR 0161 step 4b): a union value's members are judged with their
+//! type arguments at a field assignment and at a state default, as the string
+//! rule did (`Array(Integer)` against `Array(String)`); only a bare value is
+//! reduced to its class.
+
+use super::common::*;
+
+fn mismatches(diags: &[Diagnostic]) -> usize {
+    diags
+        .iter()
+        .filter(|d| d.message.contains("Type mismatch") || d.message.contains("declared as"))
+        .count()
+}
+
+#[test]
+fn generic_union_member_is_checked_at_a_field_assignment() {
+    let diags = diags(
+        r"
+typed Actor subclass: Holder
+  state: items :: Array(String) | Nil = nil
+  set: flag :: Boolean =>
+    self.items := flag ifTrue: [#[1, 2]] ifFalse: [nil]
+",
+    );
+    assert!(mismatches(&diags) > 0, "got: {diags:#?}");
+}
+
+#[test]
+fn generic_union_member_is_checked_at_a_state_default() {
+    let diags = diags(
+        r"
+typed Actor subclass: Holder
+  state: items :: Array(String) | Nil = (true ifTrue: [#[1, 2]] ifFalse: [nil])
+",
+    );
+    assert!(mismatches(&diags) > 0, "got: {diags:#?}");
+}
+
+#[test]
+fn matching_generic_union_member_is_accepted() {
+    let diags = diags(
+        r#"
+typed Actor subclass: Holder
+  state: items :: Array(String) | Nil = nil
+  set: flag :: Boolean =>
+    self.items := flag ifTrue: [#["a"]] ifFalse: [nil]
+"#,
+    );
+    assert_eq!(mismatches(&diags), 0, "got: {diags:#?}");
+}

@@ -101,7 +101,7 @@ impl TypeChecker {
                     return;
                 };
                 if !Self::slot_accepts(
-                    value_ty,
+                    &class_only(value_ty),
                     &declared_resolved,
                     hierarchy,
                     self.protocol_registry.as_deref(),
@@ -958,7 +958,7 @@ impl TypeChecker {
             match &inferred {
                 InferredType::Known { .. } | InferredType::Singleton { .. }
                     if !Self::slot_accepts(
-                        &inferred,
+                        &class_only(&inferred),
                         &resolved_declared,
                         hierarchy,
                         self.protocol_registry.as_deref(),

@@ -12,7 +12,7 @@
 use crate::ast::{Expression, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
-use crate::semantic_analysis::type_checker::assignability::{Mode, assignable, class_only};
+use crate::semantic_analysis::type_checker::assignability::{Mode, assignable};
 use crate::semantic_analysis::type_checker::binary_string_compare;
 use crate::semantic_analysis::type_checker::diagnostic_facts::{
     AssignmentTypeMismatch, ClassObjectType, CrossObjectFieldMutation,
@@ -473,9 +473,7 @@ impl TypeChecker {
                 protocol_registry,
             )
         } else {
-            // A slot is judged by the value's class alone (`class_only`).
-            let bare = class_only(value);
-            nominal_strict(&bare, declared, hierarchy)
+            nominal_strict(value, declared, hierarchy)
         }
     }
 
