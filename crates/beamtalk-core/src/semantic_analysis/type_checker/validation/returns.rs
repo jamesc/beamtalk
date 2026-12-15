@@ -442,7 +442,7 @@ impl TypeChecker {
     /// reliable `Known`-vs-`expected` comparison, so — like the `Known` body
     /// arm's own fallthrough for those — they're treated as compatible
     /// (conservative skip, not a false positive).
-    fn known_type_compatible_with_expected(
+    pub(in crate::semantic_analysis::type_checker) fn known_type_compatible_with_expected(
         actual_ty: &EcoString,
         actual_args: &[InferredType],
         expected: &InferredType,

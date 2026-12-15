@@ -24,6 +24,19 @@
 //! class the hierarchy does not know is waved through. [`Mode::Strict`] is the
 //! slot rule (`is_assignable_to`): there is no unknown-class escape.
 //!
+//! # What is judged where
+//!
+//! Every arm of the rule is structural; none re-enters a string rule.
+//!
+//! | Types | Arm |
+//! |---|---|
+//! | `Dynamic`, `Never`, unions | the head of [`assignable_in`] (D7, D8, D10) |
+//! | map shapes (D1) | [`shape_arm`]: the key rules are `shape_to_shape_by`, shared with `shape_assignable`; a class-vs-class slot is the one `Known` arm below |
+//! | `\`, `&` | [`set_operator_arm`]: `A \ B` is "fits `A` and is disjoint from `B`" over the [`class_order`](super::class_order) leaf, `A & B` is "fits every member"; the gradual rule comes first |
+//! | class objects (D2) | [`class_object_arm`]: `C class` against `X class` is `C` below `X` (a protocol `X` by conformance, ADR 0144), against any other class it is the metaclass tower |
+//! | protocols | the `Known` arm, when the [`Judge`] holds a registry: structural conformance, not the nominal walk |
+//! | classes | [`known_in`] |
+//!
 //! # Decisions applied
 //!
 //! | | |
@@ -48,8 +61,40 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 
-use super::class_order::{class_is_below, instance_class_known};
+use super::class_order::{class_is_below, classes_disjoint, instance_class_known};
+use super::diagnostic_facts::ClassObjectType;
+use super::inference::method_resolution_class;
+use super::shape_assignability::ShapeMismatch;
+use super::validation::UnionArgCompat;
 use super::{InferredType, TypeChecker, TypeStringContext, is_type_var_placeholder, type_resolver};
+
+/// What the rule consults besides the two types: the class hierarchy and, for
+/// protocol conformance and protocol metatypes, the protocol registry.
+///
+/// Without a registry a protocol name is judged like any other class name
+/// (the nominal walk), which is what [`assignable`] does.
+#[derive(Clone, Copy)]
+pub(super) struct Judge<'a> {
+    pub hierarchy: &'a ClassHierarchy,
+    pub protocols: Option<&'a ProtocolRegistry>,
+}
+
+impl<'a> Judge<'a> {
+    pub(super) fn new(
+        hierarchy: &'a ClassHierarchy,
+        protocols: Option<&'a ProtocolRegistry>,
+    ) -> Self {
+        Self {
+            hierarchy,
+            protocols,
+        }
+    }
+
+    /// Whether `name` names a protocol rather than a class.
+    fn names_protocol(&self, name: &str) -> bool {
+        TypeChecker::names_protocol(name, self.hierarchy, self.protocols)
+    }
+}
 
 /// Which unknown-class rule [`assignable`] applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,88 +140,104 @@ pub(super) fn resolve_declared_boundary(
 
 /// Is a value of type `actual` accepted where `expected` is declared?
 ///
-/// See the module doc for the modes and the decisions this applies.
+/// See the module doc for the modes and the decisions this applies. Protocols
+/// are judged nominally; use [`assignable_in`] with a registry to judge them
+/// structurally.
 pub(super) fn assignable(
     actual: &InferredType,
     expected: &InferredType,
     hierarchy: &ClassHierarchy,
     mode: Mode,
 ) -> bool {
-    use InferredType::{Dynamic, Intersection, Meta, Negation, Never, ProtocolMeta, Union};
+    assignable_in(actual, expected, &Judge::new(hierarchy, None), mode)
+}
+
+/// [`assignable`] with the registries in a [`Judge`].
+pub(super) fn assignable_in(
+    actual: &InferredType,
+    expected: &InferredType,
+    cx: &Judge<'_>,
+    mode: Mode,
+) -> bool {
+    use InferredType::{
+        Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, Shape, Union,
+    };
     match (actual, expected) {
         (Dynamic(_) | Never, _) | (_, Dynamic(_)) => true,
         (_, Never) => false,
-        (Union { members, .. }, _) => members
-            .iter()
-            .all(|m| assignable(m, expected, hierarchy, mode)),
-        (_, Union { members, .. }) => members
-            .iter()
-            .any(|m| assignable(actual, m, hierarchy, mode)),
-        _ if actual.contains_shape() || expected.contains_shape() => {
-            TypeChecker::shape_assignable(actual, expected, hierarchy).is_ok()
+        (Union { members, .. }, _) => members.iter().all(|m| assignable_in(m, expected, cx, mode)),
+        (_, Union { members, .. }) => members.iter().any(|m| assignable_in(actual, m, cx, mode)),
+        (Shape { .. }, _) | (_, Shape { .. }) => shape_arm(actual, expected, cx),
+        (Negation { .. } | Intersection { .. }, _) | (_, Negation { .. } | Intersection { .. }) => {
+            set_operator_arm(actual, expected, cx, mode)
         }
-        // Judged by the set-operator and metatype arms (step 2b).
-        (Negation { .. } | Intersection { .. } | ProtocolMeta { .. }, _)
-        | (_, Negation { .. } | Intersection { .. } | ProtocolMeta { .. }) => true,
-        (
-            Meta {
-                class_name: actual_class,
-                ..
-            },
-            Meta {
-                class_name: expected_class,
-                ..
-            },
-        ) => assignable(
-            &InferredType::known(actual_class.clone()),
-            &InferredType::known(expected_class.clone()),
-            hierarchy,
-            mode,
-        ),
-        // A class object is an instance of the metaclass tower.
-        (Meta { .. }, InferredType::Known { class_name, .. }) => {
-            is_type_var_placeholder(class_name, hierarchy)
-                || hierarchy.is_subclass_of("Class", class_name)
+        (Meta { .. } | ProtocolMeta { .. }, _) => class_object_arm(actual, expected, cx, mode),
+        // An instance is never a class object (every other expected type is
+        // settled above), unless it is gradual: a type variable (D5), or in the
+        // lenient mode a class the hierarchy does not know.
+        (Known { class_name, .. }, Meta { .. } | ProtocolMeta { .. }) => {
+            is_type_var_placeholder(class_name, cx.hierarchy)
+                || (mode.is_lenient() && !instance_class_known(class_name, cx.hierarchy))
         }
         (
-            InferredType::Known {
+            Known {
                 class_name: actual_class,
                 type_args: actual_args,
                 ..
             },
-            InferredType::Known {
+            Known {
                 class_name: expected_class,
                 type_args: expected_args,
                 ..
             },
-        ) => known_assignable(
+        ) => known_in(
             actual_class,
             actual_args,
             expected_class,
             expected_args,
-            hierarchy,
+            cx,
             mode,
         ),
-        // A class is not a class object. (A shape never gets here: the shape
-        // guard above took every pair with one.)
-        (InferredType::Known { .. }, Meta { .. })
-        | (InferredType::Shape { .. }, _)
-        | (_, InferredType::Shape { .. }) => false,
     }
 }
 
-/// `Known` against `Known`: type variables are gradual, singletons are below
-/// `Symbol`, the same class compares its arguments, otherwise the hierarchy.
-fn known_assignable(
+/// A value the open-world and gradual rules never reject (ADR 0100): a type
+/// variable, or a class the hierarchy does not know. (`Dynamic`, `Never` and
+/// unions are settled before any arm asks.)
+fn is_gradual(ty: &InferredType, cx: &Judge<'_>) -> bool {
+    match ty {
+        InferredType::Known { class_name, .. } => {
+            is_type_var_placeholder(class_name, cx.hierarchy)
+                || !instance_class_known(class_name, cx.hierarchy)
+        }
+        _ => false,
+    }
+}
+
+/// `Known` against `Known`: type variables are gradual, a protocol is judged by
+/// conformance, singletons are below `Symbol`, the same class compares its
+/// arguments, otherwise the hierarchy.
+fn known_in(
     actual: &str,
     actual_args: &[InferredType],
     expected: &str,
     expected_args: &[InferredType],
-    hierarchy: &ClassHierarchy,
+    cx: &Judge<'_>,
     mode: Mode,
 ) -> bool {
+    let hierarchy = cx.hierarchy;
     if is_type_var_placeholder(actual, hierarchy) || is_type_var_placeholder(expected, hierarchy) {
         return true;
+    }
+    if let Some(registry) = cx.protocols {
+        if cx.names_protocol(expected) {
+            return conforms_to(actual, expected, registry, cx);
+        }
+        // A protocol-typed value is *some* conformer: it fits `Object` and its
+        // ancestors, but no conformer is provably any narrower class.
+        if cx.names_protocol(actual) {
+            return known_in("Object", &[], expected, expected_args, cx, mode);
+        }
     }
     if actual == expected && is_symbol_singleton_name(actual) {
         return true;
@@ -186,7 +247,7 @@ fn known_assignable(
         return false;
     }
     if actual == expected {
-        return arguments_assignable(actual, actual_args, expected_args, hierarchy);
+        return arguments_assignable(actual, actual_args, expected_args, cx);
     }
     // D9: any known class is an instance of `Class` while class literals still
     // infer as their class name; goes with step 4j.
@@ -199,14 +260,35 @@ fn known_assignable(
     class_is_below(actual, expected, hierarchy)
 }
 
+/// Whether the class `actual` (or, for a protocol-typed value, the protocol)
+/// conforms to the protocol `protocol` by the one structural rule
+/// (`ProtocolRegistry::check_conformance`; a protocol value by
+/// `subsumes_conformance_to`).
+fn conforms_to(actual: &str, protocol: &str, registry: &ProtocolRegistry, cx: &Judge<'_>) -> bool {
+    if cx.names_protocol(actual) {
+        return match (registry.get(actual), registry.get(protocol)) {
+            (Some(value), Some(declared)) => value.subsumes_conformance_to(declared, cx.hierarchy),
+            _ => false,
+        };
+    }
+    // A singleton is a `Symbol`, not an unknown class the open-world gate would
+    // wave through.
+    registry
+        .check_conformance(method_resolution_class(actual), protocol, cx.hierarchy)
+        .is_ok()
+}
+
 /// The type arguments of two same-class types, slot by slot. A bare side is
 /// gradual (`Array` stands for any `Array(_)`) and so is an arity mismatch,
 /// except for a positional tuple, whose arity is its shape (BT-4220).
+///
+/// A `Block`'s parameter slot that holds a shape is contravariant (ADR 0147):
+/// only the result is covariant.
 fn arguments_assignable(
     class: &str,
     actual_args: &[InferredType],
     expected_args: &[InferredType],
-    hierarchy: &ClassHierarchy,
+    cx: &Judge<'_>,
 ) -> bool {
     if class == "Tuple"
         && !actual_args.is_empty()
@@ -221,21 +303,276 @@ fn arguments_assignable(
     {
         return true;
     }
+    let last = actual_args.len() - 1;
     // Arguments are always compared leniently, as `type_args_match` does.
     actual_args
         .iter()
         .zip(expected_args)
-        .all(|(a, e)| assignable(a, e, hierarchy, Mode::Lenient))
+        .enumerate()
+        .all(|(i, (a, e))| {
+            if class == "Block" && i < last && (a.contains_shape() || e.contains_shape()) {
+                assignable_in(e, a, cx, Mode::Lenient)
+            } else {
+                assignable_in(a, e, cx, Mode::Lenient)
+            }
+        })
+}
+
+/// A map shape (`#{#a => Integer}`, ADR 0147) on either side. `shape_assignable`'s
+/// rules, with the class-vs-class slot judged by [`known_in`] rather than by a
+/// string rule: shape to shape by key (`shape_to_shape_by`), shape to class by
+/// its `Dictionary(K, V)` view, class to shape only for a gradual `Dictionary`,
+/// and a shape against anything else is a mismatch. The slot is judged
+/// leniently, as `shape_assignable` always did.
+fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &Judge<'_>) -> bool {
+    use InferredType::{Known, Shape};
+    let hierarchy = cx.hierarchy;
+    match (actual, expected) {
+        (
+            Shape {
+                fields: actual_fields,
+                open: actual_open,
+                ..
+            },
+            Shape {
+                fields: expected_fields,
+                open: expected_open,
+                ..
+            },
+        ) => TypeChecker::shape_to_shape_by(
+            actual_fields,
+            *actual_open,
+            expected_fields,
+            *expected_open,
+            &|a, e| {
+                if assignable_in(a, e, cx, Mode::Lenient) {
+                    Ok(())
+                } else {
+                    Err(ShapeMismatch::Incompatible)
+                }
+            },
+        )
+        .is_ok(),
+        (Shape { .. }, Known { class_name, .. }) => {
+            // A protocol is judged by the conformance checks, not here.
+            hierarchy.is_protocol_class(class_name)
+                || actual
+                    .dictionary_view()
+                    .is_some_and(|view| assignable_in(&view, expected, cx, Mode::Lenient))
+        }
+        (
+            Known {
+                class_name,
+                type_args,
+                ..
+            },
+            Shape { .. },
+        ) => {
+            if is_type_var_placeholder(class_name, hierarchy) {
+                return true;
+            }
+            // Only a `Dictionary` (gradually) can stand in for a shape.
+            let dictionary = InferredType::known("Dictionary");
+            let nominal = assignable_in(
+                &InferredType::known(class_name.clone()),
+                &dictionary,
+                cx,
+                Mode::Lenient,
+            );
+            if !nominal
+                || (class_name != "Dictionary"
+                    && hierarchy.has_class(class_name)
+                    && !hierarchy.is_subclass_of(class_name, "Dictionary"))
+            {
+                return false;
+            }
+            // The gradual generics rule: a bare `Dictionary`, or one with a
+            // `Dynamic` or type-variable argument, is accepted; a fully typed
+            // `Dictionary(K, V)` is not.
+            type_args.is_empty()
+                || type_args.iter().any(|a| {
+                    matches!(a, InferredType::Dynamic(_))
+                        || a.as_known()
+                            .is_some_and(|n| is_type_var_placeholder(n, hierarchy))
+                })
+        }
+        // A shape against a class object, a set operator or anything else.
+        _ => false,
+    }
+}
+
+/// `value ∩ other = ∅`: no instance is of both. A union is disjoint when every
+/// member is; a `\` by its base or by what it removed; an `&` when any member
+/// is; two classes by the [`class_order`](super::class_order) leaf.
+fn disjoint(value: &InferredType, other: &InferredType, cx: &Judge<'_>) -> bool {
+    use InferredType::{Intersection, Negation, Union};
+    match (value, other) {
+        (Union { members, .. }, _) => members.iter().all(|m| disjoint(m, other, cx)),
+        (_, Union { members, .. }) => members.iter().all(|m| disjoint(value, m, cx)),
+        (Negation { base, excluded, .. }, _) => {
+            disjoint(base, other, cx) || assignable_in(other, excluded, cx, Mode::Lenient)
+        }
+        (_, Negation { base, excluded, .. }) => {
+            disjoint(value, base, cx) || assignable_in(value, excluded, cx, Mode::Lenient)
+        }
+        (Intersection { members, .. }, _) => members.iter().any(|m| disjoint(m, other, cx)),
+        (_, Intersection { members, .. }) => members.iter().any(|m| disjoint(value, m, cx)),
+        _ => match (instance_class(value), instance_class(other)) {
+            (Some(x), Some(y)) => classes_disjoint(x, y, cx.hierarchy),
+            _ => false,
+        },
+    }
+}
+
+/// The class a type's instances belong to: the class itself, `Dictionary` for
+/// a map shape, `Class` for a class object.
+fn instance_class(ty: &InferredType) -> Option<&str> {
+    match ty {
+        InferredType::Known { class_name, .. } => Some(class_name),
+        InferredType::Shape { .. } => Some("Dictionary"),
+        InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => Some("Class"),
+        _ => None,
+    }
+}
+
+/// A `\` or `&` type on either side (ADR 0102), judged by what they mean
+/// rather than by the name their rendering would be: always leniently
+/// (`set_operator_accepts` never had an unknown-class escape to take away),
+/// and a gradual value fits first (ADR 0100).
+///
+/// - `value <: base \ excluded` iff `value <: base` and `value` is disjoint
+///   from `excluded`.
+/// - `value <: A & B` iff it fits every member (a protocol member by
+///   conformance, when the [`Judge`] has a registry).
+/// - A `base \ excluded` value is judged by its base; an `A & B` value fits
+///   when one of its class members does, or when it has none (only protocols:
+///   not provably unfit).
+fn set_operator_arm(
+    actual: &InferredType,
+    expected: &InferredType,
+    cx: &Judge<'_>,
+    mode: Mode,
+) -> bool {
+    use InferredType::{Intersection, Negation};
+    if is_gradual(actual, cx) {
+        return true;
+    }
+    match (actual, expected) {
+        (_, Negation { base, excluded, .. }) => {
+            assignable_in(actual, base, cx, Mode::Lenient) && disjoint(actual, excluded, cx)
+        }
+        (_, Intersection { members, .. }) => members
+            .iter()
+            .all(|m| assignable_in(actual, m, cx, Mode::Lenient)),
+        (Negation { base, .. }, _) => assignable_in(base, expected, cx, mode),
+        (Intersection { members, .. }, _) => {
+            let mut own = members
+                .iter()
+                .filter(|m| matches!(m, InferredType::Known { class_name, .. } if !cx.names_protocol(class_name)))
+                .peekable();
+            own.peek().is_none() || own.any(|m| assignable_in(m, expected, cx, mode))
+        }
+        _ => false,
+    }
+}
+
+/// A class object (`C class`, `P class`) flowing into `expected`
+/// (`metatype_assignable_to`, BT-4199). `expected` is neither a union (some
+/// member accepting it is the union arm) nor a set operator.
+///
+/// - `X class` (class `X`): `C` is `X` or below it, judged strictly. A type
+///   variable `X` accepts any class object.
+/// - `X class` (protocol `X`, ADR 0144): a class `C` conforms to `X` (and is
+///   not itself a protocol literal, and answers `X`'s returns); a protocol
+///   metatype `P class` when `P` subsumes `X`.
+/// - Any other class: the class object is modelled as `Class` (or `Protocol`
+///   for a protocol literal), walked by the metaclass tower in the caller's
+///   mode (ADR 0083).
+fn class_object_arm(
+    actual: &InferredType,
+    expected: &InferredType,
+    cx: &Judge<'_>,
+    mode: Mode,
+) -> bool {
+    let Some(value) = ClassObjectType::of(actual) else {
+        return false;
+    };
+    let hierarchy = cx.hierarchy;
+    let declared_class_object = |declared: &str| -> bool {
+        if is_type_var_placeholder(declared, hierarchy) {
+            return true;
+        }
+        if let Some(registry) = cx
+            .protocols
+            .filter(|r| TypeChecker::is_protocol_type(declared, hierarchy, r))
+        {
+            return match value {
+                // A protocol literal is the protocol object, not the class
+                // object of a conformer.
+                ClassObjectType::Class(class) => {
+                    !registry.has_protocol(class)
+                        && registry
+                            .check_conformance(class, declared, hierarchy)
+                            .is_ok()
+                        && registry
+                            .conformance_return_type_mismatches(class, declared, hierarchy)
+                            .is_empty()
+                }
+                ClassObjectType::Protocol(protocol) => {
+                    match (registry.get(protocol), registry.get(declared)) {
+                        (Some(value), Some(declared)) => {
+                            value.subsumes_conformance_to(declared, hierarchy)
+                        }
+                        _ => false,
+                    }
+                }
+            };
+        }
+        match value {
+            ClassObjectType::Class(class) => assignable_in(
+                &InferredType::known(class.clone()),
+                &InferredType::known(declared),
+                cx,
+                Mode::Strict,
+            ),
+            // The class object of *some* conformer is not provably a subclass
+            // of any one named class.
+            ClassObjectType::Protocol(_) => false,
+        }
+    };
+    match expected {
+        InferredType::Meta { class_name, .. } => declared_class_object(class_name),
+        InferredType::ProtocolMeta { protocol_name, .. } => declared_class_object(protocol_name),
+        InferredType::Known {
+            class_name,
+            type_args,
+            ..
+        } => {
+            if is_type_var_placeholder(class_name, hierarchy) {
+                return true;
+            }
+            let runtime_class = match value {
+                ClassObjectType::Class(name)
+                    if cx.protocols.is_some_and(|r| r.has_protocol(name)) =>
+                {
+                    "Protocol"
+                }
+                _ => "Class",
+            };
+            known_in(runtime_class, &[], class_name, type_args, cx, mode)
+        }
+        _ => false,
+    }
 }
 
 /// [`assignable`] in [`Mode::Strict`] with variance (ADR 0068 Phase 2f,
 /// `is_assignable_to_with_variance`): a covariant class (a sealed value
-/// class) compares its arguments covariantly; anything else is the strict
-/// rule.
+/// class) compares its arguments covariantly, a protocol-typed argument by
+/// conformance; anything else is the strict rule.
 pub(super) fn assignable_with_variance(
     actual: &InferredType,
     expected: &InferredType,
-    hierarchy: &ClassHierarchy,
+    cx: &Judge<'_>,
 ) -> bool {
     if let (
         InferredType::Known {
@@ -252,7 +589,7 @@ pub(super) fn assignable_with_variance(
         && actual_class == expected_class
         && !actual_args.is_empty()
         && !expected_args.is_empty()
-        && hierarchy.is_covariant_class(expected_class)
+        && cx.hierarchy.is_covariant_class(expected_class)
     {
         if actual_class == "Tuple" && actual_args.len() != expected_args.len() {
             return false;
@@ -260,9 +597,9 @@ pub(super) fn assignable_with_variance(
         return actual_args
             .iter()
             .zip(expected_args)
-            .all(|(a, e)| assignable(a, e, hierarchy, Mode::Lenient));
+            .all(|(a, e)| assignable_in(a, e, cx, Mode::Lenient));
     }
-    assignable(actual, expected, hierarchy, Mode::Strict)
+    assignable_in(actual, expected, cx, Mode::Strict)
 }
 
 /// Is the declared return type `actual` an acceptable refinement of the
@@ -271,42 +608,85 @@ pub(super) fn assignable_with_variance(
 ///
 /// Conservative (`true`) for what the nominal walk cannot judge without a
 /// substitution context: a type variable, `Dynamic` (so `Self`), a protocol, a
-/// set operator, anywhere inside either type. Otherwise a union actual needs
+/// set operator or class object, anywhere inside either type. Otherwise a union actual needs
 /// every member, a union expected some member, and the rest is the lenient
 /// rule.
 pub(super) fn return_refinement(
     actual: &InferredType,
     expected: &InferredType,
-    hierarchy: &ClassHierarchy,
+    cx: &Judge<'_>,
 ) -> bool {
-    fn opaque(ty: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+    fn opaque(ty: &InferredType, cx: &Judge<'_>) -> bool {
         match ty {
             InferredType::Known {
                 class_name,
                 type_args,
                 ..
             } => {
-                is_type_var_placeholder(class_name, hierarchy)
-                    || hierarchy.is_protocol_class(class_name)
-                    || type_args.iter().any(|a| opaque(a, hierarchy))
+                is_type_var_placeholder(class_name, cx.hierarchy)
+                    || cx.names_protocol(class_name)
+                    || type_args.iter().any(|a| opaque(a, cx))
             }
-            InferredType::Union { members, .. } => members.iter().any(|m| opaque(m, hierarchy)),
+            InferredType::Union { members, .. } => members.iter().any(|m| opaque(m, cx)),
+            // `Self`/`Self class` resolve to `Dynamic`; a class object (`X class`)
+            // is left to the callers' metatype rule, as the string rule's contract
+            // says ("`X class` ... answers `true`").
             InferredType::Dynamic(_)
             | InferredType::Negation { .. }
-            | InferredType::Intersection { .. } => true,
+            | InferredType::Intersection { .. }
+            | InferredType::Meta { .. }
+            | InferredType::ProtocolMeta { .. } => true,
             _ => false,
         }
     }
-    if opaque(actual, hierarchy) || opaque(expected, hierarchy) {
+    if opaque(actual, cx) || opaque(expected, cx) {
         return true;
     }
     match (actual, expected) {
-        (InferredType::Union { members, .. }, _) => members
-            .iter()
-            .all(|m| return_refinement(m, expected, hierarchy)),
-        (_, InferredType::Union { members, .. }) => members
-            .iter()
-            .any(|m| return_refinement(actual, m, hierarchy)),
-        _ => assignable(actual, expected, hierarchy, Mode::Lenient),
+        (InferredType::Union { members, .. }, _) => {
+            members.iter().all(|m| return_refinement(m, expected, cx))
+        }
+        (_, InferredType::Union { members, .. }) => {
+            members.iter().any(|m| return_refinement(actual, m, cx))
+        }
+        _ => assignable_in(actual, expected, cx, Mode::Lenient),
+    }
+}
+
+/// How well a union's members match `expected` (`classify_union_members` with
+/// the structured rule as its predicate): the count that fit, the total, and
+/// the rendered names of those that did not. `None` when a member is not a
+/// plain class (`Dynamic`, `Never`, a metatype, a nested union), which the
+/// caller skips rather than risk a false positive.
+pub(super) fn classify_union_members_assignable(
+    members: &[InferredType],
+    expected: &InferredType,
+    cx: &Judge<'_>,
+    mode: Mode,
+) -> Option<(usize, usize, Vec<EcoString>)> {
+    TypeChecker::classify_union_members_with(members, |member, _| {
+        assignable_in(member, expected, cx, mode)
+    })
+}
+
+/// [`classify_union_members_assignable`] as the argument check reads it
+/// ([`UnionArgCompat`]), leniently.
+pub(super) fn classify_union_arg_assignable(
+    members: &[InferredType],
+    expected: &InferredType,
+    cx: &Judge<'_>,
+) -> UnionArgCompat {
+    let Some((compat, total, incompatible)) =
+        classify_union_members_assignable(members, expected, cx, Mode::Lenient)
+    else {
+        return UnionArgCompat::Unclassifiable;
+    };
+    if compat == total {
+        UnionArgCompat::AllCompatible
+    } else {
+        UnionArgCompat::SomeIncompatible {
+            compat,
+            incompatible,
+        }
     }
 }

@@ -5,22 +5,35 @@ S	#error
 S	#ok
 S	#ok | #error
 S	#ok | Nil
+S	#{#name => String, #age => Integer}
+S	#{#name => String, ...}
+S	#{#name => String}
+S	#{#pace => Pace}
+S	#{#pet => Animal}
+S	#{#pet => Dog}
+S	#{#pet => Dog} | Nil
 S	#{#x => Integer | Nil}
 S	#{#x => Integer, #y => String}
 S	#{#x => Integer}
 S	#{#x => Integer} | Nil
+S	#{?#name => String}
 B	A
 B	Actor
 B	Actor class | Supervisor class | DynamicSupervisor class | Nil
 B	Actor | Nil
 B	Actor | Pid
+S	Animal
+S	Animal class
+S	Animal | Nil
 B	Announcement
 B	AnnouncementNavigation
 B	Announcer
 B	Announcer | Nil
 BS	Array
+S	Array(Animal)
 S	Array(Array(Integer))
 S	Array(Array(String))
+S	Array(Dog)
 B	Array(E)
 S	Array(Integer | String)
 S	Array(Integer | String) | Nil
@@ -38,6 +51,7 @@ B	BindingsView
 B	Bitstring | Binary
 BS	Block
 B	Block | Nil
+S	Block(#{#name => String}, Integer)
 B	Block(A, Behaviour, A)
 B	Block(A, ChangeEntry, A)
 B	Block(A, E, A)
@@ -85,12 +99,13 @@ B	Block(V, R)
 BS	Boolean
 B	Boolean | Nil
 B	C
+S	Cargo
 B	ChangeEntry
 B	ChangeEntry | T
 B	ChangeLog
 B	Character
 BS	Class
-B	Class | Nil
+BS	Class | Nil
 B	ClassBuilder
 S	Comparable
 B	CompiledMethod
@@ -106,7 +121,13 @@ B	Dictionary(String, Package)
 S	Dictionary(Symbol, Integer)
 B	Dictionary(Symbol, Object)
 B	Dictionary(Symbol, Set(Symbol))
+S	Dictionary(Symbol, String)
 B	Dictionary(Symbol, Symbol)
+S	Dog
+S	Dog class
+S	Dog class | Nil
+S	Dog | Nil
+S	Dog | Stone
 B	Duration
 BS	Dynamic
 BS	E
@@ -120,12 +141,15 @@ B	ExceptionKind
 BS	False
 B	FileMode
 B	Float
+S	Heavy
+S	Heavy class
 B	Inspector
 B	Inspector | Nil
 B	InspectorField
 B	Integer
 S	Integer  |  String
 S	Integer class
+S	Integer class | Nil
 B	Integer | Duration
 BS	Integer | Nil
 S	Integer | String
@@ -167,6 +191,7 @@ B	List(Tuple)
 B	List(V)
 B	LogFormat
 B	LogLevel | #all | #none
+S	Maybe
 B	Metaclass
 BS	Never
 BS	Nil
@@ -179,6 +204,7 @@ BS	Object
 S	Object class
 B	Object | Nil
 B	Object | T
+S	Pace
 B	Package
 B	Package | Nil
 B	Pid
@@ -187,6 +213,7 @@ B	Pid | Port
 S	Printable
 B	ProcessNavigation
 B	ProtoObject
+S	Protocol
 B	Queue
 B	R
 B	R | Nil
@@ -243,6 +270,12 @@ B	Set(E)
 B	Set(String)
 B	Set(Symbol)
 B	ShutdownTimeout | Nil
+S	Speaker
+S	Speaker class
+S	Speaker class | Dog class
+S	Speaker | Nil
+S	Stone
+S	Stone class
 B	Stream(E)
 B	Stream(Integer)
 B	Stream(R)
@@ -289,6 +322,8 @@ B	Uuid
 BS	V
 B	V | Nil
 B	V | T
+S	Weighable
+S	Weighable class
 S	false
 S	nil
 S	true

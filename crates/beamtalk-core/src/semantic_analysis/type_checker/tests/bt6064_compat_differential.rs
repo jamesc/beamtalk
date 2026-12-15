@@ -693,7 +693,11 @@ fn gradual(t: &InferredType, h: &ClassHierarchy) -> bool {
 /// `value <: base \ excluded` iff `value <: base` and `value` is disjoint from
 /// `excluded`; `value <: A & B` iff it fits both. Protocol members are not
 /// modelled (no registry in this universe).
-fn ref_set_operator(value: &InferredType, declared: &InferredType, h: &ClassHierarchy) -> bool {
+pub(super) fn ref_set_operator(
+    value: &InferredType,
+    declared: &InferredType,
+    h: &ClassHierarchy,
+) -> bool {
     if gradual(value, h) {
         return true;
     }
@@ -727,7 +731,7 @@ fn ref_set_operator(value: &InferredType, declared: &InferredType, h: &ClassHier
 /// accepts it when `C` is `X` or a subclass; any other class models the class
 /// object as `Class` (the metaclass tower); a type variable accepts it.
 /// Protocol metatypes need the registry and are not modelled.
-fn ref_class_object(class: &str, declared: &InferredType, h: &ClassHierarchy) -> bool {
+pub(super) fn ref_class_object(class: &str, declared: &InferredType, h: &ClassHierarchy) -> bool {
     match declared {
         InferredType::Union { members, .. } => {
             members.iter().any(|m| ref_class_object(class, m, h))
@@ -792,7 +796,7 @@ pub(super) fn ref_refinement(
 /// The declared types `set_operator_accepts` is asked about, built the way the
 /// resolver builds them (`Symbol \ #north`, `Object \ Integer`, …) since
 /// `DeclaredType::parse` cannot read `\` or `&`.
-fn set_operator_declared(h: &ClassHierarchy) -> Vec<(String, InferredType)> {
+pub(super) fn set_operator_declared(h: &ClassHierarchy) -> Vec<(String, InferredType)> {
     let prov = || TypeProvenance::Inferred(Span::default());
     let k = InferredType::known;
     let neg = |a: InferredType, b: InferredType| InferredType::difference(&a, &b, prov(), Some(h));
@@ -833,7 +837,7 @@ fn set_operator_declared(h: &ClassHierarchy) -> Vec<(String, InferredType)> {
 }
 
 /// A handful of class names the class-object rule is asked about.
-const CLASS_OBJECTS: &[&str] = &[
+pub(super) const CLASS_OBJECTS: &[&str] = &[
     "Integer",
     "Object",
     "Actor",
