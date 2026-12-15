@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **New `Behaviour liveName -> Symbol | Nil` (BT-6291).** Answers the registered name of a class or metaclass, or `nil` once the class has been removed. It never sends a message to the class process, so unlike `name` it cannot exit `noproc` on a removed class, and it answers `nil` for a class object on another node. `SystemNavigation isRemoved:`, `sortKeyOf:` and `sortedByName:` use it. Removed with it: the internal `SystemNavigation liveClassNameOf:` and `beamtalk_interface:liveClassName/1`.
+
 - **`Beamtalk classNamed:` accepts a Symbol or a String (BT-6290).** `Beamtalk classNamed: "Integer"` now resolves the class the same as `#Integer`; before, the declared parameter type was `Symbol` only. `beamtalk_interface:findClass/1`, an identical alias, is removed; call `classNamed/1`. `SystemNavigation` no longer has the internal `findClass:` seam and resolves classes through `Beamtalk classNamed:`.
 
 - **Moved from `SystemNavigation` to `SelectorAudit`: `unimplementedSelectors` and `unusedSelectors` (BT-6268).** The two system-wide selector audits are now class-side methods of the new sealed `SelectorAudit` (`stdlib/src/selector_audit.bt`); `SystemNavigation` no longer answers them and keeps no forwarder, so `SystemNavigation unusedSelectors` now raises `does_not_understand`. Send `SelectorAudit unimplementedSelectors` and `SelectorAudit unusedSelectors` instead; the results are unchanged. The audit-only helpers moved with them (`runtimeProvidedSelectors`, `runtimeCalledSelectors`, `protocolRequiredSelectors`, `isTestRunnerSelector:`, `isPrimitiveMethod:in:` and the rest).

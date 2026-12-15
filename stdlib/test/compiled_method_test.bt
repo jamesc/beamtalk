@@ -56,10 +56,10 @@ TestCase subclass: CompiledMethodTest
 
   // BT-2195: Class-side source is preserved end-to-end and reachable via
   // `>>` + `source`. The method body of `SystemNavigation class >>
-  // #liveClassNameOf:` contains the literal `beamtalk_interface`, so `source` must include
+  // #registeredClassesNamed:` contains the literal `beamtalk_interface`, so `source` must include
   // it (used by SystemNavigation's source-text scanners).
   testMetaclassLookupSourceText =>
-    src := (SystemNavigation class >> #liveClassNameOf:) source
+    src := (SystemNavigation class >> #registeredClassesNamed:) source
     self assert: (src includesSubstring: "beamtalk_interface")
 
   // BT-2195: Metaclass-side `>>` returns nil for an undefined selector,
