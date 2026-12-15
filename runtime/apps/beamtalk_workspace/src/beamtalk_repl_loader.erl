@@ -163,7 +163,7 @@ load_class_module_locked(ClassInfo, Expression, State, Author) ->
     %% this must run before code:load_binary, not after.
     beamtalk_repl_loader_recheck:prime_shape_capture(Classes),
     %% Snapshot each class's currently-tracked source BEFORE
-    %% store_class_sources below overwrites it — see emit_class_def_entries/3's
+    %% store_class_sources below overwrites it — see emit_class_def_entries/4's
     %% doc for why a redefinition of an already-loaded class needs the OLD
     %% source captured ahead of the install, not after.
     PrevSources = snapshot_class_def_prev_sources(Classes),
@@ -223,23 +223,34 @@ reload_method_definition(MethodInfo, Warnings, Expression, State) ->
                 State
             );
         false ->
+            %% The default author is the caller's, resolved here, outside the job
+            %% the edit runs in (ADR 0157; BT-5805).
+            Author = beamtalk_refactor_support:current_author_context(),
             %% BT-5415: one edit of this class at a time, from the stored
             %% source read to the load (see beamtalk_workspace_edit_executor).
             beamtalk_repl_loader_support:edit_module_classes(
                 [ClassNameBin],
                 fun() ->
-                    reload_class_method_definition(MethodInfo, Warnings, Expression, State)
+                    reload_class_method_definition(
+                        MethodInfo, Warnings, Expression, State, Author
+                    )
                 end,
                 fun(Busy) -> {error, Busy, <<>>, Warnings, State} end
             )
     end.
 
 -spec reload_class_method_definition(
-    map(), [beamtalk_repl_protocol:warning()], string(), beamtalk_repl_state:state()
+    map(),
+    [beamtalk_repl_protocol:warning()],
+    string(),
+    beamtalk_repl_state:state(),
+    beamtalk_refactor_support:author()
 ) ->
     {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
     | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
-reload_class_method_definition(MethodInfo, Warnings, _Expression, State) ->
+reload_class_method_definition(
+    MethodInfo, Warnings, _Expression, State, {DefaultAuthor, DefaultKind}
+) ->
     #{class_name := ClassNameBin} = MethodInfo,
     ExistingSource = beamtalk_workspace_meta:get_class_source(ClassNameBin),
     case ExistingSource of
@@ -272,8 +283,6 @@ reload_class_method_definition(MethodInfo, Warnings, _Expression, State) ->
                     %% BT-5805: with no author on the definition, the
                     %% evaluating process's own (a session started for a
                     %% signed-in user carries that user), else `repl`/human.
-                    {DefaultAuthor, DefaultKind} =
-                        beamtalk_refactor_support:current_author_context(),
                     beamtalk_repl_loader_methods:install_method_with_source(
                         ClassNameBin,
                         maps:get(selector, MethodInfo),
@@ -461,7 +470,7 @@ store_class_sources(Classes, ClassModName, Expression, State) ->
 %% Snapshot each class's currently-tracked source (workspace_meta's
 %% `class_sources`) before an inline class-body install overwrites it via
 %% `store_class_sources/4`. `undefined` for a class with no prior tracked
-%% source — see `emit_class_def_entries/3`'s doc for why that case is
+%% source — see `emit_class_def_entries/4`'s doc for why that case is
 %% excluded from logging.
 -spec snapshot_class_def_prev_sources([map()]) -> #{binary() => string() | undefined}.
 snapshot_class_def_prev_sources(Classes) ->
@@ -523,7 +532,7 @@ emit_class_def_entries(Classes, Expression, PrevSources, Author) ->
     end.
 
 %% The one class an inline install logs a `'class-def'` entry for and its prior
-%% source, or `none` (see `emit_class_def_entries/3`'s doc for which installs
+%% source, or `none` (see `emit_class_def_entries/4`'s doc for which installs
 %% log nothing). Shared by the entry writer and the journal step.
 -spec class_def_log_target([map()], #{binary() => string() | undefined}) ->
     none | {binary(), string()}.
@@ -537,7 +546,7 @@ class_def_log_target(_MultipleOrNoClasses, _PrevSources) ->
     none.
 
 %% The journal step's ChangeLog entry for an inline class install: the entry
-%% `emit_class_def_entries/3` writes, found again by class and kind.
+%% `emit_class_def_entries/4` writes, found again by class and kind.
 -spec with_class_def_log(
     map(),
     [map()],
