@@ -641,8 +641,8 @@ with no entry, is a no-op.
 """.
 -spec drop_xref_method(class_name(), boolean(), selector()) -> ok.
 drop_xref_method(Name, ClassSide, Selector) ->
-    case lookup_xref_inputs(Name) of
-        {ok, Entries, StateVars} ->
+    try ets:lookup(?XREF_INPUTS, Name) of
+        [{Name, Entries, StateVars, Owner}] ->
             Kept = [
                 E
              || E <- Entries,
@@ -653,12 +653,13 @@ drop_xref_method(Name, ClassSide, Selector) ->
                 Entries ->
                     ok;
                 _ ->
-                    [{_, _, _, Owner}] = ets:lookup(?XREF_INPUTS, Name),
                     true = ets:insert(?XREF_INPUTS, {Name, Kept, StateVars, Owner}),
                     ok
             end;
-        not_found ->
+        [] ->
             ok
+    catch
+        error:badarg -> ok
     end.
 
 -spec drop_xref_inputs(class_name(), pid()) -> ok.

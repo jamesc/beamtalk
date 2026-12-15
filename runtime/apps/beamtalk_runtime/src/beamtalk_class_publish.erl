@@ -95,8 +95,8 @@ xref_inputs(ClassInfo) ->
     {maps:get(method_xref, ClassInfo, []), maps:get(state_var_xref, ClassInfo, [])}.
 
 -doc """
-Drop one method from the index and from the row it is rebuilt from, together
-(BT-6346). The row goes first: a rebuild that raced the purge would otherwise
+Drop one method from the index and from the stored xref inputs it is rebuilt
+from, together (BT-6346). The stored inputs go first: a rebuild that raced the purge would otherwise
 restore the method.
 """.
 -spec purge_xref_method(class_name(), boolean(), atom()) -> ok.

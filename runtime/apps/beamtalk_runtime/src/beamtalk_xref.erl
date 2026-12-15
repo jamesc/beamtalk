@@ -1337,7 +1337,7 @@ The loaded, method-bearing classes that have no row in the index: the set
 per-class `xref_miss` warning. In steady state it is `[]`; a class listed here is
 one the writer did not index (BT-6289, step 0 of the SystemNavigation wrappers
 design), so a navigation query does not see its sends. A restart of this
-process does not add to it: `init/1` rebuilds every indexed class from its row
+process does not add to it: `init/1` rebuilds every indexed class from `beamtalk_class_xref_inputs`
 (BT-6346), so the set is the same before and after a crash.
 
 Step 1 (BT-6292) closed the one known entry, a `ClassBuilder` class built from
@@ -1775,7 +1775,7 @@ code_change(OldVsn, State, Extra) ->
 %%====================================================================
 
 -doc """
-The xref inputs of every loaded class, read from the class rows.
+The xref inputs of every loaded class, read from `beamtalk_class_xref_inputs`.
 
 The class's xref inputs (`beamtalk_class_metadata:lookup_xref_inputs/1`, ADR 0158)
 are exactly what `beamtalk_class_publish` handed to `register_class/2` and

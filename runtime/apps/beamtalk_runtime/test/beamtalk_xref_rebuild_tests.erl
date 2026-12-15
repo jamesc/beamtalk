@@ -8,7 +8,7 @@
 
 D11 of the SystemNavigation design deletes the read-time miss policy, so a
 crashed xref must come back complete, not empty and refilled as classes happen
-to reload. The rows are replayed from the class rows (ADR 0158) in `init/1`.
+to reload. The rows are replayed from the stored xref inputs (`beamtalk_class_xref_inputs`, ADR 0158) in `init/1`.
 
 These tests boot the real stdlib (so the "before" is the natural publish path),
 add a user class with every kind of row (a send, an FFI site, a class
