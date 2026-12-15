@@ -23,7 +23,6 @@ Object subclass: RuntimeFunShadow
   /// `aBlock` takes the class object, then one argument per selector part.
   class install: name :: Symbol selector: sel :: Symbol fun: aBlock :: Block =>
     self ensureSupportOnPath
-    @expect type
     Erlang beamtalk_test_class_row
       shadow_class_method: name
       selector: sel
