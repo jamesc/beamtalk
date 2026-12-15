@@ -2525,12 +2525,19 @@ test-runtime-paths: build-stdlib
 # fails. Uses `test-runtime`'s environment (BEAMTALK_NO_FILE_LOG=1,
 # BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off). ARGS: --jobs N, --seed S,
 # --only M1,M2 (e.g. `just test-isolation alone --only beamtalk_wire_tests`).
-# --part runtime|stdlib. Details: scripts/ci/eunit-isolation.escript. Run nightly
-# (nightly.yml); ci.yml's `test-runtime-order` runs `reverse` on the part a PR touches.
+# --part runtime|stdlib, --shard I/N (reverse, random, forward). Details:
+# scripts/ci/eunit-isolation.escript. Run nightly (nightly.yml); ci.yml's `test-runtime-order` runs `reverse` on the part a PR touches.
 [unix]
 [working-directory: 'runtime']
-test-isolation MODE="alone" *ARGS: build-stdlib
-    ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" escript ../scripts/ci/eunit-isolation.escript {{MODE}} {{ARGS}}
+test-isolation MODE="alone" *ARGS: build-stdlib (run-test-isolation MODE ARGS)
+
+# Run-only form of `test-isolation` (BT-6158): the same escript over the build in the tree
+# (`just build`, or `just unpack-build`), never building. ci.yml's `test-runtime-order`
+# runs this over the `build` job's download.
+[unix]
+[working-directory: 'runtime']
+run-test-isolation MODE="alone" *ARGS:
+    @{{py}} -I ../scripts/ci/just_recipes.py isolation '--epmd-port={{ test_epmd_port }}' {{MODE}} {{ARGS}}
 
 # Shadow run of the EUnit node-group runner (BT-6078): the `rebar3 eunit` run
 # `test-runtime` does, with a surefire XML per module, then the same suite as node

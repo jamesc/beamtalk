@@ -25,7 +25,7 @@ otp-matrix = "prints the OTP version matrix for a CI job to fan out over; there 
 run-check-rust-linux-partition = "proves the `slice:i/N` shards of the CI `test-rust` job cover the fast tier exactly once (BT-6076); `just ci` runs `test-rust` unsharded, so there is no partition to check locally"
 run-test-fixture-readers = "the fixture-reading subset of test-corpus, which `just ci` runs whole; CI runs it alone as an early signal on PRs"
 core-diff-compare-ci = "compares the three `.core` snapshots CI's parallel core-diff jobs upload (BT-6272); `just ci` takes them one after the other in `core-diff-modes` and `core-diff-relocation`, which compare the same pairs"
-test-isolation = "runs the EUnit suites in an order `test-runtime` never uses, 6 minutes per mode (BT-6051); CI scopes it to the node a diff touches (`changes.erlang_order`), so there is no single run for `just ci` to repeat, which already runs the one-node `test-runtime`"
+run-test-isolation = "runs the EUnit suites in an order `test-runtime` never uses, over the `build` job's download, one shard of two (BT-6051, BT-6158); CI scopes it to the node a diff touches (`changes.erlang_order`), so there is no single run for `just ci` to repeat, which already runs the one-node `test-runtime`"
 
 # Recipes `ci` reaches that `ci-changed` never runs, each with the reason.
 [ci_changed_skips]

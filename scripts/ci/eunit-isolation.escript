@@ -14,8 +14,8 @@
 %% Usage (from runtime/, after `just build-stdlib`; use `just test-isolation`):
 %%
 %%   eunit-isolation.escript alone   [--jobs N] [--only M1,M2]
-%%   eunit-isolation.escript reverse [--part P] [--only M1,M2]
-%%   eunit-isolation.escript random  [--seed S] [--part P] [--only M1,M2]
+%%   eunit-isolation.escript reverse [--part P] [--shard I/N] [--only M1,M2]
+%%   eunit-isolation.escript random  [--seed S] [--part P] [--shard I/N] [--only M1,M2]
 %%   eunit-isolation.escript forward [--only M1,M2]       (control: sorted order)
 %%   eunit-isolation.escript culprit VICTIM [--jobs N]    (who pollutes VICTIM?)
 %%   eunit-isolation.escript groups  [--groups N] [--group I] [--check-cases DIR]
@@ -24,6 +24,11 @@
 %% `--part runtime|stdlib` (reverse, random, forward, alone) runs one of the two
 %% nodes' suites: `runtime` is the runtime+workspace+compiler+test_support node,
 %% `stdlib` the stdlib one. A pull request runs the part its diff touches (BT-6051).
+%% `--shard I/N` (reverse, random, forward; I is 1..N, as ci.yml's matrix numbers its legs) runs
+%% only the modules `erlang:phash2(Module, N)` puts in shard I, in each node, in that mode's order: N jobs each run a
+%% shard (BT-6158). The shards together run every module once. A module is only
+%% ordered against the modules of its own shard, so a state leak from a module of
+%% another shard is not looked for; `--part` and `--shard` cut the pairs the same way.
 %% A failure in reverse, random, forward or alone ends with the commands that
 %% reproduce it: the seed (random), the module alone, and `culprit`.
 %%
@@ -97,12 +102,13 @@ main_orders(Mode, Opts) ->
             undefined ->
                 {RuntimeMods, StdlibMods} = module_set(),
                 Part = maps:get(part, Opts, all),
+                Shard = maps:get(shard, Opts, all),
                 [
-                    {runtime, only(RuntimeMods, Only)}
+                    {runtime, shard(only(RuntimeMods, Only), Shard)}
                  || Part =:= all orelse Part =:= runtime
                 ] ++
                     [
-                        {stdlib, only(StdlibMods, Only)}
+                        {stdlib, shard(only(StdlibMods, Only), Shard)}
                      || Part =:= all orelse Part =:= stdlib
                     ];
             %% An explicit order (from `--print-order`, minimised by hand or by a
@@ -115,6 +121,7 @@ main_orders(Mode, Opts) ->
         end,
     Total = lists:sum([length(M) || {_, M} <- Groups]),
     erlang:put(isolation_part, maps:get(part, Opts, all)),
+    erlang:put(isolation_shard, maps:get(shard, Opts, all)),
     Total > 0 orelse fail("no EUnit modules found (--only filter too narrow?)"),
     maps:get(print_order, Opts, false) andalso print_order(Mode, Groups, Seed),
     maps:get(skip_prepare, Opts, false) orelse prepare(),
@@ -153,7 +160,7 @@ parse_args([ModeStr | Rest]) when
 ->
     {list_to_atom(ModeStr), parse_opts(Rest, #{})};
 parse_args(_) ->
-    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--skip-prepare] [--seed S] [--part runtime|stdlib] [--only M1,M2]").
+    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--skip-prepare] [--seed S] [--part runtime|stdlib] [--shard I/N] [--only M1,M2]").
 
 parse_opts([], Acc) ->
     Acc;
@@ -175,10 +182,26 @@ parse_opts(["--check-cases", Dir | Rest], Acc) ->
     parse_opts(Rest, Acc#{check_cases => filename:absname(Dir)});
 parse_opts(["--part", P | Rest], Acc) when P =:= "runtime"; P =:= "stdlib"; P =:= "all" ->
     parse_opts(Rest, Acc#{part => list_to_atom(P)});
+parse_opts(["--shard", Spec | Rest], Acc) ->
+    parse_opts(Rest, Acc#{shard => parse_shard(Spec)});
 parse_opts(["--only", L | Rest], Acc) ->
     parse_opts(Rest, Acc#{only => string:tokens(L, ",")});
 parse_opts([Other | _], _) ->
     fail("unknown argument: " ++ Other).
+
+%% `--shard I/N`: shard I of N, I from 1; held as the 0-based group `phash2` gives.
+parse_shard(Spec) ->
+    case string:tokens(Spec, "/") of
+        [I, N] ->
+            try {list_to_integer(I), list_to_integer(N)} of
+                {SI, SN} when SN >= 1, SI >= 1, SI =< SN -> {SI - 1, SN};
+                _ -> fail("--shard I/N needs 1 <= I <= N, got " ++ Spec)
+            catch
+                error:badarg -> fail("--shard I/N needs two integers, got " ++ Spec)
+            end;
+        _ ->
+            fail("--shard I/N needs two integers, got " ++ Spec)
+    end.
 
 %% `--print-order`: print each group's module order for this mode and seed, one
 %% `ORDER <group> <m1,m2,...>` line per group, and stop. Feed a (sub)list back
@@ -229,6 +252,11 @@ module_set() ->
         {error, Reason} ->
             fail(io_lib:format("cannot evaluate rebar.config.script: ~p", [Reason]))
     end.
+
+%% `--shard I/N`: the modules of shard I. The same hash as the node groups', so a
+%% module's shard depends on its name only.
+shard(Mods, all) -> Mods;
+shard(Mods, {I, N}) -> [M || M <- Mods, group_of(M, N) =:= I].
 
 %% `--only` names suites; the name of a suite's `M_tests` companion (which EUnit
 %% runs with M) selects M.
@@ -372,10 +400,15 @@ order_repro(Mode, Seed, Failed) ->
             P when P =:= runtime; P =:= stdlib -> io_lib:format(" --part ~s", [P]);
             _ -> ""
         end,
+    Shard =
+        case erlang:get(isolation_shard) of
+            {SI, SN} -> io_lib:format(" --shard ~b/~b", [SI + 1, SN]);
+            _ -> ""
+        end,
     Again =
         case Seed of
-            undefined -> io_lib:format("just test-isolation ~s~s", [Mode, Part]);
-            _ -> io_lib:format("just test-isolation ~s --seed ~b~s", [Mode, Seed, Part])
+            undefined -> io_lib:format("just test-isolation ~s~s~s", [Mode, Part, Shard]);
+            _ -> io_lib:format("just test-isolation ~s --seed ~b~s~s", [Mode, Seed, Part, Shard])
         end,
     [
         io_lib:format("  same order again:  ~s~n", [Again]),

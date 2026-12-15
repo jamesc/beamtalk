@@ -157,7 +157,7 @@ class RealTable(unittest.TestCase):
 
     def test_every_sharded_job_of_ci_yml_reads_its_matrix_from_the_table(self):
         table = c.load()
-        self.assertEqual(sorted(c.shard_matrix(table)), ["test-corpus", "test-rust"])
+        self.assertEqual(sorted(c.shard_matrix(table)), ["test-corpus", "test-runtime-order", "test-rust"])
 
 
 # Each case: the changed paths, and the gates `bt-ci ci-table gates` must set to anything but `false`
