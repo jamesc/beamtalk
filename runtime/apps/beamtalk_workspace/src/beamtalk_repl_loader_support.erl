@@ -306,7 +306,7 @@ started) is answered `OnBusy(Error)`, in the entry point's own result shape. Wha
 """.
 -spec run_edit([binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
 run_edit(Keys, Body, OnBusy) ->
-    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) -> Body() end) of
+    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, Body) of
         {ok, Result} -> Result;
         {error, Busy} -> OnBusy(Busy)
     end.

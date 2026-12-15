@@ -1938,7 +1938,7 @@ with_refusing_executor(Fun) ->
 hold_edit(Key) ->
     Parent = self(),
     _ = spawn(fun() ->
-        beamtalk_workspace_edit_executor:run(#{keys => [Key]}, fun(_) ->
+        beamtalk_workspace_edit_executor:run(#{keys => [Key]}, fun() ->
             Parent ! {holding, self()},
             receive
                 release -> ok
