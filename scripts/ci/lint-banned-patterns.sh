@@ -19,6 +19,9 @@
 # runtime .erl/.hrl/.escript (runtime/apps and the runtime/perf benchmarks) except the generated sentinel header, skipping `%` comment lines and
 # `"""` doc-string blocks.
 #
+# `timer:sleep` notes are not checked here: `lint-test-hygiene.escript` rule 4 is the one
+# sleep rule (BT-6340).
+#
 # Usage:
 #   scripts/ci/lint-banned-patterns.sh               # check the repo
 #   scripts/ci/lint-banned-patterns.sh --self-test   # prove each pattern fires on its fixture
@@ -125,9 +128,6 @@ self_test() {
       echo "❌ pattern '$id' did not fire on $fx"; fail=1
     fi
   done
-  # Sleep rule: the annotated fixture passes, the bare one is reported.
-  [[ -z "$(sleep_hits scripts/ci/fixtures/banned-patterns/sleep-annotated.erl)" ]] || { echo "❌ annotated sleep flagged"; fail=1; }
-  [[ -n "$(sleep_hits scripts/ci/fixtures/banned-patterns/sleep-bare.erl)" ]] || { echo "❌ bare sleep not flagged"; fail=1; }
   local out
   # erl-src: the doc-string and comment lines in the fixture are skipped, the code line is the one hit.
   # send-form-call (rust-join): every spelling in the fixture is flagged, whatever builds the call.
@@ -140,22 +140,9 @@ self_test() {
   [[ -z "$out" ]] || { echo "❌ test-module / comment lines were not skipped:"; echo "$out"; fail=1; }
   out="$(printf '%s\0' scripts/ci/fixtures/banned-patterns/send-literal-after-test-mod.rs | match_lines rust "'beamtalk_message_dispatch':'send'\\(")"
   [[ "$(grep -c . <<<"$out")" -eq 1 ]] || { echo "❌ production code after a mid-file test module must be scanned (want exactly 1 hit):"; echo "$out"; fail=1; }
-  [[ $fail -eq 0 ]] && echo "✅ banned-patterns self-test: ${#PATTERNS[@]} patterns + sleep rule detected"
+  [[ $fail -eq 0 ]] && echo "✅ banned-patterns self-test: ${#PATTERNS[@]} patterns detected"
   return $fail
 }
-
-# `file:line:text` for each timer:sleep lacking `%% sleep: <why>` (put a `(class N)` on it when it has one) on its
-# own line or within the three lines above.
-SLEEP_AWK='
-  FNR == 1 { for (i = 0; i < 4; i++) win[i] = "" }
-  { t = $0; sub(/^[ \t]+/, "", t) }
-  t !~ /^%/ && $0 ~ /(^|[^A-Za-z_])timer:sleep\(/ {
-    ok = ($0 ~ /%% sleep:/)
-    for (i = 1; i <= 3 && !ok; i++) if (win[(FNR - i) % 4] ~ /%% sleep:/) ok = 1
-    if (!ok) print FILENAME ":" FNR ":" $0
-  }
-  { win[FNR % 4] = $0 }'
-sleep_hits() { awk "$SLEEP_AWK" "$@"; }
 
 if [[ "${1:-}" == "--self-test" ]]; then self_test; exit $?; fi
 
@@ -183,11 +170,6 @@ for spec in "${PATTERNS[@]}"; do
   done <<<"$hits"
 done
 
-# timer:sleep annotation rule (class N documents why the sleep is unavoidable).
-while IFS= read -r hit; do
-  [[ -n "$hit" ]] && report sleep-annotation "$hit" "a condition wait (beamtalk_test_wait:until/1), or annotate: %% sleep: <why> (class N)"
-done < <(git ls-files -z -- runtime/apps | { grep -z -E '/test/[^/]*\.erl$' || true; } | xargs -0 awk "$SLEEP_AWK")
-
 # Stale allowlist entries.
 if [[ -f "$ALLOWLIST" ]]; then
   while IFS=$'\t' read -r id file reason; do
@@ -204,4 +186,4 @@ if [[ $fail -ne 0 ]]; then
   echo "Banned patterns found. Exceptions go in $ALLOWLIST with a reason."
   exit 1
 fi
-echo "✅ No banned patterns (${#PATTERNS[@]} patterns + sleep-annotation rule)"
+echo "✅ No banned patterns (${#PATTERNS[@]} patterns)"

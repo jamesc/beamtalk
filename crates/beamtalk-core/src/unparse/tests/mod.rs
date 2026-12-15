@@ -23,6 +23,7 @@ mod format_source_fidelity;
 mod keyword_and_protocol_round_trip;
 mod next_layout_blocks;
 mod next_layout_collections;
+mod next_layout_comments;
 mod next_layout_fits;
 mod next_layout_keyword_sends;
 mod next_layout_match_and_types;

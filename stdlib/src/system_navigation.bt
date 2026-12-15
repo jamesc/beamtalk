@@ -297,15 +297,8 @@ sealed typed Object subclass: SystemNavigation
   /// selector}` definition. This is a sub-millisecond ETS read in place of the
   /// former `includesSelector:` probe over every class in the scope.
   ///
-  /// **Miss policy.** Mirrors `sendersOf:`:
-  /// - Indexed implementor rows whose class is no longer loaded are dropped
-  ///   silently (stale), including a class removed after the partition was
-  ///   read (BT-4111): such a row is dropped, never reported as a raw Symbol.
-  /// - A class the registry reports as loaded but that is absent from the index
-  ///   falls back to the legacy `includesSelector:` / `class includesSelector:`
-  ///   probe for that class only, and the runtime logs one `xref_miss` warning.
-  ///   The partition is computed runtime-side by
-  ///   `beamtalk_xref:implementors_of_bt/1`.
+  /// Rows whose class is no longer loaded are dropped by the runtime. The rows
+  /// come from `beamtalk_xref:implementorsOf/1`.
   ///
   /// Raises an error if the argument is not a Symbol.
   ///
@@ -320,32 +313,7 @@ sealed typed Object subclass: SystemNavigation
     (aSelector isKindOf: Symbol) ifFalse: [
       self error: "SystemNavigation implementorsOf: requires a Symbol argument"
     ]
-    // ADR 0087: the runtime applies the miss policy and hands back the indexed
-    // implementor rows (stale rows already dropped) plus the loaded-but-unindexed
-    // classes that still need a direct `includesSelector:` probe.
-    partition := self xrefImplementorsOf: aSelector
-    indexedRows := partition at: #indexed
-    fallbackClasses := partition at: #fallback_classes
-    indexImpls := self indexedImplementorsFrom: indexedRows
-    // Miss-policy fallback: probe only the loaded-but-unindexed classes, on
-    // both sides, exactly as the legacy scan did.
-    // BT-4095: resolve the fallback names from the registry snapshot and probe
-    // through the tolerant walk, so a class removed after the partition was
-    // taken is skipped instead of raising `class_not_found`.
-    fallbackScope := self classesNamed: fallbackClasses
-    fallbackInstance := self liveClassesIn: fallbackScope select: [:c |
-      c includesSelector: aSelector
-    ]
-    fallbackClassSide := self
-      liveClassesIn: fallbackScope
-      inject: List new
-      into: [:acc :c |
-        meta := c class
-        (meta includesSelector: aSelector) ifTrue: [
-          acc add: meta
-        ] ifFalse: [acc]
-      ]
-    indexImpls ++ fallbackInstance ++ fallbackClassSide
+    self indexedImplementorsFrom: (self xrefImplementorsOf: aSelector)
 
   /// Map indexed implementor rows (`#{#owner, #class_side}`) to the class
   /// object (instance side) or metaclass object (class side). Uses the same
@@ -541,7 +509,7 @@ sealed typed Object subclass: SystemNavigation
           ]
       ]
 
-  /// Map the indexed `defined_selectors_bt` rows to their `#selector` Symbols,
+  /// Map the indexed `definedSelectors` rows to their `#selector` Symbols,
   /// appending to `result`. Each row's `at: #selector` access is `Dynamic`, so
   /// the explicit `-> List(Symbol)` return anchors element-type inference for
   /// the `selectorsMatching:` fallback accumulator (mirrors
@@ -1338,13 +1306,8 @@ sealed typed Object subclass: SystemNavigation
   /// selector}` definition. This is a sub-millisecond ETS read in place of the
   /// former `methods` / `class methods` probe over every class in the scope.
   ///
-  /// **Miss policy.** Mirrors `sendersOf:`:
-  /// - Indexed selector rows whose class is no longer loaded are dropped
-  ///   silently (stale).
-  /// - A class the registry reports as loaded but that is absent from the index
-  ///   falls back to the legacy `selectorsForClass:` gather for that class only,
-  ///   and the runtime logs one `xref_miss` warning. The partition is computed
-  ///   runtime-side by `beamtalk_xref:defined_selectors_bt/0`.
+  /// Rows whose class is no longer loaded are dropped by the runtime. The rows
+  /// come from `beamtalk_xref:definedSelectors/0`.
   ///
   /// Raises an error if the argument is not a String, or if the pattern is
   /// empty (an empty pattern would match every selector and is almost
@@ -1371,36 +1334,11 @@ sealed typed Object subclass: SystemNavigation
         self error: "SystemNavigation selectorsMatching: requires a non-empty pattern (empty would match every selector)"
       ]
     needle := aPattern lowercase
-    // ADR 0087: the runtime applies the miss policy and hands back the indexed
-    // class-body selector rows (stale rows already dropped) plus the
-    // loaded-but-unindexed classes that still need a `selectorsForClass:` gather.
-    partition := self xrefDefinedSelectors
-    indexedRows := partition at: #indexed
-    fallbackClasses := partition at: #fallback_classes
-    indexedSels := self indexedSelectorsFrom: indexedRows into: List new
-    // Miss-policy fallback: gather selectors only from the loaded-but-unindexed
-    // classes (instance and class-side). Keep the growing
-    // accumulator on the RIGHT of `++` so each step copies only the small
-    // per-class list and shares `acc` — `++` copies only its LEFT operand, so
-    // `(perClass) ++ acc` keeps the walk O(total_selectors) rather than O(n²).
-    allSels := self
-      liveClassesIn: (self classesNamed: fallbackClasses)
-      inject: indexedSels
-      into: [:acc :cls | (self selectorsForClass: cls) ++ acc]
+    allSels := self indexedSelectorsFrom: self xrefDefinedSelectors into: List new
     matches := allSels select: [:sel |
       sel asString lowercase includesSubstring: needle
     ]
     matches unique sort
-
-  /// Return every selector defined on the given class: instance-side and
-  /// class-side.
-  ///
-  /// Internal helper for `selectorsMatching:`. Splits the per-class gather
-  /// out so the surrounding `inject:into:` body stays a single expression,
-  /// mirroring the `collectSendersFor:in:into:` / `sendersOf:` pairing
-  /// above.
-  class selectorsForClass: aClass :: Behaviour -> List(Symbol) =>
-    aClass methods ++ aClass class methods
 
   // ===== Internal FFI seams (ADR 0101 Part 4) =====
   //
@@ -1412,9 +1350,9 @@ sealed typed Object subclass: SystemNavigation
   // backing function. Errors
   // are wrapped by default at the FFI boundary (ADR 0101 Part 2).
 
-  /// Indexed/fallback partition of implementor rows for `aSelector` (ADR 0087).
-  class internal xrefImplementorsOf: aSelector :: Symbol -> Dictionary =>
-    (Erlang beamtalk_xref) implementors_of_bt: aSelector
+  /// Implementor rows (`#{#owner, #class_side}`) for `aSelector`.
+  class internal xrefImplementorsOf: aSelector :: Symbol -> List(Dictionary) =>
+    (Erlang beamtalk_xref) implementorsOf: aSelector
 
   /// Indexed/fallback partition of sender call sites for `aSelector` (ADR 0087).
   class internal xrefSendersOf: aSelector :: Symbol -> Dictionary =>
@@ -1424,9 +1362,9 @@ sealed typed Object subclass: SystemNavigation
   class internal xrefReferencesTo: aSymbol :: Symbol -> Dictionary =>
     (Erlang beamtalk_xref) references_to_bt: aSymbol
 
-  /// Indexed/fallback partition of defined-selector rows (ADR 0087).
-  class internal xrefDefinedSelectors -> Dictionary =>
-    (Erlang beamtalk_xref) defined_selectors_bt
+  /// Defined-selector rows (`#{#owner, #class_side, #selector}`).
+  class internal xrefDefinedSelectors -> List(Dictionary) =>
+    (Erlang beamtalk_xref) definedSelectors
 
   /// The still-registered classes among `names` (BT-4095), resolved from the
   /// registry snapshot.

@@ -112,6 +112,12 @@ pub enum GapSlot {
     /// After a match arm's body (and its `;`), and for the last arm before
     /// the `]`: anchored at the arm body's end.
     AfterMatchArm,
+    /// On the line of a block's `[` (or its `|` after the parameters),
+    /// before the first statement (BT-6310): the comments that also lead
+    /// that statement in the AST, kept here so the `next` layout can print
+    /// them where they were written. Anchored at the block's start; only
+    /// recorded for a block with a body.
+    AfterBlockOpen,
 }
 
 /// The comments written in one gap between two tokens (BT-5183).

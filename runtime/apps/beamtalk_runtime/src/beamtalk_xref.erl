@@ -75,9 +75,9 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
     references_to/1,
     references_to_bt/1,
     implementors_of/1,
-    implementors_of_bt/1,
+    implementorsOf/1,
     defined_selectors/2,
-    defined_selectors_bt/0,
+    definedSelectors/0,
     all_sends_bt/0,
     all_sent_selectors_bt/0,
     callers_of_native_module/1,
@@ -951,32 +951,22 @@ implementors_of(Selector) when is_atom(Selector) ->
     end.
 
 -doc """
-Resolve the implementors of `Selector` with the ADR 0087 miss-policy applied,
-returning the partition `SystemNavigation implementorsOf:` needs.
+The implementors of `Selector` as `impl_row()`s (`#{owner, class_side}`), one per
+loaded class that defines `Selector` on either side. Bound by
+`SystemNavigation implementorsOf:`.
 
-`implementorsOf:` does not parse source — it asks each class which selectors it
-*defines*, which is exactly the methods-table channel. The return map mirrors
-`senders_of_bt/1` but the indexed rows carry no line / sent-selector data:
-
-- `indexed` — one `impl_row()` (`#{owner, class_side}`) per loaded class that
-  defines `Selector` (instance- or class-side), with **stale rows dropped**
-  (an implementor whose class is no longer loaded is discarded). The BT side
-  maps each row to the class object (instance-side) or the metaclass object
-  (class-side), de-duplicated against the source-scan results.
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes the BT
-  side must check directly via `includesSelector:`. One `xref_miss`
-  `?LOG_WARNING` is emitted per class. See `senders_of_bt/1` for rationale.
+`implementorsOf:` does not parse source: it asks which classes *define* the
+selector, which is exactly the methods-table channel. Rows whose owner class is
+no longer loaded are dropped (stale). Rows are in the sorted
+`{Class, Side}` order of `implementors_of/1`.
 """.
--spec implementors_of_bt(selector()) ->
-    #{indexed := [impl_row()], fallback_classes := [class_name()]}.
-implementors_of_bt(Selector) when is_atom(Selector) ->
-    {Loaded, FallbackClasses} = miss_partition(implementorsOf),
-    %% Stale-drop: keep only implementors whose class is still loaded.
-    IndexedRows = [
+-spec implementorsOf(selector()) -> [impl_row()].
+implementorsOf(Selector) when is_atom(Selector) ->
+    Loaded = loaded_class_set(),
+    [
         #{owner => Cls, class_side => CS}
      || {Cls, CS} <- implementors_of(Selector), sets:is_element(Cls, Loaded)
-    ],
-    #{indexed => IndexedRows, fallback_classes => FallbackClasses}.
+    ].
 
 -doc """
 Return the selectors defined on `Class` for the given side
@@ -1005,52 +995,32 @@ defined_selectors(Class, ClassSide) when is_atom(Class), is_boolean(ClassSide) -
     end.
 
 -doc """
-Return every defined-selector row across the whole index with the ADR 0087
-miss-policy applied, the partition `SystemNavigation selectorsMatching:` needs
-Identical partition shape to the sibling _bt reads above.
+Every defined-selector row across the whole index, as `selector_row()`s
+(`#{owner, class_side, selector}`). Bound by `SystemNavigation selectorsMatching:`,
+which walks the universe of defined selectors and filters by substring BT-side.
 
-Unlike the per-key queries, `selectorsMatching:` walks the *universe* of defined
-selectors and filters by a substring pattern BT-side, so this returns all
-method-table rows rather than a single key's lookup. The return map mirrors the
-other `_bt` reads:
-
-- `indexed` — one `selector_row()` (`#{owner, class_side, selector}`) per
-  method-table row whose owner class is still loaded (**stale rows dropped**).
-  The BT side keeps the selector atoms and applies the lowercase substring
-  filter; the owner / side are carried so de-duplication against the source
-  selectors stays correct.
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes whose
-  selectors the BT side must gather directly from `methods` / `class methods`.
-  One `xref_miss` `?LOG_WARNING` is emitted per class. See `senders_of_bt/1`.
+Rows whose owner class is no longer loaded, or that survive only in a stale,
+un-swept generation, are dropped. Row order is the ETS bag order.
 """.
--spec defined_selectors_bt() ->
-    #{indexed := [selector_row()], fallback_classes := [class_name()]}.
-defined_selectors_bt() ->
-    {Loaded, FallbackClasses} = miss_partition(selectorsMatching),
-    IndexedRows =
-        case ets:whereis(?METHODS_TABLE) of
-            undefined ->
-                [];
-            _ ->
-                %% Whole-universe walk: pull full {Key, Info} rows (not just the
-                %% key fields) under one stable snapshot so the per-row `gen` is
-                %% available, then project to the selector_row() the BT layer
-                %% consumes. Drop rows whose owner is no longer loaded (stale
-                %% class) or that survive only in a stale, un-swept generation
-                %% (Phase 4) — mirrors `implementors_of/1`, but spans
-                %% every class so each row is filtered against its own class's
-                %% generation in the snapshot.
-                {Snapshot, Rows} = read_stable(all, fun() ->
-                    ets:match_object(?METHODS_TABLE, {{'_', '_', '_'}, '_'})
-                end),
-                [
-                    #{owner => Cls, class_side => CS, selector => Sel}
-                 || {{Cls, CS, Sel}, Info} <- Rows,
-                    sets:is_element(Cls, Loaded),
-                    is_live_gen(Cls, Info, Snapshot)
-                ]
-        end,
-    #{indexed => IndexedRows, fallback_classes => FallbackClasses}.
+-spec definedSelectors() -> [selector_row()].
+definedSelectors() ->
+    case ets:whereis(?METHODS_TABLE) of
+        undefined ->
+            [];
+        _ ->
+            Loaded = loaded_class_set(),
+            %% Full {Key, Info} rows under one stable snapshot so the per-row
+            %% `gen` is available for the current-generation filter.
+            {Snapshot, Rows} = read_stable(all, fun() ->
+                ets:match_object(?METHODS_TABLE, {{'_', '_', '_'}, '_'})
+            end),
+            [
+                #{owner => Cls, class_side => CS, selector => Sel}
+             || {{Cls, CS, Sel}, Info} <- Rows,
+                sets:is_element(Cls, Loaded),
+                is_live_gen(Cls, Info, Snapshot)
+            ]
+    end.
 
 -doc """
 Return every send site across the whole index with the ADR 0087 miss-policy
@@ -1061,7 +1031,7 @@ compute `allSentSelectors − allDefinedSelectors` without re-parsing every meth
 `unimplementedSelectors` groups *every* send by its sent selector and reports
 the sites of any selector defined nowhere, so this returns the whole senders
 universe (not a single key's lookup). It is the senders-table analogue of
-`defined_selectors_bt/0`. The return map mirrors the other `_bt` reads:
+`definedSelectors/0`. The return map mirrors the other `_bt` reads:
 
 - `indexed` — one `send_row()` per senders-table row whose owner class is still
   loaded (**stale rows dropped**) and whose `gen` is live (Phase 4).
@@ -1087,7 +1057,7 @@ all_sends_bt() ->
                 %% `{SentSelector, Site}`. Pull every row under one stable
                 %% snapshot so the per-site `gen` is available, then keep only
                 %% sites whose owner is still loaded and whose generation is live
-                %% (mirrors `defined_selectors_bt/0`, but over senders).
+                %% (mirrors `definedSelectors/0`, but over senders).
                 {Snapshot, Rows} = read_stable(all, fun() ->
                     ets:tab2list(?SENDERS_TABLE)
                 end),
@@ -1305,6 +1275,17 @@ state_var_line(Class, Name) when is_atom(Class), is_atom(Name) ->
 %%====================================================================
 
 -doc """
+The names of the currently loaded classes, from the loaded-class ETS index
+(pure ETS, no per-class messaging). Used to drop rows of classes that are gone.
+""".
+-spec loaded_class_set() -> sets:set(class_name()).
+loaded_class_set() ->
+    sets:from_list(
+        [Name || {Name, _Pid} <- beamtalk_class_registry:loaded_class_entries()],
+        [{version, 2}]
+    ).
+
+-doc """
 Compute the ADR 0087 miss partition shared by every `_bt` read API:
 the set of loaded class names (for stale-dropping indexed rows) and the list of
 loaded-but-unindexed, method-bearing classes the BT side must fall back to
@@ -1312,7 +1293,7 @@ source-scanning.
 
 `Query` names the navigation query for the per-class `xref_miss` warning so the
 gap surfaces with the right context (`sendersOf` / `referencesTo` /
-`implementorsOf` / `selectorsMatching`). One warning is emitted per fallback
+`unimplementedSelectors` / `unusedSelectors`). One warning is emitted per fallback
 class. The method gate (a per-pid `gen_server:call`) runs only for the loaded
 set minus the indexed set, which is empty in steady state — so the cost is
 bounded by the miss count, not the workspace size, exactly as the original

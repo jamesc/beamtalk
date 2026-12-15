@@ -73,6 +73,17 @@ def load_allowlist(path):
     return out
 
 
+def stale_allowlist_problems(allow, rows, adrs):
+    """Problems for allowlist entries that name no index row or whose ADR now agrees."""
+    problems = []
+    for num in allow:
+        if num not in rows:
+            problems.append(f"{ALLOWLIST}: stale entry for ADR {num}")
+        elif rows[num][0] in adrs and status_word(adrs[rows[num][0]]) == rows[num][1]:
+            problems.append(f"{ALLOWLIST}: stale entry for ADR {num} (status now matches)")
+    return problems
+
+
 def main():
     os.chdir(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     adrs = {}
@@ -81,11 +92,7 @@ def main():
     allow = load_allowlist(ALLOWLIST)
     rows = index_rows(open(INDEX, encoding="utf-8").read())
     problems = check(open(INDEX, encoding="utf-8").read(), adr_texts=adrs, allow=set(allow))
-    for num in allow:
-        if num not in rows:
-            problems.append(f"{ALLOWLIST}: stale entry for ADR {num}")
-        elif rows[num][0] in adrs and status_word(adrs[rows[num][0]]) == rows[num][1]:
-            problems.append(f"{ALLOWLIST}: stale entry for ADR {num} (status now matches)")
+    problems += stale_allowlist_problems(allow, rows, adrs)
     if problems:
         print("ADR status check failed:")
         for p in problems:

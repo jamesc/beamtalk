@@ -19,6 +19,7 @@ This directory contains documentation for **contributors and AI agents** working
 | [Testing Strategy](testing-strategy.md) | Test organization, fixtures, E2E tests, coverage requirements |
 | [Stdlib API Consistency](stdlib-api-consistency.md) | Rules for selector spelling, `Array`/`List` parity, `Duration` parameters and `Enumerable` provisions, and the test that enforces them |
 | [Environment Variables](environment-variables.md) | Every environment variable the code reads, with a check that keeps the list complete |
+| [Lint and check tools](lint-tools.md) | The lint and check scripts in `scripts/ci/`: language, what each checks, and its allowlist file |
 | [CLI: `beamtalk workspace`](../cli-workspace.md) | Subcommand and flag reference, generated from clap help |
 | [Profiling Real Programs](profiling-real-programs.md) | Where time goes in the examples, a BUnit slice and two real packages (eprof/cprof, call-traced callers), the toolchain profile, the BT-3690 verdict and the ranked follow-ups |
 | [Type Compatibility on a Structured Type](type-compatibility-structured-spec.md) | BT-6064 spec: the string compatibility rules versus the structured type, a differential test, the disagreements grouped by cause, the migration plan and the measured cost; [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md) |

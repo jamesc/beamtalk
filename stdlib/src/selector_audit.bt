@@ -42,7 +42,7 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// Computes `allSentSelectors − allDefinedSelectors`, both sets read from the
   /// runtime-maintained xref index (`beamtalk_xref`) rather than re-parsed:
-  /// - The defined set is the indexed `defined_selectors_bt` rows
+  /// - The defined set is the indexed `definedSelectors` rows
   ///   (instance- and class-side), unioned with every selector a registered
   ///   protocol requires (`protocolRequiredSelectors`, BT-6196) and the
   ///   documented `runtimeProvidedSelectors`.
@@ -59,10 +59,10 @@ sealed typed Object subclass: SelectorAudit
   ///   (stale), runtime-side.
   /// - A class the registry reports as loaded but that is absent from the index
   ///   falls back to the legacy source-scan (`collectAllSendsIn:excluding:into:`
-  ///   for sends, `selectorsForClass:` for defines) for that class only, and the
-  ///   runtime logs one `xref_miss` warning. The partitions are computed
-  ///   runtime-side by `beamtalk_xref:defined_selectors_bt/0` and
-  ///   `beamtalk_xref:all_sends_bt/0`.
+  ///   for sends, `methods` / `class methods` for defines) for that class only,
+  ///   and the runtime logs one `xref_miss` warning. The partition is computed
+  ///   runtime-side by `beamtalk_xref:all_sends_bt/0`; the defined rows come
+  ///   from `beamtalk_xref:definedSelectors/0`.
   ///
   /// ## Exclusions (and their limits)
   ///
@@ -93,7 +93,7 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// ## Performance
   ///
-  /// Two sub-millisecond ETS reads (`defined_selectors_bt` + `all_sends_bt`),
+  /// Two sub-millisecond ETS reads (`definedSelectors` + `all_sends_bt`),
   /// in place of the former per-call AST walk over every method source (same
   /// migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
@@ -112,15 +112,13 @@ sealed typed Object subclass: SelectorAudit
     // ADR 0087: the runtime applies the miss policy and hands back the indexed
     // defined-selector rows / send sites (stale rows already dropped) plus the
     // loaded-but-unindexed classes that still need a source scan.
-    definedPartition := SystemNavigation xrefDefinedSelectors
-    definedRows := definedPartition at: #indexed
+    definedRows := SystemNavigation xrefDefinedSelectors
     sendsPartition := self xrefAllSends
     sendRows := sendsPartition at: #indexed
-    // The miss-policy fallback set is the union of the two partitions' fallback
-    // classes: a loaded-but-unindexed class needs BOTH its defined selectors
-    // gathered AND its sends source-scanned, and the two `_bt` reads compute the
-    // miss set independently (one warning per query each).
-    fallbackClasses := self unionFallbackClasses: (definedPartition at: #fallback_classes) with: (sendsPartition at: #fallback_classes)
+    // A loaded-but-unindexed class needs BOTH its defined selectors gathered
+    // AND its sends source-scanned; the defined-selector read has no miss
+    // partition, so the sends partition's fallback classes are the whole set.
+    fallbackClasses := sendsPartition at: #fallback_classes
     fallbackScope := SystemNavigation classesNamed: fallbackClasses
     // Defined set = indexed defines + fallback-class defines + the documented
     // runtime-provided selectors.
@@ -129,7 +127,7 @@ sealed typed Object subclass: SelectorAudit
       liveClassesIn: fallbackScope
       inject: indexedDefined
       into: [:acc :cls |
-        (SystemNavigation selectorsForClass: cls) inject: acc into: [:innerAcc :sel |
+        (cls methods ++ cls class methods) inject: acc into: [:innerAcc :sel |
           innerAcc add: sel
         ]
       ]
@@ -175,15 +173,7 @@ sealed typed Object subclass: SelectorAudit
         acc add: #{#selector => sel, #sites => (groupedWithFallback at: sel)}
       ]
 
-  /// Union two fallback-class lists into a List of class-name Symbols, dropping
-  /// duplicates. Internal helper for the composite queries: the defined-set and
-  /// sent-set `_bt` reads each compute their own miss partition, so a class
-  /// missing from the index can appear in both — the source-scan fallback must
-  /// visit it exactly once.
-  class unionFallbackClasses: a :: List(Symbol) with: b :: List(Symbol) -> List(Symbol) =>
-    (a ++ b) unique
-
-  /// Add each indexed `defined_selectors_bt` row's `#selector` Symbol to the Set
+  /// Add each indexed `definedSelectors` row's `#selector` Symbol to the Set
   /// `result`. Returns the (possibly extended) Set. The explicit `-> Set(Symbol)`
   /// return anchors element-type inference for the defined-set accumulator
   /// (mirrors `indexedSelectorsFrom:into:`), keeping `acc` strongly typed rather
@@ -197,7 +187,7 @@ sealed typed Object subclass: SelectorAudit
   /// suppress `self`/`super` sends in (see `unimplementedSelectors`). Returns the
   /// (possibly extended) Set of String keys.
   ///
-  /// The handler set is read from the SAME indexed `defined_selectors_bt` rows
+  /// The handler set is read from the SAME indexed `definedSelectors` rows
   /// the defined set comes from (a row whose `#selector` is
   /// `doesNotUnderstand:args:` marks its `owner`/`class_side` scope), then
   /// extended with the loaded-but-unindexed fallback scopes probed directly via

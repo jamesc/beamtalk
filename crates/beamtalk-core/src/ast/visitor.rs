@@ -43,7 +43,7 @@
 //! }
 //! ```
 
-use super::{Block, Expression, StringSegment};
+use super::{Block, Expression};
 
 /// Pre-order visitor over [`Expression`] trees with opaque nested-block
 /// default. See the module-level documentation for the design rationale.
@@ -77,100 +77,13 @@ pub(crate) trait Visitor<'ast>: Sized {
 /// [`Visitor::visit_block`] — **not** recursed into here — preserving the
 /// opaque-block default.
 ///
-/// This match is deliberately **not** a catch-all: every variant must appear
-/// explicitly, so that adding a new [`Expression`] variant in the future is
-/// a compile error at this site.
+/// Every other variant's children come from
+/// [`crate::ast_walker::for_each_child`], the one exhaustive child table.
 pub(crate) fn walk_expr<'ast, V: Visitor<'ast>>(v: &mut V, expr: &'ast Expression) {
     match expr {
-        Expression::FieldAccess { receiver, .. } => {
-            v.visit_expr(receiver);
-        }
-        Expression::MessageSend {
-            receiver,
-            arguments,
-            ..
-        } => {
-            v.visit_expr(receiver);
-            for arg in arguments {
-                v.visit_expr(arg);
-            }
-        }
-        Expression::Block(block) => {
-            v.visit_block(block);
-        }
-        Expression::Assignment { target, value, .. } => {
-            v.visit_expr(target);
-            v.visit_expr(value);
-        }
-        Expression::DestructureAssignment { value, .. } | Expression::Return { value, .. } => {
-            v.visit_expr(value);
-        }
-        Expression::Cascade {
-            receiver, messages, ..
-        } => {
-            v.visit_expr(receiver);
-            for msg in messages {
-                for arg in &msg.arguments {
-                    v.visit_expr(arg);
-                }
-            }
-        }
-        Expression::Parenthesized { expression, .. } => {
-            v.visit_expr(expression);
-        }
-        Expression::Match { value, arms, .. } => {
-            v.visit_expr(value);
-            for arm in arms {
-                if let Some(guard) = &arm.guard {
-                    v.visit_expr(guard);
-                }
-                v.visit_expr(&arm.body);
-            }
-        }
-        Expression::MapLiteral { pairs, .. } => {
-            for pair in pairs {
-                v.visit_expr(&pair.key);
-                v.visit_expr(&pair.value);
-            }
-        }
-        Expression::ListLiteral { elements, tail, .. } => {
-            for elem in elements {
-                v.visit_expr(elem);
-            }
-            if let Some(t) = tail {
-                v.visit_expr(t);
-            }
-        }
-        Expression::ArrayLiteral { elements, .. } | Expression::TupleLiteral { elements, .. } => {
-            for elem in elements {
-                v.visit_expr(elem);
-            }
-        }
-        Expression::StringInterpolation { segments, .. } => {
-            for seg in segments {
-                if let StringSegment::Interpolation(e) = seg {
-                    v.visit_expr(e);
-                }
-            }
-        }
-        Expression::BinaryConstruction { segments, .. } => {
-            for e in segments
-                .iter()
-                .flat_map(crate::ast::BinarySegment::sub_expressions)
-            {
-                v.visit_expr(e);
-            }
-        }
-        // Leaf nodes — nothing to recurse into. Listed explicitly (no `_`
-        // arm) so that adding a new variant is a compile error here.
-        Expression::Literal(..)
-        | Expression::Identifier(..)
-        | Expression::ClassReference { .. }
-        | Expression::Super(..)
-        | Expression::Primitive { .. }
-        | Expression::ExpectDirective { .. }
-        | Expression::Spread { .. }
-        | Expression::Error { .. } => {}
+        Expression::Block(block) => v.visit_block(block),
+        // The child list of every other variant lives in one place.
+        _ => crate::ast_walker::for_each_child(expr, &mut |child| v.visit_expr(child)),
     }
 }
 

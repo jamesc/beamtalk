@@ -20,7 +20,7 @@
 // source — hence these checks stay structural.
 //
 // BT-2303 migrated the sent / defined sets to read the runtime-maintained xref
-// index (`beamtalk_xref:all_sends_bt/0` for sends, `defined_selectors_bt/0` for
+// index (`beamtalk_xref:all_sends_bt/0` for sends, `definedSelectors/0` for
 // defines) with the BT-2299 miss-policy fallback: a loaded-but-unindexed class
 // falls back to the source-scan helpers below for that class only. The legacy
 // `collectAllSendsIn:…` helpers are retained as that fallback path, so the
@@ -34,7 +34,7 @@
 // now carry `source_status => synthetic` rows in the index. They satisfy sends
 // to their own selectors — a `point value`/`point withValue:` send resolves to
 // a defined synthetic accessor, so it is NOT a false typo — because the defined
-// set (`defined_selectors_bt/0`) includes the synthetic rows. Their `sends`
+// set (`definedSelectors/0`) includes the synthetic rows. Their `sends`
 // lists are empty (they delegate to runtime map primitives), so they introduce
 // no new sent selectors and therefore no new unimplemented false positives. The
 // index-level behavioural assertions live in the runtime EUnit suite
@@ -86,7 +86,7 @@ TestCase subclass: SelectorAuditUnimplementedTest
 
   // --- the index-backed helpers (BT-2303) must be defined ---
 
-  // The defined set is built from indexed `defined_selectors_bt` rows via this
+  // The defined set is built from indexed `definedSelectors` rows via this
   // typed mapper; the DNU-handler scope set + indexed-send grouping back the
   // index-read path.
   testHelperDefinedSetFromIndexIsDefined =>
@@ -97,9 +97,6 @@ TestCase subclass: SelectorAuditUnimplementedTest
 
   testHelperGroupIndexedSendsIsDefined =>
     self assert: (SelectorAudit class includesSelector: #groupIndexedSends:excluding:dnuScopes:into:)
-
-  testHelperUnionFallbackClassesIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #unionFallbackClasses:with:)
 
   // The DNU-scope keying agrees across the indexed (owner-tag + side) and
   // fallback (Behaviour scope) paths: an instance scope keys to the bare name,

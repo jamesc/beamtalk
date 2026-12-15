@@ -437,20 +437,8 @@ impl MethodDefinition {
         span: Span,
     ) -> Self {
         Self {
-            selector,
-            parameters,
-            body,
             return_type: Some(return_type),
-            unchecked_params: Vec::new(),
-            is_sealed: false,
-            is_internal: false,
-            is_class_method: false,
-            expect: None,
-            comments: CommentAttachment::default(),
-            doc_comment: None,
-            pipeline_sends: super::PipelineSends::default(),
-            literal_comments: super::LiteralComments::default(),
-            span,
+            ..Self::new(selector, parameters, body, span)
         }
     }
 
@@ -465,20 +453,11 @@ impl MethodDefinition {
         span: Span,
     ) -> Self {
         Self {
-            selector,
-            parameters,
-            body,
             return_type,
-            unchecked_params: Vec::new(),
             is_sealed: modifiers.is_sealed,
             is_internal: modifiers.is_internal,
             is_class_method: modifiers.is_class_method,
-            expect: None,
-            comments: CommentAttachment::default(),
-            doc_comment: None,
-            pipeline_sends: super::PipelineSends::default(),
-            literal_comments: super::LiteralComments::default(),
-            span,
+            ..Self::new(selector, parameters, body, span)
         }
     }
 }
