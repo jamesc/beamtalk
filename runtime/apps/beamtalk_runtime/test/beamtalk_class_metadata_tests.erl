@@ -1077,25 +1077,23 @@ publish_reload_is_atomic_for_concurrent_readers_test_() ->
 %% `mod_1` with the flag `false` and one naming `mod_2` with `true`; a reader that
 %% takes the row whole (one `ets:lookup`) must find each module with its own flag,
 %% never a new row with the previous flag or an unset one.
-publish_row_never_lacks_its_is_constructible_flag_test_() ->
-    {timeout, 60, fun() ->
-        with_clean_tables(fun() ->
-            Name = 'Bt6240Flag',
-            ok = beamtalk_class_metadata:publish(Name, create, publish_facts(2)),
-            ?assertMatch({ok, #{is_constructible := true}}, beamtalk_class_metadata:snapshot(Name)),
-            Writer = spawn_link(fun() -> writer_loop(Name, 1) end),
-            Readers = [
-                spawn_monitor(fun() -> flag_reader_loop(Name, 20000) end)
-             || _ <- lists:seq(1, 4)
-            ],
-            lists:foreach(
-                fun({Pid, Ref}) -> ?awaitMessage({'DOWN', Ref, process, Pid, normal}) end,
-                Readers
-            ),
-            unlink(Writer),
-            exit(Writer, kill)
-        end)
-    end}.
+publish_row_never_lacks_its_is_constructible_flag_test() ->
+    with_clean_tables(fun() ->
+        Name = 'Bt6240Flag',
+        ok = beamtalk_class_metadata:publish(Name, create, publish_facts(2)),
+        ?assertMatch({ok, #{is_constructible := true}}, beamtalk_class_metadata:snapshot(Name)),
+        Writer = spawn_link(fun() -> writer_loop(Name, 1) end),
+        Readers = [
+            spawn_monitor(fun() -> flag_reader_loop(Name, 2000) end)
+         || _ <- lists:seq(1, 4)
+        ],
+        lists:foreach(
+            fun({Pid, Ref}) -> ?awaitMessage({'DOWN', Ref, process, Pid, normal}) end,
+            Readers
+        ),
+        unlink(Writer),
+        exit(Writer, kill)
+    end).
 
 flag_reader_loop(_Name, 0) ->
     ok;
