@@ -969,6 +969,16 @@ bench-vs-elixir MODE="bench" ROUNDS="7" ROWS="":
 bench-dispatch MODE="count" *ARGS="":
     @benchmarks/dispatch-overhead/run.sh {{MODE}} {{ARGS}}
 
+# ADR 0160 hot-path benchmark (BT-6277): ns/call of the 22 stdlib rows every argument-check
+# PR is held to (more than 2 % slower on a row is a finding), as a markdown table for the
+# PR body. Opaque arguments, variable blocks, median of 21 samples. Not run in CI.
+# Measure a change: `just arg-check-bench --save /tmp/base.tsv` on main's codegen, rebuild on
+# the branch, `just arg-check-bench --baseline /tmp/base.tsv`. See
+# docs/development/arg-check-benchmark.md.
+[unix]
+arg-check-bench *ARGS: build-stdlib
+    @escript scripts/arg-check-bench.escript {{ARGS}}
+
 # Benchee port of the concurrent actor rows 16a-16d (BT-4935), same node setup as
 # bench-vs-elixir. Knobs: BENCHEE_PARALLEL, BENCHEE_TIME, BENCHEE_ROWS, BENCHEE_SAVE,
 # BENCHEE_LOAD, BENCHEE_OVERHEAD=1; ERL_FLAGS="+S 1:1" picks the scheduler count.
