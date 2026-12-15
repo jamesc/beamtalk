@@ -11,7 +11,7 @@ REPL documentation helper — fetches and formats runtime docs.
 Provides documentation lookup for `:help ClassName` and
 `:help ClassName selector` commands. Uses the runtime-embedded
 documentation system (ADR 0033) via message sends on live objects.
-Class docs are retrieved via `gen_server:call(ClassPid, get_doc)`.
+Class docs are read from the published class row (`beamtalk_runtime_api:class_doc/1`).
 Method docs are retrieved via `>> #selector` (CompiledMethod maps).
 """.
 
@@ -73,7 +73,7 @@ format_class_docs(ClassName) ->
 
                 %% Get class doc from runtime (ADR 0033)
                 ModuleDoc =
-                    case gen_server:call(ClassPid, get_doc, 5000) of
+                    case beamtalk_runtime_api:class_doc(ClassPid) of
                         none -> none;
                         Doc when is_binary(Doc) -> Doc
                     end,
@@ -228,7 +228,7 @@ resolve_method_obj(ClassPid, Selector) ->
         MethodObj when is_map(MethodObj) ->
             {ok, MethodObj, find_defining_class(ClassPid, Selector)};
         nil ->
-            case gen_server:call(ClassPid, {class_method, Selector}, 5000) of
+            case beamtalk_runtime_api:compiled_method(ClassPid, class, Selector) of
                 ClassMethodObj when is_map(ClassMethodObj) ->
                     {ok, ClassMethodObj, find_defining_class_method(ClassPid, Selector)};
                 nil ->
@@ -243,7 +243,7 @@ Try class-side lookup strategies for a class object (Integer foo, not 42 foo):
 """.
 -spec resolve_class_side_method_obj(pid(), atom()) -> {ok, map(), atom()} | not_found.
 resolve_class_side_method_obj(ClassPid, Selector) ->
-    case gen_server:call(ClassPid, {class_method, Selector}, 5000) of
+    case beamtalk_runtime_api:compiled_method(ClassPid, class, Selector) of
         ClassMethodObj when is_map(ClassMethodObj) ->
             {ok, ClassMethodObj, find_defining_class_method(ClassPid, Selector)};
         nil ->
@@ -396,7 +396,7 @@ get_method_signatures_with_modifiers(ClassPid, Selectors, SealedMap, InternalMap
 -doc "Get method signature and doc text from a class's runtime state.".
 -spec get_method_doc_from_class(pid(), atom()) -> {binary(), binary() | none}.
 get_method_doc_from_class(ClassPid, Selector) ->
-    case gen_server:call(ClassPid, {method, Selector}, 5000) of
+    case beamtalk_runtime_api:compiled_method(ClassPid, instance, Selector) of
         nil ->
             {atom_to_binary(Selector, utf8), none};
         MethodObj when is_map(MethodObj) ->
