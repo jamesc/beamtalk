@@ -385,8 +385,8 @@ all_classes_test() ->
 %% BT-6325 stress: classes appear and disappear continuously while the
 %% bracketed check runs; it must hold on every iteration. A plain
 %% `owners() =:= all_classes()` two-read comparison fails this loop.
-all_classes_under_concurrent_churn_test_() ->
-    {timeout, 20, fun() ->
+all_classes_under_concurrent_churn_test() ->
+    begin
         Seen = ets:new(bt6325_churn_pids, [public, set]),
         Check = fun() -> assert_all_classes_bracketed(fun(P) -> ets:member(Seen, P) end) end,
         Churner = spawn_link(fun() -> all_classes_churn_loop(self(), Seen, 0) end),
@@ -403,9 +403,10 @@ all_classes_under_concurrent_churn_test_() ->
         after
             ets:delete(Seen),
             unlink(Churner),
-            exit(Churner, kill)
+            exit(Churner, kill),
+            [beamtalk_test_class_row:delete(all_classes_churn_name(I)) || I <- lists:seq(0, 7)]
         end
-    end}.
+    end.
 
 %% Run `Check` back to back for `Millis` ms, so it overlaps the churn.
 all_classes_check_for(Check, Millis) ->
@@ -443,11 +444,14 @@ all_classes_snapshot() ->
      || {Name, Pid} <- beamtalk_class_metadata:owners()
     ].
 
+all_classes_churn_name(I) ->
+    list_to_atom("BT6325Churn" ++ integer_to_list(I)).
+
 all_classes_churn_loop(Self, Seen, Count) ->
     receive
         {stop, From} -> From ! {churned, Count}
     after 0 ->
-        Name = list_to_atom("BT6325Churn" ++ integer_to_list(Count rem 8)),
+        Name = all_classes_churn_name(Count rem 8),
         Pid = spawn(fun() ->
             try
                 true = ets:insert(Seen, {self()}),
