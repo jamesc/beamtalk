@@ -1,0 +1,5 @@
+# Files with a `GENERATED` header that name no scripts/ generator (BT-6334): path<TAB>reason.
+# scripts/ci/check_generated.py fails on a stale entry.
+stdlib/test/fixtures/closure_self_send_matrix.bt	Header cites the BT-3936 matrix; no generator for it is checked in (written once, then edited by hand). Give it a generator and drop this line, or fix the header.
+stdlib/test/fixtures/closure_self_send_matrix_sealed.bt	Header cites the BT-3936 matrix; no generator for it is checked in (written once, then edited by hand). Give it a generator and drop this line, or fix the header.
+stdlib/test/closure_self_send_matrix_test.bt	Same BT-3936 matrix as the two fixtures above: no generator is checked in.

@@ -15,6 +15,9 @@ use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_operator_is_negated};
 use ecow::{EcoString, eco_format};
 
+use super::super::assignability::{
+    Judge, Mode, assignable, classify_union_arg_assignable, resolve_declared_boundary,
+};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
 use super::super::sendability;
@@ -22,7 +25,7 @@ use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{DynamicReason, InferredType, TypeChecker};
 use super::UnionArgCompat;
-use super::compat::AliasReference;
+use super::compat::{AliasReference, rule_class_name};
 
 /// What identifies one argument of a call being checked against its
 /// parameter type: shared by the per-argument-kind helpers of
@@ -449,7 +452,7 @@ impl TypeChecker {
             // regress the alias/protocol/union handling below by feeding
             // `resolve_type_param` an unrelated string it would otherwise
             // resolve to `Dynamic`.
-            // `type_string_references_class_param` and the compatibility
+            // `declared_references_class_param` and the compatibility
             // checks below are string-level helpers — render the structured
             // type once at this boundary (byte-
             // identical to the old stored string); `resolve_type_param`
@@ -468,7 +471,7 @@ impl TypeChecker {
             let substituted_expected;
             let (expected_ty, alias_reference): (&EcoString, AliasReference<'_>) = if !class_subst
                 .is_empty()
-                && Self::type_string_references_class_param(&expected_declared_str, class_subst)
+                && Self::declared_references_class_param(expected_declared, class_subst)
             {
                 substituted_resolved = super::super::TypeChecker::resolve_type_param(
                     expected_declared,
@@ -527,16 +530,38 @@ impl TypeChecker {
             // alias name, making argument-type checking against an
             // alias-typed parameter a silent no-op. Resolve to the
             // structural expansion so the checks below actually validate.
-            let (expected_structural, alias_deps) = Self::alias_expanded_text(
+            // The expected type, structurally: an alias expanded, a declared
+            // type read once through the boundary, a substituted type as
+            // resolved. `expected_structural` is its spelling for the metatype
+            // rules, which still read text (ADR 0161 step 4c).
+            let expanded = Self::expand_alias_structural(
                 alias_reference,
-                expected_ty,
                 self.alias_registry.as_deref(),
                 hierarchy,
             );
+            let expected_structural = expanded.as_ref().map_or_else(
+                || expected_ty.clone(),
+                |(expanded, _)| expanded.display_annotation(),
+            );
+            let (expected_resolved, alias_deps) =
+                expanded.unwrap_or_else(|| match alias_reference {
+                    AliasReference::Resolved(resolved) => (resolved.clone(), Vec::new()),
+                    AliasReference::Declared(declared) => resolve_declared_boundary(
+                        declared,
+                        hierarchy,
+                        self.alias_registry.as_deref(),
+                        self.protocol_registry.as_deref(),
+                        None,
+                    ),
+                });
             self.referenced_aliases.extend(alias_deps);
-            let is_class_ref_arg = arg_exprs
-                .and_then(|exprs| exprs.get(i))
-                .is_some_and(|e| matches!(e, Expression::ClassReference { .. }));
+            // A class literal, or `self` in a class method, is a class object
+            // that inference types as its instance (BT-6316: until class
+            // references infer `Meta`, ADR 0161 step 4j).
+            let is_class_ref_arg = arg_exprs.and_then(|exprs| exprs.get(i)).is_some_and(|e| {
+                matches!(e, Expression::ClassReference { .. })
+                    || (e.is_self() && env.is_some_and(|env| env.in_class_method))
+            });
             // Complementary to the `expected_structural` resolution
             // above (which only resolves the *declared/expected*
             // side) — `arg_ty` itself can be a bare `InferredType::Known`
@@ -557,25 +582,15 @@ impl TypeChecker {
             let resolved_arg_ty = self.resolve_alias_named_arg(arg_ty);
             let arg_ty = resolved_arg_ty.as_ref().unwrap_or(arg_ty);
             match arg_ty {
-                InferredType::Known {
-                    class_name: actual_ty,
-                    ..
-                } => self.check_known_arg(
-                    &site,
-                    actual_ty,
-                    &expected_structural,
-                    &expected_display,
-                    is_class_ref_arg,
-                    hierarchy,
-                ),
-                InferredType::Singleton { name, .. } => self.check_known_arg(
-                    &site,
-                    &eco_format!("#{name}"),
-                    &expected_structural,
-                    &expected_display,
-                    is_class_ref_arg,
-                    hierarchy,
-                ),
+                InferredType::Known { .. } | InferredType::Singleton { .. } => self
+                    .check_known_arg(
+                        &site,
+                        arg_ty,
+                        &expected_resolved,
+                        &expected_display,
+                        is_class_ref_arg,
+                        hierarchy,
+                    ),
                 InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => self
                     .check_metatype_arg(
                         &site,
@@ -589,6 +604,7 @@ impl TypeChecker {
                     arg_ty,
                     members,
                     &expected_structural,
+                    &expected_resolved,
                     &expected_display,
                     hierarchy,
                 ),
@@ -997,8 +1013,8 @@ impl TypeChecker {
     fn check_known_arg(
         &mut self,
         site: &ArgSite<'_>,
-        actual_ty: &EcoString,
-        expected_structural: &EcoString,
+        arg_ty: &InferredType,
+        expected: &InferredType,
         expected_display: &EcoString,
         is_class_ref_arg: bool,
         hierarchy: &ClassHierarchy,
@@ -1040,20 +1056,41 @@ impl TypeChecker {
         // `Class` or a subclass of it (e.g. a forwarded `:: Class`
         // parameter, BT-4599) is still compatible: check that by
         // the nominal chain directly, bypassing the shortcut.
-        let class_shortcut_applies = expected_structural.as_str() == "Class" && !is_class_ref_arg;
+        let Some(actual_ty) = rule_class_name(arg_ty) else {
+            return;
+        };
+        let actual_ty = &actual_ty;
+        // A bare argument is judged by its class alone: the type arguments of
+        // its inferred type were never compared here (the string rule took a
+        // name), and no D-row of ADR 0161 approves comparing them in this
+        // step. The union path below does compare them, as it always did.
+        let bare_arg = match arg_ty {
+            InferredType::Known { class_name, .. } => InferredType::known(class_name.clone()),
+            other => other.clone(),
+        };
+        let arg_ty = &bare_arg;
+        let class_shortcut_applies = matches!(
+            expected,
+            InferredType::Known { class_name, type_args, .. }
+                if class_name.as_str() == "Class" && type_args.is_empty()
+        ) && !is_class_ref_arg;
         let instance_compat = if class_shortcut_applies {
             hierarchy.is_subclass_of(actual_ty, "Class")
         } else {
-            Self::is_type_compatible(actual_ty, expected_structural, hierarchy)
+            assignable(arg_ty, expected, hierarchy, Mode::Lenient)
         };
+        // A class whose superclass chain leaves the hierarchy (a parent in a
+        // separately compiled file) cannot be shown to miss the metatype.
         let class_literal_compat = !instance_compat
             && is_class_ref_arg
             && hierarchy.has_class(actual_ty)
-            && Self::is_type_compatible(
-                &EcoString::from("Metaclass"),
-                expected_structural,
-                hierarchy,
-            );
+            && (hierarchy.has_cross_file_parent(actual_ty)
+                || assignable(
+                    &InferredType::meta(actual_ty.clone()),
+                    expected,
+                    hierarchy,
+                    Mode::Lenient,
+                ));
         if !instance_compat && !class_literal_compat {
             let param_pos = i + 1;
             // Render `UndefinedObject` as `Nil` in user-facing messages.
@@ -1140,12 +1177,14 @@ impl TypeChecker {
     /// A union argument against the parameter type: class-object members by
     /// the slot rule, the rest by the shared union classification. One
     /// argument of [`Self::check_args_against_param_types`].
+    #[allow(clippy::too_many_arguments)] // text and structural expectation both, until step 4c
     fn check_union_arg(
         &mut self,
         site: &ArgSite<'_>,
         arg_ty: &InferredType,
         members: &[InferredType],
         expected_structural: &EcoString,
+        expected: &InferredType,
         expected_display: &EcoString,
         hierarchy: &ClassHierarchy,
     ) {
@@ -1184,10 +1223,10 @@ impl TypeChecker {
         // Check every other union member against the
         // expected type via the shared classification.
         let instance_members = Self::non_class_object_members(members);
-        let (compat, incompatible) = match Self::classify_union_arg_compat(
+        let (compat, incompatible) = match classify_union_arg_assignable(
             &instance_members,
-            expected_structural,
-            hierarchy,
+            expected,
+            &Judge::new(hierarchy, None),
         ) {
             UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => return,
             UnionArgCompat::SomeIncompatible {

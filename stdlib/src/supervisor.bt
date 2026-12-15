@@ -91,6 +91,12 @@ abstract Object subclass: Supervisor
   /// Supervisor subclass: Pool
   ///   childSpecs => #((Leaf supervisionSpec withId: 1), (Leaf supervisionSpec withId: 2 withArgs: #{#x => 2}))
   /// ```
+  ///
+  /// BT-6316: `classObject:` is an FFI call whose spec answers `Object`; the
+  /// value is the class object `withActorClass:` takes. The argument check
+  /// now judges an instance-typed value against a class-object parameter
+  /// (ADR 0161 D2), so the FFI's `Object` is suppressed here.
+  @expect type
   class supervisionSpec -> SupervisionSpec =>
     (SupervisionSpec new withActorClass: ((Erlang beamtalk_supervisor) classObject: self)) withRestart: self supervisionPolicy
 

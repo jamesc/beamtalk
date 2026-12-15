@@ -1250,7 +1250,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: elements",
-        "doc": "Build a Binary from an element list (class method).\n\nThis is the `species` constructor `collect:`/`select:`/`reject:`\nanswer through on a Binary receiver: block results assemble here.\nElements follow iolist rules — byte Integers (0-255), Binaries,\nStrings (a String is its UTF-8 bytes), or nested lists of those;\nanything else raises `type_error`.\n\n## Examples\n```beamtalk\nBinary withAll: #(104, 105)   // => _\n```",
+        "doc": "Build a Binary from an element list (class method).\n\nThis is the `species` constructor `collect:`/`select:`/`reject:`\nanswer through on a Binary receiver: block results assemble here.\nElements follow iolist rules — byte Integers (0-255), Binaries,\nStrings (a String is its UTF-8 bytes), or nested lists of those;\nanything else raises `type_error`.\n\n## Examples\n```beamtalk\nBinary withAll: #(104, 105)   // => _\n```\n\nBT-6316: this deliberately widens `Collection class>>withAll:`'s\n`List(E)` parameter to `List | Binary` (a widened parameter is sound for\nan override, but the override check still reads a union argument as\n\"every member must fit the parent\", ADR 0161 D7; contravariance is its\nown decision, 11). Suppress the override parameter warning here.",
         "class_side": true
       },
       {
@@ -3211,7 +3211,7 @@
       {
         "selector": "supervisionSpec",
         "signature": "supervisionSpec",
-        "doc": "Return a SupervisionSpec for nesting this pool in another supervisor,\nor for a pool of pools (`childClass => ThisPool`).\n\nSame contract as `Supervisor class>>supervisionSpec`: `type`\n`#supervisor`, shutdown `#infinity`, restart from `supervisionPolicy`;\n`withArgs:` gives the nested pool its `self args`.",
+        "doc": "Return a SupervisionSpec for nesting this pool in another supervisor,\nor for a pool of pools (`childClass => ThisPool`).\n\nSame contract as `Supervisor class>>supervisionSpec`: `type`\n`#supervisor`, shutdown `#infinity`, restart from `supervisionPolicy`;\n`withArgs:` gives the nested pool its `self args`.\n\nBT-6316: `classObject:` is an FFI call whose spec answers `Object`; the\nvalue is the class object `withActorClass:` takes. The argument check\nnow judges an instance-typed value against a class-object parameter\n(ADR 0161 D2), so the FFI's `Object` is suppressed here.",
         "class_side": true
       },
       {
@@ -8389,7 +8389,7 @@
       {
         "selector": "supervisionSpec",
         "signature": "supervisionSpec",
-        "doc": "Return a SupervisionSpec for nesting this supervisor in another.\n\nThe spec's `type` is `#supervisor` and its shutdown `#infinity`; its\nrestart comes from `supervisionPolicy`. `withId:` (a Symbol or an\nInteger), `withArgs:` (this child's start args, read as `self args`),\n`withRestart:`, `withShutdown:` and `withName:` (registers the child\nunder a bounded name) apply. `withClassMethod:` and `scope: #global`\nare not supported for supervisor children: they fail the parent's\nstart with a `#type_error`. A bare class in `childSpecs` means\n`X supervisionSpec`, so it is an anonymous child.\n\n## Examples\n```beamtalk\nSupervisor subclass: Pool\n  childSpecs => #((Leaf supervisionSpec withId: 1), (Leaf supervisionSpec withId: 2 withArgs: #{#x => 2}))\n```",
+        "doc": "Return a SupervisionSpec for nesting this supervisor in another.\n\nThe spec's `type` is `#supervisor` and its shutdown `#infinity`; its\nrestart comes from `supervisionPolicy`. `withId:` (a Symbol or an\nInteger), `withArgs:` (this child's start args, read as `self args`),\n`withRestart:`, `withShutdown:` and `withName:` (registers the child\nunder a bounded name) apply. `withClassMethod:` and `scope: #global`\nare not supported for supervisor children: they fail the parent's\nstart with a `#type_error`. A bare class in `childSpecs` means\n`X supervisionSpec`, so it is an anonymous child.\n\n## Examples\n```beamtalk\nSupervisor subclass: Pool\n  childSpecs => #((Leaf supervisionSpec withId: 1), (Leaf supervisionSpec withId: 2 withArgs: #{#x => 2}))\n```\n\nBT-6316: `classObject:` is an FFI call whose spec answers `Object`; the\nvalue is the class object `withActorClass:` takes. The argument check\nnow judges an instance-typed value against a class-object parameter\n(ADR 0161 D2), so the FFI's `Object` is suppressed here.",
         "class_side": true
       },
       {

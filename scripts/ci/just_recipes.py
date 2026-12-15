@@ -46,6 +46,15 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "runtime"
 IS_WINDOWS = os.name == "nt"
 
+
+def release_binaries():
+    """The binaries a release ships, from scripts/ci/release-binaries.txt (BT-6334)."""
+    lines = (ROOT / "scripts/ci/release-binaries.txt").read_text().splitlines()
+    return [l.strip() for l in lines if l.strip() and not l.lstrip().startswith("#")]
+
+
+RELEASE_BINARIES = BUNDLE_BINS = release_binaries()
+
 # Empty values are passed as `--name=` (one non-empty token): Windows PowerShell 5.1
 # drops a bare empty-string argument to a native command.
 
@@ -346,7 +355,6 @@ def cmd_rust(args):
 # is missing, when there is none; it never calls cargo build, build-stdlib or `rebar3 compile`.
 
 EXE = ".exe" if IS_WINDOWS else ""
-BUNDLE_BINS = ["beamtalk", "beamtalk-compiler-port", "beamtalk-exec", "beamtalk-lsp", "beamtalk-mcp"]
 BINS_TAR, BEAM_TAR, RUST_ARCHIVE = "bins.tar", "beam.tar", "rust-tests.tar.zst"
 BEAM_PATHS = ["runtime/_build", "runtime/apps/beamtalk_stdlib/ebin", "runtime/.rebar3-compile.lock"]
 # Written into `bins`: the workspace path the build was made at. Tests find binaries through
@@ -1105,15 +1113,6 @@ def cmd_dist_vscode_platform(args):
     return 0
 
 
-RELEASE_BINARIES = (
-    ("beamtalk", "Release binary"),
-    ("beamtalk-compiler-port", "Compiler port binary"),
-    ("beamtalk-lsp", "LSP server binary"),
-    ("beamtalk-mcp", "MCP server binary"),
-    ("beamtalk-exec", "beamtalk-exec binary"),
-)
-
-
 def bash_script(script, *script_args):
     """argv that runs a repo bash script: directly on Unix, through Git Bash on Windows."""
     if IS_WINDOWS:
@@ -1141,13 +1140,13 @@ def install_layout(prefix):
     """
     exe = ".exe" if IS_WINDOWS else ""
     release = ROOT / "target/release"
-    for name, label in RELEASE_BINARIES:
+    for name in RELEASE_BINARIES:
         if not (release / (name + exe)).is_file():
-            out(f"❌ {label} not found. Run 'just build-release' first.")
+            out(f"❌ {name} not found. Run 'just build-release' first.")
             return 1
     prefix = Path(prefix)
     (prefix / "bin").mkdir(parents=True, exist_ok=True)
-    for name, _ in RELEASE_BINARIES:
+    for name in RELEASE_BINARIES:
         install_file(release / (name + exe), prefix / "bin" / (name + exe), 0o755)
     # OTP application directories (rebar3 build output, plus the stdlib class beams
     # from `build-stdlib`'s own output dir; see the script's header).
@@ -1157,7 +1156,7 @@ def install_layout(prefix):
         out(f"❌ Installing OTP apps into {prefix} failed.")
         return rc
     # OTP application include directories (for native Erlang compilation).
-    # DRIFT(BT-6048): the Windows `dist` twin never copied these headers.
+    # The one copy: package-release.sh's Windows staging block used to repeat this (BT-6334).
     for app in ("beamtalk_runtime",):
         headers = sorted((ROOT / "runtime/apps" / app / "include").glob("*.hrl"))
         if not headers:
