@@ -23,6 +23,19 @@ use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker};
 
+// BT-6064 cost measurement (test builds only): when set, `is_type_compatible`
+// answers through this function instead, so the corpus analysis can be timed
+// with parse-at-boundary + the structured reference in its place. `None` (the
+// default) leaves the rule untouched.
+#[cfg(test)]
+pub(in super::super) type CompatHook = fn(&EcoString, &EcoString, &ClassHierarchy) -> bool;
+
+#[cfg(test)]
+thread_local! {
+    pub(in super::super) static COMPAT_HOOK: std::cell::Cell<Option<CompatHook>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl TypeChecker {
     /// Check if `actual` type is compatible with `expected` type.
     ///
@@ -41,6 +54,14 @@ impl TypeChecker {
         expected: &EcoString,
         hierarchy: &ClassHierarchy,
     ) -> bool {
+        #[cfg(test)]
+        if let Some(hook) = COMPAT_HOOK.with(std::cell::Cell::get) {
+            // The hook may re-enter this rule (a shape pair does): run it unhooked.
+            COMPAT_HOOK.with(|c| c.set(None));
+            let answer = hook(actual, expected, hierarchy);
+            COMPAT_HOOK.with(|c| c.set(Some(hook)));
+            return answer;
+        }
         // Resolve `Nil` to `UndefinedObject` so hierarchy lookups succeed.
         let actual_resolved = Self::resolve_type_alias(actual);
         let expected_resolved = Self::resolve_type_alias(expected);
