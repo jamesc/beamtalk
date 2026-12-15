@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **New `Behaviour liveName -> Symbol | Nil` (BT-6291).** Answers the registered name of a class or metaclass, or `nil` once the class has been removed. It never sends a message to the class process, so unlike `name` it cannot exit `noproc` on a removed class. `SystemNavigation isRemoved:`, `sortKeyOf:` and `sortedByName:` use it. Removed with it: the internal `SystemNavigation liveClassNameOf:` and `beamtalk_interface:liveClassName/1`.
+- **New `Behaviour liveName -> Symbol | Nil` (BT-6291).** Answers the registered name of a class or metaclass, or `nil` once the class has been removed. It never sends a message to the class process, so unlike `name` it cannot exit `noproc` on a removed class. `SystemNavigation isRemoved:`, `sortKeyOf:` and `sortedByName:` use it. They now send `liveName`, so a class object whose pid is on another node (only reachable from a raw FFI or `rpc` result) is resolved by name on this node first and raises `class_not_found` if no such class is loaded; the old seam answered `nil`. Removed with it: the internal `SystemNavigation liveClassNameOf:` and `beamtalk_interface:liveClassName/1`.
 
 - **`Beamtalk classNamed:` accepts a Symbol or a String (BT-6290).** `Beamtalk classNamed: "Integer"` now resolves the class the same as `#Integer`; before, the declared parameter type was `Symbol` only. `beamtalk_interface:findClass/1`, an identical alias, is removed; call `classNamed/1`. `SystemNavigation` no longer has the internal `findClass:` seam and resolves classes through `Beamtalk classNamed:`.
 

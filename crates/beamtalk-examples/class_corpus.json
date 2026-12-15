@@ -894,7 +894,7 @@
       {
         "selector": "liveName",
         "signature": "liveName",
-        "doc": "Return the registered name of the receiver's class, or `nil` once that\nclass has been removed from the system.\n\nUnlike `name`, this never sends a message to the class process, so it\ncannot exit `noproc` on a removed class, and it answers `nil` for a class\nobject that lives on another node. A metaclass answers the name of its\nclass (without ` class`). Use it to test whether a class is still live.\n\n## Examples\n```beamtalk\nInteger liveName         // => #Integer\nInteger class liveName   // => #Integer\n```"
+        "doc": "Return the registered name of the receiver's class, or `nil` once that\nclass has been removed from the system.\n\nUnlike `name`, this never sends a message to the class process, so it\ncannot exit `noproc` on a removed class. A metaclass answers the name of\nits class (without ` class`). Use it to test whether a class is still live.\n\n## Examples\n```beamtalk\nInteger liveName         // => #Integer\nInteger class liveName   // => #Integer\n```"
       },
       {
         "selector": ">>",
