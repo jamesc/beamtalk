@@ -763,56 +763,18 @@ impl TypeChecker {
         in_abstract_method: bool,
     ) -> InferredType {
         if let Expression::Block(block) = arg {
-            // Block parameters are unannotated in the narrowing context (the
-            // selectors we enter here — ifTrue:/ifFalse:/ifTrue:ifFalse: —
-            // take zero-arity blocks, but be defensive for any future use).
-            let block_param_types: Vec<InferredType> = block
-                .parameters
-                .iter()
-                .map(|_| InferredType::Dynamic(DynamicReason::UnannotatedParam))
-                .collect();
-            let mut block_env = self.block_entry_env(
+            // The one block-checking path: `:: T` parameter annotations are
+            // honoured here exactly as for any other block (BT-6331), and
+            // the result carries the body type as the trailing type arg.
+            self.infer_block_with_typed_params_narrowed(
                 block,
-                &block_param_types,
+                arg.span(),
+                &[],
                 narrowings,
-                env,
                 hierarchy,
+                env,
                 in_abstract_method,
-            );
-            let deferring = std::mem::take(&mut self.defer_block_widening);
-            let epoch_before = self.self_send_epoch;
-            let body_ty =
-                self.infer_stmts(&block.body, hierarchy, &mut block_env, in_abstract_method);
-            self.forget_diverging_block_self_sends(epoch_before, block, &body_ty);
-            self.defer_block_widening = deferring;
-            // BT-4636: a write inside a narrowing arm (`found isNil ifTrue:
-            // [found := e]`) is joined into the enclosing scope too, so it
-            // reaches the method scope through the `do:` block around it.
-            // `before` is read from the un-narrowed `env`.
-            self.widen_outer_locals_written_by_block(block, &block_env, env, deferring);
-            // Build `Block(P1, ..., Pn, R)` so downstream generic inference
-            // (e.g. `infer_method_local_params` matching `Block(R) -> R`) can
-            // recover the block's return type.
-            //
-            // BT-4458: a branch ending in a top-level `^expr` never produces a
-            // local value, so it is `Never` (the `union_of` identity), exactly
-            // as in `infer_block_with_typed_params`.
-            let body_ty = if block_has_return(block) {
-                InferredType::Never
-            } else {
-                body_ty
-            };
-            let mut block_type_args = block_param_types;
-            block_type_args.push(body_ty);
-            let ty = InferredType::Known {
-                class_name: "Block".into(),
-                type_args: block_type_args,
-                provenance: crate::semantic_analysis::type_checker::TypeProvenance::Inferred(
-                    arg.span(),
-                ),
-            };
-            self.type_map.insert(arg.span(), ty.clone());
-            ty
+            )
         } else {
             // Not a block literal — just infer normally
             self.infer_expr(arg, hierarchy, env, in_abstract_method)
