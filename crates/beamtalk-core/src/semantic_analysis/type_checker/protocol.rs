@@ -152,7 +152,8 @@ impl TypeChecker {
     /// The protocols a value of the declared type `declared` must conform
     /// to, rendered as the names the conformance check keys on: `declared`
     /// itself when it names a protocol, or each protocol operand of an
-    /// intersection (spelled, or rendered into one name), with every alias
+    /// intersection (spelled, or read back from text by
+    /// [`DeclaredType::parse`], which reads `&` structurally), with every alias
     /// (chain) expanded first, at any depth. Records the aliases it expands.
     /// A union contributes none. `path` holds the aliases being expanded: an
     /// alias cycle is a reported compile error, and stopping at a repeat

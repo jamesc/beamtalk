@@ -1062,8 +1062,12 @@ impl TypeChecker {
         // Record inferred type for the expression's full span for LSP queries.
         // Dynamic types with a known reason (e.g., UnannotatedParam) are included
         // so that hover can display "Dynamic (reason)".
-        // Only Dynamic(Unknown) is skipped since it carries no useful provenance.
-        if !matches!(ty, InferredType::Dynamic(DynamicReason::Unknown)) {
+        // Only Dynamic(Unknown) is skipped since it carries no useful provenance;
+        // `SelfUnresolved` behaves exactly as `Unknown` (its doc), so it is too.
+        if !matches!(
+            ty,
+            InferredType::Dynamic(DynamicReason::Unknown | DynamicReason::SelfUnresolved)
+        ) {
             self.type_map.insert(expr.span(), ty.clone());
         }
 

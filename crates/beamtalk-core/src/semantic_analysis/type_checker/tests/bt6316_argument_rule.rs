@@ -62,3 +62,25 @@ typed Value subclass: Source
     );
     assert!(expects_arg(&diags), "got: {diags:#?}");
 }
+
+/// Hover records a type for an expression unless it carries no provenance:
+/// `Dynamic(SelfUnresolved)` behaves as `Dynamic(Unknown)` and is skipped
+/// with it, while a `Dynamic` with a reason a person can act on is kept.
+#[test]
+fn hover_skips_an_unresolved_self_like_unknown() {
+    let expr = int_lit(1);
+    let mut checker = TypeChecker::new();
+    for (reason, recorded) in [
+        (DynamicReason::Unknown, false),
+        (DynamicReason::SelfUnresolved, false),
+        (DynamicReason::UnannotatedParam, true),
+    ] {
+        checker.post_process_expr_type(&expr, &InferredType::Dynamic(reason));
+        assert_eq!(
+            checker.type_map().get(expr.span()).is_some(),
+            recorded,
+            "{reason:?}"
+        );
+        checker = TypeChecker::new();
+    }
+}
