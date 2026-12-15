@@ -263,8 +263,11 @@ index_of(Elem, [_ | Rest], N) ->
 %%% Startup smoke tests
 
 all_children_alive_test() ->
-    %% Ensure runtime is started (workspace depends on it)
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    %% Boot the runtime and the real stdlib: the `bt@stdlib@transcript_stream`
+    %% child sends `Queue new` in `initialize`, so the supervisor cannot start
+    %% unless the stdlib `Queue` class is loaded. Must not depend on an earlier
+    %% suite having loaded it (BT-6347).
+    ok = beamtalk_test_boot:boot_transcript_stream(),
 
     %% The repl_server child boots a cowboy listener (`cowboy:start_clear`), which
     %% needs ranch/cowboy already running. When this suite runs as an isolated
