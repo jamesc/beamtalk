@@ -1206,7 +1206,7 @@ apply_class_info_corrects_stale_superclass_group() ->
             {ok, Pid} = beamtalk_object_class:start_link('BT1185StaleSuper', BootstrapInfo),
 
             %% Sanity: placeholder is in effect before update
-            ?assertEqual('Object', gen_server:call(Pid, superclass)),
+            ?assertEqual('Object', beamtalk_object_class_read:superclass_safe(Pid)),
             ?assertEqual(
                 {ok, 'Object'},
                 beamtalk_class_metadata:lookup_superclass('BT1185StaleSuper')
@@ -1222,7 +1222,7 @@ apply_class_info_corrects_stale_superclass_group() ->
             {ok, _} = beamtalk_object_class:update_class('BT1185StaleSuper', UpdateInfo),
 
             %% gen_server state must now hold the corrected superclass
-            ?assertEqual('Behaviour', gen_server:call(Pid, superclass)),
+            ?assertEqual('Behaviour', beamtalk_object_class_read:superclass_safe(Pid)),
 
             %% ETS hierarchy table must also be updated
             ?assertEqual(
@@ -1251,7 +1251,7 @@ apply_class_info_corrects_stale_superclass_group() ->
             {ok, _} = beamtalk_object_class:update_class('BT1185StaleSuper', UpdateInfo),
 
             %% Superclass must be unchanged
-            ?assertEqual('Actor', gen_server:call(Pid, superclass)),
+            ?assertEqual('Actor', beamtalk_object_class_read:superclass_safe(Pid)),
             ?assertEqual(
                 {ok, 'Actor'},
                 beamtalk_class_metadata:lookup_superclass('BT1185StaleSuper')
@@ -1527,7 +1527,7 @@ crash_recovery_restart_group() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ?assertEqual(none, gen_server:call(Pid, get_doc))
+            ?assertEqual(none, beamtalk_object_class_read:class_doc_safe(Pid))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1539,7 +1539,7 @@ crash_recovery_restart_group() ->
             },
             {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
             ok = gen_server:call(Pid, {set_doc, <<"A documented class.">>}),
-            ?assertEqual(<<"A documented class.">>, gen_server:call(Pid, get_doc))
+            ?assertEqual(<<"A documented class.">>, beamtalk_object_class_read:class_doc_safe(Pid))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1554,7 +1554,7 @@ crash_recovery_restart_group() ->
             {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
             ok = gen_server:call(Pid, {set_method_doc, 'doSomething', <<"Does something.">>}),
             %% Verify method doc is embedded in method lookup result
-            Result = gen_server:call(Pid, {method, 'doSomething'}),
+            Result = beamtalk_object_class_read:compiled_method_safe(Pid, instance, 'doSomething'),
             ?assertEqual(<<"Does something.">>, maps:get('__doc__', Result))
         end),
         %%% ============================================================================
@@ -1654,7 +1654,7 @@ crash_recovery_restart_group() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            {ok, ReturnedMethods} = gen_server:call(Pid, get_instance_methods),
+            ReturnedMethods = beamtalk_object_class_read:local_instance_method_infos_safe(Pid),
             ?assertEqual(lists:sort(maps:keys(Methods)), lists:sort(maps:keys(ReturnedMethods)))
         end),
         %%% ============================================================================
@@ -1841,17 +1841,22 @@ bt1982_code_change_delegates_group() ->
             {ok, ChildPid} = beamtalk_object_class:start_link('BT1982InhChild', ChildInfo),
 
             %% Sanity: parent has it locally.
-            ParentResult = gen_server:call(ParentPid, {class_method, 'inheritedCM'}),
+            ParentResult = beamtalk_object_class_read:compiled_method_safe(
+                ParentPid, class, 'inheritedCM'
+            ),
             ?assertMatch(#{'$beamtalk_class' := 'CompiledMethod'}, ParentResult),
 
             %% Child lookup walks to parent and returns the compiled-method map.
-            ChildResult = gen_server:call(ChildPid, {class_method, 'inheritedCM'}),
+            ChildResult = beamtalk_object_class_read:compiled_method_safe(
+                ChildPid, class, 'inheritedCM'
+            ),
             ?assertMatch(#{'$beamtalk_class' := 'CompiledMethod'}, ChildResult),
             ?assertEqual('inheritedCM', maps:get('__selector__', ChildResult)),
 
             %% Missing method → nil (find_inherited_class_method returns nil).
             ?assertEqual(
-                nil, gen_server:call(ChildPid, {class_method, 'noSuchMethod'})
+                nil,
+                beamtalk_object_class_read:compiled_method_safe(ChildPid, class, 'noSuchMethod')
             )
         end),
         %% class_method_source flows from ClassInfo through init/1 into the
@@ -1876,7 +1881,7 @@ bt1982_code_change_delegates_group() ->
             {ok, Pid} = beamtalk_object_class:start_link(
                 'BT2195SrcClass', ClassInfo
             ),
-            Result = gen_server:call(Pid, {class_method, 'helper'}),
+            Result = beamtalk_object_class_read:compiled_method_safe(Pid, class, 'helper'),
             ?assertMatch(#{'$beamtalk_class' := 'CompiledMethod'}, Result),
             ?assertEqual(Source, maps:get('__source__', Result))
         end),
@@ -1898,7 +1903,7 @@ bt1982_code_change_delegates_group() ->
             {ok, Pid} = beamtalk_object_class:start_link(
                 'BT2195NoSrcClass', ClassInfo
             ),
-            Result = gen_server:call(Pid, {class_method, 'helper'}),
+            Result = beamtalk_object_class_read:compiled_method_safe(Pid, class, 'helper'),
             ?assertEqual(<<"">>, maps:get('__source__', Result))
         end)
     ]}.

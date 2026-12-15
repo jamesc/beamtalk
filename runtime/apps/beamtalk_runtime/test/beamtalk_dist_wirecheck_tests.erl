@@ -335,7 +335,8 @@ class_object_for(ClassName) ->
         undefined ->
             nil;
         ClassPid ->
-            Module = gen_server:call(ClassPid, module_name),
+            %% The stand-in class process is not a real class (no row): its module is fixed.
+            Module = test_wirecheck_fakeclass,
             #beamtalk_object{
                 class = beamtalk_class_registry:class_object_tag(ClassName),
                 class_mod = Module,

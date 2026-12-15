@@ -201,7 +201,9 @@ rename_to_success(_Fixture) ->
         ),
         ?_assertEqual(
             'Bt3278WidgetRenamed',
-            gen_server:call(beamtalk_class_registry:whereis_class('Bt3278WidgetSub'), superclass)
+            beamtalk_object_class_read:superclass_safe(
+                beamtalk_class_registry:whereis_class('Bt3278WidgetSub')
+            )
         ),
         %% The reference site (both same-line occurrences) was rewritten —
         %% and the rewrite is genuinely live: the recompiled+hot-reloaded
@@ -300,7 +302,9 @@ rename_to_revert(_Fixture) ->
         ),
         ?_assertEqual(
             'Bt3278Widget',
-            gen_server:call(beamtalk_class_registry:whereis_class('Bt3278WidgetSub'), superclass)
+            beamtalk_object_class_read:superclass_safe(
+                beamtalk_class_registry:whereis_class('Bt3278WidgetSub')
+            )
         ),
         %% No active entry remains — revert retired the original one, mirroring
         %% `'remove-class'` revert's own "undo emits no new entry" convention.

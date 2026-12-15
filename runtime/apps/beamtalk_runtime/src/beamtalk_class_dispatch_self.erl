@@ -151,7 +151,7 @@ class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf, Forward) -
                 not_found -> class_self_unknown(ClassName, Selector, Args, ClassSelf, Forward)
             catch
                 %% A protocol method that messages the receiving class (`doc`'s
-                %% `gen_server:call(ClassPid, get_doc)`, or a Beamtalk body
+                %% a raw `gen_server:call(ClassPid, ...)`, or a Beamtalk body
                 %% whose send reaches a raw call) cannot answer from inside that
                 %% class's own process. The `calling_self` exit reaches here
                 %% either raw or already wrapped by the method dispatch (as a
@@ -287,7 +287,7 @@ raise_test_spawn_self_dispatch_unsupported(ClassName, Selector) ->
 
 %% BT-5270: nothing answers `Selector`. The receiving class's class-side
 %% `doesNotUnderstand:args:` override (own or inherited) gets it, as an external
-%% send to the class object does (`beamtalk_class_dispatch:class_chain_send/5`);
+%% send to the class object does (`beamtalk_class_dispatch:class_chain_send/4`);
 %% else the structured `does_not_understand`. Never forwards the override's own
 %% selector, so a missing override cannot recurse (the shared rule is
 %% `beamtalk_class_dispatch:dnu_forward_owner/2`).

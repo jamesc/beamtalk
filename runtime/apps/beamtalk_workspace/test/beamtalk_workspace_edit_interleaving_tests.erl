@@ -469,7 +469,11 @@ check_class(Class, Selectors) ->
     Source = stored_source(Class),
     lists:foreach(
         fun(Selector) ->
-            Live = is_map(gen_server:call(Pid, {method, list_to_atom(Selector)}, 5000)),
+            Live = is_map(
+                beamtalk_object_class_read:compiled_method_safe(
+                    Pid, instance, list_to_atom(Selector)
+                )
+            ),
             Stored = defines(Source, Selector),
             ?assertEqual({Class, Selector, Live}, {Class, Selector, Stored})
         end,
@@ -495,7 +499,9 @@ check_protocol(#{proto := P, user := U}) ->
     {match, [Version]} = re:run(ProtoSource, "\"v([0-9]+)\"", [{capture, all_but_first, binary}]),
     Pid = beamtalk_class_registry:whereis_class(list_to_atom(U)),
     ?assert(is_pid(Pid)),
-    #{'__source__' := GreetSource} = gen_server:call(Pid, {method, greet}, 5000),
+    #{'__source__' := GreetSource} = beamtalk_object_class_read:compiled_method_safe(
+        Pid, instance, greet
+    ),
     ?assertNotEqual(
         {Version, nomatch},
         {Version,

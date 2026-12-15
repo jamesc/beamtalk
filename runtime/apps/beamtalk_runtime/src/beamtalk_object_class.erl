@@ -217,7 +217,7 @@ process the way an ordinary compiled class's rename does (see
 where the SAME class-object process answers under a new name, rather than
 being retired in favour of a freshly-installed one.
 
-Reuses `publish_class/3` — the function `init/1` already calls to publish a
+Reuses `publish_class/4` — the function `init/1` already calls to publish a
 class's whole row — so the `beamtalk_class_metadata` row and runtime
 class-method funs move to `NewName` in one insert via the same path a
 brand-new registration would use, not a hand-rolled duplicate. `beamtalk_class_registry`'s pid index
@@ -301,31 +301,25 @@ new(ClassPid) ->
 new(ClassPid, Args) ->
     gen_server:call(ClassPid, {new, Args}).
 
--doc "Get all method selectors.".
+-doc "Get the class's own instance-method selectors, from its row (BT-6240).".
 -spec methods(pid()) -> [selector()].
 methods(ClassPid) ->
-    gen_server:call(ClassPid, methods).
+    beamtalk_object_class_read:instance_methods_safe(ClassPid).
 
--doc "Get local class-side method selectors (not inherited).".
+-doc "Get local class-side method selectors (not inherited), from the class row.".
 -spec local_class_methods(pid()) -> [selector()].
 local_class_methods(ClassPid) ->
-    maps:keys(local_class_methods_map(ClassPid)).
+    beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid).
 
--doc "Get the full local class-side methods map (selector => info).".
--spec local_class_methods_map(pid()) -> #{selector() => map()}.
-local_class_methods_map(ClassPid) ->
-    gen_server:call(ClassPid, get_local_class_methods).
-
--doc "Get local instance-side method selectors (not inherited).".
+-doc "Get local instance-side method selectors (not inherited), from the class row.".
 -spec local_instance_methods(pid()) -> [selector()].
 local_instance_methods(ClassPid) ->
-    {ok, InstanceMethods} = gen_server:call(ClassPid, get_instance_methods),
-    maps:keys(InstanceMethods).
+    beamtalk_object_class_read:instance_methods_safe(ClassPid).
 
--doc "Get the superclass name.".
+-doc "Get the superclass name, from the class row.".
 -spec superclass(pid()) -> class_name() | none.
 superclass(ClassPid) ->
-    gen_server:call(ClassPid, superclass).
+    beamtalk_object_class_read:superclass_safe(ClassPid).
 
 -doc """
 Get the class name.
@@ -340,22 +334,21 @@ class_name(ClassPid) ->
     gen_server:call(ClassPid, class_name).
 
 -doc """
-Get the module name.
+Get the module name, from the class row (`undefined` for a class with none).
 
-If called from within the class gen_server itself (self-call), read
-from the process dictionary instead of gen_server:call to avoid calling_self.
+Exits `noproc` for a class with no row (a removed class), the contract
+`module_name_safe/1`'s doc describes.
 """.
 -spec module_name(pid()) -> atom().
-module_name(ClassPid) when ClassPid =:= self() ->
-    get(beamtalk_class_module);
 module_name(ClassPid) ->
-    gen_server:call(ClassPid, module_name).
+    beamtalk_object_class_read:module_safe(ClassPid).
 
 -doc """
 Get the module name, preferring a deadlock-safe metadata lookup.
 
-`module_name/1`'s `gen_server:call(ClassPid, module_name)` only guards the
-*direct* self-call case (`ClassPid =:= self()`). It deadlocks when
+A class process serves no `module_name` call (BT-6240); the module is a fact of
+the class row. Before that, a `gen_server:call(ClassPid, module_name)` only
+guarded the *direct* self-call case (`ClassPid =:= self()`) and deadlocked when
 called from a process that `ClassPid` is itself synchronously blocked
 waiting on — e.g. a block that ADR 0109 runs in a foreign class's process,
 where that foreign process was invoked by `ClassPid`'s own process (the
@@ -366,16 +359,11 @@ This resolves the module via `beamtalk_class_registry:class_name_for_pid/1`
 `beamtalk_class_metadata:lookup_module/1` (same table, populated
 unconditionally alongside a class's own identity at init/reload) — no
 message send anywhere in the common case, so no cycle to deadlock on.
-Falls back to `module_name/1`'s gen_server call only if either lookup
-misses, which should not happen for a live, instantiable class.
+A pid with no row exits `noproc` (`beamtalk_object_class_read:read_published/3`).
 
-Prefer this over `module_name/1` at any call site reachable from inside a
-block (ADR 0109) or otherwise not provably running on the class's own
-"direct caller" path.
-
-Caveat: callers that rely on `module_name/1`'s `gen_server:call` raising
-`noproc`/`timeout` to detect a dead class process should keep using
-`module_name/1`, or double-check their assumption. This function never
+`module_name/1` is the same row read, so the two differ only in the self-call
+case. Callers that rely on an exit to detect a dead class process
+should double-check their assumption: this function never
 raises on a dead process — `beamtalk_class_pids`' reverse index is
 deliberately kept for a process killed via an untrappable `kill` (it skips
 `terminate/2`, so the ETS rows this function reads survive "for auto-restart
@@ -384,17 +372,11 @@ instead of signalling death. The same holds for a callback-exception crash
 (BT-4622): `terminate/2` keeps the rows of a crashed class for restart. A
 deliberate stop (`gen_server:stop`, supervisor shutdown) still runs
 `terminate/2`'s removal teardown first, which clears both ETS rows, so this
-function correctly falls back to `module_name/1` and preserves the noproc/timeout contract in that case.
+function then exits `noproc`, the contract a removed class has always had.
 """.
 -spec module_name_safe(pid()) -> atom().
-module_name_safe(ClassPid) when ClassPid =:= self() ->
-    get(beamtalk_class_module);
 module_name_safe(ClassPid) ->
-    beamtalk_object_class_read:read_published(
-        ClassPid,
-        fun beamtalk_class_metadata:lookup_module/1,
-        fun() -> module_name(ClassPid) end
-    ).
+    module_name(ClassPid).
 
 -doc """
 Send a message to a class object synchronously (ADR 0013 Phase 1).
@@ -498,11 +480,11 @@ method(ClassRef, Selector) ->
     beamtalk_method_resolver:resolve(ClassRef, Selector).
 
 -doc """
-Check if a class is internal (ADR 0071). Message-free; see `class_flag/3`.
+Check if a class is internal (ADR 0071). Message-free; see `class_flag/2`.
 """.
 -spec is_internal(pid()) -> boolean().
 is_internal(ClassPid) ->
-    class_flag(ClassPid, is_internal, is_internal).
+    class_flag(ClassPid, is_internal).
 
 -doc """
 Check if a class has a method (does not walk hierarchy).
@@ -605,23 +587,11 @@ probe_local_method(ClassPid, Selector, EnsureLoaded, ResolveFun) ->
 %% `Selector`? Answered from the published selector list (BT-3826): the old
 %% `gen_server:call(ClassPid, {method, Selector})` made every dispatch-chain
 %% probe a blocking call into the probed class, which a class handler running
-%% `Foo canUnderstand:` / protocol conformance must not do. The call remains
-%% only for a pid with no published row (remote pid, unpublished class).
+%% `Foo canUnderstand:` / protocol conformance must not do. The class process no
+%% longer serves that call (BT-6240); a pid with no row exits `noproc`.
 -spec local_method_defined(pid(), selector()) -> boolean().
 local_method_defined(ClassPid, Selector) ->
-    case beamtalk_object_class_read:reflection_class_name(ClassPid) of
-        {ok, ClassName} ->
-            case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
-                {ok, Selectors} -> lists:member(Selector, Selectors);
-                not_found -> local_method_defined_by_call(ClassPid, Selector)
-            end;
-        not_found ->
-            local_method_defined_by_call(ClassPid, Selector)
-    end.
-
--spec local_method_defined_by_call(pid(), selector()) -> boolean().
-local_method_defined_by_call(ClassPid, Selector) ->
-    gen_server:call(ClassPid, {method, Selector}) =/= nil.
+    lists:member(Selector, beamtalk_object_class_read:instance_methods_safe(ClassPid)).
 
 -doc """
 Remove a class-side runtime fun (a ClassBuilder `classMethods:` fun, BT-4438).
@@ -634,44 +604,38 @@ this class.
 remove_class_method(ClassPid, Selector) ->
     gen_server:call(ClassPid, {remove_class_method, Selector}).
 
--doc "Get instance variable names.".
+-doc "Get instance variable names, from the class row.".
 -spec instance_variables(pid()) -> [atom()].
 instance_variables(ClassPid) ->
-    gen_server:call(ClassPid, instance_variables).
+    beamtalk_object_class_read:instance_variables_safe(ClassPid).
 
--doc "Check if a class is sealed (cannot be subclassed). Message-free; see `class_flag/3`.".
+-doc "Check if a class is sealed (cannot be subclassed). Message-free; see `class_flag/2`.".
 -spec is_sealed(pid()) -> boolean().
 is_sealed(ClassPid) ->
-    class_flag(ClassPid, is_sealed, is_sealed).
+    class_flag(ClassPid, is_sealed).
 
 -doc """
 Return the class's declared shape version (ADR 0123 §1) — the compiled
 `shapeVersion: N` header clause or the `ClassBuilder shapeVersion:` builder
 keyword, default `1`. Backs `Behaviour >> shapeVersion`
 (`beamtalk_behaviour_intrinsics:classShapeVersion/1`), which runs in the class
-process, so this is message-free; see `class_flag/3`.
+process, so this is message-free; see `class_flag/2`.
 """.
 -spec shape_version(pid()) -> pos_integer().
 shape_version(ClassPid) ->
-    class_flag(ClassPid, shape_version, shape_version).
+    class_flag(ClassPid, shape_version).
 
--doc "Check if a class is typed (all fields and methods require type annotations). Message-free; see `class_flag/3`.".
+-doc "Check if a class is typed (all fields and methods require type annotations). Message-free; see `class_flag/2`.".
 -spec is_typed(pid()) -> boolean().
 is_typed(ClassPid) ->
-    class_flag(ClassPid, is_typed, is_typed).
+    class_flag(ClassPid, is_typed).
 
--doc "Check if a class is abstract (cannot be instantiated). Message-free; see `class_flag/3`.".
+-doc "Check if a class is abstract (cannot be instantiated). Message-free; see `class_flag/2`.".
 -spec is_abstract(pid()) -> boolean().
 is_abstract(ClassPid) ->
-    case beamtalk_object_class_read:reflection_class_name(ClassPid) of
-        {ok, ClassName} ->
-            case beamtalk_class_metadata:lookup_is_abstract(ClassName) of
-                {ok, IsAbstract} -> IsAbstract;
-                not_found -> gen_server:call(ClassPid, is_abstract)
-            end;
-        not_found ->
-            gen_server:call(ClassPid, is_abstract)
-    end.
+    beamtalk_object_class_read:read_published(
+        ClassPid, fun beamtalk_class_metadata:lookup_is_abstract/1, is_abstract
+    ).
 
 -doc """
 Check if a class can be instantiated via new/new:. Returns false for actors
@@ -689,23 +653,17 @@ is_constructible(ClassPid) ->
         ).
 
 -doc """
-Read a class flag from the metadata row its owner publishes (`beamtalk_class_publish:publish_class/3`),
-falling back to `gen_server:call(ClassPid, CallMsg)` only when there is no row to
-read -- a remote pid (the node-local ETS cannot name it; the cross-node call path is
-unchanged) or a class that has not published yet. A class process never makes a
+Read a class flag from the metadata row its owner publishes (`beamtalk_class_publish:publish_class/4`).
+
+The row is the only store for the flag (BT-6240): a pid with no row exits `noproc`
+(`beamtalk_object_class_read:read_published/3`). A class process never makes a
 blocking call into another class process while handling a call (BT-3820/BT-3832).
 """.
--spec class_flag(pid(), is_sealed | is_typed | is_internal | shape_version, atom()) -> term().
-class_flag(ClassPid, Flag, CallMsg) ->
-    case beamtalk_object_class_read:reflection_class_name(ClassPid) of
-        {ok, ClassName} ->
-            case beamtalk_class_metadata:lookup_flag(ClassName, Flag) of
-                {ok, Value} -> Value;
-                not_found -> gen_server:call(ClassPid, CallMsg)
-            end;
-        not_found ->
-            gen_server:call(ClassPid, CallMsg)
-    end.
+-spec class_flag(pid(), is_sealed | is_typed | is_internal | shape_version) -> term().
+class_flag(ClassPid, Flag) ->
+    beamtalk_object_class_read:read_published(
+        ClassPid, fun(ClassName) -> beamtalk_class_metadata:lookup_flag(ClassName, Flag) end, Flag
+    ).
 
 %%====================================================================
 %% gen_server callbacks
@@ -728,14 +686,20 @@ init({ClassName, ClassInfo}) ->
     %% finds the class by pid or by enumeration can see it without a row. (The
     %% gen_server's own registered name exists from before `init/1`; a reader
     %% that resolves it early gets `not_found` from the row lookups, the same as
-    %% for a class that does not exist yet, and falls back to a call that waits
-    %% for `init/1` to return.)
-    publish_init_identity(ClassName, Module, Superclass, IsAbstract, InstanceMethods, State, Meta),
+    %% for a class that does not exist yet, and waits for `init/1` to return
+    %% before reading again: `beamtalk_object_class_read:read_published/3`.)
+    publish_init_identity(
+        ClassName,
+        Module,
+        Superclass,
+        IsAbstract,
+        InstanceMethods,
+        State,
+        Meta,
+        maps:get(is_constructible, ClassInfo, undefined)
+    ),
     register_class_indexes(ClassName, Meta),
     publish_init_state(State, ClassInfo, Meta),
-    ok = beamtalk_class_metadata:put_is_constructible(
-        ClassName, maps:get(is_constructible, ClassInfo, undefined)
-    ),
     {ok, State}.
 
 %% Create the shared registry tables (idempotent).
@@ -852,14 +816,25 @@ is_internal_from(Meta, ClassInfo, Default) ->
 %% here after a crash: `beamtalk_class_registry:restart_class/1` removes it
 %% instead (BT-4646).
 -spec publish_init_identity(
-    class_name(), atom(), class_name() | none, boolean(), map(), #class_state{}, map()
+    class_name(),
+    atom(),
+    class_name() | none,
+    boolean(),
+    map(),
+    #class_state{},
+    map(),
+    boolean() | undefined
 ) -> ok.
-publish_init_identity(ClassName, Module, Superclass, IsAbstract, InstanceMethods, State, Meta) ->
+publish_init_identity(
+    ClassName, Module, Superclass, IsAbstract, InstanceMethods, State, Meta, ExplicitConstructible
+) ->
     put(beamtalk_class_name, ClassName),
     beamtalk_class_publish:cache_identity(Module, Superclass, IsAbstract),
     put(beamtalk_class_field_defaults, State#class_state.field_defaults),
     put(beamtalk_class_instance_methods, InstanceMethods),
-    beamtalk_class_publish:publish_class(create, reflection_view(State), Meta).
+    beamtalk_class_publish:publish_class(
+        create, reflection_view(State), Meta, ExplicitConstructible
+    ).
 
 %% Record this class in the registry's reverse and index tables and tell the
 %% compiler server about it.
@@ -933,47 +908,12 @@ handle_call({new, Args}, _From, #class_state{name = ClassName, is_abstract = tru
     {reply, {error, beamtalk_class_instantiation:abstract_class_error(ClassName, Selector)}, State};
 handle_call({new, Args}, _From, State) ->
     call_new(Args, State);
-%% ADR 0032 Phase 1: Returns local (non-inherited) method selectors only.
-%% Full hierarchy walk is done by Behaviour.methods in Phase 2.
-handle_call(methods, _From, #class_state{instance_methods = Methods} = State) ->
-    {reply, maps:keys(Methods), State};
-handle_call(superclass, _From, #class_state{superclass = Super} = State) ->
-    {reply, Super, State};
 handle_call(class_name, _From, #class_state{name = Name} = State) ->
     {reply, Name, State};
-handle_call(module_name, _From, #class_state{module = Module} = State) ->
-    {reply, Module, State};
 %% ADR 0114: see rename/2's doc — the dynamic-class in-place
 %% identity move `classRenameTo` calls when there is no source to recompile.
 handle_call({rename_class, NewName}, _From, State) ->
     call_rename_class(NewName, State);
-handle_call(
-    {method, Selector},
-    _From,
-    #class_state{name = ClassName} = State
-) ->
-    {reply, state_compiled_method(ClassName, instance, Selector, State), State};
-%% Return CompiledMethod-like map for class-side methods.
-%% Walks superclass chain for inherited class methods (mirrors dispatch behaviour).
-%% Populate __source__ from class_method_source so that
-%% SystemNavigation source-text scanners (sendersOf:, referencesTo:,
-%% methodsMatching:) can walk class-side method bodies. Empty binary when no
-%% source has been registered (e.g. dynamic methods, primitives).
-handle_call(
-    {class_method, Selector},
-    _From,
-    #class_state{name = ClassName, superclass = Superclass} = State
-) ->
-    Result =
-        case state_compiled_method(ClassName, class, Selector, State) of
-            nil ->
-                %% Not found locally -- walk the superclass chain through the
-                %% published records (no call into another class process).
-                find_inherited_class_method(Selector, Superclass);
-            Method ->
-                Method
-        end,
-    {reply, Result, State};
 %% BT-4438: remove a class-side runtime fun (a ClassBuilder `classMethods:`
 %% fun). The selector is dropped, so dispatch falls through to an inherited
 %% method or DNU.
@@ -989,30 +929,6 @@ handle_call({remove_class_method, Selector}, _From, #class_state{name = ClassNam
 %% ADR 0032 Phase 1: No flattened tables to rebuild or invalidate.
 handle_call({update_class, ClassInfo}, _From, State) ->
     call_update_class(ClassInfo, State);
-handle_call(instance_variables, _From, #class_state{fields = IVars} = State) ->
-    {reply, IVars, State};
-%% Expose field defaults so the generic instantiation path can read a
-%% module-less superclass's defaults when building an inherited instance map.
-handle_call(field_defaults, _From, #class_state{field_defaults = Defaults} = State) ->
-    {reply, Defaults, State};
-handle_call(is_sealed, _From, #class_state{is_sealed = Sealed} = State) ->
-    {reply, Sealed, State};
-handle_call(shape_version, _From, #class_state{shape_version = ShapeVersion} = State) ->
-    {reply, ShapeVersion, State};
-handle_call(is_typed, _From, #class_state{is_typed = Typed} = State) ->
-    {reply, Typed, State};
-handle_call(is_internal, _From, #class_state{is_internal = Internal} = State) ->
-    {reply, Internal, State};
-handle_call(is_abstract, _From, #class_state{is_abstract = Abstract} = State) ->
-    {reply, Abstract, State};
-%% ADR 0032 Phase 1: Returns local methods for chain walk queries.
-handle_call(get_local_class_methods, _From, #class_state{class_methods = ClassMethods} = State) ->
-    {reply, ClassMethods, State};
-handle_call(get_instance_methods, _From, #class_state{instance_methods = InstanceMethods} = State) ->
-    {reply, {ok, InstanceMethods}, State};
-%% ADR 0033: Runtime-embedded documentation — class doc accessors.
-handle_call(get_doc, _From, #class_state{doc = Doc} = State) ->
-    {reply, Doc, State};
 handle_call({set_doc, DocBinary}, _From, State) ->
     %% BT-4262: `doc` reads the published copy. BT-5938: whole-row publish.
     NewState = State#class_state{doc = DocBinary},
@@ -1090,9 +1006,9 @@ call_rename_class(
             beamtalk_class_publish:publish_class(
                 create,
                 reflection_view(State#class_state{name = NewName}),
-                renamed_class_meta(Facts)
+                renamed_class_meta(Facts),
+                ExplicitConstructible
             ),
-            ok = beamtalk_class_metadata:put_is_constructible(NewName, ExplicitConstructible),
             beamtalk_class_registry:record_class_pid(self(), NewName),
             %% BT-4552: kept dead incarnations follow the rename, so a class
             %% object taken before both recovers to this class, and none is
@@ -1118,7 +1034,7 @@ call_rename_class(
             {reply, {error, {already_registered, NewName}}, State}
     end.
 
-%% The `Meta` shape `publish_class/3` reads, rebuilt from the facts a rename
+%% The `Meta` shape `publish_class/4` reads, rebuilt from the facts a rename
 %% carried over from the old row.
 -spec renamed_class_meta(#{atom() => term()}) -> map().
 renamed_class_meta(Facts) ->
@@ -1427,21 +1343,6 @@ dispatch_caller_pid() ->
     end.
 
 -doc """
-Walk superclass chain to find an inherited class method.
-Returns a CompiledMethod-like map or nil if not found.
-Each hop reads the superclass's published method records from ETS
-(`published_compiled_method/3`) instead of a `gen_server:call` into its process
-(BT-3832): a class process never makes a blocking call into another class
-process while handling a call. A cyclic hierarchy is cut off by the
-`?MAX_HIERARCHY_DEPTH` guard.
-""".
--spec find_inherited_class_method(atom(), atom() | none) -> map() | nil.
-find_inherited_class_method(_Selector, none) ->
-    nil;
-find_inherited_class_method(Selector, SuperName) ->
-    beamtalk_object_class_read:published_compiled_method(SuperName, class, Selector).
-
--doc """
 Whether an ADR 0084 runtime class-method fun of `ClassName` answers the
 constructor `Selector` (`new` or `new:`) (BT-4409). The `{new, _}` handler then
 runs it like any other class method (`handle_class_method_call/5`) instead of
@@ -1569,26 +1470,6 @@ reflection_view(#class_state{} = S) ->
         class_method_signatures => S#class_state.class_method_signatures,
         class_method_docs => S#class_state.class_method_docs
     }.
-
-%% `CompiledMethod` for `Selector` in this class's own state (no chain walk), or `nil`.
--spec state_compiled_method(class_name(), instance | class, selector(), #class_state{}) ->
-    map() | 'nil'.
-state_compiled_method(ClassName, Side, Selector, State) ->
-    Methods =
-        case Side of
-            instance -> State#class_state.instance_methods;
-            class -> State#class_state.class_methods
-        end,
-    case Methods of
-        #{Selector := Info} ->
-            #{source := Source, signature := Sig, doc := Doc} =
-                beamtalk_class_publish:method_record(Side, Selector, Info, reflection_view(State)),
-            beamtalk_object_class_read:compiled_method_map(
-                ClassName, Side, Selector, Info, Source, Sig, Doc
-            );
-        _ ->
-            nil
-    end.
 
 -doc """
 BT-4438: remove the class-side runtime fun for `Selector`, which the caller
@@ -1722,10 +1603,10 @@ apply_class_info(State, ClassInfo) ->
     %% the per-method records, and erases the derived direct-call flag of this
     %% class and every descendant once the row is visible (ADR 0142 §2, BT-4299,
     %% BT-4301: that flag folds in the published superclass links).
-    beamtalk_class_publish:publish_class(reload, reflection_view(NewState), Meta),
-    %% Disk wins: a reload that carries no explicit `isConstructible:` clears it.
-    ok = beamtalk_class_metadata:put_is_constructible(
-        NewState#class_state.name, maps:get(is_constructible, ClassInfo, undefined)
+    %% Disk wins: a reload that carries no explicit `isConstructible:` clears it
+    %% (the value rides in the same insert).
+    beamtalk_class_publish:publish_class(
+        reload, reflection_view(NewState), Meta, maps:get(is_constructible, ClassInfo, undefined)
     ),
     %% BT-4126: the publish above re-bakes only this class's own row; say so when
     %% the reload leaves descendants' baked `direct_constructors` behind their

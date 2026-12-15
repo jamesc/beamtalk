@@ -865,7 +865,9 @@ current_module_of(ClassName) ->
 stored_method_source(ClassName, Selector) ->
     Pid = beamtalk_class_registry:whereis_class(ClassName),
     ?assert(is_pid(Pid)),
-    #{'__source__' := Src} = gen_server:call(Pid, {method, Selector}, 5000),
+    #{'__source__' := Src} = beamtalk_object_class_read:compiled_method_safe(
+        Pid, instance, Selector
+    ),
     Src.
 
 t_install_method_keeps_package_and_source(_Proj) ->
@@ -1159,7 +1161,11 @@ t_install_method_concurrent_writers(_Proj) ->
     NotLive = [
         Sel
      || {Sel, _} <- Results,
-        not is_map(gen_server:call(Pid, {method, binary_to_atom(Sel, utf8)}, 5000))
+        not is_map(
+            beamtalk_object_class_read:compiled_method_safe(
+                Pid, instance, binary_to_atom(Sel, utf8)
+            )
+        )
     ],
     ?assertEqual([], NotLive).
 
@@ -1710,7 +1716,7 @@ assert_has_method(ClassAtom, ClassBin, Selector) ->
     Source = unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(ClassBin)),
     ?assertNotEqual(nomatch, binary:match(Source, <<(atom_to_binary(Selector))/binary, " ">>)),
     Pid = beamtalk_class_registry:whereis_class(ClassAtom),
-    ?assert(is_map(gen_server:call(Pid, {method, Selector}, 5000))).
+    ?assert(is_map(beamtalk_object_class_read:compiled_method_safe(Pid, instance, Selector))).
 
 %% Run `First` until it calls `GateMod:GateFun` (its first call of it), park it
 %% there, then run `Second` until it either finishes or waits for class `Key`'s

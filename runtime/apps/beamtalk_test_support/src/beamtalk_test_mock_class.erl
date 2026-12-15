@@ -20,34 +20,36 @@ spawn(Name, ClassMethods, InstanceMethods) ->
     Pid = spawn(fun() ->
         erlang:register(RegName, self()),
         Self ! registered,
-        mock_class_loop(InstanceMethods, ClassMethods)
+        mock_class_loop()
     end),
     receive
         registered -> ok
     after 1000 ->
         error({mock_class_register_timeout, Name})
     end,
+    %% The class row is the only store readers consult (BT-6240): publish the
+    %% mock's selectors there, and record the pid so a reader holding it finds the row.
+    ok = beamtalk_test_class_row:insert(Name, ?MODULE, maps:keys(ClassMethods), none, undefined),
+    ok = beamtalk_test_class_row:put_reflection(Name, #{
+        instance_methods => InstanceMethods,
+        instance_variables => [],
+        method_return_types => #{},
+        class_method_return_types => #{}
+    }),
+    beamtalk_class_registry:record_class_pid(Pid, Name),
     Pid.
 
-mock_class_loop(InstanceMethods, ClassMethods) ->
+mock_class_loop() ->
     receive
-        {'$gen_call', From, methods} ->
-            gen_server:reply(From, InstanceMethods),
-            mock_class_loop(InstanceMethods, ClassMethods);
-        {'$gen_call', From, superclass} ->
-            gen_server:reply(From, none),
-            mock_class_loop(InstanceMethods, ClassMethods);
-        {'$gen_call', From, get_local_class_methods} ->
-            gen_server:reply(From, ClassMethods),
-            mock_class_loop(InstanceMethods, ClassMethods);
         stop ->
             ok;
         _ ->
-            mock_class_loop(InstanceMethods, ClassMethods)
+            mock_class_loop()
     end.
 
 cleanup(Name, Pid) ->
     beamtalk_test_class_row:delete(Name),
+    beamtalk_class_registry:forget_class_pids(Pid, Name),
     RegName = beamtalk_class_registry:registry_name(Name),
     (try
         erlang:unregister(RegName)
@@ -65,7 +67,7 @@ spawn_with_return_types(Name, InstanceReturnTypes, ClassReturnTypes) ->
     Pid = spawn(fun() ->
         erlang:register(RegName, self()),
         Self ! registered,
-        mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes)
+        mock_class_with_return_types_loop()
     end),
     receive
         registered -> ok
@@ -87,18 +89,13 @@ spawn_with_return_types(Name, InstanceReturnTypes, ClassReturnTypes) ->
         method_return_types => InstanceReturnTypes,
         class_method_return_types => ClassReturnTypes
     }),
+    beamtalk_class_registry:record_class_pid(Pid, Name),
     Pid.
 
-mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes) ->
+mock_class_with_return_types_loop() ->
     receive
-        {'$gen_call', From, superclass} ->
-            gen_server:reply(From, none),
-            mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes);
-        {'$gen_call', From, methods} ->
-            gen_server:reply(From, maps:keys(InstanceReturnTypes)),
-            mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes);
         stop ->
             ok;
         _ ->
-            mock_class_with_return_types_loop(InstanceReturnTypes, ClassReturnTypes)
+            mock_class_with_return_types_loop()
     end.

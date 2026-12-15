@@ -777,7 +777,9 @@ value_synthetic_accessor_docs_test_() ->
             beamtalk_test_boot:wait_for_class('ChangeEntry', 50),
             ClassPid = beamtalk_class_registry:whereis_class('ChangeEntry'),
             ?assert(is_pid(ClassPid)),
-            Method = gen_server:call(ClassPid, {method, 'withSeq:'}, 5000),
+            Method = beamtalk_object_class_read:compiled_method_safe(
+                ClassPid, instance, 'withSeq:'
+            ),
             ?assert(is_map(Method)),
             Sig = maps:get('__signature__', Method, nil),
             Doc = maps:get('__doc__', Method, nil),
@@ -804,7 +806,7 @@ value_synthetic_accessor_docs_test_() ->
         {"auto getter (clean) carries a synthetic signature from its slot type", fun() ->
             beamtalk_test_boot:wait_for_class('ChangeEntry', 50),
             ClassPid = beamtalk_class_registry:whereis_class('ChangeEntry'),
-            Method = gen_server:call(ClassPid, {method, clean}, 5000),
+            Method = beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, clean),
             ?assert(is_map(Method)),
             ?assertEqual(
                 <<"clean -> Boolean">>, maps:get('__signature__', Method, nil)

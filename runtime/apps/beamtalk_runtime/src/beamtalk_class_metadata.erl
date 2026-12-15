@@ -276,7 +276,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% `chain_has_user_new0/1` reads as "no user `new`" (today's behaviour).
     defines_user_class_new0 :: boolean() | undefined,
     %% The explicit `ClassBuilder isConstructible:` value, `undefined` when the
-    %% builder set none (BT-6237). Written only by `put_is_constructible/2`.
+    %% builder set none (BT-6237). Written by `publish/3` with the rest of the row
+    %% (BT-6240) and by `put_is_constructible/2`.
     is_constructible :: boolean() | undefined,
     %% ADR 0142 §1 rule 3 (BT-4299): `process_bound_class_selectors` from the
     %% compiled module's `__beamtalk_meta/0`, the class-side selectors that
@@ -355,6 +356,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     caller_safe_primitives := #{selector() => atom()},
     doc := term(),
     field_defaults := map(),
+    %% The explicit `ClassBuilder isConstructible:` value, `undefined` when none.
+    is_constructible := boolean() | undefined,
     %% The native backing module (ADR 0056), or `none`.
     backing_module := atom(),
     method_records := #{side() => #{selector() => method_record()}},
@@ -689,7 +692,8 @@ publish_row(Name, Mode, Facts, HasFuns) ->
             process_bound_selectors = maps:get(process_bound_selectors, Facts),
             constant_class_methods = maps:get(constant_class_methods, Facts),
             caller_safe_primitives = maps:get(caller_safe_primitives, Facts),
-            field_defaults = maps:get(field_defaults, Facts)
+            field_defaults = maps:get(field_defaults, Facts),
+            is_constructible = maps:get(is_constructible, Facts)
         },
         Facts,
         HasFuns

@@ -339,9 +339,9 @@ class_class_test_() ->
             end)
         end),
         %%% ============================================================================
-        %%% metaclassSuperclass/1 — via gen_server:call(Pid, superclass)
+        %%% metaclassSuperclass/1 — via beamtalk_object_class_read:superclass_safe(Pid)
         %%% ============================================================================
-        %% metaclassSuperclass/1 now calls gen_server:call(Pid, superclass)
+        %% metaclassSuperclass/1 now calls beamtalk_object_class_read:superclass_safe(Pid)
         %% directly (apply_class_info/2 ensures the gen_server always holds the correct superclass).
         ?_test(begin
             {ClassObj, Pid} = register_class('BT1169BiSuperclassNoMeta', #{}, #{}),

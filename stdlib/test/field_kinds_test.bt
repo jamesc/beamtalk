@@ -41,8 +41,8 @@ TestCase subclass: FieldKindsTest
   // A ClassBuilder-built class carries no static `__beamtalk_meta/0` at all
   // — every field it reports answers `#eager` (ClassBuilder has no
   // `late`-slot concept), via `classFieldKinds/1`'s `not_available`
-  // fallback onto the same `gen_server:call(ClassPid, instance_variables)`
-  // path `classFieldNames/1` already uses for dynamic classes.
+  // fallback onto the same class-row read (`instance_variables_safe`)
+  // that `classFieldNames/1` already uses for dynamic classes.
   testClassBuilderClassAnswersEagerForEveryField =>
     Object classBuilder name: #BT3550FieldKindsFallback;
       superclass: Object;

@@ -3811,12 +3811,7 @@ init(_) ->
 bt4657_wait() ->
     receive
         stop ->
-            ok;
-        %% BT-4664: a fake class process answers the hierarchy walk's
-        %% `superclass` call as a root class.
-        {'$gen_call', From, superclass} ->
-            gen_server:reply(From, none),
-            bt4657_wait()
+            ok
     end.
 
 pid_class_name_native_backing_module_test() ->
@@ -3835,6 +3830,12 @@ pid_class_name_native_backing_module_test() ->
     OtherPid = spawn(fun bt4657_wait/0),
     register(beamtalk_class_registry_name(Live), LivePid),
     register(beamtalk_class_registry_name(Other), OtherPid),
+    %% BT-4664: a fake class is a root class in the hierarchy walk: its row says
+    %% so, and its pid is recorded, the only stores readers consult (BT-6240).
+    ok = beamtalk_test_class_row:insert(Live, undefined, [], none, false),
+    ok = beamtalk_test_class_row:insert(Other, undefined, [], none, false),
+    beamtalk_class_registry:record_class_pid(LivePid, Live),
+    beamtalk_class_registry:record_class_pid(OtherPid, Other),
     try
         %% A stale row (class process gone) is ignored.
         ok = beamtalk_test_class_row:put_backing_module(Stale, Backing),
@@ -3872,6 +3873,8 @@ pid_class_name_native_backing_module_test() ->
         ets:match_delete(beamtalk_backing_module_index, {Backing, '_', '_'}),
         unregister(beamtalk_class_registry_name(Live)),
         unregister(beamtalk_class_registry_name(Other)),
+        beamtalk_class_registry:forget_class_pids(LivePid, Live),
+        beamtalk_class_registry:forget_class_pids(OtherPid, Other),
         Pid ! stop,
         Helper ! stop,
         LivePid ! stop,
