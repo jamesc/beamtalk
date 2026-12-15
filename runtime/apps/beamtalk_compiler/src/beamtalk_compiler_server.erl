@@ -66,6 +66,7 @@ to avoid temp files on disk.
     reindent_method_source/2,
     complete_method_source/2,
     find_selector_send_spans/3,
+    hover_ls_send/3,
     find_class_reference_spans/2,
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
@@ -104,6 +105,7 @@ to avoid temp files on disk.
     {resolve_method_span, 5},
     {resolve_class_span, 3},
     {find_selector_send_spans, 4},
+    {hover_ls_send, 4},
     {find_class_reference_spans, 3},
     {find_definition_selector_spans, 6},
     {categorize_methods, 3},
@@ -688,6 +690,20 @@ match's keyword arity mismatched); transport failures return
 find_selector_send_spans(MethodSource, OldSelector, NewSelector) ->
     safe_call(
         {port_call, find_selector_send_spans, [MethodSource, OldSelector, NewSelector]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The keyword send under an editor hover, scanned with the Rust lexer (BT-6287
+spike) — see `beamtalk_compiler_port:hover_ls_send/4'.
+""".
+-spec hover_ls_send(binary(), binary(), binary()) ->
+    {ok, {send, binary(), binary()} | none | not_keyword} | {error, atom(), binary()}.
+hover_ls_send(Before, Code, Suffix) ->
+    safe_call(
+        {port_call, hover_ls_send, [Before, Code, Suffix]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

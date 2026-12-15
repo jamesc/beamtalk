@@ -50,6 +50,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     reindent_method_source/2,
     complete_method_source/2,
     find_selector_send_spans/3,
+    hover_ls_send/3,
     find_class_reference_spans/2,
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
@@ -483,6 +484,12 @@ computable" — never blocks or undoes anything, since nothing here writes.
     | {error, atom(), binary()}.
 resolve_class_span(Source, ClassName) ->
     beamtalk_compiler_server:resolve_class_span(Source, ClassName).
+
+-doc "The keyword send under an editor hover, via the language service (BT-6287 spike).".
+-spec hover_ls_send(binary(), binary(), binary()) ->
+    {ok, {send, binary(), binary()} | none | not_keyword} | {error, atom(), binary()}.
+hover_ls_send(Before, Code, Suffix) ->
+    beamtalk_compiler_server:hover_ls_send(Before, Code, Suffix).
 
 -doc """
 Resolve the exact byte span(s) of every self/super-directed send of

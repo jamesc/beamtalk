@@ -37,6 +37,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     reindent_method_source/3,
     complete_method_source/3,
     find_selector_send_spans/4,
+    hover_ls_send/4,
     find_class_reference_spans/3,
     find_definition_selector_spans/6,
     build_class_module_index_in_source/4,
@@ -761,6 +762,37 @@ find_selector_send_spans(_Port, _MethodSource, _OldSelector, _NewSelector) ->
         "old_selector/new_selector must be atom or binary"
     >>}.
 
+-doc """
+The keyword send under an editor hover (BT-6287 spike), answered by the language service
+lexer. `Before', `Code' and `Suffix' are the text before the hovered token,
+the token, and the text after it. Returns `{ok, {send, Receiver, Selector}}',
+`{ok, none}' (a hovered `...:' that resolves to no send) or
+`{ok, not_keyword}'; transport failures return `{error, Kind, Message}'.
+""".
+-spec hover_ls_send(port(), binary(), binary(), binary()) ->
+    {ok, {send, binary(), binary()} | none | not_keyword} | {error, atom(), binary()}.
+hover_ls_send(Port, Before, Code, Suffix) when
+    is_binary(Before), is_binary(Code), is_binary(Suffix)
+->
+    Request = #{command => hover_ls_send, before => Before, code => Code, suffix => Suffix},
+    port_roundtrip(
+        Port,
+        Request,
+        hover_ls_send,
+        ?PORT_TIMEOUT_MS,
+        fun
+            (#{status := ok, result := ok, receiver := R, selector := S}) ->
+                {ok, {send, R, S}};
+            (#{status := ok, result := Result}) when Result =:= none; Result =:= not_keyword ->
+                {ok, Result};
+            (Other) ->
+                unexpected_port_response("Unexpected hover-keyword-send response", Other)
+        end,
+        port
+    );
+hover_ls_send(_Port, _Before, _Code, _Suffix) ->
+    {error, bad_argument, <<"hover_ls_send: before, code and suffix must be binaries">>}.
+
 -spec handle_selector_send_spans_response(map()) ->
     {ok, [[#{start := non_neg_integer(), 'end' := non_neg_integer(), new_text := binary()}]]}
     | {error, atom(), binary()}.
@@ -1302,6 +1334,7 @@ reply_atoms() ->
         new_text,
         none,
         not_found,
+        not_keyword,
         occurrences,
         ok,
         other,
@@ -1311,9 +1344,11 @@ reply_atoms() ->
         protocol_definition,
         protocols,
         reason,
+        receiver,
         recv,
         referenced_aliases,
         reserved_test_directory,
+        result,
         return_type,
         selector,
         selector_not_found,

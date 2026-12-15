@@ -524,6 +524,11 @@ assert_command_recognized(<<"find_selector_send_spans">>) ->
         {ok, [[_ | _] | _]},
         beamtalk_compiler:find_selector_send_spans(<<"self basicNew">>, basicNew, newBasic)
     );
+assert_command_recognized(<<"hover_ls_send">>) ->
+    ?assertEqual(
+        {ok, {send, <<"d">>, <<"at:put:">>}},
+        beamtalk_compiler:hover_ls_send(<<"d at:">>, <<>>, <<" 1 put: 2">>)
+    );
 assert_command_recognized(<<"find_definition_selector_spans">>) ->
     ?assertMatch(
         {ok, [_ | _]},
