@@ -798,7 +798,7 @@
       {
         "selector": "classNamed:",
         "signature": "classNamed: className",
-        "doc": "Look up a class by name (symbol).\n\n## Examples\n```beamtalk\nBeamtalk classNamed: #Integer\n```",
+        "doc": "Look up a class by name (Symbol or String).\n\n## Examples\n```beamtalk\nBeamtalk classNamed: #Integer   // => Integer\nBeamtalk classNamed: \"Integer\"  // => Integer\n```",
         "class_side": true
       },
       {
@@ -8846,7 +8846,7 @@
       {
         "selector": "classesInPackage:",
         "signature": "classesInPackage: aPackageName",
-        "doc": "Return the class objects belonging to package `aPackageName` (ADR 0070).\n\nDelegates to `Package classes:` (which returns class-name Symbols) and\nresolves each to a class object via `findClass:`. The package argument may\nbe a Symbol or String. Raises a typed error if the package is not loaded\n(so a typo surfaces rather than silently returning `#()`); returns `#()` if\nthe package exists but is empty.\n\n## Examples\n```beamtalk\nSystemNavigation classesInPackage: #stdlib  // => #(Actor, Array, ...)\n```",
+        "doc": "Return the class objects belonging to package `aPackageName` (ADR 0070).\n\nDelegates to `Package classes:` (which returns class-name Symbols) and\nresolves each to a class object via `Beamtalk classNamed:`. The package argument may\nbe a Symbol or String. Raises a typed error if the package is not loaded\n(so a typo surfaces rather than silently returning `#()`); returns `#()` if\nthe package exists but is empty.\n\n## Examples\n```beamtalk\nSystemNavigation classesInPackage: #stdlib  // => #(Actor, Array, ...)\n```",
         "class_side": true
       },
       {
@@ -8936,7 +8936,7 @@
       {
         "selector": "appendAnnounceSitesIn:class:methodSelector:into:",
         "signature": "appendAnnounceSitesIn: methodSource class: aClass methodSelector: methodSel into: result",
-        "doc": "Append one record per resolvable announcement emission found in\n`methodSource`.\n\nInternal helper for `collectAnnounceSitesIn:into:`. Splits the per-method\nFFI call out so the surrounding `inject:into:` body stays a single\nexpression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.\n\nThe compiler hands back one `{Line, ClassNameBinary}` tuple per announce\nsite; the class-name binary is resolved to a live class via `findClass:`\n(which answers `nil` for the empty-binary \"unresolvable\" marker). A site is\nrecorded only when its argument resolves to a class that *is* an\n`Announcement` subclass — unresolvable arguments and non-announcement\nreceivers (a misclassified constructor send) are both skipped.",
+        "doc": "Append one record per resolvable announcement emission found in\n`methodSource`.\n\nInternal helper for `collectAnnounceSitesIn:into:`. Splits the per-method\nFFI call out so the surrounding `inject:into:` body stays a single\nexpression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.\n\nThe compiler hands back one `{Line, ClassNameBinary}` tuple per announce\nsite; the class-name binary is resolved to a live class via `Beamtalk classNamed:`\n(which answers `nil` for the empty-binary \"unresolvable\" marker). A site is\nrecorded only when its argument resolves to a class that *is* an\n`Announcement` subclass — unresolvable arguments and non-announcement\nreceivers (a misclassified constructor send) are both skipped.",
         "class_side": true
       },
       {
