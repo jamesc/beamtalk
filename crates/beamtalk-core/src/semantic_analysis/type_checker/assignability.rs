@@ -418,7 +418,14 @@ fn disjoint(value: &InferredType, other: &InferredType, cx: &Judge<'_>) -> bool 
         (Intersection { members, .. }, _) => members.iter().any(|m| disjoint(m, other, cx)),
         (_, Intersection { members, .. }) => members.iter().any(|m| disjoint(value, m, cx)),
         _ => match (instance_class(value), instance_class(other)) {
-            (Some(x), Some(y)) => classes_disjoint(x, y, cx.hierarchy),
+            // A protocol is a synthetic class in the hierarchy, but conformance is
+            // structural: a class and a protocol it conforms to overlap, and one
+            // it does not conform to is not provably disjoint (open world).
+            (Some(x), Some(y)) => {
+                !cx.names_protocol(x)
+                    && !cx.names_protocol(y)
+                    && classes_disjoint(x, y, cx.hierarchy)
+            }
             _ => false,
         },
     }

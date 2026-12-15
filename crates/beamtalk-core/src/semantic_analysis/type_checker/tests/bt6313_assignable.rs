@@ -376,6 +376,45 @@ mod arms {
     }
 
     #[test]
+    fn a_protocol_is_never_provably_disjoint_from_a_class() {
+        let w = world();
+        // `Stone` conforms to `Weighable`, so it is not disjoint from it and
+        // does not fit `Object \ Weighable`.
+        let not_weighable = difference(&w, "Object", "Weighable");
+        assert!(!fits(
+            &w,
+            &InferredType::known("Stone"),
+            &not_weighable,
+            Mode::Lenient
+        ));
+        // A class that does not conform is not provably disjoint either.
+        assert!(!fits(
+            &w,
+            &InferredType::known("Dog"),
+            &not_weighable,
+            Mode::Lenient
+        ));
+    }
+
+    #[test]
+    fn deliberate_gaps_pinned_for_the_caller_migration() {
+        let w = world();
+        // A shape against a set operator is a mismatch, as `shape_assignable`
+        // answers; judging it as a `Dictionary` is a step 4a-4 / 4f decision.
+        let not_nil = difference(&w, "Object", "UndefinedObject");
+        assert!(!fits(
+            &w,
+            &resolved(&w, "#{#x => Integer}"),
+            &not_nil,
+            Mode::Lenient
+        ));
+        // A singleton is never open-world: an unknown class does not fit `#ok`
+        // even leniently, though it fits `Symbol` (as `is_type_compatible` does).
+        assert!(!accepts(&w, "NoSuchClass", "#ok"));
+        assert!(accepts(&w, "NoSuchClass", "Symbol"));
+    }
+
+    #[test]
     fn an_intersection_fits_only_what_fits_every_member() {
         let w = world();
         let dog_speaker = intersection(&w, "Dog", "Speaker");

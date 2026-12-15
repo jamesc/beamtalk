@@ -1192,7 +1192,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [set_operator_accepts] class -> negation | rule=true assignable=false",
-        1,
+        4,
         1,
     ),
     (
@@ -1207,7 +1207,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [set_operator_accepts] union -> negation | rule=true assignable=false",
-        39,
+        40,
         35,
     ),
     (
@@ -1622,7 +1622,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [set_operator_accepts] class -> negation | rule=true assignable=false",
-        1,
+        4,
         1,
     ),
     (
@@ -1637,7 +1637,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [set_operator_accepts] union -> negation | rule=true assignable=false",
-        39,
+        40,
         35,
     ),
     (
@@ -1788,12 +1788,13 @@ fn assignable_vs_the_reference_arms() {
 }
 
 /// Where the promoted arms differ from the BT-6064 reference's own class-object
-/// and set-operator arms: none for a class object; for a set operator only the
-/// union actual, which is D7 (every member must fit): the reference let a
+/// and set-operator arms: none for a class object; for a set operator a class
+/// against a protocol the reference called disjoint (a protocol is structural,
+/// never provably disjoint) and the union actual, which is D7 (every member must fit): the reference let a
 /// union with one gradual member fit as a whole (`Behaviour | T` into
 /// `Symbol \ #north`), and mis-judged a union against a union declared type
 /// (`#ok | Nil` into `(Symbol \ #north) | Nil`).
-const EXPECTED_VS_REFERENCE_ARMS: &str = "class objects:\nset operators:\n    (\"union | assignable=false reference=true\", 25, 23),\n    (\"union | assignable=true reference=false\", 1, 0),\n";
+const EXPECTED_VS_REFERENCE_ARMS: &str = "class objects:\nset operators:\n    (\"class | assignable=false reference=true\", 3, 0),\n    (\"union | assignable=false reference=true\", 26, 23),\n    (\"union | assignable=true reference=false\", 1, 0),\n";
 
 #[test]
 fn the_fixture_world_is_what_the_tests_assume() {
