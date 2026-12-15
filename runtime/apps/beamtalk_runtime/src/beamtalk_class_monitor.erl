@@ -154,18 +154,9 @@ init(Opts) ->
     },
     %% If this monitor crashed and was restarted by beamtalk_runtime_sup, the
     %% surviving class processes are no longer watched — re-adopt them from
-    %% the pg enumeration group so eager recovery is not silently lost for
-    %% the rest of the node's life. pg may not be running in EUnit contexts.
-    Survivors =
-        try
-            [
-                {Name, Pid}
-             || Pid <- beamtalk_local_pg:local_members(beamtalk_classes),
-                {ok, Name} <- [beamtalk_class_registry:class_name_for_pid(Pid)]
-            ]
-        catch
-            _:_ -> []
-        end,
+    %% the row owners so eager recovery is not silently lost for
+    %% the rest of the node's life.
+    Survivors = beamtalk_class_registry:loaded_class_entries(),
     State1 = lists:foldl(
         fun({Name, Pid}, Acc) -> do_watch(Name, Pid, Acc) end,
         State0,

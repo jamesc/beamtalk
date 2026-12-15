@@ -741,8 +741,8 @@ the members of the `pg` group each joins from its own `init/1` (ADR 0135
 instance is not listed. Used by process navigation and `Node current
 supervisors` to find anonymous instances.
 
-Scope (BT-5729): the node-local scope (`beamtalk_local_pg`), shared with
-`beamtalk_classes`. Its name is unique to this VM, so `pg` never replicates
+Scope (BT-5729): the node-local scope (`beamtalk_local_pg`), the
+runtime's only `pg` group. Its name is unique to this VM, so `pg` never replicates
 it to a connected node (in the default scope, as BT-3994 had it, every start
 and stop was broadcast to every peer and the whole group re-sent at connect,
 though nothing reads another node's instances). Another node's instances are

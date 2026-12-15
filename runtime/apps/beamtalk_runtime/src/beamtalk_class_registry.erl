@@ -17,7 +17,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 ## Responsibilities
 
 - Class process lookup via Erlang registry
-- Class enumeration via pg (process groups)
+- Class enumeration from the owners of the metadata rows
 - Class hierarchy ETS table management
 - Inheritance queries (inherits_from/2)
 - Class-redefinition collision-warning tracking (record/drain)
@@ -64,9 +64,6 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     forget_class_pids/2,
     forget_dead_incarnations/1,
     rename_class_pids/2,
-    ensure_loaded_classes_table/0,
-    record_loaded_class/2,
-    forget_loaded_class/2,
     loaded_class_entries/0,
     meta_backing_module/1,
     ensure_backing_module_index_table/0,
@@ -186,23 +183,24 @@ in_class_process() ->
 -doc """
 Get all class processes on this node.
 
-Reads the `beamtalk_classes` group in the node-local `pg` scope
-(`beamtalk_local_pg`, BT-5729), which is never replicated to a peer. Listing a
+The processes of the classes loaded on this node (`loaded_class_entries/0`): the
+live owners of its class-metadata rows, which are node-local ETS and so never
+name a peer's class. Listing a
 peer's class processes (BT-5192) would make each caller message (or block on)
 another node's classes; during a silent partition that stalls reflection for
 the call timeout per remote class. A class process is always started on the
-node that loads its module, so the members are exactly this node's classes.
+node that loads its module, so the owners are exactly this node's classes.
 """.
 -spec all_classes() -> [pid()].
 all_classes() ->
-    beamtalk_local_pg:local_members(beamtalk_classes).
+    [Pid || {_Name, Pid} <- loaded_class_entries()].
 
 -doc """
 Fetch all live class entries from the registry.
 
 Returns a list of {Name, ModuleName, Pid} tuples for all registered class
 processes that are still alive. Dead processes (noproc, timeout) are silently
-filtered out. Returns [] if the class `pg` scope is not running (`beamtalk_local_pg:local_members/1` returns [] for an unstarted scope, it does not exit).
+filtered out. Returns [] if the metadata table does not exist.
 
 Sends no messages to local class processes (BT-3820): name and module come from the
 metadata ETS rows (`class_name_safe/1`, `module_name_safe/1`), and a dead local
@@ -233,17 +231,16 @@ live_class_entries() ->
         ClassPids
     ).
 
-%% Resolve a pg member's `{Name, Module}`. `skip` for a pid that is not a live,
+%% Resolve a class pid's `{Name, Module}`. `skip` for a pid that is not a live,
 %% fully registered class.
 %%
 %% Local pids are resolved from the ETS metadata only (never a message), and
 %% skipped when:
-%%   * dead but not yet dropped by pg, including one killed untrappably whose
-%%     reverse-index row survives for auto-restart recovery;
+%%   * dead, including one killed untrappably whose reverse-index row survives
+%%     for auto-restart recovery;
 %%   * inside `beamtalk_object_class:init/1`'s window before `record_class_pid/2`
 %%     (the metadata row is published whole, by `beamtalk_class_publish:
-%%     publish_class/3`, before the pg join) -- it appears once registration
-%%     completes.
+%%     publish_class/3`) -- it appears once registration completes.
 %% Liveness is best-effort: a class that dies right after the check is still
 %% reported, exactly as a class dying right after the old call-based read.
 %%
@@ -278,7 +275,7 @@ Return all loaded user classes (those with a source file recorded).
 Excludes stdlib and ClassBuilder-created classes (they have no source file).
 Returns a list of class objects (`beamtalk_class_object:new/2`) for
 all user-defined classes that are still alive. Dead processes are silently
-filtered out. Returns [] if the class `pg` scope is not running (`beamtalk_local_pg:local_members/1` returns [] for an unstarted scope, it does not exit).
+filtered out. Returns [] if the metadata table does not exist.
 """.
 -type user_class_entry() :: beamtalk_class_object:class_object().
 -spec user_classes() -> [user_class_entry()].
@@ -381,7 +378,8 @@ registry_name(ClassName) ->
 
 -doc """
 Ensure the node-local `pg` scope (`beamtalk_local_pg`) is started.
-It holds the `beamtalk_classes` group that tracks every class process.
+It holds the spawn-family supervisor-instance group (classes are enumerated from
+the metadata rows, not a group).
 """.
 -spec ensure_pg_started() -> ok.
 ensure_pg_started() ->
@@ -845,6 +843,13 @@ Ensure the pid→classname reverse index table exists (idempotent).
 This table maps `{Pid, ClassName}` so that when a class process
 crashes and the Erlang registry removes its name, we can still recover the
 class name from the stale pid for auto-restart.
+
+The one name/pid copy kept beside the metadata row's `owner` (BT-6238), because
+its readers need what the name-keyed row cannot give: an O(1) pid -> name lookup
+on the class-dispatch hot path (`class_name_for_pid/1`; a scan of the rows by
+owner would be O(classes) per send), and the name of a *dead* incarnation that
+`restart_class/1` recovers after a crash (BT-4552), and of a renamed class's old
+pids, which the row (rewritten by the new process) no longer names.
 Uses {heir, ...} to prevent table loss when owner dies.
 """.
 -spec ensure_pid_table() -> ok.
@@ -940,7 +945,7 @@ an untrappable kill) keeps them, together with the metadata, so
 `beamtalk_class_monitor` can restart the class and a class object holding a
 dead pid still recovers (BT-4622). Rows of live pids are left alone, so a
 replacement process already recorded under the same name is not clobbered
-(the reason `forget_loaded_class/2` guards on `self()`).
+(the reason the pid-guarded forgets use `self()`).
 """.
 -spec forget_class_pids(pid(), class_name()) -> ok.
 forget_class_pids(Pid, ClassName) ->
@@ -973,8 +978,8 @@ forget_dead_class_pids(ClassName) ->
 
 -doc """
 Drop every index row of `ClassName` whose process is dead: the reverse pid
-index, the loaded-class index and the backing-module index. The counterpart of
-the pid-guarded `forget_loaded_class/2` / `forget_backing_module_entries/2`
+index and the backing-module index. The counterpart of
+the pid-guarded `forget_backing_module_entries/2`
 for a class removed after its process died (`restart_class/1` on a
 module-less class), where the dead pid is not at hand. Rows of a live
 replacement process are never touched.
@@ -982,17 +987,6 @@ replacement process are never touched.
 -spec forget_dead_incarnations(class_name()) -> ok.
 forget_dead_incarnations(ClassName) ->
     forget_dead_class_pids(ClassName),
-    _ =
-        [
-            forget_loaded_class(ClassName, P)
-         || {_, P} <-
-                case ets:info(beamtalk_loaded_classes) of
-                    undefined -> [];
-                    _ -> ets:lookup(beamtalk_loaded_classes, ClassName)
-                end,
-            is_pid(P),
-            not is_process_alive(P)
-        ],
     _ =
         [
             forget_backing_module_entries(ClassName, P)
@@ -1031,84 +1025,12 @@ rename_class_pids(OldName, NewName) ->
     end.
 
 %%====================================================================
-%% Loaded-Class Name Index
+%% Loaded-class enumeration
 %%====================================================================
-
--doc """
-Ensure the loaded-class name index table exists (idempotent).
-
-This `set` table holds one `{ClassName, Pid}` row per loaded class,
-maintained by the class lifecycle: a row is inserted in
-`beamtalk_object_class:init/1` (via `record_loaded_class/2`) and removed in its
-`terminate/1` (via `forget_loaded_class/2`). It exists so that the ADR 0087
-xref miss-policy can compute the loaded-class *set* with a single ETS read
-instead of one `gen_server:call` per loaded class (`live_class_entries/0` asks
-each class process for its name + module). The full triple is unnecessary for
-the miss partition — it only needs names (for stale-drop) and pids (to gate the
-typically-empty fallback set), both of which this row carries.
-
-The table is `public` so the class process (any pid) can write its own row, and
-heir-protected so it survives the owner's death. A row keyed by name
-keeps the membership idempotent across reload: a re-registering class simply
-overwrites its own row with the new pid.
-""".
--spec ensure_loaded_classes_table() -> ok.
-ensure_loaded_classes_table() ->
-    beamtalk_ets_heir:ensure_shared_table(beamtalk_loaded_classes, [
-        set, public, named_table, {read_concurrency, true}, {write_concurrency, true}
-    ]).
-
--doc """
-Record a class as loaded in the fast loaded-class name index.
-
-Called from `beamtalk_object_class:init/1`. Keyed by class name, so a reload
-(new pid for the same name) overwrites the prior row rather than accumulating
-duplicates — mirroring how the registry treats one name as one live class.
-""".
--spec record_loaded_class(class_name(), pid()) -> ok.
-record_loaded_class(ClassName, Pid) when is_atom(ClassName), is_pid(Pid) ->
-    ensure_loaded_classes_table(),
-    ets:insert(beamtalk_loaded_classes, {ClassName, Pid}),
-    ok.
-
--doc """
-Remove a class from the fast loaded-class name index.
-
-Called from `beamtalk_object_class:terminate/2` on a deliberate stop
-(`is_deliberate_stop/1`). The
-delete is guarded on the *pid* so that a stale row left by a crashed-then-
-restarted class (whose new init already re-recorded a different pid) is not
-clobbered by the dying old process: only a row still pointing at `Pid` is
-removed. On a crash (an untrappable kill, or a callback exception: BT-4622)
-this is not called, so a dead row can linger;
-`loaded_class_entries/0` filters those out with a cheap
-local `is_process_alive/1` (no messaging), exactly as `live_class_entries/0`
-drops dead pg members.
-""".
--spec forget_loaded_class(class_name(), pid()) -> ok.
-forget_loaded_class(ClassName, Pid) when is_atom(ClassName), is_pid(Pid) ->
-    case ets:info(beamtalk_loaded_classes) of
-        undefined ->
-            ok;
-        _ ->
-            %% Only delete the row if it still names this pid — a reload may have
-            %% already overwritten it with the replacement process's pid.
-            _ = ets:select_delete(
-                beamtalk_loaded_classes,
-                [{{ClassName, Pid}, [], [true]}]
-            ),
-            ok
-    end.
 
 -ifdef(TEST).
 -doc """
-Return the set of currently-loaded class names.
-
-Reads the loaded-class index table and drops any row whose pid is no longer
-alive (a crash that skipped `terminate/1`), so the result matches the live set
-`live_class_entries/0` would report — but with a single ETS scan plus cheap
-local `is_process_alive/1` checks rather than O(classes) `gen_server:call`s.
-Returns an empty set if the table has not been created yet (early bootstrap).
+Return the set of currently-loaded class names (see `loaded_class_entries/0`).
 """.
 -spec loaded_class_names() -> sets:set(class_name()).
 loaded_class_names() ->
@@ -1118,24 +1040,23 @@ loaded_class_names() ->
 -endif.
 
 -doc """
-Return the live `{ClassName, Pid}` rows from the loaded-class index.
-
-Dead-pid rows are filtered out with a local `is_process_alive/1` (no
-gen_server hop). The xref miss-policy uses the names for stale-drop and the
-pids to interrogate only the (typically empty) loaded-but-unindexed set.
+Return the live `{ClassName, Pid}` pairs of every loaded class: the owners of
+the class-metadata rows (`beamtalk_class_metadata:owners/0`) that are also
+registered class processes (`class_name_for_pid/1` names the same class, which
+`beamtalk_object_class:init/1` records once the class is fully registered; a
+row written by anything else, or by a class still inside `init/1`, is not a
+loaded class). One ETS scan with a local `is_process_alive/1` and an ETS lookup
+per row, and no gen_server hop. The xref
+miss-policy uses the names for stale-drop and the pids to interrogate only the
+(typically empty) loaded-but-unindexed set.
 """.
 -spec loaded_class_entries() -> [{class_name(), pid()}].
 loaded_class_entries() ->
-    case ets:info(beamtalk_loaded_classes) of
-        undefined ->
-            [];
-        _ ->
-            [
-                {Name, Pid}
-             || {Name, Pid} <- ets:tab2list(beamtalk_loaded_classes),
-                is_process_alive(Pid)
-            ]
-    end.
+    [
+        {Name, Pid}
+     || {Name, Pid} <- beamtalk_class_metadata:owners(),
+        class_name_for_pid(Pid) =:= {ok, Name}
+    ].
 
 %%====================================================================
 %% Backing-Module → Class Reverse Index
@@ -1167,7 +1088,7 @@ This `bag` table holds one `{BackingModule, ClassName, Pid}` row per
 native-backed class (ADR 0056), maintained by the class lifecycle:
 `record_backing_module_entry/3` (called from `beamtalk_object_class:init/1`
 and `apply_class_info/2`) and `forget_backing_module_entries/2` (called from
-`terminate/2`, guarded on the pid exactly like `forget_loaded_class/2`). It
+`terminate/2`, guarded on the pid exactly like the pid-guarded forgets). It
 exists so `beamtalk_repl_ops_browse_native:delegate_callers_of_native_module/1` (the
 LiveView "Callers" op on a native module) can resolve the delegating classes
 with a single ETS `lookup/2` keyed by the native module, instead of walking
@@ -1189,7 +1110,7 @@ Record (or clear) a class's row in the backing-module reverse index.
 Called from `beamtalk_object_class:init/1` and `apply_class_info/2` with the
 class's own `Meta` map (ADR 0056's `__beamtalk_meta/0`) and its pid. Any
 *other* existing rows for `ClassName` (a stale backing module, a stale pid, or
-both) are cleared — mirrors `record_loaded_class/2`'s unconditional overwrite —
+both) are cleared — mirrors an unconditional overwrite —
 so a hot reload that changes (or drops) the class's backing module never
 leaves a stale row behind. A fresh row is written first, then stale rows are
 removed, so a concurrent `classes_backing_module/1` reader never observes a
@@ -1236,7 +1157,7 @@ Remove a class's row(s) from the backing-module reverse index, guarded on the
 pid (deliberate stop only, `is_deliberate_stop/1`).
 
 Called from `beamtalk_object_class:terminate/2`, mirroring
-`forget_loaded_class/2`: only rows still pointing at `Pid` are removed, so a
+the other pid-guarded forgets: only rows still pointing at `Pid` are removed, so a
 dying old process cannot clobber a row a replacement process already recorded
 for the same class name. On a crash (an untrappable kill, or a callback
 exception: BT-4622) this is not called, so a stale row can linger — harmless,

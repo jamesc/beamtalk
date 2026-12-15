@@ -24,19 +24,14 @@ rows and indexes, and announcing the removal. `terminate/2` itself stays in
 -doc """
 The removal teardown `terminate/2` runs for a deliberate stop
 (`beamtalk_class_registry:is_deliberate_stop/1`): announce `ClassRemoved`
-and drop the class's metadata, reverse-index, pg, loaded-class and
+and drop the class's metadata, reverse-index and
 backing-module entries, so the class is gone from every registry.
 """.
 -spec remove_class_registration(beamtalk_object_class:class_name()) -> ok.
 remove_class_registration(ClassName) ->
     remove_registration(ClassName, fun(Pid) ->
         beamtalk_class_registry:forget_class_pids(Pid, ClassName),
-        beamtalk_class_registry:forget_loaded_class(ClassName, Pid),
-        beamtalk_class_registry:forget_backing_module_entries(ClassName, Pid),
-        %% Only this (terminating) process leaves the group. The dead-class
-        %% path never does: pg drops dead members itself, and its caller
-        %% may be an unrelated live class.
-        beamtalk_local_pg:leave(beamtalk_classes, Pid)
+        beamtalk_class_registry:forget_backing_module_entries(ClassName, Pid)
     end).
 
 -doc """

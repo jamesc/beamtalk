@@ -761,10 +761,10 @@ class_of_object_by_name_test_() ->
             %% restore the row (in an after-clause, so it survives an assertion
             %% failure) since 'Integer' is a shared bootstrap class other tests in
             %% this suite depend on.
-            {ok, SavedModule} = beamtalk_class_metadata:lookup_module('Integer'),
-            {ok, SavedSuperclass} = beamtalk_class_metadata:lookup_superclass('Integer'),
-            {ok, _, SavedSelectors} = beamtalk_class_metadata:lookup_methods('Integer'),
-            {ok, SavedIsAbstract} = beamtalk_class_metadata:lookup_is_abstract('Integer'),
+            %% The row is put back whole, owner included (a re-insert would make
+            %% this test process the owner, and `Integer` would leave
+            %% `all_classes/0`).
+            Saved = beamtalk_test_class_row:snapshot_tables(),
             beamtalk_test_class_row:delete('Integer'),
             try
                 ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Integer')),
@@ -774,9 +774,7 @@ class_of_object_by_name_test_() ->
                 %% row gone the object still resolves and has no module.
                 ?assertEqual(undefined, beamtalk_class_object:module(Result))
             after
-                beamtalk_test_class_row:insert(
-                    'Integer', SavedModule, SavedSelectors, SavedSuperclass, SavedIsAbstract
-                )
+                beamtalk_test_class_row:restore_tables(Saved)
             end
         end},
         {"class object is cached: repeated calls are structurally equal (BT-4117)", fun() ->

@@ -10,7 +10,7 @@ Static `__beamtalk_meta/0` fixture for `beamtalk_workspace_shape_store_tests`
 Hand-written to match the exact shape the Rust codegen emits for `fields`/
 `field_types` (`meta_field_types_map` in
 `crates/beamtalk-core/src/codegen/core_erlang/gen_server/methods.rs`), so a
-test registering this module via `beamtalk_class_metadata:insert/4` exercises
+test registering this module via `beamtalk_test_class_row:insert/5` exercises
 `beamtalk_workspace_shape_store:read_shape_from_meta/1` against a realistic
 currently-installed shape. Declares no `shapeVersion:`/`migrateFromVN:` —
 `beamtalk_workspace_shape_store:read_generation_from_meta/1` degrades those

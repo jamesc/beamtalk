@@ -30,7 +30,7 @@ name feeds straight into `beamtalk_release:shape_manifest/0`'s
 project-class filter via `beamtalk_class_registry:live_class_entries/0`,
 and a `bt_...`-style name would silently drop the class from the manifest
 instead of skewing its version. The metadata swap
-(`beamtalk_class_metadata:merge_identity/5`) is a real change —
+(`beamtalk_test_class_row:merge_identity/5`) is a real change —
 `beamtalk_release_shapes:class_shape_entry/1` genuinely reports the new
 version afterward, exactly as it would for a real second module — so a
 scenario needing a `ClassLoaded` announcement (the reload one) fires it

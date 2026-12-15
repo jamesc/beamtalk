@@ -25,7 +25,7 @@ Covered here:
 
 No Beamtalk runtime is started.  `beamtalk_class_metadata:field/2` safely returns
 `undefined` (catching `badarg`) when the ETS table is absent, so tests that need
-the hierarchy walk create the table via `beamtalk_class_metadata:insert/5` (which
+the hierarchy walk create the table via `beamtalk_test_class_row:insert/5` (which
 calls `new/0` internally).  `beamtalk_class_derived_cache:fetch/2` computes
 directly when no generation counter exists in `persistent_term`, so the module-to-
 class map lookup is safe without a full runtime.
