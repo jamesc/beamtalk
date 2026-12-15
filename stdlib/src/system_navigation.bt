@@ -503,14 +503,13 @@ sealed typed Object subclass: SystemNavigation
   /// the xref rows were read. Every caller drops such a row (BT-4111), so a
   /// query never reports a raw owner Symbol in place of a class.
   ///
-  /// BT-4095: the class-side hit resolves the metaclass tag (`#'Foo class'`)
-  /// through the registry, rather than sending `isKindOf:` and `class` to the
-  /// class, so a class removed mid-query cannot make the mapping raise.
+  /// BT-6293: the class-side hit is `(Beamtalk classNamed: owner) class` after a
+  /// `nil` check. `class` on a class object is a pure metaclass rewrite that
+  /// sends no message to the class process, so a class removed between the
+  /// lookup and `class` cannot make the mapping raise (BT-4095).
   class senderClassFor: ownerTag :: Symbol classSide: isClassSide :: Boolean -> Object =>
-    tag := isClassSide ifTrue: [
-      self classObjectTag: ownerTag
-    ] ifFalse: [ownerTag]
-    Beamtalk classNamed: tag
+    owner := Beamtalk classNamed: ownerTag
+    (owner isNil or: [isClassSide not]) ifTrue: [owner] ifFalse: [owner class]
 
   /// Map the xref index `bt_row()`s returned by `beamtalk_xref:senders_of_bt/1`
   /// or `references_to_bt/1` onto `#{#class, #selector, #line}` result records,
@@ -1472,7 +1471,3 @@ sealed typed Object subclass: SystemNavigation
       module: aModule
       function: aFunction
       arity: anArity
-
-  /// The metaclass display tag (`Foo` -> `Foo class`) for `aName`.
-  class internal classObjectTag: aName :: Symbol -> Symbol =>
-    (Erlang beamtalk_class_registry) class_object_tag: aName
