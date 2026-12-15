@@ -35,7 +35,7 @@ This module provides the 'Class' instance methods entry point.
 -include("beamtalk.hrl").
 
 %% API
--export([dispatch/4, has_method/1, register_class/0]).
+-export([dispatch/4, has_method/1, register_class/0, class_info/0]).
 
 %%% ============================================================================
 %%% Instance Method Dispatch (called by beamtalk_dispatch:lookup when Self is a class object)
@@ -90,6 +90,35 @@ has_method(_) -> false.
 %%% Class Registration (called during bootstrap)
 %%% ============================================================================
 
+-doc "The `ClassInfo` the `Class` stub registers (exposed so tests can pin its baked `method_xref`).".
+-spec class_info() -> map().
+class_info() ->
+    #{
+        name => 'Class',
+        superclass => 'Object',
+        module => beamtalk_class_bt,
+        fields => [],
+        class_methods => #{
+            'superclass' => #{arity => 0}
+        },
+        %% instance_methods is intentionally empty here. The compiled stdlib module
+        %% (bt@stdlib@class) provides the real instance_methods (name, printString, etc.)
+        %% via update_class on its first on_load. classBuilder is discoverable via
+        %% has_method/1 below (ADR 0038 Phase 1), not via the instance_methods map.
+        instance_methods => #{},
+        %% ADR 0087: these hand-coded methods have no source; bake their
+        %% `unindexed_runtime_fun` rows so the class is indexed at publish
+        %% (BT-6292: no load-time `class_loaded_unindexed` warning at boot).
+        method_xref => [
+            beamtalk_xref:build_method_entry(
+                false, 'classBuilder', <<>>, unindexed_runtime_fun, class_body
+            ),
+            beamtalk_xref:build_method_entry(
+                true, 'superclass', <<>>, unindexed_runtime_fun, class_body
+            )
+        ]
+    }.
+
 -doc """
 Register the 'Class' class in the class registry.
 
@@ -103,20 +132,7 @@ ADR 0032 Phase 0: Wire check registration.
 """.
 -spec register_class() -> ok.
 register_class() ->
-    ClassInfo = #{
-        name => 'Class',
-        superclass => 'Object',
-        module => beamtalk_class_bt,
-        fields => [],
-        class_methods => #{
-            'superclass' => #{arity => 0}
-        },
-        %% instance_methods is intentionally empty here. The compiled stdlib module
-        %% (bt@stdlib@class) provides the real instance_methods (name, printString, etc.)
-        %% via update_class on its first on_load. classBuilder is discoverable via
-        %% has_method/1 below (ADR 0038 Phase 1), not via the instance_methods map.
-        instance_methods => #{}
-    },
+    ClassInfo = class_info(),
     %% refresh_on_conflict is false: the compiled stdlib module manages
     %% instance_methods via its own update_class call. classBuilder remains
     %% discoverable via has_method/1 below regardless.

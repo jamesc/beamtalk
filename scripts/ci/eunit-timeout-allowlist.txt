@@ -44,7 +44,7 @@ eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_remove_supervised_test
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_script_harness_tests.erl	2 raises: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_stop_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	11 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
-eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	8 raises: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	9 raises: baseline; setup starts runtime servers and waits on them; the BT-6292 stub-ClassInfo test also starts the runtime app via setup_app
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_array_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_reactive_subprocess_tests.erl	1 raise: baseline; spawns an OS process or port
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_string_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them

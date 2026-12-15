@@ -103,8 +103,7 @@ sealed typed Object subclass: SystemNavigation
   /// ```beamtalk
   /// SystemNavigation isRemoved: Integer  // => false
   /// ```
-  class isRemoved: aClass :: Behaviour -> Boolean =>
-    (self liveClassNameOf: aClass) isNil
+  class isRemoved: aClass :: Behaviour -> Boolean => aClass liveName isNil
 
   /// Sort `classes` by class name, dropping any class removed since it was
   /// collected. Names come from the registry's metadata, so a class removed
@@ -117,7 +116,7 @@ sealed typed Object subclass: SystemNavigation
   /// The sort key `sortedByName:` uses: the registered class name as a String,
   /// or `""` for a class removed since the caller's check.
   class sortKeyOf: aClass :: Behaviour -> String =>
-    name := self liveClassNameOf: aClass
+    name := aClass liveName
     name isNil ifTrue: [""] ifFalse: [name asString]
 
   /// Return every class that participates in the actor model — i.e. each class
@@ -1433,11 +1432,6 @@ sealed typed Object subclass: SystemNavigation
   /// registry snapshot.
   class internal registeredClassesNamed: names :: List(Symbol) -> List(Behaviour) =>
     (Erlang beamtalk_interface) classesNamed: names
-
-  /// The registered name of `aClass`'s class, or `nil` once it is removed
-  /// (BT-4095). Metadata only; never a send to the class process.
-  class internal liveClassNameOf: aClass :: Behaviour -> Symbol | Nil =>
-    (Erlang beamtalk_interface) liveClassName: aClass
 
   /// Every message send (with line + receiver tag) in `aSource`.
   class internal allSendsIn: aSource :: String -> List(Tuple) =>

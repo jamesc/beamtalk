@@ -4,7 +4,7 @@
 //! Declaration unparsing: classes, methods, protocols, type aliases, native declarations and `@expect` categories.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::{Layout, layout};
+use super::layout::{Layout, layout, render};
 use super::{
     ClassDefinition, Document, ExpectCategory, Identifier, KeywordPart, Literal,
     LiteralCommentScope, MethodDefinition, Module, NativeDeclaration, PipelineScope,
@@ -817,7 +817,7 @@ pub(super) fn unparse_method_definition_inner(
             };
             // If the body renders as multi-line, always break to next line
             // to avoid half the expression dangling on the signature line.
-            let body_str = body.to_pretty_string();
+            let body_str = render(&body);
             if body_str.contains('\n') {
                 header_and_body.push(nest(2, docvec![line(), body, trail_doc]));
             } else {

@@ -13,7 +13,6 @@ on:
       - 'docs/repl-protocol.md'
       - 'docs/cli-*.md'
       - 'docs/performance.md'
-      - 'docs/stdlib-implementation-status.md'
       - 'docs/images/**'
       - 'crates/beamtalk-cli/src/commands/doc/**'
       - 'crates/beamtalk-cli/src/commands/registry/**'

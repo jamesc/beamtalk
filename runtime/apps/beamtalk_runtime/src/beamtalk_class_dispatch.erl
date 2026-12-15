@@ -142,6 +142,14 @@ class_send(undefined, Selector, _Args, _Timeout) ->
 class_send(ClassName, Selector, _Args, _Timeout) when is_atom(ClassName) ->
     Error = beamtalk_error:new(class_not_found, ClassName, Selector),
     beamtalk_error:raise(Error);
+%% BT-6291: `Behaviour liveName` answers from the pid's reverse-index row and
+%% never reaches the class process, so it must not take the generic route: a
+%% removed class has no process to answer, and that route would raise
+%% `class_not_found` (or restart a crashed class) instead of answering `nil`.
+%% (A class object on another node is resolved by name before it gets here.)
+%% Not process-bound, so it is not one of `class_send_plain/4`'s selectors.
+class_send(ClassPid, 'liveName', [], _Timeout) when is_pid(ClassPid) ->
+    beamtalk_object_class_read:live_name(ClassPid);
 %% BT-5274 (ADR 0126 §5.1/§5.5): a class send never runs in a peer's class
 %% process. A class object that carries a peer's pid is resolved by name
 %% before it gets here (`beamtalk_message_dispatch:local_class_pid/3`); a bare
@@ -1300,6 +1308,13 @@ Self is the metaclass object, so method dispatch receives the correct receiver.
 %% gen_server:call on the instantiation selectors would deadlock; short-circuit
 %% the spawn/new family via the process-dictionary-backed helpers used by
 %% `self new` / `self spawnAs:`, and raise a clear error for everything else.
+%% BT-6291: `liveName` is answered from the reverse-index row, as for a class
+%% object (`class_send/4`), so a removed class's metaclass answers `nil` instead
+%% of taking the recovery route. It comes before the self-call clause: it sends
+%% no message, so `self class liveName` inside the class's own process answers
+%% too (`class_name_or_undefined/1` reads the process dictionary there).
+metaclass_send(Pid, 'liveName', [], _Self) ->
+    beamtalk_object_class_read:live_name(Pid);
 metaclass_send(Pid, Selector, Args, _Self) when Pid =:= self() ->
     beamtalk_class_dispatch_recovery:handle_metaclass_self_call(Selector, Args);
 metaclass_send(Pid, Selector, Args, Self) ->

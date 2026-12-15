@@ -140,7 +140,7 @@ pub(in crate::core_erlang) fn validate_on_do_handler(
             actual: n,
             hint: "Fix: The handler block must take 0 or 1 arguments (the exception):\n\
                    \x20 [...] on: Exception do: [:e | e message]\n\
-                   \x20 [...] on: Exception do: ['error occurred']"
+                   \x20 [...] on: Exception do: [\"error occurred\"]"
                 .to_string(),
         }),
         // Arity 1 or non-literal block — pass the exception

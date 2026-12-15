@@ -3,12 +3,13 @@
 
 //! BT-6328: the type checker is the one owner of argument type mismatches.
 //! The literal-argument validators in `method_validators.rs` were removed; each
-//! selector they covered must still be reported, once, by the type checker.
+//! selector they covered must still be reported, once, by the type checker,
+//! except `String includes:`, which takes any `Object` (ADR 0037).
 
 use super::common::*;
 
-/// `(test name, receiver expression, selector part, bad literal)` rows come
-/// from the removed validators' selector lists.
+/// Diagnostic messages for `expr` as the body of a method. The `reports!` rows
+/// below come from the removed validators' selector lists.
 fn mismatch_messages(expr: &str) -> Vec<String> {
     diags(&format!("Object subclass: Lit\n  run => {expr}\n"))
         .iter()
@@ -36,6 +37,7 @@ reports!(
     array_at_put_string,
     r#"(Array withAll: #(1, 2, 3)) at: "k" put: 1"#
 );
+reports!(tuple_at_string, r#"{1, 2} at: "k""#);
 reports!(string_at_symbol, r#""hello" at: #k"#);
 reports!(string_starts_with_int, r#""hello" startsWith: 3"#);
 reports!(string_ends_with_int, r#""hello" endsWith: 3"#);

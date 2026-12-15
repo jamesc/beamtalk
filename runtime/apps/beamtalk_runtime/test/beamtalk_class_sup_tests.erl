@@ -267,7 +267,7 @@ callback_crash_restart_test_() ->
                     ?assertEqual(ok, wait_class_pid_row(NewPid)),
                     ?assertEqual({ok, Module}, beamtalk_class_metadata:lookup_module(Name)),
                     ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(NewPid)),
-                    %% `liveClassName/1` of a class object taken before the crash.
+                    %% `classLiveName/1` of a class object taken before the crash.
                     ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(OldPid)),
                     %% Lazy recovery from the old pid finds the restarted class.
                     ?assertEqual({ok, NewPid}, beamtalk_class_registry:restart_class(Name))

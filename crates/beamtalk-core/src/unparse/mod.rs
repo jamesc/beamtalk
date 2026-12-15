@@ -63,9 +63,9 @@ use crate::source_analysis::{
 };
 use crate::span::Span;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{DEFAULT_LINE_WIDTH, Document, break_, concat, group, line, nest, nil};
+use beamtalk_cerl_doc::{Document, break_, concat, group, line, nest, nil};
 
-use layout::with_layout;
+use layout::{line_width, render, with_layout};
 
 use comments::{
     leading_ends_with_orphaned_doc_comment, unparse_comment, unparse_comment_attachment_leading,
@@ -83,7 +83,7 @@ use types::{unparse_type_annotation, unparse_type_annotation_opt};
 /// standalone method definitions, and top-level expressions.
 #[must_use]
 pub fn unparse_module(module: &Module) -> String {
-    unparse_module_doc(module).to_pretty_string()
+    render(&unparse_module_doc(module))
 }
 
 /// Unparses a [`MethodDefinition`] to source text.
@@ -109,8 +109,11 @@ pub fn unparse_method(method: &MethodDefinition) -> String {
     // The `class ` prefix is emitted from `method.is_class_method` so a class-side
     // method's stored source matches its on-disk span (which includes `class `);
     // whole-file unparse supplies the prefix from its own context instead.
-    unparse_method_definition_inner(method, class_prefix(method), EmitLeadingComments::No)
-        .to_pretty_string()
+    render(&unparse_method_definition_inner(
+        method,
+        class_prefix(method),
+        EmitLeadingComments::No,
+    ))
 }
 
 /// The signature prefix for a stand-alone per-method render: `class ` for a
@@ -169,8 +172,8 @@ pub fn reindent_method_source(base_indent: &str, source: &str) -> String {
     // reducing the budget by it makes break decisions as if rendered at the indent.
     // `max(0)` clamps the (unreachable in practice) case of an indent wider than
     // the line budget, where the pretty-printer would otherwise see a negative width.
-    let indent_cols = isize::try_from(base_indent.chars().count()).unwrap_or(DEFAULT_LINE_WIDTH);
-    let width = (DEFAULT_LINE_WIDTH - indent_cols).max(0);
+    let indent_cols = isize::try_from(base_indent.chars().count()).unwrap_or(line_width());
+    let width = (line_width() - indent_cols).max(0);
     let rendered =
         unparse_method_definition_inner(&method, class_prefix(&method), EmitLeadingComments::No)
             .to_pretty_string_width(width);

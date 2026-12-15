@@ -694,6 +694,46 @@ class_all_field_names_test_() ->
             end)
         end),
         %%% ============================================================================
+        %%% classLiveName/1 (BT-6291; moved from beamtalk_interface:liveClassName/1)
+        %%% ============================================================================
+        ?_test(begin
+            {ClassObj, Pid} = register_class('BT6291LiveName', #{}, #{}),
+            beamtalk_test_class:with_class(Pid, fun() ->
+                MetaObj = {?BT_METACLASS_OBJECT_TAG, 'BT6291LiveName', Pid},
+                ?assertEqual(
+                    'BT6291LiveName', beamtalk_behaviour_intrinsics:classLiveName(ClassObj)
+                ),
+                ?assertEqual('BT6291LiveName', beamtalk_behaviour_intrinsics:classLiveName(MetaObj))
+            end)
+        end),
+        ?_test(begin
+            Dead = spawn(fun() -> ok end),
+            MRef = monitor(process, Dead),
+            ?awaitMessage({'DOWN', MRef, process, Dead, _}),
+            ?assertEqual(
+                nil,
+                beamtalk_behaviour_intrinsics:classLiveName({?BT_CLASS_OBJECT_TAG, 'Gone', Dead})
+            )
+        end),
+        %% A class killed untrappably keeps its reverse-index row (terminate/2 did
+        %% not run) and is awaiting auto-restart: crashed, not removed.
+        ?_test(begin
+            Dead = spawn(fun() -> ok end),
+            MRef = monitor(process, Dead),
+            ?awaitMessage({'DOWN', MRef, process, Dead, _}),
+            ok = beamtalk_class_registry:record_class_pid(Dead, 'BT6291Crashed'),
+            try
+                ?assertEqual(
+                    'BT6291Crashed',
+                    beamtalk_behaviour_intrinsics:classLiveName(
+                        {?BT_CLASS_OBJECT_TAG, 'BT6291Crashed', Dead}
+                    )
+                )
+            after
+                ok = beamtalk_class_registry:forget_class_pids(Dead, 'BT6291Crashed')
+            end
+        end),
+        %%% ============================================================================
         %%% classClass/1 — idempotent on metaclass objects
         %%% ============================================================================
         ?_test(begin

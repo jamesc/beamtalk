@@ -312,7 +312,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   ///
   /// ## Examples
   /// ```beamtalk
-  /// cache at: "list" update: [:old | old isNil ifTrue: [#(1)] ifFalse: [old , #(2)]]
+  /// cache at: "list" update: [:old | old isNil ifTrue: [#(1)] ifFalse: [old ++ #(2)]]
   /// ```
   at: key :: K update: block :: Block(V | Nil, V) -> V =>
     (Erlang beamtalk_ets)

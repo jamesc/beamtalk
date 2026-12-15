@@ -98,11 +98,6 @@ const PROSE_PAGES: &[(&str, &str, &str)] = &[
     ),
     ("cli-workspace.md", "cli-workspace.html", "Workspace CLI"),
     ("performance.md", "performance.html", "Performance"),
-    (
-        "stdlib-implementation-status.md",
-        "stdlib-implementation-status.html",
-        "Standard Library Status",
-    ),
 ];
 
 /// Generate HTML API documentation.
@@ -892,7 +887,6 @@ mod tests {
             "cli-json-output.md",
             "cli-workspace.md",
             "performance.md",
-            "stdlib-implementation-status.md",
         ] {
             fs::write(docs_dir.join(src), "# Stub\n\nStub content.\n").unwrap();
         }

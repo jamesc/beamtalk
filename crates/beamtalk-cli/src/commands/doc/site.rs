@@ -1208,10 +1208,6 @@ fn landing_card_meta(output_file: &str) -> (&'static str, &'static str) {
             "⏱",
             "Performance characteristics and baseline benchmark numbers.",
         ),
-        "stdlib-implementation-status.html" => (
-            "📚",
-            "Per-class implementation status of the standard library.",
-        ),
         _ => ("📄", ""),
     }
 }

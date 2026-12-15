@@ -4,7 +4,7 @@
 //! Expression unparsing: statements, literals, message sends, pipeline re-sugaring, blocks, cascades, match arms and collection literals.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::layout;
+use super::layout::{layout, line_width, render};
 use super::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, BlockParameter,
     CascadeMessage, CommentAttachment, CommentKind, Document, Expression, ExpressionStatement,
@@ -663,7 +663,7 @@ enum BrokenKeywords {
 /// column, when the printer reaches it.
 fn spans_lines(doc: &Document<'static>) -> bool {
     match layout() {
-        Layout::Current => doc.to_pretty_string().contains('\n'),
+        Layout::Current => render(doc).contains('\n'),
         Layout::Next => doc.contains_hard_line(),
     }
 }
@@ -1056,7 +1056,7 @@ impl<'e> Pipeline<'e> {
                     })
             })
             .collect();
-        let spans_lines = |doc: &Document<'static>| doc.to_pretty_string().contains('\n');
+        let spans_lines = |doc: &Document<'static>| render(doc).contains('\n');
         let always_break = self.stages.iter().any(|stage| {
             !stage.comments.leading.is_empty()
                 || stage.comments.trailing.is_some()
@@ -1157,9 +1157,11 @@ fn unparse_concat_chain(expr: &Expression) -> Option<Document<'static>> {
         return Some(group(docvec![seg_docs[0].clone(), nest(2, concat(rest))]));
     }
     let inline = join_docs(seg_docs.clone(), " ++ ");
-    let inline_width = inline.to_pretty_string().len();
+    let inline_width = render(&inline).len();
 
-    if inline_width <= 80 && gaps.iter().all(Option::is_none) {
+    if inline_width <= usize::try_from(line_width()).unwrap_or(0)
+        && gaps.iter().all(Option::is_none)
+    {
         Some(inline)
     } else {
         // One segment per line, continuation lines start with "++ "
@@ -1288,7 +1290,7 @@ fn unparse_block(block: &Block) -> Document<'static> {
         // lands on its own line (preventing `]]` stacking with outer closers).
         [single] => {
             let body = unparse_expression_statement(single);
-            if body.to_pretty_string().contains('\n') {
+            if render(&body).contains('\n') {
                 // Body renders multiline — always break so `]` gets its own line.
                 docvec!["[", params_doc, nest(2, docvec![line(), body]), line(), "]"]
             } else {
@@ -1478,9 +1480,9 @@ fn unparse_cascade(receiver: &Expression, messages: &[CascadeMessage]) -> Docume
             inline_parts.push(msg_doc.clone());
         }
         let inline = concat(inline_parts);
-        let inline_width = inline.to_pretty_string().len();
+        let inline_width = render(&inline).len();
 
-        if inline_width <= 80 {
+        if inline_width <= usize::try_from(line_width()).unwrap_or(0) {
             inline
         } else {
             // One message per line: receiver on first line, then ;-separated continuations

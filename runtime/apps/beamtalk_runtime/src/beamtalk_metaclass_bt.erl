@@ -39,7 +39,7 @@ This module provides the 'Metaclass' instance methods entry point.
 -include("beamtalk.hrl").
 
 %% API
--export([dispatch/4, has_method/1, register_class/0]).
+-export([dispatch/4, has_method/1, register_class/0, class_info/0]).
 
 %%% ============================================================================
 %%% Instance Method Dispatch (called by beamtalk_dispatch:lookup when Self is a metaclass object)
@@ -88,6 +88,35 @@ has_method(_) -> false.
 %%% Class Registration (called during bootstrap)
 %%% ============================================================================
 
+-doc "The `ClassInfo` the `Metaclass` stub registers (exposed so tests can pin its baked `method_xref`).".
+-spec class_info() -> map().
+class_info() ->
+    #{
+        name => 'Metaclass',
+        superclass => 'Class',
+        module => beamtalk_metaclass_bt,
+        instance_variables => [],
+        class_methods => #{},
+        instance_methods => #{
+            'isMeta' => #{arity => 0},
+            'isClass' => #{arity => 0},
+            'isMetaclass' => #{arity => 0}
+        },
+        %% ADR 0087: bake the sourceless stub rows (BT-6292: no load-time
+        %% `class_loaded_unindexed` warning at boot).
+        method_xref => [
+            beamtalk_xref:build_method_entry(
+                false, 'isMeta', <<>>, unindexed_runtime_fun, class_body
+            ),
+            beamtalk_xref:build_method_entry(
+                false, 'isClass', <<>>, unindexed_runtime_fun, class_body
+            ),
+            beamtalk_xref:build_method_entry(
+                false, 'isMetaclass', <<>>, unindexed_runtime_fun, class_body
+            )
+        ]
+    }.
+
 -doc """
 Register the 'Metaclass' class in the class registry.
 
@@ -103,18 +132,7 @@ ADR 0036 Phase 1: Bootstrap stub. Full protocol in Phase 3 (metaclass.bt).
 """.
 -spec register_class() -> ok.
 register_class() ->
-    ClassInfo = #{
-        name => 'Metaclass',
-        superclass => 'Class',
-        module => beamtalk_metaclass_bt,
-        instance_variables => [],
-        class_methods => #{},
-        instance_methods => #{
-            'isMeta' => #{arity => 0},
-            'isClass' => #{arity => 0},
-            'isMetaclass' => #{arity => 0}
-        }
-    },
+    ClassInfo = class_info(),
     %% refresh_on_conflict is true: Metaclass was already registered (e.g.
     %% bootstrap ran twice or a prior test registered it) — refresh the
     %% metadata to keep it consistent.

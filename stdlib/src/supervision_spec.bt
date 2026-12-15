@@ -34,10 +34,10 @@ type ShutdownTimeout = Integer | #infinity | #brutalKill
 /// <!-- btskip: illustrative: `DatabasePool` is a placeholder class, not defined in the example -->
 /// ```beamtalk
 /// DatabasePool supervisionSpec
-///     // => SupervisionSpec(id: nil, actorClass: DatabasePool, restart: #temporary, args: nil)
+///     // => SupervisionSpec(DatabasePool, restart: temporary)
 ///
 /// DatabasePool supervisionSpec withId: #primary
-///     // => SupervisionSpec(id: #primary, actorClass: DatabasePool, ...)
+///     // => SupervisionSpec(DatabasePool, id: primary, restart: temporary)
 ///
 /// DatabasePool supervisionSpec withId: #primary withRestart: #permanent withArgs: #{#role => #primary}
 ///     // => full per-child override
@@ -175,8 +175,8 @@ typed Value subclass: SupervisionSpec
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SupervisionSpec id: #primary actorClass: Counter restart: #permanent args: nil shutdown: 5000
-  ///   // printString => "SupervisionSpec(Counter, id: #primary, restart: #permanent)"
+  /// (Counter supervisionSpec withId: #primary withRestart: #permanent) printString
+  ///   // => "SupervisionSpec(Counter, id: primary, restart: permanent)"
   /// ```
   printString -> String =>
     cls := self actorClass isNil ifTrue: [

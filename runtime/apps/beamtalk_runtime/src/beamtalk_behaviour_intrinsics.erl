@@ -54,6 +54,7 @@ that the Behaviour/Class libraries can rely on.
 | classRenameTo/2             | Moved to `beamtalk_class_refactor` (BT-4703)              |
 | classRenameSelector/3       | Moved to `beamtalk_selector_refactor` (BT-4703)           |
 | classRenameSelectorIfAbsent/4 | Moved to `beamtalk_selector_refactor` (BT-4703)         |
+| classLiveName/1             | Registered name or nil once removed; ETS only, no message (BT-6291) |
 | classShapeVersion/1         | Declared shapeVersion: N from class meta, default 1 (ADR 0123 §1) |
 | classMigrateShapeFrom/3     | Run the migrateFromVN: chain + reconcile (ADR 0123 §3, wraps beamtalk_shape_migration:migrate/3) |
 """.
@@ -131,6 +132,8 @@ that the Behaviour/Class libraries can rely on.
     %% ADR 0123 §1/§3: shape versioning
     classShapeVersion/1,
     classMigrateShapeFrom/3,
+    %% BT-6291: message-free registered name (`Behaviour liveName`)
+    classLiveName/1,
     %% ADR 0079: exposed for cross-module hierarchy checks
     walk_hierarchy/3,
     publish_class_removed/2
@@ -1639,6 +1642,26 @@ with no `__beamtalk_meta/0` at all.
 classShapeVersion(Self) ->
     ClassPid = beamtalk_class_object:pid(Self),
     beamtalk_object_class:shape_version(ClassPid).
+
+-doc """
+The registered name of the class behind a class or metaclass object, or `nil`
+once that class has been removed (`Behaviour liveName`, BT-6291, ADR of
+SystemNavigation native wrappers D8).
+
+Never sends a message to the class process: it reads the pid's reverse-index
+row (`beamtalk_object_class_read:class_name_or_undefined/1`, pure ETS), which
+`terminate/2` deletes on a deliberate removal. Unlike `className/1` (which
+falls back to a `gen_server:call` and exits `noproc` on a removed class) it
+cannot exit. A crashed class keeps its row until it is removed, so it still
+answers its name (BT-4552). Called directly, a class object whose pid is on
+another node answers `nil` (the row table is node-local; BT-5192). A message
+send never gets there: dispatch resolves a foreign class object by name on
+this node first (ADR 0126 §5). A metaclass answers its class's name, without
+` class`.
+""".
+-spec classLiveName(beamtalk_class_object:t()) -> atom() | 'nil'.
+classLiveName(Self) ->
+    beamtalk_object_class_read:live_name(beamtalk_class_object:pid(Self)).
 
 -doc """
 Run the whole `migrateFromVN:` chain from `FromVersion` to this class's

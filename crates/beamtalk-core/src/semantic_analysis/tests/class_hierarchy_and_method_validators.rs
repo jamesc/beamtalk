@@ -476,7 +476,7 @@ fn test_cascade_receiver_checks_see_the_cascade_target() {
         ),
         1
     );
-    // The type-aware argument checks use the cascade target's type, not the
+    // The `at:` argument check (the type checker's, since BT-6328) uses the cascade target's type, not the
     // first send's result: `at:` on the String is checked, and `at:` on the
     // Dictionary is not, even though its first `at:` answers a String.
     assert_eq!(count("\"abc\" size; at: #k", "Argument 1 of 'at:'"), 1);
@@ -505,6 +505,7 @@ fn test_method_validators_run_on_class_side_methods() {
             "[:y | true] whileTrue: [nil]",
             "expects its receiver to be a block",
         ),
+        // The type checker's `at:` argument check (BT-6328), run on class-side methods.
         ("\"abc\" at: #k", "Argument 1 of 'at:'"),
         ("Integer new", "Cannot instantiate primitive class"),
     ];
