@@ -395,7 +395,7 @@ new() ->
     %% no rows, so anything cached against the old one is stale.
     ok = beamtalk_class_derived_cache:new(),
     case ets:info(?TABLE, owner) of
-        undefined -> beamtalk_class_derived_cache:invalidate();
+        undefined -> invalidate_derived(table);
         _ -> ok
     end,
     ensure_table(?TABLE, [
@@ -555,8 +555,7 @@ publish_with(Name, Mode, #{method_records := Records, runtime_funs := Funs}, Bui
         create -> ok;
         _ -> drop_class_method_funs_except(Name, maps:keys(Funs))
     end,
-    beamtalk_class_derived_cache:invalidate(),
-    beamtalk_class_shadow_flags:invalidate(Name).
+    invalidate_derived({class, Name}).
 
 -doc """
 Republish a class's reflection state onto its **existing** row with one
@@ -810,8 +809,7 @@ delete_if_owner(Name, Owner) when is_pid(Owner) ->
                     %% Deliberately unkeyed (a scan of the whole index): the row
                     %% is gone, so the old superclass is unknown. Rare path.
                     delete_subclass_edge('_', Name, Owner),
-                    beamtalk_class_shadow_flags:invalidate(Name),
-                    beamtalk_class_derived_cache:invalidate();
+                    invalidate_derived({class, Name});
                 {ok, _} ->
                     ok
             end,
@@ -839,7 +837,8 @@ finish_removal(Name, OldSuperclass, Owner) ->
         _ -> delete_subclass_edge(OldSuperclass, Name, Owner)
     end,
     %% BT-4299 / BT-4301: erase the class's derived flag and its descendants'
-    %% only now that the row is gone. Their static call keys read this row
+    %% (and, BT-4064, flush the derived-fact cache so a removed class does not
+    %% keep resolving through it) only now that the row is gone. Their static call keys read this row
     %% (`in_caller_owner/2`), so an erase before the removal could be followed
     %% by an install from the row still present; after it, the row is gone and
     %% re-derives decline. The edges keyed on
@@ -847,10 +846,24 @@ finish_removal(Name, OldSuperclass, Owner) ->
     %% found; each erase takes its tag lock, so an install in flight that read
     %% the old row is waited for and its value removed. (A class rebuilt under
     %% the name in the meantime only loses derived values, which re-derive.)
-    beamtalk_class_shadow_flags:invalidate(Name),
-    %% BT-4064: a removed class must not keep resolving through the cache.
-    beamtalk_class_derived_cache:invalidate(),
-    ok.
+    invalidate_derived({class, Name}).
+
+%% The one place this module drops facts derived from the rows (BT-4064, BT-4299,
+%% BT-4316): every writer calls it after its write has landed, none flushes by
+%% hand. `table` is the metadata table itself being (re)created, which has no
+%% class to erase keys for; `{class, Name}` also erases that class's static call keys
+%% and its descendants' (`beamtalk_class_shadow_flags:invalidate/1`).
+%%
+%% The derived-fact cache is flushed *before* the keys are erased: a key install
+%% re-reads the memoised verdicts, so an install landing between a key erase and a
+%% later flush would re-derive from the old memo and survive.
+-spec invalidate_derived({class, class_name()} | table) -> ok.
+invalidate_derived(Scope) ->
+    ok = beamtalk_class_derived_cache:invalidate(),
+    case Scope of
+        table -> ok;
+        {class, Name} -> beamtalk_class_shadow_flags:invalidate(Name)
+    end.
 
 %%====================================================================
 %% Reads
