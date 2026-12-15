@@ -325,6 +325,22 @@ fn arguments_assignable(
         .zip(expected_args)
         .enumerate()
         .all(|(i, (a, e))| {
+            // A nested union with a member that is no plain class (`Dynamic`,
+            // `Never`, a metatype, a nested union) cannot be judged without
+            // risking a false positive: skipped whole, as `classify_union_members`
+            // skips a top-level one.
+            if let InferredType::Union { members, .. } = a
+                && members.iter().any(|m| {
+                    !matches!(
+                        m,
+                        InferredType::Known { .. }
+                            | InferredType::Singleton { .. }
+                            | InferredType::TypeVar { .. }
+                    )
+                })
+            {
+                return true;
+            }
             if class == "Block" && i < last && (a.contains_shape() || e.contains_shape()) {
                 assignable_in(e, a, cx, Mode::Lenient)
             } else {
