@@ -267,6 +267,23 @@ Effort: S ≈ a day, M ≈ 2–3 days. The differential
 (`type_checker/tests/bt6064_compat_differential.rs`, `#[ignore]`d until step 2a) is the safety net; it moves from
 comparing the string rules with a test-local reference to comparing them with the promoted rule.
 
+## Implementation Tracking
+
+**Epic:** BT-6312
+**Issues:** BT-6313 (phase 1), BT-6314 (phase 2), BT-6315 (phase 3), BT-6316 (phase 4), BT-6317 (phase 5), BT-6318 (phase 6), BT-6319 (phase 7)
+**Related:** BT-6320 (override-parameter contravariance, not changed by this ADR)
+**Status:** In progress
+
+| Phase | Spec steps | Issue | Status |
+|---|---|---|---|
+| 1. The rule, the boundary function, the shared class-order leaf, real arms for set operators, metatypes, protocols and shapes, and the non-ignored snapshot test | 2a, 2b | BT-6313 | In review |
+| 2 | | BT-6314 | Not started |
+| 3. `ProtocolMethodRequirement` stores `DeclaredType`; `DeclaredType::parse` reads `&` and `\` | 3d, 3e | BT-6315 | In progress |
+| 4 | | BT-6316 | Not started |
+| 5 | | BT-6317 | Not started |
+| 6 | | BT-6318 | Not started |
+| 7 | | BT-6319 | Not started |
+
 ## Migration Path
 
 No user-facing migration. Internal: each migration PR states its diagnostic delta on `stdlib/`, `examples/` and
