@@ -13,7 +13,7 @@ contexts read facts *about* the class without messaging it. This module holds
 the writers for those facts, none of which touch the `#class_state{}` record:
 
 * the unified `beamtalk_class_metadata` ETS row, published whole in one insert
-  (`publish_class/4`, used by `init/1`, the reload path and rename;
+  (`publish_class/5`, used by `init/1`, the reload path and rename;
   `publish_reflection/1` for every later change, BT-5938), and the
   process-dictionary caches that mirror it (`cache_identity/3`);
 * the `beamtalk_xref` cross-reference index (`register_xref/2`,
@@ -37,10 +37,12 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     warn_if_unindexed/2,
     register_state_var_xref/2,
     refresh_xref/2,
+    xref_inputs/1,
+    purge_xref_method/3,
     announce_class_lifecycle/2,
     notify_compiler_server_register/2,
     cache_identity/3,
-    publish_class/4,
+    publish_class/5,
     warn_stale_subclass_constructors/3,
     is_runtime_fun_info/1,
     publish_reflection/1,
@@ -74,11 +76,35 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     class_method_signatures := #{selector() => binary()},
     class_method_docs := #{selector() => binary()}
 }.
--export_type([reflection_view/0]).
+-type xref_inputs() :: {MethodXref :: [map()], StateVarXref :: [map()]}.
+-export_type([reflection_view/0, xref_inputs/0]).
 
 %%====================================================================
 %% xref index and lifecycle announcements
 %%====================================================================
+
+-doc """
+The xref inputs a `ClassInfo` carries: `{method_xref, state_var_xref}`, each `[]`
+when absent. The one reader of those two keys. A class publishes them to their own
+table (`publish_class/5`) and forwards the same pair to `beamtalk_xref`
+(`register_xref/2`, `register_state_var_xref/2`), so the index and what a restart
+rebuilds it from cannot differ (BT-6346).
+""".
+-spec xref_inputs(map()) -> xref_inputs().
+xref_inputs(ClassInfo) ->
+    {maps:get(method_xref, ClassInfo, []), maps:get(state_var_xref, ClassInfo, [])}.
+
+-doc """
+Drop one method from the index and from the stored xref inputs it is rebuilt
+from, together (BT-6346). The stored inputs go first: a rebuild that raced the purge would otherwise
+restore the method.
+""".
+-spec purge_xref_method(class_name(), boolean(), atom()) -> ok.
+purge_xref_method(ClassName, ClassSide, Selector) ->
+    ok = beamtalk_class_metadata:drop_xref_method(ClassName, ClassSide, Selector),
+    beamtalk_xref:safe_xref(fun() ->
+        beamtalk_xref:purge_method(ClassName, ClassSide, Selector)
+    end).
 
 -doc """
 Forward a class's per-method xref rows to `beamtalk_xref` (ADR 0087 Phase 2).
@@ -87,8 +113,9 @@ A no-op when `MethodXref` is empty (hand-coded stub classes, or classes
 compiled before the codegen baked the field). The call is synchronous so the
 index is populated before the class process finishes starting. `beamtalk_xref`
 may legitimately be absent (e.g. minimal embedded runtimes, or during its own
-supervisor restart), in which case we log at debug level and continue — the
-miss-policy fallback (Phase 3) covers reads against an unpopulated index.
+supervisor restart), in which case we log at debug level and continue. The
+class's xref inputs are already stored (`publish_class/5`), and `beamtalk_xref:init/1`
+replays them when it starts (BT-6346), so nothing is lost.
 """.
 -spec register_xref(class_name(), [map()]) -> ok.
 register_xref(_ClassName, []) ->
@@ -273,14 +300,19 @@ row). `Mode` is `create` for `init/1` and `reload` for `apply_class_info/2`.
 
 `ExplicitConstructible` is the `ClassBuilder isConstructible:` value, `undefined`
 when none was set; it rides in the same insert, so a reader never sees the new
-row without it (BT-6240).
+row without it (BT-6240). `XrefInputs` (`xref_inputs/1`) goes to its own table,
+ahead of the row, and is what `beamtalk_xref` rebuilds from (BT-6346).
 
 A concurrent reader sees the previous row or the new one whole. The derived
 cache and the class's static call keys are invalidated once, after the row
 lands.
 """.
--spec publish_class(create | reload, reflection_view(), map(), boolean() | undefined) -> ok.
-publish_class(Mode, #{name := ClassName} = View, Meta, ExplicitConstructible) ->
+-spec publish_class(
+    create | reload, reflection_view(), map(), boolean() | undefined, xref_inputs()
+) -> ok.
+publish_class(
+    Mode, #{name := ClassName} = View, Meta, ExplicitConstructible, {MethodXref, StateVarXref}
+) ->
     #{
         module := Module,
         superclass := Superclass,
@@ -312,6 +344,8 @@ publish_class(Mode, #{name := ClassName} = View, Meta, ExplicitConstructible) ->
         doc => maps:get(doc, View),
         field_defaults => maps:get(field_defaults, View),
         is_constructible => ExplicitConstructible,
+        method_xref => MethodXref,
+        state_var_xref => StateVarXref,
         backing_module => beamtalk_class_registry:meta_backing_module(Meta),
         method_records => #{
             instance => method_records(instance, InstanceMethods, View),

@@ -111,6 +111,9 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% asked for with `gen_server:call` (see `publish_update/2`).
     publish_update/2,
     snapshot/1,
+    %% BT-6346: the xref inputs `beamtalk_xref` rebuilds from.
+    lookup_xref_inputs/1,
+    drop_xref_method/3,
     %% BT-3832: class flags + per-method CompiledMethod records.
     lookup_flag/2,
     lookup_class_doc/1,
@@ -189,6 +192,10 @@ a table deleted between an existence check and the op (teardown/shutdown).
 %% single-key read (never a copy of the whole class's method map) and one
 %% class's rows are a bound-prefix range.
 -define(METHOD_RECORDS, beamtalk_class_method_records).
+%% BT-6346: `{Class, MethodXref, StateVarXref, Owner}`, what `beamtalk_xref` rebuilds from.
+%% A side table, not row fields: every whole-row read (`row/1`, the folds) would copy
+%% these lists, which are the largest thing a class publishes.
+-define(XREF_INPUTS, beamtalk_class_xref_inputs).
 
 -type class_name() :: atom().
 -type superclass() :: class_name() | none.
@@ -361,7 +368,10 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% The native backing module (ADR 0056), or `none`.
     backing_module := atom(),
     method_records := #{side() => #{selector() => method_record()}},
-    runtime_funs := #{selector() => class_method_fun_info()}
+    runtime_funs := #{selector() => class_method_fun_info()},
+    %% BT-6346: the xref inputs, written to their own table (`lookup_xref_inputs/1`); absent means `[]`.
+    method_xref => [map()],
+    state_var_xref => [map()]
 }.
 %% What `publish_update/2` writes: the reflection subset of `publish_facts()`.
 -type update_facts() :: #{
@@ -450,6 +460,13 @@ new() ->
         named_table,
         {read_concurrency, true}
     ]),
+    %% BT-6346: the xref inputs, one `{Class, MethodXref, StateVarXref, Owner}` row.
+    ensure_table(?XREF_INPUTS, [
+        set,
+        public,
+        named_table,
+        {read_concurrency, true}
+    ]),
     ok.
 
 -spec ensure_table(atom(), [term()]) -> ok.
@@ -488,6 +505,12 @@ after the row has landed.
 -spec publish(class_name(), create | reload, publish_facts()) -> ok.
 publish(Name, Mode, Facts) ->
     new(),
+    %% BT-6346: the xref inputs go first, like the method records: nothing reads
+    %% them until `beamtalk_xref` starts, and a rebuild that finds the class's row
+    %% finds them.
+    ets:insert(?XREF_INPUTS, {
+        Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, []), self()
+    }),
     OldSuperclass = field(Name, #class_metadata.superclass),
     publish_with(
         Name,
@@ -595,6 +618,57 @@ publish_update(Name, Facts) ->
                 fun(HasFuns) -> put_reflection_facts(Existing, Facts, HasFuns) end,
                 fun(_Row) -> ok end
             )
+    end.
+
+-doc """
+The xref inputs `Name` published (BT-6346): `{ok, MethodXref, StateVarXref}`, or
+`not_found` when the class has none. `beamtalk_xref:init/1` replays them.
+""".
+-spec lookup_xref_inputs(class_name()) -> {ok, [map()], [map()]} | not_found.
+lookup_xref_inputs(Name) ->
+    try ets:lookup(?XREF_INPUTS, Name) of
+        [{Name, Methods, StateVars, _Owner}] -> {ok, Methods, StateVars};
+        [] -> not_found
+    catch
+        error:badarg -> not_found
+    end.
+
+-doc """
+Remove one method's entry from `Name`'s stored xref inputs (BT-6346). The
+counterpart of `beamtalk_xref:purge_method/3`: the index and its source must lose
+the same method, or a rebuild would bring it back. A missing entry, or a method
+with no entry, is a no-op.
+""".
+-spec drop_xref_method(class_name(), boolean(), selector()) -> ok.
+drop_xref_method(Name, ClassSide, Selector) ->
+    try ets:lookup(?XREF_INPUTS, Name) of
+        [{Name, Entries, StateVars, Owner}] ->
+            Kept = [
+                E
+             || E <- Entries,
+                not (maps:get(class_side, E, false) =:= ClassSide andalso
+                    maps:get(selector, E, undefined) =:= Selector)
+            ],
+            case Kept of
+                Entries ->
+                    ok;
+                _ ->
+                    true = ets:insert(?XREF_INPUTS, {Name, Kept, StateVars, Owner}),
+                    ok
+            end;
+        [] ->
+            ok
+    catch
+        error:badarg -> ok
+    end.
+
+-spec drop_xref_inputs(class_name(), pid()) -> ok.
+drop_xref_inputs(Name, Owner) ->
+    try
+        ets:match_delete(?XREF_INPUTS, {Name, '_', '_', Owner}),
+        ok
+    catch
+        error:badarg -> ok
     end.
 
 -doc """
@@ -830,6 +904,7 @@ drop_dependents(Name, Owner) ->
     beamtalk_class_shadow_flags:clear_if_owner(runtime_fun, Name, Owner),
     drop_class_method_funs(Name, Owner),
     drop_method_records(Name, Owner),
+    drop_xref_inputs(Name, Owner),
     drop_backing_module_entries(Name, Owner).
 
 %% The row of `Name` is gone: drop its subclass edge (the one `Owner` wrote, or
@@ -1747,6 +1822,7 @@ drop_entries_not_owned_by(Name, Owner) ->
     try
         ets:select_delete(?FUN_TABLE, [{{{Name, '_'}, '_', '$1'}, Guard, [true]}]),
         ets:select_delete(?METHOD_RECORDS, [{{{Name, '_', '_'}, '_', '$1'}, Guard, [true]}]),
+        ets:select_delete(?XREF_INPUTS, [{{Name, '_', '_', '$1'}, Guard, [true]}]),
         ok
     catch
         error:badarg -> ok

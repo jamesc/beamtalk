@@ -89,7 +89,7 @@ part_a_large_image_survey() ->
     Classes = beamtalk_class_registry:live_class_entries(),
     io:format("Workspace: ~p loaded classes~n", [length(Classes)]),
 
-    #{indexed := SendRows} = beamtalk_xref:all_sends_bt(),
+    SendRows = beamtalk_xref:allSends(),
     io:format("Indexed send sites: ~p~n", [length(SendRows)]),
 
     %% Group every indexed send by its sent selector into its DISTINCT owner

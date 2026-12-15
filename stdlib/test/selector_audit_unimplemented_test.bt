@@ -20,11 +20,10 @@
 // source — hence these checks stay structural.
 //
 // BT-2303 migrated the sent / defined sets to read the runtime-maintained xref
-// index (`beamtalk_xref:all_sends_bt/0` for sends, `definedSelectors/0` for
-// defines) with the BT-2299 miss-policy fallback: a loaded-but-unindexed class
-// falls back to the source-scan helpers below for that class only. The legacy
-// `collectAllSendsIn:…` helpers are retained as that fallback path, so the
-// structural assertions on them still hold. End-to-end correctness of the
+// index (`beamtalk_xref:allSends/0` for sends, `definedSelectors/0` for
+// defines); the source-scan fallback is gone (BT-6296), and a row whose owner
+// was removed mid-query is dropped by `liveRowsOf:`. End-to-end correctness
+// of the
 // index-backed result (the typo surfaces with sites; DNU / perform: / FFI do
 // not pollute) is covered by the E2E suite, which loads the fixtures into the
 // live index.
@@ -72,18 +71,6 @@ TestCase subclass: SelectorAuditUnimplementedTest
     self assert: (Dictionary includesSelector: #at:put:)
     self assert: (Dictionary includesSelector: #keys)
 
-  // The internal helpers factor out per-scope iteration / per-method splitting /
-  // per-send recording so each `inject:into:` body stays a single expression
-  // and so they can be unit-checked separately.
-  testHelperCollectAllSendsIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #collectAllSendsIn:excluding:into:)
-
-  testHelperAppendAllSendsIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #appendAllSendsIn:owner:methodSelector:handlesDnu:excluding:into:)
-
-  testHelperRecordSendIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #recordSend:line:recv:owner:methodSelector:handlesDnu:excluding:into:)
-
   // --- the index-backed helpers (BT-2303) must be defined ---
 
   // The defined set is built from indexed `definedSelectors` rows via this
@@ -93,22 +80,32 @@ TestCase subclass: SelectorAuditUnimplementedTest
     self assert: (SelectorAudit class includesSelector: #definedSetFromIndex:into:)
 
   testHelperDnuHandlerScopesIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #dnuHandlerScopesFrom:fallback:into:)
+    self assert: (SelectorAudit class includesSelector: #dnuHandlerScopesFrom:into:)
+
+  testHelperLiveRowsOfIsDefined =>
+    self assert: (SelectorAudit class includesSelector: #liveRowsOf:)
+
+  // D13: rows whose owner no longer resolves are dropped; order is preserved.
+  testLiveRowsOfDropsRowsWithRemovedOwner =>
+    rows := #(#{
+      #owner => #Object,
+      #n => 1
+    }, #{
+      #owner => #NoSuchAuditClass,
+      #n => 2
+    }, #{#owner => #Object, #n => 3}, #{#owner => #NoSuchAuditClass, #n => 4})
+    kept := SelectorAudit liveRowsOf: rows
+    self assert: (kept collect: [:r | r at: #n]) equals: #(1, 3)
 
   testHelperGroupIndexedSendsIsDefined =>
     self assert: (SelectorAudit class includesSelector: #groupIndexedSends:excluding:dnuScopes:into:)
 
-  // The DNU-scope keying agrees across the indexed (owner-tag + side) and
-  // fallback (Behaviour scope) paths: an instance scope keys to the bare name,
-  // a class-side scope to the `" class"`-suffixed name. `Object class name` is
-  // already `"Object class"`, so the two helpers must produce the same key.
-  // `Object` is used because it is always loaded in the BUnit harness.
-  testDnuScopeKeyAgreesAcrossPaths =>
+  // An instance scope keys to the bare owner name, a class-side scope to the
+  // `" class"`-suffixed name.
+  testDnuScopeKeyForOwner =>
     nav := SelectorAudit
     self assert: (nav dnuScopeKeyForOwner: #Object classSide: false) == "Object"
     self assert: (nav dnuScopeKeyForOwner: #Object classSide: true) == "Object class"
-    self assert: (nav dnuScopeKeyFor: Object) == "Object"
-    self assert: (nav dnuScopeKeyFor: Object class) == "Object class"
 
   // The documented runtime-provided exclusion list is present and (currently)
   // empty — the stdlib comes back clean under the structural exclusions.

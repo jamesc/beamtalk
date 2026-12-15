@@ -4,6 +4,8 @@
 //! Comment and comment-attachment unparsing.
 //! Split from `mod.rs`; see the module docs there.
 
+use super::doc_reflow::reflow;
+use super::layout::{Layout, layout, line_width};
 use super::{Comment, CommentAttachment, CommentKind, Document, docvec, leaf, line};
 
 // --- Comment unparsing ---
@@ -83,4 +85,34 @@ pub(super) fn leading_ends_with_orphaned_doc_comment(comments: &CommentAttachmen
         .leading
         .last()
         .is_some_and(|c| c.kind == CommentKind::Doc)
+}
+
+/// The `///` lines of a doc comment, each followed by a line break: `///`
+/// alone for an empty line (no trailing space), else `/// ` and the text.
+///
+/// `indent` is the column the declaration sits at, so the `next` layout
+/// (BT-6345) can re-fill a paragraph that is over the limit: see
+/// [`reflow`]. `current` prints the lines as they are.
+pub(super) fn unparse_doc_comment(doc: &str, indent: usize) -> Vec<Document<'static>> {
+    let texts: Vec<&str> = doc.lines().collect();
+    let reflowed: Vec<String>;
+    let shown: Vec<&str> = match layout() {
+        Layout::Current => texts,
+        Layout::Next => {
+            let limit = usize::try_from(line_width()).unwrap_or(0);
+            // The marker `/// ` takes four columns after the indent.
+            reflowed = reflow(&texts, limit.saturating_sub(indent + 4));
+            reflowed.iter().map(String::as_str).collect()
+        }
+    };
+    let mut docs: Vec<Document<'static>> = Vec::with_capacity(shown.len() * 2);
+    for line_text in shown {
+        if line_text.is_empty() {
+            docs.push(Document::Str("///"));
+        } else {
+            docs.push(docvec!["/// ", leaf::raw_text(line_text)]);
+        }
+        docs.push(line());
+    }
+    docs
 }
