@@ -421,7 +421,7 @@ impl CoreErlangGenerator {
     /// to this same value (`constant_class_methods`, published from the
     /// module's `__beamtalk_meta/0` on registration and reload;
     /// `beamtalk_class_shadow_flags`, `key_body_holds/4`). A class-side
-    /// extension, a runtime fun (`put_class_method`), `removeSelector:` or a
+    /// extension, a runtime fun (a ClassBuilder `classMethods:` fun), `removeSelector:` or a
     /// reload that changes the body erases or declines the key, and the send
     /// then answers what the dynamic send answers. Sealing plays no part: the
     /// guard already proves the target (ADR 0025 amendment §3).
@@ -497,7 +497,7 @@ impl CoreErlangGenerator {
     /// (`beamtalk_class_dispatch:lookup_direct_constructor/3`, which needs
     /// `direct_call_ok/2`: no class-side extension, no ADR 0084 runtime fun),
     /// so a later extension or
-    /// `put_class_method` of `new` is honoured through the fallback.
+    /// runtime-fun `new` is honoured through the fallback.
     fn guarded_direct_new_doc(
         &mut self,
         class_name: &str,

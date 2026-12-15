@@ -37,10 +37,6 @@ and join the `beamtalk_classes` pg group for enumeration.
     method/2,
     has_method/2,
     has_method_local/2,
-    put_method/3,
-    put_method/4,
-    put_class_method/3,
-    put_class_method/4,
     remove_class_method/2,
     instance_variables/1,
     is_sealed/1,
@@ -92,15 +88,6 @@ and join the `beamtalk_classes` pg group for enumeration.
     is_sealed => boolean()
 }.
 
-%% BT-4438: what a selector held on the class side before a runtime fun
-%% replaced it. Each key is present only if the class had that entry.
--type shadowed_class_method() :: #{
-    info => method_info(),
-    source => binary(),
-    signature => binary(),
-    return_type => meta_type_repr()
-}.
-
 -record(class_state, {
     name :: class_name(),
     module :: atom(),
@@ -143,11 +130,7 @@ and join the `beamtalk_classes` pg group for enumeration.
     %% field here uses, so a ClassBuilder `shapeVersion:` (ClassInfo, no
     %% compiled meta) and a compiled `shapeVersion:` header clause (Meta)
     %% both answer correctly from the same `shape_version/1` accessor.
-    shape_version = 1 :: pos_integer(),
-    %% BT-4438: the class-side bookkeeping a runtime fun (`put_class_method`)
-    %% replaced, keyed by selector, so `remove_class_method` can restore it.
-    %% Recorded by the first put over a selector; a reload (disk wins) drops it.
-    shadowed_class_methods = #{} :: #{selector() => shadowed_class_method()}
+    shape_version = 1 :: pos_integer()
 }).
 
 %%====================================================================
@@ -638,68 +621,16 @@ local_method_defined(ClassPid, Selector) ->
 local_method_defined_by_call(ClassPid, Selector) ->
     gen_server:call(ClassPid, {method, Selector}) =/= nil.
 
--doc "Replace a method with a new function (hot patching).".
--spec put_method(pid(), selector(), fun()) -> ok.
-put_method(ClassPid, Selector, Fun) ->
-    put_method(ClassPid, Selector, Fun, <<"">>).
-
--doc "Replace a method with source.".
--spec put_method(pid(), selector(), fun(), binary()) -> ok.
-put_method(ClassPid, Selector, Fun, Source) ->
-    gen_server:call(ClassPid, {put_method, Selector, Fun, Source}).
-
 -doc """
-Install or replace a class-side method with a runtime fun (ADR 0084).
+Remove a class-side runtime fun (a ClassBuilder `classMethods:` fun, BT-4438).
 
-Class-side mirror of `put_method/4`. The fun follows the compiled class-method
-calling convention exactly (ADR 0130 §3): `fun(ClassSelf, A1..An) -> Result`,
-arity `n + 1`. The fun is stored in
-the class gen_server `class_methods` map (the source of truth) and mirrored into
-the metadata retrieval store so subclasses can dispatch it without a gen_server
-hop. A runtime fun shadows any compiled method of the same selector.
-""".
--spec put_class_method(pid(), selector(), fun()) -> ok.
-put_class_method(ClassPid, Selector, Fun) ->
-    put_class_method(ClassPid, Selector, Fun, <<"">>).
-
--doc "Install or replace a class-side method with a runtime fun and source.".
--spec put_class_method(pid(), selector(), fun(), binary()) -> ok.
-put_class_method(ClassPid, Selector, Fun, Source) ->
-    ok = validate_class_method_fun_arity(ClassPid, Selector, Fun),
-    ok = beamtalk_supervisor:warn_removed_class_side_config(ClassPid, Selector),
-    gen_server:call(ClassPid, {put_class_method, Selector, Fun, Source}).
-
--doc """
-Remove a class-side runtime fun installed by `put_class_method/3,4` (BT-4438).
-
-The inverse of `put_class_method/4`: the selector gets back whatever the class
-held for it before the first runtime fun replaced it (its compiled method, or
-nothing, so dispatch falls through to an inherited method or DNU). Answers
-`absent` when `Selector` has no runtime fun on this class.
+The selector is dropped from the class, so dispatch falls through to an
+inherited method or DNU. Answers `absent` when `Selector` has no runtime fun on
+this class.
 """.
 -spec remove_class_method(pid(), selector()) -> removed | absent.
 remove_class_method(ClassPid, Selector) ->
     gen_server:call(ClassPid, {remove_class_method, Selector}).
-
--doc """
-ADR 0130 §3: a class-method fun is `fun(ClassSelf, Args...)`, arity
-`selector_arity + 1`. Any other arity is refused here with the structured error
-`beamtalk_class_builder:validate_class_method_arities/2` produces (the same rule
-`ClassBuilder register` applies), instead of a raw `badarity` at call time.
-""".
--spec validate_class_method_fun_arity(pid(), selector(), fun()) -> ok.
-validate_class_method_fun_arity(ClassPid, Selector, Fun) when is_function(Fun) ->
-    case beamtalk_class_builder:class_method_fun_arity(Selector, Fun) of
-        ok ->
-            ok;
-        {error, {Expected, Actual}} ->
-            %% The class name is only needed for the error, so it is resolved on mismatch.
-            beamtalk_error:raise(
-                beamtalk_class_builder:class_method_arity_error(
-                    class_name(ClassPid), Selector, Expected, Actual
-                )
-            )
-    end.
 
 -doc "Get instance variable names.".
 -spec instance_variables(pid()) -> [atom()].
@@ -839,8 +770,8 @@ class_meta(Module, ClassInfo) ->
 %% field is the compiled `Meta`'s value, else `ClassInfo`'s, else `Prev`'s.
 %% `Superclass` is the one thing the two callers decide differently: init takes
 %% `ClassInfo`'s, a reload takes the corrected one from `Meta`
-%% (`reload_superclass/2`). Leaves `name`, `module` and `shadowed_class_methods`
-%% as `Prev` has them.
+%% (`reload_superclass/2`). Leaves `name` and `module` as `Prev` has
+%% them.
 -spec project_class_info(#class_state{}, map(), map(), class_name() | none) -> #class_state{}.
 project_class_info(Prev, ClassInfo, Meta, Superclass) ->
     {InstanceMethods, MethodReturnTypes} = meta_to_methods(
@@ -918,7 +849,7 @@ is_internal_from(Meta, ClassInfo, Default) ->
 %% inside this gen_server, e.g. a class method doing `Inst := self new` then
 %% `Inst someMethod`, resolves the block fun; local methods only, inherited ones
 %% live in ancestor processes and are reachable without deadlock; kept in sync
-%% by the {put_method, ...} handler).
+%% by `apply_class_info/2`).
 %%
 %% A crash of a previous incarnation keeps the class's metadata (an untrappable
 %% kill skips terminate/2, and terminate/2 keeps it for a callback exception; see
@@ -1060,20 +991,9 @@ handle_call(
                 Method
         end,
     {reply, Result, State};
-handle_call({put_method, Selector, Fun, Source}, _From, State) ->
-    call_put_method(Selector, Fun, Source, State);
-%% ADR 0084: Install or replace a class-side method with a runtime fun.
-%% Class-side mirror of {put_method, ...}. The fun is stored in the class_methods
-%% map (source of truth) and mirrored into the metadata retrieval store so
-%% inherited dispatch resolves it without a gen_server hop. Stale
-%% class-side signature/return-type entries are cleared (no AST for dynamic funs).
-handle_call({put_class_method, Selector, Fun, Source}, _From, State) ->
-    call_put_class_method(Selector, Fun, Source, State);
-%% BT-4438: remove a class-side runtime fun -- the inverse of
-%% {put_class_method, ...}. Restores what the first put over `Selector`
-%% replaced (see `remember_shadowed_class_method/2`), or drops the selector
-%% when the class had nothing there, so dispatch falls through to the
-%% compiled export, an inherited method, or DNU.
+%% BT-4438: remove a class-side runtime fun (a ClassBuilder `classMethods:`
+%% fun). The selector is dropped, so dispatch falls through to an inherited
+%% method or DNU.
 handle_call({remove_class_method, Selector}, _From, #class_state{name = ClassName} = State) ->
     case beamtalk_class_metadata:lookup_class_method_fun(ClassName, Selector) of
         error ->
@@ -1253,93 +1173,6 @@ renamed_class_facts(OldName) ->
                 unknown -> undefined
             end
     }.
-
--spec call_put_method(selector(), fun(), binary(), #class_state{}) ->
-    {reply, ok, #class_state{}}.
-call_put_method(Selector, Fun, Source, #class_state{name = ClassName} = State) ->
-    {arity, Arity} = erlang:fun_info(Fun, arity),
-    MethodInfo = #{block => Fun, arity => Arity},
-    %% ADR 0032 Phase 1: No flattened table to rebuild or invalidate.
-    %% Dispatch finds the new method via chain walk on the next call.
-    %% Remove stale display signature — dynamically-defined methods
-    %% have no AST, so the fallback to selector atom is correct.
-    %% Also clear stale return-type entry for the same reason.
-    NewInstanceMethods = maps:put(Selector, MethodInfo, State#class_state.instance_methods),
-    %% Keep the self-dispatch process-dictionary cache in sync with the
-    %% authoritative instance_methods map so hot-patched fun-backed methods are
-    %% visible to dispatch that happens inside this gen_server.
-    put(beamtalk_class_instance_methods, NewInstanceMethods),
-    NewState = State#class_state{
-        instance_methods = NewInstanceMethods,
-        method_source = maps:put(Selector, Source, State#class_state.method_source),
-        method_signatures = maps:remove(Selector, State#class_state.method_signatures),
-        method_return_types = maps:remove(Selector, State#class_state.method_return_types)
-    },
-    %% ADR 0087 Phase 4: re-index the patched method from its Source so
-    %% the xref index reflects the live `>>` edit (ADR 0082). Instance-side, so
-    %% ClassSide = false. A no-op when xref / the compiler app is unavailable.
-    beamtalk_class_publish:put_method_xref(ClassName, false, Selector, Source),
-    %% ADR 0050 Phase 3: Notify compiler server of hot-patch.
-    %% __beamtalk_meta/0 is stale after hot-patching, so synthesize metadata
-    %% from the live class_state record instead.  Return types are cleared for
-    %% hot-patched methods — the compiler treats them as dynamic.
-    View = reflection_view(NewState),
-    ok = beamtalk_class_publish:publish_reflection(View),
-    beamtalk_class_publish:notify_hot_patch(View),
-    %% A hot-patched instance method changes what ClassName (and
-    %% every subclass inheriting through it) understands, invalidating any
-    %% cached conforms_to/2 result for either.
-    beamtalk_protocol_registry:invalidate_conforms_cache(),
-    {reply, ok, NewState}.
-
--spec call_put_class_method(selector(), fun(), binary(), #class_state{}) ->
-    {reply, ok, #class_state{}}.
-call_put_class_method(Selector, Fun, Source, #class_state{name = ClassName} = State) ->
-    %% ADR 0142 §2 (BT-4299): erase the derived direct-call flag, so the next
-    %% send re-derives it. The erase alone does not keep the fast path off: a
-    %% concurrent send re-derives from the raw flags at once. What bars it is
-    %% the raw `runtime_fun` flag, which `publish_reflection/1` below raises
-    %% (in `beamtalk_class_metadata:publish_update/2`) before the row naming the
-    %% patched method lands.
-    beamtalk_class_shadow_flags:invalidate(ClassName),
-    {arity, Arity} = erlang:fun_info(Fun, arity),
-    MethodInfo = #{block => Fun, arity => Arity},
-    NewClassMethods = maps:put(Selector, MethodInfo, State#class_state.class_methods),
-    NewState = State#class_state{
-        shadowed_class_methods = remember_shadowed_class_method(Selector, State),
-        class_methods = NewClassMethods,
-        class_method_source = maps:put(Selector, Source, State#class_state.class_method_source),
-        class_method_signatures = maps:remove(
-            Selector, State#class_state.class_method_signatures
-        ),
-        class_method_return_types = maps:remove(
-            Selector, State#class_state.class_method_return_types
-        )
-    },
-    %% The publish at the end writes the fun first, then the whole row (selector
-    %% set and gate flag together), so a concurrent subclass dispatch never sees
-    %% a discoverable selector whose fun is not yet present (BT-5938).
-    %% BT-4126: the gate flag raised by the publish turns this class's own direct paths off;
-    %% a gained `new:` also reaches subclasses' dynamic `new:` through the
-    %% run-time chain check (BT-4409), so the warning about their baked
-    %% `direct_constructors` is informational. Static class-method call sites
-    %% are guarded by `direct_call_ok/2`, which the raised `runtime_fun` flag
-    %% turns off (ADR 0142 §2, BT-4301).
-    beamtalk_class_publish:warn_stale_subclass_constructors(
-        ClassName, State#class_state.class_methods, NewClassMethods
-    ),
-    %% ADR 0087 Phase 4: re-index the patched class-side method
-    %% (ClassSide = true) from its Source. A no-op when xref / the compiler app
-    %% is unavailable.
-    beamtalk_class_publish:put_method_xref(ClassName, true, Selector, Source),
-    View = reflection_view(NewState),
-    ok = beamtalk_class_publish:publish_reflection(View),
-    beamtalk_class_publish:notify_hot_patch(View),
-    %% A hot-patched class-side method changes conforms_to/2's
-    %% class-method check (class_has_class_method/2) for ClassName and every
-    %% descendant walked through it.
-    beamtalk_protocol_registry:invalidate_conforms_cache(),
-    {reply, ok, NewState}.
 
 -spec call_update_class(map(), #class_state{}) ->
     {reply, {ok, [atom()]} | {error, term()}, #class_state{}}.
@@ -1777,38 +1610,10 @@ state_compiled_method(ClassName, Side, Selector, State) ->
     end.
 
 -doc """
-BT-4438: record what `Selector` held on the class side before a runtime fun
-replaces it, so `remove_class_method/2` can restore it. Only the first put
-over a selector records anything: a later put replaces a runtime fun, and
-removing that must still restore the compiled method the first put hid.
-""".
--spec remember_shadowed_class_method(selector(), #class_state{}) ->
-    #{selector() => shadowed_class_method()}.
-remember_shadowed_class_method(
-    Selector, #class_state{shadowed_class_methods = Shadowed} = State
-) ->
-    case maps:is_key(Selector, Shadowed) of
-        true ->
-            Shadowed;
-        false ->
-            Entries = [
-                {info, State#class_state.class_methods},
-                {source, State#class_state.class_method_source},
-                {signature, State#class_state.class_method_signatures},
-                {return_type, State#class_state.class_method_return_types}
-            ],
-            Previous = maps:from_list([
-                {Key, Value}
-             || {Key, Map} <- Entries, {ok, Value} <- [maps:find(Selector, Map)]
-            ]),
-            maps:put(Selector, Previous, Shadowed)
-    end.
-
--doc """
-BT-4438: undo `{put_class_method, ...}` for `Selector`, whose runtime fun the
-caller has found installed. The same metadata writes as the put, in the order
-that keeps a concurrent dispatch from resolving a selector with no body:
-publish the restored selector set, then drop (or restore) the fun, then close
+BT-4438: remove the class-side runtime fun for `Selector`, which the caller
+has found installed (a ClassBuilder `classMethods:` fun). The metadata writes
+run in the order that keeps a concurrent dispatch from resolving a selector
+with no body: publish the reduced selector set, then drop the fun, then close
 the gate if this class has no runtime funs left.
 """.
 -spec do_remove_class_method(selector(), #class_state{}) -> #class_state{}.
@@ -1816,70 +1621,35 @@ do_remove_class_method(Selector, #class_state{name = ClassName} = State) ->
     %% ADR 0142 §2: a class-metadata write -- erase the derived direct-call
     %% flags and static call keys of this class and its descendants first.
     beamtalk_class_shadow_flags:invalidate(ClassName),
-    Previous = maps:get(Selector, State#class_state.shadowed_class_methods, #{}),
-    Restore = fun(Key, Map) ->
-        case maps:find(Key, Previous) of
-            {ok, Value} -> maps:put(Selector, Value, Map);
-            error -> maps:remove(Selector, Map)
-        end
-    end,
     OldClassMethods = State#class_state.class_methods,
-    NewClassMethods = Restore(info, OldClassMethods),
+    NewClassMethods = maps:remove(Selector, OldClassMethods),
     NewState = State#class_state{
-        shadowed_class_methods = maps:remove(Selector, State#class_state.shadowed_class_methods),
         class_methods = NewClassMethods,
-        class_method_source = Restore(source, State#class_state.class_method_source),
-        class_method_signatures = Restore(signature, State#class_state.class_method_signatures),
-        class_method_return_types = Restore(
-            return_type, State#class_state.class_method_return_types
+        class_method_source = maps:remove(Selector, State#class_state.class_method_source),
+        class_method_signatures = maps:remove(Selector, State#class_state.class_method_signatures),
+        class_method_return_types = maps:remove(
+            Selector, State#class_state.class_method_return_types
         )
     },
     %% A concurrent dispatch in another process that already resolved
     %% `Selector` to this class may read the funs table after the publish below
-    %% drops the fun and run the compiled branch instead; `put_class_method` has
-    %% the mirror window. Neither is new to removal (ADR 0084's lock-free reads).
-    %% BT-5938: the restored fun (if any) is written, then one whole-row insert
-    %% publishes the selector set and gate, then a removed fun is dropped.
+    %% drops the fun and run the compiled branch instead (ADR 0084's lock-free
+    %% reads).
+    %% BT-5938: one whole-row insert publishes the selector set and gate, then
+    %% the removed fun is dropped.
     %% BT-4301 pattern: the erase after the change is visible happens inside
     %% `publish_update/2` (below), once the row has landed.
     beamtalk_class_publish:warn_stale_subclass_constructors(
         ClassName, OldClassMethods, NewClassMethods
     ),
-    case maps:find(source, Previous) of
-        {ok, Source} ->
-            beamtalk_class_publish:put_method_xref(ClassName, true, Selector, Source);
-        error ->
-            beamtalk_xref:safe_xref(fun() ->
-                beamtalk_xref:purge_method(ClassName, true, Selector)
-            end)
-    end,
+    beamtalk_xref:safe_xref(fun() ->
+        beamtalk_xref:purge_method(ClassName, true, Selector)
+    end),
     View = reflection_view(NewState),
     ok = beamtalk_class_publish:publish_reflection(View),
     beamtalk_class_publish:notify_hot_patch(View),
     beamtalk_protocol_registry:invalidate_conforms_cache(),
     NewState.
-
--doc """
-BT-4438: the stash entries that survive a reload. A reload whose class info
-names no class methods keeps the old `class_methods` map, so a put fun stays
-installed; its stash must stay too, or removing it would drop the selector
-instead of restoring what the put hid. Any selector the reload re-defined
-loses its stash (disk wins).
-""".
--spec carried_over_shadowed(#class_state{}, map()) ->
-    #{selector() => shadowed_class_method()}.
-carried_over_shadowed(
-    #class_state{shadowed_class_methods = Shadowed, class_methods = Old}, NewClassMethods
-) ->
-    maps:filter(
-        fun(Selector, _) ->
-            case {maps:find(Selector, Old), maps:find(Selector, NewClassMethods)} of
-                {{ok, Info}, {ok, Info}} -> beamtalk_class_publish:is_runtime_fun_info(Info);
-                _ -> false
-            end
-        end,
-        Shadowed
-    ).
 
 -doc """
 Apply ClassInfo map to existing State, returning updated State.
@@ -1937,11 +1707,7 @@ apply_class_info(State, ClassInfo) ->
     %% method set. The module/superclass/is_abstract PD caches follow.
     put(beamtalk_class_instance_methods, NewInstanceMethods),
     beamtalk_class_publish:cache_identity(NewModule, NewSuperclass, NewIsAbstract),
-    %% BT-4438: disk wins -- a fun the reload replaced takes its stash
-    %% with it; a put fun the reload carried over keeps it.
-    NewState = Projected#class_state{
-        shadowed_class_methods = carried_over_shadowed(State, NewClassMethods)
-    },
+    NewState = Projected,
     %% ADR 0084: reload is memory-vs-disk reconciliation (ADR 0082) — disk
     %% wins. The one publish below writes the reloaded identity, selectors,
     %% constructor/constant/process-bound facts, field defaults, reflection,

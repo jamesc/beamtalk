@@ -356,7 +356,7 @@ test_dynamic_method_responds_to() ->
 
     %% Add a new dynamic method
     TestMethod = fun(_Self, [], State) -> {reply, test_result, State} end,
-    ok = beamtalk_object_class:put_method(CounterPid, testNewDynMethod, TestMethod),
+    ok = beamtalk_test_class_row:install_instance_fun(CounterPid, testNewDynMethod, TestMethod),
 
     %% Method is immediately discoverable — chain walk reads current instance_methods
     ?assert(beamtalk_dispatch:responds_to(testNewDynMethod, 'Counter')).
@@ -374,7 +374,7 @@ test_inherited_responds_to_dynamic_method() ->
 
     %% Add to Actor (parent of Counter)
     ParentMethod = fun(_Self, [], State) -> {reply, parent_result, State} end,
-    ok = beamtalk_object_class:put_method(ActorPid, inheritedDynTestMethod, ParentMethod),
+    ok = beamtalk_test_class_row:install_instance_fun(ActorPid, inheritedDynTestMethod, ParentMethod),
 
     %% Chain walk finds it immediately in Actor — no async rebuild required
     ?assert(beamtalk_dispatch:responds_to(inheritedDynTestMethod, 'Counter')).
@@ -1359,7 +1359,7 @@ test_hot_patch_invalidates_cached_owner() ->
         [{_, _, {owner, Base, _}}] = derived_row({defining_method, Leaf, bt3482DeepMethod}),
         MidPid = beamtalk_class_registry:whereis_class(Mid),
         ?assertNotEqual(undefined, MidPid),
-        ok = beamtalk_object_class:put_method(
+        ok = beamtalk_test_class_row:install_instance_fun(
             MidPid, bt3482DeepMethod, fun(_S, [], St) -> {reply, patched, St} end
         ),
         ?assertEqual(

@@ -1812,9 +1812,9 @@ bt3826_reflection_follows_class_mutation_test() ->
         ?assertEqual(
             {ok, 'Integer'}, beamtalk_class_registry:get_method_return_type(Name, bt3826Foo)
         ),
-        %% put_method adds a selector and clears that selector's return type.
-        ok = beamtalk_object_class:put_method(Pid, bt3826Foo, fun(_Self) -> ok end),
-        ok = beamtalk_object_class:put_method(Pid, bt3826Bar, fun(_Self) -> ok end),
+        %% installing a fun adds a selector and clears that selector's return type.
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, bt3826Foo, fun(_Self) -> ok end),
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, bt3826Bar, fun(_Self) -> ok end),
         ?assertEqual(
             lists:sort([bt3826Foo, bt3826Bar]),
             lists:sort(beamtalk_object_class_read:instance_methods_safe(Pid))
@@ -1826,8 +1826,8 @@ bt3826_reflection_follows_class_mutation_test() ->
         ?assertEqual(
             {error, not_found}, beamtalk_class_registry:get_method_return_type(Name, bt3826Foo)
         ),
-        %% put_class_method refreshes the class-side selectors.
-        ok = beamtalk_object_class:put_class_method(Pid, bt3826Make, fun(_ClassSelf) -> ok end),
+        %% installing a class-side fun refreshes the class-side selectors.
+        ok = beamtalk_test_class_row:install_class_fun(Pid, bt3826Make, fun(_ClassSelf) -> ok end),
         ?assertEqual(
             [bt3826Make], beamtalk_object_class_read:local_class_method_selectors_safe(Pid)
         ),
@@ -1919,8 +1919,8 @@ bt3832_compiled_method_records_track_class_state_test() ->
         ?assertEqual(
             nil, beamtalk_object_class_read:compiled_method_safe(SubPid, class, bt3832Nope)
         ),
-        %% Hot patch (put_method) and doc update are visible immediately.
-        ok = beamtalk_object_class:put_method(
+        %% A fun-backed method and a doc update are visible immediately.
+        ok = beamtalk_test_class_row:install_instance_fun(
             SuperPid, bt3832Patched, fun(_Self) -> 1 end, <<"p">>
         ),
         ok = gen_server:call(SuperPid, {set_method_doc, bt3832Patched, <<"Patched doc.">>}),

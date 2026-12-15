@@ -360,7 +360,7 @@ stale_verdict_warning_test_() ->
             }),
             try
                 Warnings = stale_warnings(stale_direct_constructors, fun() ->
-                    ok = beamtalk_object_class:put_class_method(
+                    ok = beamtalk_test_class_row:install_class_fun(
                         Parent, 'new:', fun(_Self, Args) -> Args end
                     )
                 end),
@@ -377,7 +377,7 @@ stale_verdict_warning_test_() ->
                 ?assertEqual(
                     [],
                     stale_warnings(stale_direct_constructors, fun() ->
-                        ok = beamtalk_object_class:put_class_method(
+                        ok = beamtalk_test_class_row:install_class_fun(
                             Parent, 'new:', fun(_Self, Args) -> Args end
                         )
                     end)
@@ -400,7 +400,7 @@ stale_verdict_warning_test_() ->
                     [],
                     stale_warnings(stale_direct_class_methods, fun() ->
                         reload('BT4301NoStale', #{class_method_info => #{}}),
-                        ok = beamtalk_object_class:put_class_method(
+                        ok = beamtalk_test_class_row:install_class_fun(
                             Pid, 'make', fun(_Self) -> made end
                         )
                     end)
@@ -488,7 +488,7 @@ new1_chain_test_() ->
                     {self(), #{a => 1}},
                     beamtalk_class_dispatch:class_send(Child, 'new:', [#{a => 1}])
                 ),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Parent, 'new:', fun(_Self, Init) -> {from_fun, Init} end
                 ),
                 ?assert(beamtalk_class_metadata:chain_has_user_new1('BT4409FunChild')),
@@ -732,7 +732,7 @@ static_new_key_test_() ->
             Pid = beamtalk_test_class:start(Name, class_info(#{direct_constructors => [new]})),
             try
                 ?assertNotEqual(false, ctor_target(Name)),
-                ok = beamtalk_object_class:put_class_method(Pid, new, fun(_Self) -> from_fun end),
+                ok = beamtalk_test_class_row:install_class_fun(Pid, new, fun(_Self) -> from_fun end),
                 ?assertEqual(false, ctor_key_value(Name)),
                 ?assertEqual(false, ctor_target(Name)),
                 ?assertEqual(from_fun, beamtalk_class_dispatch:class_send(Pid, new, []))

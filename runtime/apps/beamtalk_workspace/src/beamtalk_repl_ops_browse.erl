@@ -415,7 +415,7 @@ info_fields(#{line := Line, source_status := SS, provenance := Prov}) ->
 info_fields(_) ->
     %% No xref row: a method known to the class but not indexed (sourceless
     %% runtime fun). Mark it as such so the browser shows "no source".
-    {null, unindexed_runtime_fun, put_method}.
+    {null, unindexed_runtime_fun, class_builder}.
 
 %% Group selector rows into sorted protocol buckets. The protocol of a selector
 %% is decided by `protocol_for_selector/5` (ADR 0096): a declared category if

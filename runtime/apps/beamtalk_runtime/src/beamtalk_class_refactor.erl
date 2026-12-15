@@ -225,9 +225,9 @@ remove_class_selector(Self, ClassName, Side, Selector, Author) ->
     remove_runtime_or_local_selector(Self, ClassName, Side, Selector, Author).
 
 %% BT-4438: a class-side removal checks the
-%% class's ADR 0084 runtime fun (`put_class_method`) before its compiled
+%% class's ADR 0084 runtime fun (a ClassBuilder `classMethods:` fun) before its compiled
 %% method -- the order `beamtalk_class_dispatch:apply_class_method_body/7`
-%% resolves them in. The class process undoes the put and answers `absent`
+%% resolves them in. The class process drops the fun and answers `absent`
 %% if the fun went in the meantime, in which case the compiled method (if
 %% any) is the next thing to remove.
 -spec remove_runtime_or_local_selector(

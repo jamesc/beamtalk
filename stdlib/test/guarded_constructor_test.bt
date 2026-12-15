@@ -23,10 +23,8 @@ TestCase subclass: GuardedConstructorTest
   testNewRuntimeFunAfterWarmUpWins =>
     self assert: GcFunPoint new x equals: 0
     self assert: (self lookUp: #GcFunPoint) new x equals: 0
-    pid := Erlang beamtalk_class_registry whereis_class: #GcFunPoint
-    @expect type
-    Erlang beamtalk_object_class
-      put_class_method: pid
+    RuntimeFunShadow
+      install: #GcFunPoint
       selector: #new
       fun: [:classSelf | #fromRuntimeFun]
     [
@@ -42,10 +40,8 @@ TestCase subclass: GuardedConstructorTest
   testAncestorNewInitAfterWarmUpWins =>
     leaf := self lookUp: #GcLeaf
     self assert: (leaf new: #{#x => 1}) x equals: 1
-    pid := Erlang beamtalk_class_registry whereis_class: #GcBase
-    @expect type
-    Erlang beamtalk_object_class
-      put_class_method: pid
+    RuntimeFunShadow
+      install: #GcBase
       selector: #new:
       fun: [:classSelf :init | #fromAncestorNewInit]
     [

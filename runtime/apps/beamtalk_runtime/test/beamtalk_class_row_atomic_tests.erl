@@ -121,7 +121,7 @@ put_method_has_its_record() ->
         lists:foreach(
             fun(I) ->
                 Sel = list_to_atom("m" ++ integer_to_list(I)),
-                ok = beamtalk_object_class:put_method(Pid, Sel, fun() -> I end, <<"m => 1">>)
+                ok = beamtalk_test_class_row:install_instance_fun(Pid, Sel, fun() -> I end, <<"m => 1">>)
             end,
             lists:seq(1, ?CYCLES)
         )
@@ -146,7 +146,7 @@ class_method_gate_matches_selectors() ->
     Bad = with_readers(Check, fun() ->
         lists:foreach(
             fun(_) ->
-                ok = beamtalk_object_class:put_class_method(Pid, extra, fun(_Self) -> 1 end),
+                ok = beamtalk_test_class_row:install_class_fun(Pid, extra, fun(_Self) -> 1 end),
                 removed = beamtalk_object_class:remove_class_method(Pid, extra)
             end,
             lists:seq(1, ?CYCLES)

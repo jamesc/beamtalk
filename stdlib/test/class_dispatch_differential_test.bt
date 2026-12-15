@@ -193,10 +193,8 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
   // ancestor and for the stateless subclass that inherits it.
   testAncestorRuntimeFun =>
     self assert: GuardedDiffClassFunLeaf viaRuntimeFun equals: #compiled
-    rootPid := Erlang beamtalk_class_registry whereis_class: #GuardedDiffClassFunRoot
-    @expect type
-    Erlang beamtalk_object_class
-      put_class_method: rootPid
+    RuntimeFunShadow
+      install: #GuardedDiffClassFunRoot
       selector: #viaRuntimeFun
       fun: [:classSelf | #fromRuntimeFun]
     outcome := self

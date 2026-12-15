@@ -288,7 +288,7 @@ pub(crate) fn method_definition_ok_response(
         // ADR 0105 Phase 1: the compiled method's declared signature,
         // carried so the workspace can capture it into the signature-generation
         // store before the patch installs (the pre-patch signature is otherwise
-        // unrecoverable — see beamtalk_object_class.erl's put_method/4 clearing).
+        // unrecoverable once the recompile path overwrites it).
         (atom("return_type"), binary(return_type)),
         (atom("param_types"), build_param_type_terms(param_types)),
         (

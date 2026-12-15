@@ -1627,7 +1627,7 @@ reflection_agrees_with_row_test_() ->
                 #{'compiled' => #{arity => 0}},
                 none,
                 fun(Pid, Obj, Name) ->
-                    ok = beamtalk_object_class:put_method(Pid, 'added', fun(_, _) -> 1 end),
+                    ok = beamtalk_test_class_row:install_instance_fun(Pid, 'added', fun(_, _) -> 1 end),
                     assert_instance_agree(Obj, Name, 'added', true),
                     assert_instance_agree(Obj, Name, 'compiled', true),
                     assert_instance_agree(Obj, Name, 'bogus', false)
@@ -1645,7 +1645,7 @@ reflection_agrees_with_row_test_() ->
                 none,
                 fun(Pid, Obj, _Name) ->
                     Meta = beamtalk_class_object:to_meta(Obj),
-                    ok = beamtalk_object_class:put_class_method(Pid, 'gone', fun(_) -> 4 end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'gone', fun(_) -> 4 end),
                     ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, 'gone')),
                     removed = beamtalk_object_class:remove_class_method(Pid, 'gone'),
                     ?assertNot(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, 'gone')),
@@ -1673,9 +1673,9 @@ reflection_agrees_with_row_test_() ->
                 none,
                 fun(Pid, Obj, _Name) ->
                     Meta = beamtalk_class_object:to_meta(Obj),
-                    ok = beamtalk_object_class:put_method(Pid, 'runtimeInst', fun(_, _) -> 1 end),
-                    ok = beamtalk_object_class:put_class_method(Pid, 'runtimeCls', fun(_) -> 2 end),
-                    ok = beamtalk_object_class:put_class_method(Pid, 'shadowed', fun(_) -> 3 end),
+                    ok = beamtalk_test_class_row:install_instance_fun(Pid, 'runtimeInst', fun(_, _) -> 1 end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'runtimeCls', fun(_) -> 2 end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'shadowed', fun(_) -> 3 end),
                     ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, 'inst')),
                     ?assertNot(
                         beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, 'runtimeInst')
@@ -1703,7 +1703,7 @@ reflection_agrees_with_row_test_() ->
                 #{},
                 none,
                 fun(Pid, Obj, _Name) ->
-                    ok = beamtalk_object_class:put_class_method(Pid, 'built', fun(_) -> 2 end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'built', fun(_) -> 2 end),
                     Meta = beamtalk_class_object:to_meta(Obj),
                     lists:foreach(
                         fun(Sel) ->
@@ -1741,7 +1741,7 @@ reflection_agrees_with_row_test_() ->
                         #{},
                         'BTAgreeParent',
                         fun(_ChildPid, ChildObj, ChildName) ->
-                            ok = beamtalk_object_class:put_method(
+                            ok = beamtalk_test_class_row:install_instance_fun(
                                 ParentPid, 'inherited', fun(_, _) -> 3 end
                             ),
                             assert_instance_agree(ChildObj, ChildName, 'inherited', inherited)

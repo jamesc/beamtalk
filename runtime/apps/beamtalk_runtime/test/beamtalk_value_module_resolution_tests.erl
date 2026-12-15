@@ -359,10 +359,10 @@ runtime_method_changes_are_seen_by_next_send() ->
     try
         ?assertBtError(does_not_understand, _, answer, beamtalk_primitive:send(Self, answer, [])),
         ?assertNot(beamtalk_primitive:responds_to(Self, answer)),
-        ok = beamtalk_object_class:put_method(Pid, answer, fun(_Self) -> 42 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, answer, fun(_Self) -> 42 end),
         ?assertEqual(42, beamtalk_primitive:send(Self, answer, [])),
         ?assert(beamtalk_primitive:responds_to(Self, answer)),
-        ok = beamtalk_object_class:put_method(Pid, answer, fun(_Self) -> 43 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, answer, fun(_Self) -> 43 end),
         ?assertEqual(43, beamtalk_primitive:send(Self, answer, []))
     after
         beamtalk_test_proc:stop(Pid)
@@ -399,8 +399,8 @@ perform_finds_runtime_fun_methods() ->
     Child = beamtalk_test_class:start('PkgHotModuleLessChild', class_info(undefined, ?MODULE_LESS)),
     Self = #{'$beamtalk_class' => 'PkgHotModuleLessChild'},
     try
-        ok = beamtalk_object_class:put_method(Parent, answer, fun(_S) -> 42 end),
-        ok = beamtalk_object_class:put_method(Parent, 'plus:', fun(_S, N) -> N + 1 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Parent, answer, fun(_S) -> 42 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Parent, 'plus:', fun(_S, N) -> N + 1 end),
         ?assertEqual(42, beamtalk_primitive:send(Self, answer, [])),
         ?assertEqual(42, beamtalk_primitive:send(Self, 'perform:', [answer])),
         ?assertEqual(
@@ -422,7 +422,7 @@ perform_finds_runtime_fun_methods() ->
         ),
         %% A fun overriding a selector a compiled ancestor (Object) defines must
         %% win under perform: exactly as under a direct send.
-        ok = beamtalk_object_class:put_method(Parent, 'printString', fun(_S) -> <<"foo">> end),
+        ok = beamtalk_test_class_row:install_instance_fun(Parent, 'printString', fun(_S) -> <<"foo">> end),
         ?assertEqual(<<"foo">>, beamtalk_primitive:send(Self, 'printString', [])),
         ?assertEqual(
             <<"foo">>, beamtalk_primitive:send(Self, 'perform:', ['printString'])
@@ -440,7 +440,7 @@ perform_relays_nlr_and_script_exit_from_runtime_fun() ->
     Self = #{'$beamtalk_class' => ?MODULE_LESS},
     Nlr = ?NLR(make_ref(), 7, #{}),
     try
-        ok = beamtalk_object_class:put_method(Pid, 'do:', fun(_S, Blk) -> Blk(1) end),
+        ok = beamtalk_test_class_row:install_instance_fun(Pid, 'do:', fun(_S, Blk) -> Blk(1) end),
         Throwing = fun(_) -> erlang:throw(Nlr) end,
         ?assertThrow(Nlr, beamtalk_primitive:send(Self, 'do:', [Throwing])),
         ?assertThrow(

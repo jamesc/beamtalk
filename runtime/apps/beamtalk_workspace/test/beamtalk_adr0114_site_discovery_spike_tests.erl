@@ -255,7 +255,7 @@ live_patch_gap(Pid) ->
             "  AtomicCounter new: #bt3268LiveFixture"
         >>,
     NewFun = fun() -> ok end,
-    ok = beamtalk_object_class:put_method(Pid, makeCounter, NewFun, Source),
+    ok = beamtalk_test_class_row:install_instance_fun(Pid, makeCounter, NewFun, Source),
 
     [
         {

@@ -1494,8 +1494,7 @@ Deadlock-free resolution of a fun-backed instance method from inside the class
 gen_server.
 
 Reads the local class's instance methods from the process-dictionary cache
-seeded by `beamtalk_object_class:init/1` (and kept current by `put_method` and
-hot reload). On a miss, walks the superclass chain — those are distinct
+seeded by `beamtalk_object_class:init/1` (and kept current by hot reload). On a miss, walks the superclass chain — those are distinct
 processes, so the ordinary `gen_server:call`-based resolution is safe.
 """.
 -spec runtime_instance_method_self(atom()) -> {ok, fun()} | none.

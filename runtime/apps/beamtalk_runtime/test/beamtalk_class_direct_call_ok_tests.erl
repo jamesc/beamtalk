@@ -102,7 +102,7 @@ direct_call_ok_test_() ->
             Pid = beamtalk_test_class:start(Name, class_info(#{})),
             try
                 install(Name),
-                ok = beamtalk_object_class:put_class_method(Pid, bt4299_patched, fun(_) -> ok end),
+                ok = beamtalk_test_class_row:install_class_fun(Pid, bt4299_patched, fun(_) -> ok end),
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name))),
                 ?assertNot(ok(Name))
             after

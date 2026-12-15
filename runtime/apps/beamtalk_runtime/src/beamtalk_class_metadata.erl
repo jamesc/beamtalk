@@ -600,7 +600,7 @@ Republish a class's reflection state onto its **existing** row with one
 `ets:insert/2` (BT-5938, ADR 0158 D1).
 
 This is the writer for every change after registration that is not a reload:
-`put_method`, `put_class_method`, `remove_class_method`, `set_doc` and
+`remove_class_method`, `set_doc` and
 `set_method_doc`. It reads the row, replaces the selectors, instance-method
 list, declared fields, return-type maps, flags, doc and runtime-fun gate from
 `Facts`, and inserts the result whole, so a concurrent reader sees the
@@ -1683,7 +1683,7 @@ Walks the ancestors' published `defines_user_class_new1` facts
 (`lookup_defines_user_class_new1/1`), not `Name`'s own: the class's own `new:`
 is already in its baked `direct_constructors` (and an own ADR 0084 runtime fun
 already turns the class's direct paths off). An ancestor's runtime-installed
-`new:` fun (`put_class_method`) counts as a user `new:` too: the class-process
+`new:` fun (a ClassBuilder `classMethods:` fun) counts as a user `new:` too: the class-process
 path runs it (`handle_class_method_call/5` finds it in the chain). Fails
 closed (`true`) on any
 doubt: a missing row, a missing superclass link, an unpublished fact (an older

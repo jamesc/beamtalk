@@ -29,7 +29,7 @@ sends_are_indexed_when_the_compiler_facade_is_not_loaded_test_() ->
         %% to exist; naming it here does that.
         Selector = 'printNl',
         Entry = beamtalk_xref:build_method_entry(
-            false, 'run', <<"x printNl">>, indexed, put_method
+            false, 'run', <<"x printNl">>, indexed, class_builder
         ),
         ?assertMatch([#{selector := Selector} | _], maps:get(sends, Entry))
     end}.

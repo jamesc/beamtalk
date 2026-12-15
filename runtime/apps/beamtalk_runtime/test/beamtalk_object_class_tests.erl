@@ -163,7 +163,6 @@ all_groups_test_() ->
             fun qualified_drain_isolates_packages_group/0,
             fun apply_class_info_corrects_stale_superclass_group/0,
             fun local_call_group/0,
-            fun put_class_method_arity_group/0,
             fun crash_recovery_restart_group/0,
             fun bt1982_new_on_abstract_class_errors_group/0,
             fun bt1982_update_class_unknown_group/0,
@@ -424,7 +423,7 @@ start_link_group() ->
             %% Add a new method
             NewFun = fun() -> 42 end,
             Source = <<"newMethod => 42">>,
-            ok = beamtalk_object_class:put_method(Pid, newMethod, NewFun, Source),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, newMethod, NewFun, Source),
 
             %% Verify it's in the method list
             Methods = beamtalk_object_class:methods(Pid),
@@ -449,7 +448,7 @@ start_link_group() ->
 
             %% Replace with new implementation
             NewFun = fun() -> new_behavior end,
-            ok = beamtalk_object_class:put_method(Pid, someMethod, NewFun, <<"new">>),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, someMethod, NewFun, <<"new">>),
 
             %% Verify replacement
             MethodObj = beamtalk_object_class:method(Pid, someMethod),
@@ -1353,58 +1352,6 @@ test_local_call_passes_receiver() ->
     ?assertEqual(Obj, beamtalk_object_class:local_call(Obj, lcSelf, [])).
 
 %%====================================================================
-%% put_class_method/4 arity gate (ADR 0130 §3, BT-3708)
-%%====================================================================
-
-put_class_method_arity_group() ->
-    {foreach, fun setup/0, fun teardown/1, [
-        {"accepts an n+1 fun", fun test_put_class_method_accepts_n_plus_1/0},
-        {"rejects an old n+2 fun naming the selector", fun test_put_class_method_rejects_n_plus_2/0}
-    ]}.
-
-pcm_class(Name) ->
-    ClassInfo = #{
-        name => Name,
-        module => bt3708_no_module,
-        superclass => none,
-        class_methods => #{}
-    },
-    {ok, Pid} = beamtalk_object_class:start_link(Name, ClassInfo),
-    Pid.
-
-test_put_class_method_accepts_n_plus_1() ->
-    Pid = pcm_class('BT3708PcmOk'),
-    ?assertEqual(
-        ok, beamtalk_object_class:put_class_method(Pid, 'at:put:', fun(_, _, _) -> ok end)
-    ),
-    ?assertEqual(ok, beamtalk_object_class:put_class_method(Pid, make, fun(_) -> ok end)).
-
-test_put_class_method_rejects_n_plus_2() ->
-    Pid = pcm_class('BT3708PcmOld'),
-    ?assertBtErrorDetails(
-        arity_mismatch,
-        'BT3708PcmOld',
-        'at:put:',
-        #{expected := 3, actual := 4},
-        beamtalk_object_class:put_class_method(Pid, 'at:put:', fun(_, _, _, _) -> ok end)
-    ),
-    ?assertBtError(
-        arity_mismatch,
-        _,
-        make,
-        beamtalk_object_class:put_class_method(Pid, make, fun(_, _) -> ok end)
-    ),
-    %% The message is built after the class is known, never naming `undefined`.
-    #{error := #beamtalk_error{message = Msg}} =
-        try
-            beamtalk_object_class:put_class_method(Pid, 'at:put:', fun(_, _, _, _) -> ok end)
-        catch
-            error:E -> E
-        end,
-    ?assertNotEqual(nomatch, binary:match(element(2, Msg), <<"BT3708PcmOld">>)),
-    ?assertEqual(nomatch, binary:match(element(2, Msg), <<"undefined">>)).
-
-%%====================================================================
 %% Class Process Crash Detection and Recovery
 %%====================================================================
 
@@ -1756,7 +1703,7 @@ crash_recovery_restart_group() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start_link('BT1982PutMethod3', ClassInfo),
-            ok = beamtalk_object_class:put_method(Pid, 'greet', fun() -> hi end),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, 'greet', fun() -> hi end),
             %% Verify it was installed with default empty source.
             MethodObj = beamtalk_object_class:method(Pid, 'greet'),
             ?assertEqual('CompiledMethod', maps:get('$beamtalk_class', MethodObj)),
@@ -1802,7 +1749,7 @@ bt1982_new_on_abstract_class_errors_group() ->
             {ok, Pid} = beamtalk_object_class:start_link('BT1982HasMethodFb', ClassInfo),
             ?assertNot(beamtalk_object_class:has_method(Pid, 'neverDefined')),
             %% Positive case: method present in gen_server state.
-            ok = beamtalk_object_class:put_method(Pid, 'ping', fun() -> pong end),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, 'ping', fun() -> pong end),
             ?assert(beamtalk_object_class:has_method(Pid, 'ping'))
         end)
     ]}.
@@ -2212,7 +2159,7 @@ method_xref_forwarded_on_class_creation_group() ->
             %% depending on whether the walker happens to re-parse `asString`.
             NewFun = fun(_Args, Self, State) -> {Self, State} end,
             PatchedSource = <<"greet => self asUppercase">>,
-            ok = beamtalk_object_class:put_method(Pid, greet, NewFun, PatchedSource),
+            ok = beamtalk_test_class_row:install_instance_fun(Pid, greet, NewFun, PatchedSource),
 
             %% `greet` still an implementor (one row, replaced not duplicated
             %% in the live view via method_info gen selection).

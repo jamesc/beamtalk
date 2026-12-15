@@ -488,7 +488,7 @@ constant_value_cases({Kind, V1, V2}) ->
                 try
                     ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target(Name, Key, testSelf)),
                     %% `put_class_method` (ADR 0084 runtime fun).
-                    ok = beamtalk_object_class:put_class_method(
+                    ok = beamtalk_test_class_row:install_class_fun(
                         Pid, testSelf, fun(_ClassSelf) -> from_runtime_fun end
                     ),
                     ?assertNot(key_value(Key)),
@@ -839,7 +839,7 @@ static_call_target_test_() ->
                 ?assertMatch(
                     {?BT_CLASS_OBJECT_TAG, _, _}, target('Bt4270FunLeaf', Key, testClassSelf)
                 ),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Root, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
                 ?assertNot(key_value(Key)),
@@ -862,10 +862,10 @@ static_call_target_test_() ->
                 Key = static_key(Name, class_testClassSelf),
                 Ref = target(Name, Key, testClassSelf),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, Ref),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Pid, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Pid, testClassSelf, fun(_ClassSelf) -> from_second_fun end
                 ),
                 ?assertEqual(
@@ -894,10 +894,10 @@ static_call_target_test_() ->
             try
                 Key = static_key('Bt4438FunLeaf', class_testClassSelf),
                 Ref = target('Bt4438FunLeaf', Key, testClassSelf),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Root, extraSelector, fun(_ClassSelf) -> extra end
                 ),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Root, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
                 ?assertEqual(
@@ -944,7 +944,7 @@ static_call_target_test_() ->
                 ?assertEqual(
                     from_builder, beamtalk_class_dispatch:class_send(Pid, builderAnswer, [])
                 ),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Pid, builderAnswer, fun(_ClassSelf) -> from_put end
                 ),
                 ?assertEqual(from_put, beamtalk_class_dispatch:class_send(Pid, builderAnswer, [])),
@@ -973,7 +973,7 @@ static_call_target_test_() ->
             Name = 'Bt4438Reload',
             with_static_class(Name, fun(Pid) ->
                 Ref = beamtalk_class_dispatch:class_send(Pid, testClassSelf, []),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Pid, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
                 {ok, _} = beamtalk_object_class:update_class(Name, #{

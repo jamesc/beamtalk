@@ -388,7 +388,7 @@ runtime_fun_test_() ->
                     {?BT_CLASS_OBJECT_TAG, _, _},
                     beamtalk_class_shadow_flags:static_call_key_value(Key)
                 ),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Pid, testSelf, fun(_Self) -> {from_fun, self()} end
                 ),
                 %% The fun answers, in the caller.
@@ -413,7 +413,7 @@ runtime_fun_test_() ->
                 Self = self(),
                 Looper = spawn_link(fun() -> loop_until_fun(Pid, Self, 0) end),
                 ?awaitMessage({looping, Looper}),
-                ok = beamtalk_object_class:put_class_method(
+                ok = beamtalk_test_class_row:install_class_fun(
                     Pid, testSelf, fun(_Self) -> {from_fun, self()} end
                 ),
                 %% Every send after the first that saw the fun sees it too,
@@ -770,7 +770,7 @@ class_in_variable_test_() ->
                     ),
                     %% A shadowed definer: the derived flag misses, readiness and
                     %% the raw flag are read once each, then the fun store.
-                    ok = beamtalk_object_class:put_class_method(
+                    ok = beamtalk_test_class_row:install_class_fun(
                         RootPid, testSelf, fun(_Self) -> from_fun end
                     ),
                     ?assertEqual(
@@ -799,7 +799,7 @@ class_in_variable_test_() ->
                             tag('Bt5267ShadowRoot'), 'Bt5267ShadowRoot'
                         )
                     ),
-                    ok = beamtalk_object_class:put_class_method(
+                    ok = beamtalk_test_class_row:install_class_fun(
                         RootPid, testSelf, fun(_Self) -> {from_fun, self()} end
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
@@ -815,7 +815,7 @@ class_in_variable_test_() ->
                     'Bt5267RemoveLeaf', class_info('Bt5267RemoveRoot', #{})
                 ),
                 try
-                    ok = beamtalk_object_class:put_class_method(
+                    ok = beamtalk_test_class_row:install_class_fun(
                         RootPid, testSelf, fun(_Self) -> {from_fun, self()} end
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),

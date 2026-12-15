@@ -4,7 +4,7 @@
 
 %% Class-side supervisor configuration selectors removed by ADR 0135 §2
 %% (configuration and `initialize` are instance-side). The compiler rejects
-%% them; the runtime warns when an ADR 0084 override installs one.
+%% them.
 
 -ifndef(BEAMTALK_SUPERVISOR_CONFIG_HRL).
 -define(BEAMTALK_SUPERVISOR_CONFIG_HRL, true).
