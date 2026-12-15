@@ -24,9 +24,8 @@ pub enum EscapeShape {
     Returned,
     /// Assigned to a local variable (`b := [...]`).
     StoredLocal,
-    /// Assigned to a field (`self.cb := [...]`); named for the class
-    /// variables ADR 0153 removed.
-    StoredClassVar,
+    /// Assigned to a field (`self.cb := [...]`).
+    StoredField,
     /// An element of a list, array or map literal.
     StoredInLiteral,
 }
@@ -123,7 +122,7 @@ fn for_each_escape_operand(
             Expression::Return { value, .. } => visit_returned(value, visit),
             Expression::Assignment { target, value, .. } => {
                 let shape = if matches!(**target, Expression::FieldAccess { .. }) {
-                    EscapeShape::StoredClassVar
+                    EscapeShape::StoredField
                 } else {
                     EscapeShape::StoredLocal
                 };

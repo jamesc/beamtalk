@@ -786,11 +786,14 @@ fn resolve_types_and_blocks(
     name_resolver.resolve_module(module);
     result.diagnostics.extend(name_resolver.take_diagnostics());
 
-    // Extract scope from NameResolver to pass to Analyser
-    // This eliminates duplicate scope building - the scope already contains:
+    // Extract the root scope from NameResolver to pass to Analyser.
+    // This avoids rebuilding it - it already contains:
     // - Built-in identifiers (true, false, nil)
     // - Known REPL variables
-    // - All variable bindings from name resolution
+    // - Top-level bindings of the module
+    // The class, method and block scopes were popped as name resolution left
+    // them, so their bindings are not here: the Analyser defines those again
+    // as it walks each body.
     let scope = name_resolver.into_scope();
 
     // `module` is `analyse_full`'s prepared tree, already operand-normalised:

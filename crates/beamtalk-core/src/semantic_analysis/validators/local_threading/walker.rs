@@ -1544,12 +1544,12 @@ impl<'d> Walker<'d> {
             // A literal that assigns a captured local is the block analyzer's
             // (BT-2809); one that only assigns `self.field` (BT-3922) is
             // reported here.
-            EscapeShape::StoredClassVar
+            EscapeShape::StoredField
                 if self.context != Class && !self.writes_of(block).is_empty() =>
             {
                 return;
             }
-            EscapeShape::StoredClassVar => Escape::StoredState,
+            EscapeShape::StoredField => Escape::StoredState,
             EscapeShape::Returned => Escape::Returned,
             EscapeShape::StoredInLiteral => Escape::InLiteral,
         };
