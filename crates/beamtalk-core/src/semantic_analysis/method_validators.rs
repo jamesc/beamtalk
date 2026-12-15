@@ -178,6 +178,10 @@ impl MethodValidator for ReflectionMethodValidator {
             // Symbol literal is correct usage
             Expression::Literal(Literal::Symbol(_), _) => vec![],
 
+            // `Beamtalk classNamed:` takes a Symbol or a String (BT-6290); the
+            // other reflection selectors stay symbol-only.
+            Expression::Literal(Literal::String(_), _) if selector_name == "classNamed:" => vec![],
+
             // Bare identifier (variable) — allowed for dynamic dispatch,
             // except for reserved pseudo-literals that are never symbol variables.
             Expression::Identifier(id)
@@ -868,6 +872,26 @@ mod tests {
 
         let diagnostics = validator.validate(&class_named_selector(), &args, None, test_span());
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn test_string_literal_allowed_for_class_named_only() {
+        // BT-6290: classNamed: accepts a String literal; respondsTo: does not.
+        let validator = ReflectionMethodValidator;
+        let args = vec![Expression::Literal(
+            Literal::String("Integer".into()),
+            test_span(),
+        )];
+        assert!(
+            validator
+                .validate(&class_named_selector(), &args, None, test_span())
+                .is_empty()
+        );
+        assert!(
+            !validator
+                .validate(&responds_to_selector(), &args, None, test_span())
+                .is_empty()
+        );
     }
 
     #[test]

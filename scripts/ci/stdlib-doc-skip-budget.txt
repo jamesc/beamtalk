@@ -71,7 +71,7 @@ stdlib/src/array.bt#unasserted	1
 stdlib/src/atomic_counter.bt#unasserted	5
 stdlib/src/bag.bt#unasserted	1
 stdlib/src/beamerror.bt#unasserted	1
-stdlib/src/beamtalk.bt#unasserted	10
+stdlib/src/beamtalk.bt#unasserted	9
 stdlib/src/binary.bt#unasserted	1
 stdlib/src/binding_changed.bt#unasserted	1
 stdlib/src/bindings_view.bt#unasserted	1

@@ -49,8 +49,8 @@ sealed typed Object subclass: Beamtalk native: beamtalk_interface
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Beamtalk classNamed: #Integer
-  /// Beamtalk classNamed: "Integer"
+  /// Beamtalk classNamed: #Integer   // => Integer
+  /// Beamtalk classNamed: "Integer"  // => Integer
   /// ```
   class classNamed: className :: Symbol | String -> Class | Nil => self delegate
 

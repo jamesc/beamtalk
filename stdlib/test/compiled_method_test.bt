@@ -59,7 +59,7 @@ TestCase subclass: CompiledMethodTest
   // #allClasses` contains the literal `beamtalk_interface`, so `source` must include
   // it (used by SystemNavigation's source-text scanners).
   testMetaclassLookupSourceText =>
-    src := (SystemNavigation class >> #allClasses) source
+    src := (SystemNavigation class >> #liveClassNameOf:) source
     self assert: (src includesSubstring: "beamtalk_interface")
 
   // BT-2195: Metaclass-side `>>` returns nil for an undefined selector,

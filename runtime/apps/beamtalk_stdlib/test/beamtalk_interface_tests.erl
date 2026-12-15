@@ -224,7 +224,7 @@ dispatch_unknown_selector_raises_dnu_test() ->
 %%% Live registry tests
 %%%
 %%% Load the full stdlib so the class registry is populated with real classes
-%%% (Integer, Object, etc.) and exercise allClasses/0, classNamed/1, classNamed/1,
+%%% (Integer, Object, etc.) and exercise allClasses/0, classNamed/1,
 %%% help/1, help/2, erlangHelp/1, erlangHelp/2 — including the
 %%% format_class_help / format_method_help / collect_flattened_methods /
 %%% find_defining_class hierarchy-walking helpers and the not-found error paths.
@@ -256,6 +256,16 @@ live_registry_test_() ->
                 ?assertMatch(
                     {?BT_CLASS_OBJECT_TAG, 'Integer', _},
                     beamtalk_interface:classNamed('Integer')
+                )
+            end},
+            {"classNamed by tagged Beamtalk String returns a class object", fun() ->
+                ?assertEqual(
+                    beamtalk_interface:classNamed('Integer'),
+                    beamtalk_interface:classNamed({beamtalk_string, <<"Integer">>})
+                ),
+                ?assertEqual(
+                    nil,
+                    beamtalk_interface:classNamed({beamtalk_string, <<"ZzzNoSuchClass">>})
                 )
             end},
             {"classNamed by binary returns a class object", fun() ->

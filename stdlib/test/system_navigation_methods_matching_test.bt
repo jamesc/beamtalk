@@ -140,4 +140,4 @@ TestCase subclass: SystemNavigationMethodsMatchingTest
       in: SystemNavigation class
       into: List new
     selectors := results collect: [:r | r at: #selector]
-    self assert: (selectors includes: #allClasses)
+    self assert: (selectors includes: #liveClassNameOf:)

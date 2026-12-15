@@ -733,6 +733,10 @@ handle_erlang_help(ModuleArg, SelectorArg) ->
 -doc "Look up a class by name and return a wrapped class object or nil.".
 -spec handle_class_named(binary() | atom() | term()) ->
     beamtalk_object() | 'nil' | {error, #beamtalk_error{}}.
+%% A Beamtalk String is the tagged term `{beamtalk_string, Bin}` (BT-4173); the
+%% `beamtalk` coercion mode passes it through unchanged, so unwrap it here.
+handle_class_named({beamtalk_string, Bin}) when is_binary(Bin) ->
+    handle_class_named(Bin);
 handle_class_named(ClassName) when is_binary(ClassName) ->
     case beamtalk_text:to_existing_atom(ClassName) of
         {ok, ClassAtom} ->

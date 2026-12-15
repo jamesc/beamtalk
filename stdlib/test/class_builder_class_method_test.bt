@@ -8,7 +8,7 @@
 // these blocks as class-method bodies so `self`/`super` resolve and the
 // receiver `self` parameter does not warn about shadowing.
 //
-// The class is dispatched by its registered name via findClass:. (Since
+// The class is dispatched by its registered name via classNamed:. (Since
 // BT-2258, register also returns the canonical, dispatchable class object;
 // these tests keep the registry lookup, which exercises the same class.)
 
@@ -28,7 +28,7 @@ TestCase subclass: ClassBuilderClassMethodTest
       superclass: Object;
       classMethods: #{#answer => [:self | 42], #scale: => [:self :n | n * 3]};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2267BKw
+    self.cls := Beamtalk classNamed: #BT2267BKw
     self assert: self.cls answer equals: 42
     self assert: (self.cls scale: 4) equals: 12
 
@@ -41,7 +41,7 @@ TestCase subclass: ClassBuilderClassMethodTest
         #doubled => [:self | self base * 2]
       };
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2267BSelf
+    self.cls := Beamtalk classNamed: #BT2267BSelf
     self assert: self.cls doubled equals: 20
 
   // `super` resolves to the superclass's class method.
@@ -50,12 +50,12 @@ TestCase subclass: ClassBuilderClassMethodTest
       superclass: Object;
       classMethods: #{#greeting => [:self | "base"]};
       register
-    self.parentCls := (Erlang beamtalk_interface) findClass: #BT2267BSuperBase
+    self.parentCls := Beamtalk classNamed: #BT2267BSuperBase
     Object classBuilder name: #BT2267BSuperChild;
       superclass: #BT2267BSuperBase;
       classMethods: #{#greeting => [:self | super greeting]};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2267BSuperChild
+    self.cls := Beamtalk classNamed: #BT2267BSuperChild
     self assert: self.cls greeting equals: "base"
 
   // ADR 0130 §3: a builder `super` send runs the superclass method with the
@@ -66,16 +66,16 @@ TestCase subclass: ClassBuilderClassMethodTest
       superclass: Object;
       classMethods: #{#who => [:self | self name]};
       register
-    self.parentCls := (Erlang beamtalk_interface) findClass: #BT3709SuperVarBase
+    self.parentCls := Beamtalk classNamed: #BT3709SuperVarBase
     Object classBuilder name: #BT3709SuperVarMid;
       superclass: #BT3709SuperVarBase;
       classMethods: #{#who => [:self | super who]};
       register
-    self.midCls := (Erlang beamtalk_interface) findClass: #BT3709SuperVarMid
+    self.midCls := Beamtalk classNamed: #BT3709SuperVarMid
     Object classBuilder name: #BT3709SuperVarLeaf;
       superclass: #BT3709SuperVarMid;
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT3709SuperVarLeaf
+    self.cls := Beamtalk classNamed: #BT3709SuperVarLeaf
     self assert: self.cls who equals: #BT3709SuperVarLeaf
     self assert: self.midCls who equals: #BT3709SuperVarMid
 
@@ -105,7 +105,7 @@ TestCase subclass: ClassBuilderClassMethodTest
       superclass: Object;
       classMethods: #{#answer => blk};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT2276ComputedOk
+    self.cls := Beamtalk classNamed: #BT2276ComputedOk
     self assert: self.cls answer equals: 99
 
   // ADR 0153 §5 (BT-5161): a builder class method is a runtime fun, and runs
@@ -119,7 +119,7 @@ TestCase subclass: ClassBuilderClassMethodTest
         #run: => [:self :blk | blk value]
       };
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT5161InCaller
+    self.cls := Beamtalk classNamed: #BT5161InCaller
     here := (Erlang erlang) self
     classPid := (Erlang beamtalk_class_registry) whereis_class: #BT5161InCaller
     self assert: self.cls whereAmI equals: here
