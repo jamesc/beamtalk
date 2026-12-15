@@ -863,6 +863,22 @@ pub struct Identifier {
 }
 
 impl Identifier {
+    /// Name given to a parameter whose name failed to parse. It cannot be
+    /// written in source, so no diagnostic should ever name it.
+    pub const RECOVERY_NAME: &'static str = "<error>";
+
+    /// Placeholder for a parameter name that failed to parse.
+    #[must_use]
+    pub fn recovery(span: Span) -> Self {
+        Self::new(Self::RECOVERY_NAME, span)
+    }
+
+    /// True for the placeholder made by [`Identifier::recovery`].
+    #[must_use]
+    pub fn is_recovery(&self) -> bool {
+        self.name == Self::RECOVERY_NAME
+    }
+
     /// Creates a new identifier.
     #[must_use]
     pub fn new(name: impl Into<EcoString>, span: Span) -> Self {

@@ -1211,6 +1211,7 @@ fn substitute_provision(
         .parameters
         .iter()
         .map(|p| ParameterDefinition {
+            recovered: false,
             name: p.name.clone(),
             type_annotation: p.type_annotation.as_ref().map(&substitute),
         })

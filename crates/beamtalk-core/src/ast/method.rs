@@ -135,6 +135,9 @@ pub struct ParameterDefinition {
     pub name: Identifier,
     /// Optional type annotation (e.g., `Integer` in `amount: Integer`).
     pub type_annotation: Option<TypeAnnotation>,
+    /// The header was malformed and already reported (e.g. a single-colon
+    /// type). The name is real, but no "unused parameter" warning follows.
+    pub recovered: bool,
 }
 
 impl ParameterDefinition {
@@ -144,6 +147,7 @@ impl ParameterDefinition {
         Self {
             name,
             type_annotation: None,
+            recovered: false,
         }
     }
 
@@ -153,6 +157,7 @@ impl ParameterDefinition {
         Self {
             name,
             type_annotation: Some(type_annotation),
+            recovered: false,
         }
     }
 

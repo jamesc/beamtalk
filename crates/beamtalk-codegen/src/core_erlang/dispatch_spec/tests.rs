@@ -37,10 +37,12 @@ fn dnu_method(body: Vec<ExpressionStatement>) -> MethodDefinition {
             ]),
             vec![
                 ParameterDefinition {
+                    recovered: false,
                     name: Identifier::new("selector", s()),
                     type_annotation: None,
                 },
                 ParameterDefinition {
+                    recovered: false,
                     name: Identifier::new("args", s()),
                     type_annotation: None,
                 },
