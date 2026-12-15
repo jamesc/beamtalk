@@ -231,7 +231,7 @@ fn infer_expr_tuple_literal_is_positional() {
         ty,
         InferredType::known_with_args(
             "Tuple",
-            vec![InferredType::known("#a"), InferredType::known("Integer")]
+            vec![InferredType::singleton("a"), InferredType::known("Integer")]
         )
     );
 }

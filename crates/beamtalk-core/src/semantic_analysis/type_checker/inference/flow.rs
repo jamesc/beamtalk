@@ -121,7 +121,7 @@ impl TypeChecker {
         for (binding, class, position) in annotated {
             // Resolve like `x :: T := expr` (aliases, protocols, hot-reload
             // alias dependencies), not as a bare class name.
-            let declared = self.resolve_pattern_class(class);
+            let declared = self.resolve_pattern_class(class, hierarchy);
             if let Some(position) = position
                 && let Some(mismatch) = Self::detect_assignment_type_mismatch(
                     &position,
@@ -167,7 +167,7 @@ impl TypeChecker {
             if let (Pattern::Type { class, .. }, Some((_, span)), Some(d)) =
                 (&pair.value, &pair.default, &default_ty)
             {
-                let declared = self.resolve_pattern_class(class);
+                let declared = self.resolve_pattern_class(class, hierarchy);
                 if let Some(mismatch) = Self::detect_assignment_type_mismatch(
                     d,
                     &declared,
@@ -206,10 +206,15 @@ impl TypeChecker {
     /// Resolve the class of an `x :: T` pattern like `x :: T := expr` does
     /// (aliases, protocols, hot-reload alias dependencies), not as a bare
     /// class name.
-    fn resolve_pattern_class(&mut self, class: &crate::ast::Identifier) -> InferredType {
+    fn resolve_pattern_class(
+        &mut self,
+        class: &crate::ast::Identifier,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
         super::super::type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
             &mut self.referenced_aliases,
+            Some(hierarchy),
         )
         .resolve_type_annotation(
             &crate::ast::TypeAnnotation::simple(class.name.clone(), class.span),
@@ -254,15 +259,15 @@ impl TypeChecker {
         if binding.name == "_" {
             return;
         }
-        let declared = self.resolve_pattern_class(class);
+        let declared = self.resolve_pattern_class(class, hierarchy);
         // `Object` is never a useful typed-send target; keep the
         // unchecked `Dynamic` binding, as destructuring does.
-        if Self::is_dynamic_position(&declared, hierarchy) {
+        if Self::is_dynamic_position(&declared) {
             return;
         }
         let narrowed = match (position, &declared) {
             (Some(pos), InferredType::Known { class_name, .. })
-                if !Self::is_dynamic_position(pos, hierarchy) =>
+                if !Self::is_dynamic_position(pos) =>
             {
                 let refined = Self::intersect_with_class(
                     pos,
@@ -309,7 +314,7 @@ impl TypeChecker {
             // so an unknown or `Object` position resets it to `Dynamic`.
             Pattern::Variable(id) => {
                 let bound = match position {
-                    Some(pos) if !Self::is_dynamic_position(pos, hierarchy) => pos.clone(),
+                    Some(pos) if !Self::is_dynamic_position(pos) => pos.clone(),
                     _ => InferredType::Dynamic(DynamicReason::Unknown),
                 };
                 env.set_local(id.name.clone(), bound);
@@ -453,20 +458,15 @@ impl TypeChecker {
     /// Whether a destructured tuple position must bind as `Dynamic`: it is
     /// `Dynamic`, bare `Object`, or an unresolved type variable — or, for a
     /// union column, any member is (BT-4628).
-    fn is_dynamic_position(ty: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+    fn is_dynamic_position(ty: &InferredType) -> bool {
         match ty {
-            InferredType::Dynamic(_) => true,
+            InferredType::Dynamic(_) | InferredType::TypeVar { .. } => true,
             InferredType::Known {
                 class_name,
                 type_args,
                 ..
-            } => {
-                (class_name == "Object" && type_args.is_empty())
-                    || super::super::types::is_type_var_placeholder(class_name, hierarchy)
-            }
-            InferredType::Union { members, .. } => members
-                .iter()
-                .any(|m| Self::is_dynamic_position(m, hierarchy)),
+            } => class_name == "Object" && type_args.is_empty(),
+            InferredType::Union { members, .. } => members.iter().any(Self::is_dynamic_position),
             _ => false,
         }
     }
@@ -708,12 +708,13 @@ impl TypeChecker {
             && let Some(InferredType::Known { class_name, .. }) = env.get_local("self")
             && let Some(field_type) = hierarchy.state_field_type(&class_name, field_name)
         {
-            return type_resolver::resolve_declared_type(
+            return type_resolver::resolve_declared_type_in(
                 &field_type,
                 &type_resolver::SubstitutionMap::new(),
                 protocol_registry,
                 alias_registry,
                 TypeStringContext::Declared,
+                Some(hierarchy),
             );
         }
         InferredType::Dynamic(DynamicReason::Unknown)

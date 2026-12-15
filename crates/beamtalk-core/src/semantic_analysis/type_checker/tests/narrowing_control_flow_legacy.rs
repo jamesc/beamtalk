@@ -757,7 +757,7 @@ fn test_detect_narrowing_singleton_eq() {
     let info = TypeChecker::detect_narrowing(&expr).expect("should detect singleton =:=");
     assert_eq!(info.variable, EnvKey::local("ms"));
     let eq = info.singleton_eq.expect("singleton_eq recorded");
-    assert_eq!(eq.singleton.as_str(), "#infinity");
+    assert_eq!(eq.singleton.name().as_str(), "infinity");
     assert!(!eq.negated);
 }
 
@@ -771,7 +771,10 @@ fn test_detect_narrowing_singleton_eq_symmetric() {
     );
     let info = TypeChecker::detect_narrowing(&expr).expect("should detect #foo = x");
     assert_eq!(info.variable, EnvKey::local("ms"));
-    assert_eq!(info.singleton_eq.unwrap().singleton.as_str(), "#infinity");
+    assert_eq!(
+        info.singleton_eq.unwrap().singleton.name().as_str(),
+        "infinity"
+    );
 }
 
 #[test]
@@ -807,7 +810,10 @@ fn test_detect_narrowing_singleton_eq_through_nested_parens() {
     );
     let info = TypeChecker::detect_narrowing(&expr).expect("should detect through nested parens");
     assert_eq!(info.variable, EnvKey::local("ms"));
-    assert_eq!(info.singleton_eq.unwrap().singleton.as_str(), "#infinity");
+    assert_eq!(
+        info.singleton_eq.unwrap().singleton.name().as_str(),
+        "infinity"
+    );
 }
 
 #[test]
@@ -835,7 +841,7 @@ fn test_refine_singleton_eq_splits_union() {
     );
     let info = TypeChecker::detect_narrowing(&expr).unwrap();
     let refined = TypeChecker::refine_singleton_narrowing(info, &env, &hierarchy, None, None);
-    assert_eq!(refined.true_type, InferredType::known("#infinity"));
+    assert_eq!(refined.true_type, InferredType::singleton("infinity"));
     assert_eq!(refined.false_type, Some(InferredType::known("Integer")));
 }
 
@@ -853,7 +859,10 @@ fn test_refine_singleton_inequality_swaps_branches() {
     let info = TypeChecker::detect_narrowing(&expr).unwrap();
     let refined = TypeChecker::refine_singleton_narrowing(info, &env, &hierarchy, None, None);
     assert_eq!(refined.true_type, InferredType::known("Integer"));
-    assert_eq!(refined.false_type, Some(InferredType::known("#infinity")));
+    assert_eq!(
+        refined.false_type,
+        Some(InferredType::singleton("infinity"))
+    );
 }
 
 #[test]
@@ -873,7 +882,7 @@ fn test_refine_singleton_eq_multi_member_union_keeps_rest() {
     );
     let info = TypeChecker::detect_narrowing(&expr).unwrap();
     let refined = TypeChecker::refine_singleton_narrowing(info, &env, &hierarchy, None, None);
-    assert_eq!(refined.true_type, InferredType::known("#north"));
+    assert_eq!(refined.true_type, InferredType::singleton("north"));
     assert_eq!(
         refined.false_type,
         Some(InferredType::simple_union(&["#south", "#east"]))
@@ -886,7 +895,7 @@ fn test_refine_singleton_eq_all_removed_is_never() {
     //   the false branch is unreachable → Never.
     let hierarchy = ClassHierarchy::with_builtins();
     let mut env = TypeEnv::new();
-    env.set_local("d", InferredType::known("#north"));
+    env.set_local("d", InferredType::singleton("north"));
     let expr = msg_send(
         var("d"),
         MessageSelector::Binary("=:=".into()),
@@ -894,7 +903,7 @@ fn test_refine_singleton_eq_all_removed_is_never() {
     );
     let info = TypeChecker::detect_narrowing(&expr).unwrap();
     let refined = TypeChecker::refine_singleton_narrowing(info, &env, &hierarchy, None, None);
-    assert_eq!(refined.true_type, InferredType::known("#north"));
+    assert_eq!(refined.true_type, InferredType::singleton("north"));
     assert_eq!(refined.false_type, Some(InferredType::Never));
 }
 
@@ -912,7 +921,7 @@ fn test_refine_singleton_eq_dynamic_variable_keeps_false_dynamic() {
     );
     let info = TypeChecker::detect_narrowing(&expr).unwrap();
     let refined = TypeChecker::refine_singleton_narrowing(info, &env, &hierarchy, None, None);
-    assert_eq!(refined.true_type, InferredType::known("#foo"));
+    assert_eq!(refined.true_type, InferredType::singleton("foo"));
     assert_eq!(
         refined.false_type,
         Some(InferredType::Dynamic(DynamicReason::Unknown))
@@ -935,7 +944,10 @@ fn test_refine_singleton_symbol_left_inequality_swaps_branches() {
     let info = TypeChecker::detect_narrowing(&expr).unwrap();
     let refined = TypeChecker::refine_singleton_narrowing(info, &env, &hierarchy, None, None);
     assert_eq!(refined.true_type, InferredType::known("Integer"));
-    assert_eq!(refined.false_type, Some(InferredType::known("#infinity")));
+    assert_eq!(
+        refined.false_type,
+        Some(InferredType::singleton("infinity"))
+    );
 }
 
 /// ADR 0102 §2 (pinned corner 1): an impossible singleton test
@@ -978,7 +990,7 @@ fn test_refine_singleton_eq_symbol_false_branch_is_negation() {
     let info = TypeChecker::detect_narrowing(&expr).unwrap();
     let refined = TypeChecker::refine_singleton_narrowing(info, &env, &hierarchy, None, None);
     // True branch narrows to the singleton itself.
-    assert_eq!(refined.true_type, InferredType::known("#foo"));
+    assert_eq!(refined.true_type, InferredType::singleton("foo"));
     // False branch is the complement `Symbol \ #foo`.
     let false_ty = refined.false_type.expect("false branch present");
     assert!(
@@ -1225,7 +1237,10 @@ fn bt2631_standalone_singleton_eq_admitted_no_hint() {
     let mut sym_env = TypeEnv::new();
     sym_env.set_local(
         "y",
-        InferredType::union_of(&[InferredType::known("#north"), InferredType::known("Symbol")]),
+        InferredType::union_of(&[
+            InferredType::singleton("north"),
+            InferredType::known("Symbol"),
+        ]),
     );
     let sym_expr = msg_send(
         var("y"),
@@ -1304,7 +1319,7 @@ fn bt2764_refine_singleton_eq_symbol_supertype_true_branch_is_singleton() {
     );
     let info = TypeChecker::detect_narrowing(&expr).unwrap();
     let refined = TypeChecker::refine_singleton_narrowing(info, &env, &hierarchy, None, None);
-    assert_eq!(refined.true_type, InferredType::known("#foo"));
+    assert_eq!(refined.true_type, InferredType::singleton("foo"));
     assert_eq!(refined.false_type, Some(InferredType::known("ProtoObject")));
 }
 

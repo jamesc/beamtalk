@@ -865,7 +865,7 @@ fn test_generic_type_param_binary_operand_hint_severity() {
     checker.check_binary_operand_types(
         &"String".into(),
         "++",
-        &"V".into(),
+        &InferredType::type_var("V"),
         span(),
         &hierarchy,
         None,
@@ -888,7 +888,7 @@ fn test_generic_type_param_binary_operand_hint_severity() {
     checker2.check_binary_operand_types(
         &"String".into(),
         "++",
-        &"Integer".into(),
+        &InferredType::known("Integer"),
         span(),
         &hierarchy,
         None,
@@ -965,7 +965,7 @@ fn test_binary_operand_with_origin_note() {
     checker.check_binary_operand_types(
         &"String".into(),
         "++",
-        &"V".into(),
+        &InferredType::type_var("V"),
         span(),
         &hierarchy,
         Some(&origin),

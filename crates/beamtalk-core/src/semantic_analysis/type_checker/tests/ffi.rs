@@ -1004,7 +1004,7 @@ fn ffi_scalar_singleton_symbol_arg_compatible_with_symbol_param() {
         "mymod",
         "fun",
         &sig,
-        &[InferredType::known("#first")],
+        &[InferredType::singleton("first")],
         &hierarchy,
     );
     assert!(
@@ -1019,7 +1019,7 @@ fn ffi_scalar_symbol_arg_against_singleton_param_still_warns() {
     // subtyping is one-directional. `Symbol` is *not* a subtype of the
     // singleton `#first`, so widening the `Known` arm to `is_type_compatible`
     // must not make this direction pass too.
-    let sig = single_param_sig(InferredType::known("#first"));
+    let sig = single_param_sig(InferredType::singleton("first"));
     let hierarchy = ClassHierarchy::with_builtins();
     let checker = check_ffi_args(
         "mymod",

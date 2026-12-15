@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for check_adr_status.py (BT-6180)."""
 
+import os
+import tempfile
 import unittest
 
 import check_adr_status as c
@@ -48,6 +50,40 @@ class Check(unittest.TestCase):
 
     def test_row_with_missing_file_fails(self):
         self.assertIn("does not exist", c.check(INDEX, {"0001-a.md": "## Status\nImplemented\n"})[0])
+
+
+class Allowlist(unittest.TestCase):
+    def test_missing_file_is_empty(self):
+        self.assertEqual(c.load_allowlist("/nonexistent/adr-allow.txt"), {})
+
+    def test_parses_entries_and_skips_comments(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "allow.txt")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("# header\n\n0001: kept on purpose\n")
+            self.assertEqual(c.load_allowlist(p), {"0001": "kept on purpose"})
+
+    def test_checked_in_allowlist_exists_and_loads(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        path = os.path.join(root, c.ALLOWLIST)
+        self.assertTrue(os.path.exists(path))
+        self.assertIsInstance(c.load_allowlist(path), dict)
+
+    def test_stale_entry_for_unknown_adr(self):
+        rows = c.index_rows(INDEX)
+        p = c.stale_allowlist_problems({"0099": "x"}, rows, {})
+        self.assertEqual(len(p), 1)
+        self.assertIn("0099", p[0])
+
+    def test_stale_entry_when_status_now_matches(self):
+        rows = c.index_rows(INDEX)
+        adrs = {"0001-a.md": "## Status\nImplemented\n"}
+        self.assertIn("now matches", c.stale_allowlist_problems({"0001": "x"}, rows, adrs)[0])
+
+    def test_live_entry_is_not_stale(self):
+        rows = c.index_rows(INDEX)
+        adrs = {"0001-a.md": "## Status\nAccepted\n"}
+        self.assertEqual(c.stale_allowlist_problems({"0001": "x"}, rows, adrs), [])
 
 
 if __name__ == "__main__":

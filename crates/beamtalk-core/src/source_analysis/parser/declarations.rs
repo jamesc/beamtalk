@@ -179,6 +179,18 @@ pub(super) enum SelectorContext {
     Protocol,
 }
 
+/// Which caller a method-header lookahead ([`Parser::is_method_header_at`])
+/// serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MethodHeaderMode {
+    /// A method definition in a class body or its recovery: `class` is a
+    /// modifier, `->` and `>>` are binary selectors, a bare `@unchecked` ends
+    /// a unary header, and a `uses:` line is not a keyword header.
+    Definition,
+    /// The selector after `>>` in a standalone extension `X >> sel => ...`.
+    ExtensionSelector,
+}
+
 impl Parser {
     /// Reports a "use `::` not `:`" error for type annotations and advances past the `:`.
     pub(super) fn type_annotation_colon_error(&mut self) {
@@ -1107,16 +1119,26 @@ impl Parser {
     /// [`is_at_method_definition`](Self::is_at_method_definition) for the
     /// token at `offset`, so lookahead and recovery share one recogniser.
     pub(super) fn is_method_definition_at(&self, start: usize) -> bool {
+        self.is_method_header_at(start, MethodHeaderMode::Definition)
+    }
+
+    /// The one method-header lookahead: modifiers, then a unary, binary or
+    /// keyword selector, then `=>` (possibly after `-> Type`).
+    ///
+    /// [`MethodHeaderMode`] names the two callers' differences, which are kept
+    /// exactly as they were when the lookaheads were separate functions.
+    pub(super) fn is_method_header_at(&self, start: usize, mode: MethodHeaderMode) -> bool {
+        let definition = mode == MethodHeaderMode::Definition;
         let mut offset = start;
 
-        // Skip optional modifiers: sealed, internal, class
+        // Skip optional modifiers: sealed, internal, and (definitions only) class.
         // Note: `class` and `internal` are only modifiers when followed by a
         // method selector, not when followed by `=>` (which makes them method
         // names). ADR 0071 for `internal` disambiguation.
         while let Some(TokenKind::Identifier(name)) = self.peek_at(offset) {
             if matches!(name.as_str(), "sealed") {
                 offset += 1;
-            } else if name == "class" || name == "internal" {
+            } else if name == "internal" || (definition && name == "class") {
                 // Only treat as modifier if next token is not `=>` or `-> Type =>`
                 // (i.e., not a method named "class"/"internal", possibly with a return type)
                 if self.is_fat_arrow_or_return_type(offset + 1) {
@@ -1132,33 +1154,47 @@ impl Parser {
         match self.peek_at(offset) {
             // Unary method: `identifier =>` or `identifier -> Type =>`
             Some(TokenKind::Identifier(_)) => {
-                matches!(
-                    self.peek_at(offset + 1),
-                    Some(TokenKind::FatArrow | TokenKind::AtUnchecked)
-                ) || self.is_return_type_then_fat_arrow(offset + 1)
+                if definition {
+                    // A definition also takes a bare `@unchecked` marker as the
+                    // end of the header, and not the `:: -> Type =>` form.
+                    matches!(
+                        self.peek_at(offset + 1),
+                        Some(TokenKind::FatArrow | TokenKind::AtUnchecked)
+                    ) || self.is_return_type_then_fat_arrow(offset + 1)
+                } else {
+                    self.is_fat_arrow_or_return_type(offset + 1)
+                }
             }
             // Binary method: `+ other =>` or `+ other -> Type =>` or `+ other :: Type =>`
-            // Arrow (`->`) is also a valid binary method selector (ADR 0047).
-            // GtGt (`>>`) is also a valid binary method selector.
-            Some(TokenKind::BinarySelector(_) | TokenKind::Arrow | TokenKind::GtGt) => {
-                if !matches!(self.peek_at(offset + 1), Some(TokenKind::Identifier(_))) {
-                    return false;
-                }
-                // Typed via DoubleColon: `+ other :: Type (| Type)* =>` (or untyped)
-                let after_param = match self.skip_double_colon_type(offset + 2) {
-                    // Malformed `::` (missing type): use offset after `::` so the
-                    // method is still detected and parse-time errors are emitted.
-                    DoubleColonSkip::Valid(o) | DoubleColonSkip::Malformed(o) => o,
-                    DoubleColonSkip::NotPresent => offset + 2,
-                };
-                self.is_fat_arrow_or_return_type(after_param)
+            // In a definition, Arrow (`->`, ADR 0047) and GtGt (`>>`) are also
+            // valid binary method selectors.
+            Some(TokenKind::BinarySelector(_)) => self.is_binary_method_header_at(offset),
+            Some(TokenKind::Arrow | TokenKind::GtGt) if definition => {
+                self.is_binary_method_header_at(offset)
             }
             // Keyword method: `at: index =>` or `at: index put: value =>`
             Some(TokenKind::Keyword(_)) => {
-                self.is_keyword_method_at(offset) && !self.is_uses_line_before_next_method(offset)
+                self.is_keyword_method_params_at(offset)
+                    && !(definition && self.is_uses_line_before_next_method(offset))
             }
             _ => false,
         }
+    }
+
+    /// The rest of a binary method header after its selector token at
+    /// `offset`: `other =>`, `other -> Type =>` or `other :: Type (| Type)* =>`.
+    fn is_binary_method_header_at(&self, offset: usize) -> bool {
+        if !matches!(self.peek_at(offset + 1), Some(TokenKind::Identifier(_))) {
+            return false;
+        }
+        // Typed via DoubleColon: `+ other :: Type (| Type)* =>` (or untyped)
+        let after_param = match self.skip_double_colon_type(offset + 2) {
+            // Malformed `::` (missing type): use offset after `::` so the
+            // method is still detected and parse-time errors are emitted.
+            DoubleColonSkip::Valid(o) | DoubleColonSkip::Malformed(o) => o,
+            DoubleColonSkip::NotPresent => offset + 2,
+        };
+        self.is_fat_arrow_or_return_type(after_param)
     }
 
     /// BT-3620: `uses: Proto` followed on the next line by a keyword method
@@ -1184,14 +1220,6 @@ impl Parser {
             }
         }
         false
-    }
-
-    /// Checks if there's a keyword method definition starting at the given offset.
-    ///
-    /// Pattern: `keyword: param keyword: param ... =>` or with typed params/return type.
-    /// Delegates to the shared helper in `mod.rs`.
-    fn is_keyword_method_at(&self, start_offset: usize) -> bool {
-        self.is_keyword_method_params_at(start_offset)
     }
 
     /// Parses an `@expect category` or `@expect category "reason"` that

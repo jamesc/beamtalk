@@ -313,7 +313,7 @@ impl TypeChecker {
             protocol_registry,
         );
 
-        let matched = InferredType::known(eq.singleton.as_type_name().clone());
+        let matched = eq.singleton.to_type();
         let provenance = TypeProvenance::Inferred(Span::default());
         // ADR 0102 §2: the equality branches are the set-theoretic intersection
         // and difference of the variable's current type with the tested

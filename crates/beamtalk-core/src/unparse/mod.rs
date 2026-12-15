@@ -75,7 +75,9 @@ use comments::{
 pub(crate) use declarations::*;
 pub use expressions::prints_as_pipeline;
 pub(crate) use expressions::*;
-use types::{unparse_type_annotation, unparse_type_annotation_opt};
+use types::{
+    unparse_type_annotation, unparse_type_annotation_opt, unparse_type_annotation_wrapping,
+};
 
 // --- Public entry points ---
 

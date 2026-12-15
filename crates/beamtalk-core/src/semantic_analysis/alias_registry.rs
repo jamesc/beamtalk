@@ -64,7 +64,7 @@ use crate::semantic_analysis::namespace_collision::{
 };
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::{
-    InferredType, is_type_var_placeholder, resolve_declared_type, resolve_type_annotation,
+    InferredType, resolve_bare_declared_name, resolve_declared_type, resolve_type_annotation,
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
@@ -936,7 +936,10 @@ fn check_unbound_type_vars(
     match ann {
         TypeAnnotation::Simple(type_id) => {
             let name = &type_id.name;
-            if is_type_var_placeholder(name, hierarchy) {
+            if matches!(
+                resolve_bare_declared_name(name, hierarchy),
+                InferredType::TypeVar { .. }
+            ) {
                 diagnostics.push(
                     Diagnostic::error(
                         format!(

@@ -11,6 +11,9 @@
 //! lives here, below both: a leaf that depends on the hierarchy and nothing
 //! else.
 //!
+//! The order is over [`Instance`]s, not names: a symbol singleton is its own
+//! kind, so no rule here scans a name for a leading `#` (BT-6314).
+//!
 //! Today only `assignability` calls it; moving `type_algebra` onto it is
 //! ADR 0161 step 4h.
 //!
@@ -21,17 +24,36 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
-use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 
-use super::inference::method_resolution_class;
-
-/// Whether the hierarchy knows the class that instances of `name` belong to:
-/// the class itself, or `Symbol` for a symbol singleton (`#ok`).
-pub(super) fn instance_class_known(name: &str, hierarchy: &ClassHierarchy) -> bool {
-    hierarchy.has_class(method_resolution_class(name))
+/// What a value is an instance of, as the order sees it: a nominal class, or
+/// the one-value type of a symbol (`#ok`, named here without its `#`; see
+/// [`InferredType::Singleton`](super::InferredType::Singleton)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Instance<'a> {
+    /// A nominal class (or protocol) name.
+    Class(&'a str),
+    /// The symbol singleton `#name`.
+    Singleton(&'a str),
 }
 
-/// Whether instances of class `sub` are all instances of class `sup`.
+impl<'a> Instance<'a> {
+    /// The class whose method table and ancestors this kind of value answers
+    /// with: the class itself, or `Symbol` for a symbol singleton.
+    pub(super) fn resolution_class(self) -> &'a str {
+        match self {
+            Self::Class(name) => name,
+            Self::Singleton(_) => "Symbol",
+        }
+    }
+}
+
+/// Whether the hierarchy knows the class that instances of `instance` belong
+/// to: the class itself, or `Symbol` for a symbol singleton (`#ok`).
+pub(super) fn instance_class_known(instance: Instance<'_>, hierarchy: &ClassHierarchy) -> bool {
+    hierarchy.has_class(instance.resolution_class())
+}
+
+/// Whether instances of `sub` are all instances of `sup`.
 ///
 /// Singleton-aware: a symbol singleton (`#ok`) is below itself, `Symbol` and
 /// every ancestor of `Symbol`, and below no other singleton. Nothing is below
@@ -39,23 +61,31 @@ pub(super) fn instance_class_known(name: &str, hierarchy: &ClassHierarchy) -> bo
 ///
 /// A class the hierarchy does not know is below only itself (the open-world
 /// "unknown ⇒ compatible" escape is the caller's decision, not a subtype fact).
-pub(super) fn class_is_below(sub: &str, sup: &str, hierarchy: &ClassHierarchy) -> bool {
+pub(super) fn class_is_below(
+    sub: Instance<'_>,
+    sup: Instance<'_>,
+    hierarchy: &ClassHierarchy,
+) -> bool {
     if sub == sup {
         return true;
     }
-    if is_symbol_singleton_name(sup) {
-        return false;
+    match sup {
+        Instance::Singleton(_) => false,
+        Instance::Class(sup) => hierarchy.is_subclass_of(sub.resolution_class(), sup),
     }
-    hierarchy.is_subclass_of(method_resolution_class(sub), sup)
 }
 
 /// Whether no value can be an instance of both `x` and `y`: two different
 /// singletons, or two classes the hierarchy knows with neither below the other
 /// (single inheritance). A class the hierarchy does not know overlaps with
 /// everything: disjointness is never assumed of an open world (ADR 0100).
-pub(super) fn classes_disjoint(x: &str, y: &str, hierarchy: &ClassHierarchy) -> bool {
-    if is_symbol_singleton_name(x) && is_symbol_singleton_name(y) {
-        return x != y;
+pub(super) fn classes_disjoint(
+    x: Instance<'_>,
+    y: Instance<'_>,
+    hierarchy: &ClassHierarchy,
+) -> bool {
+    if let (Instance::Singleton(a), Instance::Singleton(b)) = (x, y) {
+        return a != b;
     }
     instance_class_known(x, hierarchy)
         && instance_class_known(y, hierarchy)
@@ -65,6 +95,7 @@ pub(super) fn classes_disjoint(x: &str, y: &str, hierarchy: &ClassHierarchy) -> 
 
 #[cfg(test)]
 mod tests {
+    use super::Instance::{Class, Singleton};
     use super::*;
 
     fn h() -> ClassHierarchy {
@@ -74,41 +105,49 @@ mod tests {
     #[test]
     fn a_class_is_below_itself_and_its_ancestors() {
         let h = h();
-        assert!(class_is_below("Integer", "Integer", &h));
-        assert!(class_is_below("Integer", "Number", &h));
-        assert!(class_is_below("Integer", "Object", &h));
-        assert!(!class_is_below("Number", "Integer", &h));
-        assert!(!class_is_below("Integer", "String", &h));
+        assert!(class_is_below(Class("Integer"), Class("Integer"), &h));
+        assert!(class_is_below(Class("Integer"), Class("Number"), &h));
+        assert!(class_is_below(Class("Integer"), Class("Object"), &h));
+        assert!(!class_is_below(Class("Number"), Class("Integer"), &h));
+        assert!(!class_is_below(Class("Integer"), Class("String"), &h));
     }
 
     #[test]
     fn a_singleton_is_below_symbol_but_symbol_is_not_below_a_singleton() {
         let h = h();
-        assert!(class_is_below("#ok", "#ok", &h));
-        assert!(class_is_below("#ok", "Symbol", &h));
-        assert!(class_is_below("#ok", "Object", &h));
-        assert!(!class_is_below("#ok", "#error", &h));
-        assert!(!class_is_below("Symbol", "#ok", &h));
-        assert!(!class_is_below("#ok", "String", &h));
+        assert!(class_is_below(Singleton("ok"), Singleton("ok"), &h));
+        assert!(class_is_below(Singleton("ok"), Class("Symbol"), &h));
+        assert!(class_is_below(Singleton("ok"), Class("Object"), &h));
+        assert!(!class_is_below(Singleton("ok"), Singleton("error"), &h));
+        assert!(!class_is_below(Class("Symbol"), Singleton("ok"), &h));
+        assert!(!class_is_below(Singleton("ok"), Class("String"), &h));
     }
 
     #[test]
     fn an_unknown_class_is_below_only_itself() {
         let h = h();
-        assert!(class_is_below("NoSuchClass", "NoSuchClass", &h));
-        assert!(!class_is_below("NoSuchClass", "Object", &h));
-        assert!(!class_is_below("Integer", "NoSuchClass", &h));
+        assert!(class_is_below(
+            Class("NoSuchClass"),
+            Class("NoSuchClass"),
+            &h
+        ));
+        assert!(!class_is_below(Class("NoSuchClass"), Class("Object"), &h));
+        assert!(!class_is_below(Class("Integer"), Class("NoSuchClass"), &h));
     }
 
     #[test]
     fn disjointness_needs_known_unrelated_classes() {
         let h = h();
-        assert!(classes_disjoint("Integer", "String", &h));
-        assert!(!classes_disjoint("Integer", "Number", &h));
-        assert!(!classes_disjoint("Integer", "NoSuchClass", &h));
-        assert!(classes_disjoint("#a", "#b", &h));
-        assert!(!classes_disjoint("#a", "#a", &h));
-        assert!(!classes_disjoint("#a", "Symbol", &h));
-        assert!(classes_disjoint("#a", "String", &h));
+        assert!(classes_disjoint(Class("Integer"), Class("String"), &h));
+        assert!(!classes_disjoint(Class("Integer"), Class("Number"), &h));
+        assert!(!classes_disjoint(
+            Class("Integer"),
+            Class("NoSuchClass"),
+            &h
+        ));
+        assert!(classes_disjoint(Singleton("a"), Singleton("b"), &h));
+        assert!(!classes_disjoint(Singleton("a"), Singleton("a"), &h));
+        assert!(!classes_disjoint(Singleton("a"), Class("Symbol"), &h));
+        assert!(classes_disjoint(Singleton("a"), Class("String"), &h));
     }
 }
