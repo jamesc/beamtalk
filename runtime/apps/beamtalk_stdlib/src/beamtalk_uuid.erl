@@ -249,6 +249,8 @@ parse_uuid_string(Str) ->
 -spec string_arg(term(), atom()) -> binary().
 string_arg(Arg, Selector) ->
     case beamtalk_text:unwrap(Arg) of
-        {ok, Bin} -> Bin;
-        error -> beamtalk_error:raise_arg_type('Uuid class', Selector, 1, str, 'String | Binary', Arg)
+        {ok, Bin} ->
+            Bin;
+        error ->
+            beamtalk_error:raise_arg_type('Uuid class', Selector, 1, str, 'String | Binary', Arg)
     end.

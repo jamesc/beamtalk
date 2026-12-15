@@ -116,7 +116,9 @@ fromString(Str) when is_binary(Str) ->
             )
     end;
 fromString(Other) ->
-    beamtalk_error:raise_arg_type('Duration class', 'fromString:', 1, str, 'String | Binary', Other).
+    beamtalk_error:raise_arg_type(
+        'Duration class', 'fromString:', 1, str, 'String | Binary', Other
+    ).
 
 %%% ============================================================================
 %%% Time-parameter normaliser

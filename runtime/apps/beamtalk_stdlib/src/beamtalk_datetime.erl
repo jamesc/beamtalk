@@ -55,7 +55,18 @@ adopted.
 -export([year/1, month/1, day/1, weekday/1, hour/1, minute/1, second/1, 'offsetMinutes'/1]).
 -export(['asTimestamp'/1, 'asString'/1, 'printString'/1]).
 -export([addSeconds/2, addDays/2, addDuration/2, diffSeconds/2]).
--export(['<'/2, '>'/2, '=<'/2, '>='/2, '=:='/2, '/='/2, '-'/2, '<='/2, 'sameInstant'/2, 'differentInstant'/2]).
+-export([
+    '<'/2,
+    '>'/2,
+    '=<'/2,
+    '>='/2,
+    '=:='/2,
+    '/='/2,
+    '-'/2,
+    '<='/2,
+    'sameInstant'/2,
+    'differentInstant'/2
+]).
 -export(['toUtc'/1, toOffset/2, format/2]).
 
 %% Entry points for (Erlang beamtalk_datetime) dispatch — also the functions
@@ -573,8 +584,10 @@ make_datetime(Y, Mo, D, H, Mi, S, Off) ->
 -spec string_arg(term(), atom(), atom(), pos_integer(), atom()) -> binary().
 string_arg(Arg, Class, Selector, N, ParamName) ->
     case beamtalk_text:unwrap(Arg) of
-        {ok, Bin} -> Bin;
-        error -> beamtalk_error:raise_arg_type(Class, Selector, N, ParamName, 'String | Binary', Arg)
+        {ok, Bin} ->
+            Bin;
+        error ->
+            beamtalk_error:raise_arg_type(Class, Selector, N, ParamName, 'String | Binary', Arg)
     end.
 
 -spec add_seconds(t(), integer(), atom()) -> t().

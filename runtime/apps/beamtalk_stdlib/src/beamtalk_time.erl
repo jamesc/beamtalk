@@ -120,7 +120,9 @@ check_unit(Selector, Arg, Other) ->
     %% `unit` is declared `TimeUnit`, a union of symbol literals (ADR 0108), so
     %% it has no generated guard (ADR 0160 decision 3); this is its one check,
     %% in the one wording.
-    beamtalk_error:raise_arg_type('Time class', Selector, unit_position(Arg), Arg, 'TimeUnit', Other).
+    beamtalk_error:raise_arg_type(
+        'Time class', Selector, unit_position(Arg), Arg, 'TimeUnit', Other
+    ).
 
 -spec unit_position(atom()) -> pos_integer().
 unit_position(unit) -> 1;
