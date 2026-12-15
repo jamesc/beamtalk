@@ -38,6 +38,7 @@ through the whole-row writer the old `put_class_method` ended in).
     merge_identity/5,
     delete/1,
     put_facts/2,
+    put_backing_module/2,
     put_reflection/2,
     put_flags/2,
     put_class_doc/2,
@@ -96,6 +97,7 @@ insert(Name, Module, Selectors, Superclass, IsAbstract) ->
         caller_safe_primitives => #{},
         doc => undefined,
         field_defaults => #{},
+        backing_module => none,
         method_records => #{instance => #{}, class => #{}},
         runtime_funs => #{}
     }).
@@ -161,11 +163,17 @@ put_facts(Name, Changes) ->
                 ],
                 Row
             ),
+            Backing =
+                case ets:match(beamtalk_backing_module_index, {'$1', Name, '_'}) of
+                    [[Module] | _] -> Module;
+                    _ -> none
+                end,
             beamtalk_class_metadata:publish(
                 Name,
                 reload,
                 maps:merge(
                     Current#{
+                        backing_module => Backing,
                         method_records => #{
                             instance => beamtalk_class_metadata:lookup_method_records(
                                 Name, instance
@@ -178,6 +186,19 @@ put_facts(Name, Changes) ->
                 )
             )
     end.
+
+-doc """
+Index `Name` as delegating to the native `BackingModule` (ADR 0056), through the
+whole-row writer. The row is created first when `Name` has none, so a test can
+name a class that has no process.
+""".
+-spec put_backing_module(atom(), atom() | none) -> ok.
+put_backing_module(Name, BackingModule) ->
+    case beamtalk_class_metadata:snapshot(Name) of
+        not_found -> ok = insert(Name, undefined, [], 'Object', false);
+        {ok, _} -> ok
+    end,
+    put_facts(Name, #{backing_module => BackingModule}).
 
 -doc """
 Remove `Name`'s row and everything hung off it, whoever wrote it: the row by its

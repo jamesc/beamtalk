@@ -49,7 +49,7 @@ starter's child and none waits for one: two concurrent starts both reach
 `pg:start_link/1` (one at a time, in the owner), the second finds the name
 taken and answers `{already_started, Pid}` with the first's scope (BT-5816).
 
-A restarted scope is empty: every class and supervisor instance that had
+A restarted scope is empty: every supervisor instance that had
 joined is no longer listed until it starts again. `pg` scopes do not crash in
 normal operation, so this is not recovered automatically; a restart under a
 name chosen earlier logs a warning that says so.

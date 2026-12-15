@@ -499,7 +499,7 @@ delegate_callers_of_native_module(none) ->
 delegate_callers_of_native_module(Module) when is_atom(Module) ->
     ClassNames =
         try
-            beamtalk_class_registry:classes_backing_module(Module)
+            beamtalk_class_metadata:classes_backing_module(Module)
         catch
             _:_ -> []
         end,
@@ -509,7 +509,7 @@ delegate_callers_of_native_module(Module) when is_atom(Module) ->
 
 %% One `native_caller_row()` per `self delegate` instance method of `ClassName`,
 %% but only when that class's backing native module is still `Module`. The
-%% index in `beamtalk_class_registry:classes_backing_module/1` only narrows the
+%% index in `beamtalk_class_metadata:classes_backing_module/1` only narrows the
 %% candidate set — this re-verifies against a live process (a class name in the
 %% index can be a stale row left by a hard crash, per
 %% `forget_backing_module_entries/2`'s doc) and degrades to `[]` on any

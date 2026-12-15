@@ -221,7 +221,6 @@ registry() ->
     beamtalk_class_registry:ensure_class_warnings_table(),
     beamtalk_class_registry:ensure_pid_table(),
     beamtalk_class_registry:ensure_pending_errors_table(),
-    beamtalk_class_registry:ensure_backing_module_index_table(),
     beamtalk_class_registry:ensure_static_call_keys_table(),
     fun() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
@@ -328,7 +327,7 @@ reclaim_class_owned_tables() ->
             %% Every class process predates the app and is stale, not only the table
             %% owners: a bare `Object` left running keeps its registered name, so the
             %% restarted stdlib's `Object` never registers.
-            beamtalk_test_class_teardown:stop_pg_class_processes(),
+            beamtalk_test_class_teardown:stop_class_processes(),
             restart_runtime()
     end.
 

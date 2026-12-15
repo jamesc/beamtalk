@@ -690,15 +690,14 @@ meta_backing_module_test_() ->
 backing_module_index_lifecycle_test_() ->
     {setup,
         fun() ->
-            beamtalk_class_registry:ensure_pg_started(),
-            beamtalk_class_registry:ensure_backing_module_index_table()
+            beamtalk_class_metadata:new()
         end,
         fun(_) -> ok end, [
             {"native-backed class appears under its backing module", fun() ->
                 Class = 'BackingIndexLifecycle2736',
                 Backing = bt_backing_lifecycle_2736,
                 ?assertNot(
-                    lists:member(Class, beamtalk_class_registry:classes_backing_module(Backing))
+                    lists:member(Class, beamtalk_class_metadata:classes_backing_module(Backing))
                 ),
                 ClassInfo = #{
                     superclass => none,
@@ -708,11 +707,11 @@ backing_module_index_lifecycle_test_() ->
                 },
                 {ok, Pid} = beamtalk_object_class:start_link(Class, ClassInfo),
                 ?assert(
-                    lists:member(Class, beamtalk_class_registry:classes_backing_module(Backing))
+                    lists:member(Class, beamtalk_class_metadata:classes_backing_module(Backing))
                 ),
                 ok = gen_server:stop(Pid),
                 ?assertNot(
-                    lists:member(Class, beamtalk_class_registry:classes_backing_module(Backing))
+                    lists:member(Class, beamtalk_class_metadata:classes_backing_module(Backing))
                 )
             end},
             {"a class with no backing module is never indexed", fun() ->
@@ -726,7 +725,7 @@ backing_module_index_lifecycle_test_() ->
                     ?assertNot(
                         lists:member(
                             Class,
-                            beamtalk_class_registry:classes_backing_module(
+                            beamtalk_class_metadata:classes_backing_module(
                                 bt_backing_never_assigned_2736
                             )
                         )
@@ -749,7 +748,7 @@ backing_module_index_lifecycle_test_() ->
                 try
                     ?assert(
                         lists:member(
-                            Class, beamtalk_class_registry:classes_backing_module(OldBacking)
+                            Class, beamtalk_class_metadata:classes_backing_module(OldBacking)
                         )
                     ),
                     {ok, _} = beamtalk_object_class:update_class(Class, #{
@@ -757,18 +756,18 @@ backing_module_index_lifecycle_test_() ->
                     }),
                     ?assertNot(
                         lists:member(
-                            Class, beamtalk_class_registry:classes_backing_module(OldBacking)
+                            Class, beamtalk_class_metadata:classes_backing_module(OldBacking)
                         )
                     ),
                     ?assertEqual(
-                        [Class], beamtalk_class_registry:classes_backing_module(NewBacking)
+                        [Class], beamtalk_class_metadata:classes_backing_module(NewBacking)
                     ),
                     %% Reloading to "no backing module" drops the class entirely
                     %% rather than leaving a stale row under NewBacking.
                     {ok, _} = beamtalk_object_class:update_class(Class, #{meta => #{}}),
                     ?assertNot(
                         lists:member(
-                            Class, beamtalk_class_registry:classes_backing_module(NewBacking)
+                            Class, beamtalk_class_metadata:classes_backing_module(NewBacking)
                         )
                     )
                 after
@@ -777,22 +776,28 @@ backing_module_index_lifecycle_test_() ->
             end}
         ]}.
 
-%% A reload (same name, new pid) overwrites the row; the dying old process must
-%% not clobber the replacement — forget_backing_module_entries/2 is guarded on
-%% the pid, exactly like forget_loaded_class/2.
+%% A rebuild (same name, new owner) replaces the old owner's row and index rows;
+%% the old owner's late removal must not clobber the replacement: the removal is
+%% scoped to the owner, so it leaves the new owner's rows alone.
 backing_module_index_reload_keeps_new_pid_test() ->
-    beamtalk_class_registry:ensure_backing_module_index_table(),
     Class = 'BackingIndexPidGuard2736',
     Backing = bt_backing_pid_guard_2736,
-    OldPid = list_to_pid("<0.9993.0>"),
-    NewPid = list_to_pid("<0.9994.0>"),
-    ok = beamtalk_class_registry:record_backing_module_entry(
-        Class, #{backing_module => Backing}, NewPid
-    ),
-    ok = beamtalk_class_registry:forget_backing_module_entries(Class, OldPid),
-    ?assertEqual([Class], beamtalk_class_registry:classes_backing_module(Backing)),
-    ok = beamtalk_class_registry:forget_backing_module_entries(Class, NewPid),
-    ?assertEqual([], beamtalk_class_registry:classes_backing_module(Backing)).
+    OldPid = spawn(fun() ->
+        ok = beamtalk_test_class_row:put_backing_module(Class, Backing)
+    end),
+    ok = beamtalk_test_wait:dead(OldPid, 1000),
+    ?assertEqual([Class], beamtalk_class_metadata:classes_backing_module(Backing)),
+    %% The rebuild (this process) takes the row over, restamping the index row.
+    ok = beamtalk_test_class_row:insert(Class, undefined, [], 'Object', false),
+    ok = beamtalk_test_class_row:put_backing_module(Class, Backing),
+    try
+        ?assertNot(beamtalk_class_metadata:delete_if_owner(Class, OldPid)),
+        ?assertEqual([Class], beamtalk_class_metadata:classes_backing_module(Backing)),
+        ?assert(beamtalk_class_metadata:delete_if_owner(Class, self())),
+        ?assertEqual([], beamtalk_class_metadata:classes_backing_module(Backing))
+    after
+        beamtalk_test_class_row:delete(Class)
+    end.
 
 %%% ============================================================================
 %%% get_method_return_type / get_class_method_return_type tests

@@ -66,10 +66,6 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     rename_class_pids/2,
     loaded_class_entries/0,
     meta_backing_module/1,
-    ensure_backing_module_index_table/0,
-    record_backing_module_entry/3,
-    forget_backing_module_entries/2,
-    classes_backing_module/1,
     ensure_static_call_keys_table/0,
     record_static_call_tag/1,
     forget_static_call_tag/1,
@@ -977,9 +973,8 @@ forget_dead_class_pids(ClassName) ->
     end.
 
 -doc """
-Drop every index row of `ClassName` whose process is dead: the reverse pid
-index and the backing-module index. The counterpart of
-the pid-guarded `forget_backing_module_entries/2`
+Drop every reverse pid-index row of `ClassName` whose process is dead. The
+counterpart of the pid-guarded `forget_class_pids/2`
 for a class removed after its process died (`restart_class/1` on a
 module-less class), where the dead pid is not at hand. Rows of a live
 replacement process are never touched.
@@ -987,17 +982,6 @@ replacement process are never touched.
 -spec forget_dead_incarnations(class_name()) -> ok.
 forget_dead_incarnations(ClassName) ->
     forget_dead_class_pids(ClassName),
-    _ =
-        [
-            forget_backing_module_entries(ClassName, P)
-         || {_, _, P} <-
-                case ets:info(beamtalk_backing_module_index) of
-                    undefined -> [];
-                    _ -> ets:match_object(beamtalk_backing_module_index, {'_', ClassName, '_'})
-                end,
-            is_pid(P),
-            not is_process_alive(P)
-        ],
     ok.
 
 -doc """
@@ -1079,121 +1063,6 @@ meta_backing_module(Meta) ->
     case maps:get(backing_module, Meta, none) of
         M when is_atom(M), M =/= none, M =/= undefined -> M;
         _ -> none
-    end.
-
--doc """
-Ensure the backing-module → class-name reverse index table exists (idempotent).
-
-This `bag` table holds one `{BackingModule, ClassName, Pid}` row per
-native-backed class (ADR 0056), maintained by the class lifecycle:
-`record_backing_module_entry/3` (called from `beamtalk_object_class:init/1`
-and `apply_class_info/2`) and `forget_backing_module_entries/2` (called from
-`terminate/2`, guarded on the pid exactly like the pid-guarded forgets). It
-exists so `beamtalk_repl_ops_browse_native:delegate_callers_of_native_module/1` (the
-LiveView "Callers" op on a native module) can resolve the delegating classes
-with a single ETS `lookup/2` keyed by the native module, instead of walking
-every loaded class via `all_classes/0` and probing `erlang:function_exported/3`
-per class.
-
-The table is `public` so any class process can write its own rows, and
-heir-protected so it survives the owner's death.
-""".
--spec ensure_backing_module_index_table() -> ok.
-ensure_backing_module_index_table() ->
-    beamtalk_ets_heir:ensure_shared_table(beamtalk_backing_module_index, [
-        bag, public, named_table, {read_concurrency, true}, {write_concurrency, true}
-    ]).
-
--doc """
-Record (or clear) a class's row in the backing-module reverse index.
-
-Called from `beamtalk_object_class:init/1` and `apply_class_info/2` with the
-class's own `Meta` map (ADR 0056's `__beamtalk_meta/0`) and its pid. Any
-*other* existing rows for `ClassName` (a stale backing module, a stale pid, or
-both) are cleared — mirrors an unconditional overwrite —
-so a hot reload that changes (or drops) the class's backing module never
-leaves a stale row behind. A fresh row is written first, then stale rows are
-removed, so a concurrent `classes_backing_module/1` reader never observes a
-window where `ClassName` has no row at all — at worst it briefly sees the
-class under both its old and new backing module, which the read side already
-tolerates (each is a plain per-module bucket).
-
-Caution for future callers: `Meta` reporting no backing module
-(`meta_backing_module/1` returning `none`) is treated as authoritative —
-"this class has no backing module right now" — and clears any existing row.
-That is correct for `init/1` and today's `apply_class_info/2` call sites
-(their `Meta` is always freshly read or explicitly supplied), but a future
-caller that passes an incomplete `Meta` (e.g. reflection failed, or `meta`
-was omitted from `ClassInfo` while the module is still on_load and
-`function_exported/3` returns `false`) would silently un-index a genuinely
-native-backed class. Pass the *real* meta, or skip the call, rather than an
-empty map you don't fully trust.
-""".
--spec record_backing_module_entry(atom(), map(), pid()) -> ok.
-record_backing_module_entry(ClassName, Meta, Pid) when
-    is_atom(ClassName), is_map(Meta), is_pid(Pid)
-->
-    ensure_backing_module_index_table(),
-    case meta_backing_module(Meta) of
-        none ->
-            _ = ets:match_delete(beamtalk_backing_module_index, {'_', ClassName, '_'}),
-            ok;
-        BackingModule ->
-            ets:insert(beamtalk_backing_module_index, {BackingModule, ClassName, Pid}),
-            _ = ets:select_delete(beamtalk_backing_module_index, [
-                {
-                    {'$1', ClassName, '$2'},
-                    [{'orelse', {'=/=', '$1', BackingModule}, {'=/=', '$2', Pid}}],
-                    [
-                        true
-                    ]
-                }
-            ]),
-            ok
-    end.
-
--doc """
-Remove a class's row(s) from the backing-module reverse index, guarded on the
-pid (deliberate stop only, `is_deliberate_stop/1`).
-
-Called from `beamtalk_object_class:terminate/2`, mirroring
-the other pid-guarded forgets: only rows still pointing at `Pid` are removed, so a
-dying old process cannot clobber a row a replacement process already recorded
-for the same class name. On a crash (an untrappable kill, or a callback
-exception: BT-4622) this is not called, so a stale row can linger — harmless,
-since `classes_backing_module/1`'s caller re-verifies each class name via a
-live process lookup before use, and
-`record_backing_module_entry/3` clears any stale row unconditionally the next
-time the class (re)registers.
-""".
--spec forget_backing_module_entries(atom(), pid()) -> ok.
-forget_backing_module_entries(ClassName, Pid) when is_atom(ClassName), is_pid(Pid) ->
-    case ets:info(beamtalk_backing_module_index) of
-        undefined ->
-            ok;
-        _ ->
-            _ = ets:match_delete(beamtalk_backing_module_index, {'_', ClassName, Pid}),
-            ok
-    end.
-
--doc """
-Return the class names whose `__beamtalk_meta/0` names `BackingModule` as
-their native backing module (ADR 0056), via a single ETS `lookup/2` against
-the reverse index instead of scanning `all_classes/0`.
-
-Returns `[]` (not an error) if the index table has not been created yet
-(early bootstrap, or a runtime with no native-backed classes loaded).
-""".
--spec classes_backing_module(atom()) -> [atom()].
-classes_backing_module(BackingModule) when is_atom(BackingModule) ->
-    case ets:info(beamtalk_backing_module_index) of
-        undefined ->
-            [];
-        _ ->
-            lists:usort([
-                ClassName
-             || {_, ClassName, _} <- ets:lookup(beamtalk_backing_module_index, BackingModule)
-            ])
     end.
 
 %%====================================================================
@@ -1446,7 +1315,7 @@ row per class tag whose per-class static call key
 lock. The index exists only so
 `beamtalk_class_shadow_flags:erase_all_static_call_keys/0` can enumerate the
 tags without scanning every `persistent_term`. Public, heir-protected like
-`ensure_backing_module_index_table/0`.
+`beamtalk_class_metadata:new/0`'s tables.
 """.
 -spec ensure_static_call_keys_table() -> ok.
 ensure_static_call_keys_table() ->

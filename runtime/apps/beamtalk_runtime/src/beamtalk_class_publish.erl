@@ -225,7 +225,8 @@ cache_identity(Module, Superclass, IsAbstract) ->
 -doc """
 Publish the class's whole metadata row in one `ets:insert` (BT-5908): identity,
 selectors, the facts derived from `Meta` (direct constructors, constants,
-caller-safe primitives, process-bound selectors), field defaults, reflection,
+caller-safe primitives, process-bound selectors, the native backing module and its
+reverse index, ADR 0056), field defaults, reflection,
 flags, doc, plus the per-method records and runtime class-method funs that sit
 in their own tables (`beamtalk_class_metadata:publish/3` orders those around the
 row). `Mode` is `create` for `init/1` and `reload` for `apply_class_info/2`.
@@ -266,6 +267,7 @@ publish_class(Mode, #{name := ClassName} = View, Meta) ->
         caller_safe_primitives => caller_safe_primitives_fact(Meta),
         doc => maps:get(doc, View),
         field_defaults => maps:get(field_defaults, View),
+        backing_module => beamtalk_class_registry:meta_backing_module(Meta),
         method_records => #{
             instance => method_records(instance, InstanceMethods, View),
             class => method_records(class, ClassMethods, View)

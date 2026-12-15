@@ -101,6 +101,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     publish/3,
     delete_if_owner/2,
     lookup_owner/1,
+    classes_backing_module/1,
     owners/0,
     lookup_module/1,
     lookup_methods/1,
@@ -175,6 +176,13 @@ a table deleted between an existence check and the op (teardown/shutdown).
 %% ClassName}` pair (BT-4840; BT-4808: `Owner` is the class process that wrote
 %% the edge). See moduledoc "Reverse subclass index".
 -define(SUBCLASS_INDEX, beamtalk_class_subclass_index).
+%% Backing-module reverse index (ADR 0056): a `bag` of `{BackingModule,
+%% ClassName, Owner}` rows, one per native-backed class, written only by
+%% `publish/3` (from the class's `__beamtalk_meta/0` `backing_module`) and dropped
+%% with the class's other dependents (`drop_dependents/2`). `Owner` is the class
+%% process that wrote it, as for the funs and method records. See
+%% `classes_backing_module/1`.
+-define(BACKING_INDEX, beamtalk_backing_module_index).
 %% BT-3832: per-method records (info / source / signature / doc) behind
 %% `CompiledMethod` lookups, an `ordered_set` keyed `{ClassName, Side,
 %% Selector}` (value `{Key, Record, Owner}`, BT-4808) so one method is a
@@ -347,6 +355,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     caller_safe_primitives := #{selector() => atom()},
     doc := term(),
     field_defaults := map(),
+    %% The native backing module (ADR 0056), or `none`.
+    backing_module := atom(),
     method_records := #{side() => #{selector() => method_record()}},
     runtime_funs := #{selector() => class_method_fun_info()}
 }.
@@ -426,6 +436,10 @@ new() ->
         named_table,
         {read_concurrency, true}
     ]),
+    %% Backing-module reverse index, {BackingModule, ClassName, Owner} (ADR 0056).
+    ensure_table(?BACKING_INDEX, [
+        bag, public, named_table, {read_concurrency, true}, {write_concurrency, true}
+    ]),
     %% BT-3832: per-method records, {{Class, Side, Selector}, Record, Owner}.
     ensure_table(?METHOD_RECORDS, [
         ordered_set,
@@ -486,6 +500,7 @@ publish(Name, Mode, #{method_records := Records, runtime_funs := Funs} = Facts) 
         false -> ok
     end,
     insert_row(Row),
+    sync_backing_module(Name, maps:get(backing_module, Facts)),
     Superclass = Row#class_metadata.superclass,
     case Mode of
         create ->
@@ -592,6 +607,61 @@ snapshot(Name) ->
                 )};
         not_found ->
             not_found
+    end.
+
+%% Make `Name`'s backing-module index rows exactly `{BackingModule, Name, self()}`
+%% (none for `none`), after the row has landed. A fresh row is written first,
+%% then stale ones removed, so a concurrent `classes_backing_module/1` never sees
+%% `Name` without a row; at worst it briefly sees it under both its old and new
+%% backing module, which the read side tolerates. A reload that changes or drops
+%% the backing module leaves no stale row behind, and rows an earlier (dead)
+%% owner stamped are replaced by this owner's.
+-spec sync_backing_module(class_name(), atom() | none) -> ok.
+sync_backing_module(Name, none) ->
+    _ = ets:match_delete(?BACKING_INDEX, {'_', Name, '_'}),
+    ok;
+sync_backing_module(Name, BackingModule) ->
+    Self = self(),
+    ets:insert(?BACKING_INDEX, {BackingModule, Name, Self}),
+    _ = ets:select_delete(?BACKING_INDEX, [
+        {
+            {'$1', Name, '$2'},
+            [{'orelse', {'=/=', '$1', BackingModule}, {'=/=', '$2', Self}}],
+            [true]
+        }
+    ]),
+    ok.
+
+%% Drop the backing-module rows `Owner` wrote for `Name` (a removal; a rebuilt
+%% class's rows carry its own pid and are never matched).
+-spec drop_backing_module_entries(class_name(), pid()) -> ok.
+drop_backing_module_entries(Name, Owner) ->
+    try
+        ets:match_delete(?BACKING_INDEX, {'_', Name, Owner}),
+        ok
+    catch
+        error:badarg -> ok
+    end.
+
+-doc """
+Return the class names whose `__beamtalk_meta/0` names `BackingModule` as their
+native backing module (ADR 0056), via a single ETS `lookup/2` against the
+reverse index instead of scanning every loaded class. It exists so
+`beamtalk_repl_ops_browse_native:delegate_callers_of_native_module/1` (the
+LiveView "Callers" op on a native module) and `beamtalk_actor_registry` resolve
+the delegating classes in O(1).
+
+Returns `[]` (not an error) if the index table does not exist yet. A row left by
+a class that crashed (its owner is dead) can linger until the class re-registers
+or its removal runs; the callers re-verify each class name through a live
+process lookup before use.
+""".
+-spec classes_backing_module(atom()) -> [class_name()].
+classes_backing_module(BackingModule) when is_atom(BackingModule) ->
+    try
+        lists:usort([Name || {_, Name, _} <- ets:lookup(?BACKING_INDEX, BackingModule)])
+    catch
+        error:badarg -> []
     end.
 
 -spec publish_row(class_name(), create | reload, publish_facts(), boolean()) -> #class_metadata{}.
@@ -743,7 +813,8 @@ delete_if_owner(Name, Owner) when is_pid(Owner) ->
 drop_dependents(Name, Owner) ->
     beamtalk_class_shadow_flags:clear_if_owner(runtime_fun, Name, Owner),
     drop_class_method_funs(Name, Owner),
-    drop_method_records(Name, Owner).
+    drop_method_records(Name, Owner),
+    drop_backing_module_entries(Name, Owner).
 
 %% The row of `Name` is gone: drop its subclass edge (the one `Owner` wrote, or
 %% any), then its derived flags.

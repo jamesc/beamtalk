@@ -27,7 +27,7 @@ setup() ->
     %% the stdlib `Counter` loaded by the dispatch/actor tests, which the
     %% still-running beamtalk_class_monitor watches) must not leak into this
     %% module. Stop them exactly as teardown does.
-    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    beamtalk_test_class_teardown:stop_class_processes(),
     ok.
 
 teardown(_) ->
@@ -39,7 +39,7 @@ teardown(_) ->
     end,
     %% Terminate each class process and wait for them to die
     %% gen_server will auto-unregister names when processes terminate
-    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    beamtalk_test_class_teardown:stop_class_processes(),
 
     %% Force unregister any stragglers that didn't auto-unregister
     %% (shouldn't be necessary with gen_server, but defensive cleanup)
@@ -228,7 +228,7 @@ start_link_group() ->
                 },
                 {ok, Pid} = beamtalk_object_class:start('BT3810GuardClass', ClassInfo),
                 ?assert(is_process_alive(Pid)),
-                beamtalk_test_class_teardown:stop_pg_class_processes(),
+                beamtalk_test_class_teardown:stop_class_processes(),
                 ?assertNot(is_process_alive(Pid)),
                 %% Give an (erroneous) eager restart ample time to land.
                 %% sleep: asserts nothing happens within a window (class 4)

@@ -181,15 +181,13 @@ hot_reload_scan_test_() ->
                                 %% A `native:` process on the parent's backing module is
                                 %% listed by `allInstances` but a reload leaves it alone.
                                 Native = proc_lib:spawn(?MODULE, init, [x]),
-                                beamtalk_class_registry:ensure_backing_module_index_table(),
+                                beamtalk_class_metadata:new(),
                                 ok = beamtalk_test_wait:until(fun() ->
                                     {dictionary, D} = erlang:process_info(Native, dictionary),
                                     lists:keymember('$initial_call', 1, D)
                                 end),
-                                ok = beamtalk_class_registry:record_backing_module_entry(
-                                    'HotScanParent',
-                                    #{backing_module => ?MODULE},
-                                    beamtalk_runtime_api:whereis_class('HotScanParent')
+                                ok = beamtalk_test_class_row:put_backing_module(
+                                    'HotScanParent', ?MODULE
                                 ),
                                 ?assert(
                                     lists:member(

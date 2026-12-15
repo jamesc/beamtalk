@@ -30,7 +30,7 @@ it first.
 
 setup() ->
     beamtalk_test_boot:registry(),
-    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    beamtalk_test_class_teardown:stop_class_processes(),
     {Kind, Mon} = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
     ok = beamtalk_test_module:load(?MOD, module_source()),
     #{monitor => {Kind, Mon}}.
@@ -43,7 +43,7 @@ teardown(#{monitor := Monitor}) ->
         error:{not_mocked, _} -> ok
     end,
     application:unset_env(beamtalk_runtime, class_restart_limit),
-    beamtalk_test_class_teardown:stop_pg_class_processes(),
+    beamtalk_test_class_teardown:stop_class_processes(),
     ok = beamtalk_test_module:unload(?MOD),
     case Monitor of
         {started, _} -> beamtalk_test_boot:stop_server(Monitor);

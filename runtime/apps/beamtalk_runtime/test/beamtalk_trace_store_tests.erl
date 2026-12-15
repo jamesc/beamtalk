@@ -511,7 +511,7 @@ direct_insert_and_query_test_() ->
         end),
         {"a pid backing two native classes reports once",
             ?_test(begin
-                beamtalk_class_registry:ensure_backing_module_index_table(),
+                beamtalk_class_metadata:new(),
                 ClassA = 'Bt4947NativeA',
                 ClassB = 'Bt4947NativeB',
                 ClassPidA = idle_process(),
@@ -520,12 +520,8 @@ direct_insert_and_query_test_() ->
                 ok = beamtalk_test_wait:until(fun() -> proc_lib:initial_call(Pid) =/= false end),
                 register(beamtalk_class_registry:registry_name(ClassA), ClassPidA),
                 register(beamtalk_class_registry:registry_name(ClassB), ClassPidB),
-                ok = beamtalk_class_registry:record_backing_module_entry(
-                    ClassA, #{backing_module => ?MODULE}, ClassPidA
-                ),
-                ok = beamtalk_class_registry:record_backing_module_entry(
-                    ClassB, #{backing_module => ?MODULE}, ClassPidB
-                ),
+                ok = beamtalk_test_class_row:put_backing_module(ClassA, ?MODULE),
+                ok = beamtalk_test_class_row:put_backing_module(ClassB, ?MODULE),
                 try
                     ?assertEqual(2, length(beamtalk_actor_scan:info(Pid))),
                     Result = beamtalk_trace_store:bottlenecks(100000),

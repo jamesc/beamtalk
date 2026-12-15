@@ -225,7 +225,7 @@ are updated the same way `init/1`/`terminate/2` already do for a genuinely
 new/removed process.
 
 Known, accepted gap (scoped like ADR 0114's other documented gaps): the
-native-backing-module reverse index (`record_backing_module_entry/3`) and
+native-backing-module reverse index (written by `beamtalk_class_metadata:publish/3`) and
 `beamtalk_compiler_server`'s ambient class cache are not migrated here —
 both need `Meta`, which is only ever computed in `init/1` and not retained
 in `#class_state{}` afterward. A stale entry surviving under `OldName` for a
@@ -742,7 +742,6 @@ init({ClassName, ClassInfo}) ->
 ensure_registry_tables() ->
     beamtalk_class_metadata:new(),
     beamtalk_class_registry:ensure_pid_table(),
-    beamtalk_class_registry:ensure_backing_module_index_table(),
     ok.
 
 %% The class's `__beamtalk_meta/0` map, preferring the one the compiler baked into
@@ -869,11 +868,6 @@ register_class_indexes(ClassName, Meta) ->
     %% This entry survives process death, allowing class_send to identify
     %% which class a dead pid belonged to and attempt auto-restart.
     beamtalk_class_registry:record_class_pid(self(), ClassName),
-    %% Record this class's native backing module (ADR 0056), if any,
-    %% in the reverse index so the LiveView "Callers" op on a native module
-    %% resolves its delegating classes in O(1) instead of scanning every
-    %% loaded class. Guarded/forgotten the same way at shutdown in terminate/2.
-    beamtalk_class_registry:record_backing_module_entry(ClassName, Meta, self()),
     %% ADR 0050 Phase 3: Notify compiler server of this class registration.
     %% Use Meta map availability (not function_exported, which returns false
     %% during on_load).
@@ -1732,12 +1726,6 @@ apply_class_info(State, ClassInfo) ->
     ok = beamtalk_class_metadata:put_is_constructible(
         NewState#class_state.name, maps:get(is_constructible, ClassInfo, undefined)
     ),
-    %% Reconcile the backing-module reverse index on reload too — a
-    %% recompile can add, change, or drop a class's `native:` backing module
-    %% (ADR 0056), and `record_backing_module_entry/3` unconditionally clears
-    %% any stale row for this class name before writing the current one (or
-    %% none).
-    beamtalk_class_registry:record_backing_module_entry(State#class_state.name, Meta, self()),
     %% BT-4126: the publish above re-bakes only this class's own row; say so when
     %% the reload leaves descendants' baked `direct_constructors` behind their
     %% ancestors (informational: their dynamic `new:` re-checks the chain at
