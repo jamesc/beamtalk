@@ -13,7 +13,7 @@ Each row describes the read site, not an end-to-end run; rows for test knobs wer
 
 Read by shipped binaries and the runtime. Unset means the default behaviour.
 
-`beamtalk` takes one snapshot of its environment in `main` (`beamtalk_env::Env`) and derives its directories from it once (`beamtalk_cli::env::BeamtalkPaths`); the commands that have been converted receive both as arguments instead of reading the process environment themselves, and the `env-read-in-commands` banned pattern (`scripts/ci/lint-banned-patterns.sh`) keeps that from regressing. Precedence for the directory variables is `BEAMTALK_HOME` (an empty value counts as unset), then `HOME`, then `USERPROFILE` (empty counts as unset), then the OS profile folder; the table in `crates/beamtalk-cli/src/env.rs` lists the rest. A node the CLI starts gets its environment from the same resolved value (`beamtalk_process::erl::ErlCommand`), never from a second read.
+`beamtalk` takes one snapshot of its environment in `main` (`beamtalk_env::Env`) and derives its directories from it once (`beamtalk_cli::env::BeamtalkPaths`); every command group receives both as arguments instead of reading the process environment itself (BT-6056), and the `env-read-in-commands` banned pattern (`scripts/ci/lint-banned-patterns.sh`, with no allowlist entry) fails on any new read. Precedence for the directory variables is `BEAMTALK_HOME` (an empty value counts as unset), then `HOME`, then `USERPROFILE` (empty counts as unset), then the OS profile folder; the table in `crates/beamtalk-cli/src/env.rs` lists the rest. A node the CLI starts gets its environment from the same resolved value (`beamtalk_process::erl::ErlCommand`), never from a second read.
 
 | Variable | Meaning |
 |---|---|

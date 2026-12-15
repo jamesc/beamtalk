@@ -50,6 +50,12 @@ held, what broke, and what the next phase had to change.
 | [Test Overlap Report](test-overlap-report.md) | BT-6068: tests covering the same behaviour at more than one layer | current (measured 2026-12-12) |
 | [Test Overlap Report, generated](test-overlap-report-generated.md) | Tool output behind the report. Do not edit | current (generated 2026-12-12) |
 
+## Audits
+
+| Document | What it covers | Verdict |
+|----------|----------------|---------|
+| [Docs audit 2: development and internal](docs-audit-2/development-and-internal.md) | BT-6324: findings from checking `docs/development/` and `docs/internal/` against the code | historical (audited 2026-12-15) |
+
 ## When to add documents here
 
 Add internal docs for:

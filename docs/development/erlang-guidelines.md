@@ -389,10 +389,10 @@ Or via `sys.config` for static configuration:
 
 ### Runtime Control (ADR 0064)
 
-Control logging via the `Beamtalk` facade in the REPL:
+Control logging via the `Logger` class in the REPL:
 
 ```beamtalk
-Logger logLevel                     // => #debug
+Logger logLevel                     // => #info
 Logger logLevel: #warning           // reduce verbosity
 
 Logger debugTargets                 // => #(#actor, #supervisor, #dispatch, ...)
@@ -427,19 +427,25 @@ logger:unset_module_level(beamtalk_repl_server).
 
 ### Message Protocols
 
+Actor sends are synchronous by default (ADR 0043): a compiled `.` send is a
+`gen_server:call` through `beamtalk_actor:sync_send/3,4`. A `!` send is a
+fire-and-forget cast (`beamtalk_actor:cast_send/3`). The future-returning
+async form is FFI-only: generated code never emits it and
+`beamtalk_actor:async_send/4` has no in-tree caller (BT-5909). See the
+`Message Protocol` section of `beamtalk_actor.erl`'s module doc.
+
 ```erlang
-%% Async message (returns future)
+%% Sync message (blocks; the default for a compiled send)
+gen_server:call(ActorPid, {Selector, Args})
+
+%% Async message (returns a future; FFI-only)
 FuturePid = beamtalk_future:new(),
 gen_server:cast(ActorPid, {Selector, Args, FuturePid}),
 FuturePid
-
-%% Sync message (blocks)
-gen_server:call(ActorPid, {Selector, Args})
 ```
 
 **Best practices:**
-- Default to async for actor-to-actor communication
-- Use sync only when result is immediately needed
+- Use the `beamtalk_actor` send helpers rather than a raw `gen_server:call`/`cast`
 - Always include timeout for sync calls: `gen_server:call(Pid, Msg, 5000)`
 - Handle `{noreply, State}` vs `{reply, Result, State}` correctly
 
@@ -680,7 +686,7 @@ gen_server_test_() ->
 no_message_leak_test() ->
     {ok, Pid} = my_server:start_link([]),
     [my_server:async_call(Pid) || _ <- lists:seq(1, 1000)],
-    timer:sleep(100),
+    ok = beamtalk_test_wait:sync(Pid),
     {message_queue_len, Len} = process_info(Pid, message_queue_len),
     ?assertEqual(0, Len),
     gen_server:stop(Pid).
@@ -690,9 +696,13 @@ supervisor_restart_test() ->
     {ok, SupPid} = my_sup:start_link(),
     [{_, ChildPid, _, _}] = supervisor:which_children(SupPid),
     exit(ChildPid, kill),
-    timer:sleep(100),
-    [{_, NewChildPid, _, _}] = supervisor:which_children(SupPid),
-    ?assertNotEqual(ChildPid, NewChildPid).
+    %% Wait with beamtalk_test_wait, never a bare timer:sleep (AGENTS.md)
+    beamtalk_test_wait:until(fun() ->
+        case supervisor:which_children(SupPid) of
+            [{_, P, _, _}] when is_pid(P) -> P =/= ChildPid;
+            _ -> false
+        end
+    end).
 ```
 
 ---
@@ -791,26 +801,34 @@ The following functions are exposed by `beamtalk_runtime_api`:
 |---|---|
 | `all_classes/0` | `beamtalk_class_registry:all_classes/0` |
 | `whereis_class/1` | `beamtalk_class_registry:whereis_class/1` |
+| `ensure_class/1` | `beamtalk_class_registry:ensure_class/1` |
 | `user_classes/0` | `beamtalk_class_registry:user_classes/0` |
 | `inherits_from/2` | `beamtalk_class_registry:inherits_from/2` |
 | `class_object_tag/1` | `beamtalk_class_registry:class_object_tag/1` |
-| `class_display_name/1` | `beamtalk_class_registry:class_display_name/1` |
-| `is_class_name/1` | `beamtalk_class_registry:is_class_name/1` |
 | `drain_class_warnings_by_names/1` | `beamtalk_class_registry:drain_class_warnings_by_names/1` |
 | `drain_pending_load_errors_by_names/1` | `beamtalk_class_registry:drain_pending_load_errors_by_names/1` |
 | `clear_pending_load_errors_by_names/1` | `beamtalk_class_registry:clear_pending_load_errors_by_names/1` |
 | `get_method_return_type/2` | `beamtalk_class_registry:get_method_return_type/2` |
 | `get_class_method_return_type/2` | `beamtalk_class_registry:get_class_method_return_type/2` |
-| `class_name/1` | `beamtalk_object_class:class_name/1` |
+| `remove_class_from_system/1` | `beamtalk_behaviour_intrinsics:classRemoveFromSystemByName/1` (resolving the module first) |
+| `class_name/1` | `beamtalk_object_class_read:class_name_safe/1` |
 | `module_name/1` | `beamtalk_object_class:module_name_safe/1` (preferred — resolves via ETS, no `gen_server:call`; avoids deadlocks in foreign-process blocks) |
-| `class_methods/1` | `beamtalk_object_class:methods/1` |
-| `local_class_methods/1` | `beamtalk_object_class:local_class_methods/1` |
-| `local_instance_methods/1` | `beamtalk_object_class:local_instance_methods/1` |
-| `instance_variables/1` | `beamtalk_object_class:instance_variables/1` |
-| `superclass/1` | `beamtalk_object_class:superclass/1` |
+| `class_methods/1` | `beamtalk_object_class_read:instance_methods_safe/1` |
+| `local_class_methods/1` | `beamtalk_object_class_read:local_class_method_selectors_safe/1` |
+| `local_instance_methods/1` | `beamtalk_object_class_read:instance_methods_safe/1` |
+| `instance_variables/1` | `beamtalk_object_class_read:instance_variables_safe/1` |
+| `superclass/1` | `beamtalk_object_class_read:superclass_safe/1` |
 | `is_sealed/1` | `beamtalk_object_class:is_sealed/1` |
+| `is_typed/1` | `beamtalk_object_class:is_typed/1` |
 | `is_abstract/1` | `beamtalk_object_class:is_abstract/1` |
+| `is_internal/1` | `beamtalk_object_class:is_internal/1` |
+| `class_doc/1` | `beamtalk_object_class_read:class_doc_safe/1` |
+| `field_defaults/1` | `beamtalk_object_class_read:field_defaults_safe/1` |
+| `compiled_method/3` | `beamtalk_object_class_read:compiled_method_safe/3` |
+| `is_protocol/1` | `beamtalk_protocol_registry:is_protocol/1` |
+| `protocol_info/1` | `beamtalk_protocol_registry:protocol_info/1` |
 | `all_instances/1` | `beamtalk_actor_scan:scan_class/1` (scan of actor markers; ADR 0150) |
+| `marked_instances/1` | `beamtalk_actor_scan:scan_marked_classes/1` (marked actors only, no `native:` fallback) |
 | `dispatch_lookup/5` | `beamtalk_dispatch:lookup/5` |
 | `message_send/3` | `beamtalk_message_dispatch:send/3` |
 | `message_send/4` | `beamtalk_message_dispatch:send/4` |
@@ -822,12 +840,16 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `primitive_class_of/1` | `beamtalk_primitive:class_of/1` |
 | `pid_label/1` | `beamtalk_primitive:pid_label/1` |
 | `block_label/1` | `beamtalk_primitive:block_label/1` |
+| `character_print_string/1` | `beamtalk_character:print_string/1` |
 | `trigger_code_change/2` | `beamtalk_hot_reload:trigger_code_change/2` |
 | `trigger_code_change/3` | `beamtalk_hot_reload:trigger_code_change/3` |
+| `failures_left_suspended/1` | `beamtalk_hot_reload:failures_left_suspended/1` |
 | `future_await/2` | `beamtalk_future:await/2` |
-| `hierarchy_foldl/2` | `beamtalk_class_hierarchy_table:foldl/2` |
+| `hierarchy_foldl/2` | `beamtalk_class_metadata:foldl/2` |
 | `is_keyword_selector/1` | `beamtalk_class_builder:is_keyword_selector/1` |
 | `is_binary_selector_char/1` | `beamtalk_class_builder:is_binary_selector_char/1` |
+
+(`all_field_names/1`, delegating to `beamtalk_behaviour_intrinsics:classAllFieldNamesByName/1`, is exported in test builds only.)
 
 #### Package native code → runtime: `beamtalk_native_api`
 

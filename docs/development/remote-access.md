@@ -13,13 +13,16 @@ By default, the REPL WebSocket server binds to `127.0.0.1` (localhost only), whi
 The easiest way to access a remote REPL — no `--bind` flag needed:
 
 ```bash
-# On the remote machine (default localhost binding):
-beamtalk repl
+# On the remote machine (default localhost binding; pin the port, since
+# the default is OS-assigned):
+beamtalk repl --port 49152
 
 # On your local machine, create an SSH tunnel:
 ssh -L 49152:127.0.0.1:49152 user@remote-host
 
-# Then connect locally as if the REPL were running on your machine.
+# Then attach through the tunnel with the workspace's cookie
+# (~/.beamtalk/workspaces/<id>/cookie on the remote machine):
+beamtalk workspace attach --port 49152 --cookie <cookie>
 ```
 
 This works with the default `127.0.0.1` binding and requires no additional configuration.
@@ -32,8 +35,8 @@ This works with the default `127.0.0.1` binding and requires no additional confi
 # Bind to Tailscale overlay network:
 beamtalk repl --bind tailscale --confirm-network
 
-# The REPL is now reachable by any peer on your Tailscale network.
-# Example output: Workspace started on ws://100.64.x.x:49152
+# The REPL is now reachable by any peer on your Tailscale network
+# (add --port to pin the port; the default is OS-assigned).
 ```
 
 **Prerequisites:**
