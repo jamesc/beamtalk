@@ -1197,12 +1197,12 @@ miss_policy_fallback_test_() ->
         %% Miss-policy fallback for referencesTo: / and index reads for
         %% implementorsOf: / selectorsMatching: (ADR 0087 Phase 5)
         %%====================================================================
-        %% The three navigation queries share the `senders_of_bt/1`
-        %% partition shape: while a method-bearing class is indexed its rows come from
-        %% the index and it never appears as a fallback class; once artificially purged
-        %% (loaded-but-unindexed) it falls back and emits exactly one `xref_miss`
-        %% warning tagged with the right query name. This exercises all three new
-        %% `_bt/0,1` read APIs against the live runtime app.
+        %% `referencesTo:` keeps the `references_to_bt/1` partition: while a
+        %% method-bearing class is indexed it never appears as a fallback class;
+        %% once artificially purged (loaded-but-unindexed) it falls back and emits
+        %% exactly one `xref_miss` warning. `implementorsOf/1` and
+        %% `definedSelectors/0` have no partition: they return rows while indexed,
+        %% none once purged, and log nothing.
         {timeout, 30,
             ?_test(begin
                 Class = first_method_bearing_class(),
@@ -1289,6 +1289,14 @@ miss_policy_fallback_test_() ->
                             fun(#{owner := O}) -> O =:= Class end,
                             beamtalk_xref:definedSelectors()
                         )
+                    ),
+                    ?assertEqual(
+                        [],
+                        [
+                            M
+                         || M <- collect_xref_misses(Class),
+                            maps:get(query, M) =/= referencesTo
+                        ]
                     )
                 after
                     beamtalk_test_log:stop_capture(HandlerId),

@@ -174,10 +174,8 @@ sealed typed Object subclass: SelectorAudit
       ]
 
   /// Union two fallback-class lists into a List of class-name Symbols, dropping
-  /// duplicates. Internal helper for the composite queries: the defined-set and
-  /// sent-set `_bt` reads each compute their own miss partition, so a class
-  /// missing from the index can appear in both — the source-scan fallback must
-  /// visit it exactly once.
+  /// duplicates. No caller is left since the defined-selector read lost its miss
+  /// partition (BT-6295); dead code pending removal in step 2c.
   class unionFallbackClasses: a :: List(Symbol) with: b :: List(Symbol) -> List(Symbol) =>
     (a ++ b) unique
 

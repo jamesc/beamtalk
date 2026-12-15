@@ -957,8 +957,8 @@ loaded class that defines `Selector` on either side. Bound by
 
 `implementorsOf:` does not parse source: it asks which classes *define* the
 selector, which is exactly the methods-table channel. Rows whose owner class is
-no longer loaded are dropped (stale). Row order is the ETS order of
-`implementors_of/1`, unchanged.
+no longer loaded are dropped (stale). Rows are in the sorted
+`{Class, Side}` order of `implementors_of/1`.
 """.
 -spec implementorsOf(selector()) -> [impl_row()].
 implementorsOf(Selector) when is_atom(Selector) ->
