@@ -483,8 +483,52 @@ The derived-fact cache and the class's static call keys are invalidated once,
 after the row has landed.
 """.
 -spec publish(class_name(), create | reload, publish_facts()) -> ok.
-publish(Name, Mode, #{method_records := Records, runtime_funs := Funs} = Facts) ->
+publish(Name, Mode, Facts) ->
     new(),
+    OldSuperclass = field(Name, #class_metadata.superclass),
+    publish_with(
+        Name,
+        Mode,
+        Facts,
+        fun(HasFuns) -> publish_row(Name, Mode, Facts, HasFuns) end,
+        fun(Row) ->
+            sync_backing_module(Name, maps:get(backing_module, Facts)),
+            Superclass = Row#class_metadata.superclass,
+            case Mode of
+                create ->
+                    claim_subclass_edge(Name, OldSuperclass, Superclass),
+                    %% BT-4808: entries stamped by an earlier (dead) owner are not this
+                    %% class's; the new class's own were written above.
+                    drop_entries_not_owned_by(Name, self());
+                reload ->
+                    sync_subclass_index(Name, OldSuperclass, Superclass)
+            end
+        end
+    ).
+
+%% The one procedure behind `publish/3` and `publish_update/2`: the ordering that
+%% keeps a concurrent reader from seeing a row that names a record or fun that is
+%% not there yet, or that still names one that is gone.
+%%
+%%  1. the new method records and runtime funs are written first (nothing reads
+%%     them until the row names them);
+%%  2. `BuildRow(HasFuns)` builds the row (`HasFuns` is the runtime-fun gate,
+%%     derived from the funs) and the shadow flag is raised before it lands;
+%%  3. the row lands whole in one `ets:insert/2`, then `AfterInsert(Row)` runs the
+%%     mode's own index work (subclass edge, backing module);
+%%  4. the flag is cleared only after the gate is closed (a stale true is safe);
+%%  5. what the new row no longer lists is dropped (records, and funs unless the
+%%     row is a fresh `create`, which has none of its own to drop);
+%%  6. the derived-fact cache is flushed before the static call keys are erased (a
+%%     key install re-reads the memoised verdicts), both after the row landed.
+-spec publish_with(
+    class_name(),
+    create | reload | update,
+    #{method_records := map(), runtime_funs := map(), atom() => term()},
+    fun((boolean()) -> #class_metadata{}),
+    fun((#class_metadata{}) -> term())
+) -> ok.
+publish_with(Name, Mode, #{method_records := Records, runtime_funs := Funs}, BuildRow, AfterInsert) ->
     InstanceRecords = maps:get(instance, Records),
     ClassRecords = maps:get(class, Records),
     %% BT-4473: a watched selector is raised before its record can be seen.
@@ -492,39 +536,25 @@ publish(Name, Mode, #{method_records := Records, runtime_funs := Funs} = Facts) 
     ok = write_method_records(Name, instance, InstanceRecords),
     ok = write_method_records(Name, class, ClassRecords),
     maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
-    OldSuperclass = field(Name, #class_metadata.superclass),
-    Row = publish_row(Name, Mode, Facts, map_size(Funs) > 0),
+    HasFuns = map_size(Funs) > 0,
+    Row = BuildRow(HasFuns),
     %% BT-3669: raise the compiled-fast-path shadow flag before the gate opens.
-    case Row#class_metadata.has_runtime_class_methods of
+    case HasFuns of
         true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, self());
         false -> ok
     end,
     insert_row(Row),
-    sync_backing_module(Name, maps:get(backing_module, Facts)),
-    Superclass = Row#class_metadata.superclass,
-    case Mode of
-        create ->
-            claim_subclass_edge(Name, OldSuperclass, Superclass),
-            %% BT-4808: entries stamped by an earlier (dead) owner are not this
-            %% class's; the new class's own were written above.
-            drop_entries_not_owned_by(Name, self());
-        reload ->
-            sync_subclass_index(Name, OldSuperclass, Superclass)
-    end,
-    %% Clear the flag only after the gate is closed (a stale true is safe).
-    case Row#class_metadata.has_runtime_class_methods of
+    _ = AfterInsert(Row),
+    case HasFuns of
         false -> beamtalk_class_shadow_flags:clear(runtime_fun, Name);
         true -> ok
     end,
-    %% The row no longer names these: drop them after it landed.
     drop_stale_method_records(Name, instance, InstanceRecords),
     drop_stale_method_records(Name, class, ClassRecords),
     case Mode of
-        reload -> drop_class_method_funs_except(Name, maps:keys(Funs));
-        create -> ok
+        create -> ok;
+        _ -> drop_class_method_funs_except(Name, maps:keys(Funs))
     end,
-    %% Flush the memo before erasing the keys (a key install re-reads the
-    %% memoised verdicts), both only after the row has landed.
     beamtalk_class_derived_cache:invalidate(),
     beamtalk_class_shadow_flags:invalidate(Name).
 
@@ -548,48 +578,21 @@ row no longer lists dropped afterwards. A missing row (class torn down) or
 table is a no-op, as the per-field setters it replaces were.
 """.
 -spec publish_update(class_name(), update_facts()) -> ok.
-publish_update(Name, #{method_records := Records, runtime_funs := Funs} = Facts) ->
+publish_update(Name, Facts) ->
     new(),
     case row(Name) of
         not_found ->
             ok;
         {ok, Existing} ->
-            InstanceRecords = maps:get(instance, Records),
-            ClassRecords = maps:get(class, Records),
-            beamtalk_default_method:note_overrides(Name, InstanceRecords),
-            ok = write_method_records(Name, instance, InstanceRecords),
-            ok = write_method_records(Name, class, ClassRecords),
-            maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
-            HasFuns = map_size(Funs) > 0,
-            %% BT-3669: raise the shadow flag before the gate opens.
-            case HasFuns of
-                true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, self());
-                false -> ok
-            end,
             %% The class process is the row's only writer, so `Existing` is
             %% still current; building on it keeps the missing-row no-op above.
-            insert_row(Existing#class_metadata{
-                selectors = maps:get(selectors, Facts),
-                has_runtime_class_methods = HasFuns,
-                instance_methods = maps:get(instance_methods, Facts),
-                instance_variables = maps:get(instance_variables, Facts),
-                method_return_types = maps:get(method_return_types, Facts),
-                class_method_return_types = maps:get(class_method_return_types, Facts),
-                is_sealed = maps:get(is_sealed, Facts),
-                is_typed = maps:get(is_typed, Facts),
-                is_internal = maps:get(is_internal, Facts),
-                shape_version = maps:get(shape_version, Facts),
-                doc = maps:get(doc, Facts)
-            }),
-            case HasFuns of
-                false -> beamtalk_class_shadow_flags:clear(runtime_fun, Name);
-                true -> ok
-            end,
-            drop_stale_method_records(Name, instance, InstanceRecords),
-            drop_stale_method_records(Name, class, ClassRecords),
-            drop_class_method_funs_except(Name, maps:keys(Funs)),
-            beamtalk_class_derived_cache:invalidate(),
-            beamtalk_class_shadow_flags:invalidate(Name)
+            publish_with(
+                Name,
+                update,
+                Facts,
+                fun(HasFuns) -> put_reflection_facts(Existing, Facts, HasFuns) end,
+                fun(_Row) -> ok end
+            )
     end.
 
 -doc """
@@ -676,11 +679,29 @@ publish_row(Name, Mode, Facts, HasFuns) ->
                     not_found -> #class_metadata{name = Name, owner = self()}
                 end
         end,
-    Base#class_metadata{
-        module = maps:get(module, Facts),
+    put_reflection_facts(
+        Base#class_metadata{
+            module = maps:get(module, Facts),
+            superclass = maps:get(superclass, Facts),
+            is_abstract = maps:get(is_abstract, Facts),
+            direct_constructors = maps:get(direct_constructors, Facts),
+            defines_user_class_new1 = maps:get(defines_user_class_new1, Facts),
+            defines_user_class_new0 = maps:get(defines_user_class_new0, Facts),
+            process_bound_selectors = maps:get(process_bound_selectors, Facts),
+            constant_class_methods = maps:get(constant_class_methods, Facts),
+            caller_safe_primitives = maps:get(caller_safe_primitives, Facts),
+            field_defaults = maps:get(field_defaults, Facts)
+        },
+        Facts,
+        HasFuns
+    ).
+
+%% The facts `publish/3` and `publish_update/2` both write: the class-method
+%% selectors, the runtime-fun gate, the reflection state, the flags and the doc.
+-spec put_reflection_facts(#class_metadata{}, map(), boolean()) -> #class_metadata{}.
+put_reflection_facts(Row, Facts, HasFuns) ->
+    Row#class_metadata{
         selectors = maps:get(selectors, Facts),
-        superclass = maps:get(superclass, Facts),
-        is_abstract = maps:get(is_abstract, Facts),
         has_runtime_class_methods = HasFuns,
         instance_methods = maps:get(instance_methods, Facts),
         instance_variables = maps:get(instance_variables, Facts),
@@ -690,14 +711,7 @@ publish_row(Name, Mode, Facts, HasFuns) ->
         is_typed = maps:get(is_typed, Facts),
         is_internal = maps:get(is_internal, Facts),
         shape_version = maps:get(shape_version, Facts),
-        direct_constructors = maps:get(direct_constructors, Facts),
-        defines_user_class_new1 = maps:get(defines_user_class_new1, Facts),
-        defines_user_class_new0 = maps:get(defines_user_class_new0, Facts),
-        process_bound_selectors = maps:get(process_bound_selectors, Facts),
-        constant_class_methods = maps:get(constant_class_methods, Facts),
-        caller_safe_primitives = maps:get(caller_safe_primitives, Facts),
-        doc = maps:get(doc, Facts),
-        field_defaults = maps:get(field_defaults, Facts)
+        doc = maps:get(doc, Facts)
     }.
 
 -spec insert_row(#class_metadata{}) -> ok.
