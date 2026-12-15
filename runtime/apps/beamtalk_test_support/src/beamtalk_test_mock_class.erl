@@ -47,7 +47,7 @@ mock_class_loop(InstanceMethods, ClassMethods) ->
     end.
 
 cleanup(Name, Pid) ->
-    beamtalk_class_metadata:delete(Name),
+    beamtalk_test_class_row:delete(Name),
     RegName = beamtalk_class_registry:registry_name(Name),
     (try
         erlang:unregister(RegName)
@@ -80,7 +80,7 @@ spawn_with_return_types(Name, InstanceReturnTypes, ClassReturnTypes) ->
             {ok, S} -> S;
             not_found -> none
         end,
-    beamtalk_class_metadata:merge_identity(Name, undefined, undefined, Super, undefined),
+    beamtalk_test_class_row:merge_identity(Name, undefined, undefined, Super, undefined),
     ok = beamtalk_test_class_row:put_reflection(Name, #{
         instance_methods => maps:keys(InstanceReturnTypes),
         instance_variables => [],

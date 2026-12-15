@@ -100,9 +100,9 @@ ancestor_user_new_flips_verdict() ->
     try
         with_class(Parent, fun(_Pid) ->
             ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-            ok = beamtalk_class_metadata:put_defines_user_class_new0(Parent, true),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => true}),
             ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
-            ok = beamtalk_class_metadata:put_defines_user_class_new0(Parent, false),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => false}),
             ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS))
         end)
     after

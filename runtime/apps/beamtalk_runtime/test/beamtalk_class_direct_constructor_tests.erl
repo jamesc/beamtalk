@@ -529,41 +529,61 @@ new1_chain_test_() ->
                 'BT4409CycB'
             ],
             try
-                ok = M:insert('BT4409Root', ?HELPER, [], none, false),
-                ok = M:put_defines_user_class_new1('BT4409Root', false),
-                ok = M:insert('BT4409Leaf', ?HELPER, [], 'BT4409Root', false),
+                ok = beamtalk_test_class_row:insert('BT4409Root', ?HELPER, [], none, false),
+                ok = beamtalk_test_class_row:put_facts('BT4409Root', #{
+                    defines_user_class_new1 => false
+                }),
+                ok = beamtalk_test_class_row:insert('BT4409Leaf', ?HELPER, [], 'BT4409Root', false),
                 ?assertNot(M:chain_has_user_new1('BT4409Leaf')),
                 ?assertNot(M:chain_has_user_new1('BT4409Root')),
                 %% The class's own fact is not part of the chain answer.
-                ok = M:put_defines_user_class_new1('BT4409Leaf', true),
+                ok = beamtalk_test_class_row:put_facts('BT4409Leaf', #{
+                    defines_user_class_new1 => true
+                }),
                 ?assertNot(M:chain_has_user_new1('BT4409Leaf')),
                 %% An ancestor's user `new:`.
-                ok = M:put_defines_user_class_new1('BT4409Root', true),
+                ok = beamtalk_test_class_row:put_facts('BT4409Root', #{
+                    defines_user_class_new1 => true
+                }),
                 ?assert(M:chain_has_user_new1('BT4409Leaf')),
                 %% A missing fact (a module compiled before the key existed).
-                ok = M:put_defines_user_class_new1('BT4409Root', undefined),
+                ok = beamtalk_test_class_row:put_facts('BT4409Root', #{
+                    defines_user_class_new1 => undefined
+                }),
                 ?assert(M:chain_has_user_new1('BT4409Leaf')),
-                ok = M:put_defines_user_class_new1('BT4409Root', false),
+                ok = beamtalk_test_class_row:put_facts('BT4409Root', #{
+                    defines_user_class_new1 => false
+                }),
                 ?assertNot(M:chain_has_user_new1('BT4409Leaf')),
                 %% A missing ancestor row.
-                ok = M:insert('BT4409Orphan', ?HELPER, [], 'BT4409NoSuchClass', false),
+                ok = beamtalk_test_class_row:insert(
+                    'BT4409Orphan', ?HELPER, [], 'BT4409NoSuchClass', false
+                ),
                 ?assert(M:chain_has_user_new1('BT4409Orphan')),
                 %% A missing superclass link above an ancestor.
-                ok = M:insert('BT4409NoLink', ?HELPER, [], undefined, false),
-                ok = M:put_defines_user_class_new1('BT4409NoLink', false),
-                ok = M:insert('BT4409NoLinkLeaf', ?HELPER, [], 'BT4409NoLink', false),
+                ok = beamtalk_test_class_row:insert('BT4409NoLink', ?HELPER, [], undefined, false),
+                ok = beamtalk_test_class_row:put_facts('BT4409NoLink', #{
+                    defines_user_class_new1 => false
+                }),
+                ok = beamtalk_test_class_row:insert(
+                    'BT4409NoLinkLeaf', ?HELPER, [], 'BT4409NoLink', false
+                ),
                 ?assert(M:chain_has_user_new1('BT4409NoLinkLeaf')),
                 %% A missing link on the class itself, and no row at all.
                 ?assert(M:chain_has_user_new1('BT4409NoLink')),
                 ?assert(M:chain_has_user_new1('BT4409NeverRegistered')),
                 %% A hierarchy cycle.
-                ok = M:insert('BT4409CycA', ?HELPER, [], 'BT4409CycB', false),
-                ok = M:insert('BT4409CycB', ?HELPER, [], 'BT4409CycA', false),
-                ok = M:put_defines_user_class_new1('BT4409CycA', false),
-                ok = M:put_defines_user_class_new1('BT4409CycB', false),
+                ok = beamtalk_test_class_row:insert('BT4409CycA', ?HELPER, [], 'BT4409CycB', false),
+                ok = beamtalk_test_class_row:insert('BT4409CycB', ?HELPER, [], 'BT4409CycA', false),
+                ok = beamtalk_test_class_row:put_facts('BT4409CycA', #{
+                    defines_user_class_new1 => false
+                }),
+                ok = beamtalk_test_class_row:put_facts('BT4409CycB', #{
+                    defines_user_class_new1 => false
+                }),
                 ?assert(M:chain_has_user_new1('BT4409CycA'))
             after
-                [M:delete(N) || N <- Names]
+                [beamtalk_test_class_row:delete(N) || N <- Names]
             end
         end}
     ]}.
@@ -648,7 +668,9 @@ new0_chain_test_() ->
             try
                 ?assertNotEqual(false, ctor_target('BT4479KeyChild')),
                 ?assertNotEqual(false, ctor_key_value('BT4479KeyChild')),
-                ok = M:put_defines_user_class_new0('BT4479KeyParent', true),
+                ok = beamtalk_test_class_row:put_facts('BT4479KeyParent', #{
+                    defines_user_class_new0 => true
+                }),
                 ?assertEqual(false, ctor_key_value('BT4479KeyChild')),
                 ?assertEqual(false, ctor_target('BT4479KeyChild'))
             after
@@ -682,33 +704,47 @@ new0_chain_test_() ->
                 'BT4479CycB'
             ],
             try
-                ok = M:insert('BT4479Root', ?HELPER, [], none, false),
-                ok = M:put_defines_user_class_new0('BT4479Root', false),
-                ok = M:insert('BT4479Leaf', ?HELPER, [], 'BT4479Root', false),
+                ok = beamtalk_test_class_row:insert('BT4479Root', ?HELPER, [], none, false),
+                ok = beamtalk_test_class_row:put_facts('BT4479Root', #{
+                    defines_user_class_new0 => false
+                }),
+                ok = beamtalk_test_class_row:insert('BT4479Leaf', ?HELPER, [], 'BT4479Root', false),
                 ?assertNot(M:chain_has_user_new0('BT4479Leaf')),
                 ?assertNot(M:chain_has_user_new0('BT4479Root')),
                 %% The class's own fact is not part of the chain answer.
-                ok = M:put_defines_user_class_new0('BT4479Leaf', true),
+                ok = beamtalk_test_class_row:put_facts('BT4479Leaf', #{
+                    defines_user_class_new0 => true
+                }),
                 ?assertNot(M:chain_has_user_new0('BT4479Leaf')),
                 %% An ancestor's user `new`.
-                ok = M:put_defines_user_class_new0('BT4479Root', true),
+                ok = beamtalk_test_class_row:put_facts('BT4479Root', #{
+                    defines_user_class_new0 => true
+                }),
                 ?assert(M:chain_has_user_new0('BT4479Leaf')),
                 %% A missing fact (older module, dynamic class) reads as none.
-                ok = M:put_defines_user_class_new0('BT4479Root', undefined),
+                ok = beamtalk_test_class_row:put_facts('BT4479Root', #{
+                    defines_user_class_new0 => undefined
+                }),
                 ?assertEqual(unknown, M:lookup_defines_user_class_new0('BT4479Root')),
                 ?assertNot(M:chain_has_user_new0('BT4479Leaf')),
                 %% A missing ancestor row, no row at all.
-                ok = M:insert('BT4479Orphan', ?HELPER, [], 'BT4479NoSuchClass', false),
+                ok = beamtalk_test_class_row:insert(
+                    'BT4479Orphan', ?HELPER, [], 'BT4479NoSuchClass', false
+                ),
                 ?assertNot(M:chain_has_user_new0('BT4479Orphan')),
                 ?assertNot(M:chain_has_user_new0('BT4479NeverRegistered')),
                 %% A hierarchy cycle.
-                ok = M:insert('BT4479CycA', ?HELPER, [], 'BT4479CycB', false),
-                ok = M:insert('BT4479CycB', ?HELPER, [], 'BT4479CycA', false),
-                ok = M:put_defines_user_class_new0('BT4479CycA', false),
-                ok = M:put_defines_user_class_new0('BT4479CycB', false),
+                ok = beamtalk_test_class_row:insert('BT4479CycA', ?HELPER, [], 'BT4479CycB', false),
+                ok = beamtalk_test_class_row:insert('BT4479CycB', ?HELPER, [], 'BT4479CycA', false),
+                ok = beamtalk_test_class_row:put_facts('BT4479CycA', #{
+                    defines_user_class_new0 => false
+                }),
+                ok = beamtalk_test_class_row:put_facts('BT4479CycB', #{
+                    defines_user_class_new0 => false
+                }),
                 ?assertNot(M:chain_has_user_new0('BT4479CycA'))
             after
-                [M:delete(N) || N <- Names]
+                [beamtalk_test_class_row:delete(N) || N <- Names]
             end
         end}
     ]}.

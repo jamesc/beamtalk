@@ -53,14 +53,14 @@ setup() ->
     {module, beamtalk_shape_store_subclass_fixture} =
         code:ensure_loaded(beamtalk_shape_store_subclass_fixture),
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSuperclass',
         beamtalk_shape_store_superclass_fixture,
         [count, taxRate],
         none,
         undefined
     ),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSubclass',
         beamtalk_shape_store_subclass_fixture,
         [name],
@@ -70,8 +70,8 @@ setup() ->
     ok.
 
 cleanup(_) ->
-    beamtalk_class_metadata:delete('ShapeFixtureSubclass'),
-    beamtalk_class_metadata:delete('ShapeFixtureSuperclass'),
+    beamtalk_test_class_row:delete('ShapeFixtureSubclass'),
+    beamtalk_test_class_row:delete('ShapeFixtureSuperclass'),
     ok.
 
 conformance_test_() ->

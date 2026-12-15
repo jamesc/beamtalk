@@ -49,7 +49,7 @@ Register `'Counter'` -> `test_counter` in the target node's class metadata
 back, so the registered name and the marker must agree.
 """.
 register_counter_class(Node) ->
-    ok = rpc:call(Node, beamtalk_class_metadata, insert, [
+    ok = rpc:call(Node, beamtalk_test_class_row, insert, [
         'Counter', test_counter, undefined, none, false
     ]).
 

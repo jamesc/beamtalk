@@ -93,7 +93,7 @@ prime_on_unregistered_class_seeds_undefined(_Pid) ->
 %% never a false positive, since there is nothing to diff against but itself.
 capture_without_prime_is_always_no_op(_Pid) ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureClass', beamtalk_shape_store_fixture, [count, name], 'Actor', undefined
     ),
     try
@@ -113,14 +113,14 @@ capture_without_prime_is_always_no_op(_Pid) ->
             ?_assertEqual({no_op, []}, DiffResult)
         ]
     after
-        beamtalk_class_metadata:delete('ShapeFixtureClass')
+        beamtalk_test_class_row:delete('ShapeFixtureClass')
     end.
 
 %% previous/1 is read-only: calling it repeatedly must not change what the
 %% next capture/1 sees as "previous".
 previous_does_not_mutate_store(_Pid) ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureClass', beamtalk_shape_store_fixture, [count, name], 'Actor', undefined
     ),
     try
@@ -139,7 +139,7 @@ previous_does_not_mutate_store(_Pid) ->
             ?_assertEqual(Expected, P2)
         ]
     after
-        beamtalk_class_metadata:delete('ShapeFixtureClass')
+        beamtalk_test_class_row:delete('ShapeFixtureClass')
     end.
 
 %% BT-3538: capture/1's returned generations carry the class's own
@@ -149,7 +149,7 @@ previous_does_not_mutate_store(_Pid) ->
 %% the previous and new generation.
 capture_carries_shape_version_and_migrations(_Pid) ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSubclass',
         beamtalk_shape_store_fixture,
         [name],
@@ -162,7 +162,7 @@ capture_carries_shape_version_and_migrations(_Pid) ->
         %% module" — then re-point the row at the versioned fixture module
         %% and capture/1, simulating the post-install read.
         ok = beamtalk_workspace_shape_store:prime(<<"ShapeFixtureSubclass">>),
-        ok = beamtalk_class_metadata:insert(
+        ok = beamtalk_test_class_row:insert(
             'ShapeFixtureSubclass',
             beamtalk_shape_store_subclass_fixture,
             [name],
@@ -179,14 +179,14 @@ capture_carries_shape_version_and_migrations(_Pid) ->
             ?_assertEqual(#{1 => 'migrateFromV1:'}, maps:get(migrations, NewGen))
         ]
     after
-        beamtalk_class_metadata:delete('ShapeFixtureSubclass')
+        beamtalk_test_class_row:delete('ShapeFixtureSubclass')
     end.
 
 %% clear/0 drops every recorded generation — the next prime/1 re-seeds as if
 %% this were a fresh workspace session.
 clear_resets_the_session(_Pid) ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureClass', beamtalk_shape_store_fixture, [count, name], 'Actor', undefined
     ),
     try
@@ -195,13 +195,13 @@ clear_resets_the_session(_Pid) ->
         Prev = beamtalk_workspace_shape_store:previous(<<"ShapeFixtureClass">>),
         [?_assertEqual(undefined, Prev)]
     after
-        beamtalk_class_metadata:delete('ShapeFixtureClass')
+        beamtalk_test_class_row:delete('ShapeFixtureClass')
     end.
 
 %% Two different classes keep independent entries.
 different_classes_are_independent(_Pid) ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureClass', beamtalk_shape_store_fixture, [count, name], 'Actor', undefined
     ),
     try
@@ -209,7 +209,7 @@ different_classes_are_independent(_Pid) ->
         PrevOther = beamtalk_workspace_shape_store:previous(<<"OtherClass">>),
         [?_assertEqual(undefined, PrevOther)]
     after
-        beamtalk_class_metadata:delete('ShapeFixtureClass')
+        beamtalk_test_class_row:delete('ShapeFixtureClass')
     end.
 
 %%====================================================================
@@ -220,13 +220,13 @@ different_classes_are_independent(_Pid) ->
 %% degrades to undefined rather than crashing the prime/capture hook.
 read_shape_degrades_to_undefined_when_no_meta_exported_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert('NoMetaClass', lists, [foo], 'Object', undefined),
+    ok = beamtalk_test_class_row:insert('NoMetaClass', lists, [foo], 'Object', undefined),
     try
         ?assertEqual(
             undefined, beamtalk_workspace_shape_store:read_shape_from_meta(<<"NoMetaClass">>)
         )
     after
-        beamtalk_class_metadata:delete('NoMetaClass')
+        beamtalk_test_class_row:delete('NoMetaClass')
     end.
 
 %% An unregistered class degrades to undefined (binary_to_existing_atom/2
@@ -242,7 +242,7 @@ read_shape_degrades_to_undefined_for_unregistered_class_test() ->
 %% normalising `none` to the Dynamic sentinel.
 read_shape_reads_field_types_from_meta_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureClass', beamtalk_shape_store_fixture, [count, name], 'Actor', undefined
     ),
     try
@@ -251,7 +251,7 @@ read_shape_reads_field_types_from_meta_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureClass">>)
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureClass')
+        beamtalk_test_class_row:delete('ShapeFixtureClass')
     end.
 
 %%====================================================================
@@ -264,14 +264,14 @@ read_shape_reads_field_types_from_meta_test() ->
 %% module was not recompiled.
 read_shape_flattens_superclass_fields_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSuperclass',
         beamtalk_shape_store_superclass_fixture,
         [count, taxRate],
         none,
         undefined
     ),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSubclass',
         beamtalk_shape_store_subclass_fixture,
         [name],
@@ -288,8 +288,8 @@ read_shape_flattens_superclass_fields_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureSubclass">>)
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureSubclass'),
-        beamtalk_class_metadata:delete('ShapeFixtureSuperclass')
+        beamtalk_test_class_row:delete('ShapeFixtureSubclass'),
+        beamtalk_test_class_row:delete('ShapeFixtureSuperclass')
     end.
 
 %% An ancestor that fails to resolve (unregistered) contributes nothing at
@@ -297,7 +297,7 @@ read_shape_flattens_superclass_fields_test() ->
 %% subclass's own fields still come back.
 read_shape_degrades_gracefully_for_unresolvable_ancestor_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSubclass',
         beamtalk_shape_store_subclass_fixture,
         [name],
@@ -310,7 +310,7 @@ read_shape_degrades_gracefully_for_unresolvable_ancestor_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureSubclass">>)
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureSubclass')
+        beamtalk_test_class_row:delete('ShapeFixtureSubclass')
     end.
 
 %%====================================================================
@@ -321,7 +321,7 @@ read_shape_degrades_gracefully_for_unresolvable_ancestor_test() ->
 %% defaults 1/#{}.
 read_generation_defaults_undeclared_version_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureClass', beamtalk_shape_store_fixture, [count, name], 'Actor', undefined
     ),
     try
@@ -336,21 +336,21 @@ read_generation_defaults_undeclared_version_test() ->
             beamtalk_workspace_shape_store:read_generation_from_meta(<<"ShapeFixtureClass">>)
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureClass')
+        beamtalk_test_class_row:delete('ShapeFixtureClass')
     end.
 
 %% A class declaring shapeVersion: 2 with a migrateFromV1: entry reads both
 %% through, alongside its (flattened) shape.
 read_generation_reads_declared_version_and_migrations_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSuperclass',
         beamtalk_shape_store_superclass_fixture,
         [count, taxRate],
         none,
         undefined
     ),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSubclass',
         beamtalk_shape_store_subclass_fixture,
         [name],
@@ -376,8 +376,8 @@ read_generation_reads_declared_version_and_migrations_test() ->
             beamtalk_workspace_shape_store:read_generation_from_meta(<<"ShapeFixtureSubclass">>)
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureSubclass'),
-        beamtalk_class_metadata:delete('ShapeFixtureSuperclass')
+        beamtalk_test_class_row:delete('ShapeFixtureSubclass'),
+        beamtalk_test_class_row:delete('ShapeFixtureSuperclass')
     end.
 
 %% Unregistered class: read_generation_from_meta/1 degrades to undefined,
@@ -395,7 +395,7 @@ read_generation_degrades_to_undefined_for_unregistered_class_test() ->
 %% A root class (no superclass) contributes no ancestor fields at all.
 ancestor_field_types_is_empty_for_a_root_class_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSuperclass',
         beamtalk_shape_store_superclass_fixture,
         [count, taxRate],
@@ -408,7 +408,7 @@ ancestor_field_types_is_empty_for_a_root_class_test() ->
             beamtalk_workspace_shape_store:ancestor_field_types('ShapeFixtureSuperclass')
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureSuperclass')
+        beamtalk_test_class_row:delete('ShapeFixtureSuperclass')
     end.
 
 %% A subclass's ancestor_field_types/1 is *only* the superclass's own fields
@@ -419,14 +419,14 @@ ancestor_field_types_is_empty_for_a_root_class_test() ->
 %% out of a flattened shape (BT-3560 — lossy for a shadowed field).
 ancestor_field_types_is_only_the_ancestor_contribution_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSuperclass',
         beamtalk_shape_store_superclass_fixture,
         [count, taxRate],
         none,
         undefined
     ),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureSubclass',
         beamtalk_shape_store_subclass_fixture,
         [name],
@@ -439,8 +439,8 @@ ancestor_field_types_is_only_the_ancestor_contribution_test() ->
             beamtalk_workspace_shape_store:ancestor_field_types('ShapeFixtureSubclass')
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureSubclass'),
-        beamtalk_class_metadata:delete('ShapeFixtureSuperclass')
+        beamtalk_test_class_row:delete('ShapeFixtureSubclass'),
+        beamtalk_test_class_row:delete('ShapeFixtureSuperclass')
     end.
 
 %%====================================================================
@@ -453,7 +453,7 @@ ancestor_field_types_is_only_the_ancestor_contribution_test() ->
 %% <<"eager">>}.
 read_shape_encodes_kind_from_field_kinds_meta_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureLateClass',
         beamtalk_shape_store_late_fixture,
         [proc, label],
@@ -466,7 +466,7 @@ read_shape_encodes_kind_from_field_kinds_meta_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureLateClass">>)
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureLateClass')
+        beamtalk_test_class_row:delete('ShapeFixtureLateClass')
     end.
 
 %% read_generation_from_meta/1's own_shape carries the same kind-encoded
@@ -474,7 +474,7 @@ read_shape_encodes_kind_from_field_kinds_meta_test() ->
 %% so shape and own_shape coincide).
 read_generation_encodes_kind_in_own_shape_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureLateClass',
         beamtalk_shape_store_late_fixture,
         [proc, label],
@@ -488,7 +488,7 @@ read_generation_encodes_kind_in_own_shape_test() ->
         ?assertEqual(Expected, Shape),
         ?assertEqual(Expected, OwnShape)
     after
-        beamtalk_class_metadata:delete('ShapeFixtureLateClass')
+        beamtalk_test_class_row:delete('ShapeFixtureLateClass')
     end.
 
 %% A subclass with no field_kinds of its own still inherits its ancestor's
@@ -496,10 +496,10 @@ read_generation_encodes_kind_in_own_shape_test() ->
 %% read_shape_flattens_superclass_fields_test/0 for the type half.
 read_shape_flattens_ancestor_field_kinds_test() ->
     beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureLateClass', beamtalk_shape_store_late_fixture, [proc, label], none, undefined
     ),
-    ok = beamtalk_class_metadata:insert(
+    ok = beamtalk_test_class_row:insert(
         'ShapeFixtureLateSubclass',
         beamtalk_shape_store_subclass_fixture,
         [name],
@@ -516,6 +516,6 @@ read_shape_flattens_ancestor_field_kinds_test() ->
             beamtalk_workspace_shape_store:read_shape_from_meta(<<"ShapeFixtureLateSubclass">>)
         )
     after
-        beamtalk_class_metadata:delete('ShapeFixtureLateSubclass'),
-        beamtalk_class_metadata:delete('ShapeFixtureLateClass')
+        beamtalk_test_class_row:delete('ShapeFixtureLateSubclass'),
+        beamtalk_test_class_row:delete('ShapeFixtureLateClass')
     end.

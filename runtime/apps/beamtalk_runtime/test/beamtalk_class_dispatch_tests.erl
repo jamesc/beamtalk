@@ -1928,7 +1928,7 @@ class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
             beamtalk_class_metadata:new(),
             {ok, Pid} = test_stall_after_miss_class:start(),
             beamtalk_class_registry:record_class_pid(Pid, 'StallAfterMissClass'),
-            beamtalk_class_metadata:insert(
+            beamtalk_test_class_row:insert(
                 'StallAfterMissClass', test_stall_after_miss_class, [], 'Object', false
             ),
             Pid
@@ -1936,7 +1936,7 @@ class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
         fun(Pid) ->
             exit(Pid, kill),
             ok = beamtalk_class_registry:forget_class_pids(Pid, 'StallAfterMissClass'),
-            beamtalk_class_metadata:delete('StallAfterMissClass')
+            beamtalk_test_class_row:delete('StallAfterMissClass')
         end,
         fun(Pid) ->
             [
@@ -1967,7 +1967,7 @@ class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
                         %% resolve_class_object/1 also answers without messaging the class.
                         {ok, Pid2} = test_stall_after_miss_class:start(),
                         beamtalk_class_registry:record_class_pid(Pid2, 'StallResolveClass'),
-                        beamtalk_class_metadata:insert(
+                        beamtalk_test_class_row:insert(
                             'StallResolveClass', test_stall_after_miss_class, [], 'Object', false
                         ),
                         ok = sys:suspend(Pid2),
@@ -1999,7 +1999,7 @@ class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
                             ok = beamtalk_class_registry:forget_class_pids(
                                 Pid2, 'StallResolveClass'
                             ),
-                            beamtalk_class_metadata:delete('StallResolveClass')
+                            beamtalk_test_class_row:delete('StallResolveClass')
                         end
                     end)}
             ]

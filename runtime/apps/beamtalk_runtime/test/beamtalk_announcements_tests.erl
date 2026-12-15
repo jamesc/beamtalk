@@ -82,7 +82,7 @@ clear_all_subscriptions() ->
     lists:foreach(
         fun(C) ->
             try
-                beamtalk_class_metadata:delete(C)
+                beamtalk_test_class_row:delete(C)
             catch
                 _:_ -> ok
             end
@@ -378,7 +378,7 @@ deliver_to_subscriber_test_() ->
         ?_test(begin
             %% A sibling-class subscriber is NOT matched (not on the chain).
             build_hierarchy(),
-            beamtalk_class_metadata:insert(
+            beamtalk_test_class_row:insert(
                 'OtherEvent', undefined, undefined, 'DomainEvent', undefined
             ),
             Collector = self(),
@@ -449,7 +449,7 @@ deliver_to_subscriber_test_() ->
                 %% 'ButtonClicked' reads superclass = 'UIEvent', delivers to
                 %% RefMid, then lookup_superclass('UIEvent') is not_found and
                 %% the walk truncates before reaching 'DomainEvent'.
-                beamtalk_class_metadata:delete('UIEvent'),
+                beamtalk_test_class_row:delete('UIEvent'),
 
                 ok = beamtalk_announcements:announce('ButtonClicked', t),
                 %% The mid-level subscriber still got it (delivered before the
@@ -473,8 +473,8 @@ deliver_to_subscriber_test_() ->
         %% still receives exactly one delivery (per-subscription de-dup spans revisits).
         ?_test(begin
             %% Cycle: 'CycA' -> 'CycB' -> 'CycA' -> ...
-            beamtalk_class_metadata:insert('CycA', undefined, undefined, 'CycB', undefined),
-            beamtalk_class_metadata:insert('CycB', undefined, undefined, 'CycA', undefined),
+            beamtalk_test_class_row:insert('CycA', undefined, undefined, 'CycB', undefined),
+            beamtalk_test_class_row:insert('CycB', undefined, undefined, 'CycA', undefined),
             Collector = self(),
             Sub = spawn_subscriber(Collector),
             try
@@ -489,12 +489,12 @@ deliver_to_subscriber_test_() ->
             after
                 stop_subscriber(Sub),
                 try
-                    beamtalk_class_metadata:delete('CycA')
+                    beamtalk_test_class_row:delete('CycA')
                 catch
                     _:_ -> ok
                 end,
                 try
-                    beamtalk_class_metadata:delete('CycB')
+                    beamtalk_test_class_row:delete('CycB')
                 catch
                     _:_ -> ok
                 end
@@ -1433,9 +1433,9 @@ insert_subscription_row(Class, Pid, Handler, Once) ->
 %% Rows carry only the superclass link (module/selectors undefined — the MRO walk
 %% reads only superclass). cleanup/1 drops these rows after each test.
 build_hierarchy() ->
-    beamtalk_class_metadata:insert('DomainEvent', undefined, undefined, none, undefined),
-    beamtalk_class_metadata:insert('UIEvent', undefined, undefined, 'DomainEvent', undefined),
-    beamtalk_class_metadata:insert('ButtonClicked', undefined, undefined, 'UIEvent', undefined),
+    beamtalk_test_class_row:insert('DomainEvent', undefined, undefined, none, undefined),
+    beamtalk_test_class_row:insert('UIEvent', undefined, undefined, 'DomainEvent', undefined),
+    beamtalk_test_class_row:insert('ButtonClicked', undefined, undefined, 'UIEvent', undefined),
     ok.
 
 %% Set up for the `when:send:to:` test: the standalone bus (via `setup/0`) plus
@@ -1590,7 +1590,7 @@ unrelated_subscription_no_superclass_walk_test_() ->
         ?_test(begin
             beamtalk_class_metadata:new(),
             build_hierarchy(),
-            beamtalk_class_metadata:insert('ClassLoaded', undefined, undefined, none, undefined),
+            beamtalk_test_class_row:insert('ClassLoaded', undefined, undefined, none, undefined),
             Sub = spawn_subscriber(self()),
             try
                 {ok, _} = beamtalk_announcements:subscribe('ClassLoaded', Sub, h, false),
@@ -1612,7 +1612,7 @@ unrelated_subscription_no_superclass_walk_test_() ->
                 end
             after
                 try
-                    beamtalk_class_metadata:delete('ClassLoaded')
+                    beamtalk_test_class_row:delete('ClassLoaded')
                 catch
                     _:_ -> ok
                 end,
@@ -1622,24 +1622,24 @@ unrelated_subscription_no_superclass_walk_test_() ->
         ?_test(begin
             beamtalk_class_metadata:new(),
             build_hierarchy(),
-            beamtalk_class_metadata:insert(
+            beamtalk_test_class_row:insert(
                 'OtherEvent', undefined, undefined, 'DomainEvent', undefined
             ),
             Sub = spawn_subscriber(self()),
             try
                 %% ButtonClicked starts under OtherEvent, not UIEvent.
-                beamtalk_class_metadata:insert(
+                beamtalk_test_class_row:insert(
                     'ButtonClicked', undefined, undefined, 'OtherEvent', undefined
                 ),
                 {ok, SubRef} = beamtalk_announcements:subscribe('UIEvent', Sub, h, false),
                 ok = beamtalk_announcements:announce('ButtonClicked', a),
                 refute_received(),
-                beamtalk_class_metadata:insert(
+                beamtalk_test_class_row:insert(
                     'ButtonClicked', undefined, undefined, 'UIEvent', undefined
                 ),
                 ok = beamtalk_announcements:announce('ButtonClicked', b),
                 ?assertMatch({SubRef, 'ButtonClicked', h, b}, expect_received()),
-                beamtalk_class_metadata:insert(
+                beamtalk_test_class_row:insert(
                     'ButtonClicked', undefined, undefined, 'OtherEvent', undefined
                 ),
                 ok = beamtalk_announcements:announce('ButtonClicked', c),

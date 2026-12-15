@@ -803,7 +803,7 @@ actor_filter_ignores_other_pid() ->
 enableDebug_with_registered_class_sets_module_level() ->
     beamtalk_logging_config:disableAllDebug(),
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert('RegisteredClass', lists, undefined, undefined, undefined),
+    beamtalk_test_class_row:insert('RegisteredClass', lists, undefined, undefined, undefined),
     try
         ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass', self()},
         ?assertEqual(nil, beamtalk_logging_config:enableDebug(ClassRef)),
@@ -811,14 +811,14 @@ enableDebug_with_registered_class_sets_module_level() ->
         ?assertEqual([{lists, debug}], logger:get_module_level(lists))
     after
         logger:unset_module_level(lists),
-        beamtalk_class_metadata:delete('RegisteredClass'),
+        beamtalk_test_class_row:delete('RegisteredClass'),
         beamtalk_logging_config:disableAllDebug()
     end.
 
 disableDebug_with_registered_class_unsets_module_level() ->
     beamtalk_logging_config:disableAllDebug(),
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert('RegisteredClass2', lists, undefined, undefined, undefined),
+    beamtalk_test_class_row:insert('RegisteredClass2', lists, undefined, undefined, undefined),
     try
         ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass2', self()},
         beamtalk_logging_config:enableDebug(ClassRef),
@@ -828,14 +828,14 @@ disableDebug_with_registered_class_unsets_module_level() ->
         ?assertEqual([], logger:get_module_level(lists))
     after
         logger:unset_module_level(lists),
-        beamtalk_class_metadata:delete('RegisteredClass2'),
+        beamtalk_test_class_row:delete('RegisteredClass2'),
         beamtalk_logging_config:disableAllDebug()
     end.
 
 disableAllDebug_with_registered_class_unsets_module_level() ->
     beamtalk_logging_config:disableAllDebug(),
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert('RegisteredClass3', lists, undefined, undefined, undefined),
+    beamtalk_test_class_row:insert('RegisteredClass3', lists, undefined, undefined, undefined),
     try
         ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass3', self()},
         beamtalk_logging_config:enableDebug(ClassRef),
@@ -844,7 +844,7 @@ disableAllDebug_with_registered_class_unsets_module_level() ->
         ?assertEqual([], logger:get_module_level(lists))
     after
         logger:unset_module_level(lists),
-        beamtalk_class_metadata:delete('RegisteredClass3')
+        beamtalk_test_class_row:delete('RegisteredClass3')
     end.
 
 %%====================================================================
