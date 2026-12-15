@@ -66,6 +66,24 @@ use super::shape_assignability::ShapeMismatch;
 use super::validation::UnionArgCompat;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 
+impl TypeChecker {
+    /// Is a value declared `actual` accepted where `expected` is declared?
+    /// Both are read once through [`resolve_declared_boundary`] (no alias or
+    /// protocol registry: an alias or protocol name is judged as any class
+    /// name) and judged by [`assignable`] leniently. For the callers outside
+    /// the type checker that hold declared types only, e.g. trait expansion.
+    pub(crate) fn declared_assignable(
+        actual: &DeclaredType,
+        expected: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        let read = |declared: &DeclaredType| {
+            resolve_declared_boundary(declared, hierarchy, None, None, None).0
+        };
+        assignable(&read(actual), &read(expected), hierarchy, Mode::Lenient)
+    }
+}
+
 /// What the rule consults besides the two types: the class hierarchy and, for
 /// protocol conformance and protocol metatypes, the protocol registry.
 ///
