@@ -270,7 +270,11 @@ def migrated_classes():
     # `Class` or `Class block-only`: either way its `Block` parameters are guarded, which is all
     # the one expected-to-change valid-value case (a non-block for a `Block`) concerns.
     lines = (ln.split("#")[0].strip() for ln in ALLOWLIST.read_text().splitlines())
-    return {ln.split()[0] for ln in lines if ln}
+    entries = [ln.split() for ln in lines if ln]
+    for words in entries:
+        # Mirror `parse_allowlist` (argument_guard.rs): an unknown scope word is an error there.
+        assert len(words) == 1 or words[1:] == ["block-only"], f"unknown allowlist scope: {words}"
+    return {words[0] for words in entries}
 
 
 def gen_wrong(wrong_cases, baseline):

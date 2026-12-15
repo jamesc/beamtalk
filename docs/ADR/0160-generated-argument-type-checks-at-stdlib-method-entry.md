@@ -109,6 +109,10 @@ The call-site emitters are:
 
 Phase 1 adds the reachability column to the probe report (*callee-reachable*, *call-site-lowered*) so every row is attributed to the emitter that fixes it.
 
+**Rule 1 exception: `inject:into:` (BT-6187).** The inlined fold converts any receiver with `to_list` (a `List`, `Array`, `Set`, `Stream`, a user collection), proves no class, and never reaches the callee. The call-site check therefore keys on the declaring class (`Collection`) and names `class_of(receiver)`. A non-literal block that is not a function raises `type_error` for every receiver the fold accepts, where it used to fail with `badfun` or, on an empty receiver, be accepted. This is the one call-site check not keyed on a proven class; it is deliberate, because the alternative (no check) leaves `List inject:into:` raw.
+
+**Branch not taken (BT-6187).** A `Block` parameter is checked at entry whether or not the method would evaluate it. `Dictionary at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:` and `Tuple unwrapOrElse:` now reject a non-block in the branch that is not taken. `detect:ifNone:` is `@unchecked` for the opposite reason: ADR 0160 Rule 2 names it as the case that keeps answering. BT-6211 settles the conditionally evaluated parameters together.
+
 ### 3. Type table: declared type → guard
 
 The table reuses the existing `Guard` for each class in `routing/table.rs`, so the generated guard, the match-pattern guard and the direct-call guard cannot disagree on what `Integer` means. It is **not entirely free**: `guard_boolean_test` returns `None` for `BinaryOrStringTag`, `UnalignedBitstring` and `UntaggedMap`, so `Binary`, `Bitstring` and `Dictionary` need new guard-expression renderers beside the existing ones (all three are guard-safe BIF compositions). `Number` is not a routing row (the fixture records how dynamic dispatch reaches instances); the argument-check accessor lives beside `RoutingRow` and defines `Number` once, with a test that it equals the union of the `Integer` and `Float` rows. A conformance test asserts every guarded row yields an argument check or is listed as having none.
