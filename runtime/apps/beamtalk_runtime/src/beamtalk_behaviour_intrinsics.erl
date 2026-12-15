@@ -1653,9 +1653,11 @@ row (`beamtalk_object_class_read:class_name_or_undefined/1`, pure ETS), which
 `terminate/2` deletes on a deliberate removal. Unlike `className/1` (which
 falls back to a `gen_server:call` and exits `noproc` on a removed class) it
 cannot exit. A crashed class keeps its row until it is removed, so it still
-answers its name (BT-4552). A class object whose pid is on another node answers
-`nil` (the row table is node-local; BT-5192), so a walk never blocks on a
-partitioned peer. A metaclass answers its class's name, without ` class`.
+answers its name (BT-4552). Called directly, a class object whose pid is on
+another node answers `nil` (the row table is node-local; BT-5192). A message
+send never gets there: dispatch resolves a foreign class object by name on
+this node first (ADR 0126 §5). A metaclass answers its class's name, without
+` class`.
 """.
 -spec classLiveName(beamtalk_class_object:t()) -> atom() | 'nil'.
 classLiveName(Self) ->

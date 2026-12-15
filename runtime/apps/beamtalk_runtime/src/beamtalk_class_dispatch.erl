@@ -146,7 +146,7 @@ class_send(ClassName, Selector, _Args, _Timeout) when is_atom(ClassName) ->
 %% never reaches the class process, so it must not take the generic route: a
 %% removed class has no process to answer, and that route would raise
 %% `class_not_found` (or restart a crashed class) instead of answering `nil`.
-%% A class on another node has no row here and answers `nil` too (BT-5192).
+%% (A class object on another node is resolved by name before it gets here.)
 %% Not process-bound, so it is not one of `class_send_plain/4`'s selectors.
 class_send(ClassPid, 'liveName', [], _Timeout) when is_pid(ClassPid) ->
     beamtalk_object_class_read:live_name(ClassPid);

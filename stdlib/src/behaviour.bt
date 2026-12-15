@@ -46,9 +46,8 @@ abstract Object subclass: Behaviour
   /// class has been removed from the system.
   ///
   /// Unlike `name`, this never sends a message to the class process, so it
-  /// cannot exit `noproc` on a removed class, and it answers `nil` for a class
-  /// object that lives on another node. A metaclass answers the name of its
-  /// class (without ` class`). Use it to test whether a class is still live.
+  /// cannot exit `noproc` on a removed class. A metaclass answers the name of
+  /// its class (without ` class`). Use it to test whether a class is still live.
   ///
   /// ## Examples
   /// ```beamtalk
