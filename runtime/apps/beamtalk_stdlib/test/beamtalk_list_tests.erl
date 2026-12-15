@@ -431,6 +431,26 @@ from_to_test() ->
         beamtalk_list:from_to([1, 2, 3, 4, 5], 2, 4)
     ).
 
+%% BT-6322: a range that starts at the first element is a non-empty range (the
+%% boundary of the `Start >= 1` guard on the first `from_to/3` clause).
+from_to_starts_at_first_element_test() ->
+    ?assertEqual([1, 2], beamtalk_list:from_to([1, 2, 3, 4, 5], 1, 2)),
+    ?assertEqual([1], beamtalk_list:from_to([1, 2, 3], 1, 1)),
+    ?assertEqual([1, 2, 3], beamtalk_list:from_to([1, 2, 3], 1, 3)).
+
+%% BT-6322: mutants of `beamtalk_list` that no test can kill, and why. Each is
+%% unobservable, so none is a missing assertion:
+%%  * `from_to/3`, second clause, `End < Start` -> `End =< Start`: the first
+%%    clause already takes every `End >= Start` with `Start >= 1`.
+%%  * `from_to/3`, last clause, `Start < 1` -> `Start =< 1` or `Start < 2`: a
+%%    start of 1 (integer) is always taken by one of the two clauses before it
+%%    (End >= Start, or End < Start).
+%%  * `strict_member_sorted/2`, `H < Elem` -> `H =< Elem`: the `H == Elem` clause
+%%    above it takes every equal element first.
+%%  * `at/2`, `error:badarg` catch clause: `lists:nth/2` raises `function_clause`
+%%    for every list and index the guard admits (see
+%%    `at_improper_list_out_of_bounds_test`); `badarg` is not reachable.
+
 from_to_single_test() ->
     ?assertEqual(
         [3],
