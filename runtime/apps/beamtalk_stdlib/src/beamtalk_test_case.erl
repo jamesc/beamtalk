@@ -438,7 +438,13 @@ test_class_selectors(ClassName) ->
             ('TestCase', _ClassPid, Acc) ->
                 {halt, Acc};
             (_Name, ClassPid, Acc) ->
-                {cont, ordsets:union(Acc, ordsets:from_list(beamtalk_object_class_read:instance_methods_safe(ClassPid)))}
+                {cont,
+                    ordsets:union(
+                        Acc,
+                        ordsets:from_list(
+                            beamtalk_object_class_read:instance_methods_safe(ClassPid)
+                        )
+                    )}
         end,
         ordsets:new()
     ),

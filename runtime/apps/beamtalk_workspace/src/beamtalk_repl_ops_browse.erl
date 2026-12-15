@@ -1132,7 +1132,11 @@ category_of(ModName) ->
 
 -spec class_doc(pid()) -> binary() | null.
 class_doc(Pid) ->
-    case beamtalk_repl_ops_browse_support:safe_class_read(fun() -> beamtalk_runtime_api:class_doc(Pid) end) of
+    case
+        beamtalk_repl_ops_browse_support:safe_class_read(fun() ->
+            beamtalk_runtime_api:class_doc(Pid)
+        end)
+    of
         D when is_binary(D) -> D;
         _ -> null
     end.

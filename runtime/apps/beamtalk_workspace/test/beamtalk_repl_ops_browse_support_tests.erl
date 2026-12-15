@@ -104,4 +104,3 @@ safe_class_read_passes_value_and_degrades_on_raise_test() ->
         undefined,
         beamtalk_repl_ops_browse_support:safe_class_read(fun() -> error(boom) end)
     ).
-
