@@ -315,6 +315,27 @@ impl Document<'_> {
         out
     }
 
+    /// Whether the document holds a newline that does not depend on the
+    /// layout: a [`Document::Line`], or a text leaf with a line break in it.
+    ///
+    /// A [`Document::Break`] does not count: whether it becomes a newline is
+    /// decided by the width of the enclosing group at render time, so it is
+    /// not a property of the document alone. Use this to ask "is this
+    /// *structurally* multi-line?" without rendering at an assumed column.
+    #[must_use]
+    pub fn contains_hard_line(&self) -> bool {
+        match self {
+            Document::Line => true,
+            Document::Str(s) => s.contains('\n'),
+            Document::Owned(s) => s.contains('\n'),
+            Document::Nest(_, inner) | Document::Group(inner) | Document::Annotated(inner) => {
+                inner.contains_hard_line()
+            }
+            Document::Vec(docs) => docs.iter().any(Document::contains_hard_line),
+            Document::Break { .. } | Document::Nil => false,
+        }
+    }
+
     /// Renders the document to a string using the default line width.
     ///
     /// Uses the Wadler-Lindig algorithm: `Group` nodes are rendered flat when
@@ -514,6 +535,20 @@ fn write_indent(output: &mut String, indent: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contains_hard_line_ignores_width_dependent_breaks() {
+        let wrapped = group(concat([
+            Document::Str("a"),
+            break_("", " "),
+            Document::Str("b"),
+        ]));
+        assert!(!wrapped.contains_hard_line());
+        assert!(wrapped.to_pretty_string_width(1).contains('\n'));
+        assert!(nest(2, concat([Document::Str("a"), line()])).contains_hard_line());
+        assert!(Document::Str("a\nb").contains_hard_line());
+        assert!(!leaf::var("X").contains_hard_line());
+    }
 
     #[test]
     fn leading_leaves_is_a_prefix_of_the_rendered_text() {

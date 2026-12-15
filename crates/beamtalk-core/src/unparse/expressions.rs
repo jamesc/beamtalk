@@ -4,13 +4,14 @@
 //! Expression unparsing: statements, literals, message sends, pipeline re-sugaring, blocks, cascades, match arms and collection literals.
 //! Split from `mod.rs`; see the module docs there.
 
+use super::layout::layout;
 use super::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, BlockParameter,
     CascadeMessage, CommentAttachment, CommentKind, Document, Expression, ExpressionStatement,
-    GapComments, GapSlot, Identifier, Literal, LiteralCommentSlots, LiteralComments, MapPair,
-    MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern, PipelineSends, Span,
-    StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, group, join_docs,
-    leaf, line, nest, nil, unparse_comment, unparse_comment_attachment_leading,
+    GapComments, GapSlot, Identifier, Layout, Literal, LiteralCommentSlots, LiteralComments,
+    MapPair, MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern, PipelineSends,
+    Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, group,
+    join_docs, leaf, line, nest, nil, unparse_comment, unparse_comment_attachment_leading,
     unparse_expect_categories, unparse_keyword_part, unparse_type_annotation,
 };
 use crate::source_analysis::{TokenKind, is_binary_selector, lex_with_eof, parse_integer_literal};
@@ -652,6 +653,21 @@ enum BrokenKeywords {
     AfterPipe,
 }
 
+/// Whether an argument document is multi-line, for the "break every keyword"
+/// decision of a keyword send.
+///
+/// `current` renders the document at column 0 and looks for a newline, so a
+/// wrapping literal that only overflows at column 0 counts. `next` (BT-6305)
+/// asks only whether the document holds a newline of its own, the way a block
+/// with several statements does; a group that wraps decides that at its real
+/// column, when the printer reaches it.
+fn spans_lines(doc: &Document<'static>) -> bool {
+    match layout() {
+        Layout::Current => doc.to_pretty_string().contains('\n'),
+        Layout::Next => doc.contains_hard_line(),
+    }
+}
+
 /// [`unparse_message`] with the layout of a keyword message that breaks.
 fn unparse_message_laid_out(
     recv_doc: Document<'static>,
@@ -702,9 +718,7 @@ fn unparse_message_laid_out(
                 || arguments
                     .iter()
                     .any(|a| gap_comments(a.span().start(), GapSlot::AfterKeyword).is_some())
-                || arg_docs
-                    .iter()
-                    .any(|doc| doc.to_pretty_string().contains('\n'));
+                || arg_docs.iter().any(spans_lines);
             let mut arg_docs = arg_docs.into_iter();
 
             if always_break {
@@ -1093,6 +1107,16 @@ fn unparse_concat_chain(expr: &Expression) -> Option<Document<'static>> {
         .iter()
         .map(|seg| gap_comments(seg.span().start(), GapSlot::AroundBinaryOperator))
         .collect();
+    if layout() == Layout::Next && gaps.iter().all(Option::is_none) {
+        // BT-6305: one group, so the printer asks "does it fit?" at the
+        // chain's real column and indentation, not at column 0.
+        let mut rest: Vec<Document<'static>> = Vec::new();
+        for seg_doc in &seg_docs[1..] {
+            rest.push(break_("", " "));
+            rest.push(docvec!["++ ", seg_doc.clone()]);
+        }
+        return Some(group(docvec![seg_docs[0].clone(), nest(2, concat(rest))]));
+    }
     let inline = join_docs(seg_docs.clone(), " ++ ");
     let inline_width = inline.to_pretty_string().len();
 
@@ -1391,6 +1415,15 @@ fn unparse_cascade(receiver: &Expression, messages: &[CascadeMessage]) -> Docume
         docvec![receiver_doc, "; ", msg_docs.into_iter().next().unwrap()]
     } else {
         // Multiple cascade messages: try inline, break to one-per-line
+        if layout() == Layout::Next {
+            // BT-6305: one group, decided at the cascade's real column.
+            let mut rest: Vec<Document<'static>> = Vec::new();
+            for msg_doc in msg_docs {
+                rest.push(break_(";", "; "));
+                rest.push(msg_doc);
+            }
+            return docvec![receiver_doc, group(nest(2, concat(rest)))];
+        }
         // Build inline version to measure
         let mut inline_parts: Vec<Document<'static>> = vec![receiver_doc.clone()];
         for msg_doc in &msg_docs {
