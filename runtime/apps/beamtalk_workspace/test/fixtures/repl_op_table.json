@@ -40,7 +40,7 @@
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_session","op":"sessions","optional":[],"params":[]},
   {"access":"execute","capability":"always","handler":"beamtalk_repl_ops_session","op":"close","optional":[],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_session","op":"health","optional":[],"params":[]},
-  {"access":"admin","capability":"always","handler":"beamtalk_repl_ops_session","op":"shutdown","optional":[],"params":["cookie"]},
+  {"access":"admin","capability":"always","handler":"beamtalk_repl_ops_session","notes":"A missing or wrong `cookie` is refused as `auth_error`, never `missing_parameter`.","op":"shutdown","optional":["cookie"],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_actors","op":"actors","optional":[],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_actors","op":"inspect","optional":[],"params":["actor"]},
   {"access":"admin","capability":"always","handler":"beamtalk_repl_ops_actors","op":"kill","optional":[],"params":["actor"]},

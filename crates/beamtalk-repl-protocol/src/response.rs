@@ -60,7 +60,14 @@ pub fn if_absent_expression(code: &str) -> String {
 pub struct ReplResponse {
     // --- Protocol envelope ---
     /// Legacy response type (`result`, `error`, `loaded`, `actors`). The
-    /// server no longer sends it (it speaks `status`); a client still accepts it.
+    /// server no longer sends it (it speaks `status`): the last frame to carry
+    /// it, `{"type":"error","message":...}` for a refused `shutdown` or an
+    /// undecodable request, was removed in BT-6274. Only a node from before that
+    /// still sends it, so a client still reads it, and [`ReplResponse::is_error`]
+    /// treats `"error"` as an error: `workspace stop` must take an old node's
+    /// refusal for a refusal, not an acknowledgement. The auth handshake's
+    /// `type` frames (`auth_ok`, `auth_error`) are not responses and are not
+    /// read here.
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub response_type: Option<String>,
 

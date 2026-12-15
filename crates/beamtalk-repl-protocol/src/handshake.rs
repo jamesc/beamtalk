@@ -55,6 +55,11 @@ pub const TYPE_AUTH_OK: &str = "auth_ok";
 /// The `type` value on a failed auth response.
 pub const TYPE_AUTH_ERROR: &str = "auth_error";
 
+/// The prefix of the error a client reports when the node answers its `auth`
+/// with `auth_error` (a refused cookie, a stale toolchain). `workspace stop`
+/// reads it to tell a node that *refused* from one that did not answer.
+pub const AUTH_REJECTED_PREFIX: &str = "workspace authentication failed";
+
 /// The `type` value on a client's pre-auth identity challenge (BT-5188).
 pub const TYPE_IDENTIFY: &str = "identify";
 
@@ -626,7 +631,7 @@ impl AuthHandshake {
                 }
                 Some(AuthAck::Error { message }) => {
                     let msg = message.as_deref().unwrap_or("authentication failed");
-                    Err(format!("workspace authentication failed: {msg}"))
+                    Err(format!("{AUTH_REJECTED_PREFIX}: {msg}"))
                 }
                 None => Err(format!("unexpected auth response: {frame}")),
             },
