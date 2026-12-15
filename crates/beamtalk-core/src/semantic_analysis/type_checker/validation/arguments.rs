@@ -22,6 +22,7 @@ use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{DynamicReason, InferredType, TypeChecker};
 use super::UnionArgCompat;
+use super::compat::AliasReference;
 
 /// What identifies one argument of a call being checked against its
 /// parameter type: shared by the per-argument-kind helpers of
@@ -459,20 +460,31 @@ impl TypeChecker {
                 continue;
             }
             let expected_declared_str: EcoString = expected_declared.to_string().into();
+            // `alias_reference` is what the parameter type names, for the alias
+            // lookup below: the substituted type when a class type parameter
+            // was bound, else the declared type itself.
+            let substituted_resolved;
             let substituted_expected;
-            let expected_ty: &EcoString = if !class_subst.is_empty()
+            let (expected_ty, alias_reference): (&EcoString, AliasReference<'_>) = if !class_subst
+                .is_empty()
                 && Self::type_string_references_class_param(&expected_declared_str, class_subst)
             {
-                substituted_expected = super::super::TypeChecker::resolve_type_param(
+                substituted_resolved = super::super::TypeChecker::resolve_type_param(
                     expected_declared,
                     class_subst,
                     &HashMap::new(),
                     hierarchy,
+                );
+                substituted_expected = substituted_resolved.display_name();
+                (
+                    &substituted_expected,
+                    AliasReference::Resolved(&substituted_resolved),
                 )
-                .display_name();
-                &substituted_expected
             } else {
-                &expected_declared_str
+                (
+                    &expected_declared_str,
+                    AliasReference::Declared(expected_declared),
+                )
             };
             // A protocol-typed parameter is registered as a synthetic
             // sealed-abstract class entry by `register_protocol_classes`,
@@ -514,8 +526,12 @@ impl TypeChecker {
             // alias name, making argument-type checking against an
             // alias-typed parameter a silent no-op. Resolve to the
             // structural expansion so the checks below actually validate.
-            let (expected_structural, alias_deps) =
-                Self::resolve_alias_structural(expected_ty, self.alias_registry.as_deref());
+            let (expected_structural, alias_deps) = Self::alias_expanded_text(
+                alias_reference,
+                expected_ty,
+                self.alias_registry.as_deref(),
+                hierarchy,
+            );
             self.referenced_aliases.extend(alias_deps);
             let is_class_ref_arg = arg_exprs
                 .and_then(|exprs| exprs.get(i))

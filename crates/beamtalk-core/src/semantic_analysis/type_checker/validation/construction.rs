@@ -16,7 +16,7 @@ use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker, TypeEnv};
-use super::compat::rule_class_name;
+use super::compat::{AliasReference, rule_class_name};
 
 impl TypeChecker {
     /// Check a field assignment `self.field := value` against the declared state type.
@@ -38,7 +38,7 @@ impl TypeChecker {
         let Some(declared_type) = hierarchy.state_field_type(&class_name, &field.name) else {
             return; // No type annotation on this field
         };
-        // `resolve_alias_structural` / `resolve_display_name` below
+        // `expand_alias_structural` / `resolve_display_name` below
         // key an alias lookup by exact bare name — only a `DeclaredType::
         // Simple` could ever be a registered alias reference to begin with,
         // matching `state_field_type`'s bare-`EcoString` return —
@@ -71,7 +71,8 @@ impl TypeChecker {
         ) {
             return;
         }
-        let declared_type: EcoString = declared_type.to_string().into();
+        let declared_structured = declared_type;
+        let declared_type: EcoString = declared_structured.to_string().into();
         // `ClassHierarchy::state_field_type` predates ADR 0108 and
         // returns a bare `EcoString` with no alias provenance — unlike an
         // `InferredType`, which tags via
@@ -93,8 +94,12 @@ impl TypeChecker {
         // before it reaches `is_assignable_to`'s structural comparison below,
         // or an alias-typed field falsely rejects every one of its own union
         // members (no "unknown class" escape hatch in `is_assignable_to`).
-        let (declared_type, alias_deps) =
-            Self::resolve_alias_structural(&declared_type, self.alias_registry.as_deref());
+        let (declared_type, alias_deps) = Self::alias_expanded_text(
+            AliasReference::Declared(&declared_structured),
+            &declared_type,
+            self.alias_registry.as_deref(),
+            hierarchy,
+        );
         self.referenced_aliases.extend(alias_deps);
         // BT-4199: an explicit `:: Dynamic` annotation opts the slot out of
         // checking (ADR 0077), same as `check_state_defaults`;
@@ -782,8 +787,12 @@ impl TypeChecker {
         // scope); `is_assignable_to` below still needs the
         // alias's structural expansion, not the opaque unresolved name, or a
         // valid `spawnWith:` slot value falsely fails the check.
-        let (declared_structural, alias_deps) =
-            Self::resolve_alias_structural(declared_ty, self.alias_registry.as_deref());
+        let (declared_structural, alias_deps) = Self::alias_expanded_text(
+            AliasReference::Declared(declared),
+            declared_ty,
+            self.alias_registry.as_deref(),
+            hierarchy,
+        );
         self.referenced_aliases.extend(alias_deps);
         let value_type_text = rule_class_name(&value_ty);
         match &value_ty {

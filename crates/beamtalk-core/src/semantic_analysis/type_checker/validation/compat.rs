@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 
-use crate::ast::TypeAnnotation;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -59,6 +58,14 @@ pub(in super::super) fn rule_class_name(ty: &InferredType) -> Option<EcoString> 
         InferredType::Singleton { name, .. } => Some(eco_format!("#{name}")),
         _ => None,
     }
+}
+
+/// What a caller holds when it asks whether a type reference names an alias:
+/// the declared type as the class stored it, or the type it resolved to.
+#[derive(Clone, Copy)]
+pub(super) enum AliasReference<'a> {
+    Declared(&'a DeclaredType),
+    Resolved(&'a InferredType),
 }
 
 impl TypeChecker {
@@ -976,21 +983,21 @@ impl TypeChecker {
     /// has one, so an unresolved alias name would make argument-type checking a
     /// silent no-op instead.
     ///
-    /// Reconstructs a `TypeAnnotation::Simple` reference to `name` (mirroring
-    /// [`AliasRegistry::resolve_display_name`]'s own approach) and routes it
-    /// through the shared [`type_resolver::resolve_type_annotation_with_alias_deps`]
-    /// resolver, so an alias-of-alias chain expands all the way down to a
-    /// plain structural type exactly like every other alias reference in the
-    /// checker. The second element of the returned pair is the (possibly
-    /// empty) set of alias names touched while resolving — callers fold this
-    /// into `self.referenced_aliases` (ADR 0108 hot-reload re-check trigger)
-    /// the same way every other alias-aware resolution site does.
+    /// Expands structurally (ADR 0161 step 3f): the reference is read as the
+    /// declared type or resolved type its caller holds, so no text is
+    /// re-parsed, and it is routed through the shared
+    /// [`type_resolver::resolve_declared_type_in_with_alias_deps`] resolver, so an
+    /// alias-of-alias chain expands all the way down to a plain structural type
+    /// exactly like every other alias reference in the checker. The second
+    /// element of the returned pair is the set of alias names touched while
+    /// resolving — callers fold it into `self.referenced_aliases` (ADR 0108
+    /// hot-reload re-check trigger) the same way every other alias-aware
+    /// resolution site does.
     ///
-    /// A name that is not a registered alias — an ordinary class name, a
-    /// singleton, or an annotation already spelled out as a union (e.g.
-    /// `"Integer | Symbol"` from a builtin) — is returned unchanged with no
-    /// alias deps, so non-alias assignability/compatibility behavior is
-    /// untouched.
+    /// A reference that does not name a registered alias — an ordinary class,
+    /// a singleton, or a type already spelled out as a union (e.g.
+    /// `Integer | Symbol` from a builtin) — gives `None`, so non-alias
+    /// assignability/compatibility behaviour is untouched.
     ///
     /// Deliberately not the more general
     /// [`type_resolver::resolve_declared_type`] (also
@@ -1000,31 +1007,48 @@ impl TypeChecker {
     /// `"Nil"` -> `"UndefinedObject"`) — a broader behavior change than this
     /// function's scope, and it doesn't report alias deps for hot-reload
     /// tracking. This function only ever touches a name that
-    /// `AliasRegistry::get` recognises, then reuses the same
-    /// `resolve_type_annotation_with_alias_deps`/`referenced_aliases`
-    /// convention `check_return_type`/`check_state_defaults` already use in
-    /// this file for their (AST-`TypeAnnotation`-sourced) alias resolution.
-    pub(super) fn resolve_alias_structural(
-        name: &EcoString,
+    /// `AliasRegistry::get` recognises.
+    pub(super) fn expand_alias_structural(
+        reference: AliasReference<'_>,
         alias_registry: Option<&AliasRegistry>,
-    ) -> (EcoString, Vec<EcoString>) {
-        let Some(registry) = alias_registry else {
-            return (name.clone(), Vec::new());
+        hierarchy: &ClassHierarchy,
+    ) -> Option<(InferredType, Vec<EcoString>)> {
+        let registry = alias_registry?;
+        let name = match reference {
+            AliasReference::Declared(DeclaredType::Simple(name)) => name,
+            AliasReference::Resolved(InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            }) if type_args.is_empty() => class_name,
+            _ => return None,
         };
-        let Some(alias_info) = registry.get(name) else {
-            return (name.clone(), Vec::new());
-        };
-        let reference = TypeAnnotation::Simple(crate::ast::Identifier {
-            name: alias_info.name.clone(),
-            span: alias_info.span,
-        });
-        let (resolved, deps) = type_resolver::resolve_type_annotation_with_alias_deps(
-            &reference,
+        registry.get(name)?;
+        Some(type_resolver::resolve_declared_type_in_with_alias_deps(
+            &DeclaredType::Simple(name.clone()),
             &type_resolver::SubstitutionMap::new(),
             None,
             Some(registry),
-        );
-        (resolved.display_annotation(), deps)
+            super::super::TypeStringContext::Declared,
+            Some(hierarchy),
+        ))
+    }
+
+    /// [`Self::expand_alias_structural`] rendered for the string rules: the
+    /// expansion's spelling and the aliases touched, or `unexpanded` (the
+    /// reference as the caller spelled it) and no dependencies when the
+    /// reference names no alias. The one place an alias expansion becomes
+    /// text; deleted with the string rules (ADR 0161 step 5).
+    pub(super) fn alias_expanded_text(
+        reference: AliasReference<'_>,
+        unexpanded: &EcoString,
+        alias_registry: Option<&AliasRegistry>,
+        hierarchy: &ClassHierarchy,
+    ) -> (EcoString, Vec<EcoString>) {
+        Self::expand_alias_structural(reference, alias_registry, hierarchy).map_or_else(
+            || (unexpanded.clone(), Vec::new()),
+            |(expanded, deps)| (expanded.display_annotation(), deps),
+        )
     }
 
     /// The right-hand side of the alias `name` names, as declared, following

@@ -1034,7 +1034,7 @@ fn print_modes(modes: &Modes, samples: bool) {
 }
 
 /// The type universe with every alias name expanded the way production
-/// expands it before it calls a rule (`resolve_alias_structural`), so a pair
+/// expands it before it calls a rule (`expand_alias_structural`), so a pair
 /// is not a disagreement merely because `Timeout` is an unknown class.
 fn alias_expanded(h: &ClassHierarchy, texts: &[String], origins: &[u8]) -> (Vec<String>, Vec<u8>) {
     let mut reg = AliasRegistry::new();
