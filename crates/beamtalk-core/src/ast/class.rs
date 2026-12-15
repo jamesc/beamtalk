@@ -240,30 +240,14 @@ impl ClassDefinition {
         methods: Vec<MethodDefinition>,
         span: Span,
     ) -> Self {
-        let class_kind = ClassKind::from_superclass_name(superclass.name.as_str());
-        Self {
+        Self::with_modifiers(
             name,
-            superclass: Some(superclass),
-            superclass_package: None,
-            class_kind,
-            is_abstract: false,
-            is_sealed: false,
-            is_typed: false,
-            is_internal: false,
-            supervisor_kind: None,
+            Some(superclass),
+            ClassModifiers::default(),
             state,
             methods,
-            class_methods: Vec::new(),
-            type_params: Vec::new(),
-            superclass_type_args: Vec::new(),
-            uses: Vec::new(),
-            comments: CommentAttachment::default(),
-            doc_comment: None,
-            backing_module: None,
-            handle_scope: None,
-            shape_version: None,
             span,
-        }
+        )
     }
 
     /// Whether this class's own `sealed` modifier makes every one of its
@@ -810,15 +794,8 @@ impl StateDeclaration {
     #[must_use]
     pub fn with_type(name: Identifier, type_annotation: TypeAnnotation, span: Span) -> Self {
         Self {
-            name,
             type_annotation: Some(type_annotation),
-            default_value: None,
-            declared_keyword: DeclaredKeyword::default(),
-            slot_kind: SlotKind::default(),
-            expect: None,
-            comments: CommentAttachment::default(),
-            doc_comment: None,
-            span,
+            ..Self::new(name, span)
         }
     }
 
@@ -826,15 +803,8 @@ impl StateDeclaration {
     #[must_use]
     pub fn with_default(name: Identifier, default_value: Expression, span: Span) -> Self {
         Self {
-            name,
-            type_annotation: None,
             default_value: Some(default_value),
-            declared_keyword: DeclaredKeyword::default(),
-            slot_kind: SlotKind::default(),
-            expect: None,
-            comments: CommentAttachment::default(),
-            doc_comment: None,
-            span,
+            ..Self::new(name, span)
         }
     }
 
@@ -847,15 +817,9 @@ impl StateDeclaration {
         span: Span,
     ) -> Self {
         Self {
-            name,
             type_annotation: Some(type_annotation),
             default_value: Some(default_value),
-            declared_keyword: DeclaredKeyword::default(),
-            slot_kind: SlotKind::default(),
-            expect: None,
-            comments: CommentAttachment::default(),
-            doc_comment: None,
-            span,
+            ..Self::new(name, span)
         }
     }
 }
