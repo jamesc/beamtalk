@@ -57,6 +57,7 @@ use std::sync::Arc;
 use ecow::EcoString;
 
 use crate::ast::{Identifier, Module, TypeAliasDefinition, TypeAnnotation};
+use crate::ast_walker::for_each_type_child;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::class_hierarchy::DeclaredType;
 use crate::semantic_analysis::namespace_collision::{
@@ -952,35 +953,10 @@ fn check_unbound_type_vars(
                 );
             }
         }
-        TypeAnnotation::Generic { parameters, .. } => {
-            for param in parameters {
-                check_unbound_type_vars(param, hierarchy, alias_name, diagnostics);
-            }
-        }
-        TypeAnnotation::Union { types, .. } => {
-            for member in types {
-                check_unbound_type_vars(member, hierarchy, alias_name, diagnostics);
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            check_unbound_type_vars(base, hierarchy, alias_name, diagnostics);
-            check_unbound_type_vars(excluded, hierarchy, alias_name, diagnostics);
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            check_unbound_type_vars(left, hierarchy, alias_name, diagnostics);
-            check_unbound_type_vars(right, hierarchy, alias_name, diagnostics);
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for field in fields {
-                check_unbound_type_vars(&field.value, hierarchy, alias_name, diagnostics);
-            }
-        }
-        // SelfType / SelfClass / ClassOf / Singleton have no nested
-        // identifier position that could be a bare type parameter.
-        TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. }
-        | TypeAnnotation::ClassOf { .. }
-        | TypeAnnotation::Singleton { .. } => {}
+        // Every other form only nests further annotations (or has none).
+        _ => for_each_type_child(ann, &mut |child| {
+            check_unbound_type_vars(child, hierarchy, alias_name, diagnostics);
+        }),
     }
 }
 
@@ -1269,43 +1245,21 @@ fn collect_alias_references(
                 out.push(type_id.name.clone());
             }
         }
-        TypeAnnotation::Generic {
-            base, parameters, ..
-        } => {
+        TypeAnnotation::Generic { base, .. } => {
             if record {
                 crate::semantic_analysis::consulted::record_name(&base.name);
             }
             if aliases.contains_key(&base.name) {
                 out.push(base.name.clone());
             }
-            for param in parameters {
-                collect_alias_references(param, aliases, out, record);
-            }
+            for_each_type_child(ann, &mut |child| {
+                collect_alias_references(child, aliases, out, record);
+            });
         }
-        TypeAnnotation::Union { types, .. } => {
-            for member in types {
-                collect_alias_references(member, aliases, out, record);
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            collect_alias_references(base, aliases, out, record);
-            collect_alias_references(excluded, aliases, out, record);
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            collect_alias_references(left, aliases, out, record);
-            collect_alias_references(right, aliases, out, record);
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for field in fields {
-                collect_alias_references(&field.value, aliases, out, record);
-            }
-        }
-        // SelfType / SelfClass / ClassOf / Singleton have no nested
-        // identifier position that could reference another alias.
-        TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. }
-        | TypeAnnotation::ClassOf { .. }
-        | TypeAnnotation::Singleton { .. } => {}
+        // Every other form only nests further annotations (or has none).
+        _ => for_each_type_child(ann, &mut |child| {
+            collect_alias_references(child, aliases, out, record);
+        }),
     }
 }
 

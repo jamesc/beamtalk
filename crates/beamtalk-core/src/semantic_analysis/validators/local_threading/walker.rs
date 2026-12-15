@@ -151,7 +151,7 @@ pub(super) struct Walker<'d> {
     /// ADR 0131 §6 (BT-3756): the block literals of the method body that
     /// escape the method without a send — returned, stored in a field,
     /// or an element of a collection literal
-    /// ([`escape_sites`], the classification behind `escaping_blocks`). Keyed
+    /// ([`escape_sites`]). Keyed
     /// by the operand's span.
     escapes: HashMap<Span, EscapeShape>,
     diagnostics: &'d mut Vec<Diagnostic>,
@@ -1544,12 +1544,12 @@ impl<'d> Walker<'d> {
             // A literal that assigns a captured local is the block analyzer's
             // (BT-2809); one that only assigns `self.field` (BT-3922) is
             // reported here.
-            EscapeShape::StoredClassVar
+            EscapeShape::StoredField
                 if self.context != Class && !self.writes_of(block).is_empty() =>
             {
                 return;
             }
-            EscapeShape::StoredClassVar => Escape::StoredState,
+            EscapeShape::StoredField => Escape::StoredState,
             EscapeShape::Returned => Escape::Returned,
             EscapeShape::StoredInLiteral => Escape::InLiteral,
         };

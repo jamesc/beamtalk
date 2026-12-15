@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Core `Analyser` fundamentals: empty-module analysis,
-//! `BlockContext`/`BlockInfo`/`CapturedVar`/
-//! mutation-kind construction, and block-context classification
-//! (control-flow, stored, passed) including field-assignment and
-//! captured-mutation diagnostics inside blocks.
+//! `BlockInfo`/`CapturedVar`/mutation-kind construction, and
+//! field-assignment and captured-mutation diagnostics inside blocks.
 
 use super::*;
 
@@ -26,36 +24,15 @@ fn test_analysis_result_default() {
 }
 
 #[test]
-fn test_block_context_values() {
-    // Ensure all variants are constructible
-    let contexts = [
-        BlockContext::ControlFlow,
-        BlockContext::Stored,
-        BlockContext::Passed,
-        BlockContext::Other,
-        BlockContext::Unknown,
-    ];
-
-    assert_eq!(contexts.len(), 5);
-}
-
-#[test]
 fn test_block_info_construction() {
     let block_info = BlockInfo {
-        context: BlockContext::ControlFlow,
         captures: vec![CapturedVar {
             name: "count".into(),
             defined_at: Span::default(),
         }],
-        mutations: vec![Mutation {
-            kind: MutationKind::LocalVariable { name: "x".into() },
-            span: Span::default(),
-        }],
     };
 
-    assert_eq!(block_info.context, BlockContext::ControlFlow);
     assert_eq!(block_info.captures.len(), 1);
-    assert_eq!(block_info.mutations.len(), 1);
 }
 
 #[test]
@@ -153,198 +130,6 @@ fn test_analyse_block_with_capture() {
     let block_info = result.block_info.get(&block_span).unwrap();
     assert_eq!(block_info.captures.len(), 1);
     assert_eq!(block_info.captures[0].name, "count");
-}
-
-#[test]
-fn test_analyse_block_with_local_mutation() {
-    // Create: [:x | temp := x. temp]
-    let block = Block::new(
-        vec![BlockParameter::new("x", test_span())],
-        vec![
-            bare(Expression::Assignment {
-                target: Box::new(Expression::Identifier(Identifier::new("temp", test_span()))),
-                value: Box::new(Expression::Identifier(Identifier::new("x", test_span()))),
-                type_annotation: None,
-                span: test_span(),
-            }),
-            bare(Expression::Identifier(Identifier::new("temp", test_span()))),
-        ],
-        Span::new(10, 20),
-    );
-
-    let module = Module::new(vec![bare(Expression::Block(block))], test_span());
-
-    let result = analyse(&module);
-
-    // Block should have local mutation
-    let block_span = Span::new(10, 20);
-    let block_info = result.block_info.get(&block_span).unwrap();
-    assert_eq!(block_info.mutations.len(), 1);
-    assert!(matches!(
-        block_info.mutations[0].kind,
-        MutationKind::LocalVariable { .. }
-    ));
-}
-
-#[test]
-fn test_analyse_block_with_captured_mutation() {
-    // Create: count := 0. [:x | count := count + x]
-    let count_def = Expression::Assignment {
-        target: Box::new(Expression::Identifier(Identifier::new(
-            "count",
-            test_span(),
-        ))),
-        value: Box::new(Expression::Literal(
-            crate::ast::Literal::Integer(0),
-            test_span(),
-        )),
-        type_annotation: None,
-        span: test_span(),
-    };
-
-    let block = Block::new(
-        vec![BlockParameter::new("x", test_span())],
-        vec![bare(Expression::Assignment {
-            target: Box::new(Expression::Identifier(Identifier::new(
-                "count",
-                test_span(),
-            ))),
-            value: Box::new(Expression::Identifier(Identifier::new("x", test_span()))),
-            type_annotation: None,
-            span: test_span(),
-        })],
-        Span::new(10, 20),
-    );
-
-    let module = Module::new(
-        vec![bare(count_def), bare(Expression::Block(block))],
-        test_span(),
-    );
-
-    let result = analyse(&module);
-
-    // Block should have captured mutation
-    let block_span = Span::new(10, 20);
-    let block_info = result.block_info.get(&block_span).unwrap();
-    assert_eq!(block_info.mutations.len(), 1);
-    assert!(matches!(
-        block_info.mutations[0].kind,
-        MutationKind::CapturedVariable { .. }
-    ));
-}
-
-#[test]
-fn test_analyse_control_flow_block_context() {
-    // Create: 5 timesRepeat: [x := 1]
-    let block = Block::new(
-        vec![],
-        vec![bare(Expression::Assignment {
-            target: Box::new(Expression::Identifier(Identifier::new("x", test_span()))),
-            value: Box::new(Expression::Literal(
-                crate::ast::Literal::Integer(1),
-                test_span(),
-            )),
-            type_annotation: None,
-            span: test_span(),
-        })],
-        Span::new(20, 30),
-    );
-
-    let message_send = Expression::MessageSend {
-        receiver: Box::new(Expression::Literal(
-            crate::ast::Literal::Integer(5),
-            test_span(),
-        )),
-        selector: MessageSelector::Keyword(vec![crate::ast::KeywordPart::new(
-            "timesRepeat:",
-            test_span(),
-        )]),
-        arguments: vec![Expression::Block(block)],
-        is_cast: false,
-        span: test_span(),
-    };
-
-    let module = Module::new(vec![bare(message_send)], test_span());
-
-    let result = analyse(&module);
-
-    // Block should have ControlFlow context
-    let block_span = Span::new(20, 30);
-    let block_info = result.block_info.get(&block_span).unwrap();
-    assert_eq!(block_info.context, BlockContext::ControlFlow);
-}
-
-// PR Review Comment Tests
-
-#[test]
-fn test_block_assigned_to_variable_gets_stored_context() {
-    // Comment 7: Block assigned to variable should get Stored context
-    // Code: myBlock := [:x | x + 1]
-    let block = Block::new(
-        vec![BlockParameter::new("x", Span::new(15, 16))],
-        vec![bare(Expression::Identifier(Identifier::new(
-            "x",
-            Span::new(19, 20),
-        )))],
-        Span::new(12, 25),
-    );
-
-    let assignment = Expression::Assignment {
-        target: Box::new(Expression::Identifier(Identifier::new(
-            "myBlock",
-            Span::new(0, 7),
-        ))),
-        value: Box::new(Expression::Block(block)),
-        type_annotation: None,
-        span: Span::new(0, 25),
-    };
-
-    let module = Module::new(vec![bare(assignment)], Span::new(0, 25));
-    let result = analyse(&module);
-
-    // Block should have Stored context
-    let block_span = Span::new(12, 25);
-    let block_info = result.block_info.get(&block_span).unwrap();
-    assert_eq!(block_info.context, BlockContext::Stored);
-}
-
-#[test]
-fn test_block_passed_as_argument_gets_passed_context() {
-    // Comment 8: Block passed as non-control-flow argument should get Passed context
-    // Code: array at: 1 put: [:x | x + 1]
-    let block = Block::new(
-        vec![BlockParameter::new("x", Span::new(23, 24))],
-        vec![bare(Expression::Identifier(Identifier::new(
-            "x",
-            Span::new(27, 28),
-        )))],
-        Span::new(20, 33),
-    );
-
-    let message = Expression::MessageSend {
-        receiver: Box::new(Expression::Identifier(Identifier::new(
-            "array",
-            Span::new(0, 5),
-        ))),
-        selector: MessageSelector::Keyword(vec![
-            crate::ast::KeywordPart::new("at:", Span::new(6, 9)),
-            crate::ast::KeywordPart::new("put:", Span::new(12, 16)),
-        ]),
-        arguments: vec![
-            Expression::Literal(crate::ast::Literal::Integer(1), Span::new(10, 11)),
-            Expression::Block(block),
-        ],
-        is_cast: false,
-        span: Span::new(0, 33),
-    };
-
-    let module = Module::new(vec![bare(message)], Span::new(0, 33));
-    let result = analyse(&module);
-
-    // Block should have Passed context
-    let block_span = Span::new(20, 33);
-    let block_info = result.block_info.get(&block_span).unwrap();
-    assert_eq!(block_info.context, BlockContext::Passed);
 }
 
 #[test]
