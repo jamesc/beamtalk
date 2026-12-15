@@ -632,6 +632,77 @@ recv_type_propagates_through_senders_of_test_() ->
             ?assert(lists:member('value', beamtalk_xref:defined_selectors('Counter', false)))
         end),
         %%====================================================================
+        %% ffiSites/3 (BT-6297)
+        %%====================================================================
+        ?_test(begin
+            Send = fun(Sel, Line, Mod) ->
+                #{selector => Sel, line => Line, recv_kind => erlang_ffi, target_module => Mod}
+            end,
+            Rows = [
+                #{
+                    class_side => false,
+                    selector => 'work:',
+                    line => 1,
+                    sends => [
+                        Send('ffiProbeRev:', 2, 'ffi_probe_mod'),
+                        Send('ffiProbeSeq:to:', 3, 'ffi_probe_mod'),
+                        Send('ffiProbeUnary', 4, 'ffi_probe_mod'),
+                        %% The module-name send `Erlang ffi_probe_mod` is not a call.
+                        (Send('ffi_probe_mod', 4, 'ffi_probe_mod'))#{recv_type => 'Erlang class'},
+                        %% Same selector, other module: excluded.
+                        Send('ffiProbeRev:', 5, 'ffi_other_mod'),
+                        %% Same selector, not an FFI send: excluded.
+                        #{selector => 'ffiProbeRev:', line => 6, recv_kind => self_recv}
+                    ],
+                    references => [],
+                    source_status => indexed,
+                    provenance => class_body
+                },
+                #{
+                    class_side => true,
+                    selector => 'cwork',
+                    line => 10,
+                    sends => [Send('ffiProbeRev:', 11, 'ffi_probe_mod')],
+                    references => [],
+                    source_status => indexed,
+                    provenance => class_body
+                }
+            ],
+            ok = beamtalk_xref:register_class('FfiProbeOwner', Rows),
+            Row = fun(Side, Method, Line) ->
+                #{owner => 'FfiProbeOwner', class_side => Side, method => Method, line => Line}
+            end,
+            %% Function name = first keyword, any arity.
+            ?assertEqual(
+                lists:sort([Row(false, 'work:', 2), Row(true, 'cwork', 11)]),
+                lists:sort(beamtalk_xref:ffiSites(<<"ffi_probe_mod">>, <<"ffiProbeRev">>, any))
+            ),
+            %% Arity = keyword count, unary = 0.
+            ?assertEqual(
+                [Row(false, 'work:', 3)],
+                beamtalk_xref:ffiSites(<<"ffi_probe_mod">>, <<"ffiProbeSeq">>, 2)
+            ),
+            ?assertEqual(
+                [],
+                beamtalk_xref:ffiSites(<<"ffi_probe_mod">>, <<"ffiProbeSeq">>, 1)
+            ),
+            ?assertEqual(
+                [Row(false, 'work:', 4)],
+                beamtalk_xref:ffiSites(<<"ffi_probe_mod">>, <<"ffiProbeUnary">>, 0)
+            ),
+            ?assertEqual(
+                [Row(false, 'work:', 4)],
+                beamtalk_xref:ffiSites(ffi_probe_mod, ffiProbeUnary, any)
+            ),
+            %% `Erlang m` (the module-name send) is not a call of `m:m`.
+            ?assertEqual([], beamtalk_xref:ffiSites(<<"ffi_probe_mod">>, <<"ffi_probe_mod">>, any)),
+            %% A module that is no existing atom cannot have indexed sites.
+            ?assertEqual(
+                [],
+                beamtalk_xref:ffiSites(<<"no_such_ffi_mod_zzqx_91">>, <<"ffiProbeRev">>, any)
+            )
+        end),
+        %%====================================================================
         %% callers_of_native_module/1
         %%====================================================================
         ?_test(begin
