@@ -13,6 +13,7 @@ use ecow::EcoString;
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{InferredType, TypeChecker};
+use super::compat::rule_class_name;
 
 /// Outcome of walking a `Union`-typed argument's members against one
 /// expected simple type, via [`TypeChecker::classify_union_members`] +
@@ -211,8 +212,9 @@ impl TypeChecker {
     ) -> String {
         let mut all_missing: Vec<EcoString> = Vec::new();
         for member in members {
-            if let Some(name) = member.as_known()
-                && let Err(missing) = protocol_registry.check_conformance(name, protocol, hierarchy)
+            if let Some(name) = rule_class_name(member)
+                && let Err(missing) =
+                    protocol_registry.check_conformance(&name, protocol, hierarchy)
             {
                 for m in &missing {
                     if !all_missing.iter().any(|existing| existing == m) {

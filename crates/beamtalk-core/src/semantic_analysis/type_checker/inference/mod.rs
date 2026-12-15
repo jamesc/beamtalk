@@ -542,6 +542,7 @@ impl TypeChecker {
             match &body_type {
                 InferredType::Known { .. }
                 | InferredType::TypeVar { .. }
+                | InferredType::Singleton { .. }
                 | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
                 | InferredType::Never => {

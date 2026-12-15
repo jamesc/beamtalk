@@ -329,14 +329,7 @@ impl TypeChecker {
                 InferredType::TypeVar { .. }
             ) {
                 let param_eco: EcoString = param_type.clone();
-                if !class_type_params.contains(&param_eco)
-                    && matches!(
-                        arg_ty,
-                        InferredType::Known { .. }
-                            | InferredType::TypeVar { .. }
-                            | InferredType::Union { .. }
-                    )
-                {
+                if !class_type_params.contains(&param_eco) && Self::is_concrete_binding(arg_ty) {
                     Self::merge_method_local_binding(&mut method_subst, param_eco, arg_ty.clone());
                 }
             }
@@ -506,6 +499,19 @@ impl TypeChecker {
         InferredType::union_of(arms)
     }
 
+    /// Whether `ty` is a binding a method-local type parameter keeps against a
+    /// `Dynamic` one: a class, a type variable, a symbol singleton or a union of
+    /// them.
+    fn is_concrete_binding(ty: &InferredType) -> bool {
+        matches!(
+            ty,
+            InferredType::Known { .. }
+                | InferredType::TypeVar { .. }
+                | InferredType::Singleton { .. }
+                | InferredType::Union { .. }
+        )
+    }
+
     /// Merge a new binding for a method-local type parameter, preferring Known
     /// types over Dynamic — except an *explicitly declared*
     /// `Dynamic` binding, which is authoritative and always wins.
@@ -561,21 +567,10 @@ impl TypeChecker {
             method_subst.insert(key, new_ty);
             return;
         }
-        if matches!(
-            existing,
-            InferredType::Known { .. } | InferredType::TypeVar { .. } | InferredType::Union { .. }
-        ) && matches!(new_ty, InferredType::Dynamic(_))
-        {
+        if Self::is_concrete_binding(&existing) && matches!(new_ty, InferredType::Dynamic(_)) {
             return; // Keep the existing Known/Union — Dynamic loses.
         }
-        if matches!(existing, InferredType::Dynamic(_))
-            && matches!(
-                new_ty,
-                InferredType::Known { .. }
-                    | InferredType::TypeVar { .. }
-                    | InferredType::Union { .. }
-            )
-        {
+        if matches!(existing, InferredType::Dynamic(_)) && Self::is_concrete_binding(&new_ty) {
             method_subst.insert(key, new_ty);
             return;
         }

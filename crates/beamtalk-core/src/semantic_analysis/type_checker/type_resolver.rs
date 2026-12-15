@@ -928,12 +928,13 @@ pub(in crate::semantic_analysis) fn super_receiver_type(
             // concrete generics (`List(Integer)`), unions (`Integer | Nil`),
             // and `Nil` keyword aliases canonicalise correctly instead of
             // becoming an opaque `Known("List(Integer)")`.
-            SuperclassTypeArg::Concrete { declared } => resolve_declared_type(
+            SuperclassTypeArg::Concrete { declared } => resolve_declared_type_in(
                 declared,
                 &SubstitutionMap::new(),
                 None,
                 alias_registry,
                 TypeStringContext::Declared,
+                Some(hierarchy),
             ),
         })
         .collect();
