@@ -358,8 +358,27 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// ```
 #[must_use]
 pub fn is_input_complete(source: &str) -> bool {
+    scan_input(source) == InputScan::Complete
+}
+
+/// What one token scan of REPL input decides; the one scan behind
+/// [`is_input_complete`] and [`needs_blank_line_to_complete`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputScan {
+    /// Nothing more is needed.
+    Complete,
+    /// A delimiter is open, a literal is unterminated, or the input ends
+    /// mid-expression: only more input can finish it.
+    Incomplete,
+    /// Balanced and not mid-expression, but kept incomplete only by a class
+    /// definition without methods or a protocol definition: a blank line
+    /// submits it.
+    IncompleteUntilBlankLine,
+}
+
+fn scan_input(source: &str) -> InputScan {
     if source.trim().is_empty() {
-        return true;
+        return InputScan::Complete;
     }
 
     let tokens = lex_with_eof(source);
@@ -382,7 +401,7 @@ pub fn is_input_complete(source: &str) -> bool {
             // human-readable messages (e.g., "single-quoted strings are no longer
             // supported") are complete-but-invalid — let the compiler report them.
             TokenKind::Error(msg) if !is_diagnostic_error(msg) => {
-                return false;
+                return InputScan::Incomplete;
             }
 
             // Opening delimiters
@@ -422,13 +441,13 @@ pub fn is_input_complete(source: &str) -> bool {
 
     // Unclosed delimiters
     if bracket_depth > 0 || paren_depth > 0 || brace_depth > 0 || binary_depth > 0 {
-        return false;
+        return InputScan::Incomplete;
     }
 
     // A trailing token that expects a following expression (e.g. "array at:",
     // "1 +", "x :=", "x foo;", "^" or "x foo |>").
     if last_meaningful_kind.is_some_and(expects_following_expression) {
-        return false;
+        return InputScan::Incomplete;
     }
 
     // Class definition: incomplete until at least one method is defined.
@@ -439,7 +458,7 @@ pub fn is_input_complete(source: &str) -> bool {
     // `needs_blank_line_to_complete`); in E2E tests, the `// =>` assertion
     // or blank line terminates the continuation collection.
     if has_subclass_keyword && !has_method_arrow {
-        return false;
+        return InputScan::IncompleteUntilBlankLine;
     }
 
     // Protocol definition: always incomplete — protocols can have multiple method
@@ -447,10 +466,10 @@ pub fn is_input_complete(source: &str) -> bool {
     // In the REPL, the user submits with a blank line. In E2E tests, the
     // `// =>` assertion or blank line terminates the continuation collection.
     if has_protocol_define {
-        return false;
+        return InputScan::IncompleteUntilBlankLine;
     }
 
-    true
+    InputScan::Complete
 }
 
 /// `true` if input whose last token is `kind` is mid-expression: the token
@@ -503,68 +522,7 @@ fn expects_following_expression(kind: &TokenKind) -> bool {
 /// ```
 #[must_use]
 pub fn needs_blank_line_to_complete(source: &str) -> bool {
-    if source.trim().is_empty() {
-        return false;
-    }
-
-    // If the input is already complete, blank-line submission is not needed.
-    if is_input_complete(source) {
-        return false;
-    }
-
-    let tokens = lex_with_eof(source);
-
-    let mut bracket_depth: i32 = 0;
-    let mut paren_depth: i32 = 0;
-    let mut brace_depth: i32 = 0;
-    let mut binary_depth: i32 = 0;
-    let mut last_meaningful_kind: Option<&TokenKind> = None;
-    let mut has_subclass_keyword = false;
-    let mut has_protocol_define = false;
-
-    for token in &tokens {
-        let kind = token.kind();
-
-        match kind {
-            TokenKind::Error(msg) if !is_diagnostic_error(msg) => {
-                return false;
-            }
-            TokenKind::LeftBracket | TokenKind::ArrayOpen => bracket_depth += 1,
-            TokenKind::LeftParen | TokenKind::ListOpen => paren_depth += 1,
-            TokenKind::LeftBrace | TokenKind::MapOpen => brace_depth += 1,
-            TokenKind::LtLt => binary_depth += 1,
-            TokenKind::RightBracket => bracket_depth -= 1,
-            TokenKind::RightParen => paren_depth -= 1,
-            TokenKind::RightBrace => brace_depth -= 1,
-            TokenKind::GtGt if binary_depth > 0 => binary_depth -= 1,
-            TokenKind::Keyword(k) if k == "subclass:" => has_subclass_keyword = true,
-            TokenKind::Keyword(k) if k == "define:" => {
-                if matches!(last_meaningful_kind, Some(TokenKind::Identifier(name)) if name == "Protocol")
-                {
-                    has_protocol_define = true;
-                }
-            }
-            TokenKind::Eof => break,
-            _ => {}
-        }
-
-        if !kind.is_eof() {
-            last_meaningful_kind = Some(kind);
-        }
-    }
-
-    // If there are unclosed delimiters, a blank line should NOT force-submit.
-    if bracket_depth > 0 || paren_depth > 0 || brace_depth > 0 || binary_depth > 0 {
-        return false;
-    }
-
-    // If there's a trailing operator/keyword, user is mid-expression — don't submit.
-    if last_meaningful_kind.is_some_and(expects_following_expression) {
-        return false;
-    }
-
-    // The only remaining reasons for incompleteness are protocol/class definitions.
-    has_protocol_define || has_subclass_keyword
+    scan_input(source) == InputScan::IncompleteUntilBlankLine
 }
 
 /// Check if a lexer error message is a human-readable diagnostic (complete but
