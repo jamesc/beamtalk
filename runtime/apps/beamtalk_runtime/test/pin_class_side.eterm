@@ -1,46 +1,25 @@
 {{[],[]},
  {[],[]},
  {[{publish_update,['PinFactory',
-                    #{doc => none,
-                      instance_methods => [make,pinned],
+                    #{doc => <<"Updated doc.">>,
                       selectors => [create],
-                      is_sealed => false,is_typed => false,shape_version => 1,
+                      instance_variables => [seed],
+                      is_internal => true,shape_version => 1,
+                      is_sealed => false,is_typed => false,
+                      instance_methods => [make],
                       method_return_types =>
                           #{make => {generic,'List',['Integer']}},
-                      is_internal => true,
                       class_method_return_types => #{create => 'PinFactory'},
-                      instance_variables => [seed],
                       method_records =>
                           #{instance =>
                                 #{make =>
                                       #{info => #{arity => 0},
                                         signature => nil,doc => nil,
-                                        source => <<>>},
-                                  pinned =>
-                                      #{info => #{arity => 0,block => '$fun'},
-                                        signature => nil,doc => nil,
-                                        source => <<"pinned => 1">>}},
+                                        source => <<>>}},
                             class =>
                                 #{create =>
                                       #{info => #{arity => 1},
                                         signature => <<"create: seed">>,
                                         doc => nil,source => <<>>}}},
                       runtime_funs => #{}}]}],
-  [{register_class,['PinFactory',
-                    #{module => pin_factory,
-                      fields => [seed],
-                      class => 'PinFactory',superclass => nil,
-                      is_sealed => false,is_abstract => false,
-                      method_info =>
-                          #{make =>
-                                #{arity => 0,
-                                  return_type => {generic,'List',['Integer']},
-                                  param_types => none},
-                            pinned =>
-                                #{arity => 0,return_type => none,
-                                  param_types => none}},
-                      class_method_info =>
-                          #{create =>
-                                #{arity => 1,return_type => 'PinFactory',
-                                  param_types => none}},
-                      meta_version => 2}]}]}}.
+  []}}.

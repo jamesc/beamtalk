@@ -109,3 +109,8 @@ type HelpTestDirection = #north | #south
 // A stdlib-declared alias.
 :help TlsVerify
 // => "type TlsVerify = #verify_peer | #verify_none__The verify policies_"
+
+// BT-6261: a class defined without a doc comment still gets its help
+// @load tests/repl-protocol/fixtures/class_no_doc_help_fixture.bt
+:help HelpTestNoDoc
+// => "== HelpTestNoDoc < Object ==_"

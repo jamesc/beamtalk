@@ -15,8 +15,8 @@ these writers updated the row in several steps (`insert/5` with `undefined`
 reflection fields, then `put_reflection`, `put_flags`, `set_runtime_class_methods` (since removed),
 ...), and the invariants below fail on that code.
 
-* `put_method` -- a published instance selector always has its method record.
-* `put_class_method` / `remove_class_method` -- the runtime-fun gate is open
+* installing an instance fun -- a published instance selector always has its method record.
+* installing a class-side fun / `remove_class_method` -- the runtime-fun gate is open
   exactly when the class's runtime selector is in the row's selector set.
 * `set_doc` / `set_method_doc` -- the row never loses another fact (flags,
   selectors) while its doc changes.
@@ -60,7 +60,7 @@ info(Name) ->
 
 atomic_test_() ->
     {setup, fun setup/0, fun teardown/1, [
-        {timeout, 60, fun put_method_has_its_record/0},
+        {timeout, 60, fun install_fun_has_its_record/0},
         {timeout, 60, fun class_method_gate_matches_selectors/0},
         {timeout, 60, fun docs_keep_the_rest_of_the_row/0},
         {timeout, 60, fun rename_publishes_a_whole_row/0}
@@ -96,7 +96,7 @@ reader_loop(Check, Parent, Bad) ->
         end
     end.
 
-put_method_has_its_record() ->
+install_fun_has_its_record() ->
     Name = 'RowAtomicPm',
     {ok, Pid} = beamtalk_object_class:start_link(Name, info(Name)),
     Check = fun() ->
@@ -121,7 +121,9 @@ put_method_has_its_record() ->
         lists:foreach(
             fun(I) ->
                 Sel = list_to_atom("m" ++ integer_to_list(I)),
-                ok = beamtalk_object_class:put_method(Pid, Sel, fun() -> I end, <<"m => 1">>)
+                ok = beamtalk_test_class_row:install_instance_fun(
+                    Pid, Sel, fun() -> I end, <<"m => 1">>
+                )
             end,
             lists:seq(1, ?CYCLES)
         )
@@ -146,7 +148,7 @@ class_method_gate_matches_selectors() ->
     Bad = with_readers(Check, fun() ->
         lists:foreach(
             fun(_) ->
-                ok = beamtalk_object_class:put_class_method(Pid, extra, fun(_Self) -> 1 end),
+                ok = beamtalk_test_class_row:install_class_fun(Pid, extra, fun(_Self) -> 1 end),
                 removed = beamtalk_object_class:remove_class_method(Pid, extra)
             end,
             lists:seq(1, ?CYCLES)

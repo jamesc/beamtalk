@@ -9,11 +9,9 @@
 -moduledoc """
 Per-selector signature-generation store (ADR 0105 Phase 1).
 
-Hot-patching clears a method's type metadata on install (`put_method/4`
-deliberately wipes `method_signatures`/`method_return_types` per ADR 0050 —
-`beamtalk_object_class.erl`; the IDE-save/`compile:source:` recompile path
-overwrites it with the *new* generation, losing the *previous* one just as
-surely). Either way, once a patch installs, the pre-patch signature is gone
+Hot-patching clears a method's type metadata on install (the
+IDE-save/`compile:source:` recompile path overwrites it with the *new*
+generation, losing the *previous* one). Either way, once a patch installs, the pre-patch signature is gone
 from live class state. This store is the plumbing that survives the wipe: the
 install hook (`beamtalk_repl_loader_methods:load_recompiled_method/8`) calls
 `capture/4` with the freshly-compiled signature *before* the patch installs,
