@@ -1418,10 +1418,11 @@ one the writer did not index (BT-6289, step 0 of the SystemNavigation wrappers
 design), so a navigation query answers for it only through the source-scan
 fallback.
 
-Today the one known entry is a `ClassBuilder` class built from `methods:` (a
-runtime fun with no source text). `system_navigation_characterisation.btscript`
-pins it; step 1 (BT-6292) emits `unindexed_runtime_fun` rows for such a class and this set
-becomes `[]` for every loaded class.
+Step 1 (BT-6292) closed the one known entry, a `ClassBuilder` class built from
+`methods:` (runtime funs, no source text): `beamtalk_class_builder` now emits
+`unindexed_runtime_fun` rows for it, so this set is `[]` for every loaded class
+the writer handles. A non-empty answer means a writer missed a class (for
+example a pre-ADR-0087 beam, which also logs a load-time warning).
 """.
 -spec loaded_unindexed_classes() -> [class_name()].
 loaded_unindexed_classes() ->

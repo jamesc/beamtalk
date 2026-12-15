@@ -1,8 +1,10 @@
 ## File I/O
 
 Beamtalk's `File` class provides reading, writing, directory operations, and
-lazy file streams. All operations return `Result` values — check `isOk` /
-`isError` or call `unwrap` to extract the value.
+lazy file streams. Operations that can fail return `Result` values — check
+`isOk` / `isError` or call `unwrap` to extract the value. The queries
+`exists:`, `isFile:`, `isDirectory:`, `cwd` and `tempDirectory` answer a
+plain Boolean or String.
 
 ## Reading and writing files
 
@@ -145,8 +147,8 @@ file. Use `asList` to materialize results when you need them.
 
 ## Error handling
 
-All `File` operations return `Result`. Use the standard Result methods
-(see chapter 12):
+`File` operations that can fail return `Result`. Use the standard Result
+methods (see chapter 12):
 
 ```beamtalk
 TestCase subclass: Ch18Errors

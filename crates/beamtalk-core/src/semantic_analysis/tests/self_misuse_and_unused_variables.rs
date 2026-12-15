@@ -173,6 +173,7 @@ fn test_unused_parameter_emits_warning() {
                 span: test_span(),
             }]),
             vec![crate::ast::ParameterDefinition {
+                recovered: false,
                 name: Identifier::new("newValue", test_span()),
                 type_annotation: None,
             }],
@@ -206,6 +207,7 @@ fn test_unused_parameter_underscore_suppresses_warning() {
                 span: test_span(),
             }]),
             vec![crate::ast::ParameterDefinition {
+                recovered: false,
                 name: Identifier::new("_newValue", test_span()),
                 type_annotation: None,
             }],
@@ -237,6 +239,7 @@ fn test_used_parameter_no_warning() {
                 span: test_span(),
             }]),
             vec![crate::ast::ParameterDefinition {
+                recovered: false,
                 name: Identifier::new("x", test_span()),
                 type_annotation: None,
             }],
@@ -272,6 +275,7 @@ fn test_unused_parameter_primitive_body_no_warning() {
                 span: test_span(),
             }]),
             vec![crate::ast::ParameterDefinition {
+                recovered: false,
                 name: Identifier::new("index", test_span()),
                 type_annotation: None,
             }],
@@ -312,6 +316,7 @@ fn test_unused_parameter_intrinsic_body_no_warning() {
                 span: test_span(),
             }]),
             vec![crate::ast::ParameterDefinition {
+                recovered: false,
                 name: Identifier::new("initArgs", test_span()),
                 type_annotation: None,
             }],

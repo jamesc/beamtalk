@@ -292,6 +292,22 @@ impl TypeChecker {
         eopen: bool,
         hierarchy: &ClassHierarchy,
     ) -> Result<(), ShapeMismatch> {
+        Self::shape_to_shape_by(afields, aopen, efields, eopen, &|a, e| {
+            Self::shape_assignable(a, e, hierarchy)
+        })
+    }
+
+    /// The key rules of shape-to-shape assignability, with the judgement of a
+    /// shared key's value type left to `value_fits`. [`Self::shape_assignable`]
+    /// passes itself; `assignability::assignable` (ADR 0161) passes the
+    /// structured rule, so the key rules have one home.
+    pub(super) fn shape_to_shape_by(
+        afields: &[super::ShapeFieldType],
+        aopen: bool,
+        efields: &[super::ShapeFieldType],
+        eopen: bool,
+        value_fits: &dyn Fn(&InferredType, &InferredType) -> Result<(), ShapeMismatch>,
+    ) -> Result<(), ShapeMismatch> {
         for ef in efields {
             match afields.iter().find(|f| f.key == ef.key) {
                 Some(af) => {
@@ -301,7 +317,7 @@ impl TypeChecker {
                             misspelt_as: None,
                         });
                     }
-                    if let Err(inner) = Self::shape_assignable(&af.value, &ef.value, hierarchy) {
+                    if let Err(inner) = value_fits(&af.value, &ef.value) {
                         return Err(ShapeMismatch::ValueType {
                             key: ef.key.clone(),
                             actual: af.value.display_name(),

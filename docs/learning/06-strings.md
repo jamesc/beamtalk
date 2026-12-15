@@ -22,7 +22,8 @@ A literal double-quote inside a string — double it:
 ## String interpolation
 
 Embed any expression inside `{}` to interpolate it.
-The expression is evaluated and converted to a string via `printString`.
+The expression is evaluated and converted to a string via `displayString`
+(a String is inserted as-is, without quotes; `#foo` is inserted as `foo`).
 
 ```beamtalk
 name := "Alice"          // => _
@@ -82,10 +83,10 @@ Join a list of strings with a separator:
 #("Hello", " ", "World") join: ""  // => "Hello World"
 ```
 
-Repeat a string using `*`:
+Repeat a string with `repeat:` (there is no `*` on String):
 
-```text
-"ab" * 3  // => ababab
+```beamtalk
+"ab" repeat: 3  // => "ababab"
 ```
 
 ## Searching and testing
@@ -171,8 +172,9 @@ Collect applies a block to each character and joins the results back into a stri
 
 ## Multiline strings
 
-There is no multi-line string literal syntax. Use `++` to concatenate lines,
-with `"\n"` for the newline between them:
+A string literal may span lines: a line break inside the quotes is part of
+the string. You can also build the text with `++` and `"\n"` for the newline
+between lines:
 
 ```beamtalk
 multiline := "line 1" ++ "\n" ++ "line 2" ++ "\n" ++ "line 3"  // => _
@@ -182,8 +184,9 @@ multiline size  // => 20
 `"\n"` is an escape sequence: a single newline character, not backslash-n.
 `"line 1"` (6) + newline (1) + `"line 2"` (6) + newline (1) + `"line 3"` (6)
 is 20 characters. The same table provides `"\r"` (carriage return), `"\t"`
-(tab), `"\\"` (backslash), `"\""` (quote, alongside `""` doubling), and
-`"\0"` (NUL); any other `\x` is a compile error.
+(tab), `"\\"` (backslash), `"\""` (quote, alongside `""` doubling), `"\0"`
+(NUL), and `\{` / `\}` (literal braces, see interpolation above); any other
+`\x` is a compile error.
 
 ## Summary
 

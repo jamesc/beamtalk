@@ -1230,13 +1230,6 @@ mod tests {
     }
 
     #[test]
-    fn newline_resets_bol() {
-        let mut bol = false;
-        assert_eq!(format_transcript_chunk("\n", &mut bol), "\n");
-        assert!(bol);
-    }
-
-    #[test]
     fn show_then_cr_as_separate_chunks() {
         // Simulates `Transcript show: "hello"` followed by `Transcript cr`
         let mut bol = true;

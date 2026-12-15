@@ -8,9 +8,9 @@ its slots cannot change. "Mutations" return a new object with the change applied
 
 Use `Value subclass:` for data that travels between methods without needing
 concurrency or identity. `Value subclass:` enforces immutability at compile
-time — direct slot assignment (`self.x := ...`) is a compile error. Use
-`Object subclass:` when you want the same immutable style with snapshot
-semantics but are comfortable with runtime rather than compile-time enforcement.
+time — direct slot assignment (`self.x := ...`) is a compile error. An
+`Object subclass:` cannot hold data at all (a `field:` or `state:` declaration
+is a compile error), so a data record is always a `Value subclass:`.
 
 Examples: coordinates, money amounts, colours, dates, config records.
 

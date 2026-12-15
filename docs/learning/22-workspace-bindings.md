@@ -18,7 +18,7 @@ Transcript show: 42
 ```
 
 `show:` accepts any value and appends its text (a String as-is, anything else as
-its `printString`). `cr` adds a newline and `showCr:` is `show:` then `cr`. All
+its `displayString`, so `#foo` shows as `foo`). `cr` adds a newline and `showCr:` is `show:` then `cr`. All
 return `nil`; cascade them with `;`:
 
 ```beamtalk
@@ -178,7 +178,7 @@ loaded classes. How many are there? Can you find `Integer` and `String`?
 classes := Workspace classes
 classes size    // shows the count
 // Look for specific classes:
-classes includes: Integer    // likely not — classes are names
+classes includes: Integer    // false: only user-loaded classes are listed
 // Use Beamtalk allClasses to find by name
 Beamtalk allClasses
 ```

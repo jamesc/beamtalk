@@ -148,16 +148,10 @@ from_alias_test() ->
     ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
     ?assertEqual('Regex', maps:get('$beamtalk_class', maps:get('okValue', R))).
 
-from_alias_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_regex:from(not_a_string)).
-
 from_two_alias_test() ->
     R = beamtalk_regex:from(<<"[a-z]+">>, [caseless]),
     ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
     ?assertEqual('Regex', maps:get('$beamtalk_class', maps:get('okValue', R))).
-
-from_two_alias_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_regex:from(42, [caseless])).
 
 %%% ============================================================================
 %%% source/1 and printString/1

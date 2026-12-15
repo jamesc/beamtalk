@@ -55,7 +55,7 @@ sealed typed Value subclass: CompiledMethod
   /// ## Examples
   /// ```beamtalk
   /// (Integer >> #+) origin        // => nil
-  /// (DateTime >> #between:and:) origin  // => #Comparable  // once uses: Comparable is flattened
+  /// (DateTime >> #between:and:) origin  // => #Comparable
   /// ```
   origin -> Symbol | Nil => @primitive
 

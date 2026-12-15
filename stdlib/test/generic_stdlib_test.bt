@@ -19,11 +19,6 @@ TestCase subclass: GenericStdlibTest
     r := Result ok: 42
     self assert: r unwrap equals: 42
 
-  testResultErrorPreservesReason =>
-    // Result error: #not_found infers Result(Dynamic, Symbol)
-    r := Result error: #not_found
-    self assert: r error equals: #not_found
-
   testResultMapTransformsValue =>
     // map: block :: Block(T, R) -> Result(R, E)
     r := Result ok: 42

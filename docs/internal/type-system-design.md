@@ -706,4 +706,4 @@ getValue -> String => self.value toString
 - [ADR 0053: Double-Colon Type Annotation Syntax](../ADR/0053-double-colon-type-annotation-syntax.md) - `::` delimiter
 - [ADR 0060: Result Type](../ADR/0060-result-type-hybrid-error-handling.md) - motivating use case for generics
 - [semantic-analysis.md](semantic-analysis.md) - compiler phase before type checking
-- [design-tooling-ide.md](design-tooling-ide.md) - LSP integration needs type information
+- [beamtalk-tooling.md](../beamtalk-tooling.md) - LSP integration needs type information

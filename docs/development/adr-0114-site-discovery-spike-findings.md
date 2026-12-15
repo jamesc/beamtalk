@@ -1,5 +1,7 @@
 # ADR 0114 — Phase 1 Site-Discovery Spike Findings (BT-3268)
 
+> **Historical.** A record of the ADR 0114 Phase 1 spike (BT-3268), run before the ADR was implemented (implemented 2026-08-26). The outcome is in [ADR 0114](../ADR/0114-class-and-method-rename.md); do not read the spike's findings as a description of the code today.
+
 **Status:** complete
 **Deliverable:** knowledge. Validate (or refute) that `renameTo:`'s planned
 site-discovery mechanism — the union of `SystemNavigation

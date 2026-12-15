@@ -55,6 +55,8 @@ const TOWER_ZERO_ARG: &[&str] = &[
     "classUsedProtocols",
     // ADR 0123 §1: declared shape version (default 1 read at the intrinsic).
     "classShapeVersion",
+    // BT-6291: message-free registered name or nil (`Behaviour liveName`).
+    "classLiveName",
     // --- Metaclass (`metaclassXxx`) ---
     "metaclassThisClass",
     "metaclassSuperclass",

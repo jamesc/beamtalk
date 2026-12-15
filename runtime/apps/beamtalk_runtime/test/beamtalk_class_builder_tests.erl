@@ -904,6 +904,110 @@ compiler_walker_available() ->
             _ -> false
         end.
 
+%% BT-6292 (D10): a ClassBuilder class built from runtime funs only (`methods:`,
+%% no source text) is indexed with `unindexed_runtime_fun` rows, so implementors
+%% come from the index and the class is not in `loaded_unindexed_classes/0`.
+classbuilder_sourceless_methods_indexed_test_() ->
+    {foreach, fun xref_setup/0, fun xref_teardown/1, [
+        ?_test(begin
+            Fun = fun(Self, _Args, State) -> {reply, ok, State, Self} end,
+            State = #{
+                className => 'BT6292DynTwo',
+                superclassRef => 'Object',
+                fieldSpecs => #{},
+                methodSpecs => #{'bt6292A' => Fun, 'bt6292B' => Fun},
+                classMethods => #{'bt6292Cls' => fun(_ClassSelf) -> ok end}
+            },
+            {ok, _Pid} = beamtalk_class_builder:register(State),
+            ?assertEqual(
+                [{'BT6292DynTwo', false}], beamtalk_xref:implementors_of('bt6292A')
+            ),
+            ?assertEqual(
+                [{'BT6292DynTwo', false}], beamtalk_xref:implementors_of('bt6292B')
+            ),
+            ?assertEqual(
+                [{'BT6292DynTwo', true}], beamtalk_xref:implementors_of('bt6292Cls')
+            ),
+            ?assertNot(
+                lists:member('BT6292DynTwo', beamtalk_xref:loaded_unindexed_classes())
+            ),
+            ?assertMatch(
+                #{source_status := unindexed_runtime_fun, provenance := class_builder},
+                hd([
+                    E
+                 || E <- beamtalk_class_builder:builder_method_xref(State),
+                    maps:get(selector, E) =:= 'bt6292A'
+                ])
+            )
+        end),
+        %% Specs that are not installable (non-atom key, non-fun/map value) get
+        %% no row and do not crash registration.
+        ?_test(begin
+            Fun = fun(Self, _Args, State) -> {reply, ok, State, Self} end,
+            State = #{
+                className => 'BT6292Odd',
+                superclassRef => 'Object',
+                fieldSpecs => #{},
+                methodSpecs => #{"ping" => Fun, 'bt6292Num' => 42, 'bt6292Ok' => Fun}
+            },
+            ?assertEqual(
+                ['bt6292Ok'],
+                [maps:get(selector, R) || R <- beamtalk_class_builder:builder_method_xref(State)]
+            ),
+            {ok, _Pid} = beamtalk_class_builder:register(State),
+            ?assertEqual([], beamtalk_xref:implementors_of('bt6292Num'))
+        end),
+        %% Mixed: the sourced selector stays `indexed`, the sourceless one is added.
+        ?_test(begin
+            Fun = fun(Self, _Args, State) -> {reply, ok, State, Self} end,
+            State = #{
+                className => 'BT6292Mixed',
+                superclassRef => 'Object',
+                fieldSpecs => #{},
+                methodSpecs => #{'bt6292Src' => Fun, 'bt6292Bare' => Fun},
+                methodSource => #{'bt6292Src' => <<"bt6292Src => 1">>}
+            },
+            Rows = beamtalk_class_builder:builder_method_xref(State),
+            ?assertEqual(
+                [{'bt6292Bare', unindexed_runtime_fun}, {'bt6292Src', indexed}],
+                lists:sort([{maps:get(selector, R), maps:get(source_status, R)} || R <- Rows])
+            )
+        end)
+    ]}.
+
+%% BT-6292 (D12): a method-bearing class with no `method_xref` logs one warning
+%% at publish and is still accepted (warn, never refuse).
+load_warning_for_unindexed_class_test_() ->
+    {foreach, fun xref_setup/0, fun xref_teardown/1, [
+        ?_test(begin
+            Fun = fun(Self, _Args, State) -> {reply, ok, State, Self} end,
+            Capture = beamtalk_test_log:start_capture(warning),
+            try
+                ok = beamtalk_class_publish:warn_if_unindexed(
+                    'BT6292NoRows', #{instance_methods => #{'m' => Fun}, class_methods => #{}}
+                ),
+                %% No warning for an empty class, nor for one that has rows.
+                ok = beamtalk_class_publish:warn_if_unindexed(
+                    'BT6292Empty', #{instance_methods => #{}, class_methods => #{}}
+                ),
+                ok = beamtalk_class_publish:warn_if_unindexed(
+                    'BT6292Rows', #{instance_methods => #{'m' => Fun}, method_xref => [#{}]}
+                ),
+                Warned = [
+                    C
+                 || #{
+                        level := warning,
+                        msg := {report, #{event := class_loaded_unindexed, class := C}}
+                    } <-
+                        beamtalk_test_log:drain()
+                ],
+                ?assertEqual(['BT6292NoRows'], Warned)
+            after
+                beamtalk_test_log:stop_capture(Capture)
+            end
+        end)
+    ]}.
+
 classbuilder_methods_appear_in_xref_test_() ->
     {foreach, fun xref_setup/0, fun xref_teardown/1, [
         ?_test(begin

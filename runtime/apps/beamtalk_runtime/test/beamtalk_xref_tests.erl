@@ -1155,6 +1155,52 @@ loaded_unindexed_classes_test_() ->
         end)
     ]}.
 
+%% BT-6292: the bootstrap stubs `Class` / `Metaclass` log no `class_loaded_unindexed`
+%% warning. What this pins is the stubs' own ClassInfo (`class_info/0`): it carries
+%% baked `method_xref` rows and the publish check is silent for it. If an earlier
+%% fixture already started the runtime app, `setup_app/0` observes no fresh boot;
+%% the ClassInfo assertions hold either way. Global index state is not asserted
+%% (other fixtures here clear the index).
+boot_logs_no_unindexed_warning_test_() ->
+    {timeout, 60,
+        ?_test(begin
+            Capture = beamtalk_test_log:start_capture(warning),
+            try
+                ok = setup_app(),
+                ok = beamtalk_metaclass_bt:register_class(),
+                ok = beamtalk_class_bt:register_class(),
+                Warned = [
+                    C
+                 || #{
+                        level := warning,
+                        msg := {report, #{event := class_loaded_unindexed, class := C}}
+                    } <-
+                        beamtalk_test_log:drain()
+                ],
+                ?assertEqual([], Warned),
+                %% Pin the stubs' own ClassInfo: method-bearing, with baked rows, and
+                %% the publish check stays silent for it (independent of whether the
+                %% stub is already registered on this VM).
+                lists:foreach(
+                    fun(Info) ->
+                        ?assertNotEqual([], maps:get(method_xref, Info, [])),
+                        ok = beamtalk_class_publish:warn_if_unindexed('BT6292StubProbe', Info)
+                    end,
+                    [beamtalk_class_bt:class_info(), beamtalk_metaclass_bt:class_info()]
+                ),
+                ?assertEqual(
+                    [],
+                    [
+                        R
+                     || #{msg := {report, #{event := class_loaded_unindexed} = R}} <-
+                            beamtalk_test_log:drain()
+                    ]
+                )
+            after
+                beamtalk_test_log:stop_capture(Capture)
+            end
+        end)}.
+
 %%====================================================================
 %% Miss-policy fallback (ADR 0087 Phase 3)
 %%====================================================================

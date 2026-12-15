@@ -13,7 +13,7 @@ Each row describes the read site, not an end-to-end run; rows for test knobs wer
 
 Read by shipped binaries and the runtime. Unset means the default behaviour.
 
-`beamtalk` takes one snapshot of its environment in `main` (`beamtalk_env::Env`) and derives its directories from it once (`beamtalk_cli::env::BeamtalkPaths`); the commands that have been converted receive both as arguments instead of reading the process environment themselves, and the `env-read-in-commands` banned pattern (`scripts/ci/lint-banned-patterns.sh`) keeps that from regressing. Precedence for the directory variables is `BEAMTALK_HOME` (an empty value counts as unset), then `HOME`, then `USERPROFILE` (empty counts as unset), then the OS profile folder; the table in `crates/beamtalk-cli/src/env.rs` lists the rest. A node the CLI starts gets its environment from the same resolved value (`beamtalk_process::erl::ErlCommand`), never from a second read.
+`beamtalk` takes one snapshot of its environment in `main` (`beamtalk_env::Env`) and derives its directories from it once (`beamtalk_cli::env::BeamtalkPaths`); every command group receives both as arguments instead of reading the process environment itself (BT-6056), and the `env-read-in-commands` banned pattern (`scripts/ci/lint-banned-patterns.sh`, with no allowlist entry) fails on any new read. Precedence for the directory variables is `BEAMTALK_HOME` (an empty value counts as unset), then `HOME`, then `USERPROFILE` (empty counts as unset), then the OS profile folder; the table in `crates/beamtalk-cli/src/env.rs` lists the rest. A node the CLI starts gets its environment from the same resolved value (`beamtalk_process::erl::ErlCommand`), never from a second read.
 
 | Variable | Meaning |
 |---|---|
@@ -56,6 +56,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
 | `BT6064_PAIRS` | Tests only (`type_checker/tests/bt6064_compat_differential.rs`, BT-6064, `#[ignore]`d). `Actual =>> Expected; …` pairs the explain helper prints both compatibility answers for. |
 | `BT6064_MAX_TYPES` | Tests only (same file). Caps the number of type texts the differential pairs up; default no cap. |
+| `BT6313_PRINT` | Tests only (`type_checker/tests/bt6313_assignable_snapshot.rs`, BT-6313). Set to any value to print the snapshot's group table, with each group's first pair, for re-baselining `EXPECTED` on purpose. |
 | `BEAMTALK_CODEGEN_DIAGNOSTICS` | `1` enables codegen diagnostics. |
 | `BEAMTALK_WARN_STATEACC` | `1` enables the state-accumulator warning. |
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |

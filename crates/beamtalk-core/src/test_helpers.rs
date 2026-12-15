@@ -328,6 +328,31 @@ pub mod test_support {
         })
     }
 
+    /// [`arb_declared_type`] restricted to canonical values — the ones
+    /// `DeclaredType::parse(t.to_string()) == t` must hold for: no union
+    /// directly inside a union (the parser splices a grouped union into its
+    /// parent) and no plain name `Self` (it reads back as `SelfType`).
+    pub fn arb_canonical_declared_type() -> impl proptest::strategy::Strategy<Value = DeclaredType>
+    {
+        use proptest::prelude::*;
+
+        fn canonical(dt: &DeclaredType) -> bool {
+            match dt {
+                DeclaredType::Simple(n) | DeclaredType::ClassOf(n) => n != "Self",
+                DeclaredType::Union(members) => members
+                    .iter()
+                    .all(|m| !matches!(m, DeclaredType::Union(_)) && canonical(m)),
+                DeclaredType::Generic { parameters, .. } => parameters.iter().all(canonical),
+                DeclaredType::Difference { base, excluded } => {
+                    canonical(base) && canonical(excluded)
+                }
+                DeclaredType::Intersection { left, right } => canonical(left) && canonical(right),
+                _ => true,
+            }
+        }
+        arb_declared_type().prop_filter("canonical", canonical)
+    }
+
     // ========================================================================
     // Near-valid Beamtalk fragment generator
     // ========================================================================

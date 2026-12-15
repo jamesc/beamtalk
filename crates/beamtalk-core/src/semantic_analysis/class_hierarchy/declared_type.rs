@@ -30,7 +30,8 @@ use ecow::EcoString;
 
 use crate::ast::{Identifier, TypeAnnotation};
 use crate::semantic_analysis::string_utils::{
-    is_symbol_singleton_name, split_generic_base, split_top_level, union_members,
+    difference_parts, intersection_parts, is_symbol_singleton_name, split_generic_base,
+    split_top_level, strip_grouping_parens, union_members,
 };
 use crate::semantic_analysis::type_checker::InferredType;
 use crate::source_analysis::Span;
@@ -141,13 +142,17 @@ impl DeclaredType {
     /// type info) behaving like its AST-built counterpart instead of decaying
     /// to an opaque nominal name.
     ///
-    /// Never panics. This grammar has no representation for `\`
-    /// (difference) or `&` (intersection) — strings in those shapes (which
-    /// *can* occur in a legacy artifact, since [`TypeAnnotation::type_name`]
-    /// does render them) degrade to an opaque `Simple(whole_string)` — an
-    /// unparsed string becomes a nominal class name. Malformed/unbalanced
-    /// input (e.g. `"Array(Integer"`, no closing paren) degrades the same
-    /// way.
+    /// `\` (difference) and `&` (intersection) bind tighter than `|`, share
+    /// one tier and are left-associative, exactly as in the parser
+    /// (`parse_difference_type`); grouping parentheses are transparent and a
+    /// grouped union is spliced into the enclosing one. So
+    /// `parse(t.to_string()) == t` for every canonical `t` (no union
+    /// directly inside a union), which a property test pins.
+    ///
+    /// Never panics. Text this grammar cannot read — malformed/unbalanced
+    /// input (e.g. `"Array(Integer"`, no closing paren) or a chain mixing
+    /// `&` and `\` without parentheses (a parse error in source too) —
+    /// degrades to an opaque `Simple(whole_string)`.
     #[must_use]
     pub fn parse(s: &str) -> DeclaredType {
         let trimmed = s.trim();
@@ -156,7 +161,46 @@ impl DeclaredType {
         // `resolve_type_string`'s union-first ordering.
         let union_parts = union_members(trimmed);
         if union_parts.len() > 1 {
-            return DeclaredType::Union(union_parts.into_iter().map(DeclaredType::parse).collect());
+            // A grouped union member — `(A | B) | C` — is spliced into the
+            // enclosing union, as the parser does, so the value is canonical.
+            let mut members = Vec::new();
+            for part in union_parts {
+                match DeclaredType::parse(part) {
+                    DeclaredType::Union(inner) => members.extend(inner),
+                    other => members.push(other),
+                }
+            }
+            return DeclaredType::Union(members);
+        }
+
+        // Difference / intersection: `A \ B`, `A & B`. Same tier as the
+        // parser's `parse_difference_type`: tighter than `|`, one
+        // left-associative chain per operator. A chain mixing the two
+        // operators without grouping is a parse error there, so it is
+        // unreadable here too (opaque `Simple`, below).
+        let and_parts = intersection_parts(trimmed);
+        let diff_parts = difference_parts(trimmed);
+        match (and_parts.len() > 1, diff_parts.len() > 1) {
+            (true, false) => {
+                return Self::fold_chain(and_parts, |left, right| DeclaredType::Intersection {
+                    left: Box::new(left),
+                    right: Box::new(right),
+                });
+            }
+            (false, true) => {
+                return Self::fold_chain(diff_parts, |base, excluded| DeclaredType::Difference {
+                    base: Box::new(base),
+                    excluded: Box::new(excluded),
+                });
+            }
+            (true, true) => return DeclaredType::Simple(trimmed.into()),
+            (false, false) => {}
+        }
+
+        // Grouping parentheses are transparent, as in the parser: `(A | B)`
+        // is the union. Reached only when no operator is at the top level.
+        if let Some(inner) = strip_grouping_parens(trimmed) {
+            return DeclaredType::parse(inner);
         }
 
         // Map shape: `#{#a => T, ?#b => U, ...}` (ADR 0147). Checked before
@@ -170,9 +214,8 @@ impl DeclaredType {
         // Generic: `Base(Arg1, Arg2)`, nesting-aware. `split_generic_base`
         // only knows about the first top-level `(` — it has no notion of
         // what a valid class/generic base name looks like, so it will
-        // happily hand back a "base" like `"A &"` for `"A & (B | C)"` (a
-        // parenthesised `&`/`\` operand, per this grammar's lack of `&`/`\`
-        // support, see the doc comment above). Reject any base that isn't a
+        // happily hand back a "base" like `"A &"` for malformed input such as
+        // `"A & (B | C"`. Reject any base that isn't a
         // bare identifier before committing to `Generic` — anything else
         // falls through to the opaque `Simple` fallback below, which is what
         // this grammar promises for constructs it can't parse.
@@ -221,9 +264,20 @@ impl DeclaredType {
             return DeclaredType::ClassOf(base.into());
         }
 
-        // Fallback: opaque nominal name, including for constructs this
-        // grammar doesn't parse (`\`, `&`) and malformed input.
+        // Fallback: opaque nominal name, for malformed input.
         DeclaredType::Simple(trimmed.into())
+    }
+
+    /// Left-associative fold of the operands of one `&`/`\` chain.
+    fn fold_chain(
+        parts: Vec<&str>,
+        combine: impl Fn(DeclaredType, DeclaredType) -> DeclaredType,
+    ) -> DeclaredType {
+        let mut operands = parts.into_iter().map(DeclaredType::parse);
+        let first = operands
+            .next()
+            .unwrap_or_else(|| DeclaredType::Simple("".into()));
+        operands.fold(first, combine)
     }
 
     /// Parses the string form of a map shape (ADR 0147) — the inverse of the
@@ -760,10 +814,10 @@ mod tests {
         };
         let text = diff.to_string();
         assert_eq!(text, "Symbol \\ #foo");
-        // The `\` grammar isn't understood by `parse`, so this degrades to
-        // an opaque `Simple` — but the *text* stays stable across the trip.
+        // `parse` reads `\` (BT-6315): the structure and the text both
+        // survive the trip.
         let reparsed = DeclaredType::parse(&text);
-        assert_eq!(reparsed, DeclaredType::Simple(text.clone().into()));
+        assert_eq!(reparsed, diff);
         assert_eq!(reparsed.to_string(), text);
     }
 
@@ -785,14 +839,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_intersection_with_parenthesised_union_operand_degrades_to_simple() {
-        // `split_generic_base` finds the first top-level `(` with
-        // no awareness that `&`/`\` can't appear in a class/generic base
-        // name, so naively it would misread this as
-        // `Generic { base: "A &", parameters: [Union([B, C])] }`. The
-        // grammar has no representation for `&` (see `parse`'s doc comment)
-        // so this must degrade to an opaque `Simple` instead, exactly like
-        // `Display` would produce it in the first place.
+    fn parse_intersection_with_parenthesised_union_operand() {
+        // `split_generic_base` finds the first top-level `(` with no
+        // awareness of `&`/`\`; the operators are split off first, so this is
+        // the intersection, not a generic whose base is `"A &"`.
         let dt = DeclaredType::Intersection {
             left: Box::new(DeclaredType::simple("A")),
             right: Box::new(DeclaredType::Union(vec![
@@ -802,14 +852,11 @@ mod tests {
         };
         let text = dt.to_string();
         assert_eq!(text, "A & (B | C)");
-        let reparsed = DeclaredType::parse(&text);
-        assert_eq!(reparsed, DeclaredType::Simple(text.clone().into()));
-        assert_eq!(reparsed.to_string(), text);
+        assert_eq!(DeclaredType::parse(&text), dt);
     }
 
     #[test]
-    fn parse_difference_with_parenthesised_union_operand_degrades_to_simple() {
-        // Same misparse, but for `\` (difference).
+    fn parse_difference_with_parenthesised_union_operand() {
         let dt = DeclaredType::Difference {
             base: Box::new(DeclaredType::simple("A")),
             excluded: Box::new(DeclaredType::Union(vec![
@@ -819,9 +866,66 @@ mod tests {
         };
         let text = dt.to_string();
         assert_eq!(text, "A \\ (B | C)");
-        let reparsed = DeclaredType::parse(&text);
-        assert_eq!(reparsed, DeclaredType::Simple(text.clone().into()));
-        assert_eq!(reparsed.to_string(), text);
+        assert_eq!(DeclaredType::parse(&text), dt);
+    }
+
+    #[test]
+    fn parse_chains_are_left_associative_and_precedence_matches_the_parser() {
+        let s = DeclaredType::simple;
+        let and = |l, r| DeclaredType::Intersection {
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let diff = |b, e| DeclaredType::Difference {
+            base: Box::new(b),
+            excluded: Box::new(e),
+        };
+        assert_eq!(
+            DeclaredType::parse("A & B & C"),
+            and(and(s("A"), s("B")), s("C"))
+        );
+        assert_eq!(
+            DeclaredType::parse("A & (B & C)"),
+            and(s("A"), and(s("B"), s("C")))
+        );
+        assert_eq!(
+            DeclaredType::parse("Symbol \\ #a \\ #b"),
+            diff(
+                diff(s("Symbol"), DeclaredType::singleton("a")),
+                DeclaredType::singleton("b")
+            )
+        );
+        // `&`/`\` bind tighter than `|`.
+        assert_eq!(
+            DeclaredType::parse("A & B | C"),
+            DeclaredType::Union(vec![and(s("A"), s("B")), s("C")])
+        );
+        // Generic operands are not mistaken for one generic.
+        assert_eq!(
+            DeclaredType::parse("F(A) & G(B)"),
+            and(
+                DeclaredType::generic("F", vec![s("A")]),
+                DeclaredType::generic("G", vec![s("B")])
+            )
+        );
+        // A grouped union is spliced into the enclosing union.
+        assert_eq!(
+            DeclaredType::parse("(A | B) | C"),
+            DeclaredType::Union(vec![s("A"), s("B"), s("C")])
+        );
+    }
+
+    #[test]
+    fn parse_mixed_operator_chain_is_unreadable_not_guessed() {
+        // A parse error in source (ADR 0102 §3), so opaque here.
+        for text in ["A & B \\ C", "A \\ B & C"] {
+            assert_eq!(DeclaredType::parse(text), DeclaredType::Simple(text.into()));
+        }
+        // Parenthesised, it is readable.
+        assert!(matches!(
+            DeclaredType::parse("(A & B) \\ C"),
+            DeclaredType::Difference { .. }
+        ));
     }
 
     #[test]
@@ -1259,23 +1363,30 @@ mod tests {
 /// first pass as a single-argument `Generic` whose "base name" is the
 /// literal text `"A &"` — `split_generic_base` finds the first `(` in the
 /// whole string and doesn't know `&`/`\` aren't part of a class name.
-/// `parse` rejects a would-be generic base that isn't a bare identifier
-/// and falls through to the documented opaque-`Simple` degrade instead, so
-/// this case lands on the correct value on the very first pass — see
-/// `parse_intersection_with_parenthesised_union_operand_degrades_to_simple`
-/// / `parse_difference_with_parenthesised_union_operand_degrades_to_simple`
-/// above for the pinned regression.
+/// `parse` splits `&`/`\` off first, so this case lands on the correct value
+/// on the very first pass — see
+/// `parse_intersection_with_parenthesised_union_operand` /
+/// `parse_difference_with_parenthesised_union_operand` above.
 #[cfg(test)]
 mod property_tests {
     use super::*;
-    use crate::test_helpers::test_support::{arb_declared_type, proptest_config_default};
+    use crate::test_helpers::test_support::{
+        arb_canonical_declared_type, arb_declared_type, proptest_config_default,
+    };
     use proptest::prelude::*;
 
     proptest! {
         #![proptest_config(proptest_config_default())]
 
-        /// `parse ∘ Display` never panics on any generated shape, including
-        /// the ones (`\`, `&`) the parser can't fully represent.
+        /// BT-6315 (spec step 3e): the text a type renders to reads back to
+        /// the same type, `&` and `\` included, over canonical types.
+        #[test]
+        fn parse_of_display_is_the_identity(dt in arb_canonical_declared_type()) {
+            let text = dt.to_string();
+            prop_assert_eq!(DeclaredType::parse(&text), dt, "text was {:?}", text);
+        }
+
+        /// `parse ∘ Display` never panics on any generated shape.
         #[test]
         fn parse_display_never_panics(dt in arb_declared_type()) {
             let text = dt.to_string();

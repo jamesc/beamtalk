@@ -172,12 +172,7 @@ impl InternalAliasExpander {
         if self.is_empty() {
             return signature.clone();
         }
-        let mut parsed = DeclaredType::parse(signature);
-        if signature.contains(['\\', '&'])
-            && let Some(real) = parse_type_with_parser(signature)
-        {
-            parsed = real;
-        }
+        let parsed = DeclaredType::parse(signature);
         let expanded = self.expand_shadowing(&parsed, shadowed);
         if expanded == parsed {
             signature.clone()
@@ -300,10 +295,10 @@ impl InternalAliasExpander {
             .chain(&mut info.provided);
         for req in all {
             for ty in req.param_types.iter_mut().flatten() {
-                *ty = self.expand_str_shadowing(ty, &shadowed);
+                *ty = self.expand_shadowing(ty, &shadowed);
             }
             if let Some(ty) = &mut req.return_type {
-                *ty = self.expand_str_shadowing(ty, &shadowed);
+                *ty = self.expand_shadowing(ty, &shadowed);
             }
         }
     }
@@ -316,25 +311,6 @@ impl InternalAliasExpander {
             *ty = self.expand(ty);
         }
     }
-}
-
-/// Reads a flattened type string with the real parser, by wrapping it as a
-/// method return type. `None` when it does not parse cleanly.
-fn parse_type_with_parser(signature: &str) -> Option<DeclaredType> {
-    use crate::source_analysis::{Severity, lex_with_eof, parse};
-    let source = format!("Object subclass: AliasExpansionProbe\n  probe -> {signature} => nil\n");
-    let (module, diagnostics) = parse(lex_with_eof(&source));
-    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-        return None;
-    }
-    let ann = module
-        .classes
-        .first()?
-        .methods
-        .first()?
-        .return_type
-        .as_ref()?;
-    Some(DeclaredType::from(ann))
 }
 
 #[cfg(test)]
@@ -621,8 +597,8 @@ mod tests {
             methods: vec![ProtocolMethodRequirement {
                 selector: "at:".into(),
                 arity: 1,
-                param_types: vec![Some("Key".into())],
-                return_type: Some("Key".into()),
+                param_types: vec![Some(DeclaredType::simple("Key"))],
+                return_type: Some(DeclaredType::simple("Key")),
             }],
             class_methods: Vec::new(),
             provided: Vec::new(),
@@ -630,7 +606,13 @@ mod tests {
             span: Span::new(0, 0),
         };
         e.expand_protocol_info(&mut info);
-        assert_eq!(info.methods[0].param_types[0].as_deref(), Some("Key"));
-        assert_eq!(info.methods[0].return_type.as_deref(), Some("Key"));
+        assert_eq!(
+            info.methods[0].param_types[0],
+            Some(DeclaredType::simple("Key"))
+        );
+        assert_eq!(
+            info.methods[0].return_type,
+            Some(DeclaredType::simple("Key"))
+        );
     }
 }

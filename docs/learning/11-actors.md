@@ -127,8 +127,8 @@ TestCase subclass: Ch11CastSend
 ### The `initialize` method
 
 If your actor needs setup beyond default state values, define `initialize`.
-In the REPL, it runs automatically after spawn. In compiled code (including
-BUnit tests), call it explicitly after spawn.
+It runs automatically after `spawn` / `spawnWith:`, in the REPL and in
+compiled code (including BUnit tests) alike.
 
 ```beamtalk
 Actor subclass: StackActor
@@ -152,8 +152,8 @@ s push: "a"
 s size                   // => 1
 ```
 
-In BUnit tests, call `initialize` explicitly (see the Stack example in
-chapter 13).
+BUnit tests rely on the same automatic call (see the Stack example in
+chapter 13, whose `setUp` only spawns).
 
 ### Stopping actors
 
@@ -190,7 +190,9 @@ Lifecycle methods:
 
 A **deadlock** occurs when two actors call each other synchronously at the
 same time — each waits for the other's reply, and neither can proceed.
-Beamtalk detects this as a `#timeout` error after 5 seconds.
+Beamtalk detects such a cycle of synchronous calls at once and raises
+`#deadlock_detected`. A call that is simply not answered raises `#timeout`
+after the default 5000ms.
 
 **Prevention strategies:**
 

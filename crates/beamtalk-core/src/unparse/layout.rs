@@ -16,6 +16,8 @@
 
 use std::cell::Cell;
 
+use beamtalk_cerl_doc::{DEFAULT_LINE_WIDTH, Document};
+
 /// Which layout rules the formatter applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layout {
@@ -32,12 +34,27 @@ thread_local! {
 }
 
 /// The layout the current render uses.
-#[allow(
-    dead_code,
-    reason = "read by the layout-specific steps of BT-6303; none exists at step 0"
-)]
 pub(crate) fn layout() -> Layout {
     ACTIVE.with(Cell::get)
+}
+
+/// The line width of the `next` layout (owner decision, BT-6303): 100
+/// columns. `current` keeps [`DEFAULT_LINE_WIDTH`] (80) until the series
+/// deletes it.
+pub(crate) const NEXT_LINE_WIDTH: isize = 100;
+
+/// The line width the active layout fits lines into. Every fits decision of
+/// the unparser, in a group or at a column-0 render, uses this one number.
+pub(crate) fn line_width() -> isize {
+    match layout() {
+        Layout::Current => DEFAULT_LINE_WIDTH,
+        Layout::Next => NEXT_LINE_WIDTH,
+    }
+}
+
+/// `doc` rendered at the active layout's [`line_width`].
+pub(crate) fn render(doc: &Document<'_>) -> String {
+    doc.to_pretty_string_width(line_width())
 }
 
 /// Runs `f` with `layout` active, restoring the previous layout afterwards
@@ -61,6 +78,13 @@ mod tests {
     fn default_layout_is_current() {
         assert_eq!(layout(), Layout::Current);
         assert_eq!(Layout::default(), Layout::Current);
+    }
+
+    #[test]
+    fn each_layout_has_its_own_line_width() {
+        assert_eq!(line_width(), 80);
+        with_layout(Layout::Next, || assert_eq!(line_width(), 100));
+        assert_eq!(line_width(), 80);
     }
 
     #[test]

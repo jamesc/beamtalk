@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::round_trip::{ast_fingerprint, comment_multiset};
-use super::super::{FormatError, Layout, format_source, format_source_with_layout};
+use super::super::{FormatError, Layout, format_source_with_layout};
 use crate::source_analysis::corpus_test_support::{bt_file_walker, read_corpus_file, repo_root};
 use crate::source_analysis::{Severity, lex_with_eof, parse};
 
@@ -336,14 +336,29 @@ fn next_layout_round_trips_every_file() {
     assert!(report.formatted > 0, "no corpus file was formatted");
 }
 
-/// Step 0 of BT-6303: `next` is `current`. Each step that changes `next`
-/// replaces this pin with expectation tests for its own rule; the pin is
-/// deleted only by the last step, when `next` becomes the default.
+/// BT-6304, kept through BT-6303: a guard over the whole corpus that does not
+/// share code with [`round_trip_report`]. Under `next` every file's output
+/// (a) re-parses without an error, (b) formats to itself, and (c) keeps every
+/// comment. Dropped at the last step of the series, when `next` becomes the
+/// default and the corpus tests above cover it.
 #[test]
-fn next_layout_equals_current_at_step_0() {
+fn next_layout_output_reparses_is_stable_and_keeps_every_comment() {
+    let mut problems: Vec<String> = Vec::new();
     for (shown, source) in corpus_sources() {
-        let current = format_source(&source);
-        let next = format_source_with_layout(&source, Layout::Next);
-        assert_eq!(current, next, "{shown}: `next` differs from `current`");
+        let Ok(out) = format_source_with_layout(&source, Layout::Next) else {
+            continue; // refused for parse errors: pinned negative fixtures only
+        };
+        if first_parse_error(&out).is_some() {
+            problems.push(format!("{shown}: output does not re-parse"));
+            continue;
+        }
+        match format_source_with_layout(&out, Layout::Next) {
+            Ok(again) if again == out => {}
+            _ => problems.push(format!("{shown}: second pass changes the output")),
+        }
+        if comment_multiset(&source) != comment_multiset(&out) {
+            problems.push(format!("{shown}: comments lost or added"));
+        }
     }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

@@ -52,6 +52,10 @@ timeout. The builder is single-use: create, configure, register, done.
 %% `beamtalk_runtime_api` — see the moduledoc on `is_keyword_selector/1`.
 -export([is_keyword_selector/1, selector_arity/1, is_binary_selector_char/1]).
 
+-ifdef(TEST).
+-export([builder_method_xref/1]).
+-endif.
+
 %%% ============================================================================
 %%% API
 %%% ============================================================================
@@ -510,7 +514,8 @@ re-parsing each method's source via `beamtalk_xref:build_method_entry/5`, so the
 built methods still appear in `beamtalk_xref:implementors_of/1` / `senders_of/1`.
 Instance methods are indexed with `ClassSide = false`, class-side methods with
 `ClassSide = true`; both are tagged `provenance = class_builder`,
-`source_status = indexed`.
+`source_status = indexed`. An installed selector with no source text gets an
+`unindexed_runtime_fun` row (BT-6292), so no built method is missing from the index.
 
 Returns the list (possibly empty) that `beamtalk_object_class:init/1` forwards
 to `beamtalk_xref:register_class/2`.
@@ -534,16 +539,46 @@ builder_method_xref(BuilderState) ->
             ClassEntries = source_map_to_xref(
                 maps:get(classMethodSource, BuilderState, #{}), true, ClassSelectors
             ),
-            InstanceEntries ++ ClassEntries
+            %% BT-6292 (D10): an installed selector with no source text (a
+            %% `methods:` / `classMethods:` runtime fun) still gets a row, tagged
+            %% `unindexed_runtime_fun`, the way `beamtalk_xref:build_method_entry/5`
+            %% records a sourceless stub. A builder that mixes sourced and
+            %% sourceless methods therefore gains implementors for the latter.
+            InstanceEntries ++ ClassEntries ++
+                sourceless_xref(InstanceSelectors, false, InstanceEntries) ++
+                sourceless_xref(ClassSelectors, true, ClassEntries)
     end.
 
 -doc """
-Return the set of selectors installed by a `methodSpecs:`/`classMethods:` map.
+`unindexed_runtime_fun` rows for the installed selectors of one method side that
+have no row in `Sourced` (the entries derived from source text).
+""".
+-spec sourceless_xref(sets:set(atom()), boolean(), [map()]) -> [map()].
+sourceless_xref(Installed, ClassSide, Sourced) ->
+    Have = sets:from_list([maps:get(selector, E) || E <- Sourced]),
+    [
+        beamtalk_xref:build_method_entry(
+            ClassSide, Selector, <<>>, unindexed_runtime_fun, class_builder
+        )
+     || Selector <- lists:sort(sets:to_list(sets:subtract(Installed, Have)))
+    ].
+
+-doc """
+Return the set of selectors installed by a `methodSpecs:`/`classMethods:` map:
+atom keys whose spec is a fun or a map (what `build_method_map/1` installs).
 Non-map inputs yield the empty set.
 """.
 -spec installed_selectors(term()) -> sets:set(atom()).
 installed_selectors(SpecMap) when is_map(SpecMap) ->
-    sets:from_list(maps:keys(SpecMap));
+    %% Same filter `build_method_map/1` applies (a fun or a map spec installs; any
+    %% other value is dropped), plus atom keys only: xref selectors are atoms, so
+    %% a non-atom key is never indexed and cannot crash registration.
+    sets:from_list([
+        Selector
+     || {Selector, Spec} <- maps:to_list(SpecMap),
+        is_atom(Selector),
+        is_function(Spec) orelse is_map(Spec)
+    ]);
 installed_selectors(_Other) ->
     sets:new().
 

@@ -78,10 +78,12 @@ fn block_param_type(ty: &InferredType) -> &InferredType {
 fn method_param_type_variable_resolves_to_placeholder_not_dynamic() {
     let params = vec![
         ParameterDefinition {
+            recovered: false,
             name: ident("x"),
             type_annotation: Some(TypeAnnotation::Simple(ident("E"))),
         },
         ParameterDefinition {
+            recovered: false,
             name: ident("r"),
             type_annotation: Some(TypeAnnotation::Generic {
                 base: ident("Result"),

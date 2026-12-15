@@ -127,7 +127,7 @@ stdlib/src/subprocess.bt#unasserted	11
 stdlib/src/supervision_child_added.bt#unasserted	1
 stdlib/src/supervision_child_crashed.bt#unasserted	1
 stdlib/src/supervision_child_name_held.bt#unasserted	1
-stdlib/src/supervision_spec.bt#unasserted	4
+stdlib/src/supervision_spec.bt#unasserted	3
 stdlib/src/supervision_tree.bt#unasserted	5
 stdlib/src/supervisor.bt#unasserted	5
 stdlib/src/symbol.bt#unasserted	1

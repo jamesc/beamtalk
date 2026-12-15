@@ -19,7 +19,7 @@ type LogFormat = #text | #json
 /// ```beamtalk
 /// Logger info: "service started"
 /// // => nil
-/// Logger warn: "retrying" metadata: #{"attempt" => 3}
+/// Logger warning: "retrying" metadata: #{"attempt" => 3}
 /// // => nil
 /// Logger error: "connection failed"
 /// // => nil

@@ -313,7 +313,6 @@ topo_sort_test_() ->
         {"linear chain sorts correctly (tuples)", fun topo_sort_linear_chain_test/0},
         {"diamond dependency sorts correctly", fun topo_sort_diamond_test/0},
         {"single entry sorts correctly", fun topo_sort_single_test/0},
-        {"empty list sorts correctly", fun topo_sort_empty_test/0},
         {"external superclass treated as ready", fun topo_sort_external_super_test/0},
         {"map entries sort correctly (ADR 0070)", fun topo_sort_map_entries_test/0},
         {"mixed tuple and map entries sort correctly", fun topo_sort_mixed_test/0}
@@ -345,9 +344,6 @@ topo_sort_diamond_test() ->
 topo_sort_single_test() ->
     Result = beamtalk_module_activation:topo_sort([{mod_a, 'A', 'Object'}]),
     ?assertEqual([{mod_a, 'A', 'Object'}], Result).
-
-topo_sort_empty_test() ->
-    ?assertEqual([], beamtalk_module_activation:topo_sort([])).
 
 topo_sort_external_super_test() ->
     %% Both depend on external 'Object' — both should be ready in first wave

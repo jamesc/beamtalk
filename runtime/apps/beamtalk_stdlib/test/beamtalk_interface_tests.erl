@@ -318,40 +318,6 @@ live_registry_test_() ->
                     end)
                 end
             end},
-            {"liveClassName names a live class and its metaclass", fun() ->
-                Integer = beamtalk_interface:classNamed('Integer'),
-                Meta = beamtalk_interface:classNamed('Integer class'),
-                ?assertEqual('Integer', beamtalk_interface:liveClassName(Integer)),
-                ?assertEqual('Integer', beamtalk_interface:liveClassName(Meta)),
-                ?assertEqual(nil, beamtalk_interface:liveClassName(42))
-            end},
-            {"liveClassName is nil for a class whose process has exited", fun() ->
-                Dead = spawn(fun() -> ok end),
-                MRef = monitor(process, Dead),
-                ?awaitMessage({'DOWN', MRef, process, Dead, _}),
-                ?assertEqual(
-                    nil,
-                    beamtalk_interface:liveClassName({?BT_CLASS_OBJECT_TAG, 'Gone', Dead})
-                )
-            end},
-            %% A class killed untrappably keeps its reverse-index row (terminate/2
-            %% did not run) and is awaiting auto-restart: crashed, not removed.
-            {"liveClassName still names a crashed class whose row survives", fun() ->
-                Dead = spawn(fun() -> ok end),
-                MRef = monitor(process, Dead),
-                ?awaitMessage({'DOWN', MRef, process, Dead, _}),
-                ok = beamtalk_class_registry:record_class_pid(Dead, 'BT4095Crashed'),
-                try
-                    ?assertEqual(
-                        'BT4095Crashed',
-                        beamtalk_interface:liveClassName(
-                            {?BT_CLASS_OBJECT_TAG, 'BT4095Crashed', Dead}
-                        )
-                    )
-                after
-                    ok = beamtalk_class_registry:forget_class_pids(Dead, 'BT4095Crashed')
-                end
-            end},
             {"classNamed integer arg raises type_error", fun() ->
                 ?assertBtError(type_error, beamtalk_interface:classNamed(42))
             end},

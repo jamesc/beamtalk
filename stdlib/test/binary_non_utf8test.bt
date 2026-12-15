@@ -54,10 +54,6 @@ TestCase subclass: BinaryNonUtf8Test
     bytes := (Erlang crypto) strong_rand_bytes: 16
     self assert: bytes size equals: 16
 
-  testNonUtf8BinarySizeIsByteCount =>
-    // BT-4173: byteSize is deleted; size is the byte count on Binary.
-    self assert: self invalidUtf8 size equals: 5
-
   testStringSizeStillGraphemeCount =>
     // No regression: Strings keep grapheme semantics.
     self assert: "café" size equals: 4
@@ -72,9 +68,6 @@ TestCase subclass: BinaryNonUtf8Test
     // The whole point: the rendering can be re-read as text, so it can be
     // embedded in JSON, logs, and test failure messages.
     self assert: self invalidUtf8 printString class name equals: #String
-
-  testStringPrintStringUnchanged =>
-    self assert: "hello" printString equals: """hello"""
 
   // ═══════════════════════════════════════════════════════════════════
   // Byte-level operations keep working

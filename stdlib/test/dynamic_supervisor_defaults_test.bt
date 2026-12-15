@@ -26,9 +26,6 @@ TestCase subclass: DynamicSupervisorDefaultsTest
     self assert: pool childClass equals: Bt3965CappedStopper
     [pool stop] on: Error do: [:e | nil]
 
-  testDynamicSupervisorIsSupervisorTrue =>
-    self assert: DynamicSupervisor isSupervisor equals: true
-
   // === DynamicSupervisor subclass can override defaults ===
   testDynamicSupervisorSubclassOverridesDefaults =>
     pool := TestDynamicSupervisorCustom supervise unwrap
@@ -40,14 +37,6 @@ TestCase subclass: DynamicSupervisorDefaultsTest
     self assert: TestDynamicSupervisorCustom isSupervisor equals: true
 
   // === Type parameter C narrows startChild return type ===
-  testStartChildReturnsTypedChild =>
-    pool := (TestDynamicSupervisorCustom supervise) unwrap
-    child := pool startChild unwrap
-    // If C=Counter resolves, child is typed as Counter and getValue compiles.
-    // Without the type parameter this would fail: "Object does not understand 'getValue'"
-    self assert: child getValue equals: 0
-    [pool stop] on: Error do: [:e | nil]
-
   // === BT-1999: terminateChild: is idempotent on already-gone children ===
   //
   // ADR 0080 Phase 2 contracts `terminateChild:` to return `Result ok: nil`

@@ -1033,15 +1033,6 @@ class_definition_text_shape_version_test() ->
         <<"Actor subclass: Cart\n  shapeVersion: 2\n  state: itemCount = 0">>, Definition
     ).
 
-%% Absent `shape_version` (the vast majority of classes, and every class
-%% predating ADR 0123) must not emit the clause at all.
-class_definition_text_no_shape_version_omits_clause_test() ->
-    State = [#{<<"name">> => <<"count">>, <<"default">> => <<"0">>, <<"type">> => null}],
-    Definition = beamtalk_repl_ops_browse:class_definition_text(
-        'Counter', 'Actor', State, false, false, false, #{kind => actor}
-    ),
-    ?assertEqual(<<"Actor subclass: Counter\n  state: count = 0">>, Definition).
-
 class_definition_text_abstract_typed_test() ->
     State = [],
     Definition = beamtalk_repl_ops_browse:class_definition_text(

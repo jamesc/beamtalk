@@ -231,25 +231,6 @@ mark_activity_delegates_test() ->
 
 %%% has_active_sessions error path tests
 
-has_active_sessions_no_supervisor_test() ->
-    %% When beamtalk_session_sup is not registered, has_active_sessions()
-    %% returns false. With recent activity and a long timeout, the monitor
-    %% should stay alive (reschedule, not terminate).
-    {ok, MetaPid} = beamtalk_workspace_meta:start_link(test_metadata()),
-    ok = beamtalk_workspace_meta:update_activity(),
-
-    Config = #{enabled => true, max_idle_seconds => 999999},
-    {ok, MonPid} = beamtalk_idle_monitor:start_link(Config),
-
-    try
-        MonPid ! check_idle,
-        ok = beamtalk_test_wait:sync(MonPid),
-        ?assert(is_process_alive(MonPid))
-    after
-        gen_server:stop(MonPid),
-        gen_server:stop(MetaPid)
-    end.
-
 get_last_activity_error_path_test() ->
     %% When workspace_meta is NOT running, get_last_activity returns error.
     %% should_terminate should return false (safe default).

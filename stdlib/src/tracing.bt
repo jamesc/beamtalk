@@ -161,7 +161,7 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
 
   /// Stop recording the per-class aggregates. While stats are off `stats`,
   /// `statsFor:`, `slowMethods:`, `hotMethods:` and `errorMethods:` answer
-  /// empty (`#{}` or `[]`, never an error). Does not stop trace capture.
+  /// empty (`#{}` or `#()`, never an error). Does not stop trace capture.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -231,7 +231,7 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   // === Trace event queries ===
 
   /// All captured trace events (up to buffer limit), newest first.
-  /// Returns [] when not enabled.
+  /// Returns `#()` when not enabled.
   ///
   /// ## Examples
   /// ```beamtalk

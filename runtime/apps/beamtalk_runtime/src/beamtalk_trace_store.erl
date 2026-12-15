@@ -705,16 +705,6 @@ event is built only while tracing is enabled.
 """.
 -spec record_lifecycle(start | stop, pid(), atom(), term()) -> ok.
 record_lifecycle(Action, Pid, Class, Reason) ->
-    %% BT-6091: with stats and tracing both off (the default) there is nothing
-    %% to record, so skip the metadata map and the outcome/aggregate calls that
-    %% would each only find that out again. Tracing can be on with stats off
-    %% (`disableStats` while tracing), so both flags are checked.
-    case stats_enabled() orelse is_enabled() of
-        true -> record_lifecycle_on(Action, Pid, Class, Reason);
-        false -> ok
-    end.
-
-record_lifecycle_on(Action, Pid, Class, Reason) ->
     %% The metadata the telemetry event carried (minus pid and class).
     EventMeta =
         case Action of

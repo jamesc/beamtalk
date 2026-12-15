@@ -40,13 +40,13 @@ TestCase subclass: Ch13Assertions
     self assert: "hello" uppercase equals: "HELLO"
 
   testAssert =>
-    // assert: — true if the value is truthy
+    // assert: — passes if the Boolean is true (there is no truthiness)
     self assert: true
     self assert: (3 > 2)
     self assert: "hello" isNotEmpty
 
   testDeny =>
-    // deny: — true if the value is falsy
+    // deny: — passes if the Boolean is false
     self deny: false
     self deny: (3 > 5)
     self deny: "" isNotEmpty
@@ -78,8 +78,8 @@ TestCase subclass: Ch13Assertions
 | Assertion | Checks |
 |-----------|--------|
 | `self assert: expr equals: expected` | Equality |
-| `self assert: boolExpr` | Truthy |
-| `self deny: boolExpr` | Falsy |
+| `self assert: boolExpr` | Is `true` |
+| `self deny: boolExpr` | Is `false` |
 | `self should: [block] raise: #symbol` | Exception raised |
 | `self assertOk: result` | Result is ok |
 | `self assertError: result equals: reason` | Result is error with reason |
@@ -222,17 +222,18 @@ result := [42 noSuchMethod] on: RuntimeError do: [:e | #caught]
 ## Doc tests (inline assertions in `///` comments)
 
 Methods can include doc tests in their `///` doc comments.
-These are extracted and run automatically by the doc test runner.
+`beamtalk test-docs --doc-comments` extracts and runs them.
 
-The format is a ` ```beamtalk ` block with `// =>` assertions:
+The format is a ` ```beamtalk ` block with `// =>` assertions, each written
+in the REPL's display form (a String shows with its quotes):
 
 ```text
-Object subclass: Greeter
+Value subclass: Greeter
   /// Greet someone by name.
   ///
   /// ```beamtalk
   /// g := Greeter new
-  /// g greet: "Alice"   // => Hello, Alice!
+  /// g greet: "Alice"   // => "Hello, Alice!"
   /// ```
   greet: name => "Hello, {name}!"
 ```

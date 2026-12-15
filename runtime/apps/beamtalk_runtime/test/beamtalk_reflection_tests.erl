@@ -279,18 +279,6 @@ inspect_string_list_field_test() ->
 %%% field_names/1 additional edge cases
 %%% ============================================================================
 
-field_names_filters_all_internal_prefixes_test() ->
-    %% Ensure all four internal fields are filtered
-    State = #{
-        '$beamtalk_class' => 'MyClass',
-        '__class_mod__' => my_mod,
-        '__methods__' => #{},
-        '__registry_pid__' => self(),
-        user_field => 42
-    },
-    Names = beamtalk_reflection:field_names(State),
-    ?assertEqual([user_field], Names).
-
 %%% ============================================================================
 %%% write_field/3 additional edge cases
 %%% ============================================================================

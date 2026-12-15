@@ -109,6 +109,20 @@ TestCase subclass: SystemNavigationLiveWalkTest
     self assert: (SystemNavigation senderClassFor: #Integer classSide: false) equals: Integer
     self assert: (SystemNavigation senderClassFor: #Integer classSide: true) equals: Integer class
 
+  // BT-6293 (R2): `class` on a class object is message-free, so a class removed
+  // between `Beamtalk classNamed:` and `class` cannot make the class-side
+  // owner resolution raise. The metaclass of the removed class is the same
+  // object a live lookup produced, and the removed owner now resolves to nil.
+  testClassOnRemovedClassObjectDoesNotRaise =>
+    self.cls := self makeProbe: #BT6293RaceOwner
+    found := Beamtalk classNamed: #BT6293RaceOwner
+    liveMeta := found class
+    self.cls removeFromSystem
+    removedMeta := found class
+    self assert: removedMeta equals: liveMeta
+    self assert: (Beamtalk classNamed: #BT6293RaceOwner) isNil
+    self assert: (SystemNavigation senderClassFor: #BT6293RaceOwner classSide: true) isNil
+
   // Indexed implementor rows whose owner was removed are dropped.
   testIndexedImplementorsDropRemovedOwner =>
     self.cls := self makeProbe: #BT4111GoneImplementor

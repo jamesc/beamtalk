@@ -45,8 +45,7 @@ TestCase subclass: Ch17StaticSupervisor
     self deny: Counter isSupervisor
 ```
 
-The `CounterApp` supervisor is defined like this (not run as a doctest —
-it requires an OTP application environment):
+The `CounterApp` supervisor is defined like this:
 
 ```beamtalk
 Actor subclass: Counter
@@ -120,8 +119,7 @@ Restart policies:
 | `#permanent` | Always restarted |
 
 To make a worker always restart, override `class supervisionPolicy` in
-the actor class (not shown as a doctest — overriding class methods
-requires a class definition):
+the actor class:
 
 ```beamtalk
 Actor subclass: PersistentWorker
@@ -184,7 +182,7 @@ At runtime, call `startChild` / `startChild:` on a running supervisor
 instance to add workers:
 
 ```beamtalk
-// pool := WorkerPool supervise   // start the supervisor
+// pool := WorkerPool supervise unwrap   // start the supervisor
 // pool startChild                // add a Counter child
 // pool count                     // => 1
 // pool startChild                // add another
@@ -214,9 +212,9 @@ Key class-side API:
 
 | Message | Returns | Description |
 |---------|---------|-------------|
-| `MyApp supervise` | supervisor pid | Start the supervision tree (the one class-named instance) |
+| `MyApp supervise` | `Result` holding the supervisor | Start the supervision tree (the one class-named instance) |
 | `MyApp spawnWith: args` | supervisor | Start another, anonymous instance with start args (`spawn` for none) |
-| `MyApp current` | supervisor pid | Get the running `supervise` instance |
+| `MyApp current` | supervisor or `nil` | Get the running `supervise` instance |
 | `MyApp supervisionSpec` | SupervisionSpec | Nest this supervisor in another one (`withId:`, `withArgs:`, …) |
 | `MyApp isSupervisor` | Boolean | Always `true` for supervisors |
 
@@ -251,10 +249,10 @@ Static supervision tree:
 ```beamtalk
 Supervisor subclass: MyApp
   strategy => #oneForOne          // optional, default
-  childSpecs => #[
+  childSpecs => #(
     SomeActor supervisionSpec,
     OtherActor supervisionSpec withRestart: #permanent
-  ]
+  )
 ```
 
 Dynamic supervision tree:
@@ -263,7 +261,7 @@ Dynamic supervision tree:
 DynamicSupervisor(Counter) subclass: WorkerPool
   childClass => Counter
 
-// pool := WorkerPool supervise
+// pool := WorkerPool supervise unwrap
 // pool startChild        // spawn a new Counter
 // pool startChild: args  // spawn with arguments
 // pool count             // how many children

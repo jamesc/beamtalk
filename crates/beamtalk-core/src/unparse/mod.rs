@@ -63,9 +63,11 @@ use crate::source_analysis::{
 };
 use crate::span::Span;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{DEFAULT_LINE_WIDTH, Document, break_, concat, group, line, nest, nil};
+use beamtalk_cerl_doc::{
+    Document, break_, concat, group, if_broken, line, nest, nest_if_broken, nil,
+};
 
-use layout::with_layout;
+use layout::{line_width, render, with_layout};
 
 use comments::{
     leading_ends_with_orphaned_doc_comment, unparse_comment, unparse_comment_attachment_leading,
@@ -83,7 +85,7 @@ use types::{unparse_type_annotation, unparse_type_annotation_opt};
 /// standalone method definitions, and top-level expressions.
 #[must_use]
 pub fn unparse_module(module: &Module) -> String {
-    unparse_module_doc(module).to_pretty_string()
+    render(&unparse_module_doc(module))
 }
 
 /// Unparses a [`MethodDefinition`] to source text.
@@ -109,8 +111,11 @@ pub fn unparse_method(method: &MethodDefinition) -> String {
     // The `class ` prefix is emitted from `method.is_class_method` so a class-side
     // method's stored source matches its on-disk span (which includes `class `);
     // whole-file unparse supplies the prefix from its own context instead.
-    unparse_method_definition_inner(method, class_prefix(method), EmitLeadingComments::No)
-        .to_pretty_string()
+    render(&unparse_method_definition_inner(
+        method,
+        class_prefix(method),
+        EmitLeadingComments::No,
+    ))
 }
 
 /// The signature prefix for a stand-alone per-method render: `class ` for a
@@ -169,8 +174,8 @@ pub fn reindent_method_source(base_indent: &str, source: &str) -> String {
     // reducing the budget by it makes break decisions as if rendered at the indent.
     // `max(0)` clamps the (unreachable in practice) case of an indent wider than
     // the line budget, where the pretty-printer would otherwise see a negative width.
-    let indent_cols = isize::try_from(base_indent.chars().count()).unwrap_or(DEFAULT_LINE_WIDTH);
-    let width = (DEFAULT_LINE_WIDTH - indent_cols).max(0);
+    let indent_cols = isize::try_from(base_indent.chars().count()).unwrap_or(line_width());
+    let width = (line_width() - indent_cols).max(0);
     let rendered =
         unparse_method_definition_inner(&method, class_prefix(&method), EmitLeadingComments::No)
             .to_pretty_string_width(width);
@@ -475,7 +480,18 @@ pub fn unparse_literal_display(lit: &Literal) -> String {
 
 /// Builds a [`Document`] for a method display signature (no `sealed`, no ` =>`).
 fn unparse_method_display_signature_doc(method: &MethodDefinition) -> Document<'static> {
-    let sig = unparse_selector_and_params(&method.selector, &method.parameters);
+    unparse_method_signature_doc_with(method, &Document::Str(" "))
+}
+
+/// [`unparse_method_display_signature_doc`] with `keyword_separator` between
+/// the keyword parts. The display form passes a plain space; the `next`
+/// declaration layout passes a width-dependent break (BT-6288).
+fn unparse_method_signature_doc_with(
+    method: &MethodDefinition,
+    keyword_separator: &Document<'static>,
+) -> Document<'static> {
+    let sig =
+        unparse_selector_and_params_with(&method.selector, &method.parameters, keyword_separator);
 
     let return_type = if let Some(ret) = &method.return_type {
         docvec![" -> ", unparse_type_annotation(ret)]
@@ -504,6 +520,16 @@ fn unparse_selector_and_params(
     selector: &MessageSelector,
     parameters: &[ParameterDefinition],
 ) -> Document<'static> {
+    unparse_selector_and_params_with(selector, parameters, &Document::Str(" "))
+}
+
+/// [`unparse_selector_and_params`] with `keyword_separator` between the
+/// keyword parts of a keyword selector (and nowhere else).
+fn unparse_selector_and_params_with(
+    selector: &MessageSelector,
+    parameters: &[ParameterDefinition],
+    keyword_separator: &Document<'static>,
+) -> Document<'static> {
     match selector {
         MessageSelector::Unary(name) => leaf::ident(name),
         MessageSelector::Binary(op) => {
@@ -522,7 +548,7 @@ fn unparse_selector_and_params(
             let mut sig_docs: Vec<Document<'static>> = Vec::new();
             for (i, part) in parts.iter().enumerate() {
                 if i > 0 {
-                    sig_docs.push(Document::Str(" "));
+                    sig_docs.push(keyword_separator.clone());
                 }
                 sig_docs.push(unparse_keyword_part(part));
                 if let Some(param) = parameters.get(i) {

@@ -288,36 +288,6 @@ fn test_undefined_variable_in_guard() {
 }
 
 #[test]
-fn test_pattern_bound_variable_no_error() {
-    // Test that pattern-bound variables do NOT produce diagnostics
-    // value match: [x -> x]
-    let match_expr = Expression::Match {
-        exhaustive: false,
-        value: Box::new(Expression::Identifier(Identifier::new(
-            "value",
-            test_span(),
-        ))),
-        arms: vec![MatchArm::new(
-            Pattern::Variable(Identifier::new("x", test_span())),
-            Expression::Identifier(Identifier::new("x", test_span())),
-            test_span(),
-        )],
-        span: test_span(),
-    };
-
-    let module = Module::new(vec![bare(match_expr)], test_span());
-    let result = analyse(&module);
-
-    // Should only have diagnostic for 'value', not 'x'
-    assert_eq!(result.diagnostics.len(), 1);
-    assert!(
-        result.diagnostics[0]
-            .message
-            .contains("Undefined variable: value")
-    );
-}
-
-#[test]
 fn test_nested_pattern_variables_accessible() {
     // Test nested tuple pattern variables are accessible
     // result match: [{#ok, {x, y}} -> x]

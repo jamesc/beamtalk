@@ -49,8 +49,8 @@ Check membership:
 #[1, 2, 3] includes: 9  // => false
 ```
 
-Note: Array is immutable and fixed-size. Methods like `add:`, `sort`, and `reversed`
-are available on `List` (`#(...)`) which also supports iteration.
+Note: Array is immutable and fixed-size, so it has no `add:` (`sort` and
+`reversed` answer a new Array). To grow a sequence, use a `List` (`#(...)`).
 See the List class for ordered sequence manipulation.
 
 ## Iteration
@@ -230,7 +230,7 @@ List to Bag:
 ## Ranges
 
 Ranges are produced by `to:` and support iteration (chapter 8), but can
-also be collected into arrays:
+also be collected into Lists:
 
 ```beamtalk
 (1 to: 5) collect: [:n | n]        // => #(1, 2, 3, 4, 5)
@@ -248,10 +248,10 @@ also be collected into arrays:
 - `at:`, `at:ifAbsent:`, `at:put:`, `includesKey:`, `keys`, `values`, `size`
 - `keysAndValuesDo:`
 
-**Bag:** `Bag withAll: #[...]`
+**Bag:** `Bag withAll: #(...)`
 - `occurrencesOf:`, `includes:`, `add:`, `size`
 
-**Set:** `Set withAll: #[...]`
+**Set:** `Set withAll: #(...)`
 - `includes:`, `add:`, `size`
 
 ## Exercises

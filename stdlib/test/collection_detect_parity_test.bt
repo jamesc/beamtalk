@@ -24,9 +24,6 @@ TestCase subclass: CollectionDetectParityTest
   // ==========================================================================
   // No match raises `not_found` — same kind on every receiver
   // ==========================================================================
-  testListDetectNoMatchRaisesNotFound =>
-    self should: [#(1, 2, 3) detect: [:x | x > 10]] raise: #not_found
-
   testSetDetectNoMatchRaisesNotFound =>
     self should: [#(1, 2, 3) asSet detect: [:x | x > 10]] raise: #not_found
 

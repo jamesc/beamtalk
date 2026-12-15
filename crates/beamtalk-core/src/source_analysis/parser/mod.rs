@@ -2767,8 +2767,9 @@ impl Parser {
     ///
     /// Handles all keyword param forms:
     /// - `keyword: param =>` (untyped)
-    /// - `keyword: paramName: Type =>` (typed via `Keyword` token, i.e. `name:`)
-    /// - `keyword: paramName: Type | Type =>` (union type)
+    /// - `keyword: paramName: Type =>` (NOT valid: single colon. Still taken as a
+    ///   method header so `parse_keyword_param_definition` reports the one
+    ///   "use `::`" error instead of a cascade)
     /// - `keyword: param : Type =>` (typed via separate `Colon` token)
     /// - `keyword: param : Type | Type =>` (union type)
     /// - Any of the above followed by `-> ReturnType =>`
