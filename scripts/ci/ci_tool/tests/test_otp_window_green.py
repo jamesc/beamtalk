@@ -2,8 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for ci_tool.otp_window_green (ported from test_otp_window_green.py, BT-6082), and that the workflows name their jobs as it expects."""
 
+import contextlib
+import io
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ci_tool import otp_window_green as g
 
@@ -110,6 +116,76 @@ class WorkflowsMatch(unittest.TestCase):
 
     def test_publish_nightly_waits_for_the_window(self):
         self.assertIn("otp-window", self.jobs("nightly.yml")["publish-nightly"]["needs"])
+
+
+SHA = "a" * 40
+NOT_GREEN_ANYWHERE = (f"{SHA}: not green for: beam on OTP 28, runtime on OTP 28, dialyzer on OTP 28, "
+                      "beam on OTP 29, runtime on OTP 29, dialyzer on OTP 29\n")
+NOT_GREEN_ON_28 = f"{SHA}: not green for: beam on OTP 28, runtime on OTP 28, dialyzer on OTP 28\n"
+
+
+def wf_run(workflow, run_id, event="push", status="completed"):
+    return {"id": run_id, "path": f".github/workflows/{workflow}", "event": event, "status": status}
+
+
+class OtpWindowCommand(unittest.TestCase):
+    """`otp_window_green.main` against a fake `gh` and a window of OTP 28 and 29: stdout, exit code and $GITHUB_OUTPUT (BT-6342)."""
+
+    def drive(self, runs, jobs_by_run):
+        """`jobs_by_run` None makes every `gh` call fail."""
+        def fake_gh(*args):
+            if jobs_by_run is None:
+                raise subprocess.CalledProcessError(1, ["gh"], stderr="boom")
+            if args[0].endswith("/actions/runs"):
+                return {"workflow_runs": runs}
+            return {"jobs": jobs_by_run[int(args[0].split("/")[-2])]}
+
+        with tempfile.TemporaryDirectory() as d:
+            toml, github_output = os.path.join(d, "otp-support.toml"), os.path.join(d, "out")
+            Path(toml).write_text("min-major = 28\nmax-major = 29\n")
+            out = io.StringIO()
+            with mock.patch.object(g, "gh", fake_gh), mock.patch.dict(os.environ, {"GITHUB_OUTPUT": github_output}), \
+                    contextlib.redirect_stdout(out):
+                code = g.main(["otp-window-green", "o/r", SHA, toml])
+            return code, out.getvalue(), Path(github_output).read_text()
+
+    def assertDrive(self, runs, jobs_by_run, green, stdout):
+        self.assertEqual(self.drive(runs, jobs_by_run), (0, stdout, f"green={green}\n"))
+
+    def test_every_suite_green_on_both_majors_from_one_run(self):
+        self.assertDrive([wf_run("otp-window.yml", 1)], {1: all_jobs([28, 29])}, "true",
+                         f"{SHA}: every suite is green on OTP 28, 29\n")
+
+    def test_the_window_can_be_assembled_from_two_runs(self):
+        runs = [wf_run("ci.yml", 1), wf_run("nightly.yml", 2)]
+        jobs = {1: all_jobs([29], prefix="test"), 2: all_jobs([28], prefix="nightly / otp-window")}
+        self.assertDrive(runs, jobs, "true", f"{SHA}: every suite is green on OTP 28, 29\n")
+
+    def test_a_red_leg_is_named(self):
+        self.assertDrive([wf_run("otp-window.yml", 1)], {1: all_jobs([28, 29], dialyzer28="failure")}, "false",
+                         f"{SHA}: not green for: dialyzer on OTP 28\n")
+
+    def test_a_push_run_alone_leaves_the_older_major_unproven(self):
+        self.assertDrive([wf_run("ci.yml", 1)], {1: all_jobs([29], prefix="test")}, "false", NOT_GREEN_ON_28)
+
+    def test_runs_that_do_not_count_prove_nothing(self):
+        every_leg = {1: all_jobs([28, 29], prefix="test")}
+        cases = {
+            "a pull request run": wf_run("ci.yml", 1, event="pull_request"),
+            "a run still in progress": wf_run("ci.yml", 1, status="in_progress"),
+            "a run of another workflow": wf_run("release.yml", 1),
+        }
+        for name, run in cases.items():
+            with self.subTest(name):
+                self.assertDrive([run], every_leg, "false", NOT_GREEN_ANYWHERE)
+
+    def test_no_runs_at_all_is_not_green_anywhere(self):
+        self.assertDrive([], {}, "false", NOT_GREEN_ANYWHERE)
+
+    def test_runs_that_cannot_be_read_warn_and_count_as_not_green_and_still_exit_zero(self):
+        self.assertDrive([], None, "false",
+                         f"::warning::cannot read the runs of {SHA}: Command '['gh']' returned non-zero exit status 1.; "
+                         f"treating the window as not green\n{NOT_GREEN_ANYWHERE}")
 
 
 if __name__ == "__main__":

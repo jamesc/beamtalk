@@ -1712,11 +1712,11 @@ A job that runs `bt-ci` after a sparse checkout must list `scripts/ci/bt-ci` and
 `ci_tool` must read nothing outside the package and need no third-party module (PyYAML loads on first use);
 `ci_tool/tests/test_sparse_checkout.py` enforces both.
 
-Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). `test_golden.py`,
-`test_golden_ci_ok.py`, `test_golden_promote_verify.py` and `test_golden_gates.py` replay the inputs under `scripts/ci/ci_tool/tests/fixtures/` and
-compare exit code, stdout and stderr with `golden.json`, `golden_ci_ok.json`, `golden_promote_verify.json` and `golden_gates.json` in that
-directory. Both were recorded from the scripts the tool replaced, so a port is checked to be
-byte-identical.
+Tests are in `scripts/ci/ci_tool/tests/` (`just test-ci-ok`). Each module has unit tests with explicit
+expected values; the command-level ones (`*Command`, `RealGates`, `CommandTest`) run `bt-ci <subcommand>`
+or the module's `main` on the inputs under `fixtures/` and assert the exit code, stdout and stderr as
+literals. They replaced the golden recordings of the shell scripts the tool took over (BT-6342): do not
+add a snapshot file, write the expected value in the test.
 
 ### What stays in `scripts/ci`
 

@@ -35,6 +35,12 @@ class Cli(unittest.TestCase):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(["cache-keys", str(core.REPO_ROOT)]), core.EXIT_OK)
 
+    def test_every_subcommand_answers_help_with_exit_zero(self):
+        for name in cli.SUBCOMMANDS:
+            with self.subTest(name), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                cli.main([name, "--help"])
+            self.assertEqual(cm.exception.code, core.EXIT_OK, name)
+
     def test_launcher_runs_from_any_directory_and_lists_subcommands(self):
         p = subprocess.run([sys.executable, str(CI / "bt-ci"), "--help"], cwd="/",
                            capture_output=True, text=True, check=False)

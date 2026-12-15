@@ -165,5 +165,106 @@ class WindowsCi(unittest.TestCase):
         self.assertTrue(any("no `[windows]`" in e for e in self.errors([], [])))
 
 
+CHANGED = recipe(body=["just build", "just test-a", "just lint"])  # `ci-changed` that forgets test-b
+WIN_BASE = ["build", "lint", "test-a", "fmt"]  # a Windows `ci` that leaves test-b out
+UNIX_ONLY = "the Unix `ci` reaches `test-b` but the Windows `ci` neither runs it nor lists it under [[windows_ci_skips]] with a reason"
+
+
+class CheckMessages(unittest.TestCase):
+    """The exact problems `ci_recipes.check` reports, one scenario each (BT-6342)."""
+
+    def table(self, **changes):
+        return dict(TABLE, **changes)
+
+    def assertProblems(self, expected, recipes=RECIPES, wf=WF, table=TABLE, windows=None):
+        self.assertEqual(c.check(recipes, wf, table, None, windows), expected)
+
+    def test_a_consistent_setup_has_no_problems(self):
+        self.assertProblems([])
+
+    def test_a_recipe_ci_yml_calls_but_ci_does_not_reach_and_no_ci_only_entry(self):
+        wf = workflow(t=["test-a", "test-b", "fmt"], d=["test-desktop", "test-extra"])
+        table = {"jobs": {"t": ["test-a", "test-b", "fmt"], "d": ["test-desktop", "test-extra"]},
+                 "ci_only": {"test-desktop": "r"}}
+        self.assertProblems(["ci.yml calls `just test-extra`, which `just ci` does not reach and is not on the "
+                             "[ci_only] list: add it to `ci` or list it with a reason"], wf=wf, table=table)
+
+    def test_a_job_row_that_differs_from_the_workflow(self):
+        table = {"jobs": {"t": ["test-a", "fmt"], "d": ["test-desktop"]}, "ci_only": TABLE["ci_only"]}
+        self.assertProblems(["job `t`: ci.yml runs ['fmt', 'test-a', 'test-b'], table says ['fmt', 'test-a']"], table=table)
+
+    def test_a_workflow_job_without_a_row(self):
+        table = {"jobs": {"t": ["test-a", "test-b", "fmt"]}, "ci_only": TABLE["ci_only"]}
+        self.assertProblems(["ci.yml job `d` runs ['test-desktop'] but has no row in the table"], table=table)
+
+    def test_a_row_without_a_workflow_job(self):
+        table = {"jobs": {**TABLE["jobs"], "ghost": ["test-a"]}, "ci_only": TABLE["ci_only"]}
+        self.assertProblems(["table row `ghost` names no job that runs a just recipe in ci.yml"], table=table)
+
+    def test_ci_only_entries_that_are_blank_stale_or_not_recipes(self):
+        cases = {
+            "no reason": ({"test-desktop": " "}, ["[ci_only] `test-desktop` has no reason"]),
+            "reachable from ci": ({"test-desktop": "r", "test-a": "r"},
+                                  ["[ci_only] `test-a` is reachable from `just ci`; remove the entry"]),
+            "not a recipe": ({"test-desktop": "r", "nope": "r"}, ["[ci_only] `nope` is not a recipe"]),
+        }
+        for name, (ci_only, expected) in cases.items():
+            with self.subTest(name):
+                self.assertProblems(expected, table={"jobs": TABLE["jobs"], "ci_only": ci_only})
+
+    def test_ci_changed_that_never_names_a_recipe_ci_reaches(self):
+        recipes = dict(RECIPES, **{"ci-changed": CHANGED})
+        self.assertProblems(["`just ci` reaches `test-b` but `ci-changed` never names it (it may skip it by path, "
+                             "but it has to say so)"], recipes=recipes)
+
+    def test_ci_changed_skips(self):
+        recipes = dict(RECIPES, **{"ci-changed": CHANGED})
+        cases = {
+            "with a reason": ({"test-b": "gated by path elsewhere"}, []),
+            "without a reason": ({"test-b": ""}, ["[ci_changed_skips] `test-b` has no reason"]),
+            "of a recipe ci-changed names": ({"test-a": "r", "test-b": "r"},
+                                             ["[ci_changed_skips] `test-a` is named by `ci-changed`; remove the entry"]),
+        }
+        for name, (skips, expected) in cases.items():
+            with self.subTest(name):
+                self.assertProblems(expected, recipes=recipes, table=self.table(ci_changed_skips=skips))
+
+    def test_windows_ci_that_matches_the_skip_list(self):
+        table = self.table(windows_ci_skips=[{"reason": "Linux only", "recipes": ["test-b"]}])
+        self.assertProblems([], table=table, windows=WIN_BASE)
+
+    def test_windows_ci_that_differs_without_a_listed_skip(self):
+        self.assertProblems([UNIX_ONLY], table=self.table(windows_ci_skips=[]), windows=WIN_BASE)
+
+    def test_a_windows_skip_group_without_a_reason(self):
+        table = self.table(windows_ci_skips=[{"reason": " ", "recipes": ["test-b"]}])
+        self.assertProblems(["[[windows_ci_skips]] group ['test-b'] has no reason"], table=table, windows=WIN_BASE)
+
+    def test_stale_windows_skips(self):
+        table = self.table(windows_ci_skips=[{"reason": "r", "recipes": ["test-b", "nope", "test-extra"]}])
+        self.assertProblems([
+            "[[windows_ci_skips]] `nope` is not a recipe",
+            "[[windows_ci_skips]] `test-b` is reached by the Windows `ci`; remove the entry",
+            "[[windows_ci_skips]] `test-extra` is not reached by the Unix `ci`; remove the entry",
+        ], table=table, windows=[*WIN_BASE[:3], "test-b", "fmt"])
+
+    def test_windows_ci_that_runs_a_recipe_unix_ci_does_not_reach(self):
+        self.assertProblems(["the Windows `ci` runs `test-extra`, which the Unix `ci` does not reach"],
+                            table=self.table(windows_ci_skips=[]), windows=[*WIN_BASE[:3], "test-b", "fmt", "test-extra"])
+
+    def test_no_windows_ci_recipe(self):
+        self.assertProblems(["no `[windows]` `ci:` recipe found in the Justfile (the Windows `ci` list)"],
+                            table=self.table(windows_ci_skips=[]), windows=[])
+
+    def test_recipes_called_by_a_recipe_body_follow_just_dependencies_not_comments_or_arguments(self):
+        text = "# just test-b\njust test-a count:1/2\njust --no-deps build lint\nci_group ci-group-a 4380\nfoo && just fmt"
+        self.assertEqual(sorted(c.recipes_called(text, set(RECIPES))), ["build", "ci-group-a", "fmt", "lint", "test-a"])
+
+    def test_windows_roots_come_from_the_windows_ci_recipe_only(self):
+        text = "[unix]\nci: build\n\n[windows]\nci: build lint test-a\n\n[windows]\nci-changed: ci\n"
+        self.assertEqual(c.windows_ci_roots(text), ["build", "lint", "test-a"])
+        self.assertEqual(c.windows_ci_roots("[unix]\nci: build\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1134,8 +1134,8 @@ test-cache-keys:
 # nextest partitions 1..N that together run every test exactly once.
 # `bt-ci ci-table check` (BT-6086): scripts/ci/ci-table.toml, the one table of jobs, shard
 # counts, `needs`, gates and recipes, agrees with ci.yml, corpus.yml, platform-checks.yml,
-# the Justfile and the corpus-tier action; test_ci_table and test_golden_ci_table pin its
-# reader and the path gates (recorded from the shell they replaced).
+# the Justfile and the corpus-tier action; test_ci_table pins its
+# reader and (RealGates) the path gates for realistic lists of changed paths.
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
     @python3 scripts/ci/bt-ci ci-table check
@@ -1191,7 +1191,7 @@ ci-budget *ARGS:
 # tag, rc image or uat run do not match what uat tested, or whose result is not
 # success, against a fake GitHub.
 test-promote-verify:
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_promote_verify ci_tool.tests.test_golden_promote_verify
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_promote_verify
 
 # Test (BT-5767, `bt-ci version-ahead`): the check fails when VERSION is not strictly
 # greater than the latest published release (the missed post-release bump,
