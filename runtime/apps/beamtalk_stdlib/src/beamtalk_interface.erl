@@ -1203,8 +1203,8 @@ Sealed}]` for the class methods `ClassName` itself defines (sorted by
 selector), with `Sig` the method's `__signature__` (falling back to the bare
 selector); `InheritedGrouped` is the class methods inherited from ancestors,
 grouped by defining class via `group_by_class/1`. The hierarchy walk is the
-one `beamtalk_repl_docs` (`:h ClassName class`) and the `inherited-methods`
-ws op share (`beamtalk_hierarchy_docs:collect_flattened_class_methods/2`).
+one the `inherited-methods` ws op shares
+(`beamtalk_hierarchy_docs:collect_flattened_class_methods/2`).
 """.
 -spec class_side_methods(atom(), pid()) ->
     {[{atom(), binary(), boolean()}], [{atom(), [atom()]}]}.
