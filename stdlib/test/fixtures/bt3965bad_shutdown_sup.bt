@@ -10,5 +10,9 @@ Supervisor subclass: Bt3965BadShutdownSup
   strategy -> #oneForOne | #oneForAll | #restForOne => #oneForOne
 
   childSpecs -> List =>
+    // The invalid value is the point of this fixture: `#soon` is no
+    // `ShutdownTimeout`, which the type checker now reports (BT-6316, the alias
+    // is read inside the `| Nil` union), so the report is expected here.
+    @expect type
     spec := Bt3965SlowStopper supervisionSpec withShutdown: #soon
     #(spec)

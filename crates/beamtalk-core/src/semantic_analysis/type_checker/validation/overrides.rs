@@ -11,9 +11,8 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 
 use super::super::TypeChecker;
+use super::super::assignability::{Mode, assignable, resolve_declared_boundary};
 use super::super::diagnostic_facts::OverrideReturnWidening;
-use super::super::shape_assignability::declared_type_has_shape;
-use super::super::type_resolver;
 
 impl TypeChecker {
     /// Emit an error for any parameter annotated with `Self`.
@@ -112,21 +111,22 @@ impl TypeChecker {
             let (Some(child_t), Some(parent_t)) = (child_ty, parent_ty) else {
                 continue;
             };
-            // `is_type_compatible` is a string-level nominal-chain walker
-            // shared across many call sites — render
-            // the structured types once at this boundary.
-            let child_t_str: EcoString = child_t.to_string().into();
-            let parent_t_str: EcoString = parent_t.to_string().into();
-            // ADR 0147: a shape on either side is judged structurally.
-            let compatible =
-                if declared_type_has_shape(child_t) || declared_type_has_shape(parent_t) {
-                    let subst = type_resolver::SubstitutionMap::new();
-                    let child_r = self.resolve_declared_recording_aliases(child_t, &subst);
-                    let parent_r = self.resolve_declared_recording_aliases(parent_t, &subst);
-                    Self::shape_assignable(&child_r, &parent_r, hierarchy).is_ok()
-                } else {
-                    Self::is_type_compatible(&child_t_str, &parent_t_str, hierarchy)
-                };
+            // Both declared types read once through the boundary (aliases
+            // expanded, `Self` opaque, a shape a shape), then the lenient
+            // rule: the child's parameter type fits the parent's.
+            let mut read = |declared: &DeclaredType| {
+                let (resolved, alias_deps) = resolve_declared_boundary(
+                    declared,
+                    hierarchy,
+                    self.alias_registry.as_deref(),
+                    self.protocol_registry.as_deref(),
+                    None,
+                );
+                self.referenced_aliases.extend(alias_deps);
+                resolved
+            };
+            let (child_r, parent_r) = (read(child_t), read(parent_t));
+            let compatible = assignable(&child_r, &parent_r, hierarchy, Mode::Lenient);
             if !compatible {
                 let param_pos = i + 1;
                 self.diagnostics.push(
