@@ -868,6 +868,7 @@ publish_init_state(#class_state{name = ClassName}, ClassInfo, Meta) ->
     %% hand-coded stub classes that omit it default to [] for backward
     %% compatibility. A failure here propagates as a class-creation failure.
     beamtalk_class_publish:register_xref(ClassName, maps:get(method_xref, ClassInfo, [])),
+    beamtalk_class_publish:warn_if_unindexed(ClassName, ClassInfo),
     %% Forward the per-instance-variable declaration-line index the
     %% same way, from `ClassInfo`'s `state_var_xref` key (baked by codegen via
     %% `BuilderState.stateVarXref`, the state-var analogue of `method_xref`).
@@ -1115,6 +1116,7 @@ call_update_class(ClassInfo, #class_state{name = ClassName} = State) ->
             %% register_class/2 only inserts (the old-generation sweep is Phase 4),
             %% so a plain re-register would leave stale rows behind.
             beamtalk_class_publish:refresh_xref(ClassName, maps:get(method_xref, ClassInfo, [])),
+            beamtalk_class_publish:warn_if_unindexed(ClassName, ClassInfo),
             %% State-var rows were already cleared by refresh_xref's
             %% purge_class/1 above (it purges every xref table, state vars
             %% included) — a plain register (not a refresh_xref-style

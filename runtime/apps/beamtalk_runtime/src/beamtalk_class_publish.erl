@@ -34,6 +34,7 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
 
 -export([
     register_xref/2,
+    warn_if_unindexed/2,
     register_state_var_xref/2,
     refresh_xref/2,
     announce_class_lifecycle/2,
@@ -131,6 +132,45 @@ register_state_var_xref(ClassName, StateVarXref) ->
         _Pid ->
             ok = beamtalk_xref:register_state_vars(ClassName, StateVarXref)
     end.
+
+-doc """
+Log one `?LOG_WARNING` when a method-bearing class arrives with no xref rows
+(BT-6292, D12 of the SystemNavigation design; owner decision: warn, never
+refuse). That is a `ClassInfo` without `method_xref`, such as a beam built before
+ADR 0087. The class still loads; it is listed by
+`beamtalk_xref:loaded_unindexed_classes/0`.
+""".
+-spec warn_if_unindexed(class_name(), map()) -> ok.
+warn_if_unindexed(ClassName, ClassInfo) ->
+    case maps:get(method_xref, ClassInfo, []) of
+        [] ->
+            case has_methods(ClassInfo) of
+                true ->
+                    ?LOG_WARNING(#{
+                        event => class_loaded_unindexed,
+                        class => ClassName,
+                        reason =>
+                            "method-bearing class loaded with no xref rows (no method_xref in ClassInfo)",
+                        domain => [beamtalk, runtime]
+                    });
+                false ->
+                    ok
+            end;
+        _ ->
+            ok
+    end.
+
+-spec has_methods(map()) -> boolean().
+has_methods(ClassInfo) ->
+    lists:any(
+        fun(Key) ->
+            case maps:get(Key, ClassInfo, #{}) of
+                M when is_map(M) -> map_size(M) > 0;
+                _ -> false
+            end
+        end,
+        [instance_methods, class_methods]
+    ).
 
 -doc """
 Refresh a class's xref rows on redefinition (ADR 0087 Phase 2).
