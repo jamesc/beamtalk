@@ -317,12 +317,17 @@ reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
                     {message_queue_len, N} = erlang:process_info(Pid, message_queue_len),
                     N >= 1
                 end),
-                Start = erlang:monotonic_time(millisecond),
-                During = Reads(),
-                Elapsed = erlang:monotonic_time(millisecond) - Start,
+                %% Read in a spawned process and wait ~1 s for it: a reader that still
+                %% calls the suspended class fails here, by name, long before the 5 s
+                %% `gen_server:call` timeout (or EUnit's) would fire.
+                ReadsRef = make_ref(),
+                _Reader = spawn(fun() -> Self ! {reads_done, ReadsRef, Reads()} end),
+                During =
+                    receive
+                        {reads_done, ReadsRef, Result} -> Result
+                    after 1000 -> error(reader_waited_on_the_class_process)
+                    end,
                 ?assertEqual(Before, During),
-                %% Far below the 5 s `gen_server:call` timeout a process read would burn.
-                ?assert(Elapsed < 1000),
                 receive
                     {write_done, _} -> ?assert(false)
                 after 0 -> ok
@@ -337,7 +342,11 @@ reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
                 ?assertEqual(#{newField => <<"2">>}, maps:get(defaults, After)),
                 ?assertEqual(<<"New doc.">>, maps:get(doc, After))
             after
-                catch sys:resume(Pid),
+                try
+                    sys:resume(Pid)
+                catch
+                    _:_ -> ok
+                end,
                 gen_server:stop(Pid, normal, 5000)
             end
         end
