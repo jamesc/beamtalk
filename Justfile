@@ -445,6 +445,16 @@ build-rust:
     @cargo build --all-targets --quiet
     @echo "✅ Rust build complete"
 
+# BT-6272: the binaries `core-diff-snapshot` runs (`cargo run --bin beamtalk`, which needs
+# the compiler port and exec binaries beside it), and nothing else. `build-rust` builds every
+# test target as well, which was the largest part of each core-diff job. Not `build-bins`: that
+# copies target/debug to target/plain/debug, and `core-diff-relocated` builds into another
+# checkout's CARGO_TARGET_DIR.
+build-snapshot-bins:
+    @echo "🔨 Building the beamtalk binaries..."
+    @cargo build --bins --quiet
+    @echo "✅ Binaries build complete"
+
 # Build in release mode (Rust + Erlang)
 build-release: build-rust-release build-erlang
 
@@ -2123,7 +2133,7 @@ verify-threaded-ir: test-stdlib test-bunit
 # `-i` takes a mandatory backup-suffix argument, so `-i -E` means something
 # different there — this would silently misbehave rather than fail loudly).
 [linux]
-core-diff-snapshot OUT_DIR MODE="snapshot-only": build-rust build-erlang
+core-diff-snapshot OUT_DIR MODE="snapshot-only": build-snapshot-bins build-erlang
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{MODE}}" in

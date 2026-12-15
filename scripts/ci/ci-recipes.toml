@@ -124,6 +124,7 @@ recipes = [
 [[windows_ci_skips]]
 reason = "Core Erlang snapshot diffs across worktrees: core-diff.yml and ci.yml's core-diff-modes job run them on Linux."
 recipes = [
+  "build-snapshot-bins",
   "core-diff-compare",
   "core-diff-modes",
   "core-diff-modes-compare",
