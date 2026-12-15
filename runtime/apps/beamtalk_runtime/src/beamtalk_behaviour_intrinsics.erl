@@ -1218,7 +1218,7 @@ The class gen_server stores `none` internally; we return `nil` for Beamtalk.
 -spec classDoc(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classDoc(Self) ->
     ClassPid = beamtalk_class_object:pid(Self),
-    case class_doc(ClassPid) of
+    case beamtalk_object_class_read:class_doc_safe(ClassPid) of
         %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
         none -> nil;
         nil -> nil;
@@ -1226,25 +1226,6 @@ classDoc(Self) ->
         %% to a String at the read boundary.
         {beamtalk_string, _} = Tagged -> Tagged;
         Doc when is_binary(Doc) -> beamtalk_primitive:string_from_binary(Doc)
-    end.
-
-%% BT-4262: the class doc from its published metadata row (no message to the
-%% class, so it answers from inside the class's own process and while the
-%% class waits on another one), falling back to asking the class process for
-%% a class that has not published it, or on another node (whose doc this
-%% node's metadata does not hold).
--spec class_doc(pid()) -> term().
-class_doc(ClassPid) when node(ClassPid) =/= node() ->
-    gen_server:call(ClassPid, get_doc);
-class_doc(ClassPid) ->
-    case beamtalk_object_class_read:class_name_safe(ClassPid) of
-        undefined ->
-            gen_server:call(ClassPid, get_doc);
-        ClassName ->
-            case beamtalk_class_metadata:lookup_class_doc(ClassName) of
-                {ok, Doc} -> Doc;
-                not_found -> gen_server:call(ClassPid, get_doc)
-            end
     end.
 
 -doc """
@@ -1372,8 +1353,11 @@ remove_class_by_name_recorded(ClassName, Author) ->
 -spec remove_from_system_locked(atom(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_from_system_locked(ClassName, Author) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:recover_class(ClassName) of
+        {error, {restart_limit, _, _, _} = Limit} ->
+            %% The class exists but is not restarted again (BT-6254).
+            beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
+        {error, _} ->
             Error0 = beamtalk_error:new(class_not_found, ClassName),
             Error1 = beamtalk_error:with_message(
                 Error0,
@@ -1384,7 +1368,7 @@ remove_from_system_locked(ClassName, Author) ->
                 ])
             ),
             beamtalk_error:raise(Error1);
-        ClassPid ->
+        {ok, ClassPid} ->
             ok = beamtalk_refactor_support:require_class_responsive(
                 ClassPid, ClassName, removeFromSystem
             ),

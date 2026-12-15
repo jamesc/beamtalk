@@ -165,15 +165,11 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             %% save merges into always agree, and a concurrent save runs wholly
             %% before or after this. (`remove_method/3` reaches here inside its
             %% own edit, where this runs inline.)
-            InstallKeys = beamtalk_repl_loader_support:class_keys(ClassNames),
-            InstallRun = fun(_Ctx) ->
-                install_reload_result({with_source, Source, CompiledResult}, Path)
-            end,
-            InstallResult =
-                case beamtalk_workspace_edit_executor:run(#{keys => InstallKeys}, InstallRun) of
-                    {ok, Installed} -> Installed;
-                    {error, Refusal} -> {error, Refusal}
-                end,
+            InstallResult = beamtalk_repl_loader_support:run_edit(
+                beamtalk_repl_loader_support:class_keys(ClassNames),
+                fun() -> install_reload_result({with_source, Source, CompiledResult}, Path) end,
+                fun(Refusal) -> {error, Refusal} end
+            ),
             %% BT-5743: a protocol reload may have run since the compile read
             %% `Snapshot` (`Workspace load:` of a new user).
             beamtalk_repl_loader_protocol:recheck_users(

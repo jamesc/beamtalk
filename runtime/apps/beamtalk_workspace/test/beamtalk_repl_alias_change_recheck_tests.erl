@@ -188,7 +188,7 @@ live_alias_redefinition_invalidates_a_matchexhaustive_proof_test_() ->
 %% cleared (no dependent had a stored finding for this origin), so the
 %% re-check stays silent — the announce gate is "produced findings or
 %% cleared something", not "checked any owner" (PR #2965 review; see
-%% `publish_leaf_change_recheck_outcome/2`'s doc).
+%% `publish/3`'s doc).
 %%====================================================================
 
 live_alias_redefinition_to_same_expansion_does_not_produce_findings_test_() ->

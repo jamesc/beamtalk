@@ -70,6 +70,9 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
     is_typed/1,
     is_abstract/1,
     is_internal/1,
+    class_doc/1,
+    field_defaults/1,
+    compiled_method/3,
     is_protocol/1,
     protocol_info/1
 ]).
@@ -263,19 +266,19 @@ module_name(Pid) ->
 
 -spec class_methods(pid()) -> [atom()].
 class_methods(Pid) ->
-    beamtalk_object_class:methods(Pid).
+    beamtalk_object_class_read:instance_methods_safe(Pid).
 
 -spec local_class_methods(pid()) -> [atom()].
 local_class_methods(Pid) ->
-    beamtalk_object_class:local_class_methods(Pid).
+    beamtalk_object_class_read:local_class_method_selectors_safe(Pid).
 
 -spec local_instance_methods(pid()) -> [atom()].
 local_instance_methods(Pid) ->
-    beamtalk_object_class:local_instance_methods(Pid).
+    beamtalk_object_class_read:instance_methods_safe(Pid).
 
 -spec instance_variables(pid()) -> [atom()].
 instance_variables(Pid) ->
-    beamtalk_object_class:instance_variables(Pid).
+    beamtalk_object_class_read:instance_variables_safe(Pid).
 
 -ifdef(TEST).
 -doc """
@@ -293,7 +296,7 @@ all_field_names(ClassName) ->
 
 -spec superclass(pid()) -> atom() | none.
 superclass(Pid) ->
-    beamtalk_object_class:superclass(Pid).
+    beamtalk_object_class_read:superclass_safe(Pid).
 
 %%% ====================================================================
 %%% Class Introspection Delegators
@@ -315,6 +318,28 @@ is_abstract(ClassPid) ->
 -spec is_internal(pid()) -> boolean().
 is_internal(ClassPid) ->
     beamtalk_object_class:is_internal(ClassPid).
+
+-doc """
+The class's doc, read from its published class row (ADR 0158): never waits on
+the class process. `none`/`nil` when unset.
+""".
+-spec class_doc(pid()) -> term().
+class_doc(ClassPid) ->
+    beamtalk_object_class_read:class_doc_safe(ClassPid).
+
+-doc "The class's own field defaults (`field => default expression`), read from its published row.".
+-spec field_defaults(pid()) -> map().
+field_defaults(ClassPid) ->
+    beamtalk_object_class_read:field_defaults_safe(ClassPid).
+
+-doc """
+The `CompiledMethod` map for `Selector` on the instance side (`instance`) or the
+class side with its superclass walk (`class`), read from the published per-method
+records; `nil` when there is none.
+""".
+-spec compiled_method(pid(), instance | class, atom()) -> map() | 'nil'.
+compiled_method(ClassPid, Side, Selector) ->
+    beamtalk_object_class_read:compiled_method_safe(ClassPid, Side, Selector).
 
 -doc "Check if a class name is a registered protocol (ADR 0068).".
 -spec is_protocol(atom()) -> boolean().

@@ -260,20 +260,36 @@ file_multi_argument_test() ->
 
 datetime_test() ->
     ?assertEqual(
-        type_error('DateTime', 'fromString:', <<"Argument must be a String">>),
+        type_error(
+            'DateTime class',
+            'fromString:',
+            <<"Argument 1 of 'fromString:' on DateTime class expects String | Binary, got Integer">>
+        ),
         raised(fun() -> beamtalk_datetime:fromString(1) end)
     ),
     ?assertEqual(
-        type_error('DateTime', 'parse:format:', <<"Both arguments must be Strings">>),
+        type_error(
+            'DateTime class',
+            'parse:format:',
+            <<"Argument 2 of 'parse:format:' on DateTime class expects String | Binary, got Integer">>
+        ),
         raised(fun() -> beamtalk_datetime:parse(<<"a">>, 1) end)
     ),
     ?assertEqual(
-        type_error('DateTime', 'parse:format:', <<"Both arguments must be Strings">>),
+        type_error(
+            'DateTime class',
+            'parse:format:',
+            <<"Argument 1 of 'parse:format:' on DateTime class expects String | Binary, got Integer">>
+        ),
         raised(fun() -> beamtalk_datetime:parse(1, <<"a">>) end)
     ),
     Dt = beamtalk_datetime:fromString(<<"2026-07-25T14:30:00Z">>),
     ?assertEqual(
-        type_error('DateTime', 'format:', <<"Argument must be a String pattern">>),
+        type_error(
+            'DateTime',
+            'format:',
+            <<"Argument 1 of 'format:' on DateTime expects String | Binary, got Integer">>
+        ),
         raised(fun() -> beamtalk_datetime:format(Dt, 1) end)
     ).
 
@@ -325,11 +341,19 @@ json_test() ->
 
 uuid_test() ->
     ?assertEqual(
-        type_error('Uuid', 'fromString:', <<"Argument must be a String">>),
+        type_error(
+            'Uuid class',
+            'fromString:',
+            <<"Argument 1 of 'fromString:' on Uuid class expects String | Binary, got Integer">>
+        ),
         raised(fun() -> beamtalk_uuid:fromString(1) end)
     ),
     ?assertEqual(
-        type_error('Uuid', 'isValid:', <<"Argument must be a String">>),
+        type_error(
+            'Uuid class',
+            'isValid:',
+            <<"Argument 1 of 'isValid:' on Uuid class expects String | Binary, got Integer">>
+        ),
         raised(fun() -> beamtalk_uuid:isValid(1) end)
     ).
 

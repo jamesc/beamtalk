@@ -109,7 +109,7 @@ registration_refused_while_superclass_held_exclusively() ->
     ok = application:set_env(beamtalk_workspace, registration_deadline_ms, 50),
     Self = self(),
     _ = spawn(fun() ->
-        beamtalk_workspace_edit_executor:run(#{keys => [<<"BT5858Super">>]}, fun(_) ->
+        beamtalk_workspace_edit_executor:run(#{keys => [<<"BT5858Super">>]}, fun() ->
             Self ! {holding, self()},
             receive
                 release -> ok
@@ -132,7 +132,7 @@ superclass_edit_waits_for_registration() ->
     Self = self(),
     Registering = hold_registration(<<"BT5858ChildA">>, <<"BT5858Super">>),
     Editor = spawn(fun() ->
-        beamtalk_workspace_edit_executor:run(#{keys => [<<"BT5858Super">>]}, fun(_) ->
+        beamtalk_workspace_edit_executor:run(#{keys => [<<"BT5858Super">>]}, fun() ->
             Self ! {edited, self()}
         end)
     end),

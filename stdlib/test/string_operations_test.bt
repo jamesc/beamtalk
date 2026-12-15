@@ -108,3 +108,15 @@ TestCase subclass: StringOperationsTest
     self assert: "hello" reverse equals: "olleh"
     self assert: "" reversed equals: ""
     self assert: "héllo" reversed equals: "olléh"
+
+  testSplitWithNonUtf8SeparatorRaisesTypeError =>
+    // BT-6249: byte 169 is the tail of "é"; splitting on it would leave a
+    // String holding a lone 195. Same type_error as fromIolist: on bad UTF-8.
+    sep := Binary fromBytes: #(169)
+    self should: [(String fromCodePoint: 233) split: sep] raise: #type_error
+    self should: [(String fromCodePoint: 233) splitOn: sep] raise: #type_error
+
+  testSplitWithValidUtf8BinarySeparatorStillWorks =>
+    sep := Binary fromBytes: #(44)
+    self assert: ("a,b" split: sep) equals: #("a", "b")
+    self assert: ("a,b" splitOn: sep) equals: #("a", "b")

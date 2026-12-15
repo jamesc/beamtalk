@@ -428,7 +428,7 @@ superclass below `TestCase` (BT-3768), so `test*`, `setUp` and `tearDown`
 methods defined on an abstract test case are run for each concrete subclass.
 `TestCase`'s own methods are not included. Walks the chain with
 `beamtalk_behaviour_intrinsics:walk_hierarchy/3`, reading each level's
-methods from its class process; call it from outside those processes.
+methods from the published class row, so it never waits on a class process.
 """.
 -spec test_class_selectors(atom()) -> [atom()].
 test_class_selectors(ClassName) ->
@@ -438,7 +438,13 @@ test_class_selectors(ClassName) ->
             ('TestCase', _ClassPid, Acc) ->
                 {halt, Acc};
             (_Name, ClassPid, Acc) ->
-                {cont, ordsets:union(Acc, ordsets:from_list(gen_server:call(ClassPid, methods)))}
+                {cont,
+                    ordsets:union(
+                        Acc,
+                        ordsets:from_list(
+                            beamtalk_object_class_read:instance_methods_safe(ClassPid)
+                        )
+                    )}
         end,
         ordsets:new()
     ),

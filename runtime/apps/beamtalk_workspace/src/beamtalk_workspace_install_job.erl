@@ -18,8 +18,7 @@ code and stored source disagreeing, and the next save of another method
 silently dropped the live one.
 
 `beamtalk_workspace_edit_executor` queues edits and starts each in a job built
-here (`new_job/1`, `start_wrapper/1`, `await/3`); `run/1` runs one directly when
-no executor runs:
+here (`new_job/1`, `start_wrapper/1`, `await/3`):
 
 * The job is linked to its supervisor only, so it is not killed with the
   eval worker, WebSocket handler or class process that asked for the edit.
@@ -66,7 +65,6 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 -include_lib("kernel/include/logger.hrl").
 
 -export([
-    run/1,
     in_job/0,
     in_edit/0,
     mark_edit/0,
@@ -78,7 +76,7 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 ]).
 %% The pieces `beamtalk_workspace_edit_executor` queues an edit with (ADR 0157
 %% A2): it builds the job in the submitter, starts the wrapper itself when the
-%% edit's turn comes, and the submitter awaits the reply as `run/1` does.
+%% edit's turn comes, and the submitter awaits the reply.
 -export([
     refuse_own_class/1,
     new_job/1,
@@ -164,19 +162,6 @@ mark_edit() ->
 unmark_edit() ->
     _ = erlang:erase(?EDIT_KEY),
     ok.
-
--doc """
-Run `Fun` in an install job and answer its result, or re-raise what it raised.
-Runs `Fun` inline when the caller cannot hand its work to another process (see
-the module doc). Raises a structured `#beamtalk_error{}` when the
-job dies without answering (memory bound, deadline, killed).
-""".
--spec run(fun(() -> T)) -> T.
-run(Fun) ->
-    case inline() of
-        true -> Fun();
-        false -> run_in_job(Fun)
-    end.
 
 -doc """
 Claim the commit of the job the caller runs in: call it immediately before
@@ -390,17 +375,6 @@ untrack_caller(Caller) ->
             ok
     end.
 
--doc """
-Whether the calling process must run an edit's region itself, in its own
-process, instead of handing it to a job: it is in an edit already, it is a
-class process (a job would call back into it while it waits), or no job
-supervisor runs (a unit test, or a node without the workspace supervisor).
-""".
--spec inline() -> boolean().
-inline() ->
-    in_edit() orelse is_class_process() orelse
-        whereis(beamtalk_workspace_install_job_sup) =:= undefined.
-
 %% The caller is a class gen_server: code a process-bound selector (`new`,
 %% `spawn`, ...) runs there. A job it waits for would call back into it (the
 %% class's own name, module and hot reload are answered by that process), so the
@@ -453,14 +427,6 @@ own_class_edit_error(Name) ->
         Error1,
         <<"Nothing changed. Make the edit from outside the class's process-bound methods (new, spawn, startLink, ...), for example from the REPL or a request.">>
     ).
-
--spec run_in_job(fun(() -> T)) -> T.
-run_in_job(Fun) ->
-    Job = new_job(Fun),
-    track_caller(self()),
-    Pid = start_wrapper(Job),
-    {done, Value} = await(Job, erlang:monitor(process, Pid), Pid),
-    Value.
 
 -doc """
 The job record for running `Fun` on behalf of the calling process: its context

@@ -59,6 +59,16 @@ const EMITTERS: &[(&str, &str)] = &[
         "x ++ y",
         "'raise_arg_type'('List', '++', 1, 'other', 'List', ",
     ),
+    // BT-6212: `**` lost its `@unchecked`, so its operand is checked in the
+    // arm that proves `Integer` (the `Float` arm raises the same call).
+    (
+        "x ** y",
+        "'raise_arg_type'('Integer', '**', 1, 'other', 'Number', ",
+    ),
+    (
+        "x ** y",
+        "'raise_arg_type'('Float', '**', 1, 'other', 'Number', ",
+    ),
     ("x perform: y", "'perform:', 1, 'selector', 'Symbol', "),
     (
         "x perform: y withArguments: z",
@@ -119,18 +129,12 @@ fn unchecked_and_unused_parameters_get_no_call_site_check() {
         let code = compile("x detect: [:e | e] ifNone: y");
         assert!(!code.contains("raise_arg_type"), "{code}");
         // `respondsTo:`, `hasField:` and equality are unchecked (Rule B, §9).
-        //
-        // `Integer`/`Float` `**` is `@unchecked` until its wording pass
-        // (BT-6189, ADR 0160 decision 10): its hand-written check keeps its
-        // message and frame line. Remove it from this list, and put the
-        // `Float ** ` row back in `EMITTERS`, when that marker goes.
         for body in [
             "x respondsTo: y",
             "x hasField: y",
             "x =:= y",
             "x =/= y",
             "x /= y",
-            "x ** y",
         ] {
             let code = compile(body);
             assert!(!code.contains("raise_arg_type"), "{body}:\n{code}");

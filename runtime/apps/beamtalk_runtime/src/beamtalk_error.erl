@@ -346,7 +346,8 @@ reason_doc(false, _Depth, B) ->
 reason_doc(nil, _Depth, B) ->
     {<<"nil">>, B - 1};
 reason_doc(Atom, _Depth, B) when is_atom(Atom) ->
-    {[<<"#">>, atom_to_binary(Atom, utf8)], B - 1};
+    %% BT-6247: the source literal, quoted when the bare spelling would not read back.
+    {beamtalk_primitive:symbol_literal(atom_to_binary(Atom, utf8)), B - 1};
 reason_doc(N, _Depth, B) when is_integer(N) ->
     {integer_to_binary(N), B - 1};
 reason_doc(F, _Depth, B) when is_float(F) ->

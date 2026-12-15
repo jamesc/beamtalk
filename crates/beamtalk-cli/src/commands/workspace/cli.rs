@@ -1393,10 +1393,25 @@ mod tests {
             .to_string();
         assert!(err.contains("not responding"), "got: {err}");
         stop_workspace(env, paths, Some(&hung), true).expect("stop --force kills a hung node");
-        assert!(
-            child.try_wait().unwrap().is_some(),
-            "the hung process was killed"
-        );
+        // BT-6246: force-stop returns once the process is dead to
+        // `is_process_alive` (a zombie with a released address space counts
+        // as dead), which can be just before the parent can reap it. Wait for
+        // the exit with a bound rather than sampling `try_wait` once.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let status = status.expect("the hung process was killed");
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(status.signal(), Some(9), "killed by SIGKILL: {status:?}");
+        }
         assert!(
             get_node_info(paths, &hung).unwrap().is_none(),
             "node.info cleaned up"

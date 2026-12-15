@@ -535,12 +535,13 @@ method_text_fields(ClassPid, ClassSide, Selector, synthetic) ->
         beamtalk_repl_docs:method_doc_signature_resolved(ClassPid, ClassSide, Selector),
     {null, Doc, Signature};
 method_text_fields(ClassPid, ClassSide, Selector, _SourceStatus) ->
-    Call =
+    Side =
         case ClassSide of
-            true -> {class_method, Selector};
-            false -> {method, Selector}
+            true -> class;
+            false -> instance
         end,
-    case beamtalk_repl_ops_browse_support:safe_class_call(ClassPid, Call) of
+    Read = fun() -> beamtalk_runtime_api:compiled_method(ClassPid, Side, Selector) end,
+    case beamtalk_repl_ops_browse_support:safe_class_read(Read) of
         MethodObj when is_map(MethodObj) ->
             {
                 method_field(MethodObj, '__source__'),
@@ -674,8 +675,12 @@ class_definition_disk_differs(_SourceFile) ->
 %% shape diffing). Field reflection only — no user code run.
 -spec state_slots(pid(), map()) -> [map()].
 state_slots(ClassPid, Meta) ->
-    Fields = beamtalk_repl_ops_browse_support:safe_class_call(ClassPid, instance_variables),
-    Defaults = beamtalk_repl_ops_browse_support:safe_class_call(ClassPid, field_defaults),
+    Fields = beamtalk_repl_ops_browse_support:safe_class_read(fun() ->
+        beamtalk_runtime_api:instance_variables(ClassPid)
+    end),
+    Defaults = beamtalk_repl_ops_browse_support:safe_class_read(fun() ->
+        beamtalk_runtime_api:field_defaults(ClassPid)
+    end),
     FieldList =
         case Fields of
             L when is_list(L) -> L;
@@ -1127,7 +1132,11 @@ category_of(ModName) ->
 
 -spec class_doc(pid()) -> binary() | null.
 class_doc(Pid) ->
-    case beamtalk_repl_ops_browse_support:safe_class_call(Pid, get_doc) of
+    case
+        beamtalk_repl_ops_browse_support:safe_class_read(fun() ->
+            beamtalk_runtime_api:class_doc(Pid)
+        end)
+    of
         D when is_binary(D) -> D;
         _ -> null
     end.

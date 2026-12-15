@@ -3,6 +3,8 @@
 
 -module(beamtalk_class_restart_limit).
 
+-include("beamtalk.hrl").
+
 %%% **DDD Context:** Runtime Context
 
 -moduledoc """
@@ -23,13 +25,13 @@ is per class in a shared ETS table (the callers are arbitrary processes). Under
 concurrency the limit can be exceeded by the number of callers that passed
 `check/1` together; a sequential crash loop stops at exactly `max`.
 
-The limit defaults to 3 restarts in 30 s, the monitor's own budget
-(`beamtalk_class_recovery_resolver_tests` fails if the two defaults drift). The
+The limit defaults to 3 restarts in 30 s, the one value
+`beamtalk_class_monitor` also reads its default budget from (`limit/0`). The
 `beamtalk_runtime` application env `class_restart_limit` (`#{max => N,
 window_ms => Ms}`) overrides it; tests shrink the window with it.
 """.
 
--export([check/1, record/1, forget/1, limit/0, describe/1]).
+-export([check/1, record/1, forget/1, limit/0, describe/1, limit_error/1, limit_error/2]).
 
 -define(TABLE, beamtalk_class_restart_history).
 -define(DEFAULT_MAX, 3).
@@ -94,6 +96,24 @@ describe({restart_limit, ClassName, Max, WindowMs}) ->
             "not restarting it again until the window passes (restart limit)",
             [ClassName, Max, WindowMs]
         )
+    ).
+
+-doc """
+The `class_not_found` error every caller raises or returns for a `{restart_limit, ...}`
+reason, with `describe/1` as its message. The one place that fixes the kind and message.
+""".
+-spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}) -> #beamtalk_error{}.
+limit_error({restart_limit, ClassName, _, _} = Limit) ->
+    beamtalk_error:with_message(
+        beamtalk_error:new(class_not_found, ClassName), describe(Limit)
+    ).
+
+-doc "`limit_error/1` for a send of `Selector`.".
+-spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}, atom()) ->
+    #beamtalk_error{}.
+limit_error({restart_limit, ClassName, _, _} = Limit, Selector) ->
+    beamtalk_error:with_message(
+        beamtalk_error:new(class_not_found, ClassName, Selector), describe(Limit)
     ).
 
 %% The attempts of `ClassName` inside the window. Older rows are dropped here, so

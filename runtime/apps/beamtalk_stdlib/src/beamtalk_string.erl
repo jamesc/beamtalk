@@ -338,6 +338,7 @@ split({beamtalk_string, Str}, {beamtalk_string, <<>>}) when is_binary(Str) ->
 split({beamtalk_string, Str}, {beamtalk_string, Sep}) when
     is_binary(Str), is_binary(Sep)
 ->
+    ok = require_utf8_separator(Sep, 'split:'),
     [beamtalk_primitive:string_from_binary(P) || P <- binary:split(Str, Sep, [global])];
 split(S, Sub) when is_binary(S), is_binary(Sub) ->
     split({beamtalk_string, S}, {beamtalk_string, Sub});
@@ -346,6 +347,22 @@ split(S, {beamtalk_string, _} = Sub) when is_binary(S) -> split({beamtalk_string
 split(Str, _) ->
     raise_not_string('split:', Str).
 
+%% A bare-Binary separator may hold bytes that are not valid UTF-8, and splitting
+%% on it can cut inside a multi-byte character, leaving a String that is not
+%% valid UTF-8. A valid-UTF-8 separator only matches on character boundaries
+%% (UTF-8 is self-synchronising), so every piece stays valid. Same `type_error`
+%% shape as `fromIolist:` and `asCharlist` give for invalid UTF-8 (BT-6249).
+-spec require_utf8_separator(binary(), atom()) -> ok.
+require_utf8_separator(Sep, Selector) ->
+    case beamtalk_binary:check_utf8(Sep) of
+        {ok, _} ->
+            ok;
+        {error, _} ->
+            beamtalk_error:raise_type_error(
+                'String', Selector, <<"Separator is not valid UTF-8; use a String separator">>
+            )
+    end.
+
 -doc "Split string by pattern (global split).".
 -spec split_on(t() | binary(), t() | binary()) -> [t()].
 split_on({beamtalk_string, Str}, {beamtalk_string, <<>>}) when is_binary(Str) ->
@@ -353,6 +370,7 @@ split_on({beamtalk_string, Str}, {beamtalk_string, <<>>}) when is_binary(Str) ->
 split_on({beamtalk_string, Str}, {beamtalk_string, Pattern}) when
     is_binary(Str), is_binary(Pattern)
 ->
+    ok = require_utf8_separator(Pattern, 'splitOn:'),
     [beamtalk_primitive:string_from_binary(P) || P <- binary:split(Str, Pattern, [global])];
 split_on(S, Sub) when is_binary(S), is_binary(Sub) ->
     split_on({beamtalk_string, S}, {beamtalk_string, Sub});

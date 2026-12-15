@@ -54,9 +54,8 @@ loader only for `normalize_class_source_key/1`.
 -export([
     %% ADR 0107 Phase A: leaf-change detection/publish helpers.
     was_leaf_class/1,
-    publish_leaf_change_recheck_outcome/2,
-    %% ADR 0108 hot-reload re-check trigger: publish helper.
-    publish_alias_change_recheck_outcome/2
+    %% The one outcome publisher (all four re-check kinds).
+    publish/3
 ]).
 -endif.
 
@@ -86,22 +85,12 @@ loader only for `normalize_class_source_key/1`.
 %% Returns the capture_outcome() so the caller can roll back on install failure.
 -spec capture_signature_generation(map()) -> capture_outcome().
 capture_signature_generation(MethodInfo) ->
-    try
-        do_capture_signature_generation(MethodInfo)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Failed to capture method signature generation (install proceeding)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    method_info => maps:with([class_name, selector], MethodInfo),
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            not_captured
-    end.
+    beamtalk_workspace_best_effort:run(
+        fun() -> do_capture_signature_generation(MethodInfo) end,
+        not_captured,
+        "Failed to capture method signature generation (install proceeding)",
+        #{method_info => maps:with([class_name, selector], MethodInfo)}
+    ).
 
 -spec do_capture_signature_generation(map()) -> capture_outcome().
 do_capture_signature_generation(MethodInfo) ->
@@ -127,24 +116,15 @@ do_capture_signature_generation(MethodInfo) ->
 rollback_signature_generation(_ClassNameBin, _SelectorBin, _Side, not_captured) ->
     ok;
 rollback_signature_generation(ClassNameBin, SelectorBin, Side, {captured, Prev, _Classification}) ->
-    try
-        _ = beamtalk_workspace_signature_store:rollback(ClassNameBin, SelectorBin, Side, Prev),
-        ok
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Failed to roll back method signature generation (install/removal failure proceeding)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    class => ClassNameBin,
-                    selector => SelectorBin,
-                    domain => [beamtalk, runtime]
-                }
-            ),
+    beamtalk_workspace_best_effort:run(
+        fun() ->
+            _ = beamtalk_workspace_signature_store:rollback(ClassNameBin, SelectorBin, Side, Prev),
             ok
-    end.
+        end,
+        ok,
+        "Failed to roll back method signature generation (install/removal failure proceeding)",
+        #{class => ClassNameBin, selector => SelectorBin}
+    ).
 
 %% Fire the re-check orchestration (ADR 0105 Phase 1) for a
 %% successfully-installed patch/removal, then publish the outcome (ADR 0105
@@ -182,9 +162,12 @@ maybe_trigger_recheck(ClassNameBin, SelectorBin, Side, CaptureOutcome) ->
     {Classification, DependentResult} = maybe_run_recheck(
         ClassNameBin, SelectorBin, Side, CaptureOutcome
     ),
-    publish_recheck_outcome(
-        ClassNameBin, SelectorBin, Classification, PrevOwnFindings, DependentResult
-    ).
+    publish(method, DependentResult, #{
+        class => ClassNameBin,
+        selector => SelectorBin,
+        classification => Classification,
+        prev_own_findings => PrevOwnFindings
+    }).
 
 %% Best-effort wrapper around `beamtalk_workspace_findings_store:clear_owner/1`
 %% (ADR 0105 Phase 1) — the store is REPL-mode-only (see
@@ -198,24 +181,12 @@ maybe_trigger_recheck(ClassNameBin, SelectorBin, Side, CaptureOutcome) ->
 %% guarantee applies to publishing exactly as it does to the re-check itself.
 -spec findings_store_clear_owner(binary()) -> [beamtalk_recheck:finding()].
 findings_store_clear_owner(OwnerBin) ->
-    try
-        beamtalk_workspace_findings_store:clear_owner(OwnerBin)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Reload-findings store unavailable (clear skipped)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    owner => OwnerBin,
-                    domain => [
-                        beamtalk, runtime
-                    ]
-                }
-            ),
-            []
-    end.
+    beamtalk_workspace_best_effort:run(
+        fun() -> beamtalk_workspace_findings_store:clear_owner(OwnerBin) end,
+        [],
+        "Reload-findings store unavailable (clear skipped)",
+        #{owner => OwnerBin}
+    ).
 
 %% Best-effort wrapper around
 %% `beamtalk_workspace_findings_store:put_owner_origin/3` — see
@@ -233,31 +204,19 @@ findings_store_clear_owner(OwnerBin) ->
 %% and `[]` on any store failure) — `put_owner_origin/3` hands this back
 %% precisely so a caller can tell "this write actually cleared something a
 %% surface may still be displaying" from "this write was a no-op", with no
-%% extra store round trip. `publish_leaf_change_recheck_outcome/2` and
-%% `publish_alias_change_recheck_outcome/2` use it to decide whether a
+%% extra store round trip. the `leaf` and `alias` kinds of `publish/3` use it to decide whether a
 %% findings-free re-check is still worth announcing.
 -spec findings_store_put_owner_origin(binary(), binary(), [beamtalk_recheck:finding()]) ->
     [beamtalk_recheck:finding()].
 findings_store_put_owner_origin(OwnerBin, ChangedClassBin, Findings) ->
-    try
-        beamtalk_workspace_findings_store:put_owner_origin(OwnerBin, ChangedClassBin, Findings)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Reload-findings store unavailable (publish skipped)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    owner => OwnerBin,
-                    changed_class => ChangedClassBin,
-                    domain => [
-                        beamtalk, runtime
-                    ]
-                }
-            ),
-            []
-    end.
+    beamtalk_workspace_best_effort:run(
+        fun() ->
+            beamtalk_workspace_findings_store:put_owner_origin(OwnerBin, ChangedClassBin, Findings)
+        end,
+        [],
+        "Reload-findings store unavailable (publish skipped)",
+        #{owner => OwnerBin, changed_class => ChangedClassBin}
+    ).
 
 %% Runs `beamtalk_recheck:trigger/4` only when `CaptureOutcome` warrants it
 %% (`{captured, _, signature_change | removal}`) — `no_op`/`not_captured`
@@ -274,7 +233,7 @@ findings_store_put_owner_origin(OwnerBin, ChangedClassBin, Findings) ->
 %%
 %% Returns `{Classification, Result}` when a re-check ran, or `{self_edit,
 %% undefined}` when it did not — `self_edit` stands in for "this install had
-%% no dependents worth diffing", so `publish_recheck_outcome/5` always has a
+%% no dependents worth diffing", so `publish/3` always has a
 %% classification to log/announce with even when the only newsworthy thing
 %% that happened is `ClassNameBin`'s own stale findings being cleared.
 -spec maybe_run_recheck(binary(), binary(), instance | class, capture_outcome()) ->
@@ -335,25 +294,12 @@ mark_unverified_findings_stale(ClassNameBin, NotVerifiedOwners) ->
 %% absent, degrade rather than crash" reasoning.
 -spec findings_store_get_origin(binary(), binary()) -> [beamtalk_recheck:finding()].
 findings_store_get_origin(OwnerBin, ChangedClassBin) ->
-    try
-        beamtalk_workspace_findings_store:get_origin(OwnerBin, ChangedClassBin)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Reload-findings store unavailable (staleness check skipped)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    owner => OwnerBin,
-                    changed_class => ChangedClassBin,
-                    domain => [
-                        beamtalk, runtime
-                    ]
-                }
-            ),
-            []
-    end.
+    beamtalk_workspace_best_effort:run(
+        fun() -> beamtalk_workspace_findings_store:get_origin(OwnerBin, ChangedClassBin) end,
+        [],
+        "Reload-findings store unavailable (staleness check skipped)",
+        #{owner => OwnerBin, changed_class => ChangedClassBin}
+    ).
 
 %% The marker substring `stale_note/2` looks for to avoid re-wrapping a note
 %% that is already marked — a candidate parked outside the cap (or
@@ -387,24 +333,51 @@ stale_note(ClassNameBin, PrevNote) ->
     <<PrevNote/binary, "; not re-checked against the latest reload of ", ClassNameBin/binary,
         "; may be stale">>.
 
-%% Log + broadcast the outcome of one `maybe_trigger_recheck/4` call — but
-%% only when a live surface has something to act on: either a dependent
-%% re-check ran against at least one owner (`DependentResult`'s
-%% `checked_owners` non-empty), or clearing `ClassNameBin`'s own findings
-%% above (`PrevOwnFindings`) actually removed something a surface might
-%% still be showing. A no-op edit with no prior findings and no known
-%% dependents announces nothing — the common case, and not worth a push
-%% frame on every keystroke-save.
--spec publish_recheck_outcome(
-    binary(),
-    binary(),
-    self_edit | beamtalk_recheck:classification(),
-    [beamtalk_recheck:finding()],
-    beamtalk_recheck:result() | undefined
-) -> ok.
-publish_recheck_outcome(
-    ClassNameBin, SelectorBin, Classification, PrevOwnFindings, DependentResult
-) ->
+-doc """
+Publish one re-check outcome: write the findings store, then log and broadcast
+a `'ReloadCheckCompleted'` system announcement when a live surface has
+something to act on. `Kind` names the trigger, `Result` is its
+`beamtalk_recheck:result()` (`undefined` for a method edit with no dependents),
+`Extra` what only that kind knows. One announcement schema for all four, so
+every surface (LSP / REPL / workspace UI) renders each without new wiring.
+
+The kinds differ only in these four things, and `outcome/3` is where each says
+which:
+
+* **method** (a method install or removal): `Extra` is `class`, `selector`,
+  `classification` and `prev_own_findings` (what clearing the edited class's
+  own findings removed). The store was written by `maybe_run_recheck/4`.
+  Announces when an owner was touched: a dependent was checked, or the edited
+  class's own findings were cleared.
+* **shape** (a field-shape change; `Extra`: `class`, `field_changes`): writes
+  each checked owner's slice and marks unverified ones stale. Announces
+  whenever an owner was checked, findings or not: an empty `Findings` with a
+  checked owner is the "reload fixes reload" signal, and every surface needs
+  the announcement itself to drop what it was showing.
+* **leaf** (a superclass gained its first subclass; `Extra`: `origin`, the
+  superclass): the result may be shared by several superclasses, so findings
+  are filtered to those attributed to `origin` first. **alias** (a type alias
+  redefined; `Extra`: `origin`, the alias): `changedSelector` is the alias
+  itself. Both write the owners, mark unverified ones stale, and announce when
+  they produced findings **or** displaced a non-empty bucket (a redefinition
+  that fixes what the last one broke must tell the surfaces).
+
+In every kind the `?LOG_INFO` is gated on `Findings` alone: nothing is worth
+logging about a re-check that only cleared. Callers that must not fail their
+edit wrap this in `beamtalk_workspace_best_effort:run/4`.
+""".
+-spec publish(method | shape | leaf | alias, beamtalk_recheck:result() | undefined, map()) -> ok.
+publish(Kind, Result, Extra) ->
+    announce(outcome(Kind, Result, Extra)).
+
+%% The store writes of `Kind` and the announcement it calls for, as one record.
+-spec outcome(method | shape | leaf | alias, beamtalk_recheck:result() | undefined, map()) -> map().
+outcome(method, DependentResult, #{
+    class := ClassNameBin,
+    selector := SelectorBin,
+    classification := Classification,
+    prev_own_findings := PrevOwnFindings
+}) ->
     {DependentCheckedOwners, Findings, Checked, NotChecked, CapNote} =
         case DependentResult of
             undefined ->
@@ -425,40 +398,142 @@ publish_recheck_outcome(
                 _ -> [ClassNameBin]
             end
     ),
-    case TouchedOwners of
+    #{
+        announce => TouchedOwners =/= [],
+        log =>
+            {"Reload re-check produced findings", #{
+                class => ClassNameBin,
+                selector => SelectorBin,
+                classification => Classification
+            }},
+        changed_class => ClassNameBin,
+        changed_selector => SelectorBin,
+        classification => Classification,
+        checked => Checked,
+        not_checked => NotChecked,
+        cap_note => CapNote,
+        owners => TouchedOwners,
+        findings => Findings
+    };
+outcome(shape, Result, #{class := ClassNameBin, field_changes := FieldChanges}) ->
+    #{
+        checked_owners := CheckedOwners,
+        findings := Findings,
+        not_verified_owners := NotVerifiedOwners
+    } = Result,
+    lists:foreach(
+        fun(OwnerBin) ->
+            OwnerFindings = [F || F <- Findings, maps:get(owner, F) =:= OwnerBin],
+            findings_store_put_owner_origin(OwnerBin, ClassNameBin, OwnerFindings)
+        end,
+        CheckedOwners
+    ),
+    %% Same not-verified staleness marking as `maybe_run_recheck/4` (see
+    %% `mark_unverified_findings_stale/2`'s doc): a shape change's candidates go
+    %% through the same `apply_cap/2` limit and the same skipped/failed outcomes.
+    mark_unverified_findings_stale(ClassNameBin, NotVerifiedOwners),
+    (result_outcome(Result, shape_change, ClassNameBin, shape_change_summary(FieldChanges)))#{
+        announce => CheckedOwners =/= [],
+        log =>
+            {"Shape reload re-check produced findings", #{
+                class => ClassNameBin, field_changes => FieldChanges
+            }}
+    };
+outcome(leaf, Result, #{origin := SuperclassBin}) ->
+    Findings = [F || F <- maps:get(findings, Result), maps:get(changed_class, F) =:= SuperclassBin],
+    origin_outcome(
+        Result#{findings := Findings},
+        SuperclassBin,
+        leaf_change,
+        "Leaf-change reload re-check produced findings",
+        #{superclass => SuperclassBin}
+    );
+outcome(alias, Result, #{origin := AliasNameBin}) ->
+    origin_outcome(
+        Result,
+        AliasNameBin,
+        alias_change,
+        "Alias-change reload re-check produced findings",
+        #{alias => AliasNameBin}
+    ).
+
+%% The leaf and alias kinds: `OriginBin` is both the changed class and the
+%% changed selector of the announcement.
+-spec origin_outcome(beamtalk_recheck:result(), binary(), atom(), string(), map()) -> map().
+origin_outcome(Result, OriginBin, Classification, LogMessage, LogMeta) ->
+    #{
+        checked_owners := CheckedOwners,
+        findings := Findings,
+        not_verified_owners := NotVerifiedOwners
+    } = Result,
+    ReplacedNonEmpty = put_owner_origins_replacing_any(CheckedOwners, OriginBin, Findings),
+    mark_unverified_findings_stale(OriginBin, NotVerifiedOwners),
+    (result_outcome(Result, Classification, OriginBin, OriginBin))#{
+        announce => Findings =/= [] orelse ReplacedNonEmpty,
+        log => {LogMessage, LogMeta}
+    }.
+
+%% The announcement fields every kind takes from the trigger's result.
+-spec result_outcome(beamtalk_recheck:result(), atom(), binary(), binary()) -> map().
+result_outcome(Result, Classification, ChangedClass, ChangedSelector) ->
+    #{
+        checked_owners := CheckedOwners,
+        findings := Findings,
+        checked := Checked,
+        not_checked := NotChecked,
+        cap_note := CapNote
+    } = Result,
+    #{
+        changed_class => ChangedClass,
+        changed_selector => ChangedSelector,
+        classification => Classification,
+        checked => Checked,
+        not_checked => NotChecked,
+        cap_note => CapNote,
+        owners => CheckedOwners,
+        findings => Findings
+    }.
+
+-spec announce(map()) -> ok.
+announce(#{announce := false}) ->
+    ok;
+announce(#{
+    announce := true,
+    log := {LogMessage, LogMeta},
+    changed_class := ChangedClass,
+    changed_selector := ChangedSelector,
+    classification := Classification,
+    checked := Checked,
+    not_checked := NotChecked,
+    cap_note := CapNote,
+    owners := Owners,
+    findings := Findings
+}) ->
+    case Findings of
         [] ->
             ok;
         _ ->
-            case Findings of
-                [] ->
-                    ok;
-                _ ->
-                    ?LOG_INFO(
-                        "Reload re-check produced findings",
-                        #{
-                            class => ClassNameBin,
-                            selector => SelectorBin,
-                            classification => Classification,
-                            callers_checked => Checked,
-                            callers_not_checked => NotChecked,
-                            finding_count => length(Findings),
-                            domain => [beamtalk, runtime]
-                        }
-                    )
-            end,
-            beamtalk_announcements:system_announce('ReloadCheckCompleted', #{
-                changedClass => ClassNameBin,
-                changedSelector => SelectorBin,
-                classification => Classification,
-                checked => Checked,
-                notChecked => NotChecked,
-                capNote => CapNote,
-                checkedOwners => TouchedOwners,
-                findings => Findings
-            }),
-            ok
-    end.
-
+            ?LOG_INFO(
+                LogMessage,
+                LogMeta#{
+                    callers_checked => Checked,
+                    callers_not_checked => NotChecked,
+                    finding_count => length(Findings),
+                    domain => [beamtalk, runtime]
+                }
+            )
+    end,
+    beamtalk_announcements:system_announce('ReloadCheckCompleted', #{
+        changedClass => ChangedClass,
+        changedSelector => ChangedSelector,
+        classification => Classification,
+        checked => Checked,
+        notChecked => NotChecked,
+        capNote => CapNote,
+        checkedOwners => Owners,
+        findings => Findings
+    }),
+    ok.
 %%====================================================================
 %% Shape-change re-check (ADR 0105 Phase 2)
 %%====================================================================
@@ -478,23 +553,16 @@ re-check, never a gate on the install itself.
 prime_shape_capture(Classes) ->
     lists:foreach(
         fun(#{name := Name}) ->
-            try
-                ok = beamtalk_workspace_shape_store:prime(
-                    beamtalk_repl_loader_support:normalize_class_source_key(Name)
-                )
-            catch
-                Class:Reason:Stack ->
-                    ?LOG_WARNING(
-                        "Failed to prime shape-generation store (install proceeding)",
-                        #{
-                            error_class => Class,
-                            reason => Reason,
-                            stack => Stack,
-                            class => Name,
-                            domain => [beamtalk, runtime]
-                        }
+            beamtalk_workspace_best_effort:run(
+                fun() ->
+                    ok = beamtalk_workspace_shape_store:prime(
+                        beamtalk_repl_loader_support:normalize_class_source_key(Name)
                     )
-            end
+                end,
+                ok,
+                "Failed to prime shape-generation store (install proceeding)",
+                #{class => Name}
+            )
         end,
         Classes
     ),
@@ -533,47 +601,39 @@ maybe_trigger_shape_recheck(Classes) ->
 -spec maybe_trigger_shape_recheck_for_class(map()) -> ok.
 maybe_trigger_shape_recheck_for_class(#{name := Name}) ->
     ClassNameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
-    try
-        {Prev, NewGen, DiffResult} = beamtalk_workspace_shape_store:capture(ClassNameBin),
-        {Classification, FieldChanges} = DiffResult,
-        %% ADR 0123 §4 rows 1-4 (BT-3538): joins the field-level diff with
-        %% the previous/new generation's 'shape_version'/'shape_migrations'
-        %% — independent of `Classification`, since a version-only finding
-        %% (bumped-without-migration, version-decreased) can fire with no
-        %% field change at all. Row 5 (instances_suspended) is published
-        %% separately and synchronously from `hot_reload_class/3`, which
-        %% runs before this worker call and needs no shape/version diff.
-        ReloadFindings = beamtalk_shape_diff:reload_findings(
-            ClassNameBin, Prev, NewGen, DiffResult
-        ),
-        publish_reload_findings(ClassNameBin, ReloadFindings),
-        case Classification of
-            no_op ->
-                ok;
-            shape_change ->
-                Result = beamtalk_recheck:trigger_shape(ClassNameBin, FieldChanges),
-                publish_shape_recheck_outcome(ClassNameBin, FieldChanges, Result)
-        end
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Shape re-check trigger failed (reload unaffected)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    class => ClassNameBin,
-                    domain => [beamtalk, runtime]
-                }
+    beamtalk_workspace_best_effort:run(
+        fun() ->
+            {Prev, NewGen, DiffResult} = beamtalk_workspace_shape_store:capture(ClassNameBin),
+            {Classification, FieldChanges} = DiffResult,
+            %% ADR 0123 §4 rows 1-4 (BT-3538): joins the field-level diff with
+            %% the previous/new generation's 'shape_version'/'shape_migrations'
+            %% — independent of `Classification`, since a version-only finding
+            %% (bumped-without-migration, version-decreased) can fire with no
+            %% field change at all. Row 5 (instances_suspended) is published
+            %% separately and synchronously from `hot_reload_class/3`, which
+            %% runs before this worker call and needs no shape/version diff.
+            ReloadFindings = beamtalk_shape_diff:reload_findings(
+                ClassNameBin, Prev, NewGen, DiffResult
             ),
-            ok
-    end.
+            publish_reload_findings(ClassNameBin, ReloadFindings),
+            case Classification of
+                no_op ->
+                    ok;
+                shape_change ->
+                    Result = beamtalk_recheck:trigger_shape(ClassNameBin, FieldChanges),
+                    publish(shape, Result, #{class => ClassNameBin, field_changes => FieldChanges})
+            end
+        end,
+        ok,
+        "Shape re-check trigger failed (reload unaffected)",
+        #{class => ClassNameBin}
+    ).
 
 -doc """
 Publish `Findings` (ADR 0123 §4, BT-3538: `beamtalk_shape_diff:reload_finding()`)
 through the `reload_check` channel's `'ShapeReloadFindingsCompleted'`
 announcement — a genuinely distinct event from `'ReloadCheckCompleted'`
-(`publish_shape_recheck_outcome/3`'s ADR 0105 xref-dependent-caller
+(`publish/3`'s ADR 0105 xref-dependent-caller
 findings), not a repurposing of it: the two finding types have different
 schemas (`class`/`kind`/`fields`/`migrated`/`suspended`/`pids` vs.
 `owner`/`selector`/`classification`/`sites`) and different subjects (this
@@ -582,7 +642,7 @@ the change) — see `beamtalk_ws_handler`'s `'ShapeReloadFindingsCompleted'`
 clause for the wire encoding, and `beamtalk_repl_subscriptions:
 announcement_classes/1` for why it rides the same `reload_check` stream
 without a new subscription. A no-op when `Findings` is empty — unlike
-`publish_shape_recheck_outcome/3`, there is no store-clearing signal to
+`publish/3`, there is no store-clearing signal to
 carry on an empty list (findings here are one-shot advisory notices, not a
 per-owner replaceable snapshot).
 """.
@@ -604,86 +664,6 @@ publish_reload_findings(ClassNameBin, Findings) ->
         findings => Findings
     }),
     ok.
-
--doc """
-Publish a shape re-check's outcome — mirrors `maybe_run_recheck/4`'s
-per-owner `put_owner_origin/3` replacement and `publish_recheck_outcome/5`'s
-`'ReloadCheckCompleted'` broadcast, reusing the exact same findings-store and
-announcement schema so every existing surface (LSP / REPL / workspace UI)
-renders a shape-change finding without new wiring. `changedSelector` has no
-single selector to report for a shape change, so it carries
-`shape_change_summary/1`'s comma-joined list of affected slot names instead
-— still meaningful in the generic "`{changed_class}`>>`{changed_selector}`"
-templates every surface already uses.
-
-The announce fires whenever `CheckedOwners` is non-empty, **not** only when
-`Findings` is — an empty `Findings` with non-empty `CheckedOwners` is exactly
-the "reload-fixes-reload" clearing signal `publish_recheck_outcome/5` already
-relies on: `put_owner_origin/3` above already cleared each checked owner's
-stale shape-change findings from the store, and every surface needs the
-announcement itself to know to drop what it was showing, not just a quiet
-store write nobody hears about. Matching `publish_recheck_outcome/5`'s
-structure exactly (found in review): the `?LOG_INFO` is gated on
-`Findings` (nothing worth logging about a clean re-check), the announce is
-gated on `CheckedOwners` alone.
-""".
--spec publish_shape_recheck_outcome(
-    binary(), [beamtalk_shape_diff:field_change()], beamtalk_recheck:result()
-) ->
-    ok.
-publish_shape_recheck_outcome(ClassNameBin, FieldChanges, Result) ->
-    #{
-        checked_owners := CheckedOwners,
-        findings := Findings,
-        checked := Checked,
-        not_checked := NotChecked,
-        cap_note := CapNote,
-        not_verified_owners := NotVerifiedOwners
-    } = Result,
-    lists:foreach(
-        fun(OwnerBin) ->
-            OwnerFindings = [F || F <- Findings, maps:get(owner, F) =:= OwnerBin],
-            findings_store_put_owner_origin(OwnerBin, ClassNameBin, OwnerFindings)
-        end,
-        CheckedOwners
-    ),
-    %% Same not-verified staleness marking as
-    %% `maybe_run_recheck/4` (see `mark_unverified_findings_stale/2`'s doc) —
-    %% a shape change's candidates go through the same `apply_cap/2` limit
-    %% and the same `recheck_owner_for_shape/4` skipped/failed outcomes.
-    mark_unverified_findings_stale(ClassNameBin, NotVerifiedOwners),
-    case CheckedOwners of
-        [] ->
-            ok;
-        _ ->
-            case Findings of
-                [] ->
-                    ok;
-                _ ->
-                    ?LOG_INFO(
-                        "Shape reload re-check produced findings",
-                        #{
-                            class => ClassNameBin,
-                            field_changes => FieldChanges,
-                            callers_checked => Checked,
-                            callers_not_checked => NotChecked,
-                            finding_count => length(Findings),
-                            domain => [beamtalk, runtime]
-                        }
-                    )
-            end,
-            beamtalk_announcements:system_announce('ReloadCheckCompleted', #{
-                changedClass => ClassNameBin,
-                changedSelector => shape_change_summary(FieldChanges),
-                classification => shape_change,
-                checked => Checked,
-                notChecked => NotChecked,
-                capNote => CapNote,
-                checkedOwners => CheckedOwners,
-                findings => Findings
-            }),
-            ok
-    end.
 
 %% ── ADR 0107 Phase A: leaf-change re-check ────────────────────
 
@@ -734,25 +714,18 @@ rather than trusting its own caller to catch anything.
 """.
 -spec superclasses_losing_leaf_status([map()]) -> [binary()].
 superclasses_losing_leaf_status(Classes) ->
-    try
-        SuperclassNames = lists:usort([
-            unicode:characters_to_binary(Super)
-         || #{superclass := Super} <- Classes, Super =/= undefined
-        ]),
-        lists:filter(fun was_leaf_class/1, SuperclassNames)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Leaf-change detection failed (install proceeding)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            []
-    end.
+    beamtalk_workspace_best_effort:run(
+        fun() ->
+            SuperclassNames = lists:usort([
+                unicode:characters_to_binary(Super)
+             || #{superclass := Super} <- Classes, Super =/= undefined
+            ]),
+            lists:filter(fun was_leaf_class/1, SuperclassNames)
+        end,
+        [],
+        "Leaf-change detection failed (install proceeding)",
+        #{}
+    ).
 
 -doc """
 Was `SuperclassBin` a leaf class (zero direct subclasses) at the moment
@@ -804,7 +777,7 @@ whole-image sweep covering every superclass in `Superclasses` (never raises
 N superclasses transition in the same reload was wasteful: every sweep
 would recompile the identical candidate set against the identical,
 already-updated hierarchy). Publishing still happens once per superclass
-(`publish_leaf_change_recheck_outcome/2` filters the shared result's
+(`publish/3` filters the shared result's
 findings down to just the ones attributed to its own superclass), preserving
 the existing one-`'ReloadCheckCompleted'`-announcement-per-superclass
 contract every consumer already relies on — each publish call is
@@ -817,38 +790,26 @@ maybe_trigger_leaf_change_recheck([]) ->
 maybe_trigger_leaf_change_recheck(Superclasses) ->
     Result = beamtalk_recheck:trigger_leaf_change(Superclasses),
     lists:foreach(
-        fun(SuperclassBin) -> publish_leaf_change_recheck_outcome_safe(SuperclassBin, Result) end,
+        fun(SuperclassBin) ->
+            beamtalk_workspace_best_effort:run(
+                fun() -> publish(leaf, Result, #{origin => SuperclassBin}) end,
+                ok,
+                "Leaf-change re-check publish failed (reload unaffected)",
+                #{superclass => SuperclassBin}
+            )
+        end,
         Superclasses
     ),
     ok.
-
--spec publish_leaf_change_recheck_outcome_safe(binary(), beamtalk_recheck:result()) -> ok.
-publish_leaf_change_recheck_outcome_safe(SuperclassBin, Result) ->
-    try
-        publish_leaf_change_recheck_outcome(SuperclassBin, Result)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Leaf-change re-check publish failed (reload unaffected)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    superclass => SuperclassBin,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            ok
-    end.
 
 %% Write each checked owner's slice of `Findings` to its
 %% `{OwnerBin, OriginBin}` origin bucket, returning `true` when at least one
 %% of those writes replaced a *previously non-empty* bucket — i.e. when this
 %% re-check actually cleared or superseded something a surface may still be
-%% displaying. Shared by `publish_leaf_change_recheck_outcome/2` and
-%% `publish_alias_change_recheck_outcome/2`, whose announce gates both need
+%% displaying. Shared by the `leaf` and `alias` kinds of
+%% `publish/3`, whose announce gates both need
 %% that signal (see their docs for why "did we displace anything" is the
-%% right gate for them, where `publish_shape_recheck_outcome/3`'s "were any
+%% right gate for them, where `publish/3`'s "were any
 %% owners checked" is right for its own capped, xref-derived candidate set).
 %%
 %% Deliberately *not* narrowed to "cleared to empty" (PR #3116 review): the
@@ -873,106 +834,6 @@ put_owner_origins_replacing_any(CheckedOwners, OriginBin, Findings) ->
         false,
         CheckedOwners
     ).
-
--doc """
-Publish a leaf-change re-check's outcome for `SuperclassBin` — mirrors
-`publish_shape_recheck_outcome/3`'s store-write/announce shape, reusing the
-exact same findings-store and `'ReloadCheckCompleted'` announcement schema
-so every existing surface renders a leaf-change finding without new wiring.
-`changedSelector` carries `SuperclassBin` itself (there is no single call
-site selector this is "about" — same reasoning `finding()`'s doc already
-gives for `shape_change`).
-
-`Result` may be a *shared* outcome covering several
-superclasses at once (`maybe_trigger_leaf_change_recheck/1`'s batched
-sweep) — `Findings` is filtered down to just the ones whose own
-`changed_class` is `SuperclassBin` before anything else runs, so a finding
-attributed to a sibling superclass in the same batch never leaks into this
-superclass's findings-store origin or announcement. `CheckedOwners`/
-`Checked`/`NotChecked`/`CapNote` are **not** filtered — they describe the
-one shared diagnostics sweep itself (identical for every superclass in the
-batch, since it is literally the same round trip), matching exactly what an
-unbatched single-superclass sweep would have reported for this superclass
-alone.
-
-The announce fires when this re-check has something for a surface to act
-on: either it produced `Findings`, or its store writes displaced a
-previously non-empty `{Owner, SuperclassBin}` origin bucket that a surface
-may still be displaying (`ReplacedNonEmpty` —
-`findings_store_put_owner_origin/3` hands back each previous bucket, so
-this costs no extra store round trip).
-
-Deliberately **not** `publish_shape_recheck_outcome/3`'s "announce whenever
-`CheckedOwners` is non-empty" gate (PR #2965 review, which suggested
-mirroring it): that gate is proportionate for a shape re-check, whose
-`checked_owners` is a *capped, xref-derived* set of that change's actual
-dependents — non-empty there genuinely means "we checked this change's
-dependents". A leaf-change sweep's candidate set is the **entire live
-image** (`beamtalk_recheck:do_trigger_leaf_change/1` reads
-`beamtalk_workspace_meta:all_class_sources/0`, uncapped — see
-`trigger_leaf_change/1`'s doc for why there is no xref candidate set to
-scope it), so `CheckedOwners =/= []` degenerates to "some class exists" and
-would broadcast a whole-image `checkedOwners` list to every subscriber on
-every first-subclass event, the overwhelming majority of which find and
-clear nothing. Gating on the clearing signal itself keeps the review's fix
-(a cleared finding always reaches the surface displaying it) without that
-amplification.
-
-A superclass cannot *regain* leaf status through this path (losing leaf
-status is monotonic short of `removeFromSystem`), so there is no
-"reload fixes reload" case symmetrical to a method/shape edit — but the
-clean-sweep write can still clear a bucket an *earlier* re-check of the
-same class left behind, since method/shape re-checks of `SuperclassBin`
-write under the exact same `{Owner, ChangedClass}` key this sweep replaces.
-The `?LOG_INFO` stays gated on `Findings` alone (nothing worth logging
-about a re-check that only cleared).
-""".
--spec publish_leaf_change_recheck_outcome(binary(), beamtalk_recheck:result()) -> ok.
-publish_leaf_change_recheck_outcome(SuperclassBin, Result) ->
-    #{
-        checked_owners := CheckedOwners,
-        findings := AllFindings,
-        checked := Checked,
-        not_checked := NotChecked,
-        cap_note := CapNote,
-        not_verified_owners := NotVerifiedOwners
-    } = Result,
-    Findings = [F || F <- AllFindings, maps:get(changed_class, F) =:= SuperclassBin],
-    ReplacedNonEmpty = put_owner_origins_replacing_any(
-        CheckedOwners, SuperclassBin, Findings
-    ),
-    mark_unverified_findings_stale(SuperclassBin, NotVerifiedOwners),
-    case Findings =/= [] orelse ReplacedNonEmpty of
-        false ->
-            ok;
-        true ->
-            case Findings of
-                [] ->
-                    ok;
-                _ ->
-                    ?LOG_INFO(
-                        "Leaf-change reload re-check produced findings",
-                        #{
-                            superclass => SuperclassBin,
-                            callers_checked => Checked,
-                            callers_not_checked => NotChecked,
-                            finding_count => length(Findings),
-                            domain => [beamtalk, runtime]
-                        }
-                    )
-            end,
-            beamtalk_announcements:system_announce('ReloadCheckCompleted', #{
-                changedClass => SuperclassBin,
-                changedSelector => SuperclassBin,
-                classification => leaf_change,
-                checked => Checked,
-                notChecked => NotChecked,
-                capNote => CapNote,
-                checkedOwners => CheckedOwners,
-                findings => Findings
-            }),
-            ok
-    end.
 
 %% ── ADR 0108 hot-reload re-check trigger: alias-change re-check ──
 
@@ -1015,97 +876,12 @@ maybe_trigger_alias_change_recheck([]) ->
     ok;
 maybe_trigger_alias_change_recheck([PrimaryAliasBin | _] = AliasNameBins) ->
     Result = beamtalk_recheck:trigger_alias_change(AliasNameBins),
-    publish_alias_change_recheck_outcome_safe(PrimaryAliasBin, Result),
-    ok.
-
--spec publish_alias_change_recheck_outcome_safe(binary(), beamtalk_recheck:result()) -> ok.
-publish_alias_change_recheck_outcome_safe(AliasNameBin, Result) ->
-    try
-        publish_alias_change_recheck_outcome(AliasNameBin, Result)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Alias-change re-check publish failed (redefinition unaffected)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    alias => AliasNameBin,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            ok
-    end.
-
--doc """
-Publish an alias-change re-check's outcome for `AliasNameBin` — mirrors
-`publish_leaf_change_recheck_outcome/2`'s store-write/announce shape,
-reusing the exact same findings-store and `'ReloadCheckCompleted'`
-announcement schema so every existing surface renders an alias-change
-finding without new wiring. `changedSelector` carries `AliasNameBin` itself
-(there is no single call-site selector this is "about" — same reasoning
-`finding()`'s doc already gives for `shape_change`/`leaf_change`).
-
-Announce is gated on "produced findings **or** cleared something", matching
-`publish_leaf_change_recheck_outcome/2` (see its doc for why that is the
-right gate here and `publish_shape_recheck_outcome/3`'s `CheckedOwners`
-gate is the right one there). This path needs the clearing half more
-directly than the leaf one does: unlike a leaf-status transition, an alias
-redefinition is *repeatable*, so "redefinition fixes redefinition" is a
-first-class scenario — a dependent flagged by one redefinition and
-re-checked clean by the next has its store entry cleared by the
-unconditional `put_owner_origin(Owner, AliasNameBin, [])` write above, and
-a surface needs the announcement itself to know to drop what it was
-showing, not just a quiet store write nobody hears about (PR #2965 review).
-A redefinition that changes nothing anyone was flagged for stays silent, as
-before. The `?LOG_INFO` stays gated on `Findings` alone (nothing worth
-logging about a re-check that only cleared).
-""".
--spec publish_alias_change_recheck_outcome(binary(), beamtalk_recheck:result()) -> ok.
-publish_alias_change_recheck_outcome(AliasNameBin, Result) ->
-    #{
-        checked_owners := CheckedOwners,
-        findings := Findings,
-        checked := Checked,
-        not_checked := NotChecked,
-        cap_note := CapNote,
-        not_verified_owners := NotVerifiedOwners
-    } = Result,
-    ReplacedNonEmpty = put_owner_origins_replacing_any(
-        CheckedOwners, AliasNameBin, Findings
-    ),
-    mark_unverified_findings_stale(AliasNameBin, NotVerifiedOwners),
-    case Findings =/= [] orelse ReplacedNonEmpty of
-        false ->
-            ok;
-        true ->
-            case Findings of
-                [] ->
-                    ok;
-                _ ->
-                    ?LOG_INFO(
-                        "Alias-change reload re-check produced findings",
-                        #{
-                            alias => AliasNameBin,
-                            callers_checked => Checked,
-                            callers_not_checked => NotChecked,
-                            finding_count => length(Findings),
-                            domain => [beamtalk, runtime]
-                        }
-                    )
-            end,
-            beamtalk_announcements:system_announce('ReloadCheckCompleted', #{
-                changedClass => AliasNameBin,
-                changedSelector => AliasNameBin,
-                classification => alias_change,
-                checked => Checked,
-                notChecked => NotChecked,
-                capNote => CapNote,
-                checkedOwners => CheckedOwners,
-                findings => Findings
-            }),
-            ok
-    end.
+    beamtalk_workspace_best_effort:run(
+        fun() -> publish(alias, Result, #{origin => PrimaryAliasBin}) end,
+        ok,
+        "Alias-change re-check publish failed (redefinition unaffected)",
+        #{alias => PrimaryAliasBin}
+    ).
 
 -doc """
 A comma-joined, de-duplicated list of every changed slot's name, e.g.

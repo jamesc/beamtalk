@@ -755,8 +755,8 @@ mod tests {
         // string-literal selector may be declared with either.
         for sel in STRING_ARG_SELECTORS {
             assert!(
-                takes(sel, None, "String") || takes(sel, None, "Binary"),
-                "no stdlib `{sel}` takes a String or a Binary"
+                takes(sel, Some("String"), "String") || takes(sel, Some("String"), "Binary"),
+                "`String` declares no `{sel}` taking a String or a Binary"
             );
         }
         // The type-aware selectors are declared `Object` in the stdlib (they are

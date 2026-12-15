@@ -3999,7 +3999,7 @@
       {
         "selector": "**",
         "signature": "** other",
-        "doc": "Raise the receiver to a power. Same as `raisedTo:`; always answers a\nFloat, never a truncated value. A negative base with a fractional\nexponent raises a structured error.\n\n## Examples\n```beamtalk\n2.5 ** 2      // => 6.25\n6.25 ** 0.5   // => 2.5\n```\nunchecked(other): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
+        "doc": "Raise the receiver to a power. Same as `raisedTo:`; always answers a\nFloat, never a truncated value. A negative base with a fractional\nexponent raises a structured error.\n\n## Examples\n```beamtalk\n2.5 ** 2      // => 6.25\n6.25 ** 0.5   // => 2.5\n```"
       },
       {
         "selector": "=:=",
@@ -4194,7 +4194,7 @@
       {
         "selector": "raisedTo:",
         "signature": "raisedTo: exponent",
-        "doc": "Raise the receiver to the power of `exponent`.\n\n## Examples\n```beamtalk\n2.0 raisedTo: 10     // => 1024.0\n```\nunchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
+        "doc": "Raise the receiver to the power of `exponent`.\n\n## Examples\n```beamtalk\n2.0 raisedTo: 10     // => 1024.0\n```"
       },
       {
         "selector": "pi",
@@ -4459,7 +4459,7 @@
       {
         "selector": "**",
         "signature": "** other",
-        "doc": "Raise the receiver to a power. Same as `raisedTo:`.\n\nAnswers an Integer when the exponent is a non-negative Integer, and a\nFloat otherwise (a negative or Float exponent), never a truncated value.\nA negative base with a fractional exponent raises a structured error.\n\n## Examples\n```beamtalk\n2 ** 10       // => 1024\n3 ** 3        // => 27\n2 ** -1       // => 0.5\n4 ** 0.5      // => 2.0\n```\nunchecked(other): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
+        "doc": "Raise the receiver to a power. Same as `raisedTo:`.\n\nAnswers an Integer when the exponent is a non-negative Integer, and a\nFloat otherwise (a negative or Float exponent), never a truncated value.\nA negative base with a fractional exponent raises a structured error.\n\n## Examples\n```beamtalk\n2 ** 10       // => 1024\n3 ** 3        // => 27\n2 ** -1       // => 0.5\n4 ** 0.5      // => 2.0\n```"
       },
       {
         "selector": "=:=",
@@ -4559,22 +4559,22 @@
       {
         "selector": "to:do:",
         "signature": "to: end do: block",
-        "doc": "Iterate from the receiver to `end`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 3 do: [:i | Transcript show: i]\n```\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both\nthe pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).\nunchecked(block): its hand-written behaviour is kept until the Integer/Float wording pass (BT-6212): Interval `do:` forwards its block here, and the error must name the selector the caller sent."
+        "doc": "Iterate from the receiver to `end`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 3 do: [:i | Transcript show: i]\n```\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both\nthe pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and the limit check is `isKindOf: Number`, shared with the inlined counted loop (`counted_loops.rs`), which has no callee to guard; both raise one pinned message (`counted_loop_nil_limit_test.bt`)."
       },
       {
         "selector": "to:by:do:",
         "signature": "to: end by: step do: block",
-        "doc": "Iterate from the receiver to `end` by `step`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 10 by: 3 do: [:i | Transcript show: i]\n```\n\nA step of 0 (or 0.0) raises, and a step or limit that is not a number raises a\n`TypeError`. A literal block that writes an outer local is inlined\nby the compiler as a counted loop; that path raises the same error (BT-5098).\n\nThe step may be any Number: `1 to: 2 by: 0.5 do:` passes 1, 1.5 and 2.0,\nso the block is declared `Block(Number, Object)` (BT-5216). The type\nchecker narrows the parameter to `Integer` when the start and the step\nare both statically `Integer` (BT-5246).\n`to:by:` (which builds an `Interval`) takes an Integer step only.\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`\non both the pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).\nunchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).\nunchecked(block): its hand-written behaviour is kept until the Integer/Float wording pass (BT-6212): Interval `do:` forwards its block here, and the error must name the selector the caller sent."
+        "doc": "Iterate from the receiver to `end` by `step`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 10 by: 3 do: [:i | Transcript show: i]\n```\n\nA step of 0 (or 0.0) raises, and a step or limit that is not a number raises a\n`TypeError`. A literal block that writes an outer local is inlined\nby the compiler as a counted loop; that path raises the same error (BT-5098).\n\nThe step may be any Number: `1 to: 2 by: 0.5 do:` passes 1, 1.5 and 2.0,\nso the block is declared `Block(Number, Object)` (BT-5216). The type\nchecker narrows the parameter to `Integer` when the start and the step\nare both statically `Integer` (BT-5246).\n`to:by:` (which builds an `Interval`) takes an Integer step only.\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`\non both the pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and the limit check is `isKindOf: Number`, shared with the inlined counted loop (`counted_loops.rs`), which has no callee to guard; both raise one pinned message (`counted_loop_nil_limit_test.bt`).\nunchecked(step): the same shared `isKindOf: Number` check as the limit; the inlined counted loop emits its own copy and the two are pinned equal."
       },
       {
         "selector": "to:",
         "signature": "to: stop",
-        "doc": "Return an Interval from the receiver to `stop` with step 1.\n\nAn `Interval` holds integers only, so a `stop` that is not an Integer\n(`1 to: 2.5`) raises a `TypeError` (\"Interval limit must be an Integer\");\n`to:do:` still accepts any Number limit (BT-5245).\n\n## Examples\n```beamtalk\n1 to: 10   // => (1 to: 10)\n```\nunchecked(stop): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
+        "doc": "Return an Interval from the receiver to `stop` with step 1.\n\nAn `Interval` holds integers only, so a `stop` that is not an Integer\n(`1 to: 2.5`) raises a `TypeError` (`Argument 1 of 'to:' on Integer expects Integer, got Float`);\n`to:do:` still accepts any Number limit (BT-5245).\n\n## Examples\n```beamtalk\n1 to: 10   // => (1 to: 10)\n```"
       },
       {
         "selector": "to:by:",
         "signature": "to: stop by: step",
-        "doc": "Return an Interval from the receiver to `stop` with the given step.\n\nRaises an error if `step` is zero. An `Interval` holds integers only, so\na step that is not an Integer (`1 to: 2 by: 0.5`) raises a `TypeError`;\nuse `to:by:do:` to loop with a Float step (BT-5217). A `stop` that is not\nan Integer raises a `TypeError` too (\"Interval limit must be an Integer\",\nBT-5245).\n\n## Examples\n```beamtalk\n1 to: 10 by: 2   // => (1 to: 10 by: 2)\n```\nunchecked(stop): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5).\nunchecked(step): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
+        "doc": "Return an Interval from the receiver to `stop` with the given step.\n\nRaises an error if `step` is zero. An `Interval` holds integers only, so\na step that is not an Integer (`1 to: 2 by: 0.5`) raises a `TypeError`;\nuse `to:by:do:` to loop with a Float step (BT-5217). A `stop` that is not\nan Integer raises a `TypeError` too (\"Argument 1 of 'to:by:' on Integer\nexpects Integer, got Float\", BT-5245, ADR 0160).\n\n## Examples\n```beamtalk\n1 to: 10 by: 2   // => (1 to: 10 by: 2)\n```"
       },
       {
         "selector": "asFloat",
@@ -4689,7 +4689,7 @@
       {
         "selector": "raisedTo:",
         "signature": "raisedTo: exponent",
-        "doc": "Raise the receiver to the power of `exponent`.\n\nReturns Integer when the exponent is a non-negative Integer,\nFloat otherwise (negative or Float exponent).\n\n## Examples\n```beamtalk\n2 raisedTo: 10    // => 1024\n2 raisedTo: -1    // => 0.5\n```\nunchecked(exponent): its hand-written check keeps its wording until the Integer/Float wording pass (BT-6212, ADR 0160 decision 10 step 5)."
+        "doc": "Raise the receiver to the power of `exponent`.\n\nReturns Integer when the exponent is a non-negative Integer,\nFloat otherwise (negative or Float exponent).\n\n## Examples\n```beamtalk\n2 raisedTo: 10    // => 1024\n2 raisedTo: -1    // => 0.5\n```"
       },
       {
         "selector": "parse:radix:",
@@ -4704,7 +4704,7 @@
   {
     "name": "Interval",
     "superclass": "Collection",
-    "doc": "Interval — An arithmetic sequence of integers.\n\nIntervals represent a range of integers without materialising a list.\nThey are immutable value objects backed by three integers: from, to, step.\n\nThe step must be an Integer: `1 to: 2 by: 0.5` raises a `TypeError`\n(\"Interval step must be an Integer\"). To loop with a Float step, use\n`to:by:do:`, which takes any Number step (BT-5217). The limit must be an\nInteger too: `1 to: 2.5` raises a `TypeError` (\"Interval limit must be an\nInteger\", BT-5245); `to:do:` still accepts any Number limit.\n\nUse `to:` or `to:by:` on any Integer to create an interval:\n```beamtalk\n1 to: 10            // => (1 to: 10)\n1 to: 10 by: 2     // => (1 to: 10 by: 2)\n(1 to: 10) size    // => 10\n```",
+    "doc": "Interval — An arithmetic sequence of integers.\n\nIntervals represent a range of integers without materialising a list.\nThey are immutable value objects backed by three integers: from, to, step.\n\nThe step must be an Integer: `1 to: 2 by: 0.5` raises a `TypeError`\n(`Argument 2 of 'to:by:' on Integer expects Integer, got Float`). To loop\nwith a Float step, use `to:by:do:`, which takes any Number step (BT-5217).\nThe limit must be an Integer too: `1 to: 2.5` raises a `TypeError`\n(`Argument 1 of 'to:' on Integer expects Integer, got Float`, BT-5245);\n`to:do:` still accepts any Number limit.\n\nUse `to:` or `to:by:` on any Integer to create an interval:\n```beamtalk\n1 to: 10            // => (1 to: 10)\n1 to: 10 by: 2     // => (1 to: 10 by: 2)\n(1 to: 10) size    // => 10\n```",
     "methods": [
       "size",
       "do:",

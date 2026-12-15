@@ -17,7 +17,7 @@ Shared leaf helpers for the system-browser ops: argument/not-found error builder
     atom_or_null/1,
     not_found_error/2,
     safe_bool/1,
-    safe_class_call/2
+    safe_class_read/1
 ]).
 
 -spec atom_or_null(atom() | none) -> binary() | null.
@@ -32,12 +32,14 @@ safe_bool(F) ->
         _:_ -> false
     end.
 
-%% Reflection gen_server call with the same defensive guards list-classes uses —
-%% a dead / slow class object never crashes a browse.
--spec safe_class_call(pid(), term()) -> term().
-safe_class_call(Pid, Call) ->
+%% A class reflection read (ADR 0158: answered from the class row, falling back
+%% to the class process only for an unpublished class or a remote pid) with the same
+%% defensive guards list-classes uses — a dead / slow class object never crashes a
+%% browse.
+-spec safe_class_read(fun(() -> term())) -> term().
+safe_class_read(Read) ->
     try
-        gen_server:call(Pid, Call, 5000)
+        Read()
     catch
         exit:{noproc, _} -> undefined;
         exit:{timeout, _} -> undefined;

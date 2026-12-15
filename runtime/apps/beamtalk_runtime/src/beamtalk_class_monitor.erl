@@ -20,11 +20,16 @@ module's `__beamtalk_meta/0` — without waiting for the next message send
 `beamtalk_class_dispatch:class_send_with_recovery/3`).
 
 A per-class restart budget (`max_restarts` within `window_ms`) stops a
-crash-looping class from restarting forever: once exhausted, the class is
-dropped with a `?LOG_ERROR` and stays down until something sends to it (lazy
-recovery) or it is re-registered. The budget is per class, so one bad class
-never affects the others — the failure-isolation property a shared
-supervisor restart-intensity counter cannot provide.
+crash-looping class from restarting forever: once exhausted, the monitor gives
+up on the class with a `?LOG_ERROR` and does not restart it again eagerly. The
+budget defaults to `beamtalk_class_restart_limit:limit/0`, the one limit every
+restart path shares (BT-6250), so a later send or lookup that recovers the class
+(`beamtalk_class_registry:recover_class/1`) is held to the same limit: while it
+is spent the class stays down and the caller gets a restart-limit error, not
+"no such class"; once the window passes, the next send or lookup restarts it.
+The budget is per class, so one bad class never affects the others — the
+failure-isolation property a shared supervisor restart-intensity counter cannot
+provide.
 
 Normal exits (`normal`, `shutdown`, `{shutdown, _}`) are deliberate stops —
 `removeFromSystem` uses `gen_server:stop/1` — and are never restarted.
@@ -43,9 +48,6 @@ sends no `'DOWN'`, so `init/1` erases every class's static call keys
 -export([start_link/0, start_link/1, watch/2, unwatch/1]).
 %% gen_server callbacks
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
-
--define(DEFAULT_MAX_RESTARTS, 3).
--define(DEFAULT_WINDOW_MS, 30000).
 
 -record(state, {
     max_restarts :: pos_integer(),
@@ -145,9 +147,10 @@ unwatch(ClassName) ->
 
 init(Opts) ->
     beamtalk_logging_config:set_domain(runtime),
+    {DefaultMax, DefaultWindow} = beamtalk_class_restart_limit:limit(),
     State0 = #state{
-        max_restarts = maps:get(max_restarts, Opts, ?DEFAULT_MAX_RESTARTS),
-        window_ms = maps:get(window_ms, Opts, ?DEFAULT_WINDOW_MS)
+        max_restarts = maps:get(max_restarts, Opts, DefaultMax),
+        window_ms = maps:get(window_ms, Opts, DefaultWindow)
     },
     %% If this monitor crashed and was restarted by beamtalk_runtime_sup, the
     %% surviving class processes are no longer watched — re-adopt them from

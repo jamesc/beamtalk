@@ -27,6 +27,7 @@ is pinned by a golden test instead — see `beamtalk_compiler_port_tests.erl`.
     to_existing_atom/1,
     unwrap/1,
     unwrap_or_raise/4,
+    unwrap_or_raise_arg/5,
     unwrap_or_raise_message/4,
     utf8_prefix/2
 ]).
@@ -99,6 +100,24 @@ unwrap_or_raise(Value, Class, Selector, Hint) ->
     case unwrap(Value) of
         {ok, Bin} -> Bin;
         error -> beamtalk_error:raise_type_error(Class, Selector, Hint)
+    end.
+
+-doc """
+As `unwrap_or_raise/4`, but a non-text `Value` raises the one ADR 0160
+`type_error` (`Argument N of 'sel' on Class expects String | Binary, got X`).
+
+For a text parameter declared `String | Binary`, which has no generated guard
+(a union), so this is its one check. `Class` is the receiver's class (`'Uuid
+class'` on the class side) and `Selector` the one the user called.
+""".
+-spec unwrap_or_raise_arg(term(), atom(), atom(), pos_integer(), atom()) ->
+    binary() | no_return().
+unwrap_or_raise_arg(Value, Class, Selector, N, ParamName) ->
+    case unwrap(Value) of
+        {ok, Bin} ->
+            Bin;
+        error ->
+            beamtalk_error:raise_arg_type(Class, Selector, N, ParamName, 'String | Binary', Value)
     end.
 
 -doc """

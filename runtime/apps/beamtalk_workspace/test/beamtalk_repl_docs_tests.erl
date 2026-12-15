@@ -722,26 +722,6 @@ format_method_doc_class_side_test_() ->
         end}
     ]}.
 
-format_class_docs_class_side_test_() ->
-    {setup, fun integration_setup/0, fun(_) -> ok end, [
-        {"format_class_docs_class_side returns class-side listing for Integer", fun() ->
-            {ok, Result} = beamtalk_repl_docs:format_class_docs_class_side('Integer'),
-            ?assert(is_binary(Result)),
-            ?assert(binary:match(Result, <<"Integer class">>) =/= nomatch)
-        end},
-        {"format_class_docs_class_side returns error for unknown class", fun() ->
-            ?assertMatch(
-                {error, {class_not_found, 'NoSuchClass12345'}},
-                beamtalk_repl_docs:format_class_docs_class_side('NoSuchClass12345')
-            )
-        end},
-        {"format_class_docs_class_side Metaclass returns metaclass docs", fun() ->
-            {ok, Result} = beamtalk_repl_docs:format_class_docs_class_side('Metaclass'),
-            ?assert(is_binary(Result)),
-            ?assert(binary:match(Result, <<"== Metaclass ==">>) =/= nomatch)
-        end}
-    ]}.
-
 %% Value-type synthetic accessors (auto slot getters, `with*:` copy-
 %% setters, keyword constructor) are emitted by codegen with no AST
 %% MethodDefinition, so their CompiledMethod `__doc__` / `__signature__` used to

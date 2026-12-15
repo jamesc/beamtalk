@@ -282,7 +282,7 @@ adding_an_unrelated_field_with_no_stale_dependents_still_announces_test_() ->
 %% End-to-end: a skipped (no live source) shape-change candidate gets its
 %% pre-existing finding marked stale — the shape-path counterpart
 %% of `beamtalk_repl_loader_recheck_tests:skipped_candidate_with_existing_finding_gets_marked_stale_test_`.
-%% `do_trigger_shape/2` and `publish_shape_recheck_outcome/3` share
+%% `do_trigger_shape/2` and `publish/3` share
 %% `not_verified_owners/2` and `mark_unverified_findings_stale/2` with the
 %% instance-selector path, but nothing in this module exercised the
 %% skipped/no-live-source outcome specifically until now.
@@ -388,7 +388,7 @@ skipped_candidate_shape_change_marks_existing_finding_stale_test_() ->
                 %% queue (`maybe_trigger_shape_recheck_for_class/1`'s
                 %% doc). Unlike the sibling tests above, this scenario's
                 %% only candidate is `skipped`, so `CheckedOwners` stays
-                %% empty and `publish_shape_recheck_outcome/3` never
+                %% empty and `publish/3` never
                 %% broadcasts a `'ReloadCheckCompleted'` announcement
                 %% (gated on `CheckedOwners` being non-empty — see that
                 %% function's doc) even though the unconditional

@@ -23,6 +23,7 @@ executor_test_() ->
     {foreach, fun start/0, fun stop/1, [
         fun key_normalises_atoms_binaries_and_strings/1,
         fun an_edit_runs_in_an_install_job/1,
+        fun keys_are_normalised_and_wait_defaults_to_infinity/1,
         fun edits_run_one_at_a_time_in_submission_order/1,
         fun a_raise_comes_back_unchanged/1,
         fun a_killed_job_is_reported_and_the_queue_goes_on/1,
@@ -71,15 +72,33 @@ key_normalises_atoms_binaries_and_strings(_) ->
 an_edit_runs_in_an_install_job(_) ->
     fun() ->
         Caller = self(),
-        {ok, {Pid, InJob, Ctx}} = beamtalk_workspace_edit_executor:run(
+        {ok, {Pid, InJob}} = beamtalk_workspace_edit_executor:run(
             #{keys => ["Foo", 'Bar', <<"Foo">>]},
-            fun(Ctx) -> {self(), beamtalk_workspace_install_job:in_job(), Ctx} end
+            fun() -> {self(), beamtalk_workspace_install_job:in_job()} end
         ),
         ?assertNotEqual(Caller, Pid),
-        ?assert(InJob),
-        %% Keys are normalised and de-duplicated; `wait` is filled in.
-        ?assertEqual([<<"Bar">>, <<"Foo">>], maps:get(keys, Ctx)),
-        ?assertEqual(infinity, maps:get(wait, Ctx))
+        ?assert(InJob)
+    end.
+
+%% What the edit's context held, seen from outside now that the body is not
+%% handed it: keys are normalised and de-duplicated (the refusal names the first,
+%% in order), and `wait` is `infinity` unless set (an edit queues behind a busy
+%% executor instead of being refused).
+keys_are_normalised_and_wait_defaults_to_infinity(_) ->
+    fun() ->
+        Test = self(),
+        Running = submit_async(Test, blocker(Test, running)),
+        RunningJob = await_started(running),
+        {error, Error} = beamtalk_workspace_edit_executor:run(
+            #{keys => ["Foo", 'Bar', <<"Foo">>], wait => no_wait}, marker(Test, refused)
+        ),
+        ?assertNotEqual(nomatch, string:find(message_text(Error), "Bar")),
+        ?assertEqual(nomatch, string:find(message_text(Error), "Foo")),
+        Waiting = submit_async(Test, marker(Test, queued)),
+        ok = wait_queued(1),
+        RunningJob ! release,
+        ?assertEqual({ok, running}, await_result(Running)),
+        ?assertEqual({ok, queued}, await_result(Waiting))
     end.
 
 edits_run_one_at_a_time_in_submission_order(_) ->
@@ -106,11 +125,11 @@ a_raise_comes_back_unchanged(_) ->
     fun() ->
         ?assertError(
             boom,
-            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) -> erlang:error(boom) end)
+            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun() -> erlang:error(boom) end)
         ),
         %% The executor is free again.
         ?assertEqual(
-            {ok, ok}, beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) -> ok end)
+            {ok, ok}, beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun() -> ok end)
         )
     end.
 
@@ -142,7 +161,7 @@ a_dead_submitters_unstarted_edit_is_dropped(_) ->
         ok = refute_started(dropped),
         ?assertEqual(
             {ok, again},
-            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) -> again end)
+            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun() -> again end)
         )
     end.
 
@@ -165,10 +184,10 @@ no_wait_is_refused_while_busy_and_runs_when_idle(_) ->
     fun() ->
         Test = self(),
         NoWait = #{keys => [<<"Foo">>], wait => no_wait},
-        ?assertEqual({ok, idle}, beamtalk_workspace_edit_executor:run(NoWait, fun(_) -> idle end)),
+        ?assertEqual({ok, idle}, beamtalk_workspace_edit_executor:run(NoWait, fun() -> idle end)),
         Running = submit_async(Test, blocker(Test, running)),
         RunningJob = await_started(running),
-        {error, Error} = beamtalk_workspace_edit_executor:run(NoWait, fun(_) ->
+        {error, Error} = beamtalk_workspace_edit_executor:run(NoWait, fun() ->
             Test ! {started, refused, self()},
             ran
         end),
@@ -196,16 +215,16 @@ a_deadline_removes_the_edit_from_the_queue(_) ->
         ?assertEqual(
             {ok, fine},
             beamtalk_workspace_edit_executor:run(
-                #{keys => [<<"Foo">>], wait => {deadline, 5000}}, fun(_) -> fine end
+                #{keys => [<<"Foo">>], wait => {deadline, 5000}}, fun() -> fine end
             )
         )
     end.
 
 a_nested_edit_runs_inline(_) ->
     fun() ->
-        {ok, {Outer, Inner}} = beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) ->
+        {ok, {Outer, Inner}} = beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun() ->
             {ok, InnerPid} = beamtalk_workspace_edit_executor:run(
-                edit([<<"Bar">>]), fun(_) -> self() end
+                edit([<<"Bar">>]), fun() -> self() end
             ),
             {self(), InnerPid}
         end),
@@ -228,14 +247,14 @@ a_class_process_takes_the_slot_and_refuses_its_own_class(_) ->
                     Result =
                         try
                             {ok, RanIn} = beamtalk_workspace_edit_executor:run(
-                                edit([<<"Other">>]), fun(_) -> self() end
+                                edit([<<"Other">>]), fun() -> self() end
                             ),
                             ?assertEqual(self(), RanIn),
                             ?assertBtError(
                                 load_error,
                                 Name,
                                 beamtalk_workspace_edit_executor:run(
-                                    edit([Name]), fun(_) -> ran end
+                                    edit([Name]), fun() -> ran end
                                 )
                             ),
                             ok
@@ -287,7 +306,7 @@ a_class_process_releases_the_slot_when_its_edit_raises(_) ->
         Class = spawn_class_process('Bt5957RaiseClass', Test, fun() -> erlang:error(boom) end),
         ?assertEqual({raised, boom}, await_result(Class)),
         ?assertEqual(
-            {ok, free}, beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) -> free end)
+            {ok, free}, beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun() -> free end)
         )
     end.
 
@@ -314,7 +333,7 @@ a_class_process_nested_edit_runs_inline(_) ->
         Test = self(),
         Class = spawn_class_process('Bt5957NestedClass', Test, fun() ->
             {ok, Inner} = beamtalk_workspace_edit_executor:run(
-                edit([<<"Bar">>]), fun(_) -> self() end
+                edit([<<"Bar">>]), fun() -> self() end
             ),
             {self(), Inner}
         end),
@@ -386,7 +405,7 @@ while_the_executor_restarts_an_edit_is_refused(_) ->
         Test = self(),
         ?assertMatch(
             {error, #beamtalk_error{kind = load_error}},
-            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) ->
+            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun() ->
                 Test ! ran,
                 ran
             end)
@@ -405,7 +424,7 @@ with_no_executor_the_edit_runs_as_before(_) ->
         %% With nothing running at all, the caller runs it.
         ?assertEqual(
             {ok, Self},
-            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun(_) -> self() end)
+            beamtalk_workspace_edit_executor:run(edit([<<"Foo">>]), fun() -> self() end)
         )
     end.
 
@@ -490,7 +509,7 @@ spawn_class_process(Name, Test, Edit, Fun) ->
         beamtalk_class_registry:record_class_pid(self(), Name),
         Outcome =
             try
-                beamtalk_workspace_edit_executor:run(Edit, fun(_) -> Fun() end)
+                beamtalk_workspace_edit_executor:run(Edit, fun() -> Fun() end)
             catch
                 _:Reason -> {raised, Reason}
             end,
@@ -503,7 +522,7 @@ submit_async(Test, Fun) ->
     spawn(fun() ->
         Outcome =
             try
-                beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) -> Fun() end)
+                beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() -> Fun() end)
             catch
                 _:Reason -> {raised, Reason}
             end,

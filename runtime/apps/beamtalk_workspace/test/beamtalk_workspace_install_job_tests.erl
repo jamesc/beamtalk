@@ -54,10 +54,10 @@ runs_in_a_supervised_job_that_holds_the_executor_slot(_) ->
     fun() ->
         Caller = self(),
         {ok, {JobPid, Queued, Children, Other}} =
-            beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) ->
+            beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() ->
                 %% The slot is this edit's: another one waits behind it.
                 Other = spawn(fun() ->
-                    beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) -> ok end)
+                    beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() -> ok end)
                 end),
                 ok = wait_queued(Other),
                 {
@@ -81,7 +81,7 @@ runs_in_a_supervised_job_that_holds_the_executor_slot(_) ->
         ok = wait_dequeued(Other),
         ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
         ?assertEqual(
-            {ok, ok}, beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) -> ok end)
+            {ok, ok}, beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() -> ok end)
         )
     end.
 
@@ -89,7 +89,7 @@ a_killed_caller_does_not_stop_the_job(_) ->
     fun() ->
         Test = self(),
         Caller = spawn(fun() ->
-            beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) ->
+            beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() ->
                 Test ! {in_job, self()},
                 receive
                     finish -> ok
@@ -109,7 +109,7 @@ a_killed_caller_does_not_stop_the_job(_) ->
         Other = spawn(fun() ->
             Test !
                 {other,
-                    beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) -> done end)}
+                    beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() -> done end)}
         end),
         ok = wait_queued(Other),
         Job ! finish,
@@ -127,13 +127,13 @@ a_raise_comes_back_unchanged(_) ->
     fun() ->
         ?assertError(
             {raised_in_job, <<"K">>},
-            beamtalk_workspace_install_job:run(fun() ->
+            run_edit(fun() ->
                 erlang:error({raised_in_job, <<"K">>})
             end)
         ),
         ?assertThrow(
             thrown,
-            beamtalk_workspace_install_job:run(fun() -> throw(thrown) end)
+            run_edit(fun() -> throw(thrown) end)
         ),
         ?assertEqual([], beamtalk_workspace_edit_executor:queued())
     end.
@@ -150,7 +150,7 @@ caller_context_reaches_the_job(_) ->
         end),
         erlang:group_leader(GroupLeader, self()),
         try
-            Seen = beamtalk_workspace_install_job:run(fun() ->
+            Seen = run_edit(fun() ->
                 {[{K, erlang:get(K)} || K <- Keys], erlang:group_leader()}
             end),
             ?assertEqual({Stamped, GroupLeader}, Seen)
@@ -165,7 +165,7 @@ changelog_warnings_come_back(_) ->
         %% The caller collects warnings (an eval worker); the install queues them
         %% where it runs, and they reach the caller's queue, oldest last as kept.
         {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            beamtalk_workspace_install_job:run(fun() ->
+            run_edit(fun() ->
                 ok = beamtalk_refactor_support:note_changelog_result({warning, <<"one">>}),
                 ok = beamtalk_refactor_support:note_changelog_result({warning, <<"two">>}),
                 result
@@ -177,10 +177,10 @@ changelog_warnings_come_back(_) ->
 
 a_nested_edit_runs_inline(_) ->
     fun() ->
-        beamtalk_workspace_install_job:run(fun() ->
+        run_edit(fun() ->
             Job = self(),
             ?assert(beamtalk_workspace_install_job:in_job()),
-            ?assertEqual(Job, beamtalk_workspace_install_job:run(fun() -> self() end))
+            ?assertEqual(Job, run_edit(fun() -> self() end))
         end)
     end.
 
@@ -197,7 +197,7 @@ a_class_process_runs_inline_and_refuses_its_own_class(_) ->
                 go ->
                     Result =
                         try
-                            RanIn = beamtalk_workspace_install_job:run(fun() -> self() end),
+                            RanIn = run_edit(fun() -> self() end),
                             ?assertEqual(self(), RanIn),
                             ?assertBtError(
                                 load_error,
@@ -224,7 +224,7 @@ the_memory_bound_ends_the_job(_) ->
     fun() ->
         application:set_env(beamtalk_workspace, install_job_max_heap_mb, 1),
         Error = try_error(fun() ->
-            beamtalk_workspace_install_job:run(fun() ->
+            run_edit(fun() ->
                 %% Grow the heap past 1 MB, keeping every term live.
                 lists:foldl(fun(I, Acc) -> [{I, Acc} | Acc] end, [], lists:seq(1, 3000000))
             end)
@@ -234,7 +234,7 @@ the_memory_bound_ends_the_job(_) ->
         %% The slot is free again.
         ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
         ?assertEqual(
-            {ok, ok}, beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) -> ok end)
+            {ok, ok}, beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() -> ok end)
         )
     end.
 
@@ -242,7 +242,7 @@ the_deadline_ends_the_job(_) ->
     fun() ->
         application:set_env(beamtalk_workspace, install_job_deadline_ms, 200),
         Error = try_error(fun() ->
-            beamtalk_workspace_install_job:run(fun() ->
+            run_edit(fun() ->
                 %% sleep: the job outlasts its deadline; the watchdog ends it.
                 timer:sleep(30000)
             end)
@@ -250,7 +250,7 @@ the_deadline_ends_the_job(_) ->
         ?assertMatch(#beamtalk_error{kind = load_error}, Error),
         ?assertNotEqual(nomatch, string:find(message_text(Error), "200 ms")),
         ?assertEqual(
-            {ok, ok}, beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) -> ok end)
+            {ok, ok}, beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() -> ok end)
         )
     end.
 
@@ -259,7 +259,7 @@ no_job_supervisor_runs_inline(_) ->
         beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
         beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
         Self = self(),
-        ?assertEqual(Self, beamtalk_workspace_install_job:run(fun() -> self() end))
+        ?assertEqual(Self, run_edit(fun() -> self() end))
     end.
 
 no_job_supervisor_still_unlinks_the_job(_) ->
@@ -269,7 +269,7 @@ no_job_supervisor_still_unlinks_the_job(_) ->
         beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
         Test = self(),
         Caller = spawn(fun() ->
-            beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun(_) ->
+            beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() ->
                 Test ! {in_job, self()},
                 receive
                     finish -> Test ! finished
@@ -291,6 +291,12 @@ no_job_supervisor_still_unlinks_the_job(_) ->
     end.
 
 %%% Helpers
+
+%% One edit as production runs it: through the executor (the install job is its
+%% only entry), answering the edit's result and raising what it raised.
+run_edit(Fun) ->
+    {ok, Result} = beamtalk_workspace_edit_executor:run(#{keys => []}, Fun),
+    Result.
 
 message_text(#beamtalk_error{message = {beamtalk_string, Text}}) -> Text;
 message_text(#beamtalk_error{message = Text}) -> Text.
@@ -371,7 +377,7 @@ park_job(Claim) ->
     Caller = spawn(fun() ->
         R =
             try
-                beamtalk_workspace_install_job:run(fun() ->
+                run_edit(fun() ->
                     Claim =:= claim_first andalso
                         beamtalk_workspace_install_job:claim_commit(),
                     Test ! {in_job, self()},

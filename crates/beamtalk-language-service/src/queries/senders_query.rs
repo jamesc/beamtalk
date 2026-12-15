@@ -16,10 +16,10 @@
 //! `CompiledMethod source` returns a bare method definition — the signature
 //! and body, but no class header. The parser does not accept a method
 //! definition at the top level, so this module wraps the input in a synthetic
-//! class definition (`Object subclass: __SyntheticMethodScope\n` plus the
-//! method source) before invoking the existing lexer/parser. Line numbers
-//! are then translated back to the input's coordinate space by subtracting
-//! the prefix line count.
+//! class definition (`METHOD_SCOPE_PREFIX` in
+//! `beamtalk_core::method_source_parse` plus the method source) before
+//! invoking the existing lexer/parser. Line numbers are then translated back
+//! to the input's coordinate space by subtracting the prefix line count.
 //!
 //! # Error handling
 //!

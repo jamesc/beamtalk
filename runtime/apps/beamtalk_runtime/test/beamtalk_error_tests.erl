@@ -531,6 +531,15 @@ reason_symbol_test() ->
     ?assertEqual(<<"#econnreset">>, reason_line(econnreset)),
     ?assertEqual(<<"#(#a, nil, true, 3)">>, reason_line([a, nil, true, 3])).
 
+%% BT-6247: a reason symbol prints as its source literal, quoted when the bare
+%% spelling would not read back, the same as `Symbol printString`.
+reason_symbol_quoted_test() ->
+    ?assertEqual(<<"#'foo bar'">>, reason_line('foo bar')),
+    ?assertEqual(<<"#'w1@localhost'">>, reason_line('w1@localhost')),
+    ?assertEqual(<<"#'it''s'">>, reason_line('it\'s')),
+    ?assertEqual(<<"#at:put:">>, reason_line('at:put:')),
+    ?assertEqual(<<"#(#'foo bar', #+)">>, reason_line(['foo bar', '+'])).
+
 reason_exception_as_reason_test() ->
     Inner = (beamtalk_error:new(type_error, 'Foo'))#beamtalk_error{message = <<"inner">>},
     Wrapped = #{
