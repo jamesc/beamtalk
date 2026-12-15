@@ -52,12 +52,16 @@ Beamtalk's exception classes form a hierarchy:
 ```text
 Exception
   └── Error
-        ├── RuntimeError  (does_not_understand, arity_mismatch, etc.)
-        └── TypeError     (type mismatches)
+        ├── RuntimeError        (does_not_understand, arity_mismatch, immutable_value, etc.)
+        ├── TypeError           (type mismatches, bad arithmetic such as 1 / 0)
+        ├── InstantiationError  (e.g. `new` on an actor class)
+        └── BEAMError           (Erlang `exit` and `throw`)
+              ├── ExitError
+              └── ThrowError
 ```
 
 Catching `Exception` catches everything. Catching `RuntimeError` catches
-only runtime dispatch errors. Use the narrowest match appropriate.
+only runtime dispatch and mutation errors. Use the narrowest match appropriate.
 
 ### Custom exception classes
 
@@ -124,7 +128,8 @@ TestCase subclass: Ch12Ensure
 Use `ensure:` for cleanup that must always happen:
 
 ```text
-[file := File open: path] ensure: [file close]
+handle := (File open: path mode: #read) unwrap
+[handle readAll] ensure: [handle close]
 [connection doQuery: sql] ensure: [connection release]
 ```
 
@@ -299,7 +304,7 @@ MyError signal: "message"                    — raise custom exception
 **Exception hierarchy:**
 
 ```
-Exception → Error → RuntimeError / TypeError / YourCustomError
+Exception → Error → RuntimeError / TypeError / InstantiationError / BEAMError / YourCustomError
 ```
 
 **Result:**

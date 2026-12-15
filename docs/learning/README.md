@@ -4,8 +4,9 @@ A progressive language guide with runnable examples. Each chapter includes
 exercises with collapsible solution hints to help you practice.
 
 Most code examples in these chapters are tested automatically — if an example
-is wrong, CI catches it. A few chapters (22, 25, and 27) are documentation-only
-and not executable.
+is wrong, CI catches it. Chapter 25 is not executable: its examples need the
+separate `beamtalk-http` package. A few blocks in other chapters are marked as
+illustrative and are not run.
 
 ## How to use this guide
 
@@ -117,7 +118,7 @@ Lazy evaluation, metaprogramming, and real-world networking.
 "hello" size    // => 5
 ```
 
-**Class chapters** (chapters 10–14, 16, 18, 24) — BUnit assertions:
+**Class chapters** (chapters 10–14, 16–18, 24) — BUnit assertions:
 
 ```beamtalk
 TestCase subclass: Ch10Examples

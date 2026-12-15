@@ -45,25 +45,33 @@ matches on the `beamtalk_error` record tag, so no shared `.hrl` is required.
 
 | Tag | Shape | Produced by |
 |-----|-------|-------------|
-| result | `{ok, Value, Output, Warnings}` | `eval`, `unload`, `clone`, tracing read ops |
+| result | `{ok, Value, Output, Warnings}` | `eval`, `unload`, tracing read ops |
 | trace | `{trace, Steps, Output, Warnings}` | `eval` (trace mode) |
+| script_exit | `{script_exit, Code, Output, Warnings}` | `eval` (connected `Program exit:`) |
 | actors | `{actors, [ActorMeta]}` (`ActorMeta` = `#{pid, class, module, spawned_at, system}`; wire `system` only when `true`) | `actors` |
+| children | `{children, #{<<"children">> => [Row], <<"truncated">> => boolean()}}` | `children` |
 | inspect | `{inspect, map() \| binary()}` | `inspect` |
 | status | `{status, ok}` | `kill`, `interrupt`, `close`, `shutdown` |
-| value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces` |
-| loaded | `{loaded, Classes, Warnings}` | `load-source` |
+| value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings` |
+| loaded | `{loaded, [LoadedClass], Warnings}` | `load-source` |
 | load_project | `{load_project, Classes, Errors, Summary, Warnings}` | `load-project` |
 | sessions | `{sessions, [SessionMeta]}` | `sessions` |
 | health | `{health, WorkspaceId, Nonce}` | `health` |
 | completions | `{completions, [binary()]}` | `complete`, `erlang-complete` |
-| docs | `{docs, binary()}` | `erlang-help` |
+| diagnostics | `{diagnostics, [map()]}` | `diagnostics` |
+| docs | `{docs, binary()}` | `erlang-help`, `hover` |
 | codegen | `{codegen, CoreErlang, Warnings}` | `show-codegen` |
 | methods | `{methods, Methods, StateVars}` | `methods` |
+| inherited_methods | `{inherited_methods, Methods}` | `inherited-methods` |
 | class_list | `{class_list, [ClassInfo]}` | `list-classes` |
 | test_results | `{test_results, TestResult}` | `test`, `test-all` |
 | describe | `{describe, Ops, Versions}` | `describe` |
 | error | `{error, #beamtalk_error{}}` | any op |
 | error+io | `{error, #beamtalk_error{}, Output, Warnings}` | `eval`, `show-codegen` |
+
+The canonical copy of this table is the module doc of `beamtalk_repl_ops`
+(the `op_result()` type); the inner map shapes are in `docs/repl-protocol.md`
+§ "Inner shapes", checked by `beamtalk_repl_op_term_contract_tests`.
 
 * `Value` and the `inspect` payload are **live terms** — over distribution they
   retain messageable pids and structure; only `encode/2` flattens them.
@@ -72,7 +80,7 @@ matches on the `beamtalk_error` record tag, so no shared `.hrl` is required.
   `null`), so `encode/2` passes it through with the identity function rather
   than `term_to_json/1`. This is what lets `nav-query` / `nav-symbols` hand the
   LSP typed rows with no inspect-string round-trip.
-* `Output` is captured stdout (`binary()`); `Warnings` is `[binary()]`.
+* `Output` is captured stdout (`binary()`); `Warnings` is `[beamtalk_repl_protocol:warning()]` (a binary or a structured compiler-port warning).
 * Errors are the structured `#beamtalk_error{}` record (tag `beamtalk_error`),
   the same record used everywhere else in the runtime for user-facing errors.
   A reply from `request/3,4` carries its full display text in
@@ -95,7 +103,7 @@ matches on the `beamtalk_error` record tag, so no shared `.hrl` is required.
 `op_result()` term shape: the core path (`eval`), the actor read-surface
 (`actors`, `inspect`, `kill`, `interrupt`), the write-surface
 (`load-source` / `load-project` / `unload`, ADR 0082), the session ops
-(`sessions` / `clone` / `close` / `health` / `shutdown`), the developer
+(`sessions` / `close` / `health` / `shutdown`; `clone` was removed in BT-5199), the developer
 read-surface (`complete` / `describe` / `methods` / `list-classes` /
 `show-codegen` / `test` / `test-all` / `erlang-help` / `erlang-complete`,
 ADR 0085), the tracing ops, and the navigation ops
@@ -187,6 +195,7 @@ sanctioned entry point and the future ADR 0091 RBAC seam.
 | Developer read-surface term handlers | `beamtalk_repl_ops_dev:handle_term/4` |
 | Tracing term handlers | `beamtalk_repl_ops_perf:handle_term/4` |
 | Navigation term handlers | `beamtalk_repl_ops_nav:handle_term/4`, `beamtalk_repl_ops_nav_symbols:handle_term/4` |
+| Other op families (system browser, edits, git, processes, state, watches) | `beamtalk_repl_ops_browse`, `_edit`, `_git`, `_process`, `_state`, `_watch` (`handle_term/4` each) |
 | Per-tag JSON encoders | `beamtalk_repl_protocol:encode_*` |
 | Subscription facade | `beamtalk_repl_subscriptions` |
 | WebSocket transport edge | `beamtalk_repl_server:handle_op/4`, `beamtalk_ws_handler` |

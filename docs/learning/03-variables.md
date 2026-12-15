@@ -99,7 +99,7 @@ Chapter 10 (Value Classes) and Chapter 11 (Actors) cover instance variables.
 The key distinction:
 
 - `x := 42` — local variable, lives in the current method/script
-- `self.x := 42` — slot assignment on an object; valid for `Actor subclass:` and `Object subclass:`, but rejected at compile time for `Value subclass:` (values are immutable)
+- `self.x := 42` — slot assignment on an object; valid for `Actor subclass:`, but rejected at compile time for `Value subclass:` (values are immutable). An `Object subclass:` cannot declare slots at all
 
 For now, all variables we've seen are local.
 
@@ -107,7 +107,7 @@ For now, all variables we've seen are local.
 
 - Variable names: `lowerCamelCase` — `count`, `firstName`, `totalPrice`
 - Class names: `UpperCamelCase` — `Integer`, `String`, `Counter`, `ShoppingCart`
-- Symbols used as constants: `#lowerCamelCase` or `#UPPER_SNAKE` (both seen in stdlib)
+- Symbols used as constants: `#lowerCamelCase` (`#oneForOne`) or `#snake_case` (error kinds such as `#does_not_understand`); both are seen in stdlib
 
 Beamtalk is case-sensitive:
 

@@ -33,7 +33,7 @@ The beamtalk codebase is organized into **layers with unidirectional dependencie
 │ beamtalk-mcp (binary)               │  ← Model Context Protocol server
 │ beamtalk-compiler-port (binary)     │  ← Erlang compiler bridge
 ├─────────────────────────────────────┤
-│ beamtalk-exec (library)             │  ← REPL/execution engine
+│ beamtalk-exec (binary)              │  ← OTP port: subprocess management (ADR 0051)
 │ beamtalk-workspace (library)        │  ← Workspace/session management
 ├─────────────────────────────────────┤
 │ beamtalk-codegen (library)          │  ← Code Generation (Core Erlang gen)
@@ -59,12 +59,14 @@ convention. They are siblings: neither depends on the other.
 `beamtalk-cli`/`beamtalk-repl`/`beamtalk-compiler-port` depend on
 `beamtalk-codegen` directly for Core Erlang generation;
 `beamtalk-cli`/`beamtalk-lsp`/`beamtalk-mcp`/`beamtalk-compiler-port`/
-`beamtalk-lint` all depend on `beamtalk-language-service` directly for
-`LanguageService`/`SimpleLanguageService` and the `queries` API.
-`beamtalk-lsp` and `beamtalk-lint` have no dependency on `beamtalk-codegen`
-at all — they never generate code, only analyze it. (`beamtalk-mcp` is the
-one exception, transitively via its pre-existing `beamtalk-cli` dependency —
-see the BT-3362 paragraph below.)
+`beamtalk-package` all depend on `beamtalk-language-service` directly for
+`LanguageService`/`SimpleLanguageService` and the `queries` API;
+`beamtalk-lint` depends on `beamtalk-core` alone.
+`beamtalk-lsp`, `beamtalk-mcp` and `beamtalk-lint` have no dependency on
+`beamtalk-codegen` at all, direct or transitive — they never generate code,
+only analyze it (`beamtalk-mcp` lost its old `beamtalk-cli` edge in BT-4689,
+see below). The diagram shows the main crates only; the workspace
+`Cargo.toml` lists every member.
 
 ### Rules
 
@@ -91,7 +93,7 @@ see the BT-3362 paragraph below.)
 ```rust
 // ✅ GOOD - CLI depends on core and codegen
 // crates/beamtalk-cli/src/main.rs
-use beamtalk_core::parse::{lex, parse};
+use beamtalk_core::source_analysis::{lex, parse};
 use beamtalk_codegen::core_erlang::generate_module;
 
 // ❌ BAD - Core depends on CLI (NEVER DO THIS)
@@ -430,10 +432,11 @@ pub fn get_token(&self, index: usize) -> &Token {
 ```bash
 # Check for known vulnerabilities
 cargo audit
-
-# Check licenses and security policies
-cargo deny check
 ```
+
+`cargo deny` is not configured (there is no `deny.toml`). The scheduled
+`advisory-scan.yml` workflow runs `cargo audit` on every committed
+`Cargo.lock` (`scripts/ci/advisory-scan.sh`).
 
 **Decision:** Manual fuzzing (set up infrastructure, run before releases)
 
@@ -543,11 +546,8 @@ cargo test --all-targets
 
 **Before releases:**
 ```bash
-# Security audit
+# Security audit (CI runs the same scan: scripts/ci/advisory-scan.sh)
 cargo audit
-
-# License and security policy check
-cargo deny check
 ```
 
 ### Current Dependencies Rationale
@@ -557,10 +557,10 @@ cargo deny check
 - `camino` - UTF-8 paths, avoids Windows encoding issues
 - `miette` - Rich diagnostics, LSP-quality error messages
 - `thiserror` - Error type derive macros, reduces boilerplate
-
-**Development dependencies:**
-- `insta` - Snapshot testing, perfect for codegen tests
 - `tracing` - Structured logging, better than println debugging
+
+**Test-only dependencies:**
+- `insta` - Snapshot testing of compiler output (`test-package-compiler`, `beamtalk-repl-protocol`; not a `beamtalk-core` dependency)
 
 **Runtime dependencies (Erlang side):**
 - Minimal - Erlang/OTP standard library only

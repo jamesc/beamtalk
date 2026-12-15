@@ -75,7 +75,7 @@ Highest to lowest within binary messages:
 * / %      multiplicative
 + - ++     additive
 < > <= >=  comparison
-= == =:=   equality (lowest binary)
+== =:= /= =/=   equality (lowest binary)
 ```
 
 ```beamtalk
@@ -107,7 +107,7 @@ Beamtalk has several equality operators:
 - `==` loose equality (coerces Integer/Float — `5 == 5.0` is true)
 - `=/=` strict inequality (opposite of `=:=`)
 - `/=` loose inequality (opposite of `==`)
-- `=` alias for `=:=` (legacy; lint warns on `x = true` / `x = false`)
+- There is no `=` operator: the parser rejects it and suggests `=:=` or `==`
 
 ```beamtalk
 5 =:= 5      // => true
@@ -125,11 +125,12 @@ Strings and symbols use `=:=`:
 #foo =:= #bar        // => false
 ```
 
-Object identity (same object in memory):
+There is no separate identity operator. BEAM values have no address to
+compare, so strict equality `=:=` is the closest thing:
 
 ```beamtalk
 x := "hello"  // => _
-x == x        // => true
+x =:= x       // => true
 ```
 
 ## Numeric utility messages

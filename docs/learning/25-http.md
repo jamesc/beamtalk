@@ -24,8 +24,8 @@ The simplest way to make a request — no setup needed:
 resp := (HTTPClient get: "https://api.example.com/users") unwrap
 resp status     // HTTP status code (e.g. 200)
 resp ok         // true if status is 200–299
-resp body       // response body as String
-resp headers    // response headers as a list
+resp body       // response body: a String (a Binary if it is not UTF-8)
+resp headers    // response headers: a list of #(name, value) pairs
 ```
 
 POST, PUT, and DELETE work the same way:
@@ -51,19 +51,20 @@ Every successful request returns an `HTTPResponse`:
 resp := (HTTPClient get: url) unwrap
 resp status      // → 200 (Integer)
 resp ok          // → true (Boolean, true if 200–299)
-resp body        // → "..." (String)
-resp headers     // → list of header tuples
-resp bodyAsJson  // → Dictionary (parsed JSON)
+resp body        // → "..." (String; Binary if not UTF-8)
+resp headers     // → list of #(name, value) pairs
+resp bodyAsJson  // → Result holding the parsed JSON
 ```
 
-`bodyAsJson` parses the body as JSON, returning a `Dictionary`:
+`bodyAsJson` parses the body as JSON and returns a `Result` (an error if the
+body is not valid JSON). JSON object keys are Strings:
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 resp := (HTTPClient get: "https://api.example.com/users/1") unwrap
-data := resp bodyAsJson
-data at: #name    // → "Alice"
-data at: #email   // → "alice@example.com"
+data := resp bodyAsJson unwrap
+data at: "name"    // → "Alice"
+data at: "email"   // → "alice@example.com"
 ```
 
 ## Configurable client actor
@@ -144,8 +145,8 @@ resp := (HTTPClient request: #post url: "https://api.example.com/users" options:
   #headers => #(#("Content-Type", "application/json"))
 }) unwrap
 
-user := resp bodyAsJson
-user at: #id    // → server-assigned ID
+user := resp bodyAsJson unwrap
+user at: "id"    // → server-assigned ID
 ```
 
 ## Summary
@@ -176,17 +177,18 @@ client stop                   → #ok
 ```text
 resp status      → Integer (HTTP status code)
 resp ok          → Boolean (status 200–299)
-resp body        → String
-resp headers     → List of header tuples
-resp bodyAsJson  → Dictionary (parsed JSON)
+resp body        → String (Binary if not UTF-8)
+resp headers     → List of #(name, value) pairs
+resp bodyAsJson  → Result (parsed JSON)
 ```
 
 **Options dictionary keys:**
 
 ```text
 #body     → String (request body)
-#headers  → List of #(name, value) tuples
+#headers  → List of #(name, value) pairs
 #timeout  → Integer (milliseconds)
+#maxBodyBytes → Integer or #unlimited
 ```
 
 ## Exercises

@@ -22,6 +22,7 @@ mod format_source_and_comments;
 mod format_source_fidelity;
 mod keyword_and_protocol_round_trip;
 mod next_layout_fits;
+mod next_layout_keyword_sends;
 mod next_layout_method_headers;
 mod pipeline_round_trip;
 mod property_tests;

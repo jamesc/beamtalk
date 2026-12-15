@@ -2,7 +2,7 @@
 
 This guide documents the hand-written facade protocol for native Erlang-backed Actor classes. It is the Phase 0 deliverable of [ADR 0056 — Native Erlang-Backed Actors](../ADR/0056-native-erlang-backed-actors.md).
 
-Phase 1 will add `native:` and `self delegate` compiler support so the facade is generated automatically. Until then, library authors can hand-write facades using this protocol.
+Phase 1 has shipped (ADR 0056 is Implemented): `native:` and `self delegate` make the compiler generate the facade, and new native actors should use them (see [Native Actors](../beamtalk-native-erlang.md#native-actors--native-and-self-delegate) in the native-Erlang guide). This page remains the record of the hand-written facade, and its wire protocol (`start_link/1`, `handle_call/3` replies) is what a backing gen_server still implements.
 
 ---
 
@@ -55,7 +55,7 @@ Actor subclass: KeyValueStore
     (Erlang beamtalk_kv_store) dispatch: self selector: #size args: #()
 ```
 
-Until Phase 1 ships, use `(Erlang module)` FFI calls. The Erlang module must export `spawn/1` and `dispatch/3` as the facade entry points (see below).
+A hand-written facade uses `(Erlang module)` FFI calls; with `native:` the compiler generates them instead. The Erlang module must export `spawn/1` and `dispatch/3` as the facade entry points (see below).
 
 ---
 
@@ -317,12 +317,12 @@ handle_cast(_Msg, State) ->
 
 ---
 
-## Future: Phase 1 Compiler Support
+## Phase 1 Compiler Support (shipped)
 
-Phase 1 (BT-1205–BT-1210) will add `native:` syntax to the compiler, eliminating the boilerplate:
+Phase 1 (BT-1205–BT-1210) added `native:` syntax to the compiler, eliminating the boilerplate:
 
 ```beamtalk
-// Phase 1 syntax (not yet supported):
+// Phase 1 syntax:
 Actor subclass: KeyValueStore native: beamtalk_kv_store
 
   class create -> KeyValueStore => self spawn
@@ -335,4 +335,4 @@ Actor subclass: KeyValueStore native: beamtalk_kv_store
   size -> Integer => self delegate
 ```
 
-The compiler will generate the facade and dispatch functions automatically. Phase 0 facades written per this guide will be migrated in Phase 2.
+The compiler generates the facade and dispatch functions. Phase 2 (BT-1211, BT-1212) migrated the Phase 0 facades (`Subprocess`, `TranscriptStream`).

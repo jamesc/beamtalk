@@ -333,7 +333,8 @@ local comes back through its `StateAcc` return channel as today; the field
 goes to the cell. After the call the caller takes locals from the returned
 `StateAccN` and fields from the cell load, never fields from `StateAccN`. A
 new `VerifyError`, `FieldReadFromStateAcc`, fails if a lowering rebinds the
-actor `State` from a Tier 2 block's `StateAcc`.
+actor `State` from a Tier 2 block's `StateAcc`. (Historical: BT-5919 deleted the
+Tier 2 stateful-block path and this check with it.)
 
 ### 4. One node, one check
 
@@ -877,8 +878,9 @@ one) it reads and writes the cell through `beamtalk_reflection:read_field/2` on
 the state view and `beamtalk_actor_state:put/3`, `has/2` (`has/3` with the
 capture in a closure, so `hasField:` never raises away from home) and
 `clear/2`.
-With no method opting out, the `keep_cell` rule on aliased and `perform:`
-self-sends follows the module's attribute and every current module carries it.
+With no method opting out, aliased and `perform:` self-sends keep the cell in
+every module; the `beamtalk_cell_mode` attribute that used to select this was
+deleted by BT-5950 (above).
 The bracket machinery (`SyncedCall` and its verifier rules) was deleted in
 BT-5982.
 

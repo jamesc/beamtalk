@@ -339,12 +339,13 @@ mod tests {
 | **Critical logic** (auth, APIs, business rules) | 80-90% | 80-90% | High scrutiny required |
 | **High-risk files** (security, data integrity) | 90%+ | 90%+ | Extra tests for edge cases |
 | **Standard code** | 70-80% | 80%+ | Normal development |
-| **Trivial code** (getters, setters, simple DTOs) | Ignore | Ignore | Use `#[cfg(not(tarpaulin_include))]` |
+| **Trivial code** (getters, setters, simple DTOs) | Ignore | Ignore | No per-item exclusion is in use (coverage is `cargo-llvm-cov`, not tarpaulin) |
 
-**Hard Thresholds (CI Failure):**
-- Overall coverage drops below **70%**
-- Branch coverage drops below **80%**
-- Any PR that decreases overall coverage without justification
+**Thresholds (`coverage.yml`, a daily scheduled and manually dispatched workflow, not a PR check):**
+- Rust line coverage below **70%** (`RUST_LINE_COVERAGE_MIN`) fails the run
+- Erlang line coverage below **50%** (`ERLANG_LINE_COVERAGE_MIN`) fails the run
+- Rust branch coverage below **80%** prints a warning only
+- A PR that lowers coverage is not checked automatically; justify it in review
 
 **CI Integration:**
 - Always append coverage metrics to `$GITHUB_STEP_SUMMARY` for visibility in Actions UI

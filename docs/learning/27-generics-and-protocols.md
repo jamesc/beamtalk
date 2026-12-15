@@ -13,7 +13,7 @@ compile-time only — zero runtime cost.
 Without generics, container types lose the type of their contents:
 
 ```
-result := File read: "config.json"   // Type checker sees: Result
+result := File readAll: "config.json"   // Type checker sees: Result
 config := result unwrap              // -> Object (not String!)
 config size                          // No completions, no type checking
 ```
@@ -21,7 +21,7 @@ config size                          // No completions, no type checking
 With generics, the type flows through:
 
 ```
-result :: Result(String, IOError) := File read: "config.json"
+result :: Result(String, Error) := File readAll: "config.json"
 config := result unwrap              // -> String
 config size                          // String has 'size' -- completions work
 ```
@@ -31,16 +31,15 @@ config size                          // String has 'size' -- completions work
 Classes declare type parameters in parentheses after the class name:
 
 ```
-sealed Value subclass: Result(T, E)
+sealed typed Value subclass: Result(T, E) native: beamtalk_result
   field: okValue :: T = nil
   field: errReason :: E = nil
+  field: isOk :: Boolean = true
 
-  sealed unwrap -> T =>
-    self.isOk ifTrue: [
-      self.okValue
-    ] ifFalse: [(Erlang beamtalk_result) unwrapError: self.errReason]
+  unwrap -> T =>
+    self.isOk ifTrue: [self.okValue] ifFalse: [self unwrapError: self.errReason]
 
-  sealed map: block :: Block(T, R) -> Result(R, E) =>
+  map: block :: Block(T, R) -> Result(R, E) =>
     self.isOk ifTrue: [Result ok: (block value: self.okValue)] ifFalse: [self]
 ```
 
@@ -64,7 +63,7 @@ Supply concrete types when using a generic class as a type annotation:
 
 ```
 // Variable annotation
-result :: Result(String, IOError) := File read: "config.json"
+result :: Result(String, Error) := File readAll: "config.json"
 result unwrap    // Type checker knows: -> String
 
 // Method parameter
@@ -107,7 +106,7 @@ Example:
 
 ```
 // map: takes a block from T to R, returns Result(R, E)
-sealed map: block :: Block(T, R) -> Result(R, E) =>
+map: block :: Block(T, R) -> Result(R, E) =>
   ...
 ```
 
@@ -158,7 +157,7 @@ Protocol define: Comparable
   min: other :: Self -> Self => (self < other) ifTrue: [self] ifFalse: [other]
   max: other :: Self -> Self => (self < other) ifTrue: [other] ifFalse: [self]
 
-Protocol define: Collection(E)
+Protocol define: Container(E)
   size -> Integer
   do: block :: Block(E, Object)
   collect: block :: Block(E, Object) -> Self
@@ -178,7 +177,7 @@ nominally (class):
 display: thing :: Printable =>
   Transcript show: thing asString
 
-// Generic protocol type
+// Generic class type (Collection(E) is the stdlib's abstract collection class)
 printAll: items :: Collection(Object) =>
   items do: [:each | Transcript show: each asString]
 ```
@@ -338,14 +337,15 @@ mean? What are `T`, `R`, and `E`?
 </details>
 
 **2. Protocol conformance.** Does `Array` conform to `Printable`? What about
-`Collection(E)`? How would you check?
+the `Container(E)` protocol defined above? How would you check?
 
 <details>
 <summary>Hint</summary>
 
 `Array` conforms to `Printable` because it inherits `asString` from `Object`.
-`Array` also conforms to `Collection(E)` because it has `size`, `do:`,
-`collect:`, and `select:`.
+`Array` also conforms to `Container(E)` because it has `size`, `do:`,
+`collect:`, and `select:`. (`Collection(E)` itself is a class, not a protocol:
+`Array(E)` is a subclass of it.)
 
 Check at runtime: `Array conformsTo: #Printable` returns `true`.
 Check at compile time: use `:: Printable` as a type annotation and see if

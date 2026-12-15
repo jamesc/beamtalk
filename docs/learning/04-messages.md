@@ -44,7 +44,7 @@ Read as: `(-5 abs) negated` = `5 negated` = `-5`
 ## Binary messages
 
 A binary message has exactly one argument and uses a symbolic name:
-`+`, `-`, `*`, `/`, `++`, `=`, `<`, `>`, etc.
+`+`, `-`, `*`, `/`, `++`, `=:=`, `<`, `>`, etc.
 
 ```beamtalk
 3 + 4         // => 7
@@ -73,8 +73,10 @@ Precedence order (high to low within binary):
 * / %
 + - ++
 < > <= >=
-= == =:= /= =/=
+== =:= /= =/=
 ```
+
+There is no `=` operator: the parser rejects it and suggests `=:=` or `==`.
 
 ```beamtalk
 2 ** 10      // => 1024

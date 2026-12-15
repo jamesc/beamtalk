@@ -6,8 +6,8 @@ Step-by-step guides for common tasks in the Beamtalk codebase.
 
 1. Define type in `crates/beamtalk-core/src/ast/mod.rs`
 2. Add parsing in `crates/beamtalk-core/src/source_analysis/`
-3. Add type checking in `analyse.rs` if needed
-4. Add Core Erlang generation in `erlang.rs`
+3. Add semantic checks in `crates/beamtalk-core/src/semantic_analysis/` (type checking in `type_checker/`) if needed
+4. Add Core Erlang generation in `crates/beamtalk-codegen/src/core_erlang/`
 5. Add snapshot tests in `test-package-compiler/cases/`
 
 ## Adding a CLI Command
@@ -23,7 +23,7 @@ Step-by-step guides for common tasks in the Beamtalk codebase.
 
 1. **Define the class** in `stdlib/src/YourClass.bt`
    - Include comprehensive documentation
-   - Use `@primitive intrinsicName` pragmas for methods backed by runtime dispatch (see [ADR 0007](../ADR/0007-compilable-stdlib-with-primitive-injection.md))
+   - Use `@primitive` pragmas (bare, or `@primitive "selector"` when the runtime name differs) for methods backed by runtime dispatch (see [ADR 0007](../ADR/0007-compilable-stdlib-with-primitive-injection.md))
    - Pure Beamtalk methods need no pragma — they compile directly
    - Provide usage examples in comments
    - Subdirectories under `stdlib/src/` are allowed and purely editorial —
@@ -168,7 +168,7 @@ macOS and Windows. Do not write a `[windows]` twin in PowerShell.
   runs it on Unix and prints `NAME: skipped on Windows (covered by Linux CI)` on Windows.
 - A `[windows]` twin is allowed only when the two forms differ in something a recipe body
   cannot express, namely the dependency list. Each remaining twin has a comment saying
-  why (`ci`, `ci-changed`, `fmt-check`, `dialyzer-specs`). The Windows `ci` list is
+  why (`ci`, `ci-changed`, `fmt-check`, `dialyzer-specs`, `run-dialyzer-specs`). The Windows `ci` list is
   checked against the Unix one: see `[[windows_ci_skips]]` in `scripts/ci/ci-recipes.toml`.
 - EUnit modules that must run on macOS and Windows too (paths, git, line endings) carry
   `-beamtalk_path_sensitive(true).`; see `testing-strategy.md`.
@@ -177,8 +177,8 @@ macOS and Windows. Do not write a `[windows]` twin in PowerShell.
 
 ## Debugging Compilation
 
-1. Use `BEAMTALK_DEBUG=1` to print intermediate representations
-2. Check generated `.core` files in `build/` directory
+1. Use `BEAMTALK_CODEGEN_DIAGNOSTICS=1` to print codegen decisions (see `debugging.md` § Codegen Diagnostics)
+2. Check generated `.core` files in the `build/` directory (`build/bt@<name>.core` for a single-file build)
 3. Use `erlc +debug_info` for BEAM debugging
 4. Inspect BEAM files with `:beam_lib.chunks/2`
 

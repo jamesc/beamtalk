@@ -80,11 +80,12 @@ Actors support mutable field updates:
 ```beamtalk
 // In the REPL:
 // c := Counter spawn
-// c fieldAt: #count put: 42
-// c fieldAt: #count          → 42
+// c fieldAt: #value put: 42
+// c fieldAt: #value          → 42
 ```
 
-Value objects return a new copy with the updated field instead.
+Value objects are immutable: `fieldAt:put:` on one raises `immutable_value`
+(chapter 10). Use the `with*:` setters to get an updated copy.
 
 ## Dynamic dispatch with perform:
 
@@ -182,7 +183,7 @@ obj class                    → the object's class
 obj respondsTo: #selector    → Boolean
 obj fieldNames               → List of field name Symbols
 obj fieldAt: #name           → field value
-obj fieldAt: #name put: val  → update field (actors) or return new copy (values)
+obj fieldAt: #name put: val  → update field (actors); raises immutable_value (values)
 obj perform: #selector       → dynamic message send
 ```
 

@@ -1,5 +1,7 @@
 # Compilation Latency Baseline — Daemon Architecture
 
+> **Historical (2026-02-14).** Measured on the compiler daemon before the OTP Port migration (ADR 0022). The daemon no longer exists; [perf-after-port.md](perf-after-port.md) has the comparison.
+
 Baseline performance measurements for the current daemon-based compilation
 architecture, captured before the OTP Port migration (ADR 0022).
 

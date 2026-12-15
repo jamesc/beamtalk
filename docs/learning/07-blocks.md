@@ -59,8 +59,8 @@ square value: 7          // => 49
 
 ## Variable capture (closures)
 
-Blocks close over their enclosing scope. Variables defined outside the block
-are captured by reference.
+Blocks close over their enclosing scope. A block captures the values that
+outer variables have when the block is created.
 
 ```beamtalk
 base := 100                    // => _
@@ -69,11 +69,14 @@ addBase value: 5               // => 105
 addBase value: 42              // => 142
 ```
 
-The block sees the current value of captured variables:
+Reassigning a captured variable afterwards does not change the block: it keeps
+the value from when it was made.
 
 ```beamtalk
 factor := 2                    // => _
 multiply := [:n | n * factor]  // => _
+multiply value: 5              // => 10
+factor := 3                    // => _
 multiply value: 5              // => 10
 ```
 

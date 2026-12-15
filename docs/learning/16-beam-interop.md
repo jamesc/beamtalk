@@ -22,9 +22,10 @@ Pattern: `Erlang moduleName functionName: arg with: arg ...`
 Selector mapping:
 
 ```
-Unary after proxy:      Erlang lists reverse: xs     → lists:reverse(xs)
-Multi-keyword:          Erlang lists seq: 1 with: 5  → lists:seq(1, 5)
-Two `with:` keywords:   Erlang math pow: 2 with: 3   → math:pow(2, 3)
+No arguments (unary):   Erlang erlang node           → erlang:node()
+One argument:           Erlang lists reverse: xs     → lists:reverse(xs)
+Two arguments:          Erlang lists seq: 1 with: 5  → lists:seq(1, 5)
+Two arguments:          Erlang math pow: 2 with: 3   → math:pow(2, 3)
 ```
 
 ```beamtalk

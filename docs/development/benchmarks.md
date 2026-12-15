@@ -2045,7 +2045,7 @@ Full tables, the exact commands and the conditions are in [`benchmarks/vs-elixir
 | dispatch e2 | `ensure:` without a raise | 4.0 | n/a | 2.0 |
 | `beamtalk_result:tryDo/1`, block answers | direct timing, no benchmark row exists | n/a | n/a | 23.0 (bare `try`: 8.4) |
 
-The inventory that drives the removal is [`class-state-removal-inventory.md`](class-state-removal-inventory.md), a one-off file deleted by the last issue of the epic.
+The inventory that drives the removal is `class-state-removal-inventory.md`, a one-off file deleted by the last issue of the epic (BT-5163).
 
 ## ADR 0153 after: class variables and cross-file extensions removed, and the guard read (BT-5164)
 
