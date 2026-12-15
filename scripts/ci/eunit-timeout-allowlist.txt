@@ -73,3 +73,4 @@ eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_changelog_
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_edit_interleaving_tests.erl	1 raise: baseline; starts the runtime or workspace application tree in setup
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_staging_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sup_tests.erl	2 raises: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_hover_scan_port_tests.erl	1 raise: sends 1936 hover windows through the compiler port and compares each with the Erlang scanner (BT-6275 spike)
