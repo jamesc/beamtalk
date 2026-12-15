@@ -25,6 +25,7 @@ mod next_layout_blocks;
 mod next_layout_collections;
 mod next_layout_fits;
 mod next_layout_keyword_sends;
+mod next_layout_match_and_types;
 mod next_layout_method_headers;
 mod pipeline_round_trip;
 mod property_tests;
