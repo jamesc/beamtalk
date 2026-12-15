@@ -22,7 +22,6 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_protocol_source/2,
     track_protocol_source/3,
     with_ambient_protocol_sources/1,
-    with_ambient_protocol_sources/2,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
@@ -512,19 +511,9 @@ cannot substitute for this.
 """.
 -spec with_ambient_protocol_sources(map()) -> map().
 with_ambient_protocol_sources(Indexes) ->
-    with_ambient_protocol_sources(Indexes, beamtalk_workspace_meta:all_protocol_sources()).
-
--doc """
-`with_ambient_protocol_sources/1` with the protocol sources given: the
-snapshot a class load re-checks after it installs
-(`beamtalk_repl_loader_protocol:recheck_users/3`, BT-5743), so the compile
-reads exactly the sources the re-check compares against.
-""".
--spec with_ambient_protocol_sources(map(), #{binary() => string()}) -> map().
-with_ambient_protocol_sources(Indexes, ProtocolSources) ->
     maps:merge(
         #{
-            protocol_sources => ProtocolSources,
+            protocol_sources => beamtalk_workspace_meta:all_protocol_sources(),
             %% BT-4828: the paths ride beside the texts, so codegen can
             %% attribute a cross-file protocol's methods to its own file.
             protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()

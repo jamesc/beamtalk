@@ -45,6 +45,12 @@ Extracted from beamtalk_repl_eval.
 Load a Beamtalk file and register its classes. `PrebuiltIndexes` is the class
 indexes the compile reads (`beamtalk_repl_compiler:build_class_indexes/0`; a
 batch load such as `:load dir` builds them once and passes them to every file).
+
+The compile and the install are one edit of the single writer (ADR 0157 A2,
+BT-6242), as a method save's are: what is compiled is what is installed,
+against the image as it is, so the protocol sources the compile reads cannot
+change before the install. A batch load is one such edit per file: the writer
+is free between files, and an edit queued behind the load runs there.
 """.
 -spec handle_load(string(), beamtalk_repl_state:state(), map()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
@@ -59,52 +65,67 @@ handle_load(Path, State, PrebuiltIndexes) ->
                 {ok, SourceBin} ->
                     Source = binary_to_list(SourceBin),
                     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(Path),
-                    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
-                    FullIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                        PrebuiltIndexes, Snapshot
-                    ),
-                    case compile_file_named(Source, Path, StdlibMode, FullIndexes) of
-                        %% Protocol definition — must match before generic 4-tuple.
-                        {ok, protocol_definition, ProtocolInfo, _Warnings} ->
-                            install_protocol_source(ProtocolInfo, Source, Path, State);
-                        {ok, Binary, ClassNames, ModuleName} ->
-                            %% BT-5743: a protocol reload may have run since the compile read `Snapshot`.
-                            beamtalk_repl_loader_protocol:recheck_users(
-                                load_compiled_module(
-                                    Binary, ClassNames, ModuleName, Source, Path, State
-                                ),
-                                ClassNames,
-                                Snapshot
-                            );
-                        {error, Reason} ->
-                            {error, Reason, State}
-                    end
+                    beamtalk_repl_loader_support:run_edit(
+                        [],
+                        fun() ->
+                            FullIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
+                                PrebuiltIndexes
+                            ),
+                            install_compiled(
+                                compile_file_named(Source, Path, StdlibMode, FullIndexes),
+                                Source,
+                                Path,
+                                State
+                            )
+                        end,
+                        fun(Refusal) -> {error, Refusal, State} end
+                    )
             end
     end.
 
--doc "Load Beamtalk source from an inline binary string (no file path).".
+-doc """
+Load Beamtalk source from an inline binary string (no file path). One edit of
+the single writer, compile included, as `handle_load/3`.
+""".
 -spec handle_load_source(binary(), string(), beamtalk_repl_state:state()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 handle_load_source(SourceBin, Label, State) ->
     Source = binary_to_list(SourceBin),
-    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
-    PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        beamtalk_repl_compiler:build_class_indexes(), Snapshot
-    ),
-    case beamtalk_repl_compiler:compile_file(Source, Label, false, undefined, PrebuiltIndexes) of
-        %% Protocol definition — must match before generic 4-tuple.
-        {ok, protocol_definition, ProtocolInfo, _Warnings} ->
-            install_protocol_source(ProtocolInfo, Source, undefined, State);
-        {ok, Binary, ClassNames, ModuleName} ->
-            %% BT-5743: a protocol reload may have run since the compile read `Snapshot`.
-            beamtalk_repl_loader_protocol:recheck_users(
-                load_compiled_module(Binary, ClassNames, ModuleName, Source, undefined, State),
-                ClassNames,
-                Snapshot
-            );
-        {error, Reason} ->
-            {error, Reason, State}
-    end.
+    beamtalk_repl_loader_support:run_edit(
+        [],
+        fun() ->
+            PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
+                beamtalk_repl_compiler:build_class_indexes()
+            ),
+            install_compiled(
+                beamtalk_repl_compiler:compile_file(
+                    Source, Label, false, undefined, PrebuiltIndexes
+                ),
+                Source,
+                undefined,
+                State
+            )
+        end,
+        fun(Refusal) -> {error, Refusal, State} end
+    ).
+
+%% Install what a compile produced, inside the load's edit.
+-spec install_compiled(
+    {ok, binary(), [map()], atom()}
+    | {ok, protocol_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {error, term()},
+    string(),
+    string() | undefined,
+    beamtalk_repl_state:state()
+) ->
+    {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
+install_compiled({ok, protocol_definition, ProtocolInfo, _Warnings}, Source, Path, State) ->
+    %% Protocol definition: must match before the generic 4-tuple.
+    install_protocol_source(ProtocolInfo, Source, Path, State);
+install_compiled({ok, Binary, ClassNames, ModuleName}, Source, Path, State) ->
+    load_compiled_module(Binary, ClassNames, ModuleName, Source, Path, State);
+install_compiled({error, Reason}, _Source, _Path, State) ->
+    {error, Reason, State}.
 
 -doc """
 Load a compiled class module, activate it, and update REPL state.

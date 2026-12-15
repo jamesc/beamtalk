@@ -858,27 +858,11 @@ error "Unknown package 'pkg' in qualified reference …".
 
 A file with no manifest, or whose manifest is unreadable, has no package set and is never checked (on the LSP: a file under no registered root). A dependency's own files are checked against its own manifest's set (`dependency_compile_options`), not the downstream package's. A transitive dependency is not in the set on any surface.
 
-### Protocol recheck warning on a class load (BT-5776)
+### Load warnings (BT-5776)
 
-A class load compiles against the protocol sources of the moment, then takes
-its classes' locks to install. If a protocol the classes `uses:` was reloaded
-in between, the load's recheck (`beamtalk_repl_loader_protocol:recheck_users/3`,
-BT-5743/BT-5749) recompiles them against the reloaded protocol. When that
-fails (the reloaded protocol clashes with the class, say), the load still
-succeeds and the classes keep the provisions they loaded with. The load reports
-this as a warning, not only a log line:
-
-```text
-Warning: Loaded, but Shape kept the old provisions of Greeting: the protocol was reloaded while the load compiled, and not every class compiles against it:
-  - Shape: <the compile error>
-Resolve the clash, then reload the classes (`ClassName reload`) or the protocol.
-```
-
-The `-` lines name the classes that failed.
-
-The recheck queues the text on the reply-warning queue of the process running
+A load queues its warnings (class collisions, ChangeLog warnings) on the reply-warning queue of the process running
 the load (`beamtalk_refactor_support:note_changelog_result/1`), and each load
-entry point returns it with its result:
+entry point returns them with its result:
 
 | Load | How it reports | Surfaces |
 |---|---|---|
@@ -889,15 +873,7 @@ entry point returns it with its result:
 | `flush` (a moved or renamed class is reloaded) | the `FlushResult`'s `warnings` | CLI `:flush` (a `Warning:` line), MCP `flush` (the result JSON), LiveView "Save All to Disk" status |
 | `load-tests` | the value's `warnings` (collisions too, BT-5839) | LiveView Tests pane: a warning notice that keeps the warning's lines, apart from the error banner (BT-5849) |
 
-Every class of the load keeps the old provisions (all or none, BT-5749), except one whose rollback
-also failed after a failed install: the warning names it apart, as one that
-may run the reloaded provisions (BT-5840). A recheck the edit queue refuses
-(the executor stopped before the edit started) is skipped; when a protocol the
-classes use changed since the load compiled, the load warns that they may not
-have its current provisions, and to reload them (BT-5841). Unchanged, the skip
-is silent (BT-5847). An install in the recheck that raises is rolled back like
-a failed one (BT-5957: there is no class lock, so no lock-order refusal and no
-"interrupted recheck" warning any more). The load still answers its result.
+A load compiles and installs inside one edit of the single writer (BT-6242), so a protocol reload cannot land between them and no "recheck" warning exists.
 
 ### Package class-name clashes (ADR 0070 §3, BT-5786, BT-5800)
 

@@ -127,6 +127,26 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName) ->
     string(), string(), binary() | undefined, atom() | undefined, map()
 ) -> {ok, [map()]} | {error, term()}.
 reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts) ->
+    %% BT-6242: the compile and the install are one edit of the single writer
+    %% (ADR 0157 A2), as a method save's are, so the protocol sources the compile
+    %% reads cannot change before the install lands, and a protocol reload (an
+    %% edit too) runs wholly before or after this. (`remove_method/3` reaches
+    %% here inside its own edit, where this runs inline.) A project load is one
+    %% such edit per file, so the writer is free between files.
+    beamtalk_repl_loader_support:run_edit(
+        [],
+        fun() ->
+            reload_compile_and_load_locked(
+                Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
+            )
+        end,
+        fun(Refusal) -> {error, Refusal} end
+    ).
+
+-spec reload_compile_and_load_locked(
+    string(), string(), binary() | undefined, atom() | undefined, map()
+) -> {ok, [map()]} | {error, term()}.
+reload_compile_and_load_locked(Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts) ->
     %% ADR 0127 §11 / BT-3593: a protocol file's reload can never install
     %% just the protocol module the way a class file's reload installs just
     %% that class — every loaded user's flattened body is baked from the
@@ -137,19 +157,12 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
     %% ADR 0127 §10a (BT-3594): this call site is *every* stateless load —
     %% `Workspace load:`'s `handle_load_after_native/1` (`beamtalk_repl_eval:
     %% reload_class_file/1`) routes every first-time-or-not `Workspace load:`
-    %% through here, not just an explicit `Counter reload`/`:reload` — so
-    %% without the same `with_ambient_protocol_sources/1` merge `handle_load/
-    %% 2,3` already does for the *stateful* `:load` path, a class loaded via
-    %% `Workspace load:` whose `uses:` names a protocol defined in a
-    %% *different*, already-loaded file reported "unknown protocol" even
-    %% though the exact same two files load fine one after another via
-    %% `:load`/`beamtalk_repl_loader:handle_load/3`. `compile_reload_source/5`
-    %% already carries this merge for the reload-fanout's own recompile of a
-    %% protocol's users (see that arity's doc); this reuses it for every
-    %% caller instead of only that one.
-    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
+    %% through here, not just an explicit `Counter reload`/`:reload` — so it
+    %% merges `with_ambient_protocol_sources/1` as the *stateful* `:load` path
+    %% (`beamtalk_repl_loader:handle_load/3`) does: a class whose `uses:` names a
+    %% protocol defined in a *different*, already-loaded file resolves it.
     PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts), Snapshot
+        maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts)
     ),
     case
         compile_reload_source(Source, Path, ModuleNameOverride, ExpectedClassName, PrebuiltIndexes)
@@ -160,20 +173,12 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             );
         {ok, _Tag, _, ClassNames, _} = CompiledResult ->
             %% BT-5724: install the module and record `Source` as each class's
-            %% stored source together, as one edit of the single writer (ADR
-            %% 0157 A2, BT-5953), so the image and the source a later method
-            %% save merges into always agree, and a concurrent save runs wholly
-            %% before or after this. (`remove_method/3` reaches here inside its
-            %% own edit, where this runs inline.)
-            InstallResult = beamtalk_repl_loader_support:run_edit(
+            %% stored source together (BT-5953), so the image and the source a
+            %% later method save merges into always agree.
+            beamtalk_repl_loader_support:run_edit(
                 beamtalk_repl_loader_support:class_keys(ClassNames),
                 fun() -> install_reload_result({with_source, Source, CompiledResult}, Path) end,
                 fun(Refusal) -> {error, Refusal} end
-            ),
-            %% BT-5743: a protocol reload may have run since the compile read
-            %% `Snapshot` (`Workspace load:` of a new user).
-            beamtalk_repl_loader_protocol:recheck_users(
-                InstallResult, ClassNames, Snapshot
             );
         {error, _} = Err ->
             Err
