@@ -67,32 +67,11 @@ fn visit_abstract_instantiation(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    match expr {
-        Expression::MessageSend {
-            receiver,
-            selector,
-            span,
-            ..
-        } => {
-            if let Some(name) = receiver_class_name(receiver) {
-                let selector_name = selector.name();
-                if is_instantiation_selector(&selector_name) && hierarchy.is_abstract(name) {
-                    diagnostics.push(abstract_class_error(name, *span));
-                }
-            }
+    for_each_class_send(expr, |name, selector, _, span| {
+        if is_instantiation_selector(&selector.name()) && hierarchy.is_abstract(name) {
+            diagnostics.push(abstract_class_error(name, span));
         }
-        Expression::Cascade { .. } => {
-            for send in later_cascade_sends(expr) {
-                if let Some(name) = receiver_class_name(send.receiver)
-                    && is_instantiation_selector(&send.selector.name())
-                    && hierarchy.is_abstract(name)
-                {
-                    diagnostics.push(abstract_class_error(name, send.span));
-                }
-            }
-        }
-        _ => {}
-    }
+    });
 }
 
 // ── Class-aware diagnostics ───────────────────────────────────────────────────
@@ -103,6 +82,33 @@ fn receiver_class_name(receiver: &Expression) -> Option<&str> {
         Expression::Identifier(Identifier { name, .. }) => Some(name.as_str()),
         Expression::ClassReference { name, .. } => Some(name.name.as_str()),
         _ => None,
+    }
+}
+
+/// Calls `f(class_name, selector, arguments, span)` for each message `expr`
+/// sends to a receiver written as a class name: the plain send `expr` is, or
+/// the later messages of the cascade it is (the folded first message is the
+/// plain send the walker reaches on its own). `span` is where a diagnostic
+/// about that send is reported.
+fn for_each_class_send<'a>(
+    expr: &'a Expression,
+    mut f: impl FnMut(&'a str, &'a MessageSelector, &'a [Expression], Span),
+) {
+    if let Expression::MessageSend {
+        receiver,
+        selector,
+        arguments,
+        span,
+        ..
+    } = expr
+        && let Some(class_name) = receiver_class_name(receiver)
+    {
+        f(class_name, selector, arguments, *span);
+    }
+    for send in later_cascade_sends(expr) {
+        if let Some(class_name) = receiver_class_name(send.receiver) {
+            f(class_name, send.selector, send.arguments, send.span);
+        }
     }
 }
 
@@ -242,34 +248,15 @@ fn visit_actor_new(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if let Expression::MessageSend {
-        receiver,
-        selector,
-        span,
-        ..
-    } = expr
-        && let Some(class_name) = receiver_class_name(receiver)
-    {
+    for_each_class_send(expr, |class_name, selector, _, span| {
         let sel = selector.name();
         if (sel == "new" || sel == "new:")
             && !WellKnownClass::Actor.is(class_name)
             && hierarchy.is_actor_subclass(class_name)
         {
-            diagnostics.push(actor_must_spawn_error(class_name, &sel, *span));
+            diagnostics.push(actor_must_spawn_error(class_name, &sel, span));
         }
-    }
-    // The folded first cascade message is the plain send above; the rest:
-    for send in later_cascade_sends(expr) {
-        if let Some(class_name) = receiver_class_name(send.receiver) {
-            let sel = send.selector.name();
-            if (sel == "new" || sel == "new:")
-                && !WellKnownClass::Actor.is(class_name)
-                && hierarchy.is_actor_subclass(class_name)
-            {
-                diagnostics.push(actor_must_spawn_error(class_name, &sel, send.span));
-            }
-        }
-    }
+    });
 }
 
 /// Error when a class that cannot build an instance from
@@ -432,31 +419,14 @@ fn visit_uninstantiable_new(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if let Expression::MessageSend {
-        receiver,
-        selector,
-        span,
-        ..
-    } = expr
-        && let Some(class_name) = receiver_class_name(receiver)
-    {
+    for_each_class_send(expr, |class_name, selector, _, span| {
         let sel = selector.name();
         if let Some(kind) = uninstantiable_new(class_name, &sel, hierarchy) {
             diagnostics.push(uninstantiable_new_error(
-                kind, class_name, &sel, hierarchy, *span,
+                kind, class_name, &sel, hierarchy, span,
             ));
         }
-    }
-    for send in later_cascade_sends(expr) {
-        if let Some(class_name) = receiver_class_name(send.receiver) {
-            let sel = send.selector.name();
-            if let Some(kind) = uninstantiable_new(class_name, &sel, hierarchy) {
-                diagnostics.push(uninstantiable_new_error(
-                    kind, class_name, &sel, hierarchy, send.span,
-                ));
-            }
-        }
-    }
+    });
 }
 
 /// Validate field names in `ClassName new: #{field => value}`.
@@ -473,14 +443,7 @@ fn visit_new_field_names(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if let Expression::MessageSend {
-        receiver,
-        selector,
-        arguments,
-        ..
-    } = expr
-        && let Some(class_name) = receiver_class_name(receiver)
-    {
+    for_each_class_send(expr, |class_name, selector, arguments, _| {
         let sel = selector.name();
         if (sel == "new:" || sel == "spawn:")
             && let Some(Expression::MapLiteral { pairs, .. }) = arguments.first()
@@ -490,20 +453,7 @@ fn visit_new_field_names(
                 validate_map_field_names(pairs, class_name, &declared_state, diagnostics);
             }
         }
-    }
-    for send in later_cascade_sends(expr) {
-        if let Some(class_name) = receiver_class_name(send.receiver) {
-            let sel = send.selector.name();
-            if (sel == "new:" || sel == "spawn:")
-                && let Some(Expression::MapLiteral { pairs, .. }) = send.arguments.first()
-            {
-                let declared_state = hierarchy.all_state(class_name);
-                if !declared_state.is_empty() {
-                    validate_map_field_names(pairs, class_name, &declared_state, diagnostics);
-                }
-            }
-        }
-    }
+    });
 }
 
 /// Checks that symbol keys in a map literal match declared state fields.
