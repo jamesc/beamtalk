@@ -38,7 +38,7 @@ TestCase subclass: SystemNavigationImplementorsTest
   // --- BT-2302: xref-backed read path + miss-policy fallback ---
   //
   // `implementorsOf:` now reads the implementor set from the runtime-maintained
-  // xref methods table (`beamtalk_xref:implementors_of_bt/1`) instead of probing
+  // xref methods table (`beamtalk_xref:implementorsOf/1`) instead of probing
   // `includesSelector:` over every class in the scope, falling back to the
   // direct probe only for loaded-but-unindexed classes. The behavioural
   // coverage — that a registry-loaded class artificially purged from the index

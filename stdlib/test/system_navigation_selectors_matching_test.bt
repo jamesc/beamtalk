@@ -37,8 +37,3 @@ TestCase subclass: SystemNavigationSelectorsMatchingTest
     self assert: (Symbol includesSelector: #asString)
     self assert: (List includesSelector: #unique)
     self assert: (List includesSelector: #sort)
-
-  // The internal helper `selectorsForClass:` factors out per-class iteration
-  // so it can be unit-checked separately.
-  testHelperSelectorsForClassIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #selectorsForClass:)
