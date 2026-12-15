@@ -7,6 +7,7 @@ import unittest
 
 from ci_tool import ci_table as c
 from ci_tool import core
+from ci_tool.tests.cli_run import run_cli
 
 TABLE = {
     "job": {
@@ -157,6 +158,69 @@ class RealTable(unittest.TestCase):
     def test_every_sharded_job_of_ci_yml_reads_its_matrix_from_the_table(self):
         table = c.load()
         self.assertEqual(sorted(c.shard_matrix(table)), ["test-corpus", "test-rust"])
+
+
+# Each case: the changed paths, and the gates `bt-ci ci-table gates` must set to anything but `false`
+# (`erlang_order`: anything but `none`). Every other gate must be `false` / `none`. The values were
+# the old shell step's output for the same lists (BT-6086); they are explicit here (BT-6342).
+GATE_CASES = {
+        "actions": ([".github/actions/corpus-tier/action.yml"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "both-order": (["runtime/apps/beamtalk_runtime/src/x.erl", "runtime/apps/beamtalk_stdlib/src/y.erl"], {"erlang_order": "both", "learn": "true", "runtime": "true"}),
+        "broker": (["crates/beamtalk-desktop-broker/a.rs"], {"desktop": "true", "learn": "true", "rust": "true"}),
+        "cargo": (["Cargo.lock"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true"}),
+        "ci-yml": ([".github/workflows/ci.yml"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "cli-core-diff": (["crates/beamtalk-cli/src/commands/build_stdlib/a.rs"], {"core_diff_modes": "true", "learn": "true", "rust": "true"}),
+        "crates-core": (["crates/beamtalk-core/src/lib.rs"], {"fixture_readers": "true", "learn": "true", "rust": "true"}),
+        "desktop": (["desktop/src-tauri/x.rs"], {"desktop": "true"}),
+        "docs": (["docs/foo.md"], {}),
+        "empty": ([], {}),
+        "exec": (["crates/beamtalk-exec/src/lib.rs"], {"exec": "true", "learn": "true", "rust": "true"}),
+        "harness": (["scripts/ci/eunit-isolation.escript"], {"erlang_order": "both", "rust": "true"}),
+        "hrl": (["runtime/apps/beamtalk_runtime/include/beamtalk.hrl"], {"erlang_order": "runtime", "learn": "true", "runtime": "true", "vscode": "true"}),
+        "justfile": (["Justfile"], {"core_diff_modes": "true", "desktop": "true", "erlang_order": "both", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "learn": (["docs/learning/ch1.md"], {"learn": "true"}),
+        "mixed": (["README.md", "crates/beamtalk-lsp/x.rs", "examples/a.bt"], {"learn": "true", "rust": "true"}),
+        "rebar": (["runtime/rebar.config.script"], {"erlang_order": "both", "learn": "true", "otp_window": "true", "runtime": "true"}),
+        "repl": (["crates/beamtalk-repl/src/a.rs"], {"fixture_readers": "true", "learn": "true", "rust": "true"}),
+        "runtime-fixture": (["runtime/apps/beamtalk_runtime/test/fixtures/a.json"], {"erlang_order": "runtime", "fixture_readers": "true", "learn": "true", "runtime": "true", "vscode": "true"}),
+        "runtime-src": (["runtime/apps/beamtalk_runtime/src/x.erl"], {"erlang_order": "runtime", "learn": "true", "runtime": "true"}),
+        "scripts-ci": (["scripts/ci/foo.py"], {"rust": "true"}),
+        "section": (["crates/beamtalk-core/tests/fixtures/section_divider_grammar_cases.json"], {"fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "stdlib-only": (["runtime/apps/beamtalk_stdlib/src/y.erl"], {"erlang_order": "stdlib", "learn": "true", "runtime": "true"}),
+        "tool-versions": ([".tool-versions"], {"otp_window": "true"}),
+        "toolchain": (["rust-toolchain.toml"], {"exec": "true", "rust": "true"}),
+        "vscode": (["editors/vscode/src/a.ts"], {"vscode": "true"}),
+        "window": (["otp-support.toml"], {"otp_window": "true"}),
+        "workspace-only": (["runtime/apps/beamtalk_workspace/src/z.erl"], {"erlang_order": "runtime", "learn": "true", "runtime": "true"}),
+}
+ALL_GATES = ["core_diff_modes", "desktop", "erlang_order", "exec", "fixture_readers", "learn", "otp_window",
+             "runtime", "rust", "vscode"]
+
+
+def gates_for(paths):
+    result = run_cli("ci-table", "gates", stdin="\n".join(paths) + "\n")
+    assert result["exit"] == 0 and result["stderr"] == "", result
+    return dict(line.split("=", 1) for line in result["stdout"].splitlines())
+
+
+class RealGates(unittest.TestCase):
+    """`bt-ci ci-table gates` on the real scripts/ci/ci-table.toml, for realistic lists of changed paths (BT-6342)."""
+
+    def test_each_list_of_paths_sets_exactly_the_expected_gates(self):
+        for name, (paths, expected) in sorted(GATE_CASES.items()):
+            wanted = {g: expected.get(g, "none" if g == "erlang_order" else "false") for g in ALL_GATES}
+            with self.subTest(name):
+                self.assertEqual(gates_for(paths), wanted)
+
+    def test_the_cases_reach_every_value_of_every_gate(self):
+        # A gate that is never true (or never false) in the corpus is not pinned.
+        for gate in ALL_GATES:
+            seen = {gates_for(paths)[gate] for paths, _ in GATE_CASES.values()}
+            wanted = {"both", "runtime", "stdlib", "none"} if gate == "erlang_order" else {"true", "false"}
+            self.assertEqual(seen, wanted, gate)
+
+    def test_no_paths_sets_the_same_gates_and_all_of_them_off(self):
+        self.assertEqual(gates_for([]), {g: ("none" if g == "erlang_order" else "false") for g in ALL_GATES})
 
 
 if __name__ == "__main__":

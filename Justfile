@@ -549,25 +549,6 @@ build-lsp:
 build-vscode: build-lsp
     @{{py}} -I scripts/ci/just_recipes.py build-vscode
 
-# Build and deploy VS Code extension to the locally-installed extension directory.
-# Finds the first matching beamtalk.beamtalk-* dir under ~/.vscode-server*/extensions/.
-# Copies JS output and LSP binary so the extension host picks up changes on next reload.
-[linux]
-dev-deploy-vscode: build-vscode
-    #!/usr/bin/env bash
-    set -euo pipefail
-    EXT_DIR=$(ls -d ~/.vscode-server*/extensions/beamtalk.beamtalk-* 2>/dev/null | head -1)
-    if [ -z "${EXT_DIR}" ]; then
-        echo "❌ No installed beamtalk extension found under ~/.vscode-server*/extensions/"
-        echo "   Install the extension first, then re-run."
-        exit 1
-    fi
-    echo "📦 Deploying to ${EXT_DIR}"
-    cp editors/vscode/out/*.js "${EXT_DIR}/out/"
-    cp target/debug/beamtalk-lsp "${EXT_DIR}/bin/beamtalk-lsp"
-    echo "✅ Deployed JS + LSP to ${EXT_DIR}"
-    echo "   Reload the VS Code extension host (Ctrl+Shift+P → 'Restart Extension Host') to pick up changes."
-
 # ═══════════════════════════════════════════════════════════════════════════
 # LiveView IDE (editors/liveview — Attach topology, BT-2401)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1134,8 +1115,8 @@ test-cache-keys:
 # nextest partitions 1..N that together run every test exactly once.
 # `bt-ci ci-table check` (BT-6086): scripts/ci/ci-table.toml, the one table of jobs, shard
 # counts, `needs`, gates and recipes, agrees with ci.yml, corpus.yml, platform-checks.yml,
-# the Justfile and the corpus-tier action; test_ci_table and test_golden_ci_table pin its
-# reader and the path gates (recorded from the shell they replaced).
+# the Justfile and the corpus-tier action; test_ci_table pins its
+# reader and (RealGates) the path gates for realistic lists of changed paths.
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
     @python3 scripts/ci/bt-ci ci-table check
@@ -1191,7 +1172,7 @@ ci-budget *ARGS:
 # tag, rc image or uat run do not match what uat tested, or whose result is not
 # success, against a fake GitHub.
 test-promote-verify:
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_promote_verify ci_tool.tests.test_golden_promote_verify
+    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_promote_verify
 
 # Test (BT-5767, `bt-ci version-ahead`): the check fails when VERSION is not strictly
 # greater than the latest published release (the missed post-release bump,
@@ -2578,19 +2559,6 @@ test-isolation-groups-shadow *ARGS: build-stdlib
         "$serial" "$rc_main" "$rc_stdlib" >> _build/isolation/groups-summary.md
     [ "$rc_main" -eq 0 ] && [ "$rc_stdlib" -eq 0 ] && [ "$rc_groups" -eq 0 ]
 
-# Every isolation mode in turn (alone, reverse, random); exits non-zero if any fails.
-[unix]
-[working-directory: 'runtime']
-test-isolation-all *ARGS: build-stdlib
-    #!/usr/bin/env bash
-    set -uo pipefail
-    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
-    rc=0
-    for mode in alone reverse random; do
-        escript ../scripts/ci/eunit-isolation.escript "$mode" {{ARGS}} || rc=1
-    done
-    exit $rc
-
 # Run performance benchmarks (separate from unit tests, ~30s)
 [working-directory: 'runtime']
 perf: build-stdlib
@@ -2861,8 +2829,7 @@ coverage-e2e: coverage-build
     set -euo pipefail
     echo "📊 Running E2E tests with Erlang cover instrumentation..."
     echo "   (This is slower than normal E2E due to cover overhead)"
-    # Allow test failures — coverdata is exported before BEAM shuts down
-    E2E_COVER=1 cargo test --test repl_protocol -- --ignored || true
+    E2E_COVER=1 cargo test --test repl_protocol -- --ignored
     if [ -f runtime/_build/test/cover/e2e.coverdata ]; then
         SIZE=$(wc -c < runtime/_build/test/cover/e2e.coverdata)
         echo "  📁 Coverdata: runtime/_build/test/cover/e2e.coverdata (${SIZE} bytes)"
@@ -2882,7 +2849,7 @@ coverage-stdlib: coverage-build
     set -euo pipefail
     echo "📊 Running stdlib tests with Erlang cover instrumentation..."
     echo "   (This is slower than normal stdlib tests due to cover overhead)"
-    STDLIB_COVER=1 cargo run --bin beamtalk --quiet -- test-stdlib --warnings-as-errors bootstrap-test || true
+    STDLIB_COVER=1 cargo run --bin beamtalk --quiet -- test-stdlib --warnings-as-errors bootstrap-test
     if [ -f ../runtime/_build/test/cover/stdlib.coverdata ]; then
         SIZE=$(wc -c < ../runtime/_build/test/cover/stdlib.coverdata)
         echo "  📁 Coverdata: runtime/_build/test/cover/stdlib.coverdata (${SIZE} bytes)"
@@ -2903,7 +2870,7 @@ coverage-bunit: coverage-build
     set -euo pipefail
     echo "📊 Running BUnit tests with Erlang cover instrumentation..."
     echo "   (This is slower than normal BUnit tests due to cover overhead)"
-    BUNIT_COVER=1 cargo run --bin beamtalk --quiet -- test --warnings-as-errors || true
+    BUNIT_COVER=1 cargo run --bin beamtalk --quiet -- test --warnings-as-errors
     if [ -f ../runtime/_build/test/cover/bunit.coverdata ]; then
         SIZE=$(wc -c < ../runtime/_build/test/cover/bunit.coverdata)
         echo "  📁 Coverdata: runtime/_build/test/cover/bunit.coverdata (${SIZE} bytes)"
@@ -2966,22 +2933,6 @@ coverage-all: coverage-runtime coverage-e2e coverage-stdlib coverage-bunit
     echo "  📁 HTML report: runtime/_build/test/cover/index.html"
     echo "  📁 XML reports: runtime/_build/test/covertool/*.covertool.xml"
 
-# Unix-only: uses bash constructs (ls glob, sed)
-# Show Erlang coverage report from existing coverdata (no re-run)
-[unix]
-coverage-report:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd runtime
-    if ! ls _build/test/cover/*.coverdata >/dev/null 2>&1; then
-        echo "❌ No coverdata found. Run 'just coverage-runtime' or 'just coverage-e2e' first."
-        exit 1
-    fi
-    echo "📊 Coverage report from existing data:"
-    ls _build/test/cover/*.coverdata | sed 's|^|  📁 |'
-    echo ""
-    rebar3 cover --verbose
-
 # Unix-only: uses xdg-open/open
 # Open Rust coverage report in browser
 [unix]
@@ -2997,23 +2948,6 @@ coverage-open:
     else
         echo "❌ No browser found. Set BROWSER env var or install xdg-open/open"
         echo "   Report: target/llvm-cov/html/index.html"
-    fi
-
-# Unix-only: uses xdg-open/open
-# Open Erlang runtime coverage report in browser
-[unix]
-coverage-runtime-open:
-    #!/usr/bin/env bash
-    echo "🌐 Opening Erlang coverage report..."
-    if [ -n "${BROWSER-}" ]; then
-        "$BROWSER" runtime/_build/test/cover/index.html
-    elif command -v xdg-open >/dev/null 2>&1; then
-        xdg-open runtime/_build/test/cover/index.html
-    elif command -v open >/dev/null 2>&1; then
-        open runtime/_build/test/cover/index.html
-    else
-        echo "❌ No browser found. Set BROWSER env var or install xdg-open/open"
-        echo "   Report: runtime/_build/test/cover/index.html"
     fi
 
 # Generate LiveView IDE (editors/liveview) coverage via Elixir's built-in
