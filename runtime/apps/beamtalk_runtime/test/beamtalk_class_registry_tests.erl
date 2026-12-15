@@ -372,11 +372,153 @@ whereis_class_registered_test() ->
 %%% ============================================================================
 
 all_classes_test() ->
-    %% all_classes returns the owners of this node's class rows (BT-5192, BT-6238)
+    %% all_classes returns the owners of this node's class rows (BT-5192, BT-6238).
+    %% BT-6325: other EUnit tests define and remove classes while this one runs, so
+    %% two separate reads can legitimately differ. Bracket the call with two
+    %% snapshots of the owners instead: every registered class owner present in
+    %% both snapshots (it was there throughout) must be listed. Upper bound: a
+    %% class born and removed between the snapshots can legitimately appear, so
+    %% here the listing is held to this node's pids; the stress test below
+    %% controls every mutator and pins the exact upper bound.
+    %% When the snapshots are identical no class came or went during the call and
+    %% the check is the old exact equality (`all_classes/0` is exactly the owners
+    %% of the rows, on a registry with no half-registered row); the bounds only
+    %% apply when they differ.
+    _ = assert_all_classes_bracketed(fun(_) -> false end, fun() -> 0 end).
+
+%% BT-6325 stress: classes appear and disappear continuously while the
+%% bracketed check runs; it must hold on every iteration. A plain
+%% `owners() =:= all_classes()` two-read comparison fails this loop.
+all_classes_under_concurrent_churn_test() ->
+    begin
+        Seen = ets:new(bt6325_churn_pids, [public, set]),
+        true = ets:insert(Seen, {churn_events, 0}),
+        %% The witness counts the churner's kills (bumped just before each one), so
+        %% a class born and removed between two identical snapshots still counts as
+        %% churn: its removal falls inside the call.
+        Check = fun() ->
+            assert_all_classes_bracketed(
+                fun(P) -> ets:member(Seen, P) end, fun() ->
+                    ets:lookup_element(Seen, churn_events, 2)
+                end
+            )
+        end,
+        Churner = spawn_link(fun() -> all_classes_churn_loop(self(), Seen, 0) end),
+        try
+            {Exact, Bracketed} = all_classes_check_for(Check, 1000),
+            ?debugFmt("BT-6325 churn loop: ~p exact, ~p bracketed iterations", [Exact, Bracketed]),
+            %% The loop must have taken the bracketed branch (a differing
+            %% snapshot) at least once, or it proved nothing about the bounds.
+            ?assert(Bracketed >= 1),
+            Churner ! {stop, self()},
+            Churned =
+                receive
+                    {churned, N} -> N
+                after 5000 -> error(churner_did_not_stop)
+                end,
+            %% The loop only proves something if classes really came and went.
+            ?assert(Churned > 0)
+        after
+            ets:delete(Seen),
+            unlink(Churner),
+            exit(Churner, kill),
+            [beamtalk_test_class_row:delete(all_classes_churn_name(I)) || I <- lists:seq(0, 7)]
+        end
+    end.
+
+%% Run `Check` back to back for `Millis` ms, so it overlaps the churn. Returns
+%% how many iterations took the exact branch and how many the bracketed one.
+all_classes_check_for(Check, Millis) ->
+    Deadline = erlang:monotonic_time(millisecond) + Millis,
+    all_classes_check_until(Check, Deadline, {0, 0}).
+
+all_classes_check_until(Check, Deadline, {Exact, Bracketed}) ->
+    Counts =
+        case Check() of
+            exact -> {Exact + 1, Bracketed};
+            bracketed -> {Exact, Bracketed + 1}
+        end,
+    case erlang:monotonic_time(millisecond) < Deadline of
+        true -> all_classes_check_until(Check, Deadline, Counts);
+        false -> Counts
+    end.
+
+%% `Created(Pid)` is true for a pid the test itself knows to have existed during
+%% the run (a transient class between the two snapshots). `Witness()` returns a
+%% term that changes whenever the test knows a class was created.
+%%
+%% Returns `exact` when nothing changed across the call (identical snapshots,
+%% same witness): `all_classes/0` must then be exactly the owners of the rows.
+%% Otherwise `bracketed`: the lower and upper bounds below.
+assert_all_classes_bracketed(Created, Witness) ->
+    W0 = Witness(),
+    Before = all_classes_snapshot(),
     Result = beamtalk_class_registry:all_classes(),
-    ?assertEqual(
-        lists:sort([Pid || {_, Pid} <- beamtalk_class_metadata:owners()]), lists:sort(Result)
-    ).
+    After = all_classes_snapshot(),
+    W1 = Witness(),
+    %% Lower bound: registered class owners present in both snapshots.
+    Stable = [P || {P, true} <- Before, lists:member({P, true}, After)],
+    %% Upper bound: a row owner seen in either snapshot, or a class the test knows
+    %% was created meanwhile; and always a pid of this node (BT-5192).
+    Seen = lists:usort([P || {P, _} <- Before ++ After]),
+    ?assertEqual([], Stable -- Result),
+    ?assertEqual([], [P || P <- Result, node(P) =/= node()]),
+    ?assertEqual([], [P || P <- Result -- Seen, not Created(P)]),
+    case lists:sort(Before) =:= lists:sort(After) andalso W0 =:= W1 of
+        true ->
+            %% A row whose owner is not (yet) a registered class is rightly not
+            %% listed (`loaded_class_entries/0`); on a registry with no such
+            %% row this is exactly `owners/0`, as the old test asserted.
+            ?assertEqual(lists:sort([P || {P, true} <- After]), lists:sort(Result)),
+            exact;
+        false ->
+            bracketed
+    end.
+
+%% Row owners, each flagged with whether it is a fully registered class
+%% (`class_name_for_pid/1` names its row; a row seeded or still inside `init/1`
+%% is not a loaded class, so `all_classes/0` rightly omits it).
+all_classes_snapshot() ->
+    [
+        {Pid, beamtalk_class_registry:class_name_for_pid(Pid) =:= {ok, Name}}
+     || {Name, Pid} <- beamtalk_class_metadata:owners()
+    ].
+
+all_classes_churn_name(I) ->
+    list_to_atom("BT6325Churn" ++ integer_to_list(I)).
+
+all_classes_churn_loop(Self, Seen, Count) ->
+    receive
+        {stop, From} -> From ! {churned, Count}
+    after 0 ->
+        Name = all_classes_churn_name(Count rem 8),
+        Pid = spawn(fun() ->
+            try
+                true = ets:insert(Seen, {self()}),
+                ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
+                ok = beamtalk_class_registry:record_class_pid(self(), Name),
+                Self ! {registered, self()}
+            catch
+                Class:Reason -> Self ! {register_failed, self(), {Class, Reason}}
+            end,
+            receive
+                stop -> ok
+            end
+        end),
+        receive
+            {registered, Pid} -> ok;
+            {register_failed, Pid, Why} -> error({churn_class_not_registered, Why})
+        after 2000 -> error(churn_class_register_timeout)
+        end,
+        Ref = monitor(process, Pid),
+        ets:update_counter(Seen, churn_events, 1),
+        exit(Pid, kill),
+        receive
+            {'DOWN', Ref, process, Pid, _} -> ok
+        end,
+        beamtalk_test_class_row:delete(Name),
+        all_classes_churn_loop(Self, Seen, Count + 1)
+    end.
 
 %%% ============================================================================
 %%% live_class_entries tests
