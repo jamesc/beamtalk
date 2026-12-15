@@ -39,13 +39,11 @@ Method docs are retrieved via `>> #selector` (CompiledMethod maps).
     format_metaclass_docs/0,
     format_metaclass_method_doc/1,
     format_selector_summary/2,
-    format_class_side_output/5,
     extract_see_also/1,
     alternative_classes/1,
     format_see_also/1,
     build_see_also/3,
-    format_package_provenance/1,
-    format_class_docs_class_side/1
+    format_package_provenance/1
 ]).
 -endif.
 
@@ -212,69 +210,6 @@ format_method_doc_class_side(ClassName, SelectorBin) ->
                     end
             end
     end.
-
-%% Only the tests call this (BT-5048).
--ifdef(TEST).
--doc """
-Format documentation for the class-object side of a class (`:h ClassName class`).
-Shows class methods and class-protocol methods separately.
-Returns `{ok, FormattedBinary}` or `{error, Reason}`.
-""".
--spec format_class_docs_class_side(atom()) -> {ok, binary()} | {error, term()}.
-format_class_docs_class_side('Metaclass') ->
-    {ok, format_metaclass_docs()};
-format_class_docs_class_side(ClassName) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
-            {error, {class_not_found, ClassName}};
-        ClassPid ->
-            try
-                %% ADR 0071 Phase 5: Read class-level visibility
-                IsInternal =
-                    try
-                        beamtalk_runtime_api:is_internal(ClassPid)
-                    catch
-                        _:_ -> false
-                    end,
-
-                %% User-defined class methods walked up the superclass chain
-                FlatCM = collect_flattened_class_methods(ClassName, ClassPid),
-                {OwnCM, InhCM} = maps:fold(
-                    fun(Sel, DefClass, {OwnAcc, InhAcc}) ->
-                        case DefClass of
-                            ClassName -> {[Sel | OwnAcc], InhAcc};
-                            _ -> {OwnAcc, [{Sel, DefClass} | InhAcc]}
-                        end
-                    end,
-                    {[], []},
-                    FlatCM
-                ),
-                OwnCMSorted = lists:sort(OwnCM),
-                InhCMGrouped = group_by_class(lists:sort(InhCM)),
-
-                %% Class-protocol methods (Class→Behaviour→Object instance methods)
-                ProtoGrouped =
-                    case beamtalk_runtime_api:whereis_class('Class') of
-                        undefined ->
-                            [];
-                        ClassClassPid ->
-                            Proto = collect_flattened_methods('Class', ClassClassPid),
-                            group_by_class(
-                                lists:sort([{Sel, DC} || Sel := {DC, _} <- Proto])
-                            )
-                    end,
-
-                Modifiers = #{is_internal => IsInternal},
-                {ok,
-                    format_class_side_output(
-                        ClassName, Modifiers, OwnCMSorted, InhCMGrouped, ProtoGrouped
-                    )}
-            catch
-                exit:{timeout, _} -> {error, {class_not_found, ClassName}};
-                exit:{noproc, _} -> {error, {class_not_found, ClassName}}
-            end
-    end.
--endif.
 
 %%% Internal functions
 
@@ -894,87 +829,3 @@ format_selector_summary(Count, Selectors) ->
                 <<" more)">>
             ]
     end.
-
-%% Only the tests call this (BT-5048).
--ifdef(TEST).
--doc "Format the class-object side documentation output.".
--spec format_class_side_output(atom(), map(), [atom()], [{atom(), [atom()]}], [{atom(), [atom()]}]) ->
-    binary().
-format_class_side_output(ClassName, Modifiers, OwnCM, InhCMGrouped, ProtoGrouped) ->
-    ClassNameBin = atom_to_binary(ClassName, utf8),
-    Parts = [
-        iolist_to_binary([<<"== ">>, ClassNameBin, <<" class ==">>]),
-
-        %% ADR 0071 Phase 5: Show [internal] modifier on class-side docs
-        case maps:get(is_internal, Modifiers, false) of
-            true -> <<"[internal]">>;
-            false -> <<>>
-        end,
-
-        case OwnCM of
-            [] ->
-                <<>>;
-            _ ->
-                Lines = [iolist_to_binary([<<"  ">>, atom_to_binary(S, utf8)]) || S <- OwnCM],
-                iolist_to_binary([<<"\nClass methods:\n">>, lists:join(<<"\n">>, Lines)])
-        end,
-
-        lists:map(
-            fun({FromClass, Selectors}) ->
-                Count = length(Selectors),
-                iolist_to_binary([
-                    <<"\nInherited class methods from ">>,
-                    atom_to_binary(FromClass, utf8),
-                    <<" (">>,
-                    integer_to_binary(Count),
-                    <<" methods): ">>,
-                    format_selector_summary(Count, Selectors)
-                ])
-            end,
-            InhCMGrouped
-        ),
-
-        lists:map(
-            fun({FromClass, Selectors}) ->
-                Count = length(Selectors),
-                iolist_to_binary([
-                    <<"\nClass protocol from ">>,
-                    atom_to_binary(FromClass, utf8),
-                    <<" (">>,
-                    integer_to_binary(Count),
-                    <<" methods): ">>,
-                    format_selector_summary(Count, Selectors)
-                ])
-            end,
-            ProtoGrouped
-        ),
-
-        iolist_to_binary([
-            <<"\nUse :help ">>, ClassNameBin, <<" class selector for method details.">>
-        ])
-    ],
-    iolist_to_binary(
-        lists:filter(
-            fun
-                (<<>>) -> false;
-                (_) -> true
-            end,
-            lists:flatten(Parts)
-        )
-    ).
--endif.
-
-%% Only the tests call this (BT-5048).
--ifdef(TEST).
--doc """
-Walk the class hierarchy collecting class-side methods.
-Returns #{Selector => DefiningClass} — local methods shadow inherited ones.
-
-Delegates to `beamtalk_hierarchy_docs:collect_flattened_class_methods/2`,
-moved there so `beamtalk_repl_ops_dev`'s "inherited-methods" ws op can reuse it —
-mirrors the instance-side `collect_flattened_methods/2` delegate below.
-""".
--spec collect_flattened_class_methods(atom(), pid()) -> #{atom() => atom()}.
-collect_flattened_class_methods(ClassName, ClassPid) ->
-    beamtalk_hierarchy_docs:collect_flattened_class_methods(ClassName, ClassPid).
--endif.
