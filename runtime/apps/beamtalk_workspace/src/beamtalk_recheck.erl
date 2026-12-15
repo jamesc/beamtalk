@@ -304,32 +304,23 @@ reload's own success/reply on this.
 """.
 -spec trigger(binary(), binary(), instance | class, classification()) -> result().
 trigger(ClassNameBin, SelectorBin, Side, Classification) ->
-    try
-        %% ADR 0115 Phase 4: `Side` now threads all the way to
-        %% `beamtalk_xref:senders_of/2`'s `ChangedClass` argument via
-        %% `changed_class_tag/2` — it is the "which side changed" axis
-        %% Amendment 3's relatedness test needs (a class-object receiver only
-        %% ever dispatches through the metaclass chain, an instance-typed one
-        %% only through the instance chain), not merely `?LOG_WARNING` context
-        %% as it was pre-Phase-4.
-        do_trigger(ClassNameBin, SelectorBin, Side, Classification)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Re-check orchestration failed (reload unaffected)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    class => ClassNameBin,
-                    selector => SelectorBin,
-                    side => Side,
-                    classification => Classification,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            empty_result()
-    end.
+    %% ADR 0115 Phase 4: `Side` now threads all the way to
+    %% `beamtalk_xref:senders_of/2`'s `ChangedClass` argument via
+    %% `changed_class_tag/2` — it is the "which side changed" axis
+    %% Amendment 3's relatedness test needs (a class-object receiver only
+    %% ever dispatches through the metaclass chain, an instance-typed one
+    %% only through the instance chain), not merely `?LOG_WARNING` context
+    %% as it was pre-Phase-4.
+    run_trigger(
+        fun() -> do_trigger(ClassNameBin, SelectorBin, Side, Classification) end,
+        "Re-check orchestration failed (reload unaffected)",
+        #{
+            class => ClassNameBin,
+            selector => SelectorBin,
+            side => Side,
+            classification => Classification
+        }
+    ).
 
 -doc """
 Run the shape-triggered re-check orchestration (ADR 0105 Phase 2)
@@ -358,23 +349,11 @@ Never raises: any internal failure is logged and degrades to an empty
 """.
 -spec trigger_shape(binary(), [shape_field_change()]) -> result().
 trigger_shape(ClassNameBin, FieldChanges) ->
-    try
-        do_trigger_shape(ClassNameBin, FieldChanges)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Shape re-check orchestration failed (reload unaffected)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    class => ClassNameBin,
-                    field_changes => FieldChanges,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            empty_result()
-    end.
+    run_trigger(
+        fun() -> do_trigger_shape(ClassNameBin, FieldChanges) end,
+        "Shape re-check orchestration failed (reload unaffected)",
+        #{class => ClassNameBin, field_changes => FieldChanges}
+    ).
 
 -doc """
 Pre-save advisory (ADR 0105 Phase 3): re-check `{ClassNameBin,
@@ -451,25 +430,18 @@ mirroring `trigger/4`.
     beamtalk_workspace_signature_store:signature()
 ) -> result().
 trigger_pending(ClassNameBin, SelectorBin, Side, Classification, PendingSignature) ->
-    try
-        do_trigger_pending(ClassNameBin, SelectorBin, Side, Classification, PendingSignature)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Pre-save re-check orchestration failed (advisory only, save unaffected)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    class => ClassNameBin,
-                    selector => SelectorBin,
-                    side => Side,
-                    classification => Classification,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            empty_result()
-    end.
+    run_trigger(
+        fun() ->
+            do_trigger_pending(ClassNameBin, SelectorBin, Side, Classification, PendingSignature)
+        end,
+        "Pre-save re-check orchestration failed (advisory only, save unaffected)",
+        #{
+            class => ClassNameBin,
+            selector => SelectorBin,
+            side => Side,
+            classification => Classification
+        }
+    ).
 
 -doc """
 Whole-image re-check (ADR 0105 Phase 3) backing `Workspace
@@ -513,21 +485,12 @@ single-process-serialises-everything design.
 """.
 -spec trigger_image() -> image_result().
 trigger_image() ->
-    try
-        do_trigger_image()
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Whole-image re-check failed",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            #{findings => [], checked => 0, stale => 0}
-    end.
+    run_trigger(
+        fun do_trigger_image/0,
+        "Whole-image re-check failed",
+        #{},
+        #{findings => [], checked => 0, stale => 0}
+    ).
 
 -doc """
 ADR 0107 Phase A: re-check for every superclass in
@@ -626,22 +589,11 @@ like every other trigger in this module.
 """.
 -spec trigger_leaf_change([binary()]) -> result().
 trigger_leaf_change(SuperclassBins) ->
-    try
-        do_trigger_leaf_change(SuperclassBins)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Leaf-change re-check orchestration failed (reload unaffected)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    superclasses => SuperclassBins,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            empty_result()
-    end.
+    run_trigger(
+        fun() -> do_trigger_leaf_change(SuperclassBins) end,
+        "Leaf-change re-check orchestration failed (reload unaffected)",
+        #{superclasses => SuperclassBins}
+    ).
 
 -doc """
 ADR 0108 hot-reload re-check trigger: re-check every live class
@@ -711,26 +663,55 @@ like every other trigger in this module.
 """.
 -spec trigger_alias_change([binary()]) -> result().
 trigger_alias_change(AliasNameBins) ->
-    try
-        do_trigger_alias_change(AliasNameBins)
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Alias-change re-check orchestration failed (redefinition unaffected)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    aliases => AliasNameBins,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            empty_result()
-    end.
+    run_trigger(
+        fun() -> do_trigger_alias_change(AliasNameBins) end,
+        "Alias-change re-check orchestration failed (redefinition unaffected)",
+        #{aliases => AliasNameBins}
+    ).
 
 %%====================================================================
 %% Internal
 %%====================================================================
+
+%% The one wrapper of every public trigger: `Fun` never raises out of the
+%% trigger; a failure is logged and degrades to `Default` (an empty `result()`
+%% unless the trigger answers another shape).
+-spec run_trigger(fun(() -> T), string(), map()) -> T | result().
+run_trigger(Fun, Message, Meta) ->
+    run_trigger(Fun, Message, Meta, empty_result()).
+
+-spec run_trigger(fun(() -> T), string(), map(), D) -> T | D.
+run_trigger(Fun, Message, Meta, Default) ->
+    beamtalk_workspace_best_effort:run(Fun, Default, Message, Meta).
+
+%% Candidates -> cap -> recheck -> build, the body of every per-owner trigger.
+%% `Candidates` are `{Owner, Payload}` (`Owner` an atom or a binary). `Capped`
+%% says whether `recheck_caller_cap/0` applies (the leaf-change sweep checks
+%% every live class). `Prepare(Owner, Payload)` answers the `{OwnerBin, Source,
+%% FindFun}` of one candidate's `recheck_owner/4`.
+-spec recheck_candidates(
+    [{atom() | binary(), term()}],
+    capped | uncapped,
+    map(),
+    fun((atom() | binary(), term()) -> {binary(), binary() | string() | undefined, fun()})
+) -> result().
+recheck_candidates(Candidates, Capped, Opts, Prepare) ->
+    {Kept, NotChecked} =
+        case Capped of
+            capped -> apply_cap(Candidates, recheck_caller_cap());
+            uncapped -> {Candidates, 0}
+        end,
+    %% `checked` counts candidates a diagnostics round-trip actually completed
+    %% for — see `build_result/4`.
+    Outcomes = [
+        begin
+            {OwnerBin, Source, FindFun} = Prepare(Owner, Payload),
+            {Owner, recheck_owner(OwnerBin, Source, Opts, FindFun)}
+        end
+     || {Owner, Payload} <- Kept
+    ],
+    NotCheckedOwners = [owner_bin(Owner) || {Owner, _} <- Candidates -- Kept],
+    build_result(Outcomes, length(Candidates), NotChecked, NotCheckedOwners).
 
 -spec empty_result() -> result().
 empty_result() ->
@@ -952,32 +933,21 @@ do_trigger(ClassNameBin, SelectorBin, Side, Classification, ClassHierarchy) ->
     Selector = binary_to_existing_atom(SelectorBin, utf8),
     ClassAtom = binary_to_existing_atom(ClassNameBin, utf8),
     Sites = beamtalk_xref:senders_of(Selector, changed_class_tag(ClassAtom, Side)),
-    OwnerGroups = group_by_owner(Sites),
-    Cap = recheck_caller_cap(),
-    {Kept, NotChecked} = apply_cap(OwnerGroups, Cap),
-    FindFun = fun(OwnerSites) ->
-        SiteRefs = [site_ref(S) || S <- OwnerSites],
-        fun(OwnerBin, Diagnostics) ->
-            [
-                to_finding(OwnerBin, ClassNameBin, SelectorBin, Classification, SiteRefs, D)
-             || D <- Diagnostics,
-                relevant_diagnostic(D, ClassNameBin, SelectorBin, Classification)
-            ]
+    recheck_candidates(
+        group_by_owner(Sites),
+        capped,
+        #{label => "Re-check", class_hierarchy => ClassHierarchy},
+        fun(Owner, OwnerSites) ->
+            SiteRefs = [site_ref(S) || S <- OwnerSites],
+            xref_owner(Owner, fun(OwnerBin, Diagnostics) ->
+                [
+                    to_finding(OwnerBin, ClassNameBin, SelectorBin, Classification, SiteRefs, D)
+                 || D <- Diagnostics,
+                    relevant_diagnostic(D, ClassNameBin, SelectorBin, Classification)
+                ]
+            end)
         end
-    end,
-    %% `checked` counts candidates a diagnostics round-trip actually completed
-    %% for — see `build_result/4`.
-    Outcomes = [
-        {Owner,
-            recheck_owner(
-                atom_to_binary(Owner, utf8),
-                beamtalk_workspace_meta:get_class_source(atom_to_binary(Owner, utf8)),
-                #{label => "Re-check", class_hierarchy => ClassHierarchy},
-                FindFun(OwnerSites)
-            )}
-     || {Owner, OwnerSites} <- Kept
-    ],
-    build_result(Outcomes, length(OwnerGroups), NotChecked, not_checked_owners(OwnerGroups, Kept)).
+    ).
 
 -doc """
 ADR 0115 Phase 4: each shape-dependent selector is filtered through
@@ -1006,44 +976,29 @@ do_trigger_shape(ClassNameBin, FieldChanges) ->
         end,
         Selectors
     ),
-    OwnerGroups = group_by_owner(Sites),
-    Cap = recheck_caller_cap(),
-    {Kept, NotChecked} = apply_cap(OwnerGroups, Cap),
-    FindFun = fun(OwnerSites) ->
-        SiteRefs = [site_ref(S) || S <- OwnerSites],
-        fun(OwnerBin, Diagnostics) ->
-            [
-                to_finding_shape(OwnerBin, ClassNameBin, SiteRefs, D, Matched, AmbiguousWith)
-             || D <- Diagnostics,
-                {true, Matched, AmbiguousWith} <- [
-                    relevant_diagnostic_shape(D, ClassNameBin, FieldChanges)
+    recheck_candidates(
+        group_by_owner(Sites),
+        capped,
+        #{label => "Shape re-check", class_hierarchy => true},
+        fun(Owner, OwnerSites) ->
+            SiteRefs = [site_ref(S) || S <- OwnerSites],
+            xref_owner(Owner, fun(OwnerBin, Diagnostics) ->
+                [
+                    to_finding_shape(OwnerBin, ClassNameBin, SiteRefs, D, Matched, AmbiguousWith)
+                 || D <- Diagnostics,
+                    {true, Matched, AmbiguousWith} <- [
+                        relevant_diagnostic_shape(D, ClassNameBin, FieldChanges)
+                    ]
                 ]
-            ]
+            end)
         end
-    end,
-    Outcomes = [
-        {Owner,
-            recheck_owner(
-                atom_to_binary(Owner, utf8),
-                beamtalk_workspace_meta:get_class_source(atom_to_binary(Owner, utf8)),
-                #{label => "Shape re-check", class_hierarchy => true},
-                FindFun(OwnerSites)
-            )}
-     || {Owner, OwnerSites} <- Kept
-    ],
-    build_result(Outcomes, length(OwnerGroups), NotChecked, not_checked_owners(OwnerGroups, Kept)).
+    ).
 
--doc """
-The candidates the caller cap dropped this trigger — `Candidates` (every
-group `group_by_owner/1` found) minus `Kept` (`apply_cap/2`'s survivors),
-named as owner binaries. `Candidates` arrives as `Kept`'s superset with
-`Kept` as its prefix (`apply_cap/2`'s contract), so list subtraction is exact
-and does not need a set datatype. See `result()`'s `not_checked_owners` doc
-for why this is exposed rather than just counted.
-""".
--spec not_checked_owners([{atom(), [map()]}], [{atom(), [map()]}]) -> [binary()].
-not_checked_owners(Candidates, Kept) ->
-    [atom_to_binary(Owner, utf8) || {Owner, _} <- Candidates -- Kept].
+%% An xref candidate (`Owner` a caller-class atom): its stored source and `FindFun`.
+-spec xref_owner(atom(), fun()) -> {binary(), binary() | string() | undefined, fun()}.
+xref_owner(Owner, FindFun) ->
+    OwnerBin = atom_to_binary(Owner, utf8),
+    {OwnerBin, beamtalk_workspace_meta:get_class_source(OwnerBin), FindFun}.
 
 -doc """
 `NotCheckedOwners` (the cap-dropped candidates) unioned with every `Kept`
@@ -1608,10 +1563,10 @@ see `recheck_owner/4`). Structurally mirrors
 regardless of how many superclasses are in `SuperclassBins`) but
 returns a `result()` — not an `image_result()` — since `checked_owners`/
 `not_verified_owners` are what the publish path
-(`beamtalk_repl_loader_recheck:publish_leaf_change_recheck_outcome/2`, called once
+(`beamtalk_repl_loader_recheck:publish/3`, called once
 per superclass in the batch against this one shared `result()`) needs to
 reuse the exact same findings-store/announcement plumbing
-`publish_shape_recheck_outcome/3` already established. There is no
+`publish/3` already established. There is no
 xref-derived candidate set to cap here (see `trigger_leaf_change/1`'s doc),
 so `not_checked`/`not_checked_owners` are always empty/`[]` — every live
 class with a recorded source is a candidate, unconditionally.
@@ -1619,24 +1574,18 @@ class with a recorded source is a candidate, unconditionally.
 -spec do_trigger_leaf_change([binary()]) -> result().
 do_trigger_leaf_change(SuperclassBins) ->
     Sources = beamtalk_workspace_meta:all_class_sources(),
-    Owners = lists:keysort(1, maps:to_list(Sources)),
     FindFun = fun(OwnerBin, Diagnostics) ->
         lists:flatmap(
             fun(D) -> findings_for_leaf_change_diagnostic(OwnerBin, SuperclassBins, D) end,
             Diagnostics
         )
     end,
-    Outcomes = [
-        {OwnerBin,
-            recheck_owner(
-                OwnerBin,
-                Source,
-                #{label => "Leaf-change re-check", class_hierarchy => true, guard => true},
-                FindFun
-            )}
-     || {OwnerBin, Source} <- Owners
-    ],
-    build_result(Outcomes, length(Owners), 0, []).
+    recheck_candidates(
+        lists:keysort(1, maps:to_list(Sources)),
+        uncapped,
+        #{label => "Leaf-change re-check", class_hierarchy => true, guard => true},
+        fun(OwnerBin, Source) -> {OwnerBin, Source, FindFun} end
+    ).
 
 -spec findings_for_leaf_change_diagnostic(binary(), [binary()], map()) -> [finding()].
 findings_for_leaf_change_diagnostic(OwnerBin, SuperclassBins, Diagnostic) ->
@@ -1728,8 +1677,6 @@ alias_change_candidates(AliasNameBins) ->
 -spec do_trigger_alias_change([binary()]) -> result().
 do_trigger_alias_change(AliasNameBins) ->
     Candidates = alias_change_candidates(AliasNameBins),
-    Cap = recheck_caller_cap(),
-    {Kept, NotChecked} = apply_cap(Candidates, Cap),
     %% AliasNameBins is 1 name for the overwhelmingly common single-alias
     %% redefinition; a rename-affecting-a-chain caller can pass more, but the
     %% *finding* is always attributed to the first (primary) name — the exact
@@ -1743,17 +1690,14 @@ do_trigger_alias_change(AliasNameBins) ->
          || D <- Diagnostics, relevant_diagnostic_alias_change(D)
         ]
     end,
-    Outcomes = [
-        {OwnerBin,
-            recheck_owner(
-                OwnerBin,
-                beamtalk_workspace_meta:get_class_source(OwnerBin),
-                #{label => "Alias-change re-check", class_hierarchy => true},
-                FindFun
-            )}
-     || OwnerBin <- Kept
-    ],
-    build_result(Outcomes, length(Candidates), NotChecked, Candidates -- Kept).
+    recheck_candidates(
+        [{OwnerBin, undefined} || OwnerBin <- Candidates],
+        capped,
+        #{label => "Alias-change re-check", class_hierarchy => true},
+        fun(OwnerBin, _) ->
+            {OwnerBin, beamtalk_workspace_meta:get_class_source(OwnerBin), FindFun}
+        end
+    ).
 
 -doc """
 Is `Diagnostic` relevant to an alias-change scan? Coarse, like

@@ -710,7 +710,7 @@ skipped_stale_note_is_idempotent_across_reloads_test_() ->
 %% One instance-path test is sufficient coverage for both re-check triggers:
 %% `trigger/4` (instance-selector path, exercised here via
 %% `maybe_trigger_recheck/4`) and `trigger_shape/2` (shape-change path,
-%% `publish_shape_recheck_outcome/3`) both fold their `Kept`-but-not-`ok`
+%% `publish/3`) both fold their `Kept`-but-not-`ok`
 %% outcomes into the exact same `beamtalk_recheck:not_verified_owners/2`
 %% union before ever reaching `beamtalk_repl_loader`, and both then call the
 %% identical `mark_unverified_findings_stale/2` on that merged set — the

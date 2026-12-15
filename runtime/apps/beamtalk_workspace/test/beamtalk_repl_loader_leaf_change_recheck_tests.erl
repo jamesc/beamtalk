@@ -292,7 +292,7 @@ reloading_the_same_subclass_again_does_not_refire_test_() ->
 %% Regression (PR #2965 review): a leaf-change sweep that finds nothing and
 %% clears nothing must stay SILENT. The sweep's candidate set is the entire
 %% live image (`all_class_sources/0`, uncapped), so a `CheckedOwners`-based
-%% announce gate — `publish_shape_recheck_outcome/3`'s, correct for its own
+%% announce gate — `publish/3`'s, correct for its own
 %% capped xref-derived candidate set — would degenerate to "some class
 %% exists" here and broadcast a whole-image `checkedOwners` list on every
 %% first-subclass event. Pins the gate as "produced findings or cleared
@@ -397,8 +397,8 @@ leaf_change_recheck_announces_when_it_clears_a_stale_finding_test_() ->
                     not_checked_owners => [],
                     not_verified_owners => []
                 },
-                ok = beamtalk_repl_loader_recheck:publish_leaf_change_recheck_outcome(
-                    SuperclassBin, CleanResult
+                ok = beamtalk_repl_loader_recheck:publish(
+                    leaf, CleanResult, #{origin => SuperclassBin}
                 ),
 
                 Event = beamtalk_test_recheck_fixtures:receive_reload_check_announcement(),
