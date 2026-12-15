@@ -224,7 +224,7 @@ dispatch_unknown_selector_raises_dnu_test() ->
 %%% Live registry tests
 %%%
 %%% Load the full stdlib so the class registry is populated with real classes
-%%% (Integer, Object, etc.) and exercise allClasses/0, classNamed/1, findClass/1,
+%%% (Integer, Object, etc.) and exercise allClasses/0, classNamed/1, classNamed/1,
 %%% help/1, help/2, erlangHelp/1, erlangHelp/2 — including the
 %%% format_class_help / format_method_help / collect_flattened_methods /
 %%% find_defining_class hierarchy-walking helpers and the not-found error paths.
@@ -273,14 +273,14 @@ live_registry_test_() ->
                     beamtalk_interface:classNamed('Integer class')
                 )
             end},
-            {"findClass resolves a known class", fun() ->
+            {"classNamed resolves a known class", fun() ->
                 ?assertMatch(
                     {?BT_CLASS_OBJECT_TAG, 'Integer', _},
-                    beamtalk_interface:findClass('Integer')
+                    beamtalk_interface:classNamed('Integer')
                 )
             end},
-            {"findClass unknown metaclass tag returns nil", fun() ->
-                ?assertEqual(nil, beamtalk_interface:findClass('ZzzNope class'))
+            {"classNamed unknown metaclass tag returns nil", fun() ->
+                ?assertEqual(nil, beamtalk_interface:classNamed('ZzzNope class'))
             end},
             %% BT-4095: the tolerant SystemNavigation walk's registry reads.
             {"classesNamed drops unregistered names and keeps order", fun() ->
@@ -293,8 +293,8 @@ live_registry_test_() ->
                 )
             end},
             {"liveClassName names a live class and its metaclass", fun() ->
-                Integer = beamtalk_interface:findClass('Integer'),
-                Meta = beamtalk_interface:findClass('Integer class'),
+                Integer = beamtalk_interface:classNamed('Integer'),
+                Meta = beamtalk_interface:classNamed('Integer class'),
                 ?assertEqual('Integer', beamtalk_interface:liveClassName(Integer)),
                 ?assertEqual('Integer', beamtalk_interface:liveClassName(Meta)),
                 ?assertEqual(nil, beamtalk_interface:liveClassName(42))
@@ -484,9 +484,9 @@ live_registry_test_() ->
                 %% find_defining_class and emits an "(inherited from ...)" note.
                 {beamtalk_string, H} = beamtalk_interface:help('Integer', asString)
             end},
-            {"findClass non-class binary returns nil", fun() ->
+            {"classNamed non-class binary returns nil", fun() ->
                 %% A binary that is not a class name and not a metaclass tag.
-                ?assertEqual(nil, beamtalk_interface:findClass(<<"not a class name!">>))
+                ?assertEqual(nil, beamtalk_interface:classNamed(<<"not a class name!">>))
             end},
             {"help: accepts a class-object tuple (resolve_class_name pid path)", fun() ->
                 %% Passing the class object itself exercises the
@@ -519,9 +519,9 @@ live_registry_test_() ->
                     )
                 )
             end},
-            {"findClass integer arg raises type_error", fun() ->
-                %% Drives the findClass/1 {error,Err} -> raise branch.
-                ?assertBtError(type_error, beamtalk_interface:findClass(42))
+            {"classNamed integer arg raises type_error", fun() ->
+                %% Drives the classNamed/1 {error,Err} -> raise branch.
+                ?assertBtError(type_error, beamtalk_interface:classNamed(42))
             end},
             {"help:selector: resolves a class-side method", fun() ->
                 %% `new` is a class-side method (inherited from Value): the

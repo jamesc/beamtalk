@@ -48,5 +48,5 @@ TestCase subclass: FieldKindsTest
       superclass: Object;
       fields: #{#count => 0};
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT3550FieldKindsFallback
+    self.cls := Beamtalk classNamed: #BT3550FieldKindsFallback
     self assert: self.cls fieldKinds equals: #{#count => #eager}

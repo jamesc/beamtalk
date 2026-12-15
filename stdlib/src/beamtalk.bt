@@ -45,13 +45,14 @@ sealed typed Object subclass: Beamtalk native: beamtalk_interface
   /// ```
   class allClasses -> List(Class) => self delegate
 
-  /// Look up a class by name (symbol).
+  /// Look up a class by name (Symbol or String).
   ///
   /// ## Examples
   /// ```beamtalk
   /// Beamtalk classNamed: #Integer
+  /// Beamtalk classNamed: "Integer"
   /// ```
-  class classNamed: className :: Symbol -> Class | Nil => self delegate
+  class classNamed: className :: Symbol | String -> Class | Nil => self delegate
 
   // === Help and documentation ===
 

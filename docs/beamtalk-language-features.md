@@ -7047,7 +7047,7 @@ Analogous to Smalltalk's `Smalltalk` global. Works everywhere, with no workspace
 |--------|---------|-------------|
 | `version` | `String` | Beamtalk version string |
 | `allClasses` | `List(Class)` | All registered classes (class objects) |
-| `classNamed: #Name` | `Class` or `nil` | Look up a class by name |
+| `classNamed: #Name` | `Class` or `nil` | Look up a class by name (Symbol or String) |
 | `help: aClass` | `String` | Class documentation: name, superclass, method signatures. Accepts a class, a Symbol or a String |
 | `help: aClass selector: #sel` | `String` | Documentation for a specific method |
 | `erlangHelp: "module"` | `String` | Type signatures and EEP-48 docs for an Erlang module |

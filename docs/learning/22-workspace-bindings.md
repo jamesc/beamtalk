@@ -161,7 +161,7 @@ Node current actorsOf: aClass   → Result(List of actors of that class)
 ```text
 Beamtalk version                      → String
 Beamtalk allClasses                   → List of class objects
-Beamtalk classNamed: name             → class object or nil
+Beamtalk classNamed: name             → class object or nil (name: Symbol or String)
 Beamtalk help: aClass                 → class documentation
 Beamtalk help: aClass selector: sel   → method documentation
 ```

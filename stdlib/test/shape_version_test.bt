@@ -69,7 +69,7 @@ TestCase subclass: ShapeVersionTest
       superclass: Object;
       shapeVersion: 3;
       register
-    self.cls := (Erlang beamtalk_interface) findClass: #BT3537ShapeVersionBuilderClass
+    self.cls := Beamtalk classNamed: #BT3537ShapeVersionBuilderClass
     self assert: self.cls shapeVersion equals: 3
 
   // BT-3556 (ADR 0124 Section 8/B9): fixture: shape_version_late_slot.bt

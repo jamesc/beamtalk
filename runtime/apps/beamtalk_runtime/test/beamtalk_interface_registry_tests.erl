@@ -180,31 +180,31 @@ class_named_metaclass_tag_test_() ->
                     MetaObj
                 )
             end},
-            {"findClass/1 resolves metaclass tag to metaclass object", fun() ->
-                ClassObj = beamtalk_interface:findClass('Integer'),
+            {"classNamed/1 resolves metaclass tag to metaclass object", fun() ->
+                ClassObj = beamtalk_interface:classNamed('Integer'),
                 {?BT_CLASS_OBJECT_TAG, _, ClassPid} = ClassObj,
-                MetaObj = beamtalk_interface:findClass('Integer class'),
+                MetaObj = beamtalk_interface:classNamed('Integer class'),
                 ?assertEqual(
                     {?BT_METACLASS_OBJECT_TAG, 'Integer', ClassPid},
                     MetaObj
                 )
             end},
             {"metaclass tag resolution matches classClass/1 shape", fun() ->
-                ClassObj = beamtalk_interface:findClass('Counter'),
-                MetaObj = beamtalk_interface:findClass('Counter class'),
+                ClassObj = beamtalk_interface:classNamed('Counter'),
+                MetaObj = beamtalk_interface:classNamed('Counter class'),
                 ?assertEqual(
                     beamtalk_behaviour_intrinsics:classClass(ClassObj),
                     MetaObj
                 )
             end},
             {"instance-side resolution unchanged for known class", fun() ->
-                Result = beamtalk_interface:findClass('Counter'),
+                Result = beamtalk_interface:classNamed('Counter'),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Counter', _}, Result)
             end},
             {"binary metaclass tag resolves to metaclass object", fun() ->
-                ClassObj = beamtalk_interface:findClass('Counter'),
+                ClassObj = beamtalk_interface:classNamed('Counter'),
                 {?BT_CLASS_OBJECT_TAG, _, ClassPid} = ClassObj,
-                MetaObj = beamtalk_interface:findClass(<<"Counter class">>),
+                MetaObj = beamtalk_interface:classNamed(<<"Counter class">>),
                 ?assertEqual(
                     {?BT_METACLASS_OBJECT_TAG, 'Counter', ClassPid},
                     MetaObj
@@ -219,7 +219,7 @@ class_named_metaclass_tag_test_() ->
                 )
             end},
             {"metaclass tag with unknown base class returns nil", fun() ->
-                ?assertEqual(nil, beamtalk_interface:findClass('NoSuchClassXYZ class'))
+                ?assertEqual(nil, beamtalk_interface:classNamed('NoSuchClassXYZ class'))
             end}
         ]
     end}.
