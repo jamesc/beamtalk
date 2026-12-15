@@ -29,9 +29,8 @@ gone; a method change goes through the edit path (`compile:source:`). A test
 that needs a *runtime fun* as a method, which source cannot express (a fun
 closing over test state, or a fun shadowing a compiled method to exercise the
 runtime-fun gate), installs it with `install_instance_fun/3`,
-`install_class_fun/3` (a module-less class, through the same reload path
-`ClassBuilder` re-registration takes) or `shadow_class_method/3` (any class,
-compiled or not, through the whole-row writer).
+`install_class_fun/3` or `shadow_class_method/3` (any class, compiled or not,
+through the whole-row writer the old `put_class_method` ended in).
 """.
 
 -export([
@@ -212,31 +211,23 @@ install_instance_fun(ClassPid, Selector, Fun, Source) ->
     }).
 
 -doc """
-Install `Fun` as a class-side runtime method `Selector` on the module-less class
-`ClassPid`, keeping every other method (see `install_instance_fun/3`). `Fun`
-takes the class object then the arguments: `fun(ClassSelf, A1, ..., An)`.
+Install `Fun` as a class-side runtime method `Selector` on the class `ClassPid`,
+through the whole-row writer (`shadow_class_method/3`). `Fun` takes the class
+object then the arguments: `fun(ClassSelf, A1, ..., An)`. Works on any class.
 """.
 -spec install_class_fun(pid(), atom(), fun()) -> ok.
 install_class_fun(ClassPid, Selector, Fun) ->
-    install_class_fun(ClassPid, Selector, Fun, <<"">>).
+    shadow_class_method(beamtalk_object_class:class_name(ClassPid), Selector, Fun).
 
--doc "As `install_class_fun/3`, recording `Source` as the method's source text.".
+-doc "As `install_class_fun/3`; `Source` is accepted for call-site parity and not recorded.".
 -spec install_class_fun(pid(), atom(), fun(), binary()) -> ok.
-install_class_fun(ClassPid, Selector, Fun, Source) ->
-    Name = beamtalk_object_class:class_name(ClassPid),
-    Methods = gen_server:call(ClassPid, get_local_class_methods),
-    reload_with(ClassPid, #{
-        class_methods => Methods#{Selector => fun_info(Fun)},
-        class_method_source => sources(Name, class, Selector, Source),
-        class_method_signatures => signatures(Name, class, Selector),
-        class_method_return_types => return_types(Name, class_method_return_types, Selector)
-    }).
+install_class_fun(ClassPid, Selector, Fun, _Source) ->
+    install_class_fun(ClassPid, Selector, Fun).
 
 -doc """
 Put a class-side runtime fun for `Selector` on the class named `Name` into the
 class-method funs table and republish the row, so the fun shadows whatever the
-class (or its module) holds for that selector. Works on a compiled class, which
-`install_class_fun/3` does not. The class process does not own the fun: a later
+class (or its module) holds for that selector. The class process does not own the fun: a later
 publish by the class process drops it, as `remove_class_method/2` does.
 """.
 -spec shadow_class_method(atom(), atom(), fun()) -> ok.
