@@ -25,7 +25,7 @@ fn assert_stable(src: &str) {
 #[test]
 fn a_lone_block_argument_hugs_its_keyword() {
     let src = method(
-        r#"xs do: [:x | Transcript show: "an item that is rather long to print: " ++ x printString ++ " and more text here"]"#,
+        r#"xs do: [:x | Transcript show: "an item that is rather long to print out for the user right now: " ++ x printString ++ " and more text here and there and everywhere"]"#,
     );
     assert_eq!(
         next(&src),
@@ -34,9 +34,9 @@ fn a_lone_block_argument_hugs_its_keyword() {
   run: x =>
     xs do: [:x |
       Transcript
-        show: \"an item that is rather long to print: \"
+        show: \"an item that is rather long to print out for the user right now: \"
           ++ x printString
-          ++ \" and more text here\"
+          ++ \" and more text here and there and everywhere\"
     ]
 "
     );
@@ -52,7 +52,7 @@ fn a_lone_block_argument_hugs_at_every_depth() {
     xs do: [:a |
       a items do: [:b |
         b parts do: [:c |
-          self handle: c in: b of: a with: \"a long enough string to need wrapping here at depth\"
+          self handle: c in: b of: a with: \"a long enough string to need wrapping here at depth, with a good deal more text\"
         ]
       ]
     ]
@@ -69,7 +69,7 @@ fn a_lone_block_argument_hugs_at_every_depth() {
             handle: c
             in: b
             of: a
-            with: \"a long enough string to need wrapping here at depth\"
+            with: \"a long enough string to need wrapping here at depth, with a good deal more text\"
         ]
       ]
     ]
@@ -107,7 +107,7 @@ fn a_paren_receiver_keeps_its_block_and_the_send_breaks_around_it() {
     // The receiver's own block is not broken because the rest of the line
     // follows it.
     let src = method(
-        "(a isNotNil and: [b isNotNil and: [a value > b value]]) ifTrue: [self doSomethingWith: a and: b]",
+        "(a isNotNil and: [b isNotNil and: [a value > b value]]) ifTrue: [self doSomethingWith: a and: b andAlso: aThirdThing andFinally: aFourthThingThatIsLong]",
     );
     assert_eq!(
         next(&src),
@@ -115,7 +115,7 @@ fn a_paren_receiver_keeps_its_block_and_the_send_breaks_around_it() {
 
   run: x =>
     (a isNotNil and: [b isNotNil and: [a value > b value]]) ifTrue: [
-      self doSomethingWith: a and: b
+      self doSomethingWith: a and: b andAlso: aThirdThing andFinally: aFourthThingThatIsLong
     ]
 "
     );
@@ -164,16 +164,19 @@ fn several_blocks_break_with_each_keyword_on_its_own_line() {
     assert!(!out.contains("] if"), "{out}");
     // `current` has that shape when only one block is short.
     let short = method(
-        r#"x > 3 ifTrue: [#running] ifFalse: [self log: "something went quite wrong here" level: #error]"#,
+        r#"x > 3 ifTrue: [#running] ifFalse: [self log: "something went quite wrong here, and then some more" level: #error]"#,
     );
     assert!(current(&short).contains("] ifFalse:"));
     assert!(!next(&short).contains("] if"), "{}", next(&short));
+    // When it fits on one line it stays on one line.
+    let fits = method("x > 3 ifTrue: [#running] ifFalse: [#stopped]");
+    assert_eq!(next(&fits), current(&fits));
 }
 
 #[test]
 fn a_block_of_one_token_is_never_broken() {
     // The send breaks first, at every width, and the block stays whole.
-    for pad in [10, 30, 50, 70] {
+    for pad in [30, 50, 70, 90] {
         let key = "k".repeat(pad);
         let src = method(&format!(
             "self cache at: {key} ifAbsent: [0] ifPresent: [#found]"
@@ -184,7 +187,7 @@ fn a_block_of_one_token_is_never_broken() {
         assert!(!out.lines().any(|l| l.trim() == "0"), "{out}");
         assert_stable(&src);
     }
-    let long_key = "k".repeat(66);
+    let long_key = "k".repeat(86);
     assert_eq!(
         next(&method(&format!("self cache at: {long_key} ifAbsent: [0]"))),
         format!(
@@ -202,7 +205,7 @@ fn a_block_of_one_token_is_never_broken() {
 #[test]
 fn a_block_that_fits_on_its_keyword_line_is_not_broken() {
     let src = method(
-        "self cache at: aVeryLongKeyNameForTheLookup ifAbsent: [dictionaryWithLongName defaultValue]",
+        "self cache at: aVeryLongKeyNameForTheLookupThatKeepsGoing ifAbsent: [dictionaryWithLongName defaultValue valueForTheLookup]",
     );
     assert_eq!(
         next(&src),
@@ -210,8 +213,8 @@ fn a_block_that_fits_on_its_keyword_line_is_not_broken() {
 
   run: x =>
     self cache
-      at: aVeryLongKeyNameForTheLookup
-      ifAbsent: [dictionaryWithLongName defaultValue]
+      at: aVeryLongKeyNameForTheLookupThatKeepsGoing
+      ifAbsent: [dictionaryWithLongName defaultValue valueForTheLookup]
 "
     );
 }
