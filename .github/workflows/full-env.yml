@@ -53,7 +53,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
   CARGO_INCREMENTAL: "0"
   # BT-5034: a missing erlc/erl fails the Rust compile checks instead of skipping them.
   BEAMTALK_REQUIRE_ERLANG: "1"

@@ -43,8 +43,11 @@ inputs:
   rust-cache-save-if:
     description: rust-cache `save-if`
     default: ${{ github.ref == 'refs/heads/main' }}
+  rust-cache-on-failure:
+    description: rust-cache `cache-on-failure` (save the cache even when a later step fails)
+    default: 'false'
   erlang-cache:
-    description: Cache the Erlang/rebar3 artifacts (Unix runners)
+    description: Cache the Erlang/rebar3 artifacts (the rebar3 cache path differs on Windows)
     default: 'false'
   from-build:
     description: >-
@@ -111,15 +114,28 @@ runs:
         key: ${{ inputs.rust-cache-key-prefix }}-${{ hashFiles('Cargo.toml') }}
         workspaces: ${{ inputs.rust-cache-workspaces }}
         save-if: ${{ inputs.rust-cache-save-if }}
+        cache-on-failure: ${{ inputs.rust-cache-on-failure }}
 
     - name: Cache Erlang/rebar3 artifacts
-      if: inputs.erlang-cache == 'true'
+      if: inputs.erlang-cache == 'true' && runner.os != 'Windows'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
       with:
         path: |
           ~/.cache/rebar3
           runtime/_build
           ~/.rebar3
+        key: ${{ runner.os }}-erlang${{ inputs.erlang-cache-infix }}-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
+        restore-keys: |
+          ${{ runner.os }}-erlang${{ inputs.erlang-cache-infix }}-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
+
+    # Same key as the Unix step; Windows keeps rebar3's cache under AppData\Local.
+    - name: Cache Erlang/rebar3 artifacts (Windows)
+      if: inputs.erlang-cache == 'true' && runner.os == 'Windows'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      with:
+        path: |
+          ~/AppData/Local/rebar3
+          runtime/_build
         key: ${{ runner.os }}-erlang${{ inputs.erlang-cache-infix }}-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
         restore-keys: |
           ${{ runner.os }}-erlang${{ inputs.erlang-cache-infix }}-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-

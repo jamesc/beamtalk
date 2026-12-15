@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -85,14 +85,12 @@ jobs:
         with:
           toolchain: nightly-2026-11-10
 
-      - name: Install Rust stable toolchain
-        # The channel and components come from rust-toolchain.toml alone (BT-5086).
-        run: rustup toolchain install --profile minimal --no-self-update
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
         with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
+          erlang: 'false'
+          just: 'false'
+          rust-cache-save-if: 'true'
 
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked --version 0.13.1

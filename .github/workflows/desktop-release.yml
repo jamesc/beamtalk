@@ -166,7 +166,7 @@ permissions:
   contents: read
 
 env:
-  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -220,12 +220,11 @@ jobs:
         run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
 
       # ─── Build the bt_attach release this app bundles ────────────────────
-      - name: Install Erlang/OTP + Elixir
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
         with:
-          version-file: .tool-versions
-          version-type: strict
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          rust-cache-workspaces: desktop/src-tauri -> target
+          rust-cache-save-if: 'true'
 
       - name: Install Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
@@ -243,9 +242,6 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.platform }}-liveview-rel-${{ hashFiles('editors/liveview/mix.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.platform }}-liveview-rel-
-
-      - name: Install just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
 
       # Same recipe devs run locally (BT-2513) — reused unmodified here so
       # the bundled release is never a packaging-lane-specific build.
@@ -276,15 +272,6 @@ jobs:
           cmd //c dist-liveview\\bin\\bt_attach.bat version
 
       # ─── Build the Tauri shell ────────────────────────────────────────────
-      - name: Install Rust toolchain
-        # The channel and components come from rust-toolchain.toml alone (BT-5086).
-        run: rustup toolchain install --profile minimal --no-self-update
-
-      - name: Cache Rust dependencies (desktop/src-tauri)
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: desktop/src-tauri -> target
-
       # Tauri v2's documented Debian/Ubuntu prerequisites
       # (https://v2.tauri.app/start/prerequisites/), plus `patchelf` for the
       # AppImage bundle target. Note: `libayatana-appindicator3-dev`, not the
