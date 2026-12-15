@@ -75,6 +75,13 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   /// ```beamtalk
   /// Binary withAll: #(104, 105)   // => _
   /// ```
+  ///
+  /// BT-6316: this deliberately widens `Collection class>>withAll:`'s
+  /// `List(E)` parameter to `List | Binary` (a widened parameter is sound for
+  /// an override, but the override check still reads a union argument as
+  /// "every member must fit the parent", ADR 0161 D7; contravariance is its
+  /// own decision, 11). Suppress the override parameter warning here.
+  @expect type
   class withAll: elements :: List | Binary -> Binary => self delegate
 
   /// Answer the empty binary (class method).

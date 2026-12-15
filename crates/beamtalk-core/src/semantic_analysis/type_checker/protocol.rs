@@ -152,7 +152,8 @@ impl TypeChecker {
     /// The protocols a value of the declared type `declared` must conform
     /// to, rendered as the names the conformance check keys on: `declared`
     /// itself when it names a protocol, or each protocol operand of an
-    /// intersection (spelled, or rendered into one name), with every alias
+    /// intersection (spelled, or read back from text by
+    /// [`DeclaredType::parse`], which reads `&` structurally), with every alias
     /// (chain) expanded first, at any depth. Records the aliases it expands.
     /// A union contributes none. `path` holds the aliases being expanded: an
     /// alias cycle is a reported compile error, and stopping at a repeat
@@ -730,7 +731,7 @@ impl TypeChecker {
                         // own; the whole `A(X) & P` rendering is no generic
                         // type the variance rule can compare (BT-5360).
                         for expected_declared in expected_declared.intersection_operands() {
-                            // `type_string_references_class_param` /
+                            // `declared_references_class_param` /
                             // `is_assignable_to_with_variance` below are
                             // string-level helpers (`DeclaredType`
                             // is out of scope here) — render the structured type once
@@ -743,8 +744,8 @@ impl TypeChecker {
                                 expected_declared.to_string().into();
                             let substituted_expected;
                             let expected_ty = if !class_subst.is_empty()
-                                && TypeChecker::type_string_references_class_param(
-                                    &expected_declared_str,
+                                && TypeChecker::declared_references_class_param(
+                                    expected_declared,
                                     &class_subst,
                                 ) {
                                 substituted_expected = TypeChecker::resolve_type_param(
@@ -763,6 +764,10 @@ impl TypeChecker {
                                 && let Some(arg_type) = self.type_map.get(arg.span())
                                 && let InferredType::Known { type_args, .. } = arg_type
                                 && !type_args.is_empty()
+                                // A shape is judged by the shape rules at the
+                                // argument check (ADR 0147), not again here.
+                                && !arg_type.contains_shape()
+                                && !self.declared_may_be_shape(expected_declared)
                             {
                                 let arg_str = arg_type.display_annotation();
                                 if !Self::is_assignable_to_with_variance(

@@ -104,7 +104,7 @@ Mirrors `beamtalk_object_class:module_name_safe/1`: resolves via
 `beamtalk_class_registry:class_name_for_pid/1` (a pure ETS reverse lookup, no
 message send) followed by `beamtalk_class_metadata:lookup_superclass/1` — the
 same ETS row `beamtalk_class_dispatch` reads on the dispatch hot path, kept in
-sync with the process dictionary by `beamtalk_class_publish:publish_class/4` at
+sync with the process dictionary by `beamtalk_class_publish:publish_class/5` at
 every `init/1` and `beamtalk_object_class:apply_class_info/2`. The row is the
 only source: a pid with no row exits `noproc` (`row_missing/2`).
 
@@ -188,7 +188,7 @@ instance_variables_safe(ClassPid) ->
 Local (non-inherited) class-side method selectors, preferring a message-free read.
 
 The selectors are the `selectors` field of the unified metadata row that
-`publish_class/4` keeps current (and `publish_reflection/1` refreshes), the same
+`publish_class/5` keeps current (and `publish_reflection/1` refreshes), the same
 source `beamtalk_class_dispatch` reads -- so unlike `beamtalk_object_class:local_class_methods/1` this
 never queues behind the owning class. A pid with no row exits `noproc`, as for
 `instance_methods_safe/1`.
@@ -276,7 +276,7 @@ class_doc_safe(ClassPid) ->
 -doc """
 Own field defaults (`field => default expression`), preferring a message-free read.
 
-The row publishes the whole map with the class (`publish_class/4`), so a class with a
+The row publishes the whole map with the class (`publish_class/5`), so a class with a
 row answers without a call; a pid with no row exits `noproc` (`row_missing/2`).
 """.
 -spec field_defaults_safe(pid()) -> map().

@@ -11,11 +11,12 @@ use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::string_utils::{
-    intersection_parts, is_symbol_singleton_name, split_top_level, union_members,
+    intersection_parts, is_symbol_singleton_name, union_members,
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
+use super::super::assignability::{Mode, assignable, resolve_declared_boundary};
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
 use super::super::shape_assignability::declared_type_has_shape;
 use super::super::type_resolver;
@@ -307,40 +308,23 @@ impl TypeChecker {
             && actual_len != expected_len
     }
 
-    /// Compare the *type arguments* of two same-base generic type
-    /// strings (e.g. `"Array(Integer)"` vs `"Array(String)"`).
-    ///
-    /// Returns `true` (compatible) unless both sides are parameterized with the
-    /// same arity and at least one arg pair is incompatible. When either side is
-    /// unparameterized (bare `Array`, which may stand for any `Array(_)`) or the
-    /// arities differ, we stay conservative and return `true` so this never
-    /// introduces a false positive on its own — except for a positional tuple,
-    /// where an arity difference is a definite mismatch
-    /// ([`Self::is_positional_arity_mismatch`]).
-    ///
-    /// Args are compared invariantly via [`is_type_compatible`], recursing into
-    /// nested generics (so `Array(Array(Integer))` vs `Array(Array(String))`
-    /// is also caught).
+    /// Compare two same-base generic type strings (e.g. `"Array(Integer)"` vs
+    /// `"Array(String)"`): read once through [`DeclaredType::parse`] and the
+    /// boundary, then judged by [`assignable`] (ADR 0161 step 4g) — the same
+    /// argument rule every structured caller applies. A bare side, an arity
+    /// difference (a positional tuple excepted), a type variable and a
+    /// `Dynamic` slot stay compatible; a union argument needs every member to
+    /// fit (D6).
     fn type_args_match(actual: &str, expected: &str, hierarchy: &ClassHierarchy) -> bool {
-        let (base, actual_args) = Self::parse_generic_type_string(actual);
-        let (_, expected_args) = Self::parse_generic_type_string(expected);
-        if Self::is_positional_arity_mismatch(&base, actual_args.len(), expected_args.len()) {
-            return false;
-        }
-        if actual_args.is_empty()
-            || expected_args.is_empty()
-            || actual_args.len() != expected_args.len()
-        {
-            return true; // Unparameterized or arity mismatch — conservative.
-        }
-        actual_args.iter().zip(expected_args.iter()).all(|(a, e)| {
-            // Generic placeholders (T, E, K, V) are symbolic — treat as
-            // compatible, with the same predicate `type_args_compatible` uses.
-            if text_names_type_var(a, hierarchy) || text_names_type_var(e, hierarchy) {
-                return true;
-            }
-            Self::is_type_compatible(&a.as_str().into(), &e.as_str().into(), hierarchy)
-        })
+        let resolve = |text: &str| {
+            resolve_declared_boundary(&DeclaredType::parse(text), hierarchy, None, None, None).0
+        };
+        assignable(
+            &resolve(actual),
+            &resolve(expected),
+            hierarchy,
+            Mode::Lenient,
+        )
     }
 
     /// Recursive structural compatibility for one type-arg slot.
@@ -369,6 +353,7 @@ impl TypeChecker {
     /// incompatible `Union` member like `Nil`. Generic type-param
     /// placeholders (T, E, K, V) are treated as compatible since they're
     /// symbolic.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn type_args_compatible(
         expected: &InferredType,
         actual: &InferredType,
@@ -425,6 +410,7 @@ impl TypeChecker {
     /// `Tuple(A, B, C)` is a mismatch ([`Self::is_positional_arity_mismatch`],
     /// BT-4220). The single home of this rule for every `Known`-vs-`Known`
     /// return/arg comparison in this file.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(super) fn same_base_type_args_compatible(
         expected_base: &str,
         expected_args: &[InferredType],
@@ -788,8 +774,26 @@ impl TypeChecker {
         }
 
         // Both are generic — extract base names and type arg strings
-        let (declared_base, declared_args) = Self::parse_generic_type_string(declared_type);
-        let (value_base, value_args) = Self::parse_generic_type_string(value_type);
+        let (
+            DeclaredType::Generic {
+                base: declared_base,
+                parameters: declared_params,
+            },
+            DeclaredType::Generic {
+                base: value_base,
+                parameters: value_params,
+            },
+        ) = (
+            DeclaredType::parse(declared_type),
+            DeclaredType::parse(value_type),
+        )
+        else {
+            return Self::is_assignable_to(value_type, declared_type, hierarchy);
+        };
+        let render = |params: &[DeclaredType]| -> Vec<String> {
+            params.iter().map(ToString::to_string).collect()
+        };
+        let (declared_args, value_args) = (render(&declared_params), render(&value_params));
 
         // Different base types — check normal assignability
         if value_base != declared_base {
@@ -847,51 +851,28 @@ impl TypeChecker {
         }
     }
 
-    /// Parse a generic type string like `"Array(Integer)"` into base name and type arg strings.
+    /// Does `declared` reference one of `params`'s keys — a class's own
+    /// generic type-param names — either bare (`V`) or nested inside a generic
+    /// (`List(E)`, `Dictionary(K, V)`, recursing through deeper nesting like
+    /// `Pair(K, List(V))`)?
     ///
-    /// Returns `("Array", ["Integer"])` for `"Array(Integer)"`.
-    /// Returns `("Result", ["Integer", "Error"])` for `"Result(Integer, Error)"`.
-    /// Returns `("Map", ["Result(A, B)", "C"])` for `"Map(Result(A, B), C)"` —
-    /// nested multi-parameter generics split at the top level only, matching the
-    /// balanced splitter used elsewhere in the type checker.
-    /// For non-generic types, returns the full name and an empty vec.
-    pub(in super::super) fn parse_generic_type_string(type_str: &str) -> (String, Vec<String>) {
-        let (base, args_slice) = type_resolver::split_generic_base(type_str);
-        let args: Vec<String> = args_slice
-            .map(|s| {
-                split_top_level(s, ',')
-                    .into_iter()
-                    .map(|p| p.trim().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        (base.to_string(), args)
-    }
-
-    /// Does `type_str` reference one of `params`'s keys — a class's
-    /// own generic type-param names — either bare (`"V"`) or nested inside a
-    /// generic (`"List(E)"`, `"Dictionary(K, V)"`, recursing through deeper
-    /// nesting like `"Pair(K, List(V))"`)?
-    ///
-    /// Deliberately conservative: top-level union syntax (`"V | Nil"`) is
-    /// left unrecognized (returns `false`) rather than guessing which member
-    /// substitution should apply to — no builtin generic collection method
-    /// declares a union-shaped parameter naming a class type param today, so
-    /// this only means such a signature keeps the
-    /// unsubstituted behavior rather than risking a wrong substitution.
-    pub(in super::super) fn type_string_references_class_param(
-        type_str: &str,
+    /// Deliberately conservative: a union (`V | Nil`) is left unrecognized
+    /// (returns `false`) rather than guessing which member substitution should
+    /// apply to — no builtin generic collection method declares a
+    /// union-shaped parameter naming a class type param today, so this only
+    /// means such a signature keeps the unsubstituted behavior rather than
+    /// risking a wrong substitution.
+    pub(in super::super) fn declared_references_class_param(
+        declared: &DeclaredType,
         params: &HashMap<EcoString, InferredType>,
     ) -> bool {
-        if params.contains_key(type_str) {
-            return true;
+        match declared {
+            DeclaredType::Simple(name) => params.contains_key(name),
+            DeclaredType::Generic { parameters, .. } => parameters
+                .iter()
+                .any(|arg| Self::declared_references_class_param(arg, params)),
+            _ => false,
         }
-        if type_str.contains(" | ") {
-            return false;
-        }
-        let (_, args) = Self::parse_generic_type_string(type_str);
-        args.iter()
-            .any(|arg| Self::type_string_references_class_param(arg, params))
     }
 
     /// Widen a singleton (or union-of-singletons) type arg to

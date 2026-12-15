@@ -150,9 +150,10 @@ impl DeclaredType {
     /// directly inside a union), which a property test pins.
     ///
     /// Never panics. Text this grammar cannot read — malformed/unbalanced
-    /// input (e.g. `"Array(Integer"`, no closing paren) or a chain mixing
-    /// `&` and `\` without parentheses (a parse error in source too) —
-    /// degrades to an opaque `Simple(whole_string)`.
+    /// input (e.g. `"Array(Integer"`, no closing paren), a chain mixing `&`
+    /// and `\` without parentheses, or an operator with an empty operand
+    /// (`"& A"`, `"A && B"`; each a parse error in source too) — degrades to
+    /// an opaque `Simple(whole_string)`, never to an operand named `""`.
     #[must_use]
     pub fn parse(s: &str) -> DeclaredType {
         let trimmed = s.trim();
@@ -180,6 +181,13 @@ impl DeclaredType {
         // unreadable here too (opaque `Simple`, below).
         let and_parts = intersection_parts(trimmed);
         let diff_parts = difference_parts(trimmed);
+        // An empty operand (`& A`, `A && B`) is a parse error there too: opaque.
+        let has_empty_operand = |parts: &[&str]| parts.iter().any(|p| p.trim().is_empty());
+        if (and_parts.len() > 1 && has_empty_operand(&and_parts))
+            || (diff_parts.len() > 1 && has_empty_operand(&diff_parts))
+        {
+            return DeclaredType::Simple(trimmed.into());
+        }
         match (and_parts.len() > 1, diff_parts.len() > 1) {
             (true, false) => {
                 return Self::fold_chain(and_parts, |left, right| DeclaredType::Intersection {
@@ -925,6 +933,25 @@ mod tests {
         assert!(matches!(
             DeclaredType::parse("(A & B) \\ C"),
             DeclaredType::Difference { .. }
+        ));
+    }
+
+    #[test]
+    fn parse_empty_operand_is_unreadable_not_an_empty_class() {
+        // An operator with nothing on one side is a parse error in source, so
+        // it is unreadable here: the whole text stays one opaque `Simple`,
+        // whichever side is missing, never an operand named `""`.
+        for text in ["& A", "A &", "A && B", "\\ A", "A \\", "A \\ \\ B"] {
+            assert_eq!(
+                DeclaredType::parse(text),
+                DeclaredType::Simple(text.into()),
+                "{text:?}"
+            );
+        }
+        // A well-formed chain is unaffected.
+        assert!(matches!(
+            DeclaredType::parse("A & B & C"),
+            DeclaredType::Intersection { .. }
         ));
     }
 
