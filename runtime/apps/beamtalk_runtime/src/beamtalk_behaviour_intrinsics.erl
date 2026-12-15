@@ -1659,11 +1659,7 @@ partitioned peer. A metaclass answers its class's name, without ` class`.
 """.
 -spec classLiveName(beamtalk_class_object:t()) -> atom() | 'nil'.
 classLiveName(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    case beamtalk_object_class_read:class_name_or_undefined(ClassPid) of
-        undefined -> nil;
-        Name -> Name
-    end.
+    beamtalk_object_class_read:live_name(beamtalk_class_object:pid(Self)).
 
 -doc """
 Run the whole `migrateFromVN:` chain from `FromVersion` to this class's

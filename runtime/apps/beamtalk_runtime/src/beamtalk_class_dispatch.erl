@@ -149,10 +149,7 @@ class_send(ClassName, Selector, _Args, _Timeout) when is_atom(ClassName) ->
 %% A class on another node has no row here and answers `nil` too (BT-5192).
 %% Not process-bound, so it is not one of `class_send_plain/4`'s selectors.
 class_send(ClassPid, 'liveName', [], _Timeout) when is_pid(ClassPid) ->
-    case beamtalk_object_class_read:class_name_or_undefined(ClassPid) of
-        undefined -> nil;
-        Name -> Name
-    end;
+    beamtalk_object_class_read:live_name(ClassPid);
 %% BT-5274 (ADR 0126 §5.1/§5.5): a class send never runs in a peer's class
 %% process. A class object that carries a peer's pid is resolved by name
 %% before it gets here (`beamtalk_message_dispatch:local_class_pid/3`); a bare
@@ -1311,16 +1308,15 @@ Self is the metaclass object, so method dispatch receives the correct receiver.
 %% gen_server:call on the instantiation selectors would deadlock; short-circuit
 %% the spawn/new family via the process-dictionary-backed helpers used by
 %% `self new` / `self spawnAs:`, and raise a clear error for everything else.
+%% BT-6291: `liveName` is answered from the reverse-index row, as for a class
+%% object (`class_send/4`), so a removed class's metaclass answers `nil` instead
+%% of taking the recovery route. It comes before the self-call clause: it sends
+%% no message, so `self class liveName` inside the class's own process answers
+%% too (`class_name_or_undefined/1` reads the process dictionary there).
+metaclass_send(Pid, 'liveName', [], _Self) ->
+    beamtalk_object_class_read:live_name(Pid);
 metaclass_send(Pid, Selector, Args, _Self) when Pid =:= self() ->
     beamtalk_class_dispatch_recovery:handle_metaclass_self_call(Selector, Args);
-%% BT-6291: `liveName` is answered from the reverse-index row, as for a class
-%% object (`class_send_plain/4`), so a removed class's metaclass answers `nil`
-%% instead of taking the recovery route. It answers the class's name.
-metaclass_send(Pid, 'liveName', [], _Self) ->
-    case beamtalk_object_class_read:class_name_or_undefined(Pid) of
-        undefined -> nil;
-        Name -> Name
-    end;
 metaclass_send(Pid, Selector, Args, Self) ->
     %% Wrap in crash recovery, same as class_send.
     %% Update Self's pid on recovery so downstream dispatch uses the new process.
