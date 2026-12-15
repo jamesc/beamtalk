@@ -662,10 +662,19 @@ is_class_name_char(_) -> false.
 %% overwriting — exact hint text from the ADR's own worked example.
 -spec ensure_rename_collision_free(atom(), atom()) -> ok.
 ensure_rename_collision_free(OldName, NewName) ->
-    beamtalk_refactor_support:raise_if_colliding(
-        beamtalk_class_registry:ensure_class(NewName) =/= undefined,
-        fun() -> beamtalk_refactor_support:rename_collision_error(class, OldName, NewName) end
-    ).
+    case beamtalk_class_registry:recover_class(NewName) of
+        {error, {restart_limit, _, _, _} = Limit} ->
+            %% `NewName` exists but its crash-looping process is not restarted
+            %% again (BT-6254): not free, and not a reportable collision either.
+            beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
+        Recovered ->
+            beamtalk_refactor_support:raise_if_colliding(
+                element(1, Recovered) =:= ok,
+                fun() ->
+                    beamtalk_refactor_support:rename_collision_error(class, OldName, NewName)
+                end
+            )
+    end.
 
 %% Stdlib/dependency refusal (ADR 0114 § "Refusal vs flushability"): a
 %% dynamic class (`not_flushable_reason: "dynamic"`) and an ordinary project

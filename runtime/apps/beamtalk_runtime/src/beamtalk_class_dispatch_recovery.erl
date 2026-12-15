@@ -46,12 +46,7 @@ handle_class_crash_recovery(ClassPid, Selector, Action) ->
                             beamtalk_error:raise(Error2)
                     end;
                 {error, {restart_limit, _, _, _} = Limit} ->
-                    beamtalk_error:raise(
-                        beamtalk_error:with_message(
-                            beamtalk_error:new(class_not_found, ClassName, Selector),
-                            beamtalk_class_restart_limit:describe(Limit)
-                        )
-                    );
+                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector));
                 {error, _Reason} ->
                     Error = beamtalk_error:new(
                         class_not_found,

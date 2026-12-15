@@ -333,36 +333,44 @@ pass StdlibMode = true and skip this check entirely.
 """.
 -spec validate_superclass_not_sealed(atom() | pid() | beamtalk_class_object:t()) ->
     ok | {error, #beamtalk_error{}}.
-validate_superclass_not_sealed(SuperclassRef) ->
-    SuperclassPid =
-        case SuperclassRef of
-            Name when is_atom(Name) -> beamtalk_class_registry:ensure_class(Name);
-            Pid when is_pid(Pid) -> Pid;
-            {?BT_CLASS_OBJECT_TAG, _Name, Pid} -> Pid;
-            {?BT_METACLASS_OBJECT_TAG, _Name, Pid} -> Pid
-        end,
-    case SuperclassPid of
-        undefined ->
+validate_superclass_not_sealed(Name) when is_atom(Name) ->
+    case beamtalk_class_registry:recover_class(Name) of
+        {ok, ClassPid} ->
+            check_superclass_not_sealed(ClassPid);
+        {error, {restart_limit, _, _, _} = Limit} ->
+            %% The superclass exists but its crash-looping process is not being
+            %% restarted again (BT-6254): not "unknown superclass", whose
+            %% registration would go ahead without the sealed check.
+            {error, beamtalk_class_restart_limit:limit_error(Limit)};
+        {error, _} ->
             %% Unknown superclass — allow registration; name resolution will fail later
-            ok;
-        ClassPid when is_pid(ClassPid) ->
-            case beamtalk_object_class:is_sealed(ClassPid) of
-                true ->
-                    SuperclassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-                    Error1 = beamtalk_error:new(instantiation_error, 'ClassBuilder', 'superclass:'),
-                    {error,
-                        beamtalk_error:with_hint(
-                            Error1,
-                            beamtalk_error:chars_to_binary(
-                                io_lib:format(
-                                    "cannot subclass sealed class ~tp",
-                                    [SuperclassName]
-                                )
-                            )
-                        )};
-                false ->
-                    ok
-            end
+            ok
+    end;
+validate_superclass_not_sealed(Pid) when is_pid(Pid) ->
+    check_superclass_not_sealed(Pid);
+validate_superclass_not_sealed({?BT_CLASS_OBJECT_TAG, _Name, Pid}) ->
+    check_superclass_not_sealed(Pid);
+validate_superclass_not_sealed({?BT_METACLASS_OBJECT_TAG, _Name, Pid}) ->
+    check_superclass_not_sealed(Pid).
+
+-spec check_superclass_not_sealed(pid()) -> ok | {error, #beamtalk_error{}}.
+check_superclass_not_sealed(ClassPid) ->
+    case beamtalk_object_class:is_sealed(ClassPid) of
+        true ->
+            SuperclassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+            Error1 = beamtalk_error:new(instantiation_error, 'ClassBuilder', 'superclass:'),
+            {error,
+                beamtalk_error:with_hint(
+                    Error1,
+                    beamtalk_error:chars_to_binary(
+                        io_lib:format(
+                            "cannot subclass sealed class ~tp",
+                            [SuperclassName]
+                        )
+                    )
+                )};
+        false ->
+            ok
     end.
 
 -doc """
