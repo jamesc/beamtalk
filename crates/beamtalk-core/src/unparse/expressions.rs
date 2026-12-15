@@ -1457,7 +1457,10 @@ fn block_shape(block: &Block) -> BlockShape {
     let body: &[ExpressionStatement] = match &opener {
         Some(gap) if !block.body.is_empty() => {
             let mut stmts = block.body.clone();
-            let kept = stmts[0].comments.leading.split_off(gap.same_line.len());
+            // The parser puts a copy of the opener's comments first in the
+            // statement's leading comments; clamp rather than assume it.
+            let leading = &mut stmts[0].comments.leading;
+            let kept = leading.split_off(gap.same_line.len().min(leading.len()));
             stmts[0].comments.leading = kept;
             trimmed_body = stmts;
             &trimmed_body
