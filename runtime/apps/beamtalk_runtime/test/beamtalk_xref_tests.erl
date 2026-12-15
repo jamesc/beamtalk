@@ -1055,32 +1055,32 @@ build_method_entry_sends_always_carry_dynamic_recv_type_test_() ->
 loaded_unindexed_classes_test_() ->
     {foreach, fun setup_app/0, fun cleanup_app/1, [
         ?_test(begin
-                Class = first_method_bearing_class(),
-                ?assertNotEqual(undefined, Class),
-                StubRows = [
-                    #{
-                        class_side => false,
-                        selector => 'isMeta',
-                        line => 1,
-                        sends => [],
-                        references => [],
-                        source_status => unindexed_runtime_fun,
-                        provenance => class_body
-                    }
-                ],
-                ok = beamtalk_xref:register_class(Class, StubRows),
-                ?assertNot(lists:member(Class, beamtalk_xref:loaded_unindexed_classes())),
-                ok = beamtalk_xref:purge_class(Class),
-                try
-                    Unindexed = beamtalk_xref:loaded_unindexed_classes(),
-                    ?assert(lists:member(Class, Unindexed)),
-                    %% The same set `miss_partition/1` reports as fallback.
-                    #{fallback_classes := Fallback} = beamtalk_xref:senders_of_bt('isMeta'),
-                    ?assertEqual(lists:sort(Unindexed), lists:sort(Fallback))
-                after
-                    ok = beamtalk_xref:register_class(Class, StubRows)
-                end,
-                ?assertNot(lists:member(Class, beamtalk_xref:loaded_unindexed_classes()))
+            Class = first_method_bearing_class(),
+            ?assertNotEqual(undefined, Class),
+            StubRows = [
+                #{
+                    class_side => false,
+                    selector => 'isMeta',
+                    line => 1,
+                    sends => [],
+                    references => [],
+                    source_status => unindexed_runtime_fun,
+                    provenance => class_body
+                }
+            ],
+            ok = beamtalk_xref:register_class(Class, StubRows),
+            ?assertNot(lists:member(Class, beamtalk_xref:loaded_unindexed_classes())),
+            ok = beamtalk_xref:purge_class(Class),
+            try
+                Unindexed = beamtalk_xref:loaded_unindexed_classes(),
+                ?assert(lists:member(Class, Unindexed)),
+                %% The same set `miss_partition/1` reports as fallback.
+                #{fallback_classes := Fallback} = beamtalk_xref:senders_of_bt('isMeta'),
+                ?assertEqual(lists:sort(Unindexed), lists:sort(Fallback))
+            after
+                ok = beamtalk_xref:register_class(Class, StubRows)
+            end,
+            ?assertNot(lists:member(Class, beamtalk_xref:loaded_unindexed_classes()))
         end)
     ]}.
 
