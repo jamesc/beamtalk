@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for actor_ops_round_trip.btscript (BT-6075): a small actor with one
+// field, under a class name no other case uses so `:actors` / `:inspect` /
+// `:kill` can find it on the shared REPL node.
+Actor subclass: ActorOpsCounter
+  state: value :: Integer = 0
+
+  increment => self.value := self.value + 1
+
+  getValue => self.value
