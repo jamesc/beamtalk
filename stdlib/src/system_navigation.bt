@@ -103,8 +103,7 @@ sealed typed Object subclass: SystemNavigation
   /// ```beamtalk
   /// SystemNavigation isRemoved: Integer  // => false
   /// ```
-  class isRemoved: aClass :: Behaviour -> Boolean =>
-    aClass liveName isNil
+  class isRemoved: aClass :: Behaviour -> Boolean => aClass liveName isNil
 
   /// Sort `classes` by class name, dropping any class removed since it was
   /// collected. Names come from the registry's metadata, so a class removed

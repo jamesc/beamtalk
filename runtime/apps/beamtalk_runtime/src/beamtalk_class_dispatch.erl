@@ -1313,6 +1313,14 @@ Self is the metaclass object, so method dispatch receives the correct receiver.
 %% `self new` / `self spawnAs:`, and raise a clear error for everything else.
 metaclass_send(Pid, Selector, Args, _Self) when Pid =:= self() ->
     beamtalk_class_dispatch_recovery:handle_metaclass_self_call(Selector, Args);
+%% BT-6291: `liveName` is answered from the reverse-index row, as for a class
+%% object (`class_send_plain/4`), so a removed class's metaclass answers `nil`
+%% instead of taking the recovery route. It answers the class's name.
+metaclass_send(Pid, 'liveName', [], _Self) ->
+    case beamtalk_object_class_read:class_name_or_undefined(Pid) of
+        undefined -> nil;
+        Name -> Name
+    end;
 metaclass_send(Pid, Selector, Args, Self) ->
     %% Wrap in crash recovery, same as class_send.
     %% Update Self's pid on recovery so downstream dispatch uses the new process.

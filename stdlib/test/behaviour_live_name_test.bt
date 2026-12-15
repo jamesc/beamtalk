@@ -9,7 +9,9 @@ TestCase subclass: BehaviourLiveNameTest
   field: cls = nil
 
   tearDown =>
-    (self.cls isNil or: [self.cls liveName isNil]) ifFalse: [self.cls removeFromSystem]
+    (self.cls isNil or: [
+      self.cls liveName isNil
+    ]) ifFalse: [self.cls removeFromSystem]
 
   makeProbe: aName :: Symbol -> Object =>
     Object classBuilder name: aName;
