@@ -80,6 +80,12 @@ fn resolve(root: &Utf8Path, base_dir: &Utf8Path, rel: &str) -> Option<Utf8PathBu
     Some(root.join(parts.join("/")))
 }
 
+/// `path` in the site's URL form: components joined with `/`, whatever the
+/// host separator is, so reported messages are the same on every platform.
+fn url_form(path: &Utf8Path) -> String {
+    path.as_str().replace('\\', "/")
+}
+
 /// Every broken internal link or anchor in the site rooted at `root`.
 fn broken_links(root: &Utf8Path) -> BTreeSet<String> {
     let mut files = Vec::new();
@@ -101,7 +107,7 @@ fn broken_links(root: &Utf8Path) -> BTreeSet<String> {
 
     let mut broken = BTreeSet::new();
     for (file, html) in &pages {
-        let rel_file = file.strip_prefix(root).unwrap();
+        let rel_file = url_form(file.strip_prefix(root).unwrap());
         for raw in attr_values(html, "href")
             .into_iter()
             .chain(attr_values(html, "src"))
@@ -186,4 +192,14 @@ fn link_checker_detects_missing_files_and_anchors() {
             "docs/a.html: 'gone.html' -> missing file".to_string(),
         ]
     );
+}
+
+#[test]
+fn url_form_uses_forward_slashes_on_every_platform() {
+    // A path built with `join` uses the host separator; a Windows-style
+    // string path keeps its backslash on Unix, so both shapes are covered.
+    let joined = Utf8PathBuf::from("docs").join("a.html");
+    assert_eq!(url_form(&joined), "docs/a.html");
+    assert_eq!(url_form(Utf8Path::new("docs\\a.html")), "docs/a.html");
+    assert_eq!(url_form(Utf8Path::new("docs/a.html")), "docs/a.html");
 }
