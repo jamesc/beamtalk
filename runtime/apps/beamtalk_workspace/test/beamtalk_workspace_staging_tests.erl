@@ -15,7 +15,7 @@ files are staged under its `_build/`, never in the source tree at all.
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk_workspace_flush.hrl").
 
--export([start_detached_server/0]).
+-export([start_detached_server/0, start_detached_server/1]).
 
 %%% Without a server: plain write / rename / delete.
 
@@ -247,27 +247,18 @@ commit_via_sibling_test() ->
         ?assertEqual([], beamtalk_workspace_staging:staged())
     end).
 
-%% A staging directory that refuses the write falls back to the target's own
-%% directory instead of failing the flush. Skipped where the write is not
-%% refused (root ignores the mode).
-unwritable_staging_dir_falls_back_beside_the_target_test() ->
+%% BT-6282: a project target is never staged in `src/`, even when its staging
+%% directory cannot be used: the flush fails and `src/` is untouched. (This was
+%% a fallback "beside the target", which a hard kill leaves behind.) A regular
+%% file where the directory belongs fails `ensure_path` on every platform and
+%% for root, which a mode bit does not.
+unusable_staging_dir_fails_the_stage_and_never_uses_src_test() ->
     with_project(fun(Root) ->
-        Staging = filename:join([Root, "_build", "flush-staging"]),
-        ok = file:change_mode(Staging, 8#555),
-        try
-            case file:write_file(filename:join(Staging, "probe"), <<>>) of
-                ok ->
-                    ok;
-                {error, _} ->
-                    Path = filename:join([Root, "src", "a.bt"]),
-                    {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"a">>),
-                    ?assertEqual(filename:join(Root, "src"), filename:dirname(Tmp)),
-                    ok = beamtalk_workspace_staging:commit(Tmp, Path),
-                    ?assertEqual(["a.bt"], file_names(filename:join(Root, "src")))
-            end
-        after
-            file:change_mode(Staging, 8#755)
-        end
+        break_staging_dir(Root),
+        Path = filename:join([Root, "src", "a.bt"]),
+        ?assertMatch({error, {write, _}}, beamtalk_workspace_staging:stage(Path, <<"a">>)),
+        ?assertEqual([], file_names(filename:join(Root, "src"))),
+        ?assertEqual([], beamtalk_workspace_staging:staged())
     end).
 
 %% Leftovers of a SIGKILLed node in the staging directory are swept at start
@@ -350,13 +341,77 @@ sigterm_removes_staged_files() ->
         beamtalk_test_fs:rm_rf(Dir)
     end.
 
+%% BT-6282: the uat step "SIGTERM during an MCP flush ... never part of each".
+%% Windows has no SIGTERM: the harness hard-kills (`TerminateProcess`), no
+%% cleanup runs in the dying process, so `src/` is clean only if nothing was
+%% ever put there. Each case stages a file in a peer node, kills the peer the
+%% hard way, and looks at `src/`. Runs on every platform
+%% (`-beamtalk_path_sensitive`, `just test-runtime-paths`).
+hard_kill_mid_flush_leaves_no_temp_file_in_src_test_() ->
+    {timeout, 120, fun() ->
+        hard_kill_case(fun(_Root) -> ok end),
+        %% The staging directory is unusable: the old code staged in `src/` here.
+        hard_kill_case(fun break_staging_dir/1)
+    end}.
+
+hard_kill_case(Prepare) ->
+    Root = beamtalk_test_fs:tmp_dir("bt6282_kill"),
+    Src = filename:join(Root, "src"),
+    ok = filelib:ensure_path(Src),
+    Path = filename:join(Src, "big.bt"),
+    ok = file:write_file(Path, <<"old">>),
+    {ok, Peer, _Node} = peer:start(#{
+        connection => standard_io,
+        args => lists:append([["-pa", P] || P <- code:get_path()]),
+        wait_boot => 60000
+    }),
+    Mon = erlang:monitor(process, Peer),
+    try
+        ok = peer:call(Peer, ?MODULE, start_detached_server, [Root]),
+        Prepare(Root),
+        %% Staged, not yet renamed: the moment a kill must survive.
+        _ = peer:call(Peer, beamtalk_workspace_staging, stage, [Path, binary:copy(<<"x">>, 65536)]),
+        hard_kill(peer:call(Peer, os, getpid, [])),
+        receive
+            {'DOWN', Mon, process, Peer, _} -> ok
+        after 60000 -> error(peer_did_not_die)
+        end,
+        ?assertEqual({ok, <<"old">>}, file:read_file(Path)),
+        ?assertEqual(["big.bt"], file_names(Src))
+    after
+        erlang:demonitor(Mon, [flush]),
+        try
+            peer:stop(Peer)
+        catch
+            _:_ -> ok
+        end,
+        beamtalk_test_fs:rm_rf(Root)
+    end.
+
+hard_kill(OsPid) ->
+    case os:type() of
+        {win32, _} -> os:cmd("taskkill /F /PID " ++ OsPid);
+        _ -> os:cmd("kill -KILL " ++ OsPid)
+    end.
+
+%% Replace `_build/flush-staging` with a regular file.
+break_staging_dir(Root) ->
+    Staging = filename:join([Root, "_build", "flush-staging"]),
+    ok = file:del_dir_r(Staging),
+    ok = file:write_file(Staging, <<"not a directory">>).
+
 %%% Helpers
 
 -doc "Run in the peer: start the server outside the rpc caller's link.".
 start_detached_server() ->
+    start_detached_server(#{}).
+
+start_detached_server(Root) when is_list(Root) ->
+    start_detached_server(#{project_path => list_to_binary(Root)});
+start_detached_server(Config) when is_map(Config) ->
     Parent = self(),
     _ = spawn(fun() ->
-        {ok, _} = beamtalk_workspace_staging:start_link(),
+        {ok, _} = beamtalk_workspace_staging:start_link(Config),
         Parent ! started,
         receive
             stop -> ok
