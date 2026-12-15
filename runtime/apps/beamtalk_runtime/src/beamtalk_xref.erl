@@ -1054,7 +1054,7 @@ defined_selectors_bt() ->
 
 -doc """
 Return every send site across the whole index as a flat list of `send_row()`
-(`XrefIndex allSends`). `SelectorAudit unimplementedSelectors` groups every send
+(`beamtalk_xref:allSends/0`). `SelectorAudit unimplementedSelectors` groups every send
 by its sent selector and reports the sites of any selector defined nowhere, so
 this returns the whole senders universe (not a single key's lookup).
 
@@ -1086,7 +1086,7 @@ allSends() ->
 
 -doc """
 Return the distinct set of *sent* selectors across the whole index
-(`XrefIndex allSentSelectors`), the set `SelectorAudit unusedSelectors` needs to
+(`beamtalk_xref:allSentSelectors/0`), the set `SelectorAudit unusedSelectors` needs to
 compute `allDefinedSelectors − allSentSelectors`.
 
 Erlang-FFI sends are excluded: an `Erlang module …` chain carries an Erlang

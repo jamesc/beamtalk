@@ -42,11 +42,11 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// Computes `allSentSelectors − allDefinedSelectors`, both sets read from the
   /// runtime-maintained xref index (`beamtalk_xref`) rather than re-parsed:
-  /// - The defined set is the indexed `definedSelectors` rows
+  /// - The defined set is the indexed `defined_selectors_bt` rows
   ///   (instance- and class-side), unioned with every selector a registered
   ///   protocol requires (`protocolRequiredSelectors`, BT-6196) and the
   ///   documented `runtimeProvidedSelectors`.
-  /// - The sent sites come from `XrefIndex allSends` — one indexed row per send,
+  /// - The sent sites come from `beamtalk_xref:allSends/0` — one indexed row per send,
   ///   carrying the sent selector, the containing method's owner / side /
   ///   selector / line, and the receiver tag. Sends whose selector is in the
   ///   defined set are dropped; the rest are grouped by selector into the
@@ -88,7 +88,8 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// ## Performance
   ///
-  /// Two sub-millisecond ETS reads (`definedSelectors` + `allSends`),
+  /// Two ETS reads (`defined_selectors_bt` + `allSends`) plus one
+  /// `Beamtalk classNamed:` per distinct owner (`liveRowsOf:`),
   /// in place of the former per-call AST walk over every method source (same
   /// migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
@@ -138,8 +139,9 @@ sealed typed Object subclass: SelectorAudit
   /// `Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of
   /// its rows are discarded. Row order is preserved.
   ///
-  /// This is the audits' only liveness guard: the runtime readers
-  /// (`XrefIndex allSends`, `XrefIndex definedSelectors`) answer rows for
+  /// This is the audits' own liveness guard (the runtime readers still apply a
+  /// loaded-class filter until step 2d, which this check does not rely on): the runtime readers
+  /// (`beamtalk_xref:allSends/0`, `beamtalk_xref:defined_selectors_bt/0`) answer rows for
   /// the classes loaded when they ran, and a class can be removed after that.
   class liveRowsOf: rows :: List(Dictionary) -> List(Dictionary) =>
     liveness := rows
@@ -152,7 +154,7 @@ sealed typed Object subclass: SelectorAudit
       ]
     rows select: [:row | liveness at: (row at: #owner)]
 
-  /// Add each indexed `definedSelectors` row's `#selector` Symbol to the Set
+  /// Add each indexed `defined_selectors_bt` row's `#selector` Symbol to the Set
   /// `result`. Returns the (possibly extended) Set. The explicit `-> Set(Symbol)`
   /// return anchors element-type inference for the defined-set accumulator
   /// (mirrors `indexedSelectorsFrom:into:`), keeping `acc` strongly typed rather
@@ -166,7 +168,7 @@ sealed typed Object subclass: SelectorAudit
   /// suppress `self`/`super` sends in (see `unimplementedSelectors`). Returns the
   /// (possibly extended) Set of String keys.
   ///
-  /// The handler set is read from the SAME indexed `definedSelectors` rows
+  /// The handler set is read from the SAME indexed `defined_selectors_bt` rows
   /// the defined set comes from (a row whose `#selector` is
   /// `doesNotUnderstand:args:` marks its `owner`/`class_side` scope). Keying on
   /// owner + side keeps the side-specific semantics: instance-side DNU
@@ -190,7 +192,7 @@ sealed typed Object subclass: SelectorAudit
     base := ownerTag asString
     isClassSide ifTrue: [base ++ " class"] ifFalse: [base]
 
-  /// Group indexed send rows (`XrefIndex allSends`) by their sent
+  /// Group indexed send rows (`beamtalk_xref:allSends/0`) by their sent
   /// selector into `result` (`selector -> [sites]`), dropping any send that is
   /// excluded. Returns the (possibly extended) Dictionary.
   ///
@@ -288,7 +290,7 @@ sealed typed Object subclass: SelectorAudit
   /// ## Index-backed design (ADR 0087, BT-2303)
   ///
   /// Computes `allDefinedSelectors − allSentSelectors`. The sent set is read
-  /// from the runtime-maintained xref index via `XrefIndex allSentSelectors`
+  /// from the runtime-maintained xref index via `beamtalk_xref:allSentSelectors/0`
   /// (the distinct set of selectors sent somewhere, Erlang-FFI sends already
   /// excluded runtime-side) rather than re-parsed. The defined
   /// candidates are built by walking `cls methods` (instance-side, owner `cls`)
@@ -337,7 +339,8 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// ## Performance
   ///
-  /// One sub-millisecond ETS read (`allSentSelectors`) for the sent set
+  /// One ETS read (`allSentSelectors`) for the sent set (it has no owner column,
+  /// so a class removed mid-query is dropped by the live class walk, not by `liveRowsOf:`)
   /// plus the reflective defined-candidate walk, in place of the former per-call AST walk over every method source
   /// (same migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
@@ -512,10 +515,10 @@ sealed typed Object subclass: SelectorAudit
   // Thin `internal` seams over the xref index (`beamtalk_xref`); see
   // `SystemNavigation` for the rationale.
 
-  /// Every send site in the index (`XrefIndex allSends`, ADR 0087).
+  /// Every send site in the index (`beamtalk_xref:allSends/0`, ADR 0087).
   class internal xrefAllSends -> List(Dictionary) =>
     (Erlang beamtalk_xref) allSends
 
-  /// The distinct sent-selector set (`XrefIndex allSentSelectors`, ADR 0087).
+  /// The distinct sent-selector set (`beamtalk_xref:allSentSelectors/0`, ADR 0087).
   class internal xrefAllSentSelectors -> List(Symbol) =>
     (Erlang beamtalk_xref) allSentSelectors
