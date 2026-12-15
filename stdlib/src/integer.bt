@@ -422,8 +422,8 @@ sealed typed Number subclass: Integer
   /// Raises an error if `step` is zero. An `Interval` holds integers only, so
   /// a step that is not an Integer (`1 to: 2 by: 0.5`) raises a `TypeError`;
   /// use `to:by:do:` to loop with a Float step (BT-5217). A `stop` that is not
-  /// an Integer raises a `TypeError` too ("Interval limit must be an Integer",
-  /// BT-5245).
+  /// an Integer raises a `TypeError` too ("Argument 1 of 'to:by:' on Integer
+  /// expects Integer, got Float", BT-5245, ADR 0160).
   ///
   /// ## Examples
   /// ```beamtalk
