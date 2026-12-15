@@ -39,6 +39,7 @@ eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_wirecheck_tests.e
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_hot_reload_tests.erl	7 raises: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_native_actor_announce_tests.erl	2 raises: baseline; spawns an OS process or port
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_node_tests.erl	6 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_object_class_read_tests.erl	1 raise: boots a peer BEAM node to read a class pid on another node (BT-6240)
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_remove_supervised_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_script_harness_tests.erl	2 raises: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_stop_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
