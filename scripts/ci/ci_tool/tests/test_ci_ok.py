@@ -187,7 +187,8 @@ class BuildOnce(unittest.TestCase):
 
     def test_the_jobs_that_test_a_download_are_the_expected_ones_and_ci_ok_needs_each(self):
         self.assertEqual(self.consumers, [
-            "test-beam", "test-dialyzer", "test-integration-a", "test-integration-b", "test-runtime", "test-rust",
+            "test-beam", "test-dialyzer", "test-integration-a", "test-integration-b", "test-runtime", "test-runtime-order",
+            "test-rust",
         ])
         for name in self.consumers:
             self.assertIn(name, c.needs_of(self.jobs["ci-ok"]), name)

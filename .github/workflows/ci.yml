@@ -427,7 +427,7 @@ jobs:
   #
   # Kept building for themselves, on purpose: `lint` (clippy is a different cargo invocation),
   # `check-release-build` (the release profile), `test-install` (a clean checkout is its point,
-  # BT-4119), `test-runtime-order` and corpus.yml / `test-corpus` (no run-only form yet).
+  # BT-4119) and corpus.yml / `test-corpus` (no run-only form yet).
   #
   # Permissions: the workflow's `contents: read` only; no secret reaches any of these jobs.
   # Retention: 2 days. Every consumer is in this run, so a day is enough to re-run a job;
@@ -529,7 +529,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     name: test-rust (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
@@ -926,7 +926,7 @@ jobs:
       matrix:
         otp: ${{ fromJson(needs.otp-matrix.outputs.matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -944,7 +944,7 @@ jobs:
       matrix:
         otp: ${{ fromJson(needs.otp-matrix.outputs.matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 34
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -967,11 +967,24 @@ jobs:
   # modes stay nightly (nightly.yml, same composite action). On `.tool-versions`'s
   # single OTP, as test-integration-a/-b are: order dependence is in the tests,
   # not in the OTP version.
+  #
+  # BT-6158: it ran at once and built for itself (6.7 of its 13 median minutes: Rust, Erlang,
+  # stdlib), then ran one node for 7 to 8. It now takes the `build` job's download like
+  # test-runtime and runs in two shards (`--shard I/N`, scripts/ci/eunit-isolation.escript), so a
+  # leg is the unpack, the test-profile compile and half the suite. Each shard orders only its own
+  # modules (testing-strategy.md § EUnit order check).
   test-runtime-order:
-    needs: changes
+    needs: [changes, build]
+    # Skipped (not failed) when `build` fails, so the red job is `build`; `ci-ok` is red either way.
     if: needs.changes.outputs.erlang_order != 'none'
+    name: test-runtime-order (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The shard numbers come from the table (scripts/ci/ci-table.toml, `test-runtime-order`).
+        shard: ${{ fromJSON(needs.changes.outputs.shards)['test-runtime-order'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -981,6 +994,8 @@ jobs:
         with:
           mode: reverse
           part: ${{ needs.changes.outputs.erlang_order == 'both' && 'all' || needs.changes.outputs.erlang_order }}
+          shard: ${{ matrix.shard }}/${{ strategy.job-total }}
+          from-build: 'true'
 
   test-dialyzer:
     needs: [changes, otp-matrix, build]
@@ -1033,7 +1048,7 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
