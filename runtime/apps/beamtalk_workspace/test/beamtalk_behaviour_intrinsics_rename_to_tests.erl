@@ -1039,7 +1039,7 @@ revert_while_edited(ClassNameBin, Edited, Revert) ->
 hold_edit(ClassNameBin) ->
     Parent = self(),
     _ = spawn_link(fun() ->
-        beamtalk_workspace_edit_executor:run(#{keys => [ClassNameBin]}, fun(_) ->
+        beamtalk_workspace_edit_executor:run(#{keys => [ClassNameBin]}, fun() ->
             Parent ! {holding, self()},
             holder_loop()
         end)

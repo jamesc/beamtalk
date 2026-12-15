@@ -143,7 +143,7 @@ with_class_edit_lock(ClassName, Fun) ->
     %% class-process rule.
     Keys = beamtalk_repl_loader_support:module_class_keys(ClassName),
     case
-        beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) ->
+        beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun() ->
             Result = Fun(),
             %% The runtime drops a removed class's stored source with a cast to
             %% `beamtalk_workspace_meta`. A call from this same process is served
@@ -178,7 +178,7 @@ with_class_edit_lock(ClassName, Fun) ->
 -spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
 with_free_class_edit_lock(ClassNames, Fun) ->
     Edit = #{keys => ClassNames, wait => {deadline, registration_deadline()}},
-    case beamtalk_workspace_edit_executor:run(Edit, fun(_Ctx) -> Fun() end) of
+    case beamtalk_workspace_edit_executor:run(Edit, Fun) of
         {ok, Result} -> Result;
         {error, Refusal} -> beamtalk_error:raise(Refusal)
     end.

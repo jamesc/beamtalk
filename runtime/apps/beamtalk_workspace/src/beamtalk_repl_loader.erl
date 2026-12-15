@@ -120,7 +120,7 @@ Returns:
 load_class_module(ClassInfo, Expression, State) ->
     %% BT-5724: snapshot, install and source write are one edit. BT-5953: it
     %% runs on the edit executor (ADR 0157 A2).
-    run_load_edit(
+    beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(maps:get(classes, ClassInfo)),
         fun() -> load_class_module_locked(ClassInfo, Expression, State) end,
         fun(Refusal) -> {error, Refusal, State} end
@@ -292,23 +292,13 @@ load_compiled_module(Binary, ClassNames, ModuleName, Source, SourcePath, State) 
     %% before it (and the file wins) or after it (and merges into the file's
     %% source); it never loads an older merged source over the file's.
     %% BT-5953: the edit runs on the edit executor (ADR 0157 A2).
-    run_load_edit(
+    beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(ClassNames),
         fun() ->
             load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, State)
         end,
         fun(Refusal) -> {error, Refusal, State} end
     ).
-
-%% One load as one edit of the single writer (ADR 0157 A2, BT-5953): queued
-%% behind earlier edits and run in an install job. `OnRefused` answers a refusal
-%% where nothing ran.
--spec run_load_edit([binary()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
-run_load_edit(Keys, Fun, OnRefused) ->
-    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun(_Ctx) -> Fun() end) of
-        {ok, Result} -> Result;
-        {error, Refusal} -> OnRefused(Refusal)
-    end.
 
 -spec load_compiled_module_locked(
     binary(),
@@ -345,7 +335,7 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 install_protocol_source(#{protocols := Protocols} = ProtocolInfo, Source, Path, State) ->
     %% BT-5954: the install is one edit of the single writer (ADR 0157 A2).
-    run_load_edit(
+    beamtalk_repl_loader_support:run_edit(
         [beamtalk_workspace_edit_executor:key(P) || P <- Protocols],
         fun() ->
             beamtalk_repl_loader_support:track_protocol_source(ProtocolInfo, Source, Path),
