@@ -479,6 +479,7 @@ fn universe(h: &ClassHierarchy) -> Vec<(String, u8)> {
 /// (shapes, metatypes) through the representation-borne causes to a plain pair.
 /// Each bucket is one decision for the owner (spec § 4).
 fn cause(
+    strict: bool,
     a: &str,
     e: &str,
     at: &InferredType,
@@ -512,8 +513,8 @@ fn cause(
     if ["nil", "true", "false"]
         .iter()
         .any(|k| word(a, k) || word(e, k))
-        || a == "Nil"
-        || e == "Nil"
+        // `is_type_compatible` aliases bare `Nil`; only the strict rule does not.
+        || (strict && (a == "Nil" || e == "Nil"))
     {
         return "D4 `nil`/`true`/`false`, bare `Nil` (only `is_type_compatible` aliases `Nil`, and only that spelling)";
     }
@@ -652,7 +653,14 @@ fn bt6064_string_vs_structured_differential() {
                     entry.0 += 1;
                     let key = format!(
                         "[{mode}] {} | string={} structured={}",
-                        cause(a, e, &structured[i], &structured[j], &h),
+                        cause(
+                            mode != "is_type_compatible",
+                            a,
+                            e,
+                            &structured[i],
+                            &structured[j],
+                            &h
+                        ),
                         string_says,
                         structured_says
                     );
