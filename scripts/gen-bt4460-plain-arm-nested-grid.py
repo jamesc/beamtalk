@@ -36,7 +36,10 @@ Outputs (checked in, then formatted with `beamtalk fmt`):
 """
 
 import pathlib
-import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import genfmt  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "stdlib/test/fixtures"
@@ -271,11 +274,7 @@ def main():
         written.append(path)
     TEST.write_text(test_file())
     written.append(TEST)
-    beamtalk = ROOT / "target/debug/beamtalk"
-    if beamtalk.exists():
-        subprocess.run([str(beamtalk), "fmt", *map(str, written)], check=True)
-    else:
-        print("note: target/debug/beamtalk not built; run `just fmt-beamtalk`")
+    genfmt.format_files(written)
     for path in written:
         print(path.relative_to(ROOT))
 
