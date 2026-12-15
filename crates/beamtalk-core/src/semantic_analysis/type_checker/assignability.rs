@@ -12,11 +12,11 @@
 //!
 //! The rule is the reference of the BT-6064 differential
 //! (`tests/bt6064_compat_differential.rs`) promoted, with the owner's
-//! decisions D1–D10 (ADR 0161 § Decision 5) applied. **Nothing outside tests
-//! calls it yet**: the string rules (`is_type_compatible`, `is_assignable_to`,
-//! …) keep answering every production question until the caller-migration
-//! steps 4a–4j move each caller over, so production output is unchanged. The
-//! snapshot test `bt6313_assignable_snapshot` pins how the two still differ.
+//! decisions D1–D10 (ADR 0161 § Decision 5) applied. Every production check
+//! asks it (steps 4a–4h); the string rules (`is_type_compatible`,
+//! `is_assignable_to`, …) have no production caller and stay `#[cfg(test)]` as
+//! the reference side of the snapshot test `bt6313_assignable_snapshot`, which
+//! pins how the two still differ, until step 5 deletes them.
 //!
 //! # Modes
 //!
@@ -50,9 +50,6 @@
 //! | D10 | `Never` as actual is assignable in both modes; `Dynamic` is assignable to and from everything, `Never` included |
 //!
 //! **DDD Context:** Semantic Analysis
-
-// Wired in piecemeal by ADR 0161 step 4: the rest is still called only by tests.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use ecow::EcoString;
 

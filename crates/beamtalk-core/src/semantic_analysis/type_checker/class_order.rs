@@ -14,14 +14,10 @@
 //! The order is over [`Instance`]s, not names: a symbol singleton is its own
 //! kind, so no rule here scans a name for a leading `#` (BT-6314).
 //!
-//! Today only `assignability` calls it; moving `type_algebra` onto it is
-//! ADR 0161 step 4h.
+//! `assignability` and `type_algebra` (`intersect`, `difference`) both call it
+//! (ADR 0161 step 4h).
 //!
 //! **DDD Context:** Semantic Analysis
-
-// Called by `assignability` only, which is wired to nothing until ADR 0161
-// step 4a-1; `type_algebra` moves onto it in step 4h.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 
