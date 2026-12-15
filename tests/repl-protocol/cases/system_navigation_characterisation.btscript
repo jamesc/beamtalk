@@ -219,16 +219,18 @@ lookups select: [:r | (r isKindOf: Result) and: [(Erlang beamtalk_module_name) i
 ((Erlang beamtalk_xref) loaded_unindexed_classes) reject: [:n | baseline includes: n]
 // => []
 
-// KNOWN MISS (closed by step 1, BT-6292): a `ClassBuilder` class built from
-// `methods:` has runtime funs and no source text, so the writer emits no xref
-// rows for it and it is loaded-but-unindexed. This is the ONE expected entry.
-// When step 1 emits `unindexed_runtime_fun` rows for such a class, the line
-// below flips to `[]`: change the expectation and delete "KNOWN MISS".
+// A `ClassBuilder` class built from `methods:` has runtime funs and no source
+// text. Step 1 (BT-6292) emits `unindexed_runtime_fun` rows for it, so it is
+// indexed and absent from the set (this was the known miss pinned by step 0).
 builderClass := Object classBuilder name: #BT6289BuilderProbe; superclass: Object; methods: #{ #ping => [:inst | 7] }; register
 // => _
 
 ((Erlang beamtalk_xref) loaded_unindexed_classes) reject: [:n | baseline includes: n]
-// => ["#BT6289BuilderProbe"]
+// => []
+
+// Implementors of its selector come from the index.
+(SystemNavigation implementorsOf: #ping) isEmpty
+// => false
 
 BT6289BuilderProbe removeFromSystem
 // => nil
