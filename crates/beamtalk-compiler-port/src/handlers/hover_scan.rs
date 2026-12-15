@@ -72,7 +72,7 @@ fn scan(src: &str) -> Option<Vec<Tok<'_>>> {
                 depth += 1;
             }
             TokenKind::StringEnd(_) => {
-                depth -= 1;
+                depth = depth.saturating_sub(1);
                 if depth == 0 {
                     out.push(Tok {
                         kind: K::Word,
@@ -210,12 +210,12 @@ pub(crate) fn handle_hover_keyword_send(request: &Map) -> Term {
         Ok(None) => reply.push((atom("result"), atom("none"))),
         // Not a keyword token (or unscannable): a hovered `…:` shows nothing.
         Err(()) => {
-            let r = if code.ends_with(':') {
-                "none"
+            let kind = if code.ends_with(':') {
+                atom("none")
             } else {
-                "not_keyword"
+                atom("not_keyword")
             };
-            reply.push((atom("result"), atom(r)));
+            reply.push((atom("result"), kind));
         }
     }
     Term::from(Map::from(
