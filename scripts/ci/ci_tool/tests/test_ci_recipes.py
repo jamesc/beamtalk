@@ -42,6 +42,31 @@ TABLE = {
 WF = workflow(t=["test-a", "test-b", "fmt"], d=["test-desktop"])
 
 
+class UnknownRecipeCalls(unittest.TestCase):
+    """BT-6339: every workflow and action is read, not only ci.yml."""
+
+    def test_unknown_calls_names_the_first_word_only(self):
+        known = set(RECIPES)
+        text = "# just gone\njust --no-deps test-a gone-arg\njust renamed-recipe x\necho hi && just build"
+        self.assertEqual(c.unknown_calls(text, known), {"renamed-recipe"})
+
+    def test_step_texts_reads_jobs_and_composite_action_steps(self):
+        wf = {"jobs": {"j": {"steps": [{"run": "just a"}, {"uses": "x"}]}}}
+        action = {"runs": {"steps": [{"run": "just b"}]}}
+        self.assertEqual(c.step_texts(wf), ["just a"])
+        self.assertEqual(c.step_texts(action), ["just b"])
+
+    def test_unknown_recipe_in_any_workflow_fails(self):
+        docs = {
+            ".github/workflows/nightly.yml": {"jobs": {"j": {"steps": [{"run": "just test-a\njust gone"}]}}},
+            ".github/actions/x/action.yml": {"runs": {"steps": [{"run": "just build"}]}},
+        }
+        self.assertEqual(
+            c.unknown_recipe_errors(RECIPES, docs),
+            [".github/workflows/nightly.yml runs `just gone`, which is not a recipe in the Justfile"],
+        )
+
+
 class CheckCiRecipes(unittest.TestCase):
     def test_consistent_setup_passes(self):
         self.assertEqual(c.check(RECIPES, WF, TABLE), [])

@@ -45,7 +45,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
   CARGO_INCREMENTAL: "0"
   # Line-coverage floors, read by the coverage legs (which fail below them)
   # and by publish-coverage (which paints a below-floor badge red). One
@@ -109,37 +109,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain
-        # The channel and components come from rust-toolchain.toml alone (BT-5086).
-        run: |
-          rustup toolchain install --profile minimal --no-self-update
-          rustup component add llvm-tools-preview
-
-      - name: Install Erlang/OTP
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
         with:
-          version-file: .tool-versions
-          version-type: strict
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          erlang-cache: 'true'
+          rust-cache-save-if: 'true'
 
-      - name: Install Just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-
-      - name: Cache Erlang/rebar3 artifacts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/.cache/rebar3
-            runtime/_build
-            ~/.rebar3
-          key: ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
-          restore-keys: |
-            ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
+      - name: Add the llvm-tools component
+        run: rustup component add llvm-tools-preview
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@789fcf404486ad49a9a91ceb1acfb43caac96664 # cargo-llvm-cov
@@ -188,21 +165,10 @@ jobs:
           python3 -I scripts/ci/nextest_slowest.py "$junit" "Rust fast tier" --binaries 15 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Dump workspace startup logs
-        # coverage-rust-cobertura's --ignored pass spawns real REPL/BEAM
-        # nodes too (the parity drivers + beamtalk-mcp's REPL-spawning
-        # tests), same as ci.yml's test-integration-a/-b.
+        # coverage-rust-cobertura's --ignored pass and the Erlang suites spawn
+        # real workspace BEAM nodes, same as ci.yml's test-integration-a/-b.
         if: failure()
-        run: |
-          epmd -names || true
-          # startup.log holds VM boot / -eval crash output; workspace.log holds the
-          # OTP logger stream where beamtalk_ws_handler writes session/auth failures
-          # (e.g. "Session creation failed"). The "port accepting TCP but WS health
-          # check failed" flake (BT-2532) leaves startup.log empty — the real cause
-          # is in workspace.log — so dump both.
-          for f in $(ls -t "$HOME"/.beamtalk/workspaces/*/startup.log "$HOME"/.beamtalk/workspaces/*/workspace.log 2>/dev/null | head -10); do
-            echo "=== $f ==="
-            cat "$f"
-          done
+        run: scripts/ci/dump-workspace-logs.sh
 
       - name: Rust Coverage Summary
         id: rust_coverage
@@ -249,41 +215,7 @@ jobs:
       - name: Check Coverage Thresholds
         id: rust_thresholds
         continue-on-error: true
-        run: |
-          # Extract Rust line coverage percentage from CodeCoverageSummary output
-          # The action outputs to rust-coverage-results.md (markdown format)
-          # Missing report fails the leg: warn-and-pass here once published
-          # a grey "unknown" badge for a dead coverage pipeline.
-          if [ ! -f rust-coverage-results.md ]; then
-            echo "❌ FAILURE: rust-coverage-results.md not found, cannot check thresholds"
-            exit 1
-          fi
-          
-          # Extract coverage percentages from markdown format
-          # Markdown format: **Summary** | **83%** (1212 / 1460) | **69%** (262 / 378) | 682 | ✔
-          # Match both integer (83%) and decimal (83.47%) percentages
-          rust_coverage=$(grep -E 'Summary.*\|.*%' rust-coverage-results.md | grep -oE '\*\*[0-9]+(\.[0-9]+)?%\*\*' | head -1 | grep -oE '[0-9]+(\.[0-9]+)?' || echo "0")
-          rust_branch=$(grep -E 'Summary.*\|.*%' rust-coverage-results.md | grep -oE '\*\*[0-9]+(\.[0-9]+)?%\*\*' | tail -1 | grep -oE '[0-9]+(\.[0-9]+)?' || echo "0")
-          
-          echo "Rust Line Coverage: ${rust_coverage}%"
-          echo "Rust Branch Coverage: ${rust_branch}%"
-          echo "rust_coverage=${rust_coverage}" >> "$GITHUB_OUTPUT"
-          
-          # Check thresholds using awk for portability (no bc dependency)
-          line_check=$(awk -v cov="$rust_coverage" -v min="$RUST_LINE_COVERAGE_MIN" 'BEGIN { if (cov < min + 0) print "FAIL"; else print "PASS" }')
-          branch_check=$(awk -v cov="$rust_branch" 'BEGIN { if (cov < 80.0) print "WARN"; else print "PASS" }')
-          
-          if [ "$line_check" = "FAIL" ]; then
-            echo "❌ FAILURE: Rust line coverage ${rust_coverage}% is below ${RUST_LINE_COVERAGE_MIN}% threshold"
-            exit 1
-          fi
-          
-          if [ "$branch_check" = "WARN" ]; then
-            echo "⚠️ WARNING: Rust branch coverage ${rust_branch}% is below 80% threshold"
-            echo "This will become a failure in future releases"
-          fi
-          
-          echo "✅ Coverage thresholds met"
+        run: scripts/ci/coverage-check-threshold.sh Rust rust-coverage-results.md rust_coverage "$RUST_LINE_COVERAGE_MIN" 80
 
       - name: Fail if Rust coverage thresholds not met
         if: steps.rust_thresholds.outcome == 'failure'
@@ -317,23 +249,8 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache: 'false'
-
-      - name: Cache Erlang/rebar3 artifacts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/.cache/rebar3
-            runtime/_build
-            ~/.rebar3
-          key: ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
-          restore-keys: |
-            ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
+          erlang-cache: 'true'
+          rust-cache-save-if: 'true'
 
       # Lean pre-build (no `cargo build --all-targets`): the Erlang suites
       # drive `cargo run --bin beamtalk`, which builds just the binary and
@@ -349,15 +266,10 @@ jobs:
         run: just coverage-all
 
       - name: Dump workspace startup logs
-        # coverage-stdlib/coverage-bunit boot real workspace BEAM nodes, same
-        # as ci.yml's test-integration-a/-b.
+        # coverage-rust-cobertura's --ignored pass and the Erlang suites spawn
+        # real workspace BEAM nodes, same as ci.yml's test-integration-a/-b.
         if: failure()
-        run: |
-          epmd -names || true
-          for f in $(ls -t "$HOME"/.beamtalk/workspaces/*/startup.log "$HOME"/.beamtalk/workspaces/*/workspace.log 2>/dev/null | head -10); do
-            echo "=== $f ==="
-            cat "$f"
-          done
+        run: scripts/ci/dump-workspace-logs.sh
 
       - name: Erlang Coverage Summary
         id: erlang_coverage
@@ -413,35 +325,7 @@ jobs:
       - name: Check Erlang Coverage Thresholds
         id: erlang_thresholds
         continue-on-error: true
-        run: |
-          # Missing report fails the leg: warn-and-pass here once published
-          # a grey "unknown" badge for a dead coverage pipeline.
-          if [ ! -f erlang-coverage-results.md ]; then
-            echo "❌ FAILURE: erlang-coverage-results.md not found, cannot check thresholds"
-            exit 1
-          fi
-          
-          erlang_coverage=$(grep -E 'Summary.*\|.*%' erlang-coverage-results.md | grep -oE '\*\*[0-9]+(\.[0-9]+)?%\*\*' | head -1 | grep -oE '[0-9]+(\.[0-9]+)?' || echo "0")
-          erlang_branch=$(grep -E 'Summary.*\|.*%' erlang-coverage-results.md | grep -oE '\*\*[0-9]+(\.[0-9]+)?%\*\*' | tail -1 | grep -oE '[0-9]+(\.[0-9]+)?' || echo "0")
-          
-          echo "Erlang Line Coverage: ${erlang_coverage}%"
-          echo "Erlang Branch Coverage: ${erlang_branch}%"
-          echo "erlang_coverage=${erlang_coverage}" >> "$GITHUB_OUTPUT"
-          
-          line_check=$(awk -v cov="$erlang_coverage" -v min="$ERLANG_LINE_COVERAGE_MIN" 'BEGIN { if (cov < min + 0) print "FAIL"; else print "PASS" }')
-          branch_check=$(awk -v cov="$erlang_branch" 'BEGIN { if (cov < 60.0) print "WARN"; else print "PASS" }')
-          
-          if [ "$line_check" = "FAIL" ]; then
-            echo "❌ FAILURE: Erlang line coverage ${erlang_coverage}% is below ${ERLANG_LINE_COVERAGE_MIN}% threshold"
-            exit 1
-          fi
-          
-          if [ "$branch_check" = "WARN" ]; then
-            echo "⚠️ WARNING: Erlang branch coverage ${erlang_branch}% is below 60% threshold"
-            echo "This will become a failure in future releases"
-          fi
-          
-          echo "✅ Erlang coverage thresholds met"
+        run: scripts/ci/coverage-check-threshold.sh Erlang erlang-coverage-results.md erlang_coverage "$ERLANG_LINE_COVERAGE_MIN" 60
 
       - name: Fail if Erlang coverage thresholds not met
         if: steps.erlang_thresholds.outcome == 'failure'

@@ -15,13 +15,43 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # One job per fuzz target (BT-3124 added the second). `name` keeps the job names
+  # `fuzz` and `fuzz-compile-pipeline` that .github/claude-fuzz-triage-prompt.md
+  # reads, and `artifact` the artifact names it downloads. Both targets run in
+  # parallel, each with its own 20-minute budget.
   fuzz:
+    name: ${{ matrix.job }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: fuzz
+            target: parse_arbitrary
+            artifact: fuzz-artifacts
+            what: Parser
+            seeds: ''
+            summary: Fuzzing Results
+          # The full pipeline (lex -> parse -> analyse -> codegen). Seeds live in
+          # stdlib/test/ and tests/repl-protocol/cases/ directly (extra corpus dirs,
+          # not copied into fuzz/corpus/); fuzz/corpus/compile_pipeline/ only
+          # accumulates fuzzer-discovered growth and is the first (writable) corpus
+          # dir. It is gitignored, so a fresh checkout creates it up front.
+          - job: fuzz-compile-pipeline
+            target: compile_pipeline
+            artifact: fuzz-compile-pipeline-artifacts
+            what: Compile pipeline
+            seeds: stdlib/test tests/repl-protocol/cases
+            summary: Compile Pipeline Fuzzing Results
+    env:
+      TARGET: ${{ matrix.target }}
+      WHAT: ${{ matrix.what }}
+      SEEDS: ${{ matrix.seeds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,18 +70,19 @@ jobs:
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked --version 0.13.1
 
-      - name: Run parser fuzzing (5 minutes)
+      - name: Run fuzzing (5 minutes)
         id: fuzz
         continue-on-error: true
         run: |
-          # BT-3124: cut from 600s to 300s -- this job and the new
-          # fuzz-compile-pipeline job below run in parallel, each with its
-          # own independent 20-minute budget, so this isn't reclaiming time
-          # for that job; it's keeping total nightly runner-minutes across
-          # the two fuzz jobs roughly where they were with one.
+          # BT-3124: 300s per target; the targets run in parallel, so the nightly
+          # runner-minutes stay roughly where one 600s job was.
           # -rss_limit_mb=4096: Limit memory to 4GB to catch OOM issues faster
           # -max_total_time=300: Run for exactly 5 minutes
-          cargo +nightly-2026-11-10 fuzz run parse_arbitrary -- \
+          mkdir -p "fuzz/corpus/${TARGET}"
+          # SEEDS is a space-separated list of corpus dirs, so it is left unquoted.
+          # shellcheck disable=SC2086
+          cargo +nightly-2026-11-10 fuzz run "${TARGET}" \
+            "fuzz/corpus/${TARGET}" ${SEEDS} -- \
             -rss_limit_mb=4096 \
             -max_total_time=300 \
             -print_final_stats=1
@@ -60,34 +91,35 @@ jobs:
         if: steps.fuzz.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: fuzz-artifacts-${{ github.run_id }}
-          path: fuzz/artifacts/parse_arbitrary/
+          name: ${{ matrix.artifact }}-${{ github.run_id }}
+          path: fuzz/artifacts/${{ matrix.target }}/
           retention-days: 30
 
       - name: Check for fuzz failures
         if: steps.fuzz.outcome == 'failure'
         run: |
           FAILED=0
+          dir="fuzz/artifacts/${TARGET}"
 
-          # Check if there are any crash artifacts
-          if ls fuzz/artifacts/parse_arbitrary/crash-* 1> /dev/null 2>&1; then
-            echo "❌ CRITICAL: Parser crashed during fuzzing!"
+          # crash-* includes the structural-validity assertion failures of the
+          # compile_pipeline target (core_erlang_structural_issues finding a
+          # non-empty issue list, since the target asserts! on those).
+          if ls "$dir"/crash-* 1> /dev/null 2>&1; then
+            echo "❌ CRITICAL: ${WHAT} crashed during fuzzing!"
             echo "Crash artifacts uploaded. Please investigate immediately."
             FAILED=1
           fi
-          
-          # Check for timeouts
-          if ls fuzz/artifacts/parse_arbitrary/timeout-* 1> /dev/null 2>&1; then
-            echo "⚠️ WARNING: Parser timeout detected"
-            echo "This indicates infinite loop or extremely slow parsing."
+
+          if ls "$dir"/timeout-* 1> /dev/null 2>&1; then
+            echo "⚠️ WARNING: ${WHAT} timeout detected"
+            echo "This indicates an infinite loop or extremely slow processing."
             FAILED=1
           fi
-          
-          # Check for OOM
-          if ls fuzz/artifacts/parse_arbitrary/oom-* 1> /dev/null 2>&1; then
-            echo "❌ Parser out-of-memory detected on malformed input"
-            echo "The parser consumed >4GB on crafted input, preventing effective fuzzing."
-            echo "Add resource limits (max AST depth, max token count) to the parser."
+
+          if ls "$dir"/oom-* 1> /dev/null 2>&1; then
+            echo "❌ ${WHAT} out-of-memory detected on malformed input"
+            echo "It consumed >4GB on crafted input, preventing effective fuzzing."
+            echo "Add resource limits (max AST depth, max token count)."
             FAILED=1
           fi
 
@@ -101,147 +133,37 @@ jobs:
 
       - name: Add to job summary
         if: always()
+        env:
+          OUTCOME: ${{ steps.fuzz.outcome }}
+          SUMMARY: ${{ matrix.summary }}
         run: |
-          echo "## 🔀 Fuzzing Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          
-          if [ "${{ steps.fuzz.outcome }}" = "success" ]; then
-            echo "✅ **Success:** No crashes detected in 5-minute fuzz run" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "⚠️ **Issues Detected:** See artifacts for details" >> $GITHUB_STEP_SUMMARY
-            
-            # List artifact types found
-            if ls fuzz/artifacts/parse_arbitrary/crash-* 1> /dev/null 2>&1; then
-              echo "- ❌ **Crashes:** Parser panicked on some input" >> $GITHUB_STEP_SUMMARY
+          dir="fuzz/artifacts/${TARGET}"
+          {
+            echo "## 🔀 ${SUMMARY}"
+            echo ""
+            if [ "$OUTCOME" = "success" ]; then
+              echo "✅ **Success:** No crashes detected in 5-minute fuzz run"
+            else
+              echo "⚠️ **Issues Detected:** See artifacts for details"
+              if ls "$dir"/crash-* 1> /dev/null 2>&1; then
+                echo "- ❌ **Crashes:** ${WHAT} panicked (or produced invalid output) on some input"
+              fi
+              if ls "$dir"/timeout-* 1> /dev/null 2>&1; then
+                echo "- ⏱️ **Timeouts:** ${WHAT} took too long on some input"
+              fi
+              if ls "$dir"/oom-* 1> /dev/null 2>&1; then
+                echo "- 💾 **OOM:** ${WHAT} used excessive memory on malformed input"
+              fi
             fi
-            if ls fuzz/artifacts/parse_arbitrary/timeout-* 1> /dev/null 2>&1; then
-              echo "- ⏱️ **Timeouts:** Parser took too long on some input" >> $GITHUB_STEP_SUMMARY
+            echo ""
+            if [ -n "$SEEDS" ]; then
+              SEED_COUNT=$(ls -1 stdlib/test/*.bt tests/repl-protocol/cases/*.btscript 2>/dev/null | wc -l)
+              echo "**Corpus size:** $SEED_COUNT live seed(s) ($SEEDS) + $(ls -1 "fuzz/corpus/${TARGET}/" 2>/dev/null | wc -l) fuzzer-grown"
+            else
+              echo "**Corpus size:** $(ls -1 "fuzz/corpus/${TARGET}/" | wc -l) files"
             fi
-            if ls fuzz/artifacts/parse_arbitrary/oom-* 1> /dev/null 2>&1; then
-              echo "- 💾 **OOM:** Parser used excessive memory on malformed input" >> $GITHUB_STEP_SUMMARY
-            fi
-          fi
-          
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Corpus size:** $(ls -1 fuzz/corpus/parse_arbitrary/ | wc -l) files" >> $GITHUB_STEP_SUMMARY
-          echo "**Duration:** 5 minutes" >> $GITHUB_STEP_SUMMARY
-
-  # BT-3124: full-pipeline fuzz target (lex -> parse -> analyse -> codegen).
-  # Mirrors the `fuzz` job above (same failure-detection/artifact
-  # shape) for the `compile_pipeline` target instead of `parse_arbitrary` --
-  # kept as a separate job rather than a second step in `fuzz` so each
-  # target's crash/timeout/OOM detection stays simple to read, matching this
-  # file's existing job-per-concern style (see `extended-proptest` below).
-  fuzz-compile-pipeline:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Rust nightly toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # nightly
-        with:
-          toolchain: nightly-2026-11-10
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
-
-      - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked --version 0.13.1
-
-      - name: Run compile pipeline fuzzing (5 minutes)
-        id: fuzz
-        continue-on-error: true
-        run: |
-          # Seeds live in stdlib/test/ and tests/repl-protocol/cases/ directly
-          # (passed as extra corpus dirs, not copied into fuzz/corpus/) --
-          # fuzz/corpus/compile_pipeline/ only accumulates fuzzer-discovered
-          # growth and is the first (writable) corpus dir; it's fully
-          # gitignored now, so a fresh checkout needs it created up front.
-          mkdir -p fuzz/corpus/compile_pipeline
-          # -rss_limit_mb=4096: Limit memory to 4GB to catch OOM issues faster
-          # -max_total_time=300: Run for exactly 5 minutes
-          cargo +nightly-2026-11-10 fuzz run compile_pipeline \
-            fuzz/corpus/compile_pipeline stdlib/test tests/repl-protocol/cases -- \
-            -rss_limit_mb=4096 \
-            -max_total_time=300 \
-            -print_final_stats=1
-
-      - name: Upload artifacts on failure
-        if: steps.fuzz.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: fuzz-compile-pipeline-artifacts-${{ github.run_id }}
-          path: fuzz/artifacts/compile_pipeline/
-          retention-days: 30
-
-      - name: Check for fuzz failures
-        if: steps.fuzz.outcome == 'failure'
-        run: |
-          FAILED=0
-
-          # Check if there are any crash artifacts (includes structural-validity
-          # assertion failures — core_erlang_structural_issues finding a
-          # non-empty issue list, since the fuzz target asserts! on those)
-          if ls fuzz/artifacts/compile_pipeline/crash-* 1> /dev/null 2>&1; then
-            echo "❌ CRITICAL: compile pipeline crashed or produced invalid Core Erlang during fuzzing!"
-            echo "Crash artifacts uploaded. Please investigate immediately."
-            FAILED=1
-          fi
-
-          # Check for timeouts
-          if ls fuzz/artifacts/compile_pipeline/timeout-* 1> /dev/null 2>&1; then
-            echo "⚠️ WARNING: compile pipeline timeout detected"
-            echo "This indicates an infinite loop or extremely slow analysis/codegen."
-            FAILED=1
-          fi
-
-          # Check for OOM
-          if ls fuzz/artifacts/compile_pipeline/oom-* 1> /dev/null 2>&1; then
-            echo "❌ compile pipeline out-of-memory detected on malformed input"
-            echo "The pipeline consumed >4GB on crafted input, preventing effective fuzzing."
-            FAILED=1
-          fi
-
-          # Fail if fuzz step failed but produced no artifacts (infra error, cargo-fuzz crash, etc.)
-          if [ $FAILED -eq 0 ]; then
-            echo "❌ Fuzz step failed but no artifacts were produced; failing to avoid false green."
-            FAILED=1
-          fi
-
-          exit $FAILED
-
-      - name: Add to job summary
-        if: always()
-        run: |
-          echo "## 🔀 Compile Pipeline Fuzzing Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          if [ "${{ steps.fuzz.outcome }}" = "success" ]; then
-            echo "✅ **Success:** No crashes or invalid Core Erlang detected in 5-minute fuzz run" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "⚠️ **Issues Detected:** See artifacts for details" >> $GITHUB_STEP_SUMMARY
-
-            if ls fuzz/artifacts/compile_pipeline/crash-* 1> /dev/null 2>&1; then
-              echo "- ❌ **Crashes:** Panic or structurally invalid Core Erlang on some input" >> $GITHUB_STEP_SUMMARY
-            fi
-            if ls fuzz/artifacts/compile_pipeline/timeout-* 1> /dev/null 2>&1; then
-              echo "- ⏱️ **Timeouts:** Pipeline took too long on some input" >> $GITHUB_STEP_SUMMARY
-            fi
-            if ls fuzz/artifacts/compile_pipeline/oom-* 1> /dev/null 2>&1; then
-              echo "- 💾 **OOM:** Pipeline used excessive memory on malformed input" >> $GITHUB_STEP_SUMMARY
-            fi
-          fi
-
-          echo "" >> $GITHUB_STEP_SUMMARY
-          SEED_COUNT=$(ls -1 stdlib/test/*.bt tests/repl-protocol/cases/*.btscript 2>/dev/null | wc -l)
-          GROWN_COUNT=$(ls -1 fuzz/corpus/compile_pipeline/ 2>/dev/null | wc -l)
-          echo "**Corpus size:** $SEED_COUNT live seed(s) (stdlib/test + tests/repl-protocol/cases) + $GROWN_COUNT fuzzer-grown" >> $GITHUB_STEP_SUMMARY
-          echo "**Duration:** 5 minutes" >> $GITHUB_STEP_SUMMARY
+            echo "**Duration:** 5 minutes"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # BT-3124: corpus-through-BEAM lint. Generates .core text for the seed
   # corpus via the same pipeline the compile_pipeline fuzz target exercises,
@@ -256,21 +178,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain
-        # The channel and components come from rust-toolchain.toml alone (BT-5086).
-        run: rustup toolchain install --profile minimal --no-self-update
-
-      - name: Install Erlang/OTP
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
         with:
-          version-file: .tool-versions
-          version-type: strict
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
+          just: 'false'
+          rust-cache-save-if: 'true'
 
       - name: Generate .core corpus
         run: |
@@ -305,14 +217,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust stable toolchain
-        # The channel and components come from rust-toolchain.toml alone (BT-5086).
-        run: rustup toolchain install --profile minimal --no-self-update
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
         with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
+          erlang: 'false'
+          just: 'false'
+          rust-cache-save-if: 'true'
 
       - name: Run extended proptest (10,000 cases)
         id: proptest
