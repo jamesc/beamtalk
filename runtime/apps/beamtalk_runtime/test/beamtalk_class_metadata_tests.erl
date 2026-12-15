@@ -517,6 +517,40 @@ republish_without_funs_clears_gate_only_test() ->
         ?assertEqual({ok, true}, beamtalk_class_metadata:lookup_is_abstract('Reset'))
     end).
 
+%% publish_update/2 is a no-op when the row is absent (a class torn down while
+%% its process still publishes).
+publish_update_when_row_absent_test() ->
+    with_clean_tables(fun() ->
+        Facts = #{
+            selectors => [],
+            instance_methods => [],
+            instance_variables => [],
+            method_return_types => #{},
+            class_method_return_types => #{},
+            is_sealed => false,
+            is_typed => false,
+            is_internal => false,
+            shape_version => 1,
+            doc => none,
+            method_records => #{instance => #{}, class => #{}},
+            runtime_funs => #{}
+        },
+        ?assertEqual(ok, beamtalk_class_metadata:publish_update('NeverSeen', Facts)),
+        ?assertEqual(not_found, beamtalk_class_metadata:snapshot('NeverSeen'))
+    end).
+
+%% Removing a class whose funs table is gone (torn down mid-removal) still
+%% removes the row. Exercises the ets:info(?FUN_TABLE) =:= undefined branch of
+%% the teardown's fun drop.
+delete_if_owner_when_fun_table_absent_test() ->
+    with_clean_tables(fun() ->
+        ok = beamtalk_test_class_row:insert('NoFunTable', m, [], 'Object', undefined),
+        %% White-box: drops the class-method-fun table after setup to reach the table-absent branch.
+        ets:delete(?FUN_TABLE),
+        ?assert(beamtalk_class_metadata:delete_if_owner('NoFunTable', self())),
+        ?assertEqual(not_found, beamtalk_class_metadata:snapshot('NoFunTable'))
+    end).
+
 %% The reload sequence: republish with the new identity and the new runtime
 %% fun for the same selector, as apply_class_info/2 does. Verifies the reload
 %% path replaces runtime class methods.
