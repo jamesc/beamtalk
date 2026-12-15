@@ -216,6 +216,28 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_with_alias_deps(
     alias_registry: Option<&AliasRegistry>,
     ctx: TypeStringContext,
 ) -> (InferredType, Vec<EcoString>) {
+    resolve_declared_type_in_with_alias_deps(
+        dt,
+        subst,
+        protocol_registry,
+        alias_registry,
+        ctx,
+        None,
+    )
+}
+
+/// [`resolve_declared_type_with_alias_deps`] with the class hierarchy in scope
+/// (the alias-recording counterpart of [`resolve_declared_type_in`]). The
+/// boundary function of ADR 0161 (`assignability::resolve_declared_boundary`)
+/// is its one caller.
+pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
+    dt: &DeclaredType,
+    subst: &SubstitutionMap,
+    protocol_registry: Option<&ProtocolRegistry>,
+    alias_registry: Option<&AliasRegistry>,
+    ctx: TypeStringContext,
+    hierarchy: Option<&ClassHierarchy>,
+) -> (InferredType, Vec<EcoString>) {
     let mut expanding = Vec::new();
     let mut memo = HashMap::new();
     let resolved = resolve_declared_type_inner(
@@ -224,7 +246,7 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_with_alias_deps(
         protocol_registry,
         alias_registry,
         ctx,
-        None,
+        hierarchy,
         &mut expanding,
         &mut memo,
     );

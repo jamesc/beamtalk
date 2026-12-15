@@ -1,0 +1,294 @@
+// BT-6313: the fixed type universe of bt6313_assignable_snapshot.rs.
+// `B` builtin signature type, `S` seed, `BS` both; tab; type text.
+// Regenerate: cargo test -p beamtalk-core --lib bt6313_regenerate_universe -- --ignored
+S	#error
+S	#ok
+S	#ok | #error
+S	#ok | Nil
+S	#{#x => Integer | Nil}
+S	#{#x => Integer, #y => String}
+S	#{#x => Integer}
+S	#{#x => Integer} | Nil
+B	A
+B	Actor
+B	Actor class | Supervisor class | DynamicSupervisor class | Nil
+B	Actor | Nil
+B	Actor | Pid
+B	Announcement
+B	AnnouncementNavigation
+B	Announcer
+B	Announcer | Nil
+BS	Array
+S	Array(Array(Integer))
+S	Array(Array(String))
+B	Array(E)
+S	Array(Integer | String)
+S	Array(Integer | String) | Nil
+S	Array(Integer)
+B	Array(R)
+S	Array(String)
+B	AtomicCounter
+B	Bag(E)
+BS	Behaviour
+B	Behaviour | Nil
+B	Behaviour | Symbol | Dictionary
+B	Behaviour | T
+B	Binary
+B	BindingsView
+B	Bitstring | Binary
+BS	Block
+B	Block | Nil
+B	Block(A, Behaviour, A)
+B	Block(A, ChangeEntry, A)
+B	Block(A, E, A)
+B	Block(A, SupervisionNode, A)
+B	Block(A, V, A)
+B	Block(Behaviour, Boolean)
+B	Block(Boolean)
+B	Block(ChangeEntry, Boolean)
+B	Block(ChangeEntry, Object)
+B	Block(ChangeEntry, R)
+B	Block(E, Boolean)
+B	Block(E, E, Boolean)
+B	Block(E, F)
+B	Block(E, Integer, Object)
+B	Block(E, List)
+B	Block(E, Object)
+B	Block(E, R)
+B	Block(E, T)
+B	Block(FileHandle, R)
+B	Block(Integer, Boolean)
+B	Block(Integer, Integer)
+B	Block(Integer, Object)
+B	Block(Integer, R)
+S	Block(Integer, String)
+B	Block(K, V, Object)
+B	Block(List(Dictionary), CompiledMethod, Symbol, List(Dictionary))
+B	Block(List(Symbol), Dictionary, Dictionary, Object)
+B	Block(Number, Object)
+B	Block(Object)
+B	Block(Object, Object)
+B	Block(R)
+B	Block(String, Boolean)
+B	Block(String, Object)
+B	Block(String, String)
+B	Block(SupervisionNode, Boolean)
+B	Block(SupervisionNode, Object)
+B	Block(T)
+BS	Block(T, R)
+B	Block(T, Result(R, E))
+B	Block(V | Nil, V)
+B	Block(V)
+B	Block(V, Boolean)
+B	Block(V, Object)
+B	Block(V, R)
+BS	Boolean
+B	Boolean | Nil
+B	C
+B	ChangeEntry
+B	ChangeEntry | T
+B	ChangeLog
+B	Character
+BS	Class
+B	Class | Nil
+B	ClassBuilder
+S	Comparable
+B	CompiledMethod
+B	CompiledMethod | Nil
+B	DateTime
+BS	Dictionary
+B	Dictionary | Nil
+B	Dictionary(E, Integer)
+B	Dictionary(K, R)
+B	Dictionary(K, V)
+B	Dictionary(String, List(E))
+B	Dictionary(String, Package)
+S	Dictionary(Symbol, Integer)
+B	Dictionary(Symbol, Object)
+B	Dictionary(Symbol, Set(Symbol))
+B	Dictionary(Symbol, Symbol)
+B	Duration
+BS	Dynamic
+BS	E
+B	E | T
+B	ErlangModule
+B	Error
+B	Ets
+B	EtsTableType
+B	Exception
+B	ExceptionKind
+BS	False
+B	FileMode
+B	Float
+B	Inspector
+B	Inspector | Nil
+B	InspectorField
+B	Integer
+S	Integer  |  String
+S	Integer class
+B	Integer | Duration
+BS	Integer | Nil
+S	Integer | String
+S	Integer | String | Nil
+B	Integer | Symbol
+B	Interval
+B	JsonMapping
+BS	K
+B	List
+B	List | Binary
+B	List(Actor)
+B	List(Behaviour)
+B	List(Block)
+B	List(C)
+B	List(ChangeEntry)
+B	List(Class)
+B	List(Dictionary)
+BS	List(E)
+B	List(InspectorField)
+B	List(Integer)
+B	List(Integer) | Nil
+B	List(K)
+B	List(List(Symbol))
+B	List(List)
+B	List(Node)
+B	List(Object)
+B	List(R)
+B	List(RegexOption)
+B	List(Result)
+B	List(Session)
+B	List(StackFrame)
+B	List(String)
+B	List(SubscriptionNode)
+B	List(SupervisionNode)
+B	List(SupervisorChild)
+B	List(Symbol)
+S	List(T)
+B	List(Tuple)
+B	List(V)
+B	LogFormat
+B	LogLevel | #all | #none
+B	Metaclass
+BS	Never
+BS	Nil
+S	Nil | Integer
+B	Node
+B	Node | Nil
+BS	Number
+S	Number class
+BS	Object
+S	Object class
+B	Object | Nil
+B	Object | T
+B	Package
+B	Package | Nil
+B	Pid
+B	Pid | Nil
+B	Pid | Port
+S	Printable
+B	ProcessNavigation
+B	ProtoObject
+B	Queue
+B	R
+B	R | Nil
+B	R | T
+B	Random
+B	Reference
+B	Regex
+B	ReplyTo
+B	RestartStrategy
+B	Result
+B	Result(Actor | Nil, Error)
+B	Result(Binary, Error)
+B	Result(C, Error)
+B	Result(DateTime, Error)
+B	Result(Dictionary, Error)
+B	Result(FileHandle, Error)
+B	Result(Inspector, Error)
+BS	Result(Integer, Error)
+S	Result(Integer, Error) | Nil
+B	Result(JsonValue, Error)
+B	Result(List(Actor), Error)
+B	Result(List(C), Error)
+B	Result(List(Object), Error)
+B	Result(List(String), Error)
+B	Result(List(SupervisionNode), Error)
+B	Result(List(Supervisor), Error)
+B	Result(List(SupervisorChild), Error)
+B	Result(Nil, Error)
+B	Result(Nil, Exception)
+B	Result(Node, Error)
+B	Result(Object, Error)
+B	Result(ProcessNavigation, Error)
+B	Result(R, E)
+B	Result(R, Error)
+B	Result(R, Exception)
+B	Result(ReactiveSubprocess, Error)
+B	Result(Regex, Error)
+B	Result(Self, Error)
+B	Result(Stream(String), Error)
+BS	Result(String, Error)
+S	Result(String, Error) | Nil
+B	Result(Subprocess, Exception)
+B	Result(SupervisionTree, Error)
+B	Result(T, E)
+B	Result(T, Exception)
+B	Result(T, F)
+B	Result(Uuid, Error)
+B	RetryPolicy
+BS	Self
+BS	Self class
+B	Self | Nil
+B	Session | Nil
+B	Set(E)
+B	Set(String)
+B	Set(Symbol)
+B	ShutdownTimeout | Nil
+B	Stream(E)
+B	Stream(Integer)
+B	Stream(R)
+B	Stream(String)
+B	String
+B	String | Binary
+S	String | Integer
+B	String | Nil
+B	Subscription
+B	SubscriptionNode
+B	SupervisionNode
+B	SupervisionNode | Nil
+B	SupervisionNode | T
+B	SupervisionSpec
+B	SupervisionStrategy
+B	SupervisionTree
+B	Supervisor
+B	Supervisor | Nil
+B	Supervisor | Pid
+B	SupervisorChild
+B	SupervisorChildStatus
+BS	Symbol
+B	Symbol | Integer
+B	Symbol | Integer | Nil
+BS	Symbol | Nil
+B	Symbol | String
+B	SystemAnnouncer
+BS	T
+S	T | Nil
+B	TestResult
+B	TimeUnit
+B	Timeout
+B	Timeout | Duration
+B	TimeoutProxy
+B	Timer
+B	TlsVerify
+B	TracingProfile
+BS	True
+BS	Tuple
+S	Tuple(Integer, String)
+S	Tuple(Integer, String, Symbol)
+S	UndefinedObject
+B	Uuid
+BS	V
+B	V | Nil
+B	V | T
+S	false
+S	nil
+S	true
