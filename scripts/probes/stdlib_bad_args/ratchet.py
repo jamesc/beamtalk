@@ -346,7 +346,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
         b = baseline["valid"].get(c["key"])
         if not b:
             continue
-        unchecked = (c["class"], c["class_side"], c["selector"], c["param"]) in exempt
+        # Rule A: a `_`-prefixed (unused) parameter is not guarded either.
+        unchecked = (c["class"], c["class_side"], c["selector"], c["param"]) in exempt or c["param"].startswith("_")
         if c["alt_head"] not in EXPECTED_TO_CHANGE and b["status"] != "ok":
             continue  # rejected today: nothing to keep; an improvement is not a failure
         n = nm.name(c, "With" + re.sub(r"[^A-Za-z0-9]", "", c["alt"].title())[:14])
