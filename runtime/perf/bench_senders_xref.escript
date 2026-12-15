@@ -12,7 +12,7 @@
 %%   - "before" — the legacy path: walk every loaded class, fetch each method's
 %%     source, and ask the compiler (`find_senders_in_source/2`) to find matching
 %%     sends. This is exactly what `sendersOf:` did pre-migration.
-%%   - "after"  — the migrated path: a single `beamtalk_xref:senders_of_bt/1`
+%%   - "after"  — the migrated path: a single `beamtalk_xref:sendersOf/1`
 %%     ETS read.
 %%
 %% Also measures `senders_of/2` (ADR 0115, BT-3220) against the same
@@ -59,7 +59,7 @@ main(_) ->
 
     %% Warm both paths once (compiler cache, ETS read concurrency).
     _ = legacy_senders(Selector, Classes),
-    _ = beamtalk_xref:senders_of_bt(Selector),
+    _ = beamtalk_xref:sendersOf(Selector),
 
     BeforeIters = 5,
     AfterIters = 1000,
@@ -69,7 +69,7 @@ main(_) ->
     ),
     {AfterUs, AfterCount} = time_avg(
         fun() ->
-            #{indexed := Rows} = beamtalk_xref:senders_of_bt(Selector),
+            Rows = beamtalk_xref:sendersOf(Selector),
             length(Rows)
         end,
         AfterIters
@@ -121,7 +121,7 @@ main(_) ->
     %% field, no shared mutable state beyond ETS reads) leaves senders_of/1's
     %% own cost unchanged — not a regression, per this issue's acceptance
     %% criterion 1. (The "after" figure in the speedup comparison above
-    %% measures `senders_of_bt/1`, a different, heavier wrapper — not
+    %% measures `sendersOf/1`, a different, heavier wrapper — not
     %% comparable to this pair.)
     {Senders1RepeatUs, _} = time_avg(
         fun() -> length(beamtalk_xref:senders_of(Selector)) end, Senders1Iters

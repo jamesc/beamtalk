@@ -51,7 +51,7 @@ paths once, then times:
 - **before** — the legacy path: walk every loaded class, fetch each method's
   source, and call `beamtalk_compiler:find_senders_in_source/2` to find matching
   sends. Averaged over 5 iterations (each is expensive).
-- **after** — the migrated path: a single `beamtalk_xref:senders_of_bt/1` ETS
+- **after** — the migrated path: a single `beamtalk_xref:sendersOf/1` ETS
   read (plus the miss-policy partition). Averaged over 1000 iterations.
 
 It also isolates the **loaded-class-set** computation the miss-policy partition
