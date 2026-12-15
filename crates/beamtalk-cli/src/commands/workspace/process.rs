@@ -41,8 +41,34 @@ use miette::{Context, IntoDiagnostic, Result, miette};
 const PORT_DISCOVERY_DELAY_MS: u64 = 500;
 
 /// Maximum number of port file discovery attempts.
-/// 40 × 500 ms = 20 s budget — enough for slow BEAM VM startup on loaded CI runners.
-const PORT_DISCOVERY_MAX_RETRIES: usize = 40;
+///
+/// 120 × 500 ms = 60 s budget (BT-6194), the same budget as the readiness
+/// probe below. The wait is a ceiling for a *live* node: it bails out early
+/// as soon as the process is gone (see the liveness check in
+/// `start_detached_node`), so a bigger budget only costs time when a node is
+/// alive but slow.
+///
+/// Measured on 4 cores (debug build, spawn → port file, includes the PID-file
+/// wait), `workspace create --background` in an isolated `HOME`:
+///
+/// | load                      |   n | p50   | p90   | p99   | max   |
+/// |---------------------------|-----|-------|-------|-------|-------|
+/// | 1 create (baseline)       |   5 | 1.0 s | 1.0 s | 1.0 s | 1.5 s |
+/// | 8 in parallel × 5 rounds  |  40 | 2.5 s | 3.5 s | 3.5 s | 3.5 s |
+/// | 24 in parallel × 3 rounds |  72 | 5.5 s | 7.1 s | 8.6 s | 8.6 s |
+///
+/// Start-up is CPU-bound (24 parallel ≈ 24/4 × the 1 s baseline; no lock or
+/// serialised step shows), so it scales with how many nodes share the cores.
+/// The old 20 s budget (2.3 × the 24-parallel p99) was exceeded on a CI
+/// runner that was also running other tests (CI run 49251562617: 2 of 24
+/// healthy starts timed out). Formula: budget = max(3 × worst measured p99,
+/// the readiness budget) = max(26 s, 60 s) = 60 s.
+const PORT_DISCOVERY_MAX_RETRIES: usize = 120;
+
+/// Seconds the port wait lasts before it gives up, for the timeout message.
+#[allow(clippy::cast_possible_truncation)] // 120 × 500 ms: far below u64
+const PORT_DISCOVERY_BUDGET_SECS: u64 =
+    PORT_DISCOVERY_MAX_RETRIES as u64 * PORT_DISCOVERY_DELAY_MS / 1000;
 
 /// Delay between TCP readiness probe retries in milliseconds.
 const READINESS_PROBE_DELAY_MS: u64 = 200;
@@ -393,13 +419,17 @@ pub fn start_detached_node(
             }
             std::thread::sleep(Duration::from_millis(PORT_DISCOVERY_DELAY_MS));
         }
-        let (p, n) = discovered.ok_or_else(|| {
-            miette!(
-                "BEAM node did not report its port.\n\
-                 The workspace may have failed to start. Check logs."
-            )
-        })?;
-        (p, n)
+        if let Some(port_nonce) = discovered {
+            port_nonce
+        } else {
+            let alive = is_process_alive(pid);
+            let detail = read_startup_log_content(paths, workspace_id)
+                .unwrap_or_else(|| "\nThe startup log is empty.".to_string());
+            return Err(miette!(
+                "{}",
+                port_timeout_message(pid, alive, PORT_DISCOVERY_BUDGET_SECS, &detail)
+            ));
+        }
     } else {
         match read_port_file(paths, workspace_id)? {
             Some((p, n)) => (p, n),
@@ -632,6 +662,23 @@ fn read_startup_log_content(paths: &BeamtalkPaths, workspace_id: &str) -> Option
                 )
             }
         })
+}
+
+/// The error for a node that never wrote its port file within the budget.
+///
+/// The node is detached, so its exit status is not ours to collect: `alive`
+/// says whether the process still exists. `detail` is the tail of its startup
+/// log (from `read_startup_log_content`), or a note that it is empty.
+fn port_timeout_message(pid: u32, alive: bool, waited_secs: u64, detail: &str) -> String {
+    let state = if alive {
+        "still running (slow to start or hung)"
+    } else {
+        "no longer running (it exited or crashed)"
+    };
+    format!(
+        "BEAM node did not report its port within {waited_secs} s.\n\
+         The node (PID {pid}) is {state}.{detail}"
+    )
 }
 
 /// Read crash diagnostics from `startup.log` for paths where the node is *not*
@@ -1032,6 +1079,44 @@ mod tests {
         let config = base_workspace_config();
         let result = prepare_workspace_paths(paths, "__bt3401_nonexistent_ws__", &config);
         assert!(result.is_err());
+    }
+
+    // --- port_timeout_message (BT-6194) ---
+
+    #[test]
+    fn port_timeout_message_names_pid_state_and_log_tail_for_a_live_node() {
+        let msg = port_timeout_message(4242, true, 60, "\nStartup log:\nboot step 7 reached");
+        assert!(msg.contains("did not report its port within 60 s"), "{msg}");
+        assert!(msg.contains("PID 4242"), "{msg}");
+        assert!(msg.contains("still running"), "{msg}");
+        assert!(msg.contains("boot step 7 reached"), "{msg}");
+    }
+
+    #[test]
+    fn port_timeout_message_says_the_node_died_when_it_is_gone() {
+        let msg = port_timeout_message(4242, false, 60, "\nThe startup log is empty.");
+        assert!(msg.contains("no longer running"), "{msg}");
+        assert!(msg.contains("startup log is empty"), "{msg}");
+    }
+
+    /// A node that never reports (its startup log is all there is): the
+    /// message built from the real log file carries the *tail* of the log.
+    #[test]
+    fn port_timeout_message_carries_the_tail_of_a_long_startup_log() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let fixture =
+            crate::commands::test_support::WorkspaceFixture::new(paths, "port-timeout-tail", 0, 1);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
+        let mut log = "early noise line\n".repeat(2000);
+        log.push_str("LAST-LINE-BEFORE-HANG\n");
+        std::fs::write(dir.join("startup.log"), log).unwrap();
+
+        let detail = read_startup_log_content(paths, &fixture.id).expect("log has content");
+        let msg = port_timeout_message(1, true, 60, &detail);
+
+        assert!(msg.contains("LAST-LINE-BEFORE-HANG"), "tail kept: {msg}");
+        assert!(msg.len() < 8192, "tail is bounded, got {} bytes", msg.len());
     }
 
     // --- configure_startup_logging ---
