@@ -529,7 +529,9 @@ conforms_to_invalidated_by_put_method_test() ->
     ?assertNot(
         beamtalk_protocol_registry:conforms_to('BT3222PutMethodClass', 'BT3222PutMethodProto')
     ),
-    ok = beamtalk_test_class_row:install_instance_fun(Pid, ping, fun() -> pong end, <<"ping => pong">>),
+    ok = beamtalk_test_class_row:install_instance_fun(
+        Pid, ping, fun() -> pong end, <<"ping => pong">>
+    ),
     ?assert(
         beamtalk_protocol_registry:conforms_to('BT3222PutMethodClass', 'BT3222PutMethodProto')
     ),

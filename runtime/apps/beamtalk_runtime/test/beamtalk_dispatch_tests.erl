@@ -374,7 +374,9 @@ test_inherited_responds_to_dynamic_method() ->
 
     %% Add to Actor (parent of Counter)
     ParentMethod = fun(_Self, [], State) -> {reply, parent_result, State} end,
-    ok = beamtalk_test_class_row:install_instance_fun(ActorPid, inheritedDynTestMethod, ParentMethod),
+    ok = beamtalk_test_class_row:install_instance_fun(
+        ActorPid, inheritedDynTestMethod, ParentMethod
+    ),
 
     %% Chain walk finds it immediately in Actor — no async rebuild required
     ?assert(beamtalk_dispatch:responds_to(inheritedDynTestMethod, 'Counter')).

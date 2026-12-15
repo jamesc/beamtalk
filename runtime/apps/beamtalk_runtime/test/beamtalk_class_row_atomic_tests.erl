@@ -121,7 +121,9 @@ put_method_has_its_record() ->
         lists:foreach(
             fun(I) ->
                 Sel = list_to_atom("m" ++ integer_to_list(I)),
-                ok = beamtalk_test_class_row:install_instance_fun(Pid, Sel, fun() -> I end, <<"m => 1">>)
+                ok = beamtalk_test_class_row:install_instance_fun(
+                    Pid, Sel, fun() -> I end, <<"m => 1">>
+                )
             end,
             lists:seq(1, ?CYCLES)
         )

@@ -422,7 +422,9 @@ perform_finds_runtime_fun_methods() ->
         ),
         %% A fun overriding a selector a compiled ancestor (Object) defines must
         %% win under perform: exactly as under a direct send.
-        ok = beamtalk_test_class_row:install_instance_fun(Parent, 'printString', fun(_S) -> <<"foo">> end),
+        ok = beamtalk_test_class_row:install_instance_fun(Parent, 'printString', fun(_S) ->
+            <<"foo">>
+        end),
         ?assertEqual(<<"foo">>, beamtalk_primitive:send(Self, 'printString', [])),
         ?assertEqual(
             <<"foo">>, beamtalk_primitive:send(Self, 'perform:', ['printString'])

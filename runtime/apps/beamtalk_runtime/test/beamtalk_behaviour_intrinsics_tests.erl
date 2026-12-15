@@ -1627,7 +1627,9 @@ reflection_agrees_with_row_test_() ->
                 #{'compiled' => #{arity => 0}},
                 none,
                 fun(Pid, Obj, Name) ->
-                    ok = beamtalk_test_class_row:install_instance_fun(Pid, 'added', fun(_, _) -> 1 end),
+                    ok = beamtalk_test_class_row:install_instance_fun(Pid, 'added', fun(_, _) ->
+                        1
+                    end),
                     assert_instance_agree(Obj, Name, 'added', true),
                     assert_instance_agree(Obj, Name, 'compiled', true),
                     assert_instance_agree(Obj, Name, 'bogus', false)
@@ -1673,8 +1675,12 @@ reflection_agrees_with_row_test_() ->
                 none,
                 fun(Pid, Obj, _Name) ->
                     Meta = beamtalk_class_object:to_meta(Obj),
-                    ok = beamtalk_test_class_row:install_instance_fun(Pid, 'runtimeInst', fun(_, _) -> 1 end),
-                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'runtimeCls', fun(_) -> 2 end),
+                    ok = beamtalk_test_class_row:install_instance_fun(Pid, 'runtimeInst', fun(_, _) ->
+                        1
+                    end),
+                    ok = beamtalk_test_class_row:install_class_fun(Pid, 'runtimeCls', fun(_) ->
+                        2
+                    end),
                     ok = beamtalk_test_class_row:install_class_fun(Pid, 'shadowed', fun(_) -> 3 end),
                     ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, 'inst')),
                     ?assertNot(
