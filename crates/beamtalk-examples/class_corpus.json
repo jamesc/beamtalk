@@ -5143,7 +5143,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: list",
-        "doc": "Create a List from a list (identity — a list is already a List).\n\nUsed by the species pattern on Collection so that `collect:` and\n`select:` on a List return a List.\n\n## Examples\n```beamtalk\nList class withAll: #(1, 2, 3)   // => #(1, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval` or `Set` has always been accepted here and answered as is (ADR 0160 decision 3), which a `List` guard would reject. the primitive (`beamtalk_collection:listWithAll/1`, a direct call) checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.",
+        "doc": "Create a List from a list (identity — a list is already a List).\n\nUsed by the species pattern on Collection so that `collect:` and\n`select:` on a List return a List.\n\n## Examples\n```beamtalk\nList class withAll: #(1, 2, 3)   // => #(1, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval` or `Set` has always been accepted here and answered as is (ADR 0160 decision 3), which a `List` guard would reject. The primitive (`beamtalk_collection:listWithAll/1`, a direct call) checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.",
         "class_side": true
       },
       {

@@ -170,9 +170,10 @@ do(#{?BT_CLASS_TAG_KEY := 'Set'}, _Block) ->
 %%% Argument errors
 %%% ============================================================================
 
-%% The one wording (ADR 0160 decision 4): `Set` has no generated guard (a
-%% sealed tagged map is out of the v1 table), so these four set-algebra
-%% selectors raise it by hand, naming the selector the user called.
+%% The one wording (ADR 0160 decision 4): a parameter declared `Set` gets no
+%% generated check (a tagged map has no entry in the v1 table, decision 3), so
+%% these four set-algebra selectors raise it by hand, naming the selector the
+%% user called.
 -spec bad_set_argument(atom(), term()) -> no_return().
 bad_set_argument(Selector, Other) ->
     beamtalk_error:raise_arg_type('Set', Selector, 1, other, 'Set', Other).
