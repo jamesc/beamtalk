@@ -49,6 +49,10 @@
 %%    raises or returns something else is a bounded wait for a message, not a sleep.
 %%    Existing un-noted sites are counted per file as kind `sleep` in
 %%    `test-hygiene-allowlist.txt`; that list only shrinks, like the others.
+%%    This is the only sleep rule (BT-6340): `lint-banned-patterns.sh` had a second,
+%%    narrower one (`timer:sleep` only, a `%% sleep:` note up to three lines above,
+%%    `runtime/apps/*/test/*.erl` only) that disagreed with it; its file set is a subset of
+%%    this one's (`test/**/*.{erl,hrl}` plus `beamtalk_test_support/src`), so it was removed.
 
 %% 5. Every site in a test that reaches into runtime internals is the named sync helper
 %%    or says why (BT-6140; the classification itself is BT-6066). Sites, in
@@ -73,33 +77,53 @@
 %%    --self-test` runs only the self-test of this rule, which also runs ahead of every
 %%    lint.
 
+
 -mode(compile).
 
 -define(TABLES_FILE, "scripts/ci/runtime-owned-ets-tables.txt").
 -define(ALLOWLIST_FILE, "scripts/ci/test-hygiene-allowlist.txt").
+-define(SYNC_MODULE_FILE, "runtime/apps/beamtalk_test_support/src/beamtalk_test_wait.erl").
+-define(SYNC_FUN, sync).
+-define(MARKER_MIN_REASON, 3).
+
+%% Every file is parsed once into a "unit": its forms, each with the one flat list of
+%% sites found by the one tree walk (`nodes_of/1`), and its `-define(NAME, atom)` macros.
+%% A test file's unit also carries its comment lines. Every rule below is a filter over a
+%% unit's sites; none of them walks a tree itself.
 
 main(["--self-test"]) ->
     self_test();
 main(_) ->
     self_test(),
-    TestFiles = lists:append([
-        filelib:wildcard("runtime/apps/*/test/**/*.{erl,hrl}"),
-        filelib:wildcard("runtime/apps/beamtalk_test_support/src/*.erl")
-    ]),
+    TestFiles = lists:sort(
+        lists:append([
+            filelib:wildcard("runtime/apps/*/test/**/*.{erl,hrl}"),
+            filelib:wildcard("runtime/apps/beamtalk_test_support/src/*.erl")
+        ])
+    ),
     SrcFiles = [
         F
      || F <- filelib:wildcard("runtime/apps/*/src/**/*.{erl,hrl}"),
         not lists:prefix("runtime/apps/beamtalk_test_support/", F)
     ],
+    IncludeFiles = filelib:wildcard("runtime/apps/*/include/*.hrl"),
     {Owned, Known} = read_tables(),
     Allow = read_allowlist(),
-    Hits = lists:append([scan(F, Owned) ++ sleeps(F) || F <- lists:sort(TestFiles)]),
-    Internals = internals(lists:sort(TestFiles), SrcFiles, Owned),
+    TestUnits = [test_unit(F) || F <- TestFiles],
+    SrcUnits = [unit(F) || F <- SrcFiles],
+    IncludeUnits = [unit(F) || F <- IncludeFiles],
+    Macros = global_macros(SrcUnits ++ TestUnits ++ IncludeUnits),
+    PdKeys = runtime_pd_keys(SrcUnits ++ IncludeUnits, Macros),
+    Hits = lists:append([
+        server_hits(U) ++ counted_hits(U, Owned) ++ sleep_hits(U)
+     || U <- TestUnits
+    ]),
+    Internals = lists:append([internal_sites(U, Owned, PdKeys, Macros) || U <- TestUnits]),
     Errors =
         server_errors(Hits) ++
             internal_errors(Internals) ++
             allowlist_errors(Hits, Allow) ++
-            drift_errors(SrcFiles, Known),
+            drift_errors(SrcUnits, Known),
     case Errors of
         [] ->
             io:format(
@@ -111,126 +135,69 @@ main(_) ->
             halt(1)
     end.
 
-%% ---- Rule 5: reaching into runtime internals needs the sync helper or a reason ----
+%% ---- Parsing and the one tree walk ----
 
--define(SYNC_MODULE_FILE, "runtime/apps/beamtalk_test_support/src/beamtalk_test_wait.erl").
--define(SYNC_FUN, sync).
--define(MARKER_MIN_REASON, 3).
+parse(File) ->
+    case epp_dodger:parse_file(File) of
+        {ok, Forms} ->
+            Forms;
+        {error, Reason} ->
+            io:format("~s: cannot parse: ~p~n", [File, Reason]),
+            halt(2)
+    end.
 
-internal_errors(Sites) ->
-    [
-        io_lib:format(
-            "~s:~b: ~s reaches into runtime internals with no recorded reason. Accepted "
-            "forms: (1) a sync barrier is beamtalk_test_wait:sync/1, not sys:get_state; "
-            "(2) use the public API or a beamtalk_test_support helper; (3) if the test is "
-            "about the internal representation, add `%% White-box: <reason>` saying what it pins, on the "
-            "line, in the comment block directly above it, or anywhere in the enclosing function",
-            [F, L, D]
-        )
-     || {F, L, D} <- Sites
-    ].
-
-%% [{File, Line, Description}] for every unmarked site.
-internals(TestFiles, SrcFiles, Owned) ->
-    Macros = global_macros(SrcFiles ++ TestFiles),
-    PdKeys = runtime_pd_keys(SrcFiles, Macros),
-    lists:append([internal_sites(F, Owned, PdKeys, Macros) || F <- TestFiles]).
-
-internal_sites(File, Owned, PdKeys, Macros) ->
+unit(File) ->
     Forms = parse(File),
-    Notes = marker_lines(File),
-    lists:append([
-        [
-            {File, L, D}
-         || {L, D} <- site_forms(Form, Owned, PdKeys, Macros),
-            not exempt(File, Form),
-            not marked(L, Notes),
-            not marked(form_line(Form), Notes),
-            not marker_within(Form, Notes)
-        ]
-     || Form <- Forms
-    ]).
+    #{file => File, defs => defs(Forms), forms => [form_unit(F) || F <- Forms]}.
 
-form_line(Form) -> erl_syntax:get_pos(Form).
+test_unit(File) ->
+    (unit(File))#{comments => comments(File)}.
 
-%% A marker anywhere between the function's first and last line (its leading comment block
-%% is checked separately, through `marked(form_line(Form), Notes)`).
-marker_within(Form, Notes) ->
-    First = erl_syntax:get_pos(Form),
-    Last = last_line(Form),
-    lists:any(fun({L, true}) -> L >= First andalso L =< Last; (_) -> false end, maps:to_list(Notes)).
+form_unit(Form) ->
+    Nodes = nodes_of(Form),
+    #{
+        form => Form,
+        first => erl_syntax:get_pos(Form),
+        last => lists:max([erl_syntax:get_pos(N) || N <- Nodes]),
+        sites => lists:append([site(N) || N <- Nodes])
+    }.
 
-last_line(Tree) ->
-    lists:max([erl_syntax:get_pos(Tree) | [last_line(C) || G <- erl_syntax:subtrees(Tree), C <- G]]).
+%% Every node of the tree, parents before children.
+nodes_of(Tree) ->
+    [Tree | lists:append([nodes_of(C) || G <- erl_syntax:subtrees(Tree), C <- G])].
 
-%% The sync helper's own implementation.
-exempt(File, Form) ->
-    File =:= ?SYNC_MODULE_FILE andalso
-        erl_syntax:type(Form) =:= function andalso
-        is_atom_named(erl_syntax:function_name(Form), ?SYNC_FUN).
-
-site_forms(Tree, Owned, PdKeys, Macros) ->
-    Here =
-        case erl_syntax:type(Tree) of
-            application -> internal_call(Tree, Owned, PdKeys, Macros);
-            _ -> []
-        end,
-    Here ++ lists:append([site_forms(C, Owned, PdKeys, Macros) || G <- erl_syntax:subtrees(Tree), C <- G]).
-
-internal_call(App, Owned, PdKeys, Macros) ->
-    Line = erl_syntax:get_pos(App),
-    Args = erl_syntax:application_arguments(App),
-    case call_name(App) of
-        {sys, Fun} when Fun =:= get_state; Fun =:= replace_state ->
-            [{Line, io_lib:format("sys:~s", [Fun])}];
-        {ets, Fun} when Fun =:= insert; Fun =:= lookup; Fun =:= delete ->
-            case Args of
-                [T | _] ->
-                    case key_atom(T, Macros) of
-                        {ok, Tab} ->
-                            case lists:member(Tab, Owned) of
-                                true -> [{Line, io_lib:format("ets:~s on ~s", [Fun, Tab])}];
-                                false -> []
-                            end;
-                        error ->
-                            []
-                    end;
-                _ ->
-                    []
+%% What a node is, as far as any rule cares: [{Line, Site}] with Site one of
+%%   {call, {Mod, Fun}, Args}    `Mod:Fun(Args)` with literal atoms, or `{erlang, Fun}` for a
+%%                               local call of a process-dictionary / process_info BIF
+%%   {whereis_case, Name, Clauses}  `case whereis(Name) of Clauses end`, Name a literal atom
+%%   receive_wait                a `receive` that is only a wait (see `receive_sleep/1`)
+site(N) ->
+    Line = erl_syntax:get_pos(N),
+    case erl_syntax:type(N) of
+        application ->
+            case call_name(N) of
+                none -> [];
+                Name -> [{Line, {call, Name, erl_syntax:application_arguments(N)}}]
             end;
-        {erlang, process_info} ->
-            case Args of
-                [_, D] ->
-                    case is_atom_named(D, dictionary) of
-                        true -> [{Line, "process_info(Pid, dictionary)"}];
-                        false -> []
-                    end;
-                _ ->
-                    []
+        case_expr ->
+            case whereis_atom(erl_syntax:case_expr_argument(N)) of
+                {ok, Name} -> [{Line, {whereis_case, Name, erl_syntax:case_expr_clauses(N)}}];
+                error -> []
             end;
-        {erlang, get_keys} ->
-            [{Line, "process-dictionary get_keys"}];
-        {erlang, Fun} when Fun =:= put; Fun =:= get; Fun =:= erase ->
-            case Args of
-                [K | _] ->
-                    case key_atom(K, Macros) of
-                        {ok, Key} ->
-                            case lists:member(Key, PdKeys) of
-                                true -> [{Line, io_lib:format("process-dictionary ~s of ~p", [Fun, Key])}];
-                                false -> []
-                            end;
-                        error ->
-                            []
-                    end;
-                _ ->
-                    []
+        receive_expr ->
+            case receive_sleep(N) of
+                true -> [{Line, receive_wait}];
+                false -> []
             end;
         _ ->
             []
     end.
 
+unit_sites(#{forms := Forms}) ->
+    lists:append([S || #{sites := S} <- Forms]).
+
 %% {Mod, Fun} for `Mod:Fun(...)`; `{erlang, Fun}` for a local call of an auto-imported
-%% process-dictionary / process_info BIF or `erlang:Fun(...)`; `none` otherwise.
+%% process-dictionary / process_info BIF; `none` otherwise.
 call_name(App) ->
     Op = erl_syntax:application_operator(App),
     case erl_syntax:type(Op) of
@@ -251,6 +218,36 @@ call_name(App) ->
             none
     end.
 
+%% `-define(NAME, atom)` in the file: [{Name, atom}].
+defs(Forms) ->
+    [
+        {M, erl_syntax:atom_value(Body)}
+     || T <- Forms,
+        erl_syntax:type(T) =:= attribute,
+        is_atom_named(erl_syntax:attribute_name(T), define),
+        [Mac, Body | _] <- [erl_syntax:attribute_arguments(T)],
+        M <- [macro_name(Mac)],
+        M =/= undefined,
+        erl_syntax:type(Body) =:= atom
+    ].
+
+macro_name(T) ->
+    case erl_syntax:type(T) of
+        atom -> erl_syntax:atom_value(T);
+        variable -> list_to_atom(erl_syntax:variable_literal(T));
+        _ -> undefined
+    end.
+
+%% The macros of one file (the first definition wins) or of all scanned files (the last wins).
+local_macros(#{defs := Defs}) -> maps:from_list(lists:reverse(Defs)).
+
+global_macros(Units) ->
+    lists:foldl(
+        fun(#{defs := Defs}, Acc) -> lists:foldl(fun({N, V}, A) -> maps:put(N, V, A) end, Acc, Defs) end,
+        #{},
+        Units
+    ).
+
 %% A key that is a literal atom, a macro defined as one, or a tuple led by one.
 key_atom(A, Macros) ->
     case erl_syntax:type(A) of
@@ -270,70 +267,100 @@ key_atom(A, Macros) ->
             error
     end.
 
-%% `-define(NAME, atom)` in any scanned file (src, include, test): #{Name => atom}.
-global_macros(Files) ->
-    lists:foldl(
-        fun(F, Acc) ->
-            lists:foldl(
-                fun({N, V}, A) -> maps:put(list_to_atom(N), V, A) end,
-                Acc,
-                defs(parse(F))
-            )
-        end,
-        #{},
-        Files ++ filelib:wildcard("runtime/apps/*/include/*.hrl")
-    ).
+%% `whereis(Name)` with a literal atom (also `erlang:whereis/1`).
+whereis_atom(Arg) ->
+    case erl_syntax:type(Arg) of
+        application ->
+            Op = erl_syntax:application_operator(Arg),
+            case {is_call_of(Op, whereis), erl_syntax:application_arguments(Arg)} of
+                {true, [A]} ->
+                    case erl_syntax:type(A) of
+                        atom -> {ok, erl_syntax:atom_value(A)};
+                        _ -> error
+                    end;
+                _ ->
+                    error
+            end;
+        _ ->
+            error
+    end.
 
-%% Atoms the runtime itself uses as process-dictionary keys.
-runtime_pd_keys(SrcFiles, Macros) ->
-    Files = SrcFiles ++ filelib:wildcard("runtime/apps/*/include/*.hrl"),
-    lists:usort(lists:append([pd_keys(parse(F), Macros) || F <- Files])).
+is_call_of(Op, Fun) ->
+    case erl_syntax:type(Op) of
+        atom ->
+            erl_syntax:atom_value(Op) =:= Fun;
+        module_qualifier ->
+            is_atom_named(erl_syntax:module_qualifier_argument(Op), erlang) andalso
+                is_atom_named(erl_syntax:module_qualifier_body(Op), Fun);
+        _ ->
+            false
+    end.
 
-pd_keys(Forms, Macros) -> lists:append([pd_keys_in(T, Macros) || T <- Forms]).
+is_atom_named(T, Name) ->
+    erl_syntax:type(T) =:= atom andalso erl_syntax:atom_value(T) =:= Name.
 
-pd_keys_in(Tree, Macros) ->
-    Here =
-        case erl_syntax:type(Tree) of
-            application ->
-                case {call_name(Tree), erl_syntax:application_arguments(Tree)} of
-                    {{erlang, Fun}, [K | _]} when Fun =:= put; Fun =:= get; Fun =:= erase ->
-                        case key_atom(K, Macros) of
-                            {ok, Key} -> [Key];
-                            error -> []
-                        end;
-                    _ ->
-                        []
-                end;
-            _ ->
-                []
-        end,
-    Here ++ lists:append([pd_keys_in(C, Macros) || G <- erl_syntax:subtrees(Tree), C <- G]).
+%% ---- Comments: one map per file, read by the sleep-note and White-box rules ----
 
-%% #{Line => IsMarker} for every comment line of the file (false = a comment without a
-%% marker, so the walk up a comment block continues).
-marker_lines(File) ->
+%% #{Line => CommentText} for every comment line of the file.
+comments(File) ->
     maps:from_list([
-        {L, is_marker(Text)}
+        {L, Text}
      || {L0, _Col, _Ind, Lines} <- erl_comment_scan:file(File),
         {L, Text} <- lists:zip(lists:seq(L0, L0 + length(Lines) - 1), Lines)
     ]).
 
-is_marker(Text) ->
-    case string:find(string:lowercase(Text), "white-box") of
-        nomatch ->
-            false;
-        Found ->
-            Rest = strip_on_purpose(string:slice(Found, length("white-box"))),
-            case Rest of
-                ":" ++ Reason -> length(string:trim(Reason)) >= ?MARKER_MIN_REASON;
-                _ -> false
-            end
+%% The note is on the site's own line, or in the unbroken comment block directly above it.
+%% A comment line that is not the note keeps the walk up going; any other line stops it.
+covered(Pred, Line, Comments) ->
+    comment_is(Pred, Line, Comments) orelse above(Pred, Line - 1, Comments).
+
+above(Pred, Line, Comments) ->
+    case maps:find(Line, Comments) of
+        {ok, Text} -> Pred(Text) orelse above(Pred, Line - 1, Comments);
+        error -> false
     end.
 
-strip_on_purpose(" on purpose" ++ R) -> R;
-strip_on_purpose(R) -> R.
+comment_is(Pred, Line, Comments) ->
+    case maps:find(Line, Comments) of
+        {ok, Text} -> Pred(Text);
+        error -> false
+    end.
 
-marked(Line, Notes) -> maps:get(Line, Notes, false) orelse above(Line - 1, Notes).
+%% A note anywhere between the function's first and last line (its leading comment block
+%% is checked separately, through `covered(Pred, first, ...)`).
+note_within(Pred, First, Last, Comments) ->
+    lists:any(fun({L, T}) -> L >= First andalso L =< Last andalso Pred(T) end, maps:to_list(Comments)).
+
+%% ---- Rule 1: hand-written start-if-not-running block ----
+
+server_hits(#{file := File} = U) ->
+    [
+        {server, File, L, atom_to_list(Name)}
+     || {L, {whereis_case, Name, Clauses}} <- unit_sites(U),
+        lists:any(fun(C) -> starts(Name, C) end, Clauses)
+    ].
+
+%% A clause that is the `undefined` branch and calls `Name:start_link(...)`.
+starts(Name, Clause) ->
+    case erl_syntax:clause_patterns(Clause) of
+        [P] ->
+            is_atom_named(P, undefined) andalso
+                lists:any(fun(B) -> calls_start_link(Name, B) end, erl_syntax:clause_body(Clause));
+        _ ->
+            false
+    end.
+
+calls_start_link(Name, Tree) ->
+    lists:any(fun(N) -> is_start_link(Name, N) end, nodes_of(Tree)).
+
+is_start_link(Name, Node) ->
+    erl_syntax:type(Node) =:= application andalso
+        begin
+            Op = erl_syntax:application_operator(Node),
+            erl_syntax:type(Op) =:= module_qualifier andalso
+                is_atom_named(erl_syntax:module_qualifier_argument(Op), Name) andalso
+                is_atom_named(erl_syntax:module_qualifier_body(Op), start_link)
+        end.
 
 server_errors(Hits) ->
     [
@@ -344,6 +371,30 @@ server_errors(Hits) ->
         )
      || {server, F, L, D} <- Hits
     ].
+
+%% ---- Rule 2: counted sites (sys:replace_state, ets:insert/delete on a runtime-owned table) ----
+
+counted_hits(#{file := File} = U, Owned) ->
+    Macros = local_macros(U),
+    lists:append([
+        case Site of
+            {call, {sys, replace_state}, _} ->
+                [{replace_state, File, L, "sys:replace_state"}];
+            {call, {ets, Fun}, [T | _]} when Fun =:= insert; Fun =:= delete ->
+                case key_atom(T, Macros) of
+                    {ok, Tab} ->
+                        case lists:member(Tab, Owned) of
+                            true -> [{ets_write, File, L, io_lib:format("ets:~s on ~s", [Fun, Tab])}];
+                            false -> []
+                        end;
+                    error ->
+                        []
+                end;
+            _ ->
+                []
+        end
+     || {L, Site} <- unit_sites(U)
+    ]).
 
 allowlist_errors(Hits, Allow) ->
     Counts = lists:foldl(
@@ -400,8 +451,11 @@ describe(sleep) -> "timer:sleep or bare `receive after` without a `%% sleep:` no
 describe(replace_state) -> "sys:replace_state";
 describe(ets_write) -> "ets:insert/delete on a runtime-owned table".
 
-drift_errors(SrcFiles, Known) ->
-    Found = lists:usort(lists:append([tables_in(F) || F <- SrcFiles])),
+%% ---- Rule 3: drift check ----
+
+%% Table names (atoms, or macros resolved in the same file) named by `ets:` calls.
+drift_errors(SrcUnits, Known) ->
+    Found = lists:usort(lists:append([tables_in(U) || U <- SrcUnits])),
     [
         io_lib:format(
             "~s: runtime table ~s is not listed (add it, or `-~s` if it is not "
@@ -409,6 +463,14 @@ drift_errors(SrcFiles, Known) ->
             [?TABLES_FILE, T, T]
         )
      || T <- Found, not lists:member(T, Known)
+    ].
+
+tables_in(U) ->
+    Macros = local_macros(U),
+    [
+        atom_to_list(Tab)
+     || {_, {call, {ets, _}, [T | _]}} <- unit_sites(U),
+        {ok, Tab} <- [key_atom(T, Macros)]
     ].
 
 read_tables() ->
@@ -455,249 +517,25 @@ read_lines(File) ->
     {ok, Bin} = file:read_file(File),
     string:split(unicode:characters_to_list(Bin), "\n", all).
 
-scan(File, Owned) ->
-    Forms = parse(File),
-    Defs = defs(Forms),
-    lists:append([find(F, File, Defs, Owned) || F <- Forms]).
+%% ---- Rule 4: sleeps need a `%% sleep: <why>` note ----
 
-parse(File) ->
-    case epp_dodger:parse_file(File) of
-        {ok, Forms} ->
-            Forms;
-        {error, Reason} ->
-            io:format("~s: cannot parse: ~p~n", [File, Reason]),
-            halt(2)
-    end.
-
-find(Tree, File, Defs, Owned) ->
-    Line = erl_syntax:get_pos(Tree),
-    Here =
-        case erl_syntax:type(Tree) of
-            case_expr ->
-                case whereis_atom(erl_syntax:case_expr_argument(Tree)) of
-                    {ok, Name} ->
-                        Clauses = erl_syntax:case_expr_clauses(Tree),
-                        case lists:any(fun(C) -> starts(Name, C) end, Clauses) of
-                            true -> [{server, File, Line, atom_to_list(Name)}];
-                            false -> []
-                        end;
-                    error ->
-                        []
-                end;
-            application ->
-                case remote_call(Tree) of
-                    {sys, replace_state, _} ->
-                        [{replace_state, File, Line, "sys:replace_state"}];
-                    {ets, Fun, [T | _]} when Fun =:= insert; Fun =:= delete ->
-                        case table_atom(T, Defs) of
-                            {ok, Tab} ->
-                                case lists:member(Tab, Owned) of
-                                    true ->
-                                        [{ets_write, File, Line,
-                                          io_lib:format("ets:~s on ~s", [Fun, Tab])}];
-                                    false ->
-                                        []
-                                end;
-                            error ->
-                                []
-                        end;
-                    _ ->
-                        []
-                end;
-            _ ->
-                []
-        end,
-    Here ++ lists:append([find(C, File, Defs, Owned) || G <- erl_syntax:subtrees(Tree), C <- G]).
-
-%% `Mod:Fun(Args)` with literal atom Mod and Fun.
-remote_call(App) ->
-    Op = erl_syntax:application_operator(App),
-    case erl_syntax:type(Op) of
-        module_qualifier ->
-            M = erl_syntax:module_qualifier_argument(Op),
-            F = erl_syntax:module_qualifier_body(Op),
-            case erl_syntax:type(M) =:= atom andalso erl_syntax:type(F) =:= atom of
-                true ->
-                    {erl_syntax:atom_value(M), erl_syntax:atom_value(F),
-                     erl_syntax:application_arguments(App)};
-                false ->
-                    other
-            end;
-        _ ->
-            other
-    end.
-
-%% `-define(NAME, atom)` in this file: [{"NAME", atom}].
-defs(Forms) ->
-    [
-        {atom_to_list(M), erl_syntax:atom_value(Body)}
-     || T <- Forms,
-        erl_syntax:type(T) =:= attribute,
-        is_atom_named(erl_syntax:attribute_name(T), define),
-        [Mac, Body | _] <- [erl_syntax:attribute_arguments(T)],
-        M <- [macro_name(Mac)],
-        M =/= undefined,
-        erl_syntax:type(Body) =:= atom
-    ].
-
-macro_name(T) ->
-    case erl_syntax:type(T) of
-        atom -> erl_syntax:atom_value(T);
-        variable -> list_to_atom(erl_syntax:variable_literal(T));
-        _ -> undefined
-    end.
-
-%% A table argument that is a literal atom or a macro defined as one in this file.
-table_atom(A, Defs) ->
-    case erl_syntax:type(A) of
-        atom ->
-            {ok, erl_syntax:atom_value(A)};
-        macro ->
-            case macro_name(erl_syntax:macro_name(A)) of
-                undefined ->
-                    error;
-                M ->
-                    case lists:keyfind(atom_to_list(M), 1, Defs) of
-                        {_, V} -> {ok, V};
-                        false -> error
-                    end
-            end;
-        _ ->
-            error
-    end.
-
-%% Table names (atoms, or macros resolved in the same file) named by `ets:` calls.
-tables_in(File) ->
-    Forms = parse(File),
-    Defs = defs(Forms),
-    lists:append([tables(F, Defs) || F <- Forms]).
-
-tables(Tree, Defs) ->
-    Here =
-        case erl_syntax:type(Tree) of
-            application ->
-                case remote_call(Tree) of
-                    {ets, _, [T | _]} ->
-                        case table_atom(T, Defs) of
-                            {ok, Tab} -> [atom_to_list(Tab)];
-                            error -> []
-                        end;
-                    _ ->
-                        []
-                end;
-            _ ->
-                []
-        end,
-    Here ++ lists:append([tables(C, Defs) || G <- erl_syntax:subtrees(Tree), C <- G]).
-
-%% `whereis(Name)` with a literal atom (also `erlang:whereis/1`).
-whereis_atom(Arg) ->
-    case erl_syntax:type(Arg) of
-        application ->
-            Op = erl_syntax:application_operator(Arg),
-            case {is_call_of(Op, whereis), erl_syntax:application_arguments(Arg)} of
-                {true, [A]} ->
-                    case erl_syntax:type(A) of
-                        atom -> {ok, erl_syntax:atom_value(A)};
-                        _ -> error
-                    end;
-                _ ->
-                    error
-            end;
-        _ ->
-            error
-    end.
-
-is_call_of(Op, Fun) ->
-    case erl_syntax:type(Op) of
-        atom ->
-            erl_syntax:atom_value(Op) =:= Fun;
-        module_qualifier ->
-            is_atom_named(erl_syntax:module_qualifier_argument(Op), erlang) andalso
-                is_atom_named(erl_syntax:module_qualifier_body(Op), Fun);
-        _ ->
-            false
-    end.
-
-is_atom_named(T, Name) ->
-    erl_syntax:type(T) =:= atom andalso erl_syntax:atom_value(T) =:= Name.
-
-%% A clause that is the `undefined` branch and calls `Name:start_link(...)`.
-starts(Name, Clause) ->
-    case erl_syntax:clause_patterns(Clause) of
-        [P] ->
-            is_atom_named(P, undefined) andalso
-                lists:any(fun(B) -> calls_start_link(Name, B) end, erl_syntax:clause_body(Clause));
-        _ ->
-            false
-    end.
-
-calls_start_link(Name, Tree) ->
-    Here =
-        erl_syntax:type(Tree) =:= application andalso
-            begin
-                Op = erl_syntax:application_operator(Tree),
-                erl_syntax:type(Op) =:= module_qualifier andalso
-                    is_atom_named(erl_syntax:module_qualifier_argument(Op), Name) andalso
-                    is_atom_named(erl_syntax:module_qualifier_body(Op), start_link)
-            end,
-    Here orelse
-        lists:any(
-            fun(C) -> calls_start_link(Name, C) end,
-            [C || G <- erl_syntax:subtrees(Tree), C <- G]
-        ).
-
-%% Sites that sleep without a `%% sleep: <why>` note: {sleep, File, Line, Text}.
-sleeps(File) ->
-    Notes = sleep_comment_lines(File),
-    Forms = parse(File),
+%% Sites that sleep without a note: [{sleep, File, Line, What}].
+sleep_hits(#{file := File, comments := Comments} = U) ->
     [
         {sleep, File, L, What}
-     || {L, What} <- lists:append([sleep_sites(F) || F <- Forms]),
-        not noted(L, Notes)
+     || {L, Site} <- unit_sites(U),
+        What <- sleep_what(Site),
+        not covered(fun is_sleep_note/1, L, Comments)
     ].
 
-sleep_sites(Tree) ->
-    Here =
-        case erl_syntax:type(Tree) of
-            application ->
-                case remote_call(Tree) of
-                    {timer, sleep, [_]} -> [{erl_syntax:get_pos(Tree), "timer:sleep"}];
-                    _ -> []
-                end;
-            receive_expr ->
-                case receive_sleep(Tree) of
-                    true -> [{erl_syntax:get_pos(Tree), "receive after"}];
-                    false -> []
-                end;
-            _ ->
-                []
-        end,
-    Here ++ lists:append([sleep_sites(C) || G <- erl_syntax:subtrees(Tree), C <- G]).
-
-%% Comment lines of the file: #{Line => IsSleepNote}.
-sleep_comment_lines(File) ->
-    maps:from_list([
-        {L, is_sleep_note(Text)}
-     || {L0, _Col, _Ind, Lines} <- erl_comment_scan:file(File),
-        {L, Text} <- lists:zip(lists:seq(L0, L0 + length(Lines) - 1), Lines)
-    ]).
+sleep_what({call, {timer, sleep}, [_]}) -> ["timer:sleep"];
+sleep_what(receive_wait) -> ["receive after"];
+sleep_what(_) -> [].
 
 is_sleep_note(Text) ->
     case string:trim(string:trim(Text, leading, "%")) of
         "sleep:" ++ _ -> true;
         _ -> false
-    end.
-
-%% The note is on the site's own line, or in the unbroken comment block above it.
-noted(Line, Notes) ->
-    maps:get(Line, Notes, false) orelse above(Line - 1, Notes).
-
-above(Line, Notes) ->
-    case maps:find(Line, Notes) of
-        {ok, true} -> true;
-        {ok, false} -> above(Line - 1, Notes);
-        error -> false
     end.
 
 %% A `receive` whose `after N -> ok` clause (N not 0) is the whole point of the wait:
@@ -718,14 +556,132 @@ is_zero(T) -> erl_syntax:type(T) =:= integer andalso erl_syntax:integer_value(T)
 
 is_ok_atom(T) -> is_atom_named(T, ok).
 
-%% ---- Self-test of rule 5 (BT-6140) ----
+%% ---- Rule 5: reaching into runtime internals needs the sync helper or a reason ----
+
+internal_errors(Sites) ->
+    [
+        io_lib:format(
+            "~s:~b: ~s reaches into runtime internals with no recorded reason. Accepted "
+            "forms: (1) a sync barrier is beamtalk_test_wait:sync/1, not sys:get_state; "
+            "(2) use the public API or a beamtalk_test_support helper; (3) if the test is "
+            "about the internal representation, add `%% White-box: <reason>` saying what it pins, on the "
+            "line, in the comment block directly above it, or anywhere in the enclosing function",
+            [F, L, D]
+        )
+     || {F, L, D} <- Sites
+    ].
+
+%% Atoms the runtime itself uses as process-dictionary keys.
+runtime_pd_keys(Units, Macros) ->
+    lists:usort([
+        Key
+     || U <- Units,
+        {_, {call, {erlang, Fun}, [K | _]}} <- unit_sites(U),
+        Fun =:= put orelse Fun =:= get orelse Fun =:= erase,
+        {ok, Key} <- [key_atom(K, Macros)]
+    ]).
+
+%% [{File, Line, Description}] for every unmarked site.
+internal_sites(#{file := File, comments := Comments, forms := Forms}, Owned, PdKeys, Macros) ->
+    IsMarker = fun is_marker/1,
+    lists:append([
+        [
+            {File, L, D}
+         || {L, Site} <- Sites,
+            D <- internal_desc(Site, Owned, PdKeys, Macros),
+            not exempt(File, Form),
+            not covered(IsMarker, L, Comments),
+            not covered(IsMarker, First, Comments),
+            not note_within(IsMarker, First, Last, Comments)
+        ]
+     || #{form := Form, first := First, last := Last, sites := Sites} <- Forms
+    ]).
+
+%% The sync helper's own implementation.
+exempt(File, Form) ->
+    File =:= ?SYNC_MODULE_FILE andalso
+        erl_syntax:type(Form) =:= function andalso
+        is_atom_named(erl_syntax:function_name(Form), ?SYNC_FUN).
+
+internal_desc({call, Name, Args}, Owned, PdKeys, Macros) ->
+    case Name of
+        {sys, Fun} when Fun =:= get_state; Fun =:= replace_state ->
+            [io_lib:format("sys:~s", [Fun])];
+        {ets, Fun} when Fun =:= insert; Fun =:= lookup; Fun =:= delete ->
+            case Args of
+                [T | _] ->
+                    case key_atom(T, Macros) of
+                        {ok, Tab} ->
+                            case lists:member(Tab, Owned) of
+                                true -> [io_lib:format("ets:~s on ~s", [Fun, Tab])];
+                                false -> []
+                            end;
+                        error ->
+                            []
+                    end;
+                _ ->
+                    []
+            end;
+        {erlang, process_info} ->
+            case Args of
+                [_, D] ->
+                    case is_atom_named(D, dictionary) of
+                        true -> ["process_info(Pid, dictionary)"];
+                        false -> []
+                    end;
+                _ ->
+                    []
+            end;
+        {erlang, get_keys} ->
+            ["process-dictionary get_keys"];
+        {erlang, Fun} when Fun =:= put; Fun =:= get; Fun =:= erase ->
+            case Args of
+                [K | _] ->
+                    case key_atom(K, Macros) of
+                        {ok, Key} ->
+                            case lists:member(Key, PdKeys) of
+                                true -> [io_lib:format("process-dictionary ~s of ~p", [Fun, Key])];
+                                false -> []
+                            end;
+                        error ->
+                            []
+                    end;
+                _ ->
+                    []
+            end;
+        _ ->
+            []
+    end;
+internal_desc(_, _, _, _) ->
+    [].
+
+is_marker(Text) ->
+    case string:find(string:lowercase(Text), "white-box") of
+        nomatch ->
+            false;
+        Found ->
+            Rest = strip_on_purpose(string:slice(Found, length("white-box"))),
+            case Rest of
+                ":" ++ Reason -> length(string:trim(Reason)) >= ?MARKER_MIN_REASON;
+                _ -> false
+            end
+    end.
+
+strip_on_purpose(" on purpose" ++ R) -> R;
+strip_on_purpose(R) -> R.
+
+%% ---- Self-test (rule 5, BT-6140; rule 4, BT-6340) ----
 %% Each fixture is a module; a line tagged `%% <-- site` must be reported, every other
 %% line must not. Owned table `fx_table`, runtime process-dictionary key `'$fx_key'`.
 
 self_test() ->
     Dir = string:trim(os:cmd("mktemp -d")),
     try
-        Results = [self_test_case(Dir, Name, Src) || {Name, Src} <- self_test_cases()],
+        Internal = fun(U) -> [L || {_, L, _} <- internal_sites(U, [fx_table], ['$fx_key'], #{})] end,
+        Sleep = fun(U) -> [L || {sleep, _, L, _} <- sleep_hits(U)] end,
+        Results =
+            [self_test_case(Dir, Name, Src, Internal) || {Name, Src} <- self_test_cases()] ++
+                [self_test_case(Dir, Name, Src, Sleep) || {Name, Src} <- sleep_test_cases()],
         self_test_message(Dir),
         case [R || R <- Results, R =/= ok] of
             [] ->
@@ -738,7 +694,7 @@ self_test() ->
         _ = os:cmd("rm -rf " ++ Dir)
     end.
 
-self_test_case(Dir, Name, Src) ->
+self_test_case(Dir, Name, Src, SitesOf) ->
     File = filename:join(Dir, "fx.erl"),
     ok = file:write_file(File, "-module(fx).\n-compile(export_all).\n" ++ Src),
     Lines = string:split(unicode:characters_to_list(Src), "\n", all),
@@ -747,7 +703,7 @@ self_test_case(Dir, Name, Src) ->
      || {N, L} <- lists:zip(lists:seq(1, length(Lines)), Lines),
         string:find(L, "<-- site") =/= nomatch
     ],
-    Got = lists:sort([L || {_, L, _} <- internal_sites(File, [fx_table], ['$fx_key'], #{})]),
+    Got = lists:sort(SitesOf(test_unit(File))),
     case Got =:= Expected of
         true -> ok;
         false -> io_lib:format("~s: reported lines ~w, expected ~w", [Name, Got, Expected])
@@ -809,4 +765,23 @@ self_test_cases() ->
          "f(P) ->\n    process_info(P, dictionary). %% <-- site\n\ng(P) ->\n    %% White-box: reads the ancestors marker\n    process_info(P, dictionary).\n"},
         {"a process-dictionary key held in a variable is not seen",
          "f(K) ->\n    put(K, 1),\n    get(K).\n"}
+    ].
+
+%% Rule 4 (the one sleep rule): a note on the line or in the comment block above passes.
+sleep_test_cases() ->
+    [
+        {"a bare timer:sleep fails", "f() ->\n    timer:sleep(50). %% <-- site\n"},
+        {"a note on the line passes", "f() ->\n    timer:sleep(50). %% sleep: waits for the OS\n"},
+        {"a note in the comment block directly above passes",
+         "f() ->\n    %% sleep: waits for the OS,\n    %% which has no event to wait on.\n    timer:sleep(50).\n"},
+        {"a note separated from the sleep by code does not cover it",
+         "f() ->\n    %% sleep: waits for the OS\n    ok,\n    timer:sleep(50). %% <-- site\n"},
+        {"a comment that is not a note does not cover the sleep",
+         "f() ->\n    %% wait a little\n    timer:sleep(50). %% <-- site\n"},
+        {"a receive that is only a wait fails and passes with a note",
+         "f() ->\n    receive after 50 -> ok end, %% <-- site\n    %% sleep: proves no message arrives\n    receive after 50 -> ok end.\n"},
+        {"a receive whose timeout answers something else is a bounded wait",
+         "f() ->\n    receive after 50 -> error(timeout) end,\n    receive after 0 -> ok end.\n"},
+        {"timer:sleep named in a comment or string is not a site",
+         "f() ->\n    %% timer:sleep(50)\n    \"timer:sleep(50)\".\n"}
     ].

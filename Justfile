@@ -1123,6 +1123,9 @@ test-cache-keys:
 # test_merge_queue (BT-5247): ci.yml and claude-review-queue.yml report the required
 # checks on the merge queue's `merge_group` commit, and every other PR workflow is
 # listed as one that cannot be required.
+# Python unit tests: this recipe runs every `scripts/ci/**/test_*.py` by discovery (BT-6340),
+# so a new test file cannot be left out of a hand-kept list. The per-area recipes below that
+# run one module (e.g. `test-just-recipes`) are narrower views of the same tests.
 # test_dependabot_auto (BT-5254): dependabot-auto.yml runs no PR code with its write token
 # and only approves and auto-merges patch/minor dependabot PRs.
 # test_ci_platforms (BT-5771): ci-platforms.yml's macOS platform-check shards are
@@ -1134,7 +1137,7 @@ test-cache-keys:
 test-ci-ok:
     @python3 scripts/ci/bt-ci ci-ok check
     @python3 scripts/ci/bt-ci ci-table check
-    @cd scripts/ci && python3 -m unittest -q ci_tool.tests.test_ci_ok ci_tool.tests.test_golden_ci_ok ci_tool.tests.test_ci_table ci_tool.tests.test_golden_ci_table ci_tool.tests.test_code_filter ci_tool.tests.test_core ci_tool.tests.test_cli ci_tool.tests.test_golden test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms test_check_adr_status test_lint_retired_syntax test_lint_duplicate_tests ci_tool.tests.test_otp_window_green ci_tool.tests.test_ci_budget ci_tool.tests.test_golden_gates ci_tool.tests.test_inventory ci_tool.tests.test_sparse_checkout test_nextest_slowest test_package_deps_bump test_package_release
+    @cd scripts/ci && python3 -m unittest discover -q -t . -s . -p 'test_*.py'
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1316,11 +1319,10 @@ lint-nlr-tuple-matches:
 lint-compiler-made-names:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-compiler-made-names bash scripts/ci/lint-compiler-made-names.sh --self-test --and bash scripts/ci/lint-compiler-made-names.sh
 
-# Guard (BT-5009): ten known-bad patterns that each have a shared replacement
+# Guard (BT-5009): known-bad patterns that each have a shared replacement
 # (runtime_send_call, RequestBuilder, ?assertBtError, beamtalk_test_unique,
 # BuildLayout, beamtalk_test_fs:with_tmp_home, beamtalk_test_boot:compiler,
-# Expression::is_self, is_subclass_of, beamtalk_test_proc:stop) stay at zero,
-# and every test `timer:sleep` carries a `%% sleep: <why>` note. Prints
+# Expression::is_self, is_subclass_of, beamtalk_test_proc:stop, ...) stay at zero. Prints
 # file:line and the replacement. Exceptions: scripts/ci/banned-patterns-allowlist.txt
 # (an entry that matches nothing fails). --self-test proves each pattern fires.
 # Unix-only (bash); Linux CI covers it.
@@ -1672,7 +1674,7 @@ check-slow-cli-tier: pack-rust-tests run-check-slow-cli-tier
 
 # Run-only form of `check-slow-cli-tier`: lists the archive's tests.
 run-check-slow-cli-tier:
-    @{{py}} -I scripts/ci/just_recipes.py slow-cli --check-only '--archive={{ rust_archive }}' '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
+    @{{py}} -I scripts/ci/just_recipes.py slow-cli '--archive={{ rust_archive }}' '--filterset={{ slow_cli_tests }}' '--names={{ slow_cli_test_names }}'
 
 # The corpus-tier tests that read the runtime's shared fixtures (see
 # `fixture_reader_tests`). Run after `test-rust` in CI when a fixture or one of
