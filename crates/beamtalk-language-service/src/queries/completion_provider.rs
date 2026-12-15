@@ -1031,6 +1031,9 @@ fn receiver_side_of_type(ty: &InferredType) -> Option<ReceiverSide> {
         InferredType::Known { .. } | InferredType::Shape { .. } => ty
             .instance_class()
             .map(|(n, _)| ReceiverSide::Instance(n.clone())),
+        // An unbound type variable completes as the (unknown) class of its
+        // name, as it did when it was a `Known` (BT-6314).
+        InferredType::TypeVar { name, .. } => Some(ReceiverSide::Instance(name.clone())),
         InferredType::Meta { class_name: n, .. } => Some(ReceiverSide::Class(n.clone())),
         InferredType::ProtocolMeta {
             protocol_name: n, ..

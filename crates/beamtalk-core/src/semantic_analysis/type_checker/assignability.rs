@@ -66,7 +66,7 @@ use super::diagnostic_facts::ClassObjectType;
 use super::inference::method_resolution_class;
 use super::shape_assignability::ShapeMismatch;
 use super::validation::UnionArgCompat;
-use super::{InferredType, TypeChecker, TypeStringContext, is_type_var_placeholder, type_resolver};
+use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 
 /// What the rule consults besides the two types: the class hierarchy and, for
 /// protocol conformance and protocol metatypes, the protocol registry.
@@ -160,7 +160,7 @@ pub(super) fn assignable_in(
     mode: Mode,
 ) -> bool {
     use InferredType::{
-        Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, Shape, Union,
+        Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, Shape, TypeVar, Union,
     };
     match (actual, expected) {
         (Dynamic(_) | Never, _) | (_, Dynamic(_)) => true,
@@ -172,12 +172,13 @@ pub(super) fn assignable_in(
             set_operator_arm(actual, expected, cx, mode)
         }
         (Meta { .. } | ProtocolMeta { .. }, _) => class_object_arm(actual, expected, cx, mode),
+        // A type variable is gradual on either side (D5).
+        (TypeVar { .. }, _) | (_, TypeVar { .. }) => true,
         // An instance is never a class object (every other expected type is
-        // settled above), unless it is gradual: a type variable (D5), or in the
-        // lenient mode a class the hierarchy does not know.
+        // settled above), unless it is gradual: in the lenient mode a class the
+        // hierarchy does not know.
         (Known { class_name, .. }, Meta { .. } | ProtocolMeta { .. }) => {
-            is_type_var_placeholder(class_name, cx.hierarchy)
-                || (mode.is_lenient() && !instance_class_known(class_name, cx.hierarchy))
+            mode.is_lenient() && !instance_class_known(class_name, cx.hierarchy)
         }
         (
             Known {
@@ -206,10 +207,8 @@ pub(super) fn assignable_in(
 /// unions are settled before any arm asks.)
 fn is_gradual(ty: &InferredType, cx: &Judge<'_>) -> bool {
     match ty {
-        InferredType::Known { class_name, .. } => {
-            is_type_var_placeholder(class_name, cx.hierarchy)
-                || !instance_class_known(class_name, cx.hierarchy)
-        }
+        InferredType::TypeVar { .. } => true,
+        InferredType::Known { class_name, .. } => !instance_class_known(class_name, cx.hierarchy),
         _ => false,
     }
 }
@@ -226,9 +225,6 @@ fn known_in(
     mode: Mode,
 ) -> bool {
     let hierarchy = cx.hierarchy;
-    if is_type_var_placeholder(actual, hierarchy) || is_type_var_placeholder(expected, hierarchy) {
-        return true;
-    }
     if let Some(registry) = cx.protocols {
         if cx.names_protocol(expected) {
             return conforms_to(actual, expected, registry, cx);
@@ -353,6 +349,8 @@ fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &Judge<'_>) -> 
             },
         )
         .is_ok(),
+        (Shape { .. }, InferredType::TypeVar { .. })
+        | (InferredType::TypeVar { .. }, Shape { .. }) => true,
         (Shape { .. }, Known { class_name, .. }) => {
             // A protocol is judged by the conformance checks, not here.
             hierarchy.is_protocol_class(class_name)
@@ -368,9 +366,6 @@ fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &Judge<'_>) -> 
             },
             Shape { .. },
         ) => {
-            if is_type_var_placeholder(class_name, hierarchy) {
-                return true;
-            }
             // Only a `Dictionary` (gradually) can stand in for a shape.
             let dictionary = InferredType::known("Dictionary");
             let nominal = assignable_in(
@@ -390,11 +385,9 @@ fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &Judge<'_>) -> 
             // `Dynamic` or type-variable argument, is accepted; a fully typed
             // `Dictionary(K, V)` is not.
             type_args.is_empty()
-                || type_args.iter().any(|a| {
-                    matches!(a, InferredType::Dynamic(_))
-                        || a.as_known()
-                            .is_some_and(|n| is_type_var_placeholder(n, hierarchy))
-                })
+                || type_args
+                    .iter()
+                    .any(|a| matches!(a, InferredType::Dynamic(_) | InferredType::TypeVar { .. }))
         }
         // A shape against a class object, a set operator or anything else.
         _ => false,
@@ -506,9 +499,6 @@ fn class_object_arm(
     };
     let hierarchy = cx.hierarchy;
     let declared_class_object = |declared: &str| -> bool {
-        if is_type_var_placeholder(declared, hierarchy) {
-            return true;
-        }
         if let Some(registry) = cx
             .protocols
             .filter(|r| TypeChecker::is_protocol_type(declared, hierarchy, r))
@@ -550,14 +540,13 @@ fn class_object_arm(
     match expected {
         InferredType::Meta { class_name, .. } => declared_class_object(class_name),
         InferredType::ProtocolMeta { protocol_name, .. } => declared_class_object(protocol_name),
+        // A type variable accepts any class object.
+        InferredType::TypeVar { .. } => true,
         InferredType::Known {
             class_name,
             type_args,
             ..
         } => {
-            if is_type_var_placeholder(class_name, hierarchy) {
-                return true;
-            }
             let runtime_class = match value {
                 ClassObjectType::Class(name)
                     if cx.protocols.is_some_and(|r| r.has_protocol(name)) =>
@@ -629,11 +618,8 @@ pub(super) fn return_refinement(
                 class_name,
                 type_args,
                 ..
-            } => {
-                is_type_var_placeholder(class_name, cx.hierarchy)
-                    || cx.names_protocol(class_name)
-                    || type_args.iter().any(|a| opaque(a, cx))
-            }
+            } => cx.names_protocol(class_name) || type_args.iter().any(|a| opaque(a, cx)),
+            InferredType::TypeVar { .. } => true,
             InferredType::Union { members, .. } => members.iter().any(|m| opaque(m, cx)),
             // `Self`/`Self class` resolve to `Dynamic`; a class object (`X class`)
             // is left to the callers' metatype rule, as the string rule's contract

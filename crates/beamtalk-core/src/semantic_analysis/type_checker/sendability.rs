@@ -230,6 +230,8 @@ fn tier_of_depth(
         InferredType::Dynamic(_) => Tier::Unknown,
         // Uninhabited — no value ever crosses a boundary. Silent.
         InferredType::Never => Tier::Sendable,
+        // An unbound type variable names no class: nothing to grade on.
+        InferredType::TypeVar { .. } => Tier::Unknown,
         // A class object is an atom-like reference (module name); free to copy.
         InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => Tier::Sendable,
         InferredType::Known {
@@ -332,12 +334,13 @@ fn tier_of_known(
                 // to its declared type before tiering, instead of treating
                 // the alias name as an unresolved nominal class.
                 Some(field_ty) => {
-                    let field_type = type_resolver::resolve_declared_type(
+                    let field_type = type_resolver::resolve_declared_type_in(
                         &field_ty,
                         &type_resolver::SubstitutionMap::new(),
                         None,
                         alias_registry,
                         super::TypeStringContext::Declared,
+                        Some(hierarchy),
                     );
                     tier_of_depth(&field_type, hierarchy, depth + 1, alias_registry)
                 }

@@ -80,7 +80,9 @@ pub(super) fn ref_assignable(
     h: &ClassHierarchy,
     lenient: bool,
 ) -> bool {
-    use InferredType::{Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, Union};
+    use InferredType::{
+        Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, TypeVar, Union,
+    };
     match (actual, expected) {
         (Dynamic(_), _) | (_, Dynamic(_)) | (Never, _) => true,
         (_, Never) => false,
@@ -97,6 +99,8 @@ pub(super) fn ref_assignable(
             true // judged by `set_operator_accepts`, not by name rules
         }
         (ProtocolMeta { .. }, _) | (_, ProtocolMeta { .. }) => true,
+        // A type variable is gradual on either side (D5).
+        (TypeVar { .. }, _) | (_, TypeVar { .. }) => true,
         (
             Meta {
                 class_name: a_cls, ..
@@ -111,9 +115,7 @@ pub(super) fn ref_assignable(
             lenient,
         ),
         // A class object is an instance of the metaclass tower.
-        (Meta { .. }, Known { class_name, .. }) => {
-            is_type_var_placeholder(class_name, h) || h.is_subclass_of("Class", class_name)
-        }
+        (Meta { .. }, Known { class_name, .. }) => h.is_subclass_of("Class", class_name),
         (Known { .. }, Meta { .. }) => false,
         (
             Known {
@@ -144,9 +146,6 @@ fn ref_known(
     h: &ClassHierarchy,
     lenient: bool,
 ) -> bool {
-    if is_type_var_placeholder(a, h) || is_type_var_placeholder(e, h) {
-        return true;
-    }
     if a == e && is_singleton(a) {
         return true;
     }
@@ -491,7 +490,7 @@ pub(super) fn cause(
     e: &str,
     at: &InferredType,
     et: &InferredType,
-    h: &ClassHierarchy,
+    _h: &ClassHierarchy,
 ) -> &'static str {
     let any_member = |t: &InferredType, f: &dyn Fn(&InferredType) -> bool| match t {
         InferredType::Union { members, .. } => members.iter().any(f),
@@ -525,7 +524,7 @@ pub(super) fn cause(
     {
         return "D4 `nil`/`true`/`false`, bare `Nil` (only `is_type_compatible` aliases `Nil`, and only that spelling)";
     }
-    let tv = |t: &InferredType| matches!(t, InferredType::Known { class_name, .. } if is_type_var_placeholder(class_name, h));
+    let tv = |t: &InferredType| matches!(t, InferredType::TypeVar { .. });
     if any_member(at, &tv) || any_member(et, &tv) {
         return "D5 type variable (string: unknown class; strict rule has no escape for it)";
     }
@@ -621,8 +620,6 @@ pub(super) fn kind(t: &InferredType, h: &ClassHierarchy) -> &'static str {
         } => {
             if is_singleton(class_name) {
                 "singleton"
-            } else if is_type_var_placeholder(class_name, h) {
-                "typevar"
             } else if !type_args.is_empty() {
                 "generic"
             } else if !h.has_class(class_name) {
@@ -631,6 +628,7 @@ pub(super) fn kind(t: &InferredType, h: &ClassHierarchy) -> &'static str {
                 "class"
             }
         }
+        InferredType::TypeVar { .. } => "typevar",
         InferredType::Union { .. } => "union",
         InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => "metatype",
         InferredType::Shape { .. } => "shape",
@@ -679,9 +677,9 @@ fn disjoint(a: &InferredType, b: &InferredType, h: &ClassHierarchy) -> bool {
 fn gradual(t: &InferredType, h: &ClassHierarchy) -> bool {
     match t {
         InferredType::Dynamic(_) | InferredType::Never => true,
+        InferredType::TypeVar { .. } => true,
         InferredType::Known { class_name, .. } => {
-            is_type_var_placeholder(class_name, h)
-                || (!is_singleton(class_name) && !h.has_class(class_name))
+            !is_singleton(class_name) && !h.has_class(class_name)
         }
         InferredType::Union { members, .. } => members.iter().any(|m| gradual(m, h)),
         _ => false,
@@ -740,10 +738,10 @@ pub(super) fn ref_class_object(class: &str, declared: &InferredType, h: &ClassHi
             members.iter().all(|m| ref_class_object(class, m, h))
         }
         InferredType::Meta { class_name, .. } => h.is_subclass_of(class, class_name),
+        InferredType::TypeVar { .. } => true,
         InferredType::Known { class_name, .. } => {
-            is_type_var_placeholder(class_name, h)
-                // the argument tower is lenient on an unknown class (a singleton is not one)
-                || (!is_singleton(class_name) && !h.has_class(class_name))
+            // the argument tower is lenient on an unknown class (a singleton is not one)
+            (!is_singleton(class_name) && !h.has_class(class_name))
                 || h.is_subclass_of("Class", class_name)
         }
         InferredType::Dynamic(_) => true,
@@ -767,11 +765,8 @@ pub(super) fn ref_refinement(
                 class_name,
                 type_args,
                 ..
-            } => {
-                is_type_var_placeholder(class_name, h)
-                    || h.is_protocol_class(class_name)
-                    || type_args.iter().any(|a| opaque(a, h))
-            }
+            } => h.is_protocol_class(class_name) || type_args.iter().any(|a| opaque(a, h)),
+            InferredType::TypeVar { .. } => true,
             InferredType::Union { members, .. } => members.iter().any(|m| opaque(m, h)),
             InferredType::Dynamic(_)
             | InferredType::Negation { .. }

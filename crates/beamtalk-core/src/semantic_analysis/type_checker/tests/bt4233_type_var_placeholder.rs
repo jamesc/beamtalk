@@ -1,12 +1,13 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-4233: one shared `is_type_var_placeholder` rule. A single-letter name
+//! BT-4233: one shared rule for what is a type variable (now the resolver's
+//! `InferredType::TypeVar`, BT-6314). A single-letter name
 //! is a symbolic type variable only when it is not a real class; a user
 //! class named `E` is judged nominally everywhere.
 
 use super::common::*;
-use crate::semantic_analysis::type_checker::is_type_var_placeholder;
+use crate::semantic_analysis::type_checker::resolve_bare_declared_name;
 
 fn mismatches(diags: &[Diagnostic]) -> Vec<&Diagnostic> {
     diags
@@ -23,10 +24,18 @@ fn mismatches(diags: &[Diagnostic]) -> Vec<&Diagnostic> {
 fn placeholder_predicate_excludes_real_classes() {
     let module = parse_source("Object subclass: E\n");
     let hierarchy = ClassHierarchy::build(&module).0;
-    assert!(!is_type_var_placeholder("E", &hierarchy));
-    assert!(is_type_var_placeholder("T", &hierarchy));
-    assert!(!is_type_var_placeholder("Integer", &hierarchy));
-    assert!(!is_type_var_placeholder("Ex", &hierarchy));
+    // The resolver decides once: a real class is `Known`, a type variable is
+    // `TypeVar`.
+    let is_var = |name: &str| {
+        matches!(
+            resolve_bare_declared_name(name, &hierarchy),
+            InferredType::TypeVar { .. }
+        )
+    };
+    assert!(!is_var("E"));
+    assert!(is_var("T"));
+    assert!(!is_var("Integer"));
+    assert!(!is_var("Ex"));
 }
 
 /// A generic type arg naming a real single-letter class is compared

@@ -889,9 +889,7 @@ impl TypeChecker {
                     class_name: recv_ty,
                     ..
                 },
-                Some(InferredType::Known {
-                    class_name: arg_ty, ..
-                }),
+                Some(arg @ (InferredType::Known { .. } | InferredType::TypeVar { .. })),
             ) = (receiver_ty, arg_types.first())
             {
                 // A symbol-literal receiver is typed as the singleton `#name`;
@@ -912,7 +910,7 @@ impl TypeChecker {
                     binary_operand_check_ran = self.check_binary_operand_types(
                         recv_ty,
                         op,
-                        arg_ty,
+                        arg,
                         span,
                         hierarchy,
                         arg_origin.as_ref(),
@@ -1321,7 +1319,6 @@ impl TypeChecker {
                 ..
             }),
         ) = (selector, arg_types.first())
-            && !super::super::super::is_type_var_placeholder(arg_ty, hierarchy)
             && let Some(hook) = Self::reflected_hook(hierarchy, class_name, op, arg_ty)
         {
             // A hook with no declared return type is not the numeric
@@ -1683,7 +1680,10 @@ impl TypeChecker {
         // (single uppercase letter like E, T, V), fall back to Dynamic
         // so downstream sends don't get false DNU warnings.
         if let DeclaredType::Simple(n) = ret_ty
-            && crate::semantic_analysis::type_checker::is_type_var_placeholder(n, hierarchy)
+            && matches!(
+                type_resolver::resolve_bare_declared_name(n, hierarchy),
+                InferredType::TypeVar { .. }
+            )
         {
             return InferredType::Dynamic(DynamicReason::Unknown);
         }
@@ -1704,12 +1704,13 @@ impl TypeChecker {
         //  * a cross-file alias name expands to its
         //    declared union/structural type instead of staying
         //    an opaque nominal class.
-        type_resolver::resolve_declared_type(
+        type_resolver::resolve_declared_type_in(
             ret_ty,
             &type_resolver::SubstitutionMap::new(),
             self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             TypeStringContext::Declared,
+            Some(hierarchy),
         )
     }
 
@@ -1824,7 +1825,7 @@ impl TypeChecker {
             return match ret_ty {
                 DeclaredType::SelfType => instance_ty,
                 DeclaredType::SelfClass => InferredType::protocol_meta(protocol_name.clone()),
-                _ => type_resolver::resolve_declared_type(
+                _ => type_resolver::resolve_declared_type_in(
                     &ret_ty,
                     &type_resolver::merge_substitutions(
                         &type_resolver::SubstitutionMap::new(),
@@ -1834,6 +1835,7 @@ impl TypeChecker {
                     self.protocol_registry.as_deref(),
                     self.alias_registry.as_deref(),
                     TypeStringContext::Declared,
+                    Some(hierarchy),
                 ),
             };
         }
@@ -1915,7 +1917,10 @@ impl TypeChecker {
             return Some(InferredType::Never);
         }
         if let DeclaredType::Simple(n) = ret_ty
-            && crate::semantic_analysis::type_checker::is_type_var_placeholder(n, hierarchy)
+            && matches!(
+                type_resolver::resolve_bare_declared_name(n, hierarchy),
+                InferredType::TypeVar { .. }
+            )
         {
             return None;
         }
@@ -1927,12 +1932,13 @@ impl TypeChecker {
         // out of scope: the tower's method table is fixed, built-in, and
         // has no alias-typed entries to expand, so there is nothing for a
         // registry to do here.
-        Some(type_resolver::resolve_declared_type(
+        Some(type_resolver::resolve_declared_type_in(
             ret_ty,
             &type_resolver::SubstitutionMap::new(),
             None,
             None,
             TypeStringContext::Declared,
+            Some(hierarchy),
         ))
     }
 
@@ -2016,6 +2022,13 @@ impl TypeChecker {
         }
 
         for member in members {
+            // An unbound type variable names no class, so it is an uncertain
+            // member, like a class the hierarchy does not know.
+            if matches!(member, InferredType::TypeVar { .. }) {
+                uncertain_member_count += 1;
+                return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));
+                continue;
+            }
             // Dynamic members: no warning, contribute Dynamic to return type.
             let Some(member_name) = member.as_known() else {
                 // Dynamic member — handled above, but nested unions could
@@ -2125,7 +2138,7 @@ impl TypeChecker {
             && let Some(method) =
                 hierarchy.find_method(WellKnownClass::UndefinedObject.as_str(), selector)
         {
-            return_types.push(self.nil_member_return_type(method.return_type.as_ref()));
+            return_types.push(self.nil_member_return_type(method.return_type.as_ref(), hierarchy));
         }
         // If UndefinedObject doesn't respond: no return-type widening.
 
@@ -2235,8 +2248,10 @@ impl TypeChecker {
                             TypeStringContext::Substitution,
                             Some(hierarchy),
                         )
-                    } else if matches!(ret_ty, DeclaredType::Simple(n) if crate::semantic_analysis::type_checker::is_type_var_placeholder(n, hierarchy))
-                    {
+                    } else if matches!(ret_ty, DeclaredType::Simple(n) if matches!(
+                        type_resolver::resolve_bare_declared_name(n, hierarchy),
+                        InferredType::TypeVar { .. }
+                    )) {
                         InferredType::Dynamic(DynamicReason::Unknown)
                     } else {
                         // Resolve through the
@@ -2244,12 +2259,13 @@ impl TypeChecker {
                         // parametric type args (`List(String)` keeps
                         // its element type) and resolve union return
                         // types into `InferredType::Union`.
-                        type_resolver::resolve_declared_type(
+                        type_resolver::resolve_declared_type_in(
                             ret_ty,
                             &type_resolver::SubstitutionMap::new(),
                             self.protocol_registry.as_deref(),
                             self.alias_registry.as_deref(),
                             TypeStringContext::Declared,
+                            Some(hierarchy),
                         )
                     }
                 }
@@ -2278,7 +2294,11 @@ impl TypeChecker {
     /// the selector with `return_type`. Normalises `Self`, `Self class` and
     /// `Never` the same way other union members are, so an inherited `-> Self`
     /// selector resolves to `UndefinedObject` (PR #2060).
-    fn nil_member_return_type(&self, return_type: Option<&DeclaredType>) -> InferredType {
+    fn nil_member_return_type(
+        &self,
+        return_type: Option<&DeclaredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
         if let Some(ret_ty) = return_type {
             if matches!(ret_ty, DeclaredType::SelfType) {
                 InferredType::known(WellKnownClass::UndefinedObject.as_str())
@@ -2289,12 +2309,13 @@ impl TypeChecker {
             {
                 InferredType::Never
             } else {
-                type_resolver::resolve_declared_type(
+                type_resolver::resolve_declared_type_in(
                     ret_ty,
                     &type_resolver::SubstitutionMap::new(),
                     self.protocol_registry.as_deref(),
                     self.alias_registry.as_deref(),
                     TypeStringContext::Declared,
+                    Some(hierarchy),
                 )
             }
         } else {

@@ -286,7 +286,7 @@ fn has_arm_type(ty: &InferredType) -> bool {
         | InferredType::Shape { .. } => true,
         InferredType::Known { type_args, .. } => type_args.iter().any(has_arm_type),
         InferredType::Union { members, .. } => members.iter().any(has_arm_type),
-        InferredType::Dynamic(_) | InferredType::Never => false,
+        InferredType::Dynamic(_) | InferredType::Never | InferredType::TypeVar { .. } => false,
     }
 }
 

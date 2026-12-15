@@ -45,12 +45,13 @@ impl TypeChecker {
         // BT-4607: the structured slot type, so a protocol-typed slot
         // (`P`, `P | Nil`, `P1 & P2`) is judged by structural conformance
         // (`slot_accepts`) rather than by name.
-        let (declared_resolved, _) = type_resolver::resolve_declared_type_with_alias_deps(
+        let (declared_resolved, _) = type_resolver::resolve_declared_type_in_with_alias_deps(
             &declared_type,
             &type_resolver::SubstitutionMap::new(),
             self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             super::super::TypeStringContext::Declared,
+            Some(hierarchy),
         );
         // ADR 0147: a shape on either side is judged structurally;
         // `is_assignable_to` below knows no `#{...}` class.
@@ -257,7 +258,8 @@ impl TypeChecker {
             // `Intersection` (`P1 & P2`, ADR 0102) as the value's own
             // inferred type — skip conservatively.
             // A shape is judged before this match (ADR 0147).
-            InferredType::Dynamic(_)
+            InferredType::TypeVar { .. }
+            | InferredType::Dynamic(_)
             | InferredType::Never
             | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
@@ -900,11 +902,12 @@ impl TypeChecker {
             // site passes an empty `SubstitutionMap`) round-trips unchanged,
             // so the `type_param_names` check below is unaffected.
             let (resolved_declared, alias_deps) =
-                type_resolver::resolve_type_annotation_with_alias_deps(
+                type_resolver::resolve_type_annotation_with_alias_deps_in(
                     type_annotation,
                     &type_resolver::SubstitutionMap::new(),
                     self.protocol_registry.as_deref(),
                     self.alias_registry.as_deref(),
+                    Some(hierarchy),
                 );
             self.referenced_aliases.extend(alias_deps);
             // BT-4032: an explicit `:: Dynamic` annotation opts the slot

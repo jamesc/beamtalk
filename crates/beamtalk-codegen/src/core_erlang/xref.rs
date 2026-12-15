@@ -65,10 +65,16 @@ enum RecvType {
 /// type checker's `TypeMap` by the receiver's span — onto [`RecvType`].
 fn project_recv_type(ty: &InferredType) -> RecvType {
     match ty {
+        // An unbound type variable keyed on its name, as it was when it was a
+        // `Known` (BT-6314): the generated metadata is unchanged.
         InferredType::Known {
             class_name,
             provenance,
             ..
+        }
+        | InferredType::TypeVar {
+            name: class_name,
+            provenance,
         } => match provenance {
             // Neither an FFI/native type name nor an alias display name has
             // a `beamtalk_class_metadata` row the Phase 3 read path could

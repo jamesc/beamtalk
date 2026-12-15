@@ -1181,7 +1181,7 @@ mod tests {
         assert_eq!(type_args.len(), 1);
         assert!(matches!(
             &type_args[0],
-            InferredType::Known { class_name, .. } if class_name.as_str() == "T"
+            InferredType::TypeVar { name, .. } if name.as_str() == "T"
         ));
     }
 

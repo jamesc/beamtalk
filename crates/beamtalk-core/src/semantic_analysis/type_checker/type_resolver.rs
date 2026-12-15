@@ -28,9 +28,9 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
 
+use super::is_generic_type_param;
 use super::well_known::WellKnownClass;
 use super::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance, TypeStringContext};
-use super::{is_generic_type_param, is_type_var_placeholder};
 
 /// Substitution map from a generic type parameter name to its concrete
 /// [`InferredType`].
@@ -154,13 +154,29 @@ pub(in crate::semantic_analysis) fn resolve_type_annotation(
     protocol_registry: Option<&ProtocolRegistry>,
     alias_registry: Option<&AliasRegistry>,
 ) -> InferredType {
+    resolve_type_annotation_in(ann, subst, protocol_registry, alias_registry, None)
+}
+
+/// [`resolve_type_annotation`] with the class hierarchy in scope: a bare
+/// single-capital name is an [`InferredType::TypeVar`] only when the
+/// hierarchy has no class of that name (BT-6314). Every production call
+/// site that has a hierarchy must use this entry point; the plain form
+/// decides by the name's shape alone.
+pub(in crate::semantic_analysis) fn resolve_type_annotation_in(
+    ann: &TypeAnnotation,
+    subst: &SubstitutionMap,
+    protocol_registry: Option<&ProtocolRegistry>,
+    alias_registry: Option<&AliasRegistry>,
+    hierarchy: Option<&ClassHierarchy>,
+) -> InferredType {
     let declared = DeclaredType::from(ann);
-    resolve_declared_type(
+    resolve_declared_type_in(
         &declared,
         subst,
         protocol_registry,
         alias_registry,
         TypeStringContext::Declared,
+        hierarchy,
     )
 }
 
@@ -193,13 +209,26 @@ pub(in crate::semantic_analysis) fn resolve_type_annotation_with_alias_deps(
     protocol_registry: Option<&ProtocolRegistry>,
     alias_registry: Option<&AliasRegistry>,
 ) -> (InferredType, Vec<EcoString>) {
+    resolve_type_annotation_with_alias_deps_in(ann, subst, protocol_registry, alias_registry, None)
+}
+
+/// [`resolve_type_annotation_with_alias_deps`] with the class hierarchy in
+/// scope (see [`resolve_type_annotation_in`]).
+pub(in crate::semantic_analysis) fn resolve_type_annotation_with_alias_deps_in(
+    ann: &TypeAnnotation,
+    subst: &SubstitutionMap,
+    protocol_registry: Option<&ProtocolRegistry>,
+    alias_registry: Option<&AliasRegistry>,
+    hierarchy: Option<&ClassHierarchy>,
+) -> (InferredType, Vec<EcoString>) {
     let declared = DeclaredType::from(ann);
-    resolve_declared_type_with_alias_deps(
+    resolve_declared_type_in_with_alias_deps(
         &declared,
         subst,
         protocol_registry,
         alias_registry,
         TypeStringContext::Declared,
+        hierarchy,
     )
 }
 
@@ -272,6 +301,9 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
 pub(in crate::semantic_analysis) struct ResolutionContext<'a> {
     alias_registry: Option<&'a AliasRegistry>,
     referenced_aliases: &'a mut std::collections::HashSet<EcoString>,
+    /// The class hierarchy, so a bare single-capital name is a type variable
+    /// only when no class has that name (BT-6314). `None` decides by shape.
+    hierarchy: Option<&'a ClassHierarchy>,
 }
 
 impl<'a> ResolutionContext<'a> {
@@ -282,10 +314,12 @@ impl<'a> ResolutionContext<'a> {
     pub(in crate::semantic_analysis) fn new(
         alias_registry: Option<&'a AliasRegistry>,
         referenced_aliases: &'a mut std::collections::HashSet<EcoString>,
+        hierarchy: Option<&'a ClassHierarchy>,
     ) -> Self {
         Self {
             alias_registry,
             referenced_aliases,
+            hierarchy,
         }
     }
 
@@ -299,11 +333,12 @@ impl<'a> ResolutionContext<'a> {
         subst: &SubstitutionMap,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> InferredType {
-        let (ty, deps) = resolve_type_annotation_with_alias_deps(
+        let (ty, deps) = resolve_type_annotation_with_alias_deps_in(
             ann,
             subst,
             protocol_registry,
             self.alias_registry,
+            self.hierarchy,
         );
         self.referenced_aliases.extend(deps);
         ty
@@ -481,12 +516,7 @@ fn resolve_declared_type_inner(
             // `Declared`-context callers (`resolve_type_annotation`'s
             // wrapper) never hit this — an unmapped bare param there passes
             // through as a nominal class name.
-            if ctx == TypeStringContext::Substitution
-                && hierarchy.map_or_else(
-                    || is_generic_type_param(name),
-                    |h| is_type_var_placeholder(name, h),
-                )
-            {
+            if ctx == TypeStringContext::Substitution && names_type_var(name, hierarchy) {
                 return InferredType::Dynamic(DynamicReason::Unknown);
             }
             // ADR 0108: alias table comes next in the resolution
@@ -539,6 +569,14 @@ fn resolve_declared_type_inner(
                 let resolved = resolved.tag_alias_expansion(name.clone(), Span::default());
                 memo.insert(name.clone(), resolved.clone());
                 return resolved;
+            }
+            // The one place a bare single-capital name becomes a type
+            // variable (BT-6314): every later rule matches the variant.
+            if names_type_var(name, hierarchy) {
+                return InferredType::TypeVar {
+                    name: name.clone(),
+                    provenance: declared_type_provenance(ctx),
+                };
             }
             let resolved_name = resolve_type_keyword(name);
             InferredType::Known {
@@ -813,9 +851,8 @@ pub(in crate::semantic_analysis) fn receiver_type_for_class(
         .map(|info| {
             info.type_params
                 .iter()
-                .map(|param| InferredType::Known {
-                    class_name: param.clone(),
-                    type_args: vec![],
+                .map(|param| InferredType::TypeVar {
+                    name: param.clone(),
                     provenance: TypeProvenance::Inferred(crate::source_analysis::Span::default()),
                 })
                 .collect()
@@ -901,6 +938,34 @@ pub(in crate::semantic_analysis) fn super_receiver_type(
         type_args: parent_type_args,
         provenance: TypeProvenance::Inferred(crate::source_analysis::Span::default()),
     }
+}
+
+/// Resolves the bare declared name `name` (one `Simple` node) with the
+/// hierarchy in scope: an [`InferredType::TypeVar`] for a type variable, a
+/// `Known` class otherwise. For a consumer that holds a name from a
+/// [`DeclaredType`] rather than a resolved type and must decide whether it
+/// is a type variable — it asks the resolver, once, and matches the variant.
+pub(in crate::semantic_analysis) fn resolve_bare_declared_name(
+    name: &str,
+    hierarchy: &ClassHierarchy,
+) -> InferredType {
+    resolve_declared_type_in(
+        &DeclaredType::Simple(name.into()),
+        &SubstitutionMap::new(),
+        None,
+        None,
+        TypeStringContext::Declared,
+        Some(hierarchy),
+    )
+}
+
+/// `true` when the bare name `name` denotes a type variable (`E`, `T`, `V`):
+/// shaped like a class type parameter ([`is_generic_type_param`]) and, when a
+/// hierarchy is in scope, not a real class — a user `Object subclass: E` is a
+/// class, judged nominally. Called only by the resolver, once per name; no
+/// rule asks it again (ADR 0161, BT-6314).
+fn names_type_var(name: &str, hierarchy: Option<&ClassHierarchy>) -> bool {
+    is_generic_type_param(name) && hierarchy.is_none_or(|h| !h.has_class(name))
 }
 
 /// Resolve type-position keywords to their class names.
@@ -1048,7 +1113,7 @@ mod tests {
         // decide whether to fall back to Dynamic.
         let ann = TypeAnnotation::Simple(ident("T"));
         let result = resolve_type_annotation(&ann, &empty_subst(), None, None);
-        assert_eq!(result, InferredType::known("T"));
+        assert_eq!(result, InferredType::type_var("T"));
     }
 
     // ---- resolve_type_annotation: generic ----
@@ -1894,8 +1959,8 @@ mod tests {
         };
         assert_eq!(class_name.as_str(), "Dictionary");
         assert_eq!(type_args.len(), 2);
-        assert_eq!(type_args[0], InferredType::known("K"));
-        assert_eq!(type_args[1], InferredType::known("V"));
+        assert_eq!(type_args[0], InferredType::type_var("K"));
+        assert_eq!(type_args[1], InferredType::type_var("V"));
     }
 
     #[test]
@@ -1912,7 +1977,7 @@ mod tests {
             panic!("expected Known");
         };
         assert_eq!(class_name.as_str(), "Array");
-        assert_eq!(type_args, vec![InferredType::known("E")]);
+        assert_eq!(type_args, vec![InferredType::type_var("E")]);
     }
 
     #[test]
@@ -1964,16 +2029,10 @@ mod tests {
                 .type_params
                 .iter(),
         ) {
-            let InferredType::Known {
-                class_name: arg_name,
-                type_args: inner_args,
-                ..
-            } = arg
-            else {
-                panic!("expected symbolic Known for type param");
+            let InferredType::TypeVar { name: arg_name, .. } = arg else {
+                panic!("expected a TypeVar for type param, got {arg:?}");
             };
             assert_eq!(arg_name, param);
-            assert!(inner_args.is_empty());
         }
     }
 
@@ -2180,11 +2239,11 @@ mod tests {
         // An unmapped bare single-letter param collapses to Dynamic
         // only in `Substitution` context — `Declared` context (what
         // `resolve_type_annotation` always uses) passes it through unchanged
-        // as a nominal class name.
+        // as a type variable.
         let dt = DeclaredType::Simple("T".into());
         let declared =
             resolve_declared_type(&dt, &empty_subst(), None, None, TypeStringContext::Declared);
-        assert_eq!(declared, InferredType::known("T"));
+        assert_eq!(declared, InferredType::type_var("T"));
 
         let substituted = resolve_declared_type(
             &dt,

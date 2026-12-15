@@ -119,11 +119,12 @@ impl TypeChecker {
                 // `-> RestartStrategy` return type is an annotation site too
                 // — record its (transitive) alias deps the same as every
                 // other resolved annotation.
-                let (expected, deps) = type_resolver::resolve_type_annotation_with_alias_deps(
+                let (expected, deps) = type_resolver::resolve_type_annotation_with_alias_deps_in(
                     declared,
                     &type_resolver::SubstitutionMap::new(),
                     None,
                     self.alias_registry.as_deref(),
+                    Some(hierarchy),
                 );
                 self.referenced_aliases.extend(deps);
                 expected
@@ -203,6 +204,8 @@ impl TypeChecker {
                 // above already matched it out) — listed only because the
                 // compiler can't narrow `body_type`'s type in this arm.
                 InferredType::Never
+                // An unbound type variable names no class to compare (BT-6314).
+                | InferredType::TypeVar { .. }
                 | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
                 | InferredType::Negation { .. }
@@ -327,7 +330,9 @@ impl TypeChecker {
             // `Meta`/`Dynamic` (ADR 0102). An `Intersection` (`P1 & P2`, ADR
             // 0102) declared return type has no single `Known` body
             // shape to compare against here; skip conservatively too.
-            InferredType::Meta { .. }
+            // An unbound type variable accepts any body (BT-6314).
+            InferredType::TypeVar { .. }
+            | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. }
             | InferredType::Dynamic(_)
             | InferredType::Negation { .. }
@@ -350,15 +355,17 @@ impl TypeChecker {
         &self,
         method: &crate::ast::MethodDefinition,
         ty: &InferredType,
+        hierarchy: &ClassHierarchy,
     ) -> InferredType {
         let Some(declared) = method.return_type.as_ref() else {
             return ty.clone();
         };
-        let (expected, _) = type_resolver::resolve_type_annotation_with_alias_deps(
+        let (expected, _) = type_resolver::resolve_type_annotation_with_alias_deps_in(
             declared,
             &type_resolver::SubstitutionMap::new(),
             None,
             self.alias_registry.as_deref(),
+            Some(hierarchy),
         );
         if let Some((declared_success, _)) = Self::result_type_args(&expected) {
             return Self::with_result_success(ty, declared_success.clone());
@@ -477,7 +484,8 @@ impl TypeChecker {
                 )
             }),
             InferredType::Never => false,
-            InferredType::Meta { .. }
+            InferredType::TypeVar { .. }
+            | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. }
             | InferredType::Dynamic(_)
             | InferredType::Negation { .. }

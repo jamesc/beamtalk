@@ -48,6 +48,7 @@ impl InferredType {
         for m in members {
             match m {
                 Self::Known { provenance, .. }
+                | Self::TypeVar { provenance, .. }
                 | Self::Meta { provenance, .. }
                 | Self::ProtocolMeta { provenance, .. }
                 | Self::Negation { provenance, .. }
@@ -80,7 +81,8 @@ impl InferredType {
                         best_provenance = provenance.clone();
                     }
                     for inner_m in inner {
-                        if let Self::Known { provenance: p, .. } = inner_m
+                        if let Self::Known { provenance: p, .. }
+                        | Self::TypeVar { provenance: p, .. } = inner_m
                             && matches!(best_provenance, TypeProvenance::Inferred(_))
                                 && Self::provenance_wins_union_default(p)
                             {

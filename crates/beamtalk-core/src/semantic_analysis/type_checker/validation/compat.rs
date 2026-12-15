@@ -36,6 +36,17 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// Whether the bare *text* `name`, as the string rules below receive it, is a
+/// type variable. The string rules have no structured type to match, so they
+/// ask the resolver, the one place that decides (BT-6314). Deleted with the
+/// string rules (ADR 0161 step 5).
+fn text_names_type_var(name: &str, hierarchy: &ClassHierarchy) -> bool {
+    matches!(
+        type_resolver::resolve_bare_declared_name(name, hierarchy),
+        InferredType::TypeVar { .. }
+    )
+}
+
 impl TypeChecker {
     /// Check if `actual` type is compatible with `expected` type.
     ///
@@ -111,13 +122,13 @@ impl TypeChecker {
         // must not fail just because it's unresolved.
         if is_symbol_singleton_name(expected) && !expected.contains('|') {
             return actual == expected
-                || super::super::is_type_var_placeholder(actual, hierarchy)
+                || text_names_type_var(actual, hierarchy)
                 || WellKnownClass::from_str(actual) == Some(WellKnownClass::Dynamic);
         }
         if is_symbol_singleton_name(actual) && !actual.contains('|') {
             // Singletons are subtypes of Symbol — check if expected is Symbol
             // or an ancestor of Symbol in the class hierarchy.
-            if super::super::is_type_var_placeholder(expected, hierarchy) {
+            if text_names_type_var(expected, hierarchy) {
                 return true;
             }
             let symbol: EcoString = "Symbol".into();
@@ -234,7 +245,7 @@ impl TypeChecker {
     fn declared_type_is_opaque(ty: &DeclaredType, hierarchy: &ClassHierarchy) -> bool {
         match ty {
             DeclaredType::Simple(name) => {
-                super::super::is_type_var_placeholder(name, hierarchy)
+                text_names_type_var(name, hierarchy)
                     || WellKnownClass::from_str(name) == Some(WellKnownClass::Dynamic)
                     || hierarchy.is_protocol_class(name)
             }
@@ -304,9 +315,7 @@ impl TypeChecker {
         actual_args.iter().zip(expected_args.iter()).all(|(a, e)| {
             // Generic placeholders (T, E, K, V) are symbolic — treat as
             // compatible, with the same predicate `type_args_compatible` uses.
-            if super::super::is_type_var_placeholder(a, hierarchy)
-                || super::super::is_type_var_placeholder(e, hierarchy)
-            {
+            if text_names_type_var(a, hierarchy) || text_names_type_var(e, hierarchy) {
                 return true;
             }
             Self::is_type_compatible(&a.as_str().into(), &e.as_str().into(), hierarchy)
@@ -349,7 +358,10 @@ impl TypeChecker {
             // member (nested Dynamic/Union/Never/etc.) means we can't reason
             // about the union precisely, so stay permissive for the whole
             // thing rather than risk a false positive.
-            if members.iter().any(|m| m.as_known().is_none()) {
+            if members
+                .iter()
+                .any(|m| !matches!(m, InferredType::Known { .. } | InferredType::TypeVar { .. }))
+            {
                 return true;
             }
             return members
@@ -371,11 +383,6 @@ impl TypeChecker {
         else {
             return true; // Dynamic / Never on either side — skip
         };
-        if super::super::is_type_var_placeholder(exp_name, hierarchy)
-            || super::super::is_type_var_placeholder(act_name, hierarchy)
-        {
-            return true;
-        }
         if !Self::is_type_compatible(act_name, exp_name, hierarchy) {
             return false;
         }
@@ -472,7 +479,7 @@ impl TypeChecker {
     ) -> bool {
         if let Some(declared_base) = part.strip_suffix(" class") {
             let declared_base = declared_base.trim();
-            if super::super::is_type_var_placeholder(declared_base, hierarchy) {
+            if text_names_type_var(declared_base, hierarchy) {
                 return true;
             }
             if let Some(registry) =
@@ -518,7 +525,7 @@ impl TypeChecker {
         }
         // A type-parameter part (`T | Nil`, `T class`) cannot be judged until the
         // class is instantiated: accept, as `is_type_compatible` does.
-        if super::super::is_type_var_placeholder(part, hierarchy) {
+        if text_names_type_var(part, hierarchy) {
             return true;
         }
         let part: EcoString = if union {
@@ -1283,6 +1290,8 @@ impl TypeChecker {
         let fits_any = Self::fits_any_slot(value, hierarchy);
         match resolved {
             InferredType::Never => Some(fits_any),
+            // Any value fits an unbound type variable.
+            InferredType::TypeVar { .. } => Some(true),
             InferredType::Known { class_name, .. }
                 if !Self::names_protocol(class_name, hierarchy, protocol_registry) =>
             {
@@ -1306,10 +1315,9 @@ impl TypeChecker {
     /// a member. Like the nominal rules, these are never rejected.
     fn fits_any_slot(value: &InferredType, hierarchy: &ClassHierarchy) -> bool {
         let unjudged = |v: &InferredType| match v {
-            InferredType::Dynamic(_) => true,
+            InferredType::Dynamic(_) | InferredType::TypeVar { .. } => true,
             InferredType::Known { class_name, .. } => {
-                super::super::is_type_var_placeholder(class_name, hierarchy)
-                    || (!hierarchy.has_class(class_name) && !is_symbol_singleton_name(class_name))
+                !hierarchy.has_class(class_name) && !is_symbol_singleton_name(class_name)
             }
             _ => false,
         };
@@ -1532,7 +1540,8 @@ impl TypeChecker {
                 // skipped — a bound is a single protocol name, and checking
                 // it against one member of the intersection risks a false
                 // positive when a *different* member is the one that conforms.
-                InferredType::Meta { .. }
+                InferredType::TypeVar { .. }
+                | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
                 | InferredType::Dynamic(_)
                 | InferredType::Never

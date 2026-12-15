@@ -1590,6 +1590,7 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn stash_return_position_block_pushdown(
         &mut self,
         method: &crate::ast::MethodDefinition,
+        hierarchy: &ClassHierarchy,
     ) {
         use crate::ast::TypeAnnotation;
         let Some(ann) = &method.return_type else {
@@ -1607,6 +1608,7 @@ impl TypeChecker {
         let expected = type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
             &mut self.referenced_aliases,
+            Some(hierarchy),
         )
         .resolve_type_annotation(
             ann,

@@ -176,6 +176,7 @@ impl TypeChecker {
         backing_module: &str,
         method: &crate::ast::MethodDefinition,
         is_class_method: bool,
+        hierarchy: &ClassHierarchy,
     ) {
         if !method.is_self_delegate() || crate::ast::is_beamtalk_erlang_module(backing_module) {
             return;
@@ -184,6 +185,7 @@ impl TypeChecker {
         let mut ctx = crate::semantic_analysis::type_checker::type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
             &mut self.referenced_aliases,
+            Some(hierarchy),
         );
         Self::set_param_types(
             &mut env,

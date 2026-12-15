@@ -5,7 +5,6 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
-use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::Span;
 use ecow::{EcoString, eco_format};
 
@@ -226,6 +225,20 @@ pub enum InferredType {
         /// Where this type came from.
         provenance: TypeProvenance,
     },
+    /// An unresolved type variable (`T`, `E`, `K`, `V`): a class type
+    /// parameter that no substitution has bound (ADR 0161, BT-6314).
+    ///
+    /// A *dedicated variant* rather than a `Known` whose name happens to look
+    /// like a type parameter: the producer decides once, at the boundary,
+    /// whether a bare single-capital name is a type variable or a user class
+    /// (`Object subclass: E`), so no rule ever asks the hierarchy "is this
+    /// name a class?" at decision time.
+    TypeVar {
+        /// The variable's name (`T`).
+        name: EcoString,
+        /// Where this type variable came from.
+        provenance: TypeProvenance,
+    },
     /// A union of known types (e.g., `String | UndefinedObject`).
     ///
     /// Members are full `InferredType` values, preserving generic type args
@@ -422,6 +435,7 @@ impl PartialEq for InferredType {
                     ..
                 },
             ) => a == b && ta == tb,
+            (Self::TypeVar { name: a, .. }, Self::TypeVar { name: b, .. }) => a == b,
             (Self::Union { members: a, .. }, Self::Union { members: b, .. }) => {
                 a.len() == b.len() && a.iter().all(|m| b.contains(m))
             }
@@ -483,6 +497,15 @@ impl InferredType {
         Self::Known {
             class_name: class_name.into(),
             type_args: vec![],
+            provenance: TypeProvenance::Inferred(Span::default()),
+        }
+    }
+
+    /// Creates a [`TypeVar`](InferredType::TypeVar) with `Inferred` provenance.
+    #[must_use]
+    pub fn type_var(name: impl Into<EcoString>) -> Self {
+        Self::TypeVar {
+            name: name.into(),
             provenance: TypeProvenance::Inferred(Span::default()),
         }
     }
@@ -643,6 +666,8 @@ impl InferredType {
             // instance of `C`. Use [`as_meta`](Self::as_meta) instead.
             Self::Meta { .. }
             | Self::ProtocolMeta { .. }
+            // A type variable is not a class (BT-6314).
+            | Self::TypeVar { .. }
             | Self::Dynamic(_)
             | Self::Union { .. }
             | Self::Never
@@ -666,6 +691,7 @@ impl InferredType {
     pub(crate) fn provenance(&self) -> Option<TypeProvenance> {
         match self {
             Self::Known { provenance, .. }
+            | Self::TypeVar { provenance, .. }
             | Self::Union { provenance, .. }
             | Self::Meta { provenance, .. }
             | Self::ProtocolMeta { provenance, .. }
@@ -757,6 +783,10 @@ impl InferredType {
             } => Self::Known {
                 class_name,
                 type_args,
+                provenance: aliased,
+            },
+            Self::TypeVar { name, .. } => Self::TypeVar {
+                name,
                 provenance: aliased,
             },
             Self::Union { members, .. } => Self::Union {
@@ -935,6 +965,7 @@ impl InferredType {
                     EcoString::from(format!("{}({})", rendered_name, args.join(", ")))
                 }
             }
+            Self::TypeVar { name, .. } => name.clone(),
             Self::Union { members, .. } => {
                 let mut result = EcoString::new();
                 for (i, m) in members.iter().enumerate() {
@@ -1028,19 +1059,6 @@ impl InferredType {
 pub(in crate::semantic_analysis) fn is_generic_type_param(name: &str) -> bool {
     let bytes = name.as_bytes();
     bytes.len() == 1 && bytes[0].is_ascii_uppercase()
-}
-
-/// `true` when `name` is a bare type-variable placeholder (`E`, `T`, `V`):
-/// shaped like a generic type param ([`is_generic_type_param`]) and *not* a
-/// real class in the hierarchy. A user class that happens to be named with a
-/// single uppercase letter is a class, judged nominally like any other. The
-/// one rule every "is this an unresolved type variable?" check shares
-/// (BT-4233).
-pub(in crate::semantic_analysis) fn is_type_var_placeholder(
-    name: &str,
-    hierarchy: &ClassHierarchy,
-) -> bool {
-    is_generic_type_param(name) && !hierarchy.has_class(name)
 }
 
 #[cfg(test)]

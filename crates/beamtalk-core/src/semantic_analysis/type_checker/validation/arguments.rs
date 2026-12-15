@@ -575,7 +575,9 @@ impl TypeChecker {
                 // "parameter declared `P1 & P2`" conformance check.
                 // A shape argument was replaced by the `Dictionary` stand-in
                 // above, so it is unreachable here.
-                InferredType::Dynamic(_)
+                // An unbound type variable accepts any argument (BT-6314).
+                InferredType::TypeVar { .. }
+                | InferredType::Dynamic(_)
                 | InferredType::Never
                 | InferredType::Negation { .. }
                 | InferredType::Intersection { .. }
@@ -696,14 +698,14 @@ impl TypeChecker {
                     InferredType::Union { members, .. } => {
                         Self::union_accepts(arg_ty, members, hierarchy, protocol_registry)
                     }
-                    resolved @ (InferredType::Known { .. } | InferredType::Intersection { .. }) => {
-                        Self::union_accepts(
-                            arg_ty,
-                            std::slice::from_ref(resolved),
-                            hierarchy,
-                            protocol_registry,
-                        )
-                    }
+                    resolved @ (InferredType::Known { .. }
+                    | InferredType::TypeVar { .. }
+                    | InferredType::Intersection { .. }) => Self::union_accepts(
+                        arg_ty,
+                        std::slice::from_ref(resolved),
+                        hierarchy,
+                        protocol_registry,
+                    ),
                     _ => None,
                 }
             } else {
@@ -1029,35 +1031,22 @@ impl TypeChecker {
             );
         if !instance_compat && !class_literal_compat {
             let param_pos = i + 1;
-            // Use hint severity for generic type params (likely false positive)
-            let is_generic = super::super::is_type_var_placeholder(actual_ty, hierarchy);
             // Render `UndefinedObject` as `Nil` in user-facing messages.
             let actual_display = InferredType::class_name_for_diagnostic(actual_ty.as_str());
             let expected_display = expected_display.clone();
-            let mut diag = if is_generic {
-                Diagnostic::hint(
-                                argument_type_message(param_pos, &selector, &class_name, &expected_display, &actual_display),
-                                span,
-                            )
-                            .with_hint(format!(
-                                "This is likely a false positive — `{actual_display}` is a generic type parameter that may be {expected_display} at runtime. \
-                                 Use `@expect type` to suppress"
-                            ))
-            } else {
-                Diagnostic::warning(
-                    argument_type_message(
-                        param_pos,
-                        &selector,
-                        &class_name,
-                        &expected_display,
-                        &actual_display,
-                    ),
-                    span,
-                )
-                .with_hint(format!(
-                    "Expected {expected_display} (or a subclass), got {actual_display}"
-                ))
-            };
+            let mut diag = Diagnostic::warning(
+                argument_type_message(
+                    param_pos,
+                    &selector,
+                    &class_name,
+                    &expected_display,
+                    &actual_display,
+                ),
+                span,
+            )
+            .with_hint(format!(
+                "Expected {expected_display} (or a subclass), got {actual_display}"
+            ));
             // Attach origin note if available
             diag = Self::with_arg_origin_note(diag, site);
             self.diagnostics
@@ -1281,12 +1270,13 @@ impl TypeChecker {
                 .flat_map(|info| info.type_params.iter().cloned())
                 .map(|param| (param, InferredType::Dynamic(DynamicReason::Unknown)))
                 .collect();
-        let (resolved, alias_deps) = type_resolver::resolve_declared_type_with_alias_deps(
+        let (resolved, alias_deps) = type_resolver::resolve_declared_type_in_with_alias_deps(
             expected_declared,
             &class_type_params,
             self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             super::super::TypeStringContext::Declared,
+            Some(hierarchy),
         );
         self.referenced_aliases.extend(alias_deps);
         let list_element = |ty: &InferredType| match ty {
@@ -1325,17 +1315,10 @@ impl TypeChecker {
     /// conformance (BT-4482).
     fn element_type_is_unjudged(ty: &InferredType, hierarchy: &ClassHierarchy) -> bool {
         match ty {
-            InferredType::Dynamic(_) => true,
-            InferredType::Known {
-                class_name,
-                type_args,
-                ..
-            } => {
-                super::super::is_type_var_placeholder(class_name, hierarchy)
-                    || type_args
-                        .iter()
-                        .any(|arg| Self::element_type_is_unjudged(arg, hierarchy))
-            }
+            InferredType::Dynamic(_) | InferredType::TypeVar { .. } => true,
+            InferredType::Known { type_args, .. } => type_args
+                .iter()
+                .any(|arg| Self::element_type_is_unjudged(arg, hierarchy)),
             InferredType::Union { members, .. } => members
                 .iter()
                 .any(|member| Self::element_type_is_unjudged(member, hierarchy)),
@@ -1467,17 +1450,24 @@ impl TypeChecker {
         &mut self,
         receiver_ty: &EcoString,
         operator: &str,
-        arg_ty: &EcoString,
+        arg: &InferredType,
         span: Span,
         hierarchy: &ClassHierarchy,
         arg_origin: Option<&(EcoString, Option<Span>)>,
     ) -> bool {
+        // A `Known` class, or an unbound type variable (hint severity: the
+        // variable may be the right type at runtime). Anything else has no
+        // bespoke operand check.
+        let (arg_ty, is_generic) = match arg {
+            InferredType::Known { class_name, .. } => (class_name, false),
+            InferredType::TypeVar { name, .. } => (name, true),
+            _ => return false,
+        };
         let is_numeric = |ty: &str| hierarchy.is_numeric_type(ty);
         let is_arithmetic = matches!(operator, "+" | "-" | "*" | "/");
         let is_comparison = matches!(operator, "<" | ">" | "<=" | ">=");
         let is_concat = operator == "++"
             && WellKnownClass::from_str(receiver_ty) == Some(WellKnownClass::String);
-        let is_generic = super::super::is_type_var_placeholder(arg_ty, hierarchy);
         // Render `UndefinedObject` as `Nil` in user-facing messages.
         let arg_display = InferredType::class_name_for_diagnostic(arg_ty.as_str());
         let receiver_display = InferredType::class_name_for_diagnostic(receiver_ty.as_str());

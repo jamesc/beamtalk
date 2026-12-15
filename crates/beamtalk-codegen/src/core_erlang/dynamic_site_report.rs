@@ -62,7 +62,9 @@ fn describe_type(ty: Option<&InferredType>, kind: Option<ClassKind>) -> String {
         return "untyped (no recorded type)".to_string();
     };
     let shape = match ty {
-        InferredType::Known { provenance, .. } => {
+        // Reported as it was when a type variable was a `Known` of a class
+        // the hierarchy does not know (BT-6314).
+        InferredType::Known { provenance, .. } | InferredType::TypeVar { provenance, .. } => {
             let kind = kind.map_or("unknown class", |kind| match kind {
                 ClassKind::Object => "Object",
                 ClassKind::Actor => "Actor",
