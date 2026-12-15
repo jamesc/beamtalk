@@ -46,23 +46,18 @@ sealed typed Object subclass: SelectorAudit
   ///   (instance- and class-side), unioned with every selector a registered
   ///   protocol requires (`protocolRequiredSelectors`, BT-6196) and the
   ///   documented `runtimeProvidedSelectors`.
-  /// - The sent sites come from `all_sends_bt` — one indexed row per send,
+  /// - The sent sites come from `beamtalk_xref:allSends/0` — one indexed row per send,
   ///   carrying the sent selector, the containing method's owner / side /
   ///   selector / line, and the receiver tag. Sends whose selector is in the
   ///   defined set are dropped; the rest are grouped by selector into the
   ///   result, sites resolved to `#{#class, #selector, #line}` records.
   ///
-  /// **Miss policy** (mirrors `sendersOf:` / `selectorsMatching:`). The index
-  /// is authoritative for loaded classes, but a miss must never become a wrong
-  /// answer:
-  /// - Indexed rows whose owning class is no longer loaded are dropped silently
-  ///   (stale), runtime-side.
-  /// - A class the registry reports as loaded but that is absent from the index
-  ///   falls back to the legacy source-scan (`collectAllSendsIn:excluding:into:`
-  ///   for sends, `methods` / `class methods` for defines) for that class only,
-  ///   and the runtime logs one `xref_miss` warning. The partition is computed
-  ///   runtime-side by `beamtalk_xref:all_sends_bt/0`; the defined rows come
-  ///   from `beamtalk_xref:definedSelectors/0`.
+  /// **Liveness.** The index is authoritative for loaded classes. A row whose
+  /// owner class was removed between the index read and the end of the query
+  /// (`removeFromSystem` racing the audit) is dropped here, in Beamtalk: each
+  /// distinct owner is resolved once through `Beamtalk classNamed:` and rows
+  /// whose owner is `nil` are discarded (`liveRowsOf:`). There is no source-scan
+  /// fallback: a loaded class the index misses is simply not audited.
   ///
   /// ## Exclusions (and their limits)
   ///
@@ -93,7 +88,8 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// ## Performance
   ///
-  /// Two sub-millisecond ETS reads (`definedSelectors` + `all_sends_bt`),
+  /// Two ETS reads (`definedSelectors` + `allSends`) plus one
+  /// `Beamtalk classNamed:` per distinct owner (`liveRowsOf:`),
   /// in place of the former per-call AST walk over every method source (same
   /// migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
@@ -109,29 +105,14 @@ sealed typed Object subclass: SelectorAudit
   ///   // => #(#{#selector => #printOnStream:, #sites => #(#{#class => Foo, #selector => #bar, #line => 3})})
   /// ```
   class unimplementedSelectors -> List(Dictionary) =>
-    // ADR 0087: the runtime applies the miss policy and hands back the indexed
-    // defined-selector rows / send sites (stale rows already dropped) plus the
-    // loaded-but-unindexed classes that still need a source scan.
-    definedRows := SystemNavigation xrefDefinedSelectors
-    sendsPartition := self xrefAllSends
-    sendRows := sendsPartition at: #indexed
-    // A loaded-but-unindexed class needs BOTH its defined selectors gathered
-    // AND its sends source-scanned; the defined-selector read has no miss
-    // partition, so the sends partition's fallback classes are the whole set.
-    fallbackClasses := sendsPartition at: #fallback_classes
-    fallbackScope := SystemNavigation classesNamed: fallbackClasses
-    // Defined set = indexed defines + fallback-class defines + the documented
+    // ADR 0087: the index is read once for the defined selectors and once for
+    // every send. Rows whose owner was removed since are dropped here (D13).
+    definedRows := self liveRowsOf: SystemNavigation xrefDefinedSelectors
+    sendRows := self liveRowsOf: self xrefAllSends
+    // Defined set = indexed defines + protocol-required + the documented
     // runtime-provided selectors.
     indexedDefined := self definedSetFromIndex: definedRows into: Set new
-    withFallbackDefined := SystemNavigation
-      liveClassesIn: fallbackScope
-      inject: indexedDefined
-      into: [:acc :cls |
-        (cls methods ++ cls class methods) inject: acc into: [:innerAcc :sel |
-          innerAcc add: sel
-        ]
-      ]
-    withProtocolDefined := self protocolRequiredSelectors inject: withFallbackDefined into: [:acc :sel |
+    withProtocolDefined := self protocolRequiredSelectors inject: indexedDefined into: [:acc :sel |
       acc add: sel
     ]
     excludedSet := self runtimeProvidedSelectors inject: withProtocolDefined into: [:acc :sel |
@@ -139,39 +120,42 @@ sealed typed Object subclass: SelectorAudit
     ]
     // The coarse DNU heuristic suppresses `self`/`super` sends in a class that
     // defines `doesNotUnderstand:args:`. Build the set of scope keys (owner +
-    // side) that handle DNU from the SAME defined-selector rows, so the indexed
-    // send walk can replay the per-scope `handlesDnu` decision without re-probing.
-    dnuScopes := self
-      dnuHandlerScopesFrom: definedRows
-      fallback: fallbackScope
-      into: Set new
-    // Group indexed send sites by their sent selector, applying the FFI / DNU /
-    // defined exclusions exactly as the source-scan path does.
+    // side) that handle DNU from the SAME defined-selector rows, so the send
+    // walk can replay the per-scope `handlesDnu` decision without re-probing.
+    dnuScopes := self dnuHandlerScopesFrom: definedRows into: Set new
+    // Group send sites by their sent selector, applying the FFI / DNU /
+    // defined exclusions.
     grouped := self
       groupIndexedSends: sendRows
       excluding: excludedSet
       dnuScopes: dnuScopes
       into: Dictionary new
-    // Miss-policy fallback: source-scan only the loaded-but-unindexed classes,
-    // both sides, as the legacy walk did.
-    groupedWithFallback := SystemNavigation
-      liveClassesIn: fallbackScope
-      inject: grouped
-      into: [:acc :cls |
-        withInstance := self
-          collectAllSendsIn: cls
-          excluding: excludedSet
-          into: acc
-        self
-          collectAllSendsIn: cls class
-          excluding: excludedSet
-          into: withInstance
+    grouped keys inject: List new into: [:acc :sel |
+      acc add: #{#selector => sel, #sites => (grouped at: sel)}
+    ]
+
+  /// Drop every audit row whose owner class has been removed since the index
+  /// was read (D13). Each distinct `#owner` is resolved once through
+  /// `Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of
+  /// its rows are discarded. Row order is preserved.
+  ///
+  /// This is the audits' own liveness guard. The runtime readers still apply a
+  /// loaded-class filter until step 2d of
+  /// `docs/development/system-navigation-native-wrappers.md`; this check does
+  /// not rely on it. The readers (`beamtalk_xref:allSends/0`,
+  /// `beamtalk_xref:definedSelectors/0`) answer rows for the classes loaded
+  /// when they ran, and a class can be removed after that. For send rows,
+  /// `groupIndexedSends:` also drops an owner that no longer resolves.
+  class liveRowsOf: rows :: List(Dictionary) -> List(Dictionary) =>
+    liveness := rows
+      inject: Dictionary new
+      into: [:acc :row |
+        owner := row at: #owner
+        (acc includesKey: owner) ifTrue: [
+          acc
+        ] ifFalse: [acc at: owner put: (Beamtalk classNamed: owner) notNil]
       ]
-    groupedWithFallback keys
-      inject: List new
-      into: [:acc :sel |
-        acc add: #{#selector => sel, #sites => (groupedWithFallback at: sel)}
-      ]
+    rows select: [:row | liveness at: (row at: #owner)]
 
   /// Add each indexed `definedSelectors` row's `#selector` Symbol to the Set
   /// `result`. Returns the (possibly extended) Set. The explicit `-> Set(Symbol)`
@@ -189,14 +173,11 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// The handler set is read from the SAME indexed `definedSelectors` rows
   /// the defined set comes from (a row whose `#selector` is
-  /// `doesNotUnderstand:args:` marks its `owner`/`class_side` scope), then
-  /// extended with the loaded-but-unindexed fallback scopes probed directly via
-  /// `methods includes:` (mirroring the legacy per-scope check). Keying on
-  /// owner + side keeps the side-specific semantics of the source-scan path:
-  /// instance-side DNU suppresses instance-side sends, class-side DNU suppresses
-  /// class-side sends.
-  class dnuHandlerScopesFrom: definedRows :: List(Dictionary) fallback: fallbackScope :: List(Behaviour) into: result :: Set(String) -> Set(String) =>
-    fromIndex := definedRows
+  /// `doesNotUnderstand:args:` marks its `owner`/`class_side` scope). Keying on
+  /// owner + side keeps the side-specific semantics: instance-side DNU
+  /// suppresses instance-side sends, class-side DNU suppresses class-side sends.
+  class dnuHandlerScopesFrom: definedRows :: List(Dictionary) into: result :: Set(String) -> Set(String) =>
+    definedRows
       inject: result
       into: [:acc :row |
         (row at: #selector) == #doesNotUnderstand:args:
@@ -205,33 +186,16 @@ sealed typed Object subclass: SelectorAudit
           ]
           ifFalse: [acc]
       ]
-    SystemNavigation
-      liveClassesIn: fallbackScope
-      inject: fromIndex
-      into: [:acc :cls |
-        withInstance := (cls methods includes: #doesNotUnderstand:args:) ifTrue: [
-          acc add: (self dnuScopeKeyFor: cls)
-        ] ifFalse: [acc]
-        (cls class methods includes: #doesNotUnderstand:args:) ifTrue: [
-          withInstance add: (self dnuScopeKeyFor: cls class)
-        ] ifFalse: [withInstance]
-      ]
 
   /// The DNU-scope key for an xref owner-tag / class-side pair: the owner name
   /// String for an instance-side scope, suffixed with `" class"` for a
-  /// class-side scope. Matches `dnuScopeKeyFor:` so an indexed scope and a
-  /// `Behaviour` scope for the same class+side produce the same key.
+  /// class-side scope. The same key
+  /// `dnuHandlerScopesFrom:into:` records for a DNU-handling scope.
   class dnuScopeKeyForOwner: ownerTag :: Symbol classSide: isClassSide :: Boolean -> String =>
     base := ownerTag asString
     isClassSide ifTrue: [base ++ " class"] ifFalse: [base]
 
-  /// The DNU-scope key for a `Behaviour` scope: its `name` String, which already
-  /// carries the `" class"` suffix for a metaclass (so `Counter class name` is
-  /// `"Counter class"`). The fallback-scope counterpart of
-  /// `dnuScopeKeyForOwner:classSide:`.
-  class dnuScopeKeyFor: aScope :: Behaviour -> String => aScope name asString
-
-  /// Group indexed send rows (`beamtalk_xref:all_sends_bt/0`) by their sent
+  /// Group indexed send rows (`beamtalk_xref:allSends/0`) by their sent
   /// selector into `result` (`selector -> [sites]`), dropping any send that is
   /// excluded. Returns the (possibly extended) Dictionary.
   ///
@@ -241,8 +205,7 @@ sealed typed Object subclass: SelectorAudit
   /// `#line` (positive Integer), and `#recv` (the receiver tag `#self` / `#super`
   /// / `#erlang_ffi` / `#other`). A send is dropped when its `#sent` selector is
   /// in `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU
-  /// and `#recv` is `#self` / `#super` — the same three exclusions `recordSend:…`
-  /// applies on the source-scan path. A send whose owner no longer resolves
+  /// and `#recv` is `#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer resolves
   /// (class removed since the rows were read) is dropped too (BT-4111).
   class groupIndexedSends: sendRows :: List(Dictionary) excluding: excluded :: Set(Symbol) dnuScopes: dnuScopes :: Set(String) into: result :: Dictionary -> Dictionary =>
     sendRows
@@ -305,96 +268,6 @@ sealed typed Object subclass: SelectorAudit
   /// runtime mechanism that provides them.)
   class runtimeProvidedSelectors -> List(Symbol) => #()
 
-  /// Append unimplemented-send sites found in any method of `aScope` (a class
-  /// or metaclass) to the grouping Dictionary `result`, dropping any send whose
-  /// selector is in `excluded`. Returns the (possibly extended) Dictionary.
-  ///
-  /// Internal helper for `unimplementedSelectors`. Mirrors
-  /// `collectSendersFor:in:into:` but threads a grouping Dictionary
-  /// (`selector -> [sites]`) instead of a flat List, and asks the compiler for
-  /// EVERY send (`allSendsIn:`) rather than one selector's senders.
-  ///
-  /// Guards the `>>` send with `respondsTo:` so a scope for which `>>` is not
-  /// yet supported is skipped rather than aborting the whole walk.
-  class collectAllSendsIn: aScope :: Behaviour excluding: excluded :: Set(Symbol) into: result :: Dictionary -> Dictionary =>
-    // The DNU override selector is `doesNotUnderstand:args:` (selector + args),
-    // matching the stdlib protocol (ProtoObject, Erlang, ErlangModule,
-    // TimeoutProxy). A class that defines it can interpret arbitrary selectors.
-    // Use `methods includes:` rather than `includesSelector:` so the membership
-    // test runs against the same locally-defined method list this walk iterates.
-    handlesDnu := aScope methods includes: #doesNotUnderstand:args:
-    aScope methods
-      inject: result
-      into: [:acc :methodSel |
-        method := (aScope respondsTo: #'>>') ifTrue: [
-          aScope >> methodSel
-        ] ifFalse: [nil]
-        method isNil
-          ifTrue: [acc]
-          ifFalse: [
-            self
-              appendAllSendsIn: method source
-              owner: aScope
-              methodSelector: methodSel
-              handlesDnu: handlesDnu
-              excluding: excluded
-              into: acc
-          ]
-      ]
-
-  /// Append one grouped site per unimplemented send found in `methodSource`.
-  ///
-  /// Internal helper for `collectAllSendsIn:excluding:into:`. Splits the
-  /// per-method FFI call out so the surrounding `inject:into:` body stays a
-  /// single expression — same shape as
-  /// `appendSendersIn:selector:class:methodSelector:into:`.
-  ///
-  /// For each send tuple `{sentSel, line, recv}` returned by `allSendsIn:`,
-  /// the send is recorded in the grouping Dictionary unless:
-  /// - `sentSel` is in `excluded` (already defined, or runtime-provided), or
-  /// - the owner defines `doesNotUnderstand:args:` and the receiver is `#self` /
-  ///   `#super` (the coarse DNU heuristic — see `unimplementedSelectors`).
-  class appendAllSendsIn: methodSource :: String owner: ownerClass :: Object methodSelector: methodSel :: Symbol handlesDnu: handlesDnu :: Boolean excluding: excluded :: Set(Symbol) into: result :: Dictionary -> Dictionary =>
-    sends := SystemNavigation allSendsIn: methodSource
-    sends
-      inject: result
-      into: [:acc :s |
-        {sentSel, line, recv} := s
-        self
-          recordSend: sentSel
-          line: line
-          recv: recv
-          owner: ownerClass
-          methodSelector: methodSel
-          handlesDnu: handlesDnu
-          excluding: excluded
-          into: acc
-      ]
-
-  /// Add a single send site to the grouping Dictionary, applying the defined /
-  /// runtime-provided and `doesNotUnderstand:args:` exclusions. Returns the
-  /// (possibly extended) Dictionary unchanged when the send is excluded.
-  ///
-  /// Internal helper for `appendAllSendsIn:...`. Splitting the per-send
-  /// decision out keeps the surrounding `inject:into:` body a single
-  /// expression.
-  class recordSend: sentSel :: Symbol line: line :: Integer recv: recv :: Symbol owner: ownerClass :: Object methodSelector: methodSel :: Symbol handlesDnu: handlesDnu :: Boolean excluding: excluded :: Set(Symbol) into: result :: Dictionary -> Dictionary =>
-    // Erlang FFI sends (`Erlang module …` / `(Erlang module) selector: …`) are
-    // Erlang function calls routed through `ErlangModule`'s `doesNotUnderstand:`,
-    // not Beamtalk message sends — neither the module name nor the FFI function
-    // name is a Beamtalk method, so they must never be flagged.
-    skipForFfi := recv == #erlang_ffi
-    // Coarse DNU heuristic: a class defining `doesNotUnderstand:` may legitimately
-    // receive arbitrary selectors via `self`/`super` (see `unimplementedSelectors`).
-    skipForDnu := handlesDnu and: [(recv == #self) or: [recv == #super]]
-    ((excluded includes: sentSel) or: [skipForFfi or: [skipForDnu]])
-      ifTrue: [result]
-      ifFalse: [
-        site := #{#class => ownerClass, #selector => methodSel, #line => line}
-        existing := result at: sentSel ifAbsent: [List new]
-        result at: sentSel put: (existing add: site)
-      ]
-
   // ===== Unused Selectors (dead-method finder, ADR 0087 / BT-2303) =====
 
   /// Return a List of dead-method *candidates* — selectors that are DEFINED on
@@ -420,11 +293,9 @@ sealed typed Object subclass: SelectorAudit
   /// ## Index-backed design (ADR 0087, BT-2303)
   ///
   /// Computes `allDefinedSelectors − allSentSelectors`. The sent set is read
-  /// from the runtime-maintained xref index via
-  /// `beamtalk_xref:all_sent_selectors_bt/0` (the distinct set of selectors sent
-  /// somewhere, Erlang-FFI sends already excluded runtime-side) rather than
-  /// re-parsed, unioned with the loaded-but-unindexed fallback classes'
-  /// source-scanned sends. The defined
+  /// from the runtime-maintained xref index via `beamtalk_xref:allSentSelectors/0`
+  /// (the distinct set of selectors sent somewhere, Erlang-FFI sends already
+  /// excluded runtime-side) rather than re-parsed. The defined
   /// candidates are built by walking `cls methods` (instance-side, owner `cls`)
   /// and `cls class methods` (class-side, owner `cls class`) over the live class
   /// registry — a reflective method-dictionary read, NOT a source re-parse — so
@@ -432,12 +303,9 @@ sealed typed Object subclass: SelectorAudit
   /// A candidate survives into the result only if its selector is absent from
   /// the sent set and survives every exclusion below.
   ///
-  /// **Miss policy** (mirrors `sendersOf:`). Indexed sent-selector rows whose
-  /// owning class is no longer loaded are dropped silently (stale), runtime-side;
-  /// a class the registry reports as loaded but absent from the index has its
-  /// sends source-scanned (`collectSentSelectorsIn:into:`) for that class only,
-  /// and the runtime logs one `xref_miss` warning. The partition is computed
-  /// runtime-side by `beamtalk_xref:all_sent_selectors_bt/0`.
+  /// There is no source-scan fallback: a loaded class the index misses
+  /// contributes no sends. Candidates come from the live class walk, so a class
+  /// removed mid-query is never reported.
   ///
   /// ## Exclusions (and their limits)
   ///
@@ -474,7 +342,8 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// ## Performance
   ///
-  /// One sub-millisecond ETS read (`all_sent_selectors_bt`) for the sent set
+  /// One ETS read (`allSentSelectors`) for the sent set (it has no owner column,
+  /// so a class removed mid-query is dropped by the live class walk, not by `liveRowsOf:`)
   /// plus the reflective defined-candidate walk, in place of the former per-call AST walk over every method source
   /// (same migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
@@ -490,22 +359,9 @@ sealed typed Object subclass: SelectorAudit
   /// ```
   class unusedSelectors -> List(Dictionary) =>
     classList := SystemNavigation allClasses
-    // ADR 0087: the runtime applies the miss policy and hands back the indexed
-    // sent selectors (stale rows + Erlang-FFI sends already dropped) plus the
-    // loaded-but-unindexed classes that still need a source scan for their sends.
-    sentPartition := self xrefAllSentSelectors
-    indexedSent := sentPartition at: #indexed
-    fallbackClasses := sentPartition at: #fallback_classes
-    sentSet := self sentSetFromIndex: indexedSent into: Set new
-    // Miss-policy fallback: source-scan sends only from the loaded-but-unindexed
-    // classes, both sides, exactly as the legacy walk did.
-    fullSentSet := SystemNavigation
-      liveClassesIn: (SystemNavigation classesNamed: fallbackClasses)
-      inject: sentSet
-      into: [:acc :cls |
-        withInstance := self collectSentSelectorsIn: cls into: acc
-        self collectSentSelectorsIn: cls class into: withInstance
-      ]
+    // ADR 0087: the index hands back the distinct sent selectors (Erlang-FFI
+    // sends and stale rows already dropped).
+    fullSentSet := self sentSetFromIndex: self xrefAllSentSelectors into: Set new
     excluded := self runtimeCalledSelectors inject: Set new into: [:acc :sel |
       acc add: sel
     ]
@@ -527,9 +383,9 @@ sealed typed Object subclass: SelectorAudit
           into: withInstance
       ]
 
-  /// Add each indexed `all_sent_selectors_bt` selector Symbol to the Set
+  /// Add each indexed `allSentSelectors` selector Symbol to the Set
   /// `result`. Returns the (possibly extended) Set. Each indexed element is
-  /// `Dynamic` (it comes through the FFI partition map), so the explicit
+  /// `Dynamic` (it comes through the FFI), so the explicit
   /// `-> Set(Symbol)` return anchors element-type inference for the sent-set
   /// accumulator (mirrors `definedSetFromIndex:into:`), keeping `acc` strongly
   /// typed rather than `Dynamic` (BT-2303).
@@ -572,53 +428,6 @@ sealed typed Object subclass: SelectorAudit
   ///   `secretSelectors` — class-side hooks the runtime queries on a class.
   class runtimeCalledSelectors -> List(Symbol) =>
     #(#initialize, #terminate:, #doesNotUnderstand:args:, #printString, #displayString, #inspect, #hash, #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts, #restartWindow, #childClass, #maxChildren, #childShutdown, #supervisionSpec, #equals:, #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors)
-
-  /// Add every selector *sent* in any method of `aScope` (a class or metaclass)
-  /// to the Set `result`, EXCLUDING Erlang-FFI sends. Returns the (possibly
-  /// extended) Set.
-  ///
-  /// Internal helper for `unusedSelectors`. Mirrors `collectSendersFor:in:into:`
-  /// but accumulates into a Set and asks the compiler for EVERY send
-  /// (`allSendsIn:`) rather than one selector's senders. Splitting it out keeps
-  /// the surrounding `inject:into:` body a single expression.
-  ///
-  /// Guards the `>>` send with `respondsTo:` so a scope for which `>>` is not yet
-  /// supported is skipped rather than aborting the whole walk, and guards a `nil`
-  /// `method source` (a sourceless method, e.g. a primitive) so
-  /// `addSentSelectorsIn:` always receives a String.
-  class collectSentSelectorsIn: aScope :: Behaviour into: result :: Set(Symbol) -> Set(Symbol) =>
-    aScope methods
-      inject: result
-      into: [:acc :methodSel |
-        method := (aScope respondsTo: #'>>') ifTrue: [
-          aScope >> methodSel
-        ] ifFalse: [nil]
-        method isNil
-          ifTrue: [acc]
-          ifFalse: [
-            src := method source
-            src isNil ifTrue: [
-              acc
-            ] ifFalse: [self addSentSelectorsIn: src into: acc]
-          ]
-      ]
-
-  /// Add each non-FFI sent selector found in `methodSource` to the Set `result`.
-  /// Returns the (possibly extended) Set.
-  ///
-  /// Internal helper for `collectSentSelectorsIn:into:`. Splits the per-method
-  /// FFI call out so the surrounding `inject:into:` body stays a single
-  /// expression. For each send tuple `{selector, line, recv}` from `allSendsIn:`,
-  /// the selector is added unless the receiver kind is `#erlang_ffi` (an Erlang
-  /// call, not a Beamtalk send — see `unusedSelectors`).
-  class addSentSelectorsIn: methodSource :: String into: result :: Set(Symbol) -> Set(Symbol) =>
-    sends := SystemNavigation allSendsIn: methodSource
-    sends
-      inject: result
-      into: [:acc :s |
-        {sentSel, _, recv} := s
-        recv == #erlang_ffi ifTrue: [acc] ifFalse: [acc add: sentSel]
-      ]
 
   /// Append a `#{#class, #selector}` record for every locally-defined selector
   /// of `aScope` that is unused, recording `owner` as the reported `#class`.
@@ -709,10 +518,10 @@ sealed typed Object subclass: SelectorAudit
   // Thin `internal` seams over the xref index (`beamtalk_xref`); see
   // `SystemNavigation` for the rationale.
 
-  /// Indexed/fallback partition of every send site (ADR 0087).
-  class internal xrefAllSends -> Dictionary =>
-    (Erlang beamtalk_xref) all_sends_bt
+  /// Every send site in the index (`beamtalk_xref:allSends/0`, ADR 0087).
+  class internal xrefAllSends -> List(Dictionary) =>
+    (Erlang beamtalk_xref) allSends
 
-  /// Indexed/fallback partition of the distinct sent-selector set (ADR 0087).
-  class internal xrefAllSentSelectors -> Dictionary =>
-    (Erlang beamtalk_xref) all_sent_selectors_bt
+  /// The distinct sent-selector set (`beamtalk_xref:allSentSelectors/0`, ADR 0087).
+  class internal xrefAllSentSelectors -> List(Symbol) =>
+    (Erlang beamtalk_xref) allSentSelectors
