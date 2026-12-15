@@ -700,7 +700,9 @@ class_all_field_names_test_() ->
             {ClassObj, Pid} = register_class('BT6291LiveName', #{}, #{}),
             beamtalk_test_class:with_class(Pid, fun() ->
                 MetaObj = {?BT_METACLASS_OBJECT_TAG, 'BT6291LiveName', Pid},
-                ?assertEqual('BT6291LiveName', beamtalk_behaviour_intrinsics:classLiveName(ClassObj)),
+                ?assertEqual(
+                    'BT6291LiveName', beamtalk_behaviour_intrinsics:classLiveName(ClassObj)
+                ),
                 ?assertEqual('BT6291LiveName', beamtalk_behaviour_intrinsics:classLiveName(MetaObj))
             end)
         end),
