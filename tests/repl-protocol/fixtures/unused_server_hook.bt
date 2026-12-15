@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-5083: E2E fixture for `SystemNavigation unusedSelectors`.
+// BT-5083: E2E fixture for `SelectorAudit unusedSelectors`.
 //
 // `UnusedServerHook` overrides `Server>>handleInfo:`, which the runtime calls
 // for raw Erlang messages and nothing in source sends. Only the

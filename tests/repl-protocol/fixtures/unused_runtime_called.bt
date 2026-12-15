@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-2207: E2E fixture for `SystemNavigation unusedSelectors`.
+// BT-2207: E2E fixture for `SelectorAudit unusedSelectors`.
 //
 // `UnusedRuntimeCalled` overrides `hash` — a runtime-called selector (invoked by
 // hashed collections, not via a source-visible send). Crucially, `hash` is NOT

@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-2207: E2E fixture for `SystemNavigation unusedSelectors`.
+// BT-2207: E2E fixture for `SelectorAudit unusedSelectors`.
 //
 // `UnusedTestCaseFixture` is a TestCase subclass. Its `setUp`, `tearDown`, and
 // `testSomething` methods are invoked reflectively by the BUnit runner, never

@@ -41,7 +41,7 @@ pub(crate) fn handle_find_senders_in_source(request: &Map) -> Term {
 
 /// Handle a `find_all_sends_in_source` request.
 ///
-/// Backs `SystemNavigation unimplementedSelectors` — parses the source of a
+/// Backs `SelectorAudit unimplementedSelectors` — parses the source of a
 /// single compiled method and reports EVERY message send (selector name,
 /// 1-based line number relative to the input, and receiver kind), in a single
 /// pass. The typo-finder computes `allSentSelectors − allDefinedSelectors`

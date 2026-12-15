@@ -326,7 +326,7 @@ findSendersIn(SourceArg, SelectorArg) ->
 -doc """
 Find every message send within a single method's source.
 
-Backs `SystemNavigation unimplementedSelectors`. Single-pass companion to
+Backs `SelectorAudit unimplementedSelectors`. Single-pass companion to
 `findSendersIn/2`: delegates to `beamtalk_compiler:find_all_sends_in_source/1`,
 which parses the source via the OTP-port compiler and walks the AST collecting
 EVERY `MessageSend` / `Cascade` send (selector, line, receiver kind) rather than

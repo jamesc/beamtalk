@@ -12,7 +12,7 @@
 //! are needed by two DDD contexts:
 //!
 //! - **Language Service** (`queries::all_sends_query`, `queries::references_to_query`)
-//!   for `SystemNavigation unimplementedSelectors` / `referencesTo:` queries.
+//!   for `SelectorAudit unimplementedSelectors` / `referencesTo:` queries.
 //! - **Code Generation** (`codegen::core_erlang::gen_server::methods`)
 //!   to bake per-method xref data into `register_class/0` (ADR 0087 Phase 2).
 //!

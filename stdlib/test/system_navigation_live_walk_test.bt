@@ -141,7 +141,7 @@ TestCase subclass: SystemNavigationLiveWalkTest
     self assert: (records first at: #class) equals: Integer
     self assert: (records first at: #selector) equals: #bar
 
-  // `unimplementedSelectors`' indexed grouping drops removed owners as well.
+  // `SelectorAudit unimplementedSelectors`' indexed grouping drops removed owners as well.
   testGroupIndexedSendsDropsRemovedOwner =>
     self.cls := self makeProbe: #BT4111GoneGroup
     self.cls removeFromSystem

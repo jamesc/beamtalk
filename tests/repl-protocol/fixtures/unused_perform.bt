@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-2207: E2E fixture for `SystemNavigation unusedSelectors`.
+// BT-2207: E2E fixture for `SelectorAudit unusedSelectors`.
 //
 // `UnusedPerform` reaches `dynamicOnly` ONLY through `self perform: #dynamicOnly`.
 // The dynamic selector is a Symbol literal, not an AST send, so the source scan

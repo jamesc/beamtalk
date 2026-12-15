@@ -780,7 +780,7 @@ SystemNavigation selectorsMatching: "ZzZxYwQpPpNoSuchSelectorXyzzy"
 // => Loaded: PerformSender
 
 // unimplementedSelectors returns a List of records (selector + sites).
-unimpl := SystemNavigation unimplementedSelectors
+unimpl := SelectorAudit unimplementedSelectors
 // => _
 
 // The deliberate typo `printOnStream:` (sent in TypoSender >> describe:, defined
@@ -870,7 +870,7 @@ unimplSelectors includes: #perform:
 // => Loaded: UnusedPerform
 
 // unusedSelectors returns a List of #{#class, #selector} records.
-unused := SystemNavigation unusedSelectors
+unused := SelectorAudit unusedSelectors
 // => _
 
 // The stdlib has many public-but-internally-unsent selectors, so the live

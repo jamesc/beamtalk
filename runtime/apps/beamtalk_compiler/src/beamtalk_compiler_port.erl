@@ -404,7 +404,7 @@ one known selector, returns EVERY send. Sends an ETF-encoded
 `{error, [Diagnostic]}' on failure. Each `Send' is a map
 `#{selector := binary(), line := pos_integer(), recv := self | super | erlang_ffi | other}'.
 
-Used by `SystemNavigation unimplementedSelectors' via `beamtalk_interface' to
+Used by `SelectorAudit unimplementedSelectors' via `beamtalk_interface' to
 compute `allSentSelectors − allDefinedSelectors' (the classic typo-finder).
 """.
 -spec find_all_sends_in_source(port(), binary()) ->
