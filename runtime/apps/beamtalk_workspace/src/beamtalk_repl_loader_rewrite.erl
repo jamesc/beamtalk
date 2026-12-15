@@ -883,7 +883,9 @@ move_class_rewrite(ClassName, ClassNameBin, OldPathBin, NewPathBin, Source, Auth
 -spec emit_move_class_change_entry(
     binary(), binary(), binary(), rewrite_result(), beamtalk_refactor_support:author()
 ) -> ok.
-emit_move_class_change_entry(ClassNameBin, OldPathBin, NewPathBin, RewriteResult, {Author, AuthorKind}) ->
+emit_move_class_change_entry(
+    ClassNameBin, OldPathBin, NewPathBin, RewriteResult, {Author, AuthorKind}
+) ->
     Spec = #{
         kind => 'rename-class',
         class => ClassNameBin,
