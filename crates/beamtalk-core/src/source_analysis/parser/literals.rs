@@ -14,6 +14,14 @@ use ecow::EcoString;
 
 use super::{Diagnostic, Parser};
 
+/// What differs between the list and array literal element loops.
+struct LiteralElementsShape<'a> {
+    closer: &'a TokenKind,
+    allows_cons: bool,
+    spread_error: &'static str,
+    expected_error: &'static str,
+}
+
 impl Parser {
     /// Parses a map literal: `#{key => value, ...}`
     ///
@@ -192,7 +200,6 @@ impl Parser {
     /// (`parse_selector_symbol_list`, ADR 0127 §2) can reuse this for
     /// `excluding:`/`overriding:` selector lists rather than duplicating
     /// the comma/paren/cons/error-recovery handling.
-    #[allow(clippy::too_many_lines)] // element loop plus comment capture
     pub(super) fn parse_list_literal(&mut self) -> Expression {
         let start_token = self.expect(&TokenKind::ListOpen, "Expected '#('");
         let start = start_token.map_or_else(|| self.current_token().span(), |t: Token| t.span());
@@ -214,9 +221,61 @@ impl Parser {
             };
         }
 
-        // Parse elements
+        let cons = self.parse_literal_elements(
+            &mut elements,
+            &mut slots,
+            open_idx,
+            &LiteralElementsShape {
+                closer: &TokenKind::RightParen,
+                allows_cons: true,
+                spread_error: "Rest pattern `...` must be the last element in a list pattern",
+                expected_error: "Expected ',', '|', or ')' in list literal",
+            },
+        );
+        if let Some((tail, end_span)) = cons {
+            let span = start.merge(end_span);
+            self.record_literal_comments(span, slots);
+            return Expression::ListLiteral {
+                elements,
+                tail: Some(Box::new(tail)),
+                span,
+            };
+        }
+
+        let end_span = self.finish_literal(
+            &TokenKind::RightParen,
+            "Expected ')' to close list literal",
+            &mut slots,
+            open_idx,
+        );
+
+        let span = start.merge(end_span);
+        self.record_literal_comments(span, slots);
+        Expression::ListLiteral {
+            elements,
+            tail: None,
+            span,
+        }
+    }
+
+    /// The element loop shared by list (`#(...)`) and array (`#[...]`)
+    /// literals, entered after the opener and the empty-literal check.
+    ///
+    /// Elements are parsed as keyword expressions (a keyword message or a `|>`
+    /// pipeline) so `#(obj kw: arg)` is one element; a `...ident` element is
+    /// accepted here and only valid last, in a destructuring pattern. Stops at
+    /// the closer without consuming it (the caller finishes the literal), or,
+    /// when `shape.allows_cons`, returns the `| tail` and the end span of the
+    /// closed literal.
+    fn parse_literal_elements(
+        &mut self,
+        elements: &mut Vec<Expression>,
+        slots: &mut LiteralCommentSlots,
+        open_idx: usize,
+        shape: &LiteralElementsShape<'_>,
+    ) -> Option<(Expression, Span)> {
         loop {
-            let item_comments = self.collect_literal_item_leading(&slots, open_idx);
+            let item_comments = self.collect_literal_item_leading(slots, open_idx);
             // Rest/spread element: `...ident` — only valid in destructuring patterns
             let is_spread = self.check(&TokenKind::Ellipsis);
             let elem = if is_spread {
@@ -238,8 +297,8 @@ impl Parser {
             slots.items.push(item_comments);
 
             // Check for cons operator `|`
-            if self.check(&TokenKind::Pipe) {
-                self.collect_literal_item_trailing(&mut slots, item_end);
+            if shape.allows_cons && self.check(&TokenKind::Pipe) {
+                self.collect_literal_item_trailing(slots, item_end);
                 // Comments before the `|` and between the `|` and the tail
                 // belong to the tail slot.
                 let mut tail_comments = self.collect_comment_attachment();
@@ -253,9 +312,9 @@ impl Parser {
                 let tail = self.parse_unary_message();
                 let tail_end = self.current - 1;
                 slots.items.push(tail_comments);
-                self.collect_literal_item_trailing(&mut slots, tail_end);
+                self.collect_literal_item_trailing(slots, tail_end);
                 if self.check(&TokenKind::RightParen) {
-                    self.collect_literal_closing(&mut slots, open_idx);
+                    self.collect_literal_closing(slots, open_idx);
                 }
                 // Expect closing paren after tail
                 let end_span = if self.check(&TokenKind::RightParen) {
@@ -267,59 +326,34 @@ impl Parser {
                     ));
                     self.current_token().span()
                 };
-                let span = start.merge(end_span);
-                self.record_literal_comments(span, slots);
-                return Expression::ListLiteral {
-                    elements,
-                    tail: Some(Box::new(tail)),
-                    span,
-                };
+                return Some((tail, end_span));
             }
 
             // Check for comma (continue) or closing paren (end)
             if matches!(self.current_kind(), TokenKind::BinarySelector(s) if s.as_str() == ",") {
                 if is_spread {
-                    self.diagnostics.push(Diagnostic::error(
-                        "Rest pattern `...` must be the last element in a list pattern",
-                        elem_span,
-                    ));
+                    self.diagnostics
+                        .push(Diagnostic::error(shape.spread_error, elem_span));
                 }
                 self.advance(); // consume comma
-                self.collect_literal_item_trailing(&mut slots, item_end);
+                self.collect_literal_item_trailing(slots, item_end);
                 // Allow trailing comma
-                if self.check(&TokenKind::RightParen) {
+                if self.check(shape.closer) {
                     break;
                 }
-            } else if self.check(&TokenKind::RightParen) {
-                self.collect_literal_item_trailing(&mut slots, item_end);
+            } else if self.check(shape.closer) {
+                self.collect_literal_item_trailing(slots, item_end);
                 break;
             } else {
                 let bad_token = self.advance();
                 self.diagnostics.push(Diagnostic::error(
-                    format!(
-                        "Expected ',', '|', or ')' in list literal, found {}",
-                        bad_token.kind()
-                    ),
+                    format!("{}, found {}", shape.expected_error, bad_token.kind()),
                     bad_token.span(),
                 ));
                 break;
             }
         }
-
-        let end_span = self.finish_literal(
-            &TokenKind::RightParen,
-            "Expected ')' to close list literal",
-            &mut slots,
-            open_idx,
-        );
-
-        let span = start.merge(end_span);
-        self.record_literal_comments(span, slots);
-        Expression::ListLiteral {
-            elements,
-            tail: None,
-            span,
-        }
+        None
     }
 
     /// Parses an array literal: `#[expr, expr, ...]`
@@ -343,56 +377,17 @@ impl Parser {
             return Expression::ArrayLiteral { elements, span };
         }
 
-        // Parse elements
-        loop {
-            let item_comments = self.collect_literal_item_leading(&slots, open_idx);
-            // Rest/spread element: `...ident` — only valid in destructuring patterns
-            let is_spread = self.check(&TokenKind::Ellipsis);
-            let elem = if is_spread {
-                let ellipsis_token = self.advance();
-                let ellipsis_span = ellipsis_token.span();
-                let name = self.parse_identifier("Expected identifier after '...'");
-                let span = ellipsis_span.merge(name.span);
-                Expression::Spread { name, span }
-            } else {
-                // Parse element as a full keyword expression (a keyword
-                // message or `|>` pipeline) so `#[obj kw: arg]` works.
-                self.parse_keyword_expression()
-            };
-            let elem_span = elem.span();
-            elements.push(elem);
-            let item_end = self.current - 1;
-            slots.items.push(item_comments);
-
-            // Check for comma (continue) or closing bracket (end)
-            if matches!(self.current_kind(), TokenKind::BinarySelector(s) if s.as_str() == ",") {
-                if is_spread {
-                    self.diagnostics.push(Diagnostic::error(
-                        "Rest pattern `...` must be the last element in an array pattern",
-                        elem_span,
-                    ));
-                }
-                self.advance(); // consume comma
-                self.collect_literal_item_trailing(&mut slots, item_end);
-                // Allow trailing comma
-                if self.check(&TokenKind::RightBracket) {
-                    break;
-                }
-            } else if self.check(&TokenKind::RightBracket) {
-                self.collect_literal_item_trailing(&mut slots, item_end);
-                break;
-            } else {
-                let bad_token = self.advance();
-                self.diagnostics.push(Diagnostic::error(
-                    format!(
-                        "Expected ',' or ']' in array literal, found {}",
-                        bad_token.kind()
-                    ),
-                    bad_token.span(),
-                ));
-                break;
-            }
-        }
+        self.parse_literal_elements(
+            &mut elements,
+            &mut slots,
+            open_idx,
+            &LiteralElementsShape {
+                closer: &TokenKind::RightBracket,
+                allows_cons: false,
+                spread_error: "Rest pattern `...` must be the last element in an array pattern",
+                expected_error: "Expected ',' or ']' in array literal",
+            },
+        );
 
         let end_span = self.finish_literal(
             &TokenKind::RightBracket,
