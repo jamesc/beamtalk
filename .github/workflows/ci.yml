@@ -86,7 +86,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
   CARGO_INCREMENTAL: "0"
   # BT-5034: a missing erlc/erl fails the Rust compile checks instead of
   # skipping them (`beamtalk_core::test_helpers::test_support::skip_or_fail`).
@@ -707,22 +707,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain
-        # The channel and components come from rust-toolchain.toml alone (BT-5086).
-        run: rustup toolchain install --profile minimal --no-self-update
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          erlang: 'false'
+          just: 'false'
+          rust-cache-shared-key: linux-exec-windows-check
 
-      # rust-toolchain.toml pins the channel cargo actually uses, so the
-      # target goes on that toolchain (the action's `targets:` input would
-      # only add it to `stable`).
+      # rust-toolchain.toml pins the channel cargo actually uses, so the target
+      # goes on that toolchain.
       - name: Add the Windows target
         run: rustup target add x86_64-pc-windows-msvc
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: linux-exec-windows-check
-          key: profile-${{ hashFiles('Cargo.toml') }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check beamtalk-exec and beamtalk-process for Windows (warnings denied)
         env:
@@ -1086,17 +1081,7 @@ jobs:
       # are unrecoverable once the runner is gone.
       - name: Dump workspace startup logs
         if: failure()
-        run: |
-          epmd -names || true
-          # startup.log holds VM boot / -eval crash output; workspace.log holds the
-          # OTP logger stream where beamtalk_ws_handler writes session/auth failures
-          # (e.g. "Session creation failed"). The "port accepting TCP but WS health
-          # check failed" flake (BT-2532) leaves startup.log empty — the real cause
-          # is in workspace.log — so dump both.
-          for f in $(ls -t "$HOME"/.beamtalk/workspaces/*/startup.log "$HOME"/.beamtalk/workspaces/*/workspace.log 2>/dev/null | head -10); do
-            echo "=== $f ==="
-            cat "$f"
-          done
+        run: scripts/ci/dump-workspace-logs.sh
 
   test-integration-b:
     needs: [changes, build]
@@ -1137,17 +1122,7 @@ jobs:
       # are unrecoverable once the runner is gone.
       - name: Dump workspace startup logs
         if: failure()
-        run: |
-          epmd -names || true
-          # startup.log holds VM boot / -eval crash output; workspace.log holds the
-          # OTP logger stream where beamtalk_ws_handler writes session/auth failures
-          # (e.g. "Session creation failed"). The "port accepting TCP but WS health
-          # check failed" flake (BT-2532) leaves startup.log empty — the real cause
-          # is in workspace.log — so dump both.
-          for f in $(ls -t "$HOME"/.beamtalk/workspaces/*/startup.log "$HOME"/.beamtalk/workspaces/*/workspace.log 2>/dev/null | head -10); do
-            echo "=== $f ==="
-            cat "$f"
-          done
+        run: scripts/ci/dump-workspace-logs.sh
 
   # ─── Full-environment jobs: not here (BT-6049) ─────────────────────────
   # `test-cluster` (the three-node examples/cluster run, BT-5143) and

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from ci_tool import ci_ok as c, core
+from ci_tool.tests.cli_run import run_cli
 
 JOBS = {
     "changes": {"outputs": {"code": "x"}},
@@ -266,6 +267,59 @@ class FullEnvironmentJobs(unittest.TestCase):
         self.assertIs(job["with"]["skip_install"], True)
         self.assertIn("'ci:uat'", str(self.full["test-install"]["if"]))
         self.assertIn("skip_install", str(self.full["test-install"]["if"]))
+
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ci_ok"
+GREEN = "ci-ok: every needed job succeeded or was skipped for a stated reason\n"
+
+
+class CiOkCommand(unittest.TestCase):
+    """`bt-ci ci-ok verdict|check` on the fixtures: exit code and the exact lines printed (BT-6342)."""
+
+    def verdict(self, name):
+        needs = (FIXTURES / "needs" / f"{name}.json").read_text()
+        return run_cli("ci-ok", "verdict", str(FIXTURES / "check" / "good.yml"), env={"NEEDS": needs})
+
+    def check(self, name):
+        result = run_cli("ci-ok", "check", str(FIXTURES / "check" / f"{name}.yml"))
+        result["stdout"] = result["stdout"].replace(str(FIXTURES / "check") + "/", "")
+        return result
+
+    def test_verdict_on_each_needs_map(self):
+        err = "::error::ci-ok: "
+        cases = {
+            "all-success": (0, GREEN),
+            "docs-only-green": (0, GREEN),  # every code job skipped, docs-checks ran
+            "path-gated-skip": (0, GREEN),  # test-vscode skipped by its own path gate
+            "code-skip-on-code-pr": (1, f"{err}lint: skipped\n{err}test-beam: skipped\n"),
+            "docs-only-docs-checks-skipped": (1, f"{err}docs-checks: skipped\n"),
+            "docs-only-failed-job": (1, f"{err}lint: failure\n"),
+            "failure-and-cancelled": (1, f"{err}lint: failure\n{err}test-vscode: cancelled\n"),
+            "missing-code-output": (1, f"{err}lint: skipped\n"),  # no `code` output reads as a code PR
+            "changes-failed-with-skips": (1, f"{err}changes: failure\n{err}lint: skipped\n"
+                                              f"{err}test-beam: skipped\n{err}test-vscode: skipped\n"),
+        }
+        self.assertEqual(sorted(cases), sorted(p.stem for p in (FIXTURES / "needs").glob("*.json")))
+        for name, (code, stdout) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.verdict(name), {"exit": code, "stdout": stdout, "stderr": ""})
+
+    def test_check_of_each_workflow_names_the_problem_with_the_file(self):
+        cases = {
+            "good": (0, ""),
+            "missing-need": (1, "missing-need.yml: ci-ok does not need: test-beam\n"),
+            "no-ci-ok": (1, "no-ci-ok.yml: no `ci-ok` job\n"),
+            "no-code-output": (1, "no-code-output.yml: `changes` must emit a `code` output\n"),
+            "not-always": (1, "not-always.yml: ci-ok must run with `if: always()` (a skipped aggregate reads as green)\n"),
+            "ungated": (1, "ungated.yml: extra is not gated on a `changes` output (it would run on docs-only PRs)\n"),
+        }
+        self.assertEqual(sorted(cases), sorted(p.stem for p in (FIXTURES / "check").glob("*.yml")))
+        for name, (code, stdout) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(name), {"exit": code, "stdout": stdout, "stderr": ""})
+
+    def test_check_without_a_workflow_reads_the_repos_ci_yml_and_passes_silently(self):
+        self.assertEqual(run_cli("ci-ok", "check"), {"exit": 0, "stdout": "", "stderr": ""})
 
 
 if __name__ == "__main__":

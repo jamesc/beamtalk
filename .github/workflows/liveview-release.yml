@@ -190,12 +190,11 @@ jobs:
       # Erlang/Elixir versions come from the repo-root .tool-versions — the
       # single source of truth shared with mise (dev machines, devcontainer),
       # so the release is built with the same toolchain CI tested.
-      - name: Install Erlang/OTP + Elixir
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
         with:
-          version-file: .tool-versions
-          version-type: strict
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          rust: 'false'
+          rust-cache: 'false'
 
       # Node is build-only: esbuild bundles CodeMirror (BT-2538) into app.js for
       # the release. Version tracks .tool-versions.
@@ -215,9 +214,6 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.platform }}-liveview-rel-${{ hashFiles('editors/liveview/mix.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.platform }}-liveview-rel-
-
-      - name: Install just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
 
       # Same recipe devs run locally (BT-2513) — single definition of the
       # release build. Produces dist-liveview/ at the repo root.
