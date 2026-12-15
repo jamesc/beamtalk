@@ -242,6 +242,7 @@ impl TypeChecker {
     /// a 2-tuple is never a 3-tuple, so the mismatch is a definite type error.
     /// A bare (unparameterized) side has length 0 and never mismatches — it
     /// flows either way per the gradual rules.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     fn is_positional_arity_mismatch(base: &str, actual_len: usize, expected_len: usize) -> bool {
         WellKnownClass::from_str(base) == Some(WellKnownClass::Tuple)
             && actual_len != 0
@@ -665,6 +666,7 @@ impl TypeChecker {
     /// the local-annotation narrowing check needs. For generic types
     /// (`Result(Integer, Error)`), compares the base type name. Singleton
     /// (`#`) types require an exact match or `Symbol`.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn is_assignable_to(
         value_type: &EcoString,
         declared_type: &EcoString,
@@ -746,6 +748,7 @@ impl TypeChecker {
     ///
     /// Falls back to [`is_assignable_to`] when no generic type args are present or
     /// when the protocol registry is not needed.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn is_assignable_to_with_variance(
         value_type: &EcoString,
         declared_type: &EcoString,
@@ -904,6 +907,7 @@ impl TypeChecker {
     /// Resolves type-position keywords to their class names (static version).
     ///
     /// Same as `resolve_type_keyword` but takes `&str` for use in validation contexts.
+    #[cfg(test)] // used only by the string rules above
     fn resolve_type_keyword_static(name: &str) -> EcoString {
         match name {
             // Match both `nil` and `Nil`, consistent with resolve_type_keyword.
