@@ -31,7 +31,7 @@ use crate::commands::erlfmt;
 use crate::commands::util::write_atomic;
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
-use beamtalk_core::unparse::{FormatError, format_source};
+use beamtalk_core::unparse::{FormatError, Layout, format_source_with_layout};
 use beamtalk_package::lint_pipeline::find_package_root;
 use camino::Utf8PathBuf;
 use miette::{IntoDiagnostic, Result};
@@ -121,8 +121,17 @@ fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
 /// change or could not be verified (e.g. due to parse errors). When
 /// `check_only` is `false` the command writes formatted output back to each
 /// file that has changed; files with parse errors are skipped with a warning.
+#[cfg(test)]
 pub fn run_fmt(env: &Env, paths: &[String], check_only: bool) -> Result<()> {
-    run_fmt_with(env, paths, check_only, format_source)
+    run_fmt_layout(env, paths, check_only, Layout::Current)
+}
+
+/// [`run_fmt`] under an explicit formatter [`Layout`] (hidden `--layout`
+/// option; BT-6304, epic BT-6303).
+pub fn run_fmt_layout(env: &Env, paths: &[String], check_only: bool, layout: Layout) -> Result<()> {
+    run_fmt_with(env, paths, check_only, |source| {
+        format_source_with_layout(source, layout)
+    })
 }
 
 /// [`run_fmt`] with the `.bt` formatter supplied by the caller, so tests can
@@ -131,7 +140,7 @@ fn run_fmt_with(
     env: &Env,
     paths: &[String],
     check_only: bool,
-    format: fn(&str) -> std::result::Result<String, FormatError>,
+    format: impl Fn(&str) -> std::result::Result<String, FormatError>,
 ) -> Result<()> {
     let collected = collect_fmt_files(paths)?;
 

@@ -5,7 +5,7 @@
 //!
 //! This is the main entry point for the `beamtalk` command.
 
-use clap::{ArgAction, Parser, Subcommand};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use miette::Result;
 use std::path::PathBuf;
 
@@ -33,6 +33,22 @@ struct Cli {
 
     #[command(subcommand)]
     command: Option<Command>,
+}
+
+/// The hidden `fmt --layout` choice (BT-6304, epic BT-6303).
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum FmtLayout {
+    Current,
+    Next,
+}
+
+impl From<FmtLayout> for beamtalk_core::unparse::Layout {
+    fn from(layout: FmtLayout) -> Self {
+        match layout {
+            FmtLayout::Current => Self::Current,
+            FmtLayout::Next => Self::Next,
+        }
+    }
 }
 
 /// Available CLI subcommands.
@@ -295,6 +311,10 @@ enum Command {
         /// Source files or directories to format
         #[arg(default_value = ".")]
         paths: Vec<String>,
+
+        /// Internal: formatter layout version (BT-6303)
+        #[arg(long, value_enum, default_value = "current", hide = true)]
+        layout: FmtLayout,
     },
 
     /// Check Beamtalk source formatting without modifying files
@@ -305,6 +325,10 @@ enum Command {
         /// Source files or directories to check
         #[arg(default_value = ".")]
         paths: Vec<String>,
+
+        /// Internal: formatter layout version (BT-6303)
+        #[arg(long, value_enum, default_value = "current", hide = true)]
+        layout: FmtLayout,
     },
 
     /// Run style/redundancy lint checks on source files
@@ -879,8 +903,12 @@ fn dispatch_command(
                 commands::check::run_check_json(env, &path, &warnings.compiler_options())
             }
         },
-        Command::Fmt { paths } => commands::fmt::run_fmt(env, &paths, false),
-        Command::FmtCheck { paths } => commands::fmt::run_fmt(env, &paths, true),
+        Command::Fmt { paths, layout } => {
+            commands::fmt::run_fmt_layout(env, &paths, false, layout.into())
+        }
+        Command::FmtCheck { paths, layout } => {
+            commands::fmt::run_fmt_layout(env, &paths, true, layout.into())
+        }
         Command::Lint {
             path,
             format,
