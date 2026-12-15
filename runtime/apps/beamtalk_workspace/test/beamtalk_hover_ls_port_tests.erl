@@ -135,8 +135,12 @@ window_cuts(Src) ->
     Size = byte_size(Src),
     {match, Matches} = re:run(Src, <<"[A-Za-z_][A-Za-z0-9_]*:(?![=:])">>, [global]),
     [
-        {cut_group(Src, From), binary:part(Src, From, Pos - From), binary:part(Src, Pos, Len),
-            binary:part(Src, Pos + Len, To - Pos - Len)}
+        {
+            cut_group(Src, From),
+            binary:part(Src, From, Pos - From),
+            binary:part(Src, Pos, Len),
+            binary:part(Src, Pos + Len, To - Pos - Len)
+        }
      || [{Pos, Len}] <- Matches,
         From <- lists:seq(0, Pos),
         To <- [Size, Pos + Len]
@@ -144,8 +148,13 @@ window_cuts(Src) ->
 
 %% The client's window starts at a line start (`Before` is empty or ends in a
 %% newline); a cut anywhere else is outside that contract.
-cut_group(_Src, 0) -> cut_line;
-cut_group(Src, From) -> case binary:at(Src, From - 1) of $\n -> cut_line; _ -> cut_mid end.
+cut_group(_Src, 0) ->
+    cut_line;
+cut_group(Src, From) ->
+    case binary:at(Src, From - 1) of
+        $\n -> cut_line;
+        _ -> cut_mid
+    end.
 
 %% Every string / character / comment corpus source, spliced into a send, so the
 %% Rust lexer reads the same lexemes the Erlang skippers are tested against.
@@ -221,10 +230,12 @@ classify({Group, B, C, S, _E, _R}) ->
     IsHeader = re:run(B, <<"^(//.*\\n)?Object $">>) =/= nomatch andalso C =:= <<"subclass:">>,
     NoArg = binary:replace(S, [<<" ">>, <<"\n">>], <<>>, [global]) =:= <<>>,
     if
-        Group =:= cut_mid -> mid_line;
+        Group =:= cut_mid ->
+            mid_line;
         true ->
             case Has(<<"'">>) of
-                true -> single_quote;
+                true ->
+                    single_quote;
                 false when IsHeader -> class_header;
                 false ->
                     case lists:member(Group, StringLike) of
@@ -236,14 +247,18 @@ classify({Group, B, C, S, _E, _R}) ->
 
 classify_rest(misc, T, S, InText, _NoArg) ->
     case {InText([<<"@">>]), not is_ascii(T)} of
-        {true, _} -> package_qualified;
-        {_, true} -> non_ascii_identifier;
+        {true, _} ->
+            package_qualified;
+        {_, true} ->
+            non_ascii_identifier;
         _ ->
             case InText([<<"::">>, <<"|>">>, <<"foo!">>, <<"at:put:">>]) of
-                true -> invalid_syntax;
+                true ->
+                    invalid_syntax;
                 false ->
                     case InText([<<"#(">>]) of
-                        true -> literal_array;
+                        true ->
+                            literal_array;
                         false ->
                             case binary:match(S, <<"\n">>) of
                                 nomatch -> unclassified;
@@ -252,9 +267,12 @@ classify_rest(misc, T, S, InText, _NoArg) ->
                     end
             end
     end;
-classify_rest(cut_line, _T, _S, _InText, true) -> no_argument;
-classify_rest(cut_line, _T, _S, _InText, false) -> mid_method;
-classify_rest(_Group, _T, _S, _InText, _NoArg) -> unclassified.
+classify_rest(cut_line, _T, _S, _InText, true) ->
+    no_argument;
+classify_rest(cut_line, _T, _S, _InText, false) ->
+    mid_method;
+classify_rest(_Group, _T, _S, _InText, _NoArg) ->
+    unclassified.
 
 is_ascii(Bin) -> lists:all(fun(X) -> X < 128 end, binary_to_list(Bin)).
 
@@ -264,7 +282,9 @@ differences_test() ->
         Classes = [classify(D) || D <- Diffs],
         ?assertEqual([], [D || {D, unclassified} <- lists:zip(Diffs, Classes)]),
         Counts = maps:to_list(
-            lists:foldl(fun(K, M) -> maps:update_with(K, fun(N) -> N + 1 end, 1, M) end, #{}, Classes)
+            lists:foldl(
+                fun(K, M) -> maps:update_with(K, fun(N) -> N + 1 end, 1, M) end, #{}, Classes
+            )
         ),
         ?assertEqual(
             [
