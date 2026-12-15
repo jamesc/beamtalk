@@ -300,10 +300,10 @@ impl InternalAliasExpander {
             .chain(&mut info.provided);
         for req in all {
             for ty in req.param_types.iter_mut().flatten() {
-                *ty = self.expand_str_shadowing(ty, &shadowed);
+                *ty = self.expand_shadowing(ty, &shadowed);
             }
             if let Some(ty) = &mut req.return_type {
-                *ty = self.expand_str_shadowing(ty, &shadowed);
+                *ty = self.expand_shadowing(ty, &shadowed);
             }
         }
     }
@@ -621,8 +621,8 @@ mod tests {
             methods: vec![ProtocolMethodRequirement {
                 selector: "at:".into(),
                 arity: 1,
-                param_types: vec![Some("Key".into())],
-                return_type: Some("Key".into()),
+                param_types: vec![Some(DeclaredType::simple("Key"))],
+                return_type: Some(DeclaredType::simple("Key")),
             }],
             class_methods: Vec::new(),
             provided: Vec::new(),
@@ -630,7 +630,13 @@ mod tests {
             span: Span::new(0, 0),
         };
         e.expand_protocol_info(&mut info);
-        assert_eq!(info.methods[0].param_types[0].as_deref(), Some("Key"));
-        assert_eq!(info.methods[0].return_type.as_deref(), Some("Key"));
+        assert_eq!(
+            info.methods[0].param_types[0],
+            Some(DeclaredType::simple("Key"))
+        );
+        assert_eq!(
+            info.methods[0].return_type,
+            Some(DeclaredType::simple("Key"))
+        );
     }
 }

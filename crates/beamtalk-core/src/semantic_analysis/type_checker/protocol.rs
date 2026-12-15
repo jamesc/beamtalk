@@ -103,12 +103,7 @@ impl TypeChecker {
                 Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
                     .get(protocol_name)
                     .and_then(|info| info.find_class_requirement(&sel_name))
-                    .map(|req| {
-                        req.param_types
-                            .iter()
-                            .map(|t| t.as_deref().map(DeclaredType::parse))
-                            .collect()
-                    }),
+                    .map(|req| req.param_types.clone()),
                 _ => None,
             };
         if let Some(param_types) = param_types {

@@ -46,9 +46,9 @@ pub struct ProtocolMethodRequirement {
     /// Number of arguments.
     pub arity: usize,
     /// Optional return type annotation.
-    pub return_type: Option<EcoString>,
+    pub return_type: Option<DeclaredType>,
     /// Parameter type annotations. `None` elements mean the parameter type is unspecified.
-    pub param_types: Vec<Option<EcoString>>,
+    pub param_types: Vec<Option<DeclaredType>>,
 }
 
 impl ProtocolMethodRequirement {
@@ -63,10 +63,10 @@ impl ProtocolMethodRequirement {
         Self {
             selector: selector.name(),
             arity: selector.arity(),
-            return_type: return_type.map(TypeAnnotation::type_name),
+            return_type: return_type.map(DeclaredType::from),
             param_types: parameters
                 .iter()
-                .map(|p| p.type_annotation.as_ref().map(TypeAnnotation::type_name))
+                .map(|p| p.type_annotation.as_ref().map(DeclaredType::from))
                 .collect(),
         }
     }
@@ -80,8 +80,7 @@ impl ProtocolMethodRequirement {
     #[must_use]
     pub fn judged_return_type(&self, type_params: &[EcoString]) -> Option<DeclaredType> {
         self.return_type
-            .as_deref()
-            .map(DeclaredType::parse)
+            .clone()
             .filter(|ty| !ty.mentions_any(type_params))
     }
 }
@@ -284,15 +283,10 @@ impl ProtocolInfo {
                 // the strongest typed one is what a user of `mine` can rely
                 // on: some entry must refine `expected`.
                 entries.any(|own| {
-                    own.return_type
-                        .as_deref()
-                        .map(DeclaredType::parse)
-                        .is_some_and(|actual| {
-                            actual.mentions_any(&type_params)
-                                || TypeChecker::is_return_type_refinement(
-                                    &actual, &expected, hierarchy,
-                                )
-                        })
+                    own.return_type.as_ref().is_some_and(|actual| {
+                        actual.mentions_any(&type_params)
+                            || TypeChecker::is_return_type_refinement(actual, &expected, hierarchy)
+                    })
                 })
             })
         };
