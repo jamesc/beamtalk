@@ -15,7 +15,7 @@
 //!     case call 'erlang':'is_integer'(Index) of
 //!         <'true'> when 'true' -> <existing body>
 //!         <'false'> when 'true' ->
-//!             call 'beamtalk_error':'raise_arg_type'('List', 'at:', 1, 'index', 'Integer', Index)
+//!             call 'beamtalk_error':'raise_arg_type'(call 'beamtalk_primitive':'class_of'(Self), 'at:', 1, 'index', 'Integer', Index)
 //!     end
 //! ```
 //!
@@ -32,14 +32,17 @@
 //!   ADR 0116 hooks).
 //! * The class switch is `argument_guard_classes.txt`, compiled in and read
 //!   only here ([`class_is_guarded`]). Classes join it one PR at a time.
-//! * The error is `beamtalk_error:raise_arg_type/6` with the class the method
-//!   is defined on (`List`, and `List class` for a class-side method), so the
-//!   wording is the one the call-site emitters (BT-6208) raise.
+//! * The error is `beamtalk_error:raise_arg_type/6` with the *receiver's* class,
+//!   `beamtalk_primitive:class_of(Self)` (`True` for `true xor: 42` though
+//!   `xor:` is declared on `Boolean`; `List class` for a class-side method on
+//!   `List`, as `ClassSelf` is the class object), per ADR 0160 decision 4 and
+//!   as the call-site emitters (BT-6208, BT-6229) raise (BT-6267).
 //!
 //! `native:` actors (`Subprocess`, `ReactiveSubprocess`) are out of v1: a
 //! dynamic send reaches their hand-written module and skips the facade, so
 //! [`CoreErlangGenerator::argument_guards_for`] never guards them.
 
+use super::method_frame::CLASS_SELF_VAR;
 use super::routing::{self, ArgumentCheck};
 use super::{CodeGenContext, CoreErlangGenerator};
 use crate::core_erlang::patterns::argument_guard_test;
@@ -157,8 +160,9 @@ struct ArgumentGuard {
 /// The prologue of one method: what it checks and how it names the receiver.
 #[derive(Debug, Clone)]
 pub(in crate::core_erlang) struct ArgumentGuards {
-    /// `List`, or `List class` for a class-side method.
-    receiver: String,
+    /// The Core Erlang variable holding the receiver (`Self`, or `ClassSelf`
+    /// on the class side); the error names `class_of` of it.
+    self_var: &'static str,
     /// The selector the user called.
     selector: String,
     guards: Vec<ArgumentGuard>,
@@ -219,11 +223,7 @@ impl ArgumentGuards {
             return None;
         }
         Some(Self {
-            receiver: if class_side {
-                format!("{class_name} class")
-            } else {
-                class_name.to_string()
-            },
+            self_var: if class_side { CLASS_SELF_VAR } else { "Self" },
             selector: method.selector.name().to_string(),
             guards,
         })
@@ -239,7 +239,11 @@ impl ArgumentGuards {
                 "beamtalk_error",
                 "raise_arg_type",
                 [
-                    leaf::atom(self.receiver.clone()),
+                    form::call(
+                        "beamtalk_primitive",
+                        "class_of",
+                        [leaf::var(self.self_var.to_string())],
+                    ),
                     leaf::atom(self.selector.clone()),
                     leaf::int_lit(i64::try_from(guard.position).unwrap_or(i64::MAX)),
                     leaf::atom(guard.param_name.clone()),

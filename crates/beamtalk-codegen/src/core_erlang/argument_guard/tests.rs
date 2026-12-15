@@ -74,14 +74,14 @@ fn flat(core: &str) -> String {
 fn prologue(
     core: &str,
     test: &str,
-    receiver: &str,
+    self_var: &str,
     selector: &str,
     n: usize,
     param: &str,
     ty: &str,
 ) -> (String, String) {
     let head = format!(
-        "call 'beamtalk_error':'raise_arg_type'('{receiver}', '{selector}', {n}, '{param}', '{ty}', "
+        "call 'beamtalk_error':'raise_arg_type'(call 'beamtalk_primitive':'class_of'({self_var}), '{selector}', {n}, '{param}', '{ty}', "
     );
     let core = flat(core);
     let at = core
@@ -176,7 +176,7 @@ fn a_typed_parameter_gets_one_case_and_the_body_is_unchanged() {
     let on = prologue(
         &guarded(src),
         "call 'erlang':'is_integer'({})",
-        PROBE,
+        "Self",
         "at:",
         1,
         "index",
@@ -193,7 +193,7 @@ fn each_checkable_parameter_gets_its_own_case_in_order() {
     let first = prologue(
         &core,
         "call 'erlang':'is_integer'({})",
-        PROBE,
+        "Self",
         "both:and:",
         1,
         "a",
@@ -208,7 +208,7 @@ fn each_checkable_parameter_gets_its_own_case_in_order() {
         .to_pretty_string(),
     )
     .replace("PLACEHOLDER", "{}");
-    let second = prologue(&core, &string_test, PROBE, "both:and:", 2, "b", "String");
+    let second = prologue(&core, &string_test, "Self", "both:and:", 2, "b", "String");
     assert_only_prologue_added(src, &[first, second]);
 }
 
@@ -235,7 +235,7 @@ fn a_number_parameter_without_the_exemption_is_guarded() {
     let on = prologue(
         &guarded(src),
         "call 'erlang':'is_number'({})",
-        PROBE,
+        "Self",
         "rounded:",
         1,
         "n",
@@ -250,7 +250,7 @@ fn a_class_side_method_is_reported_on_the_class() {
     let on = prologue(
         &guarded(src),
         "call 'erlang':'is_integer'({})",
-        "GuardProbe class",
+        "ClassSelf",
         "make:",
         1,
         "n",
@@ -283,11 +283,13 @@ fn a_native_facade_is_guarded_before_the_delegate_call() {
         );
     }
     assert!(
-        core.contains("'raise_arg_type'('GuardProbe', 'at:', 1,"),
+        core.contains("'raise_arg_type'(call 'beamtalk_primitive':'class_of'(Self), 'at:', 1,"),
         "{core}"
     );
     assert!(
-        core.contains("'raise_arg_type'('GuardProbe class', 'make:', 1,"),
+        core.contains(
+            "'raise_arg_type'(call 'beamtalk_primitive':'class_of'(ClassSelf), 'make:', 1,"
+        ),
         "{core}"
     );
 }
@@ -297,7 +299,7 @@ fn an_actor_method_is_guarded_before_any_state_access() {
     let src = "Actor subclass: GuardProbe\n  state: total :: Integer = 0\n  add: n :: Integer -> Integer =>\n    self.total := self.total + n\n    self.total\n";
     let core = flat(&guarded(src));
     let raise = core
-        .find("'raise_arg_type'('GuardProbe', 'add:', 1, 'n', 'Integer',")
+        .find("'raise_arg_type'(call 'beamtalk_primitive':'class_of'(Self), 'add:', 1, 'n', 'Integer',")
         .unwrap_or_else(|| panic!("no actor prologue in\n{core}"));
     let test = core
         .find("call 'erlang':'is_integer'(_n@")
@@ -400,16 +402,18 @@ fn a_wrong_argument_raises_the_one_wording_and_a_right_one_behaves_as_before() {
     let script = r#"
 Msg = fun(F) -> try F(), none catch _:#{error := E} when is_tuple(E), element(1, E) =:= beamtalk_error -> {element(2, E), element(5, E)}; _:Other -> {raw, Other} end end,
 Text = fun({beamtalk_string, B}) -> B; (B) -> io_lib:format("~p", [B]) end,
-Run = fun(M) -> {M:'at:'(self_placeholder, 4), M:'unused:'(self_placeholder, <<"not an integer">>), M:'class_make:'(class_placeholder, 21)} end,
+Run = fun(M) -> {M:'at:'({beamtalk_object, 'GuardProbe', guard_probe, self()}, 4), M:'unused:'({beamtalk_object, 'GuardProbe', guard_probe, self()}, <<"not an integer">>), M:'class_make:'({'$beamtalk_class', 'GuardProbe', self()}, 21)} end,
 io:format("ON ~p~n", [Run(guard_probe_on)]),
 io:format("OFF ~p~n", [Run(guard_probe_off)]),
-{K, Msg1} = Msg(fun() -> guard_probe_on:'at:'(self_placeholder, {beamtalk_string, <<"x">>}) end),
+{K, Msg1} = Msg(fun() -> guard_probe_on:'at:'({beamtalk_object, 'GuardProbe', guard_probe, self()}, {beamtalk_string, <<"x">>}) end),
 io:format("WRONG ~p ~ts~n", [K, Text(Msg1)]),
-{K2, Msg2} = Msg(fun() -> guard_probe_on:'both:and:'(self_placeholder, 1, 5) end),
+{K2, Msg2} = Msg(fun() -> guard_probe_on:'both:and:'({beamtalk_object, 'GuardProbe', guard_probe, self()}, 1, 5) end),
 io:format("WRONG2 ~p ~ts~n", [K2, Text(Msg2)]),
-{K3, Msg3} = Msg(fun() -> guard_probe_on:'class_make:'(class_placeholder, nope) end),
+{K3, Msg3} = Msg(fun() -> guard_probe_on:'class_make:'({'$beamtalk_class', 'GuardProbe', self()}, nope) end),
 io:format("WRONG3 ~p ~ts~n", [K3, Text(Msg3)]),
-io:format("OFFWRONG ~p~n", [Msg(fun() -> guard_probe_off:'at:'(self_placeholder, {beamtalk_string, <<"x">>}) end)]),
+{K4, Msg4} = Msg(fun() -> guard_probe_on:'at:'({beamtalk_object, 'SubProbe', guard_probe, self()}, nope) end),
+io:format("WRONG4 ~p ~ts~n", [K4, Text(Msg4)]),
+io:format("OFFWRONG ~p~n", [Msg(fun() -> guard_probe_off:'at:'({beamtalk_object, 'GuardProbe', guard_probe, self()}, {beamtalk_string, <<"x">>}) end)]),
 io:format("DONE~n"), halt().
 "#;
     let mut cmd = Command::new("erl");
@@ -452,6 +456,11 @@ io:format("DONE~n"), halt().
     assert!(
         line("WRONG3 ")
             .contains("Argument 1 of 'make:' on GuardProbe class expects Integer, got Symbol"),
+        "{text}"
+    );
+    // BT-6267: a receiver of a subclass is named, not the declaring class.
+    assert!(
+        line("WRONG4 ").contains("Argument 1 of 'at:' on SubProbe expects Integer, got Symbol"),
         "{text}"
     );
     // Without the prologue the wrong argument is not a `type_error` of this wording.
