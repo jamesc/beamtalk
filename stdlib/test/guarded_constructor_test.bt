@@ -18,11 +18,11 @@
 
 TestCase subclass: GuardedConstructorTest
 
-  // BT-6257: the two tests below install a node-wide class-side `new:` / `new`
-  // runtime fun on `GcBase` / `GcFunPoint` (`put_class_method:`), which every
-  // class sharing that fixture sees while it is installed, e.g.
-  // `IndirectValueConstructorTest`'s `GcLeaf new:`. Run serially so no
-  // concurrently-running test class sends to those fixtures in that window.
+  // BT-6257: `testAncestorNewInitAfterWarmUpWins` installs a node-wide
+  // class-side `new:` runtime fun on the shared `GcBase` fixture
+  // (`RuntimeFunShadow`), which every class sharing that fixture sees while it
+  // is installed, e.g. `IndirectValueConstructorTest`'s `GcLeaf new:`. Run
+  // serially so no concurrently-running test class sends to it in that window.
   class serial -> Boolean => true
 
   // BT-6257: pins the declaration above (a class that is not serial runs
