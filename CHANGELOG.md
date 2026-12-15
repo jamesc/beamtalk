@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Moved from `SystemNavigation` to `SelectorAudit`: `unimplementedSelectors` and `unusedSelectors` (BT-6268).** The two system-wide selector audits are now class-side methods of the new sealed `SelectorAudit` (`stdlib/src/selector_audit.bt`); `SystemNavigation` no longer answers them and keeps no forwarder, so `SystemNavigation unusedSelectors` now raises `does_not_understand`. Send `SelectorAudit unimplementedSelectors` and `SelectorAudit unusedSelectors` instead; the results are unchanged. The audit-only helpers moved with them (`runtimeProvidedSelectors`, `runtimeCalledSelectors`, `protocolRequiredSelectors`, `isTestRunnerSelector:`, `isPrimitiveMethod:in:` and the rest).
+
 - **Removed: nodes from before BT-5939 can no longer exchange class objects with this release (BT-6238; ADR 0158 D2).** The pre-BT-5939 spellings of a class object, `{beamtalk_object, 'Foo class', Mod, Pid}`, and of a metaclass object, the `'Metaclass'`-tagged tuple, were accepted for one release after BT-5939 and are no longer: `beamtalk_class_object:from_legacy/1` and `legacy_shape/1` are gone, and a send, the wire decoder and the wire encoder treat such a tuple as an ordinary actor reference. Upgrade every node of a cluster together; a mixed cluster across BT-5939 is not supported. Nothing on disk holds the old shapes.
 
 - **A generated stdlib argument error names the receiver's class (BT-6267; ADR 0160 decision 4).** `true xor: 42` now says `Argument 1 of 'xor:' on True expects Boolean, got Integer`, not `on Boolean`; a method declared on a superclass names the subclass of the receiver, and a class-side method names the receiver's metaclass (`List class`).

@@ -100,6 +100,7 @@
     'Result',
     'RetryPolicy',
     'RuntimeError',
+    'SelectorAudit',
     'Server',
     'Session',
     'Set',

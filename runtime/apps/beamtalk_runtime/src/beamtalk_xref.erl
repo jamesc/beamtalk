@@ -282,7 +282,7 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 %% source-scan fallback paths feed `SystemNavigation` the same atoms.
 -type bt_recv_kind() :: self | super | erlang_ffi | other.
 
-%% A send site reduced to the fields `SystemNavigation unimplementedSelectors`
+%% A send site reduced to the fields `SelectorAudit unimplementedSelectors`
 %% consumes: the *sent* selector, the containing method's owner / side /
 %% selector / line, and the receiver tag (for the FFI + DNU exclusions). This is
 %% a `bt_row()` plus the `sent` selector and `recv` tag — the senders table is
@@ -1053,7 +1053,7 @@ defined_selectors_bt() ->
 
 -doc """
 Return every send site across the whole index with the ADR 0087 miss-policy
-applied, the partition `SystemNavigation unimplementedSelectors` needs to
+applied, the partition `SelectorAudit unimplementedSelectors` needs to
 compute `allSentSelectors − allDefinedSelectors` without re-parsing every method
 (Phase 5).
 
@@ -1101,7 +1101,7 @@ all_sends_bt() ->
 
 -doc """
 Return the distinct set of *sent* selectors across the whole index with the ADR
-0087 miss-policy applied, the partition `SystemNavigation unusedSelectors` needs
+0087 miss-policy applied, the partition `SelectorAudit unusedSelectors` needs
 to compute `allDefinedSelectors − allSentSelectors` (Phase 5).
 
 `unusedSelectors` only needs the *set* of selectors that are sent somewhere — it

@@ -302,7 +302,7 @@ Returns `{ok, [Send]}' on success, where each `Send' is a map
 Returns `{ok, []}' when the source has no sends or cannot be parsed. Returns
 `{error, Diagnostics}' if the compiler port is unavailable.
 
-Backs `SystemNavigation unimplementedSelectors' — the classic typo-finder
+Backs `SelectorAudit unimplementedSelectors' — the classic typo-finder
 (`allSentSelectors − allDefinedSelectors').
 """.
 -spec find_all_sends_in_source(binary()) ->

@@ -1,11 +1,11 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-2206: BUnit-level coverage for `SystemNavigation unimplementedSelectors` —
+// BT-2206: BUnit-level coverage for `SelectorAudit unimplementedSelectors` —
 // the classic Smalltalk typo-finder. Reports selectors that are SENT somewhere
 // but DEFINED nowhere, with the send-sites so a user can jump to the typo.
 //
-// `unimplementedSelectors` is an instance method on `SystemNavigation`, reached
+// `unimplementedSelectors` is a class-side method on `SelectorAudit`, reached
 // via the `default` (or future scoped) constructor. See the note in
 // `system_navigation_implementors_test.bt` for why the class side is constructors only
 // and the queries live on the instance.
@@ -40,11 +40,11 @@
 // index-level behavioural assertions live in the runtime EUnit suite
 // `beamtalk_xref_tests:synthetic_accessor_visibility_test_`.
 
-TestCase subclass: SystemNavigationUnimplementedTest
+TestCase subclass: SelectorAuditUnimplementedTest
 
   // --- selector existence ---
   testIncludesSelectorUnimplementedSelectors =>
-    self assert: (SystemNavigation class includesSelector: #unimplementedSelectors)
+    self assert: (SelectorAudit class includesSelector: #unimplementedSelectors)
 
   // --- composition primitives must be in place ---
 
@@ -76,13 +76,13 @@ TestCase subclass: SystemNavigationUnimplementedTest
   // per-send recording so each `inject:into:` body stays a single expression
   // and so they can be unit-checked separately.
   testHelperCollectAllSendsIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #collectAllSendsIn:excluding:into:)
+    self assert: (SelectorAudit class includesSelector: #collectAllSendsIn:excluding:into:)
 
   testHelperAppendAllSendsIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #appendAllSendsIn:owner:methodSelector:handlesDnu:excluding:into:)
+    self assert: (SelectorAudit class includesSelector: #appendAllSendsIn:owner:methodSelector:handlesDnu:excluding:into:)
 
   testHelperRecordSendIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #recordSend:line:recv:owner:methodSelector:handlesDnu:excluding:into:)
+    self assert: (SelectorAudit class includesSelector: #recordSend:line:recv:owner:methodSelector:handlesDnu:excluding:into:)
 
   // --- the index-backed helpers (BT-2303) must be defined ---
 
@@ -90,16 +90,16 @@ TestCase subclass: SystemNavigationUnimplementedTest
   // typed mapper; the DNU-handler scope set + indexed-send grouping back the
   // index-read path.
   testHelperDefinedSetFromIndexIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #definedSetFromIndex:into:)
+    self assert: (SelectorAudit class includesSelector: #definedSetFromIndex:into:)
 
   testHelperDnuHandlerScopesIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #dnuHandlerScopesFrom:fallback:into:)
+    self assert: (SelectorAudit class includesSelector: #dnuHandlerScopesFrom:fallback:into:)
 
   testHelperGroupIndexedSendsIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #groupIndexedSends:excluding:dnuScopes:into:)
+    self assert: (SelectorAudit class includesSelector: #groupIndexedSends:excluding:dnuScopes:into:)
 
   testHelperUnionFallbackClassesIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #unionFallbackClasses:with:)
+    self assert: (SelectorAudit class includesSelector: #unionFallbackClasses:with:)
 
   // The DNU-scope keying agrees across the indexed (owner-tag + side) and
   // fallback (Behaviour scope) paths: an instance scope keys to the bare name,
@@ -107,7 +107,7 @@ TestCase subclass: SystemNavigationUnimplementedTest
   // already `"Object class"`, so the two helpers must produce the same key.
   // `Object` is used because it is always loaded in the BUnit harness.
   testDnuScopeKeyAgreesAcrossPaths =>
-    nav := SystemNavigation
+    nav := SelectorAudit
     self assert: (nav dnuScopeKeyForOwner: #Object classSide: false) == "Object"
     self assert: (nav dnuScopeKeyForOwner: #Object classSide: true) == "Object class"
     self assert: (nav dnuScopeKeyFor: Object) == "Object"
@@ -116,10 +116,10 @@ TestCase subclass: SystemNavigationUnimplementedTest
   // The documented runtime-provided exclusion list is present and (currently)
   // empty — the stdlib comes back clean under the structural exclusions.
   testRuntimeProvidedSelectorsIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #runtimeProvidedSelectors)
+    self assert: (SelectorAudit class includesSelector: #runtimeProvidedSelectors)
 
   testRuntimeProvidedSelectorsIsEmpty =>
-    self assert: (SystemNavigation runtimeProvidedSelectors) isEmpty
+    self assert: (SelectorAudit runtimeProvidedSelectors) isEmpty
 
   // BT-6196: the stock stdlib has no selector that is sent but defined
   // nowhere. A new typo, or a new construct the analysis does not know about,
@@ -131,7 +131,7 @@ TestCase subclass: SystemNavigationUnimplementedTest
     // so the filter below cannot silently drop every row.
     self assert: Integer sourceFile isNil
     self assert: Integer class sourceFile isNil
-    stdlibRows := SystemNavigation unimplementedSelectors
+    stdlibRows := SelectorAudit unimplementedSelectors
       select: [:row |
         (row at: #sites) anySatisfy: [:site |
           (site at: #class) sourceFile isNil
@@ -142,4 +142,4 @@ TestCase subclass: SystemNavigationUnimplementedTest
   // BT-6196: a protocol's required selectors, class-side ones included, count as
   // defined (`aClass jsonMapping` through `JsonMappable`).
   testProtocolRequiredSelectorsIncludeClassSide =>
-    self assert: (SystemNavigation protocolRequiredSelectors includes: #jsonMapping)
+    self assert: (SelectorAudit protocolRequiredSelectors includes: #jsonMapping)

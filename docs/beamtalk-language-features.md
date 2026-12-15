@@ -7577,12 +7577,10 @@ value, so `nav := SystemNavigation` and `nav actorClasses` work too.
 | `selectorsForClass: aClass` | `List(Symbol)` | All selectors defined on a class (instance + class) |
 | `classesInPackage: aPackage` | `List(Behaviour)` | Class objects belonging to package `aPackage` (Symbol or String; ADR 0070) |
 | `subclassesOf: aClass in: aPackage` | `List(Behaviour)` | Subclasses of `aClass` that live in package `aPackage` (`allSubclasses` filtered by package) |
-| `unimplementedSelectors` | `List(Dictionary)` | Selectors sent but defined nowhere — a typo-finder lint |
-| `unusedSelectors` | `List(Dictionary)` | Selectors defined but sent nowhere — dead-method candidates |
 
 Body-based queries (`sendersOf:`, `referencesTo:`, `ffiSitesFor:`,
 `methodsMatching:`, `announcementsSentBy:`, `announcementSitesSentBy:`, and the
-selector-lint queries) scan instance-side and class-side method bodies.
+selector audits on `SelectorAudit`) scan instance-side and class-side method bodies.
 `fieldReadersOf:in:` and `fieldWritersOf:in:` scan `aClass` + subclasses on
 instance/class sides. Each result's `#class` field is the class object for an
 instance-side hit and the metaclass object (`Counter class`) for a class-side
@@ -7625,10 +7623,10 @@ nav announcementsSentBy: PriceTracker
 nav announcementSitesSentBy: PriceTracker
 // => #(#{#class => PriceTracker, #selector => #notify, #line => 4, #announcementClass => PriceChanged}, ...)
 
-nav unimplementedSelectors
+SelectorAudit unimplementedSelectors
 // => #()  (empty = no typos in the loaded registry)
 
-nav unusedSelectors
+SelectorAudit unusedSelectors
 // => #(#{#class => MyLib, #selector => #helperNoOneCalls}, ...)
 
 nav actorClasses
@@ -7652,6 +7650,20 @@ nav fieldWritersOf: #value in: Counter
 nav ffiSitesFor: "lists:reverse"
 // => #(#{#class => MyList, #selector => #reversed, #line => 7}, ...)
 ```
+
+### `SelectorAudit` — System-wide selector audits
+
+`SelectorAudit` holds the two audits that read the whole class registry for
+selector mismatches. Like `SystemNavigation` it is a stateless class-side
+facade (ADR 0129): send the query to the class, there is no instance. They
+moved here from `SystemNavigation` (BT-6268), which no longer answers them.
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `unimplementedSelectors` | `List(Dictionary)` | Selectors sent but defined nowhere — a typo-finder lint. Each row is `#{#selector, #sites}`, with `#{#class, #selector, #line}` sites |
+| `unusedSelectors` | `List(Dictionary)` | Selectors defined but sent nowhere — dead-method candidates. Each row is `#{#class, #selector}` |
+
+The examples above show both queries.
 
 ### Sessions and binding layers (ADR 0081)
 

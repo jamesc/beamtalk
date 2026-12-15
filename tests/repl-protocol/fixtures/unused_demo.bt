@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-2207: E2E fixture for `SystemNavigation unusedSelectors`.
+// BT-2207: E2E fixture for `SelectorAudit unusedSelectors`.
 //
 // `UnusedDemo` has two helper methods:
 // - `usedHelper` IS sent (by `caller`), so it must NOT be flagged as unused.
