@@ -21,7 +21,6 @@ macro_rules! reports {
         #[test]
         fn $name() {
             let msgs = mismatch_messages($expr);
-            eprintln!("{} => {msgs:?}", $expr);
             assert_eq!(msgs.len(), 1, "{}: {msgs:#?}", $expr);
         }
     };
@@ -41,5 +40,14 @@ reports!(string_at_symbol, r#""hello" at: #k"#);
 reports!(string_starts_with_int, r#""hello" startsWith: 3"#);
 reports!(string_ends_with_int, r#""hello" endsWith: 3"#);
 reports!(string_split_on_int, r#""a,b" splitOn: 3"#);
-reports!(string_includes_int, r#""hello" includes: 3"#);
 reports!(string_index_of_int, r#""hello" indexOf: 3"#);
+
+/// `String includes:` is `Collection>>includes:` (grapheme membership, ADR
+/// 0037) with an `Object` parameter, so `"hello" includes: 3` is a valid send
+/// that answers `false`. The removed validator still assumed the pre-ADR-0037
+/// substring meaning; the type checker is right to stay silent.
+#[test]
+fn string_includes_any_object_is_not_a_mismatch() {
+    assert!(mismatch_messages(r#""hello" includes: 3"#).is_empty());
+    assert!(mismatch_messages(r#""hello" includes: "e""#).is_empty());
+}

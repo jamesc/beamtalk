@@ -626,7 +626,6 @@ fn test_literal_argument_mismatch_is_reported_once_by_the_type_checker() {
     // one diagnostic, from the type checker, at its severity (a warning).
     for body in [
         "\"abc\" startsWith: 42",
-        "\"abc\" includes: 3",
         "\"abc\" repeat: \"z\"",
         "#(1, 2, 3) take: \"x\"",
         "#(1, 2, 3) at: \"k\"",

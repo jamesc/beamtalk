@@ -7474,7 +7474,6 @@
       "reversed",
       "reverse",
       "includesSubstring:",
-      "includes:",
       "startsWith:",
       "endsWith:",
       "indexOf:",
@@ -7644,11 +7643,6 @@
         "selector": "includesSubstring:",
         "signature": "includesSubstring: substring",
         "doc": "Test if the receiver contains a substring.\n\n## Examples\n```beamtalk\n\"hello world\" includesSubstring: \"world\"  // => true\n\"hello\" includesSubstring: \"xyz\"          // => false\n```"
-      },
-      {
-        "selector": "includes:",
-        "signature": "includes: substring",
-        "doc": "Test if the receiver contains a substring: the same test as\n`includesSubstring:`, under the `Collection` selector.\n\nThe runtime already answers a substring test here and raises on a\nnon-string argument; the `Binary` parameter lets the type checker report\n`\"hello\" includes: 3` (BT-6328).\n\n## Examples\n```beamtalk\n\"hello world\" includes: \"world\"  // => true\n\"hello\" includes: \"xyz\"          // => false\n```"
       },
       {
         "selector": "startsWith:",

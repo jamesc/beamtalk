@@ -303,20 +303,6 @@ sealed typed Binary subclass: String
   /// ```
   includesSubstring: substring :: Binary -> Boolean => @primitive "includes:"
 
-  /// Test if the receiver contains a substring: the same test as
-  /// `includesSubstring:`, under the `Collection` selector.
-  ///
-  /// The runtime already answers a substring test here and raises on a
-  /// non-string argument; the `Binary` parameter lets the type checker report
-  /// `"hello" includes: 3` (BT-6328).
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// "hello world" includes: "world"  // => true
-  /// "hello" includes: "xyz"          // => false
-  /// ```
-  includes: substring :: Binary -> Boolean => @primitive "includes:"
-
   /// Test if the receiver starts with the given prefix.
   ///
   /// Compares bytes, not graphemes: `startsWith:` with `"e"` is `true` for an
