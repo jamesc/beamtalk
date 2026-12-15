@@ -7,7 +7,7 @@
 //!
 //! Every list, predicate and index table that classifies such a selector reads
 //! this table: [`state_threading_selectors`](crate::state_threading_selectors),
-//! [`block_context`](crate::semantic_analysis), the loop/fold shape in
+//! the loop/fold shape in
 //! [`ast::well_known`](crate::ast), the local-threading validator's construct
 //! kinds, the block-fact walkers, and `beamtalk-codegen`'s intrinsic and
 //! control-flow handlers (which dispatch on [`Construct`] rather than on a
@@ -132,10 +132,6 @@ pub struct ConstructDescriptor {
     /// threaded back to the caller. Empty for `eachWithIndex:` and
     /// `do:separatedBy:`, which thread only inside an actor's own fold.
     pub threaded_args: ArgIndices,
-    /// The positions that are Tier 1 inline sites (ADR 0041): the blocks
-    /// `analyser` marks as control flow. A narrower membership than
-    /// [`Self::block_args`]: a Tier 1 optimisation hint, not a correctness gate.
-    pub tier1_args: ArgIndices,
     /// The positions the loop/fold nested-mutation shape recognises
     /// (`beamtalk-codegen`'s `block_arg_for_selector`). Deliberately narrower
     /// than [`Self::threaded_args`] and NOT derived from it: widening it would
@@ -189,7 +185,6 @@ const ROW: ConstructDescriptor = ConstructDescriptor {
     receiver_threaded: false,
     block_args: A0,
     threaded_args: A0,
-    tier1_args: NONE,
     nested_loop_or_fold_args: NONE,
     producer_body: None,
     producer_handler: None,
@@ -240,7 +235,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         block_arity: Some(0),
         selector: "whileTrue:",
         receiver_is_block: true,
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         producer_body: Some(0),
         kind: ConstructKind::WhileLoop,
@@ -252,7 +246,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         block_arity: Some(0),
         selector: "whileFalse:",
         receiver_is_block: true,
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         producer_body: Some(0),
         kind: ConstructKind::WhileLoop,
@@ -263,7 +256,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         construct: Construct::TimesRepeat,
         block_arity: Some(0),
         selector: "timesRepeat:",
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         producer_body: Some(0),
         kind: ConstructKind::CountedLoop,
@@ -275,7 +267,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         arity: 2,
         block_args: A1,
         threaded_args: A1,
-        tier1_args: A1,
         nested_loop_or_fold_args: A1,
         producer_body: Some(1),
         kind: ConstructKind::CountedLoop,
@@ -287,7 +278,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         arity: 3,
         block_args: A2,
         threaded_args: A2,
-        tier1_args: A2,
         nested_loop_or_fold_args: A2,
         producer_body: Some(2),
         kind: ConstructKind::CountedLoop,
@@ -298,7 +288,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         selector: "ensure:",
         receiver_is_block: true,
         receiver_threaded: true,
-        tier1_args: A0,
         family: ThreadingFamily::Exception,
         kind: ConstructKind::Exception,
         intrinsic: Some("ensure"),
@@ -312,7 +301,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         receiver_threaded: true,
         block_args: A1,
         threaded_args: A1,
-        tier1_args: A1,
         family: ThreadingFamily::Exception,
         kind: ConstructKind::Exception,
         intrinsic: Some("onDo"),
@@ -321,7 +309,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
     ConstructDescriptor {
         construct: Construct::IfTrue,
         selector: "ifTrue:",
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         kind: ConstructKind::BooleanConditional,
         ..COND
@@ -329,7 +316,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
     ConstructDescriptor {
         construct: Construct::IfFalse,
         selector: "ifFalse:",
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         kind: ConstructKind::BooleanConditional,
         ..COND
@@ -340,7 +326,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         arity: 2,
         block_args: A01,
         threaded_args: A01,
-        tier1_args: A01,
         nested_loop_or_fold_args: A01,
         kind: ConstructKind::BooleanConditional,
         ..COND
@@ -348,14 +333,12 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
     ConstructDescriptor {
         construct: Construct::IfNil,
         selector: "ifNil:",
-        tier1_args: A0,
         kind: ConstructKind::NilConditional,
         ..COND
     },
     ConstructDescriptor {
         construct: Construct::IfNotNil,
         selector: "ifNotNil:",
-        tier1_args: A0,
         kind: ConstructKind::NilConditional,
         ..COND
     },
@@ -365,7 +348,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         arity: 2,
         block_args: A01,
         threaded_args: A01,
-        tier1_args: A01,
         kind: ConstructKind::NilConditional,
         ..COND
     },
@@ -382,7 +364,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         construct: Construct::Do,
         block_arity: Some(1),
         selector: "do:",
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         producer_body: Some(0),
         fold_callable: Some(0),
@@ -393,7 +374,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         construct: Construct::Collect,
         block_arity: Some(1),
         selector: "collect:",
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         producer_body: Some(0),
         fold_callable: Some(0),
@@ -404,7 +384,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         construct: Construct::Select,
         block_arity: Some(1),
         selector: "select:",
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         producer_body: Some(0),
         fold_callable: Some(0),
@@ -415,7 +394,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         construct: Construct::Reject,
         block_arity: Some(1),
         selector: "reject:",
-        tier1_args: A0,
         nested_loop_or_fold_args: A0,
         producer_body: Some(0),
         species_dependent: true,
@@ -449,7 +427,6 @@ pub const CONSTRUCTS: &[ConstructDescriptor] = &[
         arity: 2,
         block_args: A1,
         threaded_args: A1,
-        tier1_args: A1,
         nested_loop_or_fold_args: A1,
         producer_body: Some(1),
         fold_callable: Some(1),
@@ -665,7 +642,6 @@ mod tests {
             let in_range = |idx: &[usize]| idx.iter().all(|&i| i < row.arity);
             assert!(in_range(row.block_args), "{}", row.selector);
             assert!(in_range(row.threaded_args), "{}", row.selector);
-            assert!(in_range(row.tier1_args), "{}", row.selector);
             assert!(in_range(row.nested_loop_or_fold_args), "{}", row.selector);
             for index in [row.producer_body, row.producer_handler, row.fold_callable]
                 .into_iter()
@@ -673,8 +649,8 @@ mod tests {
             {
                 assert!(index < row.arity, "{}", row.selector);
             }
-            // Every threaded or Tier 1 position is a block the construct runs.
-            for idx in row.threaded_args.iter().chain(row.tier1_args) {
+            // Every threaded position is a block the construct runs.
+            for idx in row.threaded_args {
                 assert!(row.block_args.contains(idx), "{}", row.selector);
             }
         }

@@ -10,7 +10,7 @@
 
 use crate::ast::{BinarySegment, Expression, MatchArm, Module};
 use crate::semantic_analysis::{
-    AnalysisResult, BindingKind, TypeMap, block_context, method_validators, scope,
+    AnalysisResult, BindingKind, TypeMap, method_validators, scope,
 };
 
 /// Internal analyser state.
@@ -185,15 +185,11 @@ impl Analyser {
                         false
                     }
                 };
-                // `self.field := [block]` gets a distinct context from
-                // `localVar := [block]` so a stored block's field-mutation
-                // diagnostic can tell them apart (see block_analyzer.rs).
-                let value_context = if is_self_field_target {
-                    ExprContext::FieldAssignment
-                } else {
-                    ExprContext::Assignment
-                };
-                self.analyse_expression(value, Some(value_context));
+                // `self.field := [block]` gets a distinct context so a stored
+                // block's captured-mutation diagnostic can single it out (see
+                // block_analyzer.rs).
+                let value_context = is_self_field_target.then_some(ExprContext::FieldAssignment);
+                self.analyse_expression(value, value_context);
             }
 
             Block(block) => {
@@ -236,14 +232,8 @@ impl Analyser {
                     self.result.diagnostics.push(diag);
                 }
 
-                for (i, arg) in arguments.iter().enumerate() {
-                    let is_control_flow = block_context::is_control_flow_selector(&selector_str, i);
-                    let context = if is_control_flow {
-                        Some(ExprContext::ControlFlowArg)
-                    } else {
-                        Some(ExprContext::MessageArg)
-                    };
-                    self.analyse_expression(arg, context);
+                for arg in arguments {
+                    self.analyse_expression(arg, None);
                 }
             }
 
@@ -313,15 +303,8 @@ impl Analyser {
                         self.result.diagnostics.push(diag);
                     }
 
-                    for (i, arg) in msg.arguments.iter().enumerate() {
-                        let is_control_flow =
-                            block_context::is_control_flow_selector(&selector_str, i);
-                        let context = if is_control_flow {
-                            Some(ExprContext::ControlFlowArg)
-                        } else {
-                            Some(ExprContext::MessageArg)
-                        };
-                        self.analyse_expression(arg, context);
+                    for arg in &msg.arguments {
+                        self.analyse_expression(arg, None);
                     }
                 }
             }
@@ -480,15 +463,11 @@ impl Analyser {
     }
 }
 
-/// Context in which an expression appears.
+/// Context in which an expression appears. Only a block stored into a
+/// `self` field is told apart: the captured-mutation diagnostic in
+/// `block_analyzer.rs` reads nothing else.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum ExprContext {
-    /// Expression is an argument to a control flow message.
-    ControlFlowArg,
-    /// Expression is an argument to a regular message.
-    MessageArg,
-    /// Expression is being assigned to a local variable.
-    Assignment,
     /// Expression is being assigned to an instance field
     /// (`self.field := value`), as distinct from a local variable. A block
     /// stored this way is unconditionally safe to promote to Tier 2 even with

@@ -27,7 +27,6 @@ pub mod alias_expansion;
 pub mod alias_registry;
 mod analysed_module;
 mod block_analyzer;
-pub(crate) mod block_context;
 pub mod block_facts;
 pub mod class_hierarchy;
 pub mod class_kind_writeback;
@@ -276,39 +275,8 @@ impl Default for AnalysisResult {
 /// Information about a block expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockInfo {
-    /// Context in which the block is used.
-    pub context: BlockContext,
-
     /// Variables captured from outer scopes.
     pub captures: Vec<CapturedVar>,
-
-    /// Mutations that occur within the block.
-    pub mutations: Vec<Mutation>,
-}
-
-/// Context in which a block is used, routing between codegen tiers (ADR 0041).
-///
-/// - `ControlFlow` → **Tier 1** inline codegen (optimized pack/unpack)
-/// - `Stored` / `Passed` / `Other` / `Unknown` → **Tier 2** universal stateful protocol
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BlockContext {
-    /// Block in control flow position → **Tier 1** inline codegen.
-    /// Whitelisted selectors (whileTrue:, ifTrue:, do:, etc.) generate optimized
-    /// pack/unpack scaffolding directly.
-    ControlFlow,
-
-    /// Block stored in a variable or field → **Tier 2** stateful protocol.
-    /// Captured variable mutations are threaded through `StateAcc` maps.
-    Stored,
-
-    /// Block passed as argument to a message send → **Tier 2** stateful protocol.
-    Passed,
-
-    /// Other known context (e.g., immediate evaluation) → **Tier 2** by default.
-    Other,
-
-    /// Context could not be determined → **Tier 2** by default.
-    Unknown,
 }
 
 /// A variable captured from an outer scope.
