@@ -23,7 +23,7 @@
 //! at its own declaration — see [`check_alias_leaked_visibility`].
 
 use crate::ast::{Expression, MethodDefinition, Module, TypeAnnotation};
-use crate::ast_walker::walk_expression;
+use crate::ast_walker::{for_each_type_child, walk_expression};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -371,31 +371,11 @@ fn check_type_annotation_cross_package(
         TypeAnnotation::Simple(id) => {
             check_cross_package_ref(&id.name, id.span, current_pkg, hierarchy, diagnostics);
         }
-        TypeAnnotation::Union { types, .. } => {
-            for t in types {
-                check_type_annotation_cross_package(t, current_pkg, hierarchy, diagnostics);
-            }
-        }
-        TypeAnnotation::Generic {
-            base, parameters, ..
-        } => {
+        TypeAnnotation::Generic { base, .. } => {
             check_cross_package_ref(&base.name, base.span, current_pkg, hierarchy, diagnostics);
-            for p in parameters {
-                check_type_annotation_cross_package(p, current_pkg, hierarchy, diagnostics);
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            check_type_annotation_cross_package(base, current_pkg, hierarchy, diagnostics);
-            check_type_annotation_cross_package(excluded, current_pkg, hierarchy, diagnostics);
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            check_type_annotation_cross_package(left, current_pkg, hierarchy, diagnostics);
-            check_type_annotation_cross_package(right, current_pkg, hierarchy, diagnostics);
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for f in fields {
-                check_type_annotation_cross_package(&f.value, current_pkg, hierarchy, diagnostics);
-            }
+            for_each_type_child(ty, &mut |child| {
+                check_type_annotation_cross_package(child, current_pkg, hierarchy, diagnostics);
+            });
         }
         TypeAnnotation::ClassOf { class_name, .. } => {
             check_cross_package_ref(
@@ -406,10 +386,17 @@ fn check_type_annotation_cross_package(
                 diagnostics,
             );
         }
-        // Singleton, SelfType, and SelfClass don't reference classes
-        TypeAnnotation::Singleton { .. }
+        // Singleton, SelfType, and SelfClass reference no classes (and have no
+        // children); the rest only nest further annotations.
+        TypeAnnotation::Union { .. }
+        | TypeAnnotation::Difference { .. }
+        | TypeAnnotation::Intersection { .. }
+        | TypeAnnotation::Shape { .. }
+        | TypeAnnotation::Singleton { .. }
         | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. } => {}
+        | TypeAnnotation::SelfClass { .. } => for_each_type_child(ty, &mut |child| {
+            check_type_annotation_cross_package(child, current_pkg, hierarchy, diagnostics);
+        }),
     }
 }
 
@@ -505,7 +492,6 @@ fn check_method_signature_leaked(
 ///
 /// An internal class from the *same* package appearing in the public signature
 /// of a public class is a leaked-visibility error.
-#[allow(clippy::too_many_lines)] // ADR 0102 added an `Intersection` recursion arm
 fn check_type_annotation_leaked(
     ty: &TypeAnnotation,
     class_name: &ecow::EcoString,
@@ -528,22 +514,7 @@ fn check_type_annotation_leaked(
                 diagnostics,
             );
         }
-        TypeAnnotation::Union { types, .. } => {
-            for t in types {
-                check_type_annotation_leaked(
-                    t,
-                    class_name,
-                    method_selector,
-                    current_pkg,
-                    hierarchy,
-                    alias_registry,
-                    diagnostics,
-                );
-            }
-        }
-        TypeAnnotation::Generic {
-            base, parameters, ..
-        } => {
+        TypeAnnotation::Generic { base, .. } => {
             check_leaked_ref(
                 &base.name,
                 base.span,
@@ -554,9 +525,9 @@ fn check_type_annotation_leaked(
                 alias_registry,
                 diagnostics,
             );
-            for p in parameters {
+            for_each_type_child(ty, &mut |child| {
                 check_type_annotation_leaked(
-                    p,
+                    child,
                     class_name,
                     method_selector,
                     current_pkg,
@@ -564,60 +535,7 @@ fn check_type_annotation_leaked(
                     alias_registry,
                     diagnostics,
                 );
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            check_type_annotation_leaked(
-                base,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
-            check_type_annotation_leaked(
-                excluded,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            check_type_annotation_leaked(
-                left,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
-            check_type_annotation_leaked(
-                right,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for f in fields {
-                check_type_annotation_leaked(
-                    &f.value,
-                    class_name,
-                    method_selector,
-                    current_pkg,
-                    hierarchy,
-                    alias_registry,
-                    diagnostics,
-                );
-            }
+            });
         }
         TypeAnnotation::ClassOf {
             class_name: cls, ..
@@ -633,9 +551,25 @@ fn check_type_annotation_leaked(
                 diagnostics,
             );
         }
-        TypeAnnotation::Singleton { .. }
+        // Singleton, SelfType and SelfClass reference no classes (and have no
+        // children); the rest only nest further annotations.
+        TypeAnnotation::Union { .. }
+        | TypeAnnotation::Difference { .. }
+        | TypeAnnotation::Intersection { .. }
+        | TypeAnnotation::Shape { .. }
+        | TypeAnnotation::Singleton { .. }
         | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. } => {}
+        | TypeAnnotation::SelfClass { .. } => for_each_type_child(ty, &mut |child| {
+            check_type_annotation_leaked(
+                child,
+                class_name,
+                method_selector,
+                current_pkg,
+                hierarchy,
+                alias_registry,
+                diagnostics,
+            );
+        }),
     }
 }
 
@@ -769,11 +703,10 @@ pub fn check_alias_leaked_visibility(
 }
 
 /// Recursively walks a public alias's expanded annotation for E0402 alias
-/// leakage. Structurally identical recursion arms to
+/// leakage. Same recursion shape as
 /// [`check_type_annotation_leaked`], but delegates to
 /// [`check_alias_leak_ref`] and threads a `visited` set for cycle safety
 /// across alias chains.
-#[allow(clippy::too_many_lines)] // one arm per TypeAnnotation variant, mirroring check_type_annotation_leaked; irreducible
 fn check_type_annotation_alias_leak(
     ty: &TypeAnnotation,
     alias_name: &ecow::EcoString,
@@ -794,21 +727,7 @@ fn check_type_annotation_alias_leak(
                 diagnostics,
             );
         }
-        TypeAnnotation::Union { types, .. } => {
-            for t in types {
-                check_type_annotation_alias_leak(
-                    t,
-                    alias_name,
-                    hierarchy,
-                    alias_registry,
-                    visited,
-                    diagnostics,
-                );
-            }
-        }
-        TypeAnnotation::Generic {
-            base, parameters, ..
-        } => {
+        TypeAnnotation::Generic { base, .. } => {
             check_alias_leak_ref(
                 &base.name,
                 base.span,
@@ -818,64 +737,16 @@ fn check_type_annotation_alias_leak(
                 visited,
                 diagnostics,
             );
-            for p in parameters {
+            for_each_type_child(ty, &mut |child| {
                 check_type_annotation_alias_leak(
-                    p,
+                    child,
                     alias_name,
                     hierarchy,
                     alias_registry,
                     visited,
                     diagnostics,
                 );
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            check_type_annotation_alias_leak(
-                base,
-                alias_name,
-                hierarchy,
-                alias_registry,
-                visited,
-                diagnostics,
-            );
-            check_type_annotation_alias_leak(
-                excluded,
-                alias_name,
-                hierarchy,
-                alias_registry,
-                visited,
-                diagnostics,
-            );
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            check_type_annotation_alias_leak(
-                left,
-                alias_name,
-                hierarchy,
-                alias_registry,
-                visited,
-                diagnostics,
-            );
-            check_type_annotation_alias_leak(
-                right,
-                alias_name,
-                hierarchy,
-                alias_registry,
-                visited,
-                diagnostics,
-            );
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for f in fields {
-                check_type_annotation_alias_leak(
-                    &f.value,
-                    alias_name,
-                    hierarchy,
-                    alias_registry,
-                    visited,
-                    diagnostics,
-                );
-            }
+            });
         }
         TypeAnnotation::ClassOf {
             class_name: cls, ..
@@ -890,9 +761,22 @@ fn check_type_annotation_alias_leak(
                 diagnostics,
             );
         }
-        TypeAnnotation::Singleton { .. }
+        TypeAnnotation::Union { .. }
+        | TypeAnnotation::Difference { .. }
+        | TypeAnnotation::Intersection { .. }
+        | TypeAnnotation::Shape { .. }
+        | TypeAnnotation::Singleton { .. }
         | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. } => {}
+        | TypeAnnotation::SelfClass { .. } => for_each_type_child(ty, &mut |child| {
+            check_type_annotation_alias_leak(
+                child,
+                alias_name,
+                hierarchy,
+                alias_registry,
+                visited,
+                diagnostics,
+            );
+        }),
     }
 }
 

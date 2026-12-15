@@ -36,8 +36,7 @@
 # that needs `build` and calls a recipe that has a `run-` form (the plain recipe would build),
 # and a `run-` recipe the Justfile does not define. A row that does not need `build` builds for
 # itself, each for a reason: `lint` (clippy is a different cargo invocation),
-# `check-release-build` (the release profile), `test-runtime-order` (`test-isolation` has no
-# run-only form yet) and `test-corpus` (corpus.yml shares its action; the corpus workflow
+# `check-release-build` (the release profile) and `test-corpus` (corpus.yml shares its action; the corpus workflow
 # decides after this step). `test-install` is full-env.yml's and keeps a clean checkout on purpose (BT-4119).
 
 [job.docs-checks]
@@ -189,10 +188,10 @@ recipes = ["run-test-runtime", "unpack-build"]
 
 [job.test-runtime-order]
 group = "eunit"
-needs = ["changes"]
+needs = ["changes", "build"]
 gates = ["erlang_order"]
-shards = 1
-recipes = ["test-isolation"]
+shards = 2
+recipes = ["run-test-isolation", "unpack-build"]
 
 [job.test-dialyzer]
 group = "beam"

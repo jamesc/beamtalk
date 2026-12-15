@@ -564,6 +564,25 @@ class RunOnly(unittest.TestCase):
             self.assertEqual(j.cmd_runtime(j.argparse.Namespace(epmd_port="1", run_only=True)), 0)
         self.assertTrue(seen and all(e["BEAMTALK_RUN_ONLY"] == "1" for e in seen))
 
+    def test_isolation_run_only_sets_the_switch_and_passes_the_args_through(self):
+        seen = []
+
+        def fake_run(cmd, env=None, cwd=None):
+            seen.append((cmd, env))
+            return 0
+
+        ns = j.argparse.Namespace(epmd_port="1", isolation_args=["reverse", "--part", "all", "--shard", "2/2"])
+        with mock.patch.object(j, "require_build", return_value=True), mock.patch.object(j, "run", side_effect=fake_run):
+            self.assertEqual(j.cmd_isolation(ns), 0)
+        (cmd, env), = seen
+        self.assertEqual(cmd[-5:], ["reverse", "--part", "all", "--shard", "2/2"])
+        self.assertEqual(env["BEAMTALK_RUN_ONLY"], "1")
+
+    def test_isolation_without_a_build_runs_nothing(self):
+        with mock.patch.object(j, "require_build", return_value=False), mock.patch.object(j, "run") as run:
+            self.assertEqual(j.cmd_isolation(j.argparse.Namespace(epmd_port="1", isolation_args=["reverse"])), 1)
+        run.assert_not_called()
+
     def test_doctests_run_in_shard_one_only(self):
         with mock.patch.object(j, "cargo_summary", return_value=0) as cs, mock.patch.object(j, "out"):
             j.cmd_doctests(j.argparse.Namespace(shard="2"))

@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ci_tool import ci_budget as b
 from ci_tool import core
@@ -87,6 +88,87 @@ class Threshold(unittest.TestCase):
         self.assertIn("over budget", text)
         stat["runner"] = 90.0
         self.assertEqual(len(b.render([stat], budget)[1]), 2)
+
+
+class InterimTarget(unittest.TestCase):
+    """BT-6158: a dated interim wall-clock target the check fails against, beside the real one."""
+
+    def budget(self, interim=20.0):
+        targets = {"wall_clock_minutes": 14.0, "runner_minutes": 78.0, "tolerance_pct": 10,
+                   "interim_ends": "BT-0000 lowers it to 16"}
+        if interim is not None:
+            targets["interim_wall_clock_minutes"] = interim
+        return {"targets": targets, "jobs": {}}
+
+    def stat(self, wall, runner=70.0):
+        return {"id": 1, "started": "2026-12-15T10:00:00Z", "wall": wall, "runner": runner, "jobs": {"lint": 3.0}}
+
+    def test_a_median_within_the_interim_tolerance_is_green(self):
+        lines, failures = b.render([self.stat(20.6)], self.budget())  # the figure measured on 2026-12-15
+        self.assertEqual(failures, [])
+        text = "\n".join(lines)
+        self.assertIn("wall-clock (interim)", text)
+        self.assertIn("over, within 10% (+3%)", text)
+
+    def test_a_median_past_the_interim_tolerance_fails_and_names_both_targets(self):
+        lines, failures = b.render([self.stat(22.2)], self.budget())  # +11% over 20
+        self.assertEqual(len(failures), 1)
+        self.assertIn("over the interim target (20 min; the real target is 14, 8.2 min away)", failures[0])
+        self.assertTrue(any("wall-clock (interim)" in line and "OVER (+11%)" in line for line in lines))
+
+    def test_the_report_prints_both_targets_the_distance_and_the_end_condition(self):
+        lines, _ = b.render([self.stat(19.4)], self.budget())
+        text = "\n".join(lines)
+        self.assertIn("wall-clock (interim)", text)
+        self.assertRegex(text, r"wall-clock \(real\) +19\.4 +14\.0 +5\.4 min to go \(\+39%\)")
+        self.assertIn("interim ends: BT-0000 lowers it to 16", text)
+
+    def test_a_regression_past_the_old_median_is_red(self):
+        # "green when nothing has regressed, red when something has": 19.4 is green, a 4-minute slip is not
+        self.assertEqual(b.render([self.stat(19.4)], self.budget())[1], [])
+        self.assertNotEqual(b.render([self.stat(23.4)], self.budget())[1], [])
+
+    def test_without_an_interim_the_real_target_decides(self):
+        lines, failures = b.render([self.stat(20.6)], self.budget(interim=None))
+        self.assertEqual(failures, ["PR wall-clock median is 47% over target."])
+        self.assertIn("wall-clock (min)", "\n".join(lines))
+        self.assertNotIn("(real)", "\n".join(lines))
+
+    def test_meeting_the_real_target_says_the_interim_can_go(self):
+        lines, failures = b.render([self.stat(13.0)], self.budget())
+        self.assertEqual(failures, [])
+        self.assertIn("met: the interim target can go", "\n".join(lines))
+
+    def test_the_interim_does_not_touch_the_runner_minutes_target(self):
+        failures = b.render([self.stat(10.0, runner=90.0)], self.budget())[1]
+        self.assertEqual(failures, ["PR runner-minutes median is 15% over target."])
+
+    def test_an_interim_below_the_real_target_is_refused(self):
+        with self.assertRaises(ValueError):
+            b.render([self.stat(10.0)], self.budget(interim=12.0))
+
+    def test_run_fails_against_the_interim_value_from_the_file(self):
+        """`run` over a budget file: the same recorded runs pass or fail as the interim moves."""
+        runs = [self.stat(w) for w in (19.0, 20.6, 21.0)]  # median 20.6
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "budget.toml"
+            for interim, expected in ((20.0, 0), (17.0, 1)):
+                path.write_text("[targets]\nwall_clock_minutes = 14.0\nrunner_minutes = 78.0\ntolerance_pct = 10\n"
+                                f"interim_wall_clock_minutes = {interim}\n[jobs]\n", encoding="utf-8")
+                args = b.argparse.Namespace(repo="o/r", runs=3, budget=str(path))
+                with mock.patch.object(b, "collect", return_value=runs), mock.patch.object(core, "out"), \
+                        mock.patch.object(core, "err"):
+                    self.assertEqual(b.run(args), expected, interim)
+
+    def test_run_refuses_a_file_whose_interim_is_below_the_real_target(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "budget.toml"
+            path.write_text("[targets]\nwall_clock_minutes = 14.0\nrunner_minutes = 78.0\ntolerance_pct = 10\n"
+                            "interim_wall_clock_minutes = 12.0\n[jobs]\n", encoding="utf-8")
+            with mock.patch.object(b, "collect") as collect, mock.patch.object(core, "err") as err:
+                self.assertEqual(b.run(b.argparse.Namespace(repo="o/r", runs=3, budget=str(path))), core.EXIT_FAIL)
+            collect.assert_not_called()
+            self.assertIn("below the real target", err.call_args.args[0])
 
 
 class Paging(unittest.TestCase):
@@ -178,6 +260,15 @@ class BudgetsFile(unittest.TestCase):
     def test_targets_are_the_adr_numbers(self):
         t = self.budget["targets"]
         self.assertEqual((t["wall_clock_minutes"], t["runner_minutes"], t["tolerance_pct"]), (14.0, 78.0, 10))
+
+    def test_the_interim_target_is_dated_above_the_real_one_and_names_its_issue(self):
+        t = self.budget["targets"]
+        self.assertGreaterEqual(t["interim_wall_clock_minutes"], t["wall_clock_minutes"])
+        self.assertIn("BT-", t["interim_ends"])
+        text = b.BUDGET_FILE.read_text(encoding="utf-8")
+        comment = text[:text.index("interim_wall_clock_minutes")]
+        self.assertIn("BT-6158", comment)  # the comment above the key names the issue that sets it
+        self.assertIn("BT-6084", comment)  # and the one that lowers it
 
     def test_every_ci_job_with_a_timeout_has_a_budget_and_back(self):
         in_ci = {name for name, job in self.jobs.items() if "timeout-minutes" in job}

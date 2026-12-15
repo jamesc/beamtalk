@@ -14,7 +14,7 @@
 use crate::ast::{
     Expression, ExpressionStatement, MessageSelector, MethodDefinition, Module, TypeAnnotation,
 };
-use crate::ast_walker::{walk_expression, walk_module};
+use crate::ast_walker::{for_each_type_child, walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -323,77 +323,17 @@ fn check_annotation_for_unresolved_alias(
                 );
             }
         }
-        TypeAnnotation::Generic { parameters, .. } => {
-            for param in parameters {
-                check_annotation_for_unresolved_alias(
-                    param,
-                    hierarchy,
-                    protocol_registry,
-                    alias_registry,
-                    diagnostics,
-                );
-            }
-        }
-        TypeAnnotation::Union { types, .. } => {
-            for member in types {
-                check_annotation_for_unresolved_alias(
-                    member,
-                    hierarchy,
-                    protocol_registry,
-                    alias_registry,
-                    diagnostics,
-                );
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
+        // Every other form only nests further annotations (`Self` / class-of /
+        // singleton forms have none), so recurse through the shared walker.
+        _ => for_each_type_child(ann, &mut |child| {
             check_annotation_for_unresolved_alias(
-                base,
+                child,
                 hierarchy,
                 protocol_registry,
                 alias_registry,
                 diagnostics,
             );
-            check_annotation_for_unresolved_alias(
-                excluded,
-                hierarchy,
-                protocol_registry,
-                alias_registry,
-                diagnostics,
-            );
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            check_annotation_for_unresolved_alias(
-                left,
-                hierarchy,
-                protocol_registry,
-                alias_registry,
-                diagnostics,
-            );
-            check_annotation_for_unresolved_alias(
-                right,
-                hierarchy,
-                protocol_registry,
-                alias_registry,
-                diagnostics,
-            );
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for field in fields {
-                check_annotation_for_unresolved_alias(
-                    &field.value,
-                    hierarchy,
-                    protocol_registry,
-                    alias_registry,
-                    diagnostics,
-                );
-            }
-        }
-        // SelfType / SelfClass / ClassOf / Singleton have no nested Simple
-        // identifier position that could be an alias reference.
-        TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. }
-        | TypeAnnotation::ClassOf { .. }
-        | TypeAnnotation::Singleton { .. } => {}
+        }),
     }
 }
 
