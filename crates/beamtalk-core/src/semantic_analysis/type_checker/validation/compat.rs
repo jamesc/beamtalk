@@ -83,11 +83,9 @@ impl TypeChecker {
     /// - `expected` appears in `actual`'s superclass chain → compatible (e.g., Integer for Number)
     /// - Either type is unknown to the hierarchy → compatible (conservative)
     ///
-    /// `pub(crate)`, not `pub(super)`: `semantic_analysis::trait_expansion`'s
-    /// override-compatibility check (ADR 0127 §8, BT-3589) reuses this same
-    /// nominal-chain rule for a class-body method replacing a dropped trait
-    /// provision — "the same rule used for overriding an inherited method" —
-    /// rather than re-deriving type compatibility a second time.
+    /// No production code calls it any more (ADR 0161 step 4): every check asks
+    /// [`assignable`]. It stays `#[cfg(test)]` as the snapshot's reference side
+    /// until step 5 deletes it.
     #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(crate) fn is_type_compatible(
         actual: &EcoString,
@@ -1067,9 +1065,11 @@ impl TypeChecker {
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<bool> {
         let cx = Judge::new(hierarchy, protocol_registry);
+        // The gradual rules first, as for a union ([`Self::union_accepts`]).
+        let fits_any = Self::fits_any_slot(value, hierarchy);
         match declared {
             InferredType::Negation { .. } => {
-                Some(assignable_in(value, declared, &cx, Mode::Lenient))
+                Some(fits_any || assignable_in(value, declared, &cx, Mode::Lenient))
             }
             // A metatype intersection (`P class & Q class`, ADR 0144) keeps
             // its own slot rule (`metatype_assignable`).
@@ -1081,8 +1081,9 @@ impl TypeChecker {
                 // A plain `A & P` judges its class operands here; its protocol
                 // operands are the conformance pass's (BT-5360).
                 Some(
-                    Self::intersection_classes(members, hierarchy, protocol_registry)
-                        .all(|class| assignable_in(value, class, &cx, Mode::Lenient)),
+                    fits_any
+                        || Self::intersection_classes(members, hierarchy, protocol_registry)
+                            .all(|class| assignable_in(value, class, &cx, Mode::Lenient)),
                 )
             }
             // BT-5363: a union with a `\` / `&` member (`(Symbol \ #north) |

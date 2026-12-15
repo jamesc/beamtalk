@@ -1166,7 +1166,6 @@ impl TypeChecker {
     /// A union argument against the parameter type: class-object members by
     /// the slot rule, the rest by the shared union classification. One
     /// argument of [`Self::check_args_against_param_types`].
-    #[allow(clippy::too_many_arguments)] // text and structural expectation both, until step 4c
     fn check_union_arg(
         &mut self,
         site: &ArgSite<'_>,

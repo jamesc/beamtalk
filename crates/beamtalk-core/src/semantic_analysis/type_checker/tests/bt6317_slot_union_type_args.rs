@@ -51,3 +51,25 @@ typed Actor subclass: Holder
     );
     assert_eq!(mismatches(&diags), 0, "got: {diags:#?}");
 }
+
+/// A union value with one unjudged member (a class the hierarchy does not
+/// know) is accepted whole by a set-operator parameter, alone or inside a
+/// union: the gradual rule is the same on both (BT-6317 review).
+#[test]
+fn unjudged_union_member_is_gradual_for_a_set_operator_parameter() {
+    let diags = diags(
+        r"
+typed Value subclass: Probe
+  alone: s :: Symbol \ #north -> Integer => 1
+  inUnion: s :: (Symbol \ #north) | Nil -> Integer => 1
+  go: x :: NoSuchClass | String -> Integer =>
+    self alone: x
+    self inUnion: x
+    1
+",
+    );
+    assert!(
+        !diags.iter().any(|d| d.message.contains("expects")),
+        "got: {diags:#?}"
+    );
+}

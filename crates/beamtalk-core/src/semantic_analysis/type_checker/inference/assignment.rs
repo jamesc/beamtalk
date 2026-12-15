@@ -449,9 +449,9 @@ impl TypeChecker {
     /// annotated-local rule ([`Self::instances_widen`], BT-4482) decides by
     /// structural conformance, so a conformer of a protocol-typed slot (`P`,
     /// `P | Nil`, `P1 & P2`) is accepted and a non-conformer is not.
-    /// Otherwise the nominal superclass walk ([`Self::is_assignable_to`])
-    /// compares `value_name` against `declared_name`, the slot's flattened,
-    /// alias-expanded spelling.
+    /// Otherwise [`assignable`] in the strict mode judges `value` against
+    /// `declared`, the slot's resolved, alias-expanded type (a bare value is
+    /// reduced to its class by the caller, `class_only`).
     pub(in crate::semantic_analysis::type_checker) fn slot_accepts(
         value: &InferredType,
         declared: &InferredType,
