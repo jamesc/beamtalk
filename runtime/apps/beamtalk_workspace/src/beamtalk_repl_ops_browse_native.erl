@@ -484,7 +484,7 @@ Returns `[]` for a module that backs no loaded class (or the unresolved-module
 sentinel), so a module with neither FFI callers nor delegating classes keeps the
 honest empty state.
 
-The candidate class names come from `beamtalk_class_registry`'s
+The candidate class names come from `beamtalk_class_metadata`'s
 backing-module reverse index — an O(1) ETS `lookup/2` keyed by `Module`,
 populated at class registration/reload time — instead of walking every loaded
 class via `all_classes/0` and probing `erlang:function_exported/3` on each.
@@ -512,7 +512,7 @@ delegate_callers_of_native_module(Module) when is_atom(Module) ->
 %% index in `beamtalk_class_metadata:classes_backing_module/1` only narrows the
 %% candidate set — this re-verifies against a live process (a class name in the
 %% index can be a stale row left by a hard crash, per
-%% `forget_backing_module_entries/2`'s doc) and degrades to `[]` on any
+%% `beamtalk_class_metadata:classes_backing_module/1`'s doc) and degrades to `[]` on any
 %% reflection failure, mirroring `class_row/2`'s per-class isolation so the
 %% Callers view still lists the other classes' delegates.
 -spec delegate_rows_for_class_name(atom(), atom()) -> [beamtalk_xref:native_caller_row()].

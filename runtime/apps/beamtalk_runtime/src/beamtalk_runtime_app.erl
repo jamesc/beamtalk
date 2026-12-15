@@ -47,10 +47,6 @@ start(_StartType, _StartArgs) ->
     %% Create collision warnings ETS table at app startup.
     beamtalk_class_registry:ensure_class_warnings_table(),
 
-    %% Create the backing-module reverse index ETS table at app
-    %% startup for the same reason as the loaded-class index above — owned by
-    %% the application master so it survives class process crashes.
-
     %% The static call key index (BT-4316), owned by the application master
     %% for the same reason: an index row lost with a dying owner would leave
     %% its `persistent_term` key unerasable.

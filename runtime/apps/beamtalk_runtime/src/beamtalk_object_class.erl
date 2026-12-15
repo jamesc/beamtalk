@@ -220,16 +220,17 @@ being retired in favour of a freshly-installed one.
 Reuses `publish_class/3` — the function `init/1` already calls to publish a
 class's whole row — so the `beamtalk_class_metadata` row and runtime
 class-method funs move to `NewName` in one insert via the same path a
-brand-new registration would use, not a hand-rolled duplicate. `beamtalk_class_registry`'s pid/loaded-class indexes
-are updated the same way `init/1`/`terminate/2` already do for a genuinely
+brand-new registration would use, not a hand-rolled duplicate. `beamtalk_class_registry`'s pid index
+is updated the same way `init/1`/`terminate/2` already do for a genuinely
 new/removed process.
 
 Known, accepted gap (scoped like ADR 0114's other documented gaps): the
 native-backing-module reverse index (written by `beamtalk_class_metadata:publish/3`) and
 `beamtalk_compiler_server`'s ambient class cache are not migrated here —
 both need `Meta`, which is only ever computed in `init/1` and not retained
-in `#class_state{}` afterward. A stale entry surviving under `OldName` for a
-renamed dynamic class with a native backing is an accepted gap, not a
+in `#class_state{}` afterward. A renamed dynamic class with a native
+backing is not indexed under `NewName` (it is published with no backing
+module, and `OldName`'s rows are dropped with its row): an accepted gap, not a
 silent correctness claim.
 
 Fails with `{error, {already_registered, NewName}}` if `NewName` is already
