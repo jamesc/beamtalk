@@ -28,15 +28,16 @@ Object subclass: RuntimeFunShadow
       selector: sel
       fun: aBlock
 
-  /// Load the helper module from its `ebin` beside the runtime's. The FFI hands
+  /// Load the helper module from its `ebin` beside the runtime's. The runtime's
+  /// directory comes from `code:lib_dir/1`, not `code:which/1`: a module that
+  /// `cover` compiled (BUNIT_COVER, `just coverage-bunit`) reports `cover_compiled`
+  /// for `which`, not its path. The FFI hands
   /// `code:add_patha/1` a binary where it needs a charlist, so the one module is
   /// loaded as a binary instead.
   class ensureSupportOnPath =>
     (Erlang code is_loaded: #beamtalk_test_class_row) == false
       ifTrue: [
-        runtimeBeam := Erlang code which: #beamtalk_object_class
-        ebinDir := Erlang filename dirname: runtimeBeam
-        libDir := Erlang filename dirname: (Erlang filename dirname: ebinDir)
+        libDir := Erlang filename dirname: (Erlang code lib_dir: #beamtalk_runtime)
         beamPath := Erlang filename join: #(libDir, "beamtalk_test_support", "ebin", "beamtalk_test_class_row.beam")
         read := Erlang file read_file: beamPath
         read isOk ifFalse: [

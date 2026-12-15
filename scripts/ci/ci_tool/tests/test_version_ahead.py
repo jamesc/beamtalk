@@ -186,5 +186,93 @@ class MainTest(unittest.TestCase):
             cva.semver_key(f.read().strip())
 
 
+def not_ahead(version, tag):
+    return (f"::error::VERSION is {version}, but the highest published release is {tag}. main's VERSION must be "
+            f"strictly greater, or nightly and edge builds ({version}-nightly+<sha>) sort before the release they "
+            'follow. Fix: bump main to the next development version: docs/development/releasing.md, "Cutting a '
+            'release" step 6.\n')
+
+
+def ahead(version, tag):
+    return f"VERSION {version} is ahead of the highest published release {tag}.\n"
+
+
+def could_not_run(why):
+    return f"::error::version check could not run: {why}\n"
+
+
+class VersionAheadCommand(unittest.TestCase):
+    """`bt-ci version-ahead` end to end through `main`: exit code, stdout, stderr and the number of `gh` calls (BT-6342).
+
+    Each case is (VERSION file text or None for no file, arguments, fake `gh` or None, expected).
+    """
+
+    def run_case(self, version, argv, run):
+        with tempfile.TemporaryDirectory() as d:
+            vfile = os.path.join(d, "VERSION")
+            if version is not None:
+                with open(vfile, "w", encoding="utf-8") as f:
+                    f.write(version + "\n")
+            run = run or fake_gh()
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                try:
+                    code = cva.main([*argv, "--version-file", vfile], run=run)
+                except SystemExit as e:
+                    code = e.code
+        return code, out.getvalue(), err.getvalue().replace(d, "<tmp>"), len(run.calls)
+
+    def test_a_given_highest_tag_is_compared_without_calling_github(self):
+        cases = {
+            "ahead": ("0.8.0", "v0.7.0", 0, ahead("0.8.0", "v0.7.0"), ""),
+            "numeric, not lexical": ("0.10.0", "v0.9.0", 0, ahead("0.10.0", "v0.9.0"), ""),
+            "equal": ("0.7.0", "v0.7.0", 1, "", not_ahead("0.7.0", "v0.7.0")),
+            "behind": ("0.6.0", "v0.7.0", 1, "", not_ahead("0.6.0", "v0.7.0")),
+            "a pre-release of the release": ("0.7.0-rc.1", "v0.7.0", 1, "", not_ahead("0.7.0-rc.1", "v0.7.0")),
+            "a VERSION that is not semver": ("not-a-version", "v0.7.0", 1, "", could_not_run(
+                "'not-a-version' is not a semver version (expected e.g. 0.8.0 or v0.7.0)")),
+            "a tag that is not semver": ("0.8.0", "edge", 1, "", could_not_run(
+                "'edge' is not a semver version (expected e.g. 0.8.0 or v0.7.0)")),
+        }
+        for name, (version, tag, code, out, err) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.run_case(version, ["--highest-tag", tag], None), (code, out, err, 0))
+
+    def test_a_missing_version_file_is_reported_as_could_not_run(self):
+        self.assertEqual(self.run_case(None, ["--highest-tag", "v0.7.0"], None), (
+            1, "", could_not_run("[Errno 2] No such file or directory: '<tmp>/VERSION'"), 0))
+
+    def test_the_releases_of_a_repo_are_read_with_one_gh_call(self):
+        prep = fake_gh([release("v0.8.0", prerelease=True), *RELEASES])
+        promoted = fake_gh([release("v0.8.0"), *RELEASES])
+        url = "gh api repos/o/r/releases?per_page=100&page=1"
+        cases = {
+            "ahead of the highest release": ("0.8.0", fake_gh(RELEASES), 0, ahead("0.8.0", "v0.7.0"), ""),
+            "not bumped after v0.7.0": ("0.7.0", fake_gh(RELEASES), 1, "", not_ahead("0.7.0", "v0.7.0")),
+            "release prep: its tag is still a pre-release": ("0.8.0", prep, 0, ahead("0.8.0", "v0.7.0"), ""),
+            "promoted without the bump": ("0.8.0", promoted, 1, "", not_ahead("0.8.0", "v0.8.0")),
+            "no release yet": ("0.1.0", fake_gh([]), 0, "VERSION 0.1.0: no published release yet, nothing to be ahead of.\n", ""),
+            "a 502": ("0.8.0", fake_gh(returncode=1, stderr="gh: Server Error (HTTP 502)\n"), 1, "",
+                      could_not_run(f"{url} failed (HTTP 502): gh: Server Error (HTTP 502)")),
+            "a 404": ("0.8.0", fake_gh(returncode=1, stderr="gh: Not Found (HTTP 404)\n"), 1, "",
+                      could_not_run(f"{url} failed (HTTP 404): gh: Not Found (HTTP 404)")),
+        }
+        for name, (version, run, code, out, err) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.run_case(version, ["--repo", "o/r"], run), (code, out, err, 1))
+
+    def test_exactly_one_of_repo_and_highest_tag_is_required(self):
+        usage = {
+            "neither": ([], "one of the arguments --repo --highest-tag is required"),
+            "both": (["--repo", "o/r", "--highest-tag", "v0.7.0"], "argument --highest-tag: not allowed with argument --repo"),
+        }
+        for name, (argv, message) in usage.items():
+            with self.subTest(name):
+                code, out, err, calls = self.run_case("0.8.0", argv, None)
+                self.assertEqual((code, out, calls), (2, "", 0))
+                self.assertTrue(err.startswith("usage: "), err)
+                self.assertTrue(err.endswith(f": error: {message}\n"), err)
+
+
 if __name__ == "__main__":
     unittest.main()

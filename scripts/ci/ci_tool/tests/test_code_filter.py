@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ci_tool import code_filter as f
 from ci_tool.path_filter import included
+from ci_tool.tests.cli_run import run_cli
 
 ROOT = Path(__file__).resolve().parents[4]
 CI_YML = ROOT / ".github/workflows/ci.yml"
@@ -124,6 +125,35 @@ class RenamedFiles(unittest.TestCase):
     def test_ci_yml_changes_job_uses_no_renames(self):
         text = CI_YML.read_text()
         self.assertIn('git diff --name-only --no-renames "$base" HEAD', text)
+
+
+class CodeFilterCommand(unittest.TestCase):
+    """`bt-ci code-filter [ci.yml]` reads changed paths on stdin and prints `true` or `false` (BT-6342)."""
+
+    WORKFLOW = str(Path(__file__).resolve().parent / "fixtures" / "code_filter" / "ci.yml")
+
+    def printed(self, paths, *args):
+        stdin = "\n".join(paths) + ("\n" if paths else "")
+        return run_cli("code-filter", *args, stdin=stdin)
+
+    def test_prints_the_verdict_for_each_list_of_changed_paths(self):
+        cases = {
+            "docs only": (["docs/a.md", "README.md", "LICENSE"], "false"),
+            "no paths": ([], "false"),
+            "one blank line": ([""], "false"),
+            "a code file among docs": (["docs/a.md", "crates/x/src/lib.rs"], "true"),
+            "the learning guide": (["docs/learning/ch1.md"], "true"),
+            "a nested markdown file": (["crates/x/README.md"], "true"),
+            "the root README": (["README.md"], "false"),
+            "a workflow file": ([".github/workflows/ci.yml"], "true"),
+        }
+        for name, (paths, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.printed(paths, self.WORKFLOW),
+                                 {"exit": 0, "stdout": expected + "\n", "stderr": ""})
+
+    def test_without_a_workflow_argument_it_reads_the_repos_ci_yml(self):
+        self.assertEqual(run_cli("code-filter", stdin="crates/x/a.rs\n"), {"exit": 0, "stdout": "true\n", "stderr": ""})
 
 
 if __name__ == "__main__":

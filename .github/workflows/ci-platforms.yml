@@ -42,7 +42,6 @@ on:
       - 'docs/learning/**'
       - '!LICENSE'
       - '!SECURITY.md'
-      - '!.github/skills/**'
       - '!.devcontainer/**'
 
 # One group per PR. A `labeled` event for any label but `ci:all-platforms`
@@ -57,7 +56,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The dtolnay action set this for every job; keep it now that rust-toolchain.toml installs the toolchain.
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
   CARGO_INCREMENTAL: "0"
 
 jobs:
