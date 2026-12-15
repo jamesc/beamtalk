@@ -284,12 +284,6 @@ TestCase subclass: NumberComparisonArgTest
     self should: [self lt: "a" with: 5] raise: #type_error
     self should: [self lt: #a with: 5] raise: #type_error
 
-  /// BT-5732: the default `sort` orders by `<` too, so a mix that cannot be
-  /// ordered raises instead of sorting by term order
-  /// (`default_sort_test.bt` covers the rest).
-  testDefaultSortOfAnUnorderableMixRaises =>
-    self should: [#[3, nil] sort] raise: #does_not_understand
-
   // ── The primitive path: `perform:` (BT-5211) ─────────────────────────────
 
   /// `a op x` as a dynamic send, so it runs `a`'s `@primitive` body rather

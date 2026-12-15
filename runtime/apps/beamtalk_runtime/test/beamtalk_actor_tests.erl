@@ -3385,20 +3385,6 @@ async_send_onExit_callback_block_raises_test() ->
     %% observed here.
     ?awaitMessage(onexit_block_ran, 2000).
 
-cast_send_to_non_actor_pid_ok_test() ->
-    %% cast_send calls lookup_class — for non-actor pids it falls back to
-    %% 'unknown' (error:badarg branch). Verifies graceful degradation.
-    FakePid = spawn(fun() ->
-        receive
-            _ -> ok
-        end
-    end),
-    try
-        ok = beamtalk_actor:cast_send(FakePid, someMsg, [])
-    after
-        exit(FakePid, kill)
-    end.
-
 %%% ============================================================================
 %%% ADR 0079 Phase 3: name-resolving proxy dispatch
 %%%

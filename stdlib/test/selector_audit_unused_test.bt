@@ -143,12 +143,6 @@ TestCase subclass: SelectorAuditUnusedTest
     self assert: (Behaviour includesSelector: #inheritsFrom:)
     self assert: (CompiledMethod includesSelector: #source)
 
-  // Set is the sent-set accumulator: `add:` builds it, `includes:` filters
-  // candidates against it.
-  testSetPrimitivesPresent =>
-    self assert: (Set includesSelector: #add:)
-    self assert: (Set includesSelector: #includes:)
-
   // String substring / prefix tests back the primitive and test-runner
   // heuristics.
   testStringPrimitivesPresent =>

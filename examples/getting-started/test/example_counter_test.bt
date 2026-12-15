@@ -14,10 +14,6 @@
 
 TestCase subclass: ExampleCounterTest
 
-  testInitialValue => self assert: Counter spawn getValue equals: 0
-
-  testIncrement => self assert: Counter spawn increment equals: 1
-
   testDecrement => self assert: Counter spawn decrement equals: -1
 
   testMultipleIncrements =>

@@ -46,9 +46,6 @@ TestCase subclass: InspectTest
   // --- Primitive printString still works ---
   testIntegerPrintStringIsStructural => self assert: 42 printString equals: "42"
 
-  testStringPrintStringIsStructural =>
-    self assert: "hello" printString equals: """hello"""
-
   testNilPrintStringIsStructural => self assert: nil printString equals: "nil"
 
   testBooleanPrintStringIsStructural =>

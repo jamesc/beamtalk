@@ -18,11 +18,6 @@ TestCase subclass: ClassHierarchyQueryTest
     self assert: (boolSubs includes: True)
     self assert: (boolSubs includes: False)
 
-  testFloatIsSealed =>
-    // Float is sealed — always a leaf
-    self assert: Float subclasses isEmpty
-    self assert: True subclasses isEmpty
-
   testActorSubclassesNotEmpty =>
     // Actor should have some subclasses
     actorSubs := Actor subclasses

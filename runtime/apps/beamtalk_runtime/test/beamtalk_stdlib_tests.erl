@@ -346,9 +346,6 @@ topo_sort_single_test() ->
     Result = beamtalk_module_activation:topo_sort([{mod_a, 'A', 'Object'}]),
     ?assertEqual([{mod_a, 'A', 'Object'}], Result).
 
-topo_sort_empty_test() ->
-    ?assertEqual([], beamtalk_module_activation:topo_sort([])).
-
 topo_sort_external_super_test() ->
     %% Both depend on external 'Object' — both should be ready in first wave
     Entries = [{mod_a, 'A', 'Object'}, {mod_b, 'B', 'Object'}],

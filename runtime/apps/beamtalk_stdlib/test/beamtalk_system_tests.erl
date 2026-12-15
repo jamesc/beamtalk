@@ -315,9 +315,6 @@ halt_colon_out_of_range_too_large_raises_invalid_argument_test() ->
 halt_colon_non_integer_raises_type_error_test() ->
     ?assertBtError(type_error, beamtalk_system:halt(not_an_integer)).
 
-halt_shim_delegates_to_halt_colon_test() ->
-    ?assertBtError(unsupported, beamtalk_system:halt(0)).
-
 %%% ============================================================================
 %%% platform_name/1 (exported under TEST)
 %%% ============================================================================

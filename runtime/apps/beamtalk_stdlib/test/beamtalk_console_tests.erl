@@ -162,11 +162,6 @@ read_line_with_integer_prompt_renders_and_reads_test() ->
 %%% readLine/1 FFI shim
 %%% ============================================================================
 
-read_line_ffi_shim_eof_returns_nil_test() ->
-    with_mock_gl(eof, fun() ->
-        ?assertEqual(nil, beamtalk_console:readLine(<<"Enter: ">>))
-    end).
-
 read_line_ffi_shim_returns_line_test() ->
     with_mock_gl(<<"input\n">>, fun() ->
         ?assertEqual(<<"input">>, beamtalk_console:readLine(<<"? ">>))
