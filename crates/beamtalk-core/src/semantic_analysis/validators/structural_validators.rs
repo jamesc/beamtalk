@@ -78,12 +78,18 @@ pub(crate) fn check_unresolved_classes(
 
     // Provided-method bodies no class carries a flattened copy of (a copy is
     // already walked above, with its class's type parameters).
-    for method in module.unused_protocol_provided_methods() {
+    for (protocol, method) in module.unused_protocol_provided_methods_with_owner() {
+        // Only the owning protocol's type parameters are in scope.
+        let protocol_type_params: Vec<&str> = protocol
+            .type_params
+            .iter()
+            .map(|tp| tp.name.name.as_str())
+            .collect();
         walk_stmts(
             &method.body,
             hierarchy,
             protocol_registry,
-            &empty_params,
+            &protocol_type_params,
             diagnostics,
         );
     }
@@ -796,6 +802,16 @@ mod tests {
             unresolved_names("Protocol define: Greeter\n  greet => Lsit new\n"),
             vec!["Unresolved class `Lsit`".to_string()],
             "unused protocol provided method"
+        );
+    }
+
+    #[test]
+    fn unused_protocol_provided_method_may_name_its_protocol_type_param() {
+        let src = "Protocol define: Box(E)\n  get -> Object\n  wrap => E new\n";
+        assert!(
+            unresolved_names(src).is_empty(),
+            "{:?}",
+            unresolved_names(src)
         );
     }
 
