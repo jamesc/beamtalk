@@ -138,16 +138,10 @@ impl TypeChecker {
         // declared return type under the same `metatype_assignable_to` rule
         // arguments, slots and locals use (ADR 0083 tower, ADR 0144
         // conformance). `-> Self` depends on the receiver side, so skip it.
-        if let Some(class_object) = ClassObjectType::of(body_type) {
+        if ClassObjectType::of(body_type).is_some() {
             if !matches!(declared, TypeAnnotation::SelfType { .. }) {
                 self.check_class_object_return(
-                    method,
-                    body_type,
-                    class_object,
-                    &expected,
-                    class_name,
-                    hierarchy,
-                    site,
+                    method, body_type, &expected, class_name, hierarchy, site,
                 );
             }
             return;
@@ -400,12 +394,14 @@ impl TypeChecker {
         &mut self,
         method: &crate::ast::MethodDefinition,
         body_type: &InferredType,
-        class_object: ClassObjectType<'_>,
         expected: &InferredType,
         class_name: &EcoString,
         hierarchy: &ClassHierarchy,
         site: ReturnSite,
     ) {
+        let Some(class_object) = ClassObjectType::of(body_type) else {
+            return;
+        };
         if matches!(expected, InferredType::Dynamic(_)) {
             return;
         }

@@ -654,6 +654,23 @@ impl TypeChecker {
         });
     }
 
+    /// The declared parameter `declared` as a structured type: with the
+    /// receiver's class type parameters substituted when it names any, else read
+    /// through the boundary.
+    fn variance_expected_type(
+        declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
+        if !class_subst.is_empty()
+            && TypeChecker::declared_references_class_param(declared, class_subst)
+        {
+            TypeChecker::resolve_type_param(declared, class_subst, &HashMap::new(), hierarchy)
+        } else {
+            resolve_declared_boundary(declared, hierarchy, None, None, None).0
+        }
+    }
+
     /// The per-send body of [`Self::check_variance_in_expr`].
     fn check_variance_for_send(
         &mut self,
@@ -731,27 +748,11 @@ impl TypeChecker {
                         for expected_declared in expected_declared.intersection_operands() {
                             // The declared operand, with the receiver's class
                             // type parameters substituted, as a structured type.
-                            let expected_resolved = if !class_subst.is_empty()
-                                && TypeChecker::declared_references_class_param(
-                                    expected_declared,
-                                    &class_subst,
-                                ) {
-                                TypeChecker::resolve_type_param(
-                                    expected_declared,
-                                    &class_subst,
-                                    &HashMap::new(),
-                                    hierarchy,
-                                )
-                            } else {
-                                resolve_declared_boundary(
-                                    expected_declared,
-                                    hierarchy,
-                                    None,
-                                    None,
-                                    None,
-                                )
-                                .0
-                            };
+                            let expected_resolved = Self::variance_expected_type(
+                                expected_declared,
+                                &class_subst,
+                                hierarchy,
+                            );
                             let expected_ty = expected_resolved.display_name();
                             // Only check when expected type is generic
                             if mentions_type_args(&expected_resolved)
