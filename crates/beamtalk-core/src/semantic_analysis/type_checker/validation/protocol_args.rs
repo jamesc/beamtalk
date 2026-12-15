@@ -10,6 +10,7 @@ use crate::semantic_analysis::protocol_registry::{ProtocolRegistry, ReturnTypeMi
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::EcoString;
 
+use super::super::assignability::Mode;
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{InferredType, TypeChecker};
@@ -132,27 +133,20 @@ impl TypeChecker {
     /// `declared_type`. The one rule for judging class objects inside a
     /// union, shared by [`Self::detect_assignment_type_mismatch`] (annotated
     /// locals) and [`Self::union_class_object_diagnostic`] (arguments, fields,
-    /// state defaults, return bodies); `tower` is the caller's own tower
-    /// predicate, as for a bare class object at that site.
+    /// state defaults, return bodies); `mode` is the caller's own, as for a
+    /// bare class object at that site.
     pub(in super::super) fn refused_class_object<'a>(
         members: &'a [InferredType],
-        declared_type: &EcoString,
+        declared: &InferredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
-        tower: fn(&EcoString, &EcoString, &ClassHierarchy) -> bool,
+        mode: Mode,
     ) -> Option<ClassObjectType<'a>> {
-        members
-            .iter()
-            .filter_map(ClassObjectType::of)
-            .find(|class_object| {
-                !Self::metatype_assignable_to(
-                    *class_object,
-                    declared_type,
-                    hierarchy,
-                    protocol_registry,
-                    tower,
-                )
-            })
+        members.iter().find_map(|member| {
+            let class_object = ClassObjectType::of(member)?;
+            (!Self::metatype_assignable(member, declared, hierarchy, protocol_registry, mode))
+                .then_some(class_object)
+        })
     }
 
     /// BT-4454: a union value's class-object members are judged by
@@ -166,23 +160,23 @@ impl TypeChecker {
     pub(in super::super) fn union_class_object_diagnostic(
         &self,
         members: &[InferredType],
-        declared_type: &EcoString,
+        declared: &InferredType,
         hierarchy: &ClassHierarchy,
-        tower: fn(&EcoString, &EcoString, &ClassHierarchy) -> bool,
+        mode: Mode,
         span: Span,
         describe: impl FnOnce(ClassObjectType<'_>) -> (String, String),
     ) -> Option<Diagnostic> {
         let refused = Self::refused_class_object(
             members,
-            declared_type,
+            declared,
             hierarchy,
             self.protocol_registry.as_deref(),
-            tower,
+            mode,
         )?;
         let (message, hint) = describe(refused);
         Some(Self::metatype_mismatch_diagnostic(
             refused,
-            declared_type,
+            declared,
             hierarchy,
             self.protocol_registry.as_deref(),
             message,

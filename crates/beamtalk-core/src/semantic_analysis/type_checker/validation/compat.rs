@@ -10,13 +10,15 @@ use std::collections::HashMap;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
-use crate::semantic_analysis::string_utils::{
-    intersection_parts, is_symbol_singleton_name, union_members,
-};
+#[cfg(test)]
+use crate::semantic_analysis::string_utils::intersection_parts;
+use crate::semantic_analysis::string_utils::{is_symbol_singleton_name, union_members};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::{Mode, assignable, resolve_declared_boundary};
+use super::super::assignability::{
+    Judge, Mode, assignable, assignable_in, resolve_declared_boundary,
+};
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
 use super::super::shape_assignability::declared_type_has_shape;
 use super::super::type_resolver;
@@ -433,6 +435,28 @@ impl TypeChecker {
             .all(|(e, a)| Self::type_args_compatible(e, a, hierarchy))
     }
 
+    /// Whether a class object `value` — `C class` (`Meta{C}`) or a protocol
+    /// metatype `P class` (`ProtocolMeta{P}`, ADR 0144) — may flow into a slot
+    /// or parameter declared `declared` (BT-4199): the class-object arm of
+    /// [`assignable_in`], in the caller's `mode` (strict for a slot, lenient
+    /// for an argument or a return, as for every other type there). `false`
+    /// for a `value` that is no class object.
+    pub(in super::super) fn metatype_assignable(
+        value: &InferredType,
+        declared: &InferredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+        mode: Mode,
+    ) -> bool {
+        ClassObjectType::of(value).is_some()
+            && assignable_in(
+                value,
+                declared,
+                &Judge::new(hierarchy, protocol_registry),
+                mode,
+            )
+    }
+
     /// Whether a class object — `C class` (`Meta{C}`) or a protocol metatype
     /// `P class` (`ProtocolMeta{P}`, ADR 0144) — may flow into a slot or
     /// parameter declared `declared_type` (BT-4199).
@@ -455,6 +479,7 @@ impl TypeChecker {
     /// default, which has no unknown-class escape), [`Self::is_type_compatible`]
     /// for an argument, as for every other argument type. A type-parameter
     /// part accepts it.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn metatype_assignable_to(
         value: ClassObjectType<'_>,
         declared_type: &EcoString,
@@ -480,6 +505,7 @@ impl TypeChecker {
 
     /// One `|`/`&`-free part of [`Self::metatype_assignable_to`]'s declared
     /// type.
+    #[cfg(test)]
     fn metatype_assignable_to_part(
         value: ClassObjectType<'_>,
         part: &str,
@@ -568,31 +594,50 @@ impl TypeChecker {
     /// plain type-mismatch wording.
     pub(in super::super) fn protocol_metatype_nonconformance(
         class_name: &EcoString,
-        declared_type: &EcoString,
+        declared: &InferredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<MetatypeNonconformance> {
-        let registry = protocol_registry?;
-        union_members(declared_type)
-            .iter()
-            .flat_map(|member| intersection_parts(member))
-            .filter_map(|part| part.trim().strip_suffix(" class").map(str::trim))
-            .filter(|base| Self::is_protocol_type(base, hierarchy, registry))
-            .find_map(|base| {
-                let missing = registry
-                    .check_conformance(class_name, base, hierarchy)
-                    .err()
-                    .unwrap_or_default();
-                let return_mismatches =
-                    registry.conformance_return_type_mismatches(class_name, base, hierarchy);
-                (!missing.is_empty() || !return_mismatches.is_empty()).then(|| {
-                    MetatypeNonconformance {
-                        protocol: EcoString::from(base),
-                        missing,
-                        return_mismatches,
+        /// The protocols of the `P class` parts of a union or an intersection.
+        fn protocol_parts<'a>(
+            declared: &'a InferredType,
+            hierarchy: &ClassHierarchy,
+            registry: &ProtocolRegistry,
+            out: &mut Vec<&'a EcoString>,
+        ) {
+            match declared {
+                InferredType::Union { members, .. }
+                | InferredType::Intersection { members, .. } => {
+                    for member in members {
+                        protocol_parts(member, hierarchy, registry, out);
                     }
-                })
+                }
+                InferredType::ProtocolMeta { protocol_name, .. } => out.push(protocol_name),
+                // `P class` read without the registry is a plain `Meta{P}`.
+                InferredType::Meta { class_name, .. }
+                    if TypeChecker::is_protocol_type(class_name, hierarchy, registry) =>
+                {
+                    out.push(class_name);
+                }
+                _ => {}
+            }
+        }
+        let registry = protocol_registry?;
+        let mut protocols = Vec::new();
+        protocol_parts(declared, hierarchy, registry, &mut protocols);
+        protocols.into_iter().find_map(|base| {
+            let missing = registry
+                .check_conformance(class_name, base, hierarchy)
+                .err()
+                .unwrap_or_default();
+            let return_mismatches =
+                registry.conformance_return_type_mismatches(class_name, base, hierarchy);
+            (!missing.is_empty() || !return_mismatches.is_empty()).then(|| MetatypeNonconformance {
+                protocol: base.clone(),
+                missing,
+                return_mismatches,
             })
+        })
     }
 
     /// The diagnostic for a class object that does not fit a declared slot,
@@ -602,7 +647,7 @@ impl TypeChecker {
     /// caller's own type-mismatch `message` and `hint`.
     pub(in super::super) fn metatype_mismatch_diagnostic(
         value: ClassObjectType<'_>,
-        declared_type: &EcoString,
+        declared: &InferredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
         message: String,
@@ -612,7 +657,7 @@ impl TypeChecker {
         let nonconformance = match value {
             ClassObjectType::Class(class_name) => Self::protocol_metatype_nonconformance(
                 class_name,
-                declared_type,
+                declared,
                 hierarchy,
                 protocol_registry,
             ),
@@ -1015,23 +1060,6 @@ impl TypeChecker {
         ))
     }
 
-    /// [`Self::expand_alias_structural`] rendered for the string rules: the
-    /// expansion's spelling and the aliases touched, or `unexpanded` (the
-    /// reference as the caller spelled it) and no dependencies when the
-    /// reference names no alias. The one place an alias expansion becomes
-    /// text; deleted with the string rules (ADR 0161 step 5).
-    pub(super) fn alias_expanded_text(
-        reference: AliasReference<'_>,
-        unexpanded: &EcoString,
-        alias_registry: Option<&AliasRegistry>,
-        hierarchy: &ClassHierarchy,
-    ) -> (EcoString, Vec<EcoString>) {
-        Self::expand_alias_structural(reference, alias_registry, hierarchy).map_or_else(
-            || (unexpanded.clone(), Vec::new()),
-            |(expanded, deps)| (expanded.display_annotation(), deps),
-        )
-    }
-
     /// The right-hand side of the alias `name` names, as declared, following
     /// a chain of aliases (`None` when `name` is not an alias). Records the
     /// aliases it expanded.
@@ -1236,17 +1264,17 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
-        if let Some(class_object) = ClassObjectType::of(value) {
+        if ClassObjectType::of(value).is_some() {
             let declared = match declared {
                 InferredType::Negation { base, .. } => base.as_ref(),
                 other => other,
             };
-            return Self::metatype_assignable_to(
-                class_object,
-                &declared.display_name(),
+            return Self::metatype_assignable(
+                value,
+                declared,
                 hierarchy,
                 protocol_registry,
-                Self::is_type_compatible,
+                Mode::Lenient,
             );
         }
         let is_protocol = |m: &InferredType| {

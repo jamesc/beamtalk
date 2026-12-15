@@ -17,7 +17,7 @@ use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker, TypeEnv};
-use super::compat::{AliasReference, rule_class_name};
+use super::compat::rule_class_name;
 
 impl TypeChecker {
     /// Check a field assignment `self.field := value` against the declared state type.
@@ -47,14 +47,16 @@ impl TypeChecker {
         // BT-4607: the structured slot type, so a protocol-typed slot
         // (`P`, `P | Nil`, `P1 & P2`) is judged by structural conformance
         // (`slot_accepts`) rather than by name.
-        let (declared_resolved, _) = type_resolver::resolve_declared_type_in_with_alias_deps(
-            &declared_type,
-            &type_resolver::SubstitutionMap::new(),
-            self.protocol_registry.as_deref(),
-            self.alias_registry.as_deref(),
-            super::super::TypeStringContext::Declared,
-            Some(hierarchy),
-        );
+        let (declared_resolved, alias_deps) =
+            type_resolver::resolve_declared_type_in_with_alias_deps(
+                &declared_type,
+                &type_resolver::SubstitutionMap::new(),
+                self.protocol_registry.as_deref(),
+                self.alias_registry.as_deref(),
+                super::super::TypeStringContext::Declared,
+                Some(hierarchy),
+            );
+        self.referenced_aliases.extend(alias_deps);
         // ADR 0147: a shape on either side is judged structurally;
         // `is_assignable_to` below knows no `#{...}` class.
         if self.check_shape_slot(
@@ -88,24 +90,9 @@ impl TypeChecker {
             .as_ref()
             .and_then(|registry| registry.resolve_display_name(&declared_type))
             .unwrap_or_else(|| InferredType::class_name_for_diagnostic(declared_type.as_str()));
-        // `declared_type` above is still the bare, unresolved name —
-        // `declared_display` only fixes the diagnostic text (display-only
-        // scope). Resolve it to its structural expansion
-        // (e.g. `RestartStrategy` -> `#temporary | #transient | #permanent`)
-        // before it reaches `is_assignable_to`'s structural comparison below,
-        // or an alias-typed field falsely rejects every one of its own union
-        // members (no "unknown class" escape hatch in `is_assignable_to`).
-        let (declared_type, alias_deps) = Self::alias_expanded_text(
-            AliasReference::Declared(&declared_structured),
-            &declared_type,
-            self.alias_registry.as_deref(),
-            hierarchy,
-        );
-        self.referenced_aliases.extend(alias_deps);
         // BT-4199: an explicit `:: Dynamic` annotation opts the slot out of
-        // checking (ADR 0077), same as `check_state_defaults`;
-        // `is_assignable_to` has no Dynamic escape of its own.
-        if declared_type.as_str() == "Dynamic" {
+        // checking (ADR 0077), same as `check_state_defaults`.
+        if matches!(declared_resolved, InferredType::Dynamic(_)) {
             return;
         }
         match value_ty {
@@ -161,9 +148,9 @@ impl TypeChecker {
                 let declared_display_for_members = declared_display.clone();
                 if let Some(diag) = self.union_class_object_diagnostic(
                     members,
-                    &declared_type,
+                    &declared_resolved,
                     hierarchy,
-                    Self::is_assignable_to,
+                    Mode::Strict,
                     span,
                     |class_object| {
                         (
@@ -233,17 +220,17 @@ impl TypeChecker {
                 let Some(class_object) = ClassObjectType::of(value_ty) else {
                     return;
                 };
-                if !Self::metatype_assignable_to(
-                    class_object,
-                    &declared_type,
+                if !Self::metatype_assignable(
+                    value_ty,
+                    &declared_resolved,
                     hierarchy,
                     self.protocol_registry.as_deref(),
-                    Self::is_assignable_to,
+                    Mode::Strict,
                 ) {
                     let declared_display = declared_display.clone();
                     let diag = Self::metatype_mismatch_diagnostic(
                         class_object,
-                        &declared_type,
+                        &declared_resolved,
                         hierarchy,
                         self.protocol_registry.as_deref(),
                         format!(
@@ -1001,9 +988,9 @@ impl TypeChecker {
                     // rule, as a bare class object is below.
                     if let Some(diag) = self.union_class_object_diagnostic(
                         members,
-                        &declared_type,
+                        &resolved_declared,
                         hierarchy,
-                        Self::is_assignable_to,
+                        Mode::Strict,
                         decl.span,
                         |class_object| {
                             (
@@ -1082,18 +1069,18 @@ impl TypeChecker {
                     let Some(class_object) = ClassObjectType::of(&inferred) else {
                         continue;
                     };
-                    if Self::metatype_assignable_to(
-                        class_object,
-                        &declared_type,
+                    if Self::metatype_assignable(
+                        &inferred,
+                        &resolved_declared,
                         hierarchy,
                         self.protocol_registry.as_deref(),
-                        Self::is_assignable_to,
+                        Mode::Strict,
                     ) {
                         continue;
                     }
                     let diag = Self::metatype_mismatch_diagnostic(
                         class_object,
-                        &declared_type,
+                        &resolved_declared,
                         hierarchy,
                         self.protocol_registry.as_deref(),
                         format!(

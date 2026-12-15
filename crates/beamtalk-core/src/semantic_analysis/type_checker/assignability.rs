@@ -632,6 +632,16 @@ fn class_object_arm(
         }
     };
     match expected {
+        // `T class`, `T` a class type parameter: any class object fits, as for
+        // a bare type variable. The resolver decides what names one.
+        InferredType::Meta { class_name, .. }
+            if matches!(
+                type_resolver::resolve_bare_declared_name(class_name, hierarchy),
+                InferredType::TypeVar { .. }
+            ) =>
+        {
+            true
+        }
         InferredType::Meta { class_name, .. } => declared_class_object(class_name),
         InferredType::ProtocolMeta { protocol_name, .. } => declared_class_object(protocol_name),
         // A type variable accepts any class object.

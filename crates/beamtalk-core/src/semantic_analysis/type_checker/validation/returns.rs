@@ -142,6 +142,7 @@ impl TypeChecker {
             if !matches!(declared, TypeAnnotation::SelfType { .. }) {
                 self.check_class_object_return(
                     method,
+                    body_type,
                     class_object,
                     &expected,
                     class_name,
@@ -398,6 +399,7 @@ impl TypeChecker {
     fn check_class_object_return(
         &mut self,
         method: &crate::ast::MethodDefinition,
+        body_type: &InferredType,
         class_object: ClassObjectType<'_>,
         expected: &InferredType,
         class_name: &EcoString,
@@ -408,12 +410,12 @@ impl TypeChecker {
             return;
         }
         let declared_type = expected.display_annotation();
-        if Self::metatype_assignable_to(
-            class_object,
-            &declared_type,
+        if Self::metatype_assignable(
+            body_type,
+            expected,
             hierarchy,
             self.protocol_registry.as_deref(),
-            Self::is_type_compatible,
+            Mode::Lenient,
         ) {
             return;
         }
@@ -423,7 +425,7 @@ impl TypeChecker {
         let selector = method.selector.name();
         let diag = Self::metatype_mismatch_diagnostic(
             class_object,
-            &declared_type,
+            expected,
             hierarchy,
             self.protocol_registry.as_deref(),
             site.message(
@@ -651,9 +653,9 @@ impl TypeChecker {
             let selector = method.selector.name();
             if let Some(diag) = self.union_class_object_diagnostic(
                 members,
-                &declared_type,
+                expected,
                 hierarchy,
-                Self::is_type_compatible,
+                Mode::Lenient,
                 site.span(method),
                 |class_object| {
                     (

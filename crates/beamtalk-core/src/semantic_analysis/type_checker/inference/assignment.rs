@@ -141,10 +141,10 @@ impl TypeChecker {
             |members: &[InferredType]| members.iter().any(|m| ClassObjectType::of(m).is_some());
         let refused_class_object = Self::refused_class_object(
             inferred_members,
-            &declared_name,
+            declared,
             hierarchy,
             protocol_registry,
-            Self::is_assignable_to,
+            Mode::Strict,
         );
         let assignable = if let Some(verdict) = set_operator_verdict {
             verdict
@@ -170,9 +170,9 @@ impl TypeChecker {
                 declared_members
                     .iter()
                     .all(|member| match ClassObjectType::of(member) {
-                        Some(class_object) => inferred_members.iter().any(|value| {
+                        Some(_) => inferred_members.iter().any(|value| {
                             Self::class_object_narrows_into(
-                                class_object,
+                                member,
                                 value,
                                 hierarchy,
                                 protocol_registry,
@@ -195,7 +195,7 @@ impl TypeChecker {
         let nonconformance = match refused_class_object {
             Some(ClassObjectType::Class(class_name)) => Self::protocol_metatype_nonconformance(
                 class_name,
-                &declared_name,
+                declared,
                 hierarchy,
                 protocol_registry,
             ),
@@ -629,7 +629,7 @@ impl TypeChecker {
     /// narrowed by no class object: its `P class` spelling names the protocol
     /// metatype.
     fn class_object_narrows_into(
-        declared: ClassObjectType<'_>,
+        declared: &InferredType,
         value: &InferredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
@@ -640,12 +640,12 @@ impl TypeChecker {
             {
                 false
             }
-            Some(_) => Self::metatype_assignable_to(
+            Some(_) => Self::metatype_assignable(
                 declared,
-                &value.display_name(),
+                value,
                 hierarchy,
                 protocol_registry,
-                Self::is_assignable_to,
+                Mode::Strict,
             ),
             None => false,
         }

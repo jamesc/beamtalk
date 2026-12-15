@@ -539,10 +539,6 @@ impl TypeChecker {
                 self.alias_registry.as_deref(),
                 hierarchy,
             );
-            let expected_structural = expanded.as_ref().map_or_else(
-                || expected_ty.clone(),
-                |(expanded, _)| expanded.display_annotation(),
-            );
             let (expected_resolved, alias_deps) =
                 expanded.unwrap_or_else(|| match alias_reference {
                     AliasReference::Resolved(resolved) => (resolved.clone(), Vec::new()),
@@ -595,7 +591,7 @@ impl TypeChecker {
                     .check_metatype_arg(
                         &site,
                         arg_ty,
-                        &expected_structural,
+                        &expected_resolved,
                         &expected_display,
                         hierarchy,
                     ),
@@ -603,7 +599,6 @@ impl TypeChecker {
                     &site,
                     arg_ty,
                     members,
-                    &expected_structural,
                     &expected_resolved,
                     &expected_display,
                     hierarchy,
@@ -1116,7 +1111,7 @@ impl TypeChecker {
         &mut self,
         site: &ArgSite<'_>,
         arg_ty: &InferredType,
-        expected_structural: &EcoString,
+        expected: &InferredType,
         expected_display: &EcoString,
         hierarchy: &ClassHierarchy,
     ) {
@@ -1139,19 +1134,19 @@ impl TypeChecker {
         let Some(class_object) = ClassObjectType::of(arg_ty) else {
             return;
         };
-        let compat = Self::metatype_assignable_to(
-            class_object,
-            expected_structural,
+        let compat = Self::metatype_assignable(
+            arg_ty,
+            expected,
             hierarchy,
             self.protocol_registry.as_deref(),
-            Self::is_type_compatible,
+            Mode::Lenient,
         );
         if !compat {
             let param_pos = i + 1;
             let expected_display = expected_display.clone();
             let diag = Self::metatype_mismatch_diagnostic(
                 class_object,
-                expected_structural,
+                expected,
                 hierarchy,
                 self.protocol_registry.as_deref(),
                 argument_type_message(
@@ -1177,7 +1172,6 @@ impl TypeChecker {
         site: &ArgSite<'_>,
         arg_ty: &InferredType,
         members: &[InferredType],
-        expected_structural: &EcoString,
         expected: &InferredType,
         expected_display: &EcoString,
         hierarchy: &ClassHierarchy,
@@ -1194,9 +1188,9 @@ impl TypeChecker {
         let param_pos = i + 1;
         if let Some(diag) = self.union_class_object_diagnostic(
             members,
-            expected_structural,
+            expected,
             hierarchy,
-            Self::is_type_compatible,
+            Mode::Lenient,
             span,
             |class_object| {
                 (
