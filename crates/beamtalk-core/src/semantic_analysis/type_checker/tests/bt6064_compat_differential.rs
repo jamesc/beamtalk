@@ -74,7 +74,7 @@ use crate::source_analysis::{lex_with_eof, parse};
 /// Mode of the reference: `lenient` mirrors `is_type_compatible` (a class
 /// unknown to the hierarchy is waved through); strict mirrors
 /// `is_assignable_to` (no unknown-class escape).
-fn ref_assignable(
+pub(super) fn ref_assignable(
     actual: &InferredType,
     expected: &InferredType,
     h: &ClassHierarchy,
@@ -191,7 +191,11 @@ fn ref_args(
 /// The variance-aware variant (`is_assignable_to_with_variance`): a covariant
 /// class compares its arguments covariantly; anything else is `ref_assignable`
 /// strict. Protocol-typed arguments are not modelled (the registry is empty).
-fn ref_variance(actual: &InferredType, expected: &InferredType, h: &ClassHierarchy) -> bool {
+pub(super) fn ref_variance(
+    actual: &InferredType,
+    expected: &InferredType,
+    h: &ClassHierarchy,
+) -> bool {
     if let (
         InferredType::Known {
             class_name: a,
@@ -220,7 +224,7 @@ fn ref_variance(actual: &InferredType, expected: &InferredType, h: &ClassHierarc
     ref_assignable(actual, expected, h, false)
 }
 
-fn to_structured(text: &str, h: &ClassHierarchy) -> InferredType {
+pub(super) fn to_structured(text: &str, h: &ClassHierarchy) -> InferredType {
     resolve_declared_type_in_test(&DeclaredType::parse(text), h)
 }
 
@@ -261,7 +265,7 @@ fn collect_module_types(module: &Module, out: &mut BTreeSet<String>) {
     }
 }
 
-fn collect_builtin_types(h: &ClassHierarchy, out: &mut BTreeSet<String>) {
+pub(super) fn collect_builtin_types(h: &ClassHierarchy, out: &mut BTreeSet<String>) {
     for (_, ci) in h.iter_classes() {
         for m in ci.methods.iter().chain(&ci.class_methods) {
             if let Some(r) = &m.return_type {
@@ -362,7 +366,7 @@ fn collect_test_literals(h: &ClassHierarchy, out: &mut BTreeSet<String>) {
 }
 
 /// The shapes the past bugs came from (BT-4042, BT-4220, BT-4175, ADR 0147…).
-const SEEDS: &[&str] = &[
+pub(super) const SEEDS: &[&str] = &[
     "Nil",
     "nil",
     "UndefinedObject",
@@ -481,7 +485,7 @@ fn universe(h: &ClassHierarchy) -> Vec<(String, u8)> {
 /// applies. Ordered from "callers never send this pair to the string rule"
 /// (shapes, metatypes) through the representation-borne causes to a plain pair.
 /// Each bucket is one decision for the owner (spec § 4).
-fn cause(
+pub(super) fn cause(
     strict: bool,
     a: &str,
     e: &str,
@@ -608,7 +612,7 @@ type Modes = BTreeMap<&'static str, (usize, BTreeMap<String, Group>)>;
 
 /// A coarse kind of a structured type, for the group keys of the modes whose
 /// cause is not one of D1–D13 (rules the string entry points do not have).
-fn kind(t: &InferredType, h: &ClassHierarchy) -> &'static str {
+pub(super) fn kind(t: &InferredType, h: &ClassHierarchy) -> &'static str {
     match t {
         InferredType::Known {
             class_name,
@@ -689,7 +693,11 @@ fn gradual(t: &InferredType, h: &ClassHierarchy) -> bool {
 /// `value <: base \ excluded` iff `value <: base` and `value` is disjoint from
 /// `excluded`; `value <: A & B` iff it fits both. Protocol members are not
 /// modelled (no registry in this universe).
-fn ref_set_operator(value: &InferredType, declared: &InferredType, h: &ClassHierarchy) -> bool {
+pub(super) fn ref_set_operator(
+    value: &InferredType,
+    declared: &InferredType,
+    h: &ClassHierarchy,
+) -> bool {
     if gradual(value, h) {
         return true;
     }
@@ -723,7 +731,7 @@ fn ref_set_operator(value: &InferredType, declared: &InferredType, h: &ClassHier
 /// accepts it when `C` is `X` or a subclass; any other class models the class
 /// object as `Class` (the metaclass tower); a type variable accepts it.
 /// Protocol metatypes need the registry and are not modelled.
-fn ref_class_object(class: &str, declared: &InferredType, h: &ClassHierarchy) -> bool {
+pub(super) fn ref_class_object(class: &str, declared: &InferredType, h: &ClassHierarchy) -> bool {
     match declared {
         InferredType::Union { members, .. } => {
             members.iter().any(|m| ref_class_object(class, m, h))
@@ -746,7 +754,11 @@ fn ref_class_object(class: &str, declared: &InferredType, h: &ClassHierarchy) ->
 /// Reference for `is_return_type_refinement`: opaque shapes (type variable,
 /// `Dynamic`, protocol) are `true`; a union actual needs every member, a union
 /// expected needs some; everything else is the lenient reference rule.
-fn ref_refinement(actual: &InferredType, expected: &InferredType, h: &ClassHierarchy) -> bool {
+pub(super) fn ref_refinement(
+    actual: &InferredType,
+    expected: &InferredType,
+    h: &ClassHierarchy,
+) -> bool {
     // Opaque anywhere inside (the rule documents: a generic type parameter,
     // `Self`, `Dynamic`, a protocol, a set operator).
     fn opaque(t: &InferredType, h: &ClassHierarchy) -> bool {
@@ -784,7 +796,7 @@ fn ref_refinement(actual: &InferredType, expected: &InferredType, h: &ClassHiera
 /// The declared types `set_operator_accepts` is asked about, built the way the
 /// resolver builds them (`Symbol \ #north`, `Object \ Integer`, …) since
 /// `DeclaredType::parse` cannot read `\` or `&`.
-fn set_operator_declared(h: &ClassHierarchy) -> Vec<(String, InferredType)> {
+pub(super) fn set_operator_declared(h: &ClassHierarchy) -> Vec<(String, InferredType)> {
     let prov = || TypeProvenance::Inferred(Span::default());
     let k = InferredType::known;
     let neg = |a: InferredType, b: InferredType| InferredType::difference(&a, &b, prov(), Some(h));
@@ -825,7 +837,7 @@ fn set_operator_declared(h: &ClassHierarchy) -> Vec<(String, InferredType)> {
 }
 
 /// A handful of class names the class-object rule is asked about.
-const CLASS_OBJECTS: &[&str] = &[
+pub(super) const CLASS_OBJECTS: &[&str] = &[
     "Integer",
     "Object",
     "Actor",

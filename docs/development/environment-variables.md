@@ -56,6 +56,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
 | `BT6064_PAIRS` | Tests only (`type_checker/tests/bt6064_compat_differential.rs`, BT-6064, `#[ignore]`d). `Actual =>> Expected; …` pairs the explain helper prints both compatibility answers for. |
 | `BT6064_MAX_TYPES` | Tests only (same file). Caps the number of type texts the differential pairs up; default no cap. |
+| `BT6313_PRINT` | Tests only (`type_checker/tests/bt6313_assignable_snapshot.rs`, BT-6313). Set to any value to print the snapshot's group table, with each group's first pair, for re-baselining `EXPECTED` on purpose. |
 | `BEAMTALK_CODEGEN_DIAGNOSTICS` | `1` enables codegen diagnostics. |
 | `BEAMTALK_WARN_STATEACC` | `1` enables the state-accumulator warning. |
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |
