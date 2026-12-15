@@ -84,6 +84,7 @@ fn parse_allowlist(text: &str) -> impl Iterator<Item = (&str, GuardScope)> {
 }
 
 /// The class names in `argument_guard_classes.txt`.
+#[cfg(test)]
 fn allowlisted_classes() -> impl Iterator<Item = &'static str> {
     allowlist_entries().map(|(name, _)| name)
 }
