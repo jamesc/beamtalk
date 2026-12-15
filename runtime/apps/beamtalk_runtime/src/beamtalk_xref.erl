@@ -1293,7 +1293,7 @@ source-scanning.
 
 `Query` names the navigation query for the per-class `xref_miss` warning so the
 gap surfaces with the right context (`sendersOf` / `referencesTo` /
-`implementorsOf` / `selectorsMatching`). One warning is emitted per fallback
+`unimplementedSelectors` / `unusedSelectors`). One warning is emitted per fallback
 class. The method gate (a per-pid `gen_server:call`) runs only for the loaded
 set minus the indexed set, which is empty in steady state — so the cost is
 bounded by the miss count, not the workspace size, exactly as the original

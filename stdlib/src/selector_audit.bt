@@ -173,12 +173,6 @@ sealed typed Object subclass: SelectorAudit
         acc add: #{#selector => sel, #sites => (groupedWithFallback at: sel)}
       ]
 
-  /// Union two fallback-class lists into a List of class-name Symbols, dropping
-  /// duplicates. No caller is left since the defined-selector read lost its miss
-  /// partition (BT-6295); dead code pending removal in step 2c.
-  class unionFallbackClasses: a :: List(Symbol) with: b :: List(Symbol) -> List(Symbol) =>
-    (a ++ b) unique
-
   /// Add each indexed `definedSelectors` row's `#selector` Symbol to the Set
   /// `result`. Returns the (possibly extended) Set. The explicit `-> Set(Symbol)`
   /// return anchors element-type inference for the defined-set accumulator

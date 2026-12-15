@@ -98,9 +98,6 @@ TestCase subclass: SelectorAuditUnimplementedTest
   testHelperGroupIndexedSendsIsDefined =>
     self assert: (SelectorAudit class includesSelector: #groupIndexedSends:excluding:dnuScopes:into:)
 
-  testHelperUnionFallbackClassesIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #unionFallbackClasses:with:)
-
   // The DNU-scope keying agrees across the indexed (owner-tag + side) and
   // fallback (Behaviour scope) paths: an instance scope keys to the bare name,
   // a class-side scope to the `" class"`-suffixed name. `Object class name` is
