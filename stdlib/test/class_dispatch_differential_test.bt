@@ -197,18 +197,20 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
       install: #GuardedDiffClassFunRoot
       selector: #viaRuntimeFun
       fun: [:classSelf | #fromRuntimeFun]
-    outcome := self
-      classSend: #ancestorRuntimeFun
-      literal: [GuardedDiffClassFunLeaf viaRuntimeFun]
-      dynamic: [:cls | cls viaRuntimeFun]
-      on: GuardedDiffClassFunLeaf
-    self assert: outcome equals: #(#returned, #fromRuntimeFun)
-    outcome := self
-      classSend: #ownRuntimeFun
-      literal: [GuardedDiffClassFunRoot viaRuntimeFun]
-      dynamic: [:cls | cls viaRuntimeFun]
-      on: GuardedDiffClassFunRoot
-    self assert: outcome equals: #(#returned, #fromRuntimeFun)
+    [
+      outcome := self
+        classSend: #ancestorRuntimeFun
+        literal: [GuardedDiffClassFunLeaf viaRuntimeFun]
+        dynamic: [:cls | cls viaRuntimeFun]
+        on: GuardedDiffClassFunLeaf
+      self assert: outcome equals: #(#returned, #fromRuntimeFun)
+      outcome := self
+        classSend: #ownRuntimeFun
+        literal: [GuardedDiffClassFunRoot viaRuntimeFun]
+        dynamic: [:cls | cls viaRuntimeFun]
+        on: GuardedDiffClassFunRoot
+      self assert: outcome equals: #(#returned, #fromRuntimeFun)
+    ] ensure: [GuardedDiffClassFunRoot class removeSelector: #viaRuntimeFun]
 
   // ADR 0142 §1, rule 3: the process-bound selectors keep their routing.
   // `new` and `new:` (a Value constructor's BT-4099 direct path).

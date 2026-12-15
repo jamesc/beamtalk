@@ -7,10 +7,9 @@
 // `new`/`new:` asks `beamtalk_class_dispatch:lookup_direct_constructor/3`,
 // which needs `direct_call_ok/2` and, for `new:`, an ancestor chain with no
 // user class-side `new:` (decided at run time from the facts the ancestors
-// publish). So an ancestor's `new:` installed after a descendant warmed its
-// direct `new:` is honoured. (BT-6239: the case for a runtime fun of `new` on
-// the class itself went with `put_class_method`; `static_new_key_test_` in
-// beamtalk_class_direct_constructor_tests covers it.)
+// publish). So a runtime fun of `new` installed after warm-up is honoured
+// (BT-6239: through `ClassBuilder classMethods:`, the one way left), and so is
+// an ancestor's `new:` installed after a descendant warmed its direct `new:`.
 //
 // Fixtures: fixtures/gc_base.bt, fixtures/gc_leaf.bt.
 
@@ -18,6 +17,25 @@ TestCase subclass: GuardedConstructorTest
 
   // The class held as a Dynamic value: sends to it compile to `class_send`.
   lookUp: name :: Symbol -> Dynamic => Beamtalk classNamed: name
+
+  // A runtime fun of `new` installed after warm-up wins (ADR 0084). BT-6239
+  // removed the Erlang install it used to use on a compiled class; a class
+  // gains a runtime fun now through `ClassBuilder classMethods:`, so the class
+  // is built, warmed, then registered again with the fun.
+  testNewRuntimeFunAfterWarmUpWins =>
+    Object classBuilder name: #GcBuilderPoint; superclass: Object; register
+    [
+      builtCls := self lookUp: #GcBuilderPoint
+      self assert: builtCls new class equals: builtCls
+      self assert: builtCls new class equals: builtCls
+      Object classBuilder name: #GcBuilderPoint;
+        superclass: Object;
+        classMethods: #{#new => [:self | #fromRuntimeFun]};
+        register
+      self assert: (self lookUp: #GcBuilderPoint) new equals: #fromRuntimeFun
+      builtCls class removeSelector: #new
+      self assert: (self lookUp: #GcBuilderPoint) new class equals: builtCls
+    ] ensure: [(self lookUp: #GcBuilderPoint) removeFromSystem]
 
   // An ancestor that gains a user class-side `new:` after a descendant
   // warmed its direct `new:` is honoured by the descendant's dynamic `new:`
