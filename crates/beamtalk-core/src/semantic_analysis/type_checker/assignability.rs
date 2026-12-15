@@ -351,6 +351,23 @@ fn arguments_assignable(
         })
 }
 
+/// The class slot of a shape judgement: is an instance of the class named
+/// `actual` accepted where the class named `expected` is declared, leniently?
+/// What `shape_assignable` asks for a `Known` pair and `Dictionary` against a
+/// shape, with the type arguments judged by the caller.
+pub(super) fn class_slot_assignable(
+    actual: &str,
+    expected: &str,
+    hierarchy: &ClassHierarchy,
+) -> bool {
+    assignable(
+        &InferredType::known(actual),
+        &InferredType::known(expected),
+        hierarchy,
+        Mode::Lenient,
+    )
+}
+
 /// One type-argument slot: [`assignable_in`], leniently, except that a union
 /// `actual` with a member that is no plain class (`Dynamic`, `Never`, a
 /// metatype, a nested union) is skipped whole — it cannot be judged without

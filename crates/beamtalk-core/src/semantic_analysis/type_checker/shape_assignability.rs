@@ -35,7 +35,7 @@ use crate::source_analysis::Span;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
 
-use super::assignability::{Judge, argument_slot_assignable};
+use super::assignability::{Judge, argument_slot_assignable, class_slot_assignable};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 
@@ -423,7 +423,7 @@ impl TypeChecker {
         };
         // Against a shape: only a `Dictionary` (gradually) can stand in.
         if matches!(expected, InferredType::Shape { .. }) {
-            if !Self::is_type_compatible(aname, &"Dictionary".into(), hierarchy)
+            if !class_slot_assignable(aname, "Dictionary", hierarchy)
                 || (!is_dictionary(aname) && hierarchy.has_class(aname))
                     && !hierarchy.is_subclass_of(aname, "Dictionary")
             {
@@ -454,7 +454,7 @@ impl TypeChecker {
         if hierarchy.is_protocol_class(ename) {
             return Ok(());
         }
-        if !Self::is_type_compatible(aname, ename, hierarchy) {
+        if !class_slot_assignable(aname, ename, hierarchy) {
             return Err(ShapeMismatch::Incompatible);
         }
         // Same arity on both sides: judge each argument (covariantly — the
