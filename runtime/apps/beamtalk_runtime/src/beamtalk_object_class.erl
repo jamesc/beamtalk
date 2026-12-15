@@ -217,7 +217,7 @@ process the way an ordinary compiled class's rename does (see
 where the SAME class-object process answers under a new name, rather than
 being retired in favour of a freshly-installed one.
 
-Reuses `publish_class/4` — the function `init/1` already calls to publish a
+Reuses `publish_class/5` — the function `init/1` already calls to publish a
 class's whole row — so the `beamtalk_class_metadata` row and runtime
 class-method funs move to `NewName` in one insert via the same path a
 brand-new registration would use, not a hand-rolled duplicate. `beamtalk_class_registry`'s pid index
@@ -653,7 +653,7 @@ is_constructible(ClassPid) ->
         ).
 
 -doc """
-Read a class flag from the metadata row its owner publishes (`beamtalk_class_publish:publish_class/4`).
+Read a class flag from the metadata row its owner publishes (`beamtalk_class_publish:publish_class/5`).
 
 The row is the only store for the flag (BT-6240): a pid with no row exits `noproc`
 (`beamtalk_object_class_read:read_published/3`). A class process never makes a
@@ -696,7 +696,8 @@ init({ClassName, ClassInfo}) ->
         InstanceMethods,
         State,
         Meta,
-        maps:get(is_constructible, ClassInfo, undefined)
+        maps:get(is_constructible, ClassInfo, undefined),
+        beamtalk_class_publish:xref_inputs(ClassInfo)
     ),
     register_class_indexes(ClassName, Meta),
     publish_init_state(State, ClassInfo, Meta),
@@ -823,17 +824,26 @@ is_internal_from(Meta, ClassInfo, Default) ->
     map(),
     #class_state{},
     map(),
-    boolean() | undefined
+    boolean() | undefined,
+    beamtalk_class_publish:xref_inputs()
 ) -> ok.
 publish_init_identity(
-    ClassName, Module, Superclass, IsAbstract, InstanceMethods, State, Meta, ExplicitConstructible
+    ClassName,
+    Module,
+    Superclass,
+    IsAbstract,
+    InstanceMethods,
+    State,
+    Meta,
+    ExplicitConstructible,
+    XrefInputs
 ) ->
     put(beamtalk_class_name, ClassName),
     beamtalk_class_publish:cache_identity(Module, Superclass, IsAbstract),
     put(beamtalk_class_field_defaults, State#class_state.field_defaults),
     put(beamtalk_class_instance_methods, InstanceMethods),
     beamtalk_class_publish:publish_class(
-        create, reflection_view(State), Meta, ExplicitConstructible
+        create, reflection_view(State), Meta, ExplicitConstructible, XrefInputs
     ).
 
 %% Record this class in the registry's reverse and index tables and tell the
@@ -867,14 +877,13 @@ publish_init_state(#class_state{name = ClassName}, ClassInfo, Meta) ->
     %% bakes `method_xref` into the ClassInfo map (via BuilderState.methodXref);
     %% hand-coded stub classes that omit it default to [] for backward
     %% compatibility. A failure here propagates as a class-creation failure.
-    beamtalk_class_publish:register_xref(ClassName, maps:get(method_xref, ClassInfo, [])),
+    {MethodXref, StateVarXref} = beamtalk_class_publish:xref_inputs(ClassInfo),
+    beamtalk_class_publish:register_xref(ClassName, MethodXref),
     beamtalk_class_publish:warn_if_unindexed(ClassName, ClassInfo),
     %% Forward the per-instance-variable declaration-line index the
     %% same way, from `ClassInfo`'s `state_var_xref` key (baked by codegen via
     %% `BuilderState.stateVarXref`, the state-var analogue of `method_xref`).
-    beamtalk_class_publish:register_state_var_xref(
-        ClassName, maps:get(state_var_xref, ClassInfo, [])
-    ),
+    beamtalk_class_publish:register_state_var_xref(ClassName, StateVarXref),
     %% ADR 0127 §12: Register this class's `uses:` list (declaration order)
     %% with the protocol registry's users index, the same Meta-then-ClassInfo
     %% precedence and miss-safe `[]` default as `method_xref`/`state_var_xref`
@@ -1008,7 +1017,10 @@ call_rename_class(
                 create,
                 reflection_view(State#class_state{name = NewName}),
                 renamed_class_meta(Facts),
-                ExplicitConstructible
+                ExplicitConstructible,
+                %% The index keeps no rows under the new name (rename never
+                %% re-registers them), so the row holds none to rebuild.
+                {[], []}
             ),
             beamtalk_class_registry:record_class_pid(self(), NewName),
             %% BT-4552: kept dead incarnations follow the rename, so a class
@@ -1035,7 +1047,7 @@ call_rename_class(
             {reply, {error, {already_registered, NewName}}, State}
     end.
 
-%% The `Meta` shape `publish_class/4` reads, rebuilt from the facts a rename
+%% The `Meta` shape `publish_class/5` reads, rebuilt from the facts a rename
 %% carried over from the old row.
 -spec renamed_class_meta(#{atom() => term()}) -> map().
 renamed_class_meta(Facts) ->
@@ -1115,15 +1127,14 @@ call_update_class(ClassInfo, #class_state{name = ClassName} = State) ->
             %% the compiled `indexed` rows. We purge first because Phase 1's
             %% register_class/2 only inserts (the old-generation sweep is Phase 4),
             %% so a plain re-register would leave stale rows behind.
-            beamtalk_class_publish:refresh_xref(ClassName, maps:get(method_xref, ClassInfo, [])),
+            {MethodXref, StateVarXref} = beamtalk_class_publish:xref_inputs(ClassInfo),
+            beamtalk_class_publish:refresh_xref(ClassName, MethodXref),
             beamtalk_class_publish:warn_if_unindexed(ClassName, ClassInfo),
             %% State-var rows were already cleared by refresh_xref's
             %% purge_class/1 above (it purges every xref table, state vars
             %% included) — a plain register (not a refresh_xref-style
             %% purge-then-register) is enough here.
-            beamtalk_class_publish:register_state_var_xref(
-                ClassName, maps:get(state_var_xref, ClassInfo, [])
-            ),
+            beamtalk_class_publish:register_state_var_xref(ClassName, StateVarXref),
             %% ADR 0127 §12 / BT-3593: re-register this class's `uses:`
             %% list on hot reload — `register_uses/2` itself clears the
             %% class's prior reverse-index rows first, so a changed `uses:`
@@ -1524,9 +1535,7 @@ do_remove_class_method(Selector, #class_state{name = ClassName} = State) ->
     ),
     case DropsEntry of
         true ->
-            beamtalk_xref:safe_xref(fun() ->
-                beamtalk_xref:purge_method(ClassName, true, Selector)
-            end);
+            ok = beamtalk_class_publish:purge_xref_method(ClassName, true, Selector);
         false ->
             ok
     end,
@@ -1608,7 +1617,11 @@ apply_class_info(State, ClassInfo) ->
     %% Disk wins: a reload that carries no explicit `isConstructible:` clears it
     %% (the value rides in the same insert).
     beamtalk_class_publish:publish_class(
-        reload, reflection_view(NewState), Meta, maps:get(is_constructible, ClassInfo, undefined)
+        reload,
+        reflection_view(NewState),
+        Meta,
+        maps:get(is_constructible, ClassInfo, undefined),
+        beamtalk_class_publish:xref_inputs(ClassInfo)
     ),
     %% BT-4126: the publish above re-bakes only this class's own row; say so when
     %% the reload leaves descendants' baked `direct_constructors` behind their

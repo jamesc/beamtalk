@@ -111,6 +111,9 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% asked for with `gen_server:call` (see `publish_update/2`).
     publish_update/2,
     snapshot/1,
+    %% BT-6346: the xref inputs `beamtalk_xref` rebuilds from.
+    lookup_xref_inputs/1,
+    drop_xref_method/3,
     %% BT-3832: class flags + per-method CompiledMethod records.
     lookup_flag/2,
     lookup_class_doc/1,
@@ -321,7 +324,15 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% (ADR 0153 §5), builds with them without a `gen_server:call` into the
     %% class. Written only by `publish/3`; `#{}` for a compiled
     %% class (its defaults are baked into its module's `new/0`).
-    field_defaults = #{} :: map()
+    field_defaults = #{} :: map(),
+    %% BT-6346 (ADR 0158): the xref inputs the class published, exactly what
+    %% `beamtalk_class_publish` forwarded to `beamtalk_xref:register_class/2`
+    %% (`method_xref`) and `register_state_vars/2` (`state_var_xref`). The row is
+    %% their only copy; `beamtalk_xref` is a derived index and rebuilds from them
+    %% on restart. Written by `publish/3` with the rest of the row and by
+    %% `drop_xref_method/3`; `[]` for a class that published none.
+    method_xref = [] :: [map()],
+    state_var_xref = [] :: [map()]
 }).
 
 -type side() :: instance | class.
@@ -361,7 +372,10 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% The native backing module (ADR 0056), or `none`.
     backing_module := atom(),
     method_records := #{side() => #{selector() => method_record()}},
-    runtime_funs := #{selector() => class_method_fun_info()}
+    runtime_funs := #{selector() => class_method_fun_info()},
+    %% BT-6346: the xref inputs (see the row's `method_xref`); absent means `[]`.
+    method_xref => [map()],
+    state_var_xref => [map()]
 }.
 %% What `publish_update/2` writes: the reflection subset of `publish_facts()`.
 -type update_facts() :: #{
@@ -598,6 +612,44 @@ publish_update(Name, Facts) ->
     end.
 
 -doc """
+The xref inputs `Name`'s row holds (BT-6346): `{ok, MethodXref, StateVarXref}`,
+or `not_found` when the class has no row. `beamtalk_xref:init/1` replays them.
+""".
+-spec lookup_xref_inputs(class_name()) -> {ok, [map()], [map()]} | not_found.
+lookup_xref_inputs(Name) ->
+    case row(Name) of
+        {ok, #class_metadata{method_xref = Methods, state_var_xref = StateVars}} ->
+            {ok, Methods, StateVars};
+        not_found ->
+            not_found
+    end.
+
+-doc """
+Remove one method's entry from `Name`'s stored xref inputs, in one whole-row
+`ets:insert/2` (BT-6346). The counterpart of `beamtalk_xref:purge_method/3`: the
+index and its source must lose the same method, or a rebuild would bring it
+back. A missing row, or a method with no entry, is a no-op.
+""".
+-spec drop_xref_method(class_name(), boolean(), selector()) -> ok.
+drop_xref_method(Name, ClassSide, Selector) ->
+    case row(Name) of
+        {ok, #class_metadata{method_xref = Entries} = Existing} ->
+            case
+                [
+                    E
+                 || E <- Entries,
+                    not (maps:get(class_side, E, false) =:= ClassSide andalso
+                        maps:get(selector, E, undefined) =:= Selector)
+                ]
+            of
+                Entries -> ok;
+                Kept -> insert_row(Existing#class_metadata{method_xref = Kept})
+            end;
+        not_found ->
+            ok
+    end.
+
+-doc """
 One consistent copy of `Name`'s row as `field => value`, from a single
 `ets:lookup/2`. For tests and diagnostics that must judge several facts of the
 same row at one instant (separate `lookup_*` calls can straddle a write).
@@ -693,7 +745,9 @@ publish_row(Name, Mode, Facts, HasFuns) ->
             constant_class_methods = maps:get(constant_class_methods, Facts),
             caller_safe_primitives = maps:get(caller_safe_primitives, Facts),
             field_defaults = maps:get(field_defaults, Facts),
-            is_constructible = maps:get(is_constructible, Facts)
+            is_constructible = maps:get(is_constructible, Facts),
+            method_xref = maps:get(method_xref, Facts, []),
+            state_var_xref = maps:get(state_var_xref, Facts, [])
         },
         Facts,
         HasFuns

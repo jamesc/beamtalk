@@ -26,6 +26,13 @@ and reclaims the superseded generation's rows via an async sweep — readers
 filter by `current_gen` throughout, so they never observe a partially-built
 or stale generation.
 
+Restart (BT-6346): the tables have no heir and die with this process. `init/1`
+rebuilds them from the class rows (ADR 0158), which hold exactly what each class
+published (`method_xref`, `state_var_xref`), so a crash never leaves a loaded
+class unindexed and nothing is repopulated at read time. The rebuild runs inside
+`init/1`, so writers (`gen_server:call`s) queue behind it, and the rows become
+visible all at once when `xref_class_gen` is published (see `init/1`).
+
 Storage layout (all `protected, named_table, {read_concurrency, true}`):
 - `beamtalk_xref_methods` (bag): per-method definitions. ADR 0127 §12 adds a
   `protocol` `provenance` value plus an `origin` field (the protocol name)
@@ -112,6 +119,11 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 %% O(1) reads instead of two full copies of `xref_class_gen` (BT-4071).
 -define(GEN_EPOCH_TABLE, xref_gen_epoch).
 -define(STATE_VARS_TABLE, beamtalk_xref_state_vars).
+
+%% The generation every rebuilt class is published under. A purge-then-register
+%% also restarts a class at gen 1 (`next_gen/1`), so the first write after the
+%% rebuild takes it to 2 and the sweep reclaims these rows like any other.
+-define(REBUILD_GEN, 1).
 
 %% Bound on `read_stable/1` revalidation retries (Phase 4). Converges
 %% in 0-1 retries in practice; the bound only caps spin under a write storm.
@@ -428,8 +440,8 @@ Used by the entry points that re-index a single method (`beamtalk_class_builder`
 `Source` is the method's bare body text; the method-relative definition line is
 1 (the signature is the first source line). When the compiler app is absent or
 `Source` is empty / unparseable, returns an entry with empty `sends` /
-`references` rather than failing — the index degrades gracefully, mirroring the
-miss-policy fallback. `SourceStatus` is the caller-chosen tag (`indexed` for a
+`references` rather than failing — the index degrades gracefully to an entry
+that names the method but records no sends. `SourceStatus` is the caller-chosen tag (`indexed` for a
 sourced patch, `unindexed_runtime_fun` for a sourceless one).
 `Provenance` records which mutation path produced the entry.
 """.
@@ -554,9 +566,9 @@ target_module_atom(_) ->
 Return all sites that send `Selector`. Direct ETS lookup — does not
 go through the gen_server.
 
-Phase 1: no miss-policy fallback. Callers should treat an
-empty result as "no known senders"; the source-scan fallback for
-unloaded / unindexed classes lands with Phase 3.
+There is no fallback here: an empty result means "no known senders". The index
+is complete for every loaded class (D12 of the SystemNavigation design), also
+after a restart of this process, which rebuilds it in `init/1` (BT-6346).
 
 Phase 4: rows are filtered to each owner class's current
 generation. Because `register_class/2` installs under a
@@ -1324,8 +1336,9 @@ The loaded, method-bearing classes that have no row in the index: the set
 `miss_partition/1` hands the BT side as `fallback_classes`, read without the
 per-class `xref_miss` warning. In steady state it is `[]`; a class listed here is
 one the writer did not index (BT-6289, step 0 of the SystemNavigation wrappers
-design), so a navigation query answers for it only through the source-scan
-fallback.
+design), so a navigation query does not see its sends. A restart of this
+process does not add to it: `init/1` rebuilds every indexed class from its row
+(BT-6346), so the set is the same before and after a crash.
 
 Step 1 (BT-6292) closed the one known entry, a `ClassBuilder` class built from
 `methods:` (runtime funs, no source text): `beamtalk_class_builder` now emits
@@ -1633,21 +1646,41 @@ log_xref_miss(Class, Query) ->
 init([]) ->
     beamtalk_logging_config:set_domain(runtime),
 
-    %% Create the six ETS tables, owned by this process. Heir is undefined
-    %% per the acceptance criteria — tables die with the process, supervisor
-    %% restart triggers re-population from the next round of register_class/0
-    %% calls (or from miss-policy fallback once Phase 3 lands).
+    %% BT-6346: the index is rebuilt from the class rows (ADR 0158) before this
+    %% process finishes `init/1`, so a restart after a crash never leaves a
+    %% loaded class unindexed (D12 of the SystemNavigation design; there is no
+    %% read-time scan to refill it, D11). The rows' inputs are read first, so the
+    %% window in which the tables exist but are not yet complete is only the
+    %% inserts below.
+    Inputs = rebuild_inputs(),
+
+    %% Create the six ETS tables, owned by this process. There is no heir: the
+    %% tables die with the process and the next `init/1` rebuilds them.
+    %%
+    %% Visibility is all-or-nothing, and it is `xref_class_gen` that decides it.
+    %% Every reader drops a row whose `gen` is not its owner's published
+    %% generation, so the data rows below are invisible until `xref_class_gen`
+    %% exists and holds their class. That table is created last and filled by one
+    %% `ets:insert/2` of a list (atomic and isolated), so a reader sees no index
+    %% (the same as before the restart finished) or the whole one, never a part.
+    %% Writers (`register_class/2` and the rest) are `gen_server:call`s, so they
+    %% queue behind `init/1` and cannot interleave with the rebuild.
     BagOpts = [bag, protected, named_table, {read_concurrency, true}],
     SetOpts = [set, protected, named_table, {read_concurrency, true}],
     ?METHODS_TABLE = ets:new(?METHODS_TABLE, BagOpts),
     ?SENDERS_TABLE = ets:new(?SENDERS_TABLE, BagOpts),
     ?REFERENCES_TABLE = ets:new(?REFERENCES_TABLE, BagOpts),
-    ?CLASS_GEN_TABLE = ets:new(?CLASS_GEN_TABLE, SetOpts),
     %% `set`, not `bag` — `register_state_vars/2` replaces a class's
     %% rows outright rather than versioning them, so at most one row per
     %% {Class, Name} ever exists.
     ?STATE_VARS_TABLE = ets:new(?STATE_VARS_TABLE, SetOpts),
     ?GEN_EPOCH_TABLE = new_gen_epoch_table(),
+    Started = erlang:monotonic_time(microsecond),
+    Indexed = rebuild_index(Inputs),
+    ?CLASS_GEN_TABLE = ets:new(?CLASS_GEN_TABLE, SetOpts),
+    ok = bump_gen_epoch(),
+    true = ets:insert(?CLASS_GEN_TABLE, [{Class, ?REBUILD_GEN} || Class <- Indexed]),
+    Elapsed = erlang:monotonic_time(microsecond) - Started,
 
     ?LOG_INFO("xref started", #{
         tables => [
@@ -1657,7 +1690,9 @@ init([]) ->
             ?CLASS_GEN_TABLE,
             ?STATE_VARS_TABLE,
             ?GEN_EPOCH_TABLE
-        ]
+        ],
+        rebuilt_classes => length(Indexed),
+        rebuild_us => Elapsed
     }),
     {ok, #state{}}.
 
@@ -1690,7 +1725,7 @@ handle_call({register_state_vars, Class, StateVarXref}, _From, State) ->
     %% doc): instance variables are never hot-patched one at a time.
     OldNames = [Name || [Name] <- ets:match(?STATE_VARS_TABLE, {{Class, '$1'}, '_'})],
     NewNames = sets:from_list([Name || #{name := Name} <- StateVarXref], [{version, 2}]),
-    Rows = [{{Class, Name}, Line} || #{name := Name, line := Line} <- StateVarXref],
+    Rows = state_var_rows(Class, StateVarXref),
     true = ets:insert(?STATE_VARS_TABLE, Rows),
     [
         ets:delete(?STATE_VARS_TABLE, {Class, Name})
@@ -1728,13 +1763,63 @@ handle_info(_Info, State) ->
 
 terminate(_Reason, _State) ->
     %% ETS tables are owned by this process; they die automatically. The
-    %% supervisor restart brings up fresh empty tables — the miss-policy
-    %% fallback (Phase 3) repopulates them at read time as classes are
-    %% navigated, and subsequent reloads re-bake their rows via register_class.
+    %% supervisor restart runs `init/1`, which rebuilds them from the class
+    %% rows (BT-6346); nothing is repopulated at read time.
     ok.
 
 code_change(OldVsn, State, Extra) ->
     beamtalk_hot_reload:code_change(OldVsn, State, Extra).
+
+%%====================================================================
+%% Internal: rebuild on restart (BT-6346)
+%%====================================================================
+
+-doc """
+The xref inputs of every loaded class, read from the class rows.
+
+The class row (ADR 0158) holds exactly what `beamtalk_class_publish` handed to
+`register_class/2` and `register_state_vars/2` at publish, so replaying it
+reproduces the index: the same lines, class references, synthetic accessors and
+provenance. A class whose row carries no method rows is not indexed (as at
+publish, where `register_xref/2` is a no-op for `[]`). A missing registry or row
+table (a unit test that starts `beamtalk_xref` alone) is an empty node.
+""".
+-spec rebuild_inputs() -> [{class_name(), [method_xref_entry()], [map()]}].
+rebuild_inputs() ->
+    try
+        [
+            {Class, MethodXref, StateVarXref}
+         || {Class, _Pid} <- beamtalk_class_registry:loaded_class_entries(),
+            {ok, MethodXref, StateVarXref} <- [beamtalk_class_metadata:lookup_xref_inputs(Class)]
+        ]
+    catch
+        error:badarg -> []
+    end.
+
+-doc """
+Insert every class's rows under generation `?REBUILD_GEN` and return the classes
+that have method rows, i.e. the ones that get an `xref_class_gen` row. The rows
+stay invisible to readers until that table is published (see `init/1`).
+""".
+-spec rebuild_index([{class_name(), [method_xref_entry()], [map()]}]) -> [class_name()].
+rebuild_index(Inputs) ->
+    StateVarRows = lists:append([state_var_rows(C, SV) || {C, _, SV} <- Inputs]),
+    true = ets:insert(?STATE_VARS_TABLE, StateVarRows),
+    lists:foldl(
+        fun
+            ({_Class, [], _}, Acc) ->
+                Acc;
+            ({Class, MethodXref, _}, Acc) ->
+                ok = insert_method_xref_rows(Class, MethodXref, ?REBUILD_GEN),
+                [Class | Acc]
+        end,
+        [],
+        Inputs
+    ).
+
+-spec state_var_rows(class_name(), [map()]) -> [{{class_name(), atom()}, term()}].
+state_var_rows(Class, StateVarXref) ->
+    [{{Class, Name}, Line} || #{name := Name, line := Line} <- StateVarXref].
 
 %%====================================================================
 %% Internal: generation management
