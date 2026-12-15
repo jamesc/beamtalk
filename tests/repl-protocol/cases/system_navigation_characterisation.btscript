@@ -189,7 +189,15 @@ baseline := (Erlang beamtalk_xref) loaded_unindexed_classes
 // => _
 
 // After the stdlib boot: no stdlib class is in the set.
-baseline select: [:n | (Erlang beamtalk_module_name) is_stdlib_module: (((Erlang beamtalk_class_metadata) lookup_module: n) unwrapOr: nil)]
+// Positive control: the predicate below does answer true for a stdlib class.
+(Erlang beamtalk_module_name) is_stdlib_module: ((Erlang beamtalk_class_metadata) lookup_module: #Integer) unwrap
+// => true
+
+// A class with no metadata row answers `#not_found`, not a Result: skip it.
+lookups := baseline collect: [:n | (Erlang beamtalk_class_metadata) lookup_module: n]
+// => _
+
+lookups select: [:r | (r isKindOf: Result) and: [(Erlang beamtalk_module_name) is_stdlib_module: r unwrap]]
 // => []
 
 // Loading the example classes adds nothing.
