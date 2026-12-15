@@ -71,9 +71,9 @@ mod patterns;
 mod protocols;
 mod types;
 
+use declarations::MethodHeaderMode;
 use depth_ledger::DepthLedger;
 use types::DoubleColonSkip;
-use declarations::MethodHeaderMode;
 
 // Property-based tests (ADR 0011 Phase 2)
 #[cfg(test)]

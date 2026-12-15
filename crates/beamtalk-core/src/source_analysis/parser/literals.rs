@@ -40,6 +40,7 @@ impl Parser {
     /// (and discard) an `aliasing:` clause's `#{...}` argument for parse
     /// recovery — `aliasing:` itself is reserved but "not yet supported"
     /// in v1 (ADR 0127 §Status 4).
+    #[allow(clippy::too_many_lines)] // element loop plus comment capture
     pub(super) fn parse_map_literal(&mut self) -> Expression {
         let start_token = self.expect(&TokenKind::MapOpen, "Expected '#{'");
         let start = start_token.map_or_else(|| self.current_token().span(), |t: Token| t.span());
@@ -273,85 +274,85 @@ impl Parser {
         open_idx: usize,
         shape: &LiteralElementsShape<'_>,
     ) -> Option<(Expression, Span)> {
-    loop {
-        let item_comments = self.collect_literal_item_leading(slots, open_idx);
-        // Rest/spread element: `...ident` — only valid in destructuring patterns
-        let is_spread = self.check(&TokenKind::Ellipsis);
-        let elem = if is_spread {
-            let ellipsis_token = self.advance();
-            let ellipsis_span = ellipsis_token.span();
-            let name = self.parse_identifier("Expected identifier after '...'");
-            let span = ellipsis_span.merge(name.span);
-            Expression::Spread { name, span }
-        } else {
-            // Parse element as a full keyword message (lowest message precedence), so
-            // `#(obj kw: arg)` is a single-element list containing the keyword send.
-            // `,`, `|`, and `)` are not keyword or binary selectors so they terminate naturally.
-            // A `|>` pipeline is a keyword expression too (ADR 0145).
-            self.parse_keyword_expression()
-        };
-        let elem_span = elem.span();
-        elements.push(elem);
-        let item_end = self.current - 1;
-        slots.items.push(item_comments);
-
-        // Check for cons operator `|`
-        if shape.allows_cons && self.check(&TokenKind::Pipe) {
-            self.collect_literal_item_trailing(slots, item_end);
-            // Comments before the `|` and between the `|` and the tail
-            // belong to the tail slot.
-            let mut tail_comments = self.collect_comment_attachment();
-            self.advance(); // consume `|`
-            if let Some(after_pipe) = self.collect_trailing_comment() {
-                tail_comments.leading.push(after_pipe);
-            }
-            tail_comments
-                .leading
-                .extend(self.collect_comment_attachment().leading);
-            let tail = self.parse_unary_message();
-            let tail_end = self.current - 1;
-            slots.items.push(tail_comments);
-            self.collect_literal_item_trailing(slots, tail_end);
-            if self.check(&TokenKind::RightParen) {
-                self.collect_literal_closing(slots, open_idx);
-            }
-            // Expect closing paren after tail
-            let end_span = if self.check(&TokenKind::RightParen) {
-                self.advance().span()
+        loop {
+            let item_comments = self.collect_literal_item_leading(slots, open_idx);
+            // Rest/spread element: `...ident` — only valid in destructuring patterns
+            let is_spread = self.check(&TokenKind::Ellipsis);
+            let elem = if is_spread {
+                let ellipsis_token = self.advance();
+                let ellipsis_span = ellipsis_token.span();
+                let name = self.parse_identifier("Expected identifier after '...'");
+                let span = ellipsis_span.merge(name.span);
+                Expression::Spread { name, span }
             } else {
-                self.diagnostics.push(Diagnostic::error(
-                    "Expected ')' to close list literal after cons tail",
-                    self.current_token().span(),
-                ));
-                self.current_token().span()
+                // Parse element as a full keyword message (lowest message precedence), so
+                // `#(obj kw: arg)` is a single-element list containing the keyword send.
+                // `,`, `|`, and `)` are not keyword or binary selectors so they terminate naturally.
+                // A `|>` pipeline is a keyword expression too (ADR 0145).
+                self.parse_keyword_expression()
             };
-            return Some((tail, end_span));
-        }
+            let elem_span = elem.span();
+            elements.push(elem);
+            let item_end = self.current - 1;
+            slots.items.push(item_comments);
 
-        // Check for comma (continue) or closing paren (end)
-        if matches!(self.current_kind(), TokenKind::BinarySelector(s) if s.as_str() == ",") {
-            if is_spread {
-                self.diagnostics
-                    .push(Diagnostic::error(shape.spread_error, elem_span));
+            // Check for cons operator `|`
+            if shape.allows_cons && self.check(&TokenKind::Pipe) {
+                self.collect_literal_item_trailing(slots, item_end);
+                // Comments before the `|` and between the `|` and the tail
+                // belong to the tail slot.
+                let mut tail_comments = self.collect_comment_attachment();
+                self.advance(); // consume `|`
+                if let Some(after_pipe) = self.collect_trailing_comment() {
+                    tail_comments.leading.push(after_pipe);
+                }
+                tail_comments
+                    .leading
+                    .extend(self.collect_comment_attachment().leading);
+                let tail = self.parse_unary_message();
+                let tail_end = self.current - 1;
+                slots.items.push(tail_comments);
+                self.collect_literal_item_trailing(slots, tail_end);
+                if self.check(&TokenKind::RightParen) {
+                    self.collect_literal_closing(slots, open_idx);
+                }
+                // Expect closing paren after tail
+                let end_span = if self.check(&TokenKind::RightParen) {
+                    self.advance().span()
+                } else {
+                    self.diagnostics.push(Diagnostic::error(
+                        "Expected ')' to close list literal after cons tail",
+                        self.current_token().span(),
+                    ));
+                    self.current_token().span()
+                };
+                return Some((tail, end_span));
             }
-            self.advance(); // consume comma
-            self.collect_literal_item_trailing(slots, item_end);
-            // Allow trailing comma
-            if self.check(shape.closer) {
+
+            // Check for comma (continue) or closing paren (end)
+            if matches!(self.current_kind(), TokenKind::BinarySelector(s) if s.as_str() == ",") {
+                if is_spread {
+                    self.diagnostics
+                        .push(Diagnostic::error(shape.spread_error, elem_span));
+                }
+                self.advance(); // consume comma
+                self.collect_literal_item_trailing(slots, item_end);
+                // Allow trailing comma
+                if self.check(shape.closer) {
+                    break;
+                }
+            } else if self.check(shape.closer) {
+                self.collect_literal_item_trailing(slots, item_end);
+                break;
+            } else {
+                let bad_token = self.advance();
+                self.diagnostics.push(Diagnostic::error(
+                    format!("{}, found {}", shape.expected_error, bad_token.kind()),
+                    bad_token.span(),
+                ));
                 break;
             }
-        } else if self.check(shape.closer) {
-            self.collect_literal_item_trailing(slots, item_end);
-            break;
-        } else {
-            let bad_token = self.advance();
-            self.diagnostics.push(Diagnostic::error(
-                format!("{}, found {}", shape.expected_error, bad_token.kind()),
-                bad_token.span(),
-            ));
-            break;
         }
-    }
         None
     }
 

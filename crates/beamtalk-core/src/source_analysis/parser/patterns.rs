@@ -671,14 +671,13 @@ impl Parser {
             | TokenKind::Character(_)
             | TokenKind::Symbol(_) => self.parse_literal_pattern(),
             // Negative numeric literals: `-1`, `-3.14`
-            TokenKind::BinarySelector(op) if op.as_str() == "-" => {
-                self.parse_negative_number_pattern(|p, start| {
+            TokenKind::BinarySelector(op) if op.as_str() == "-" => self
+                .parse_negative_number_pattern(|p, start| {
                     p.diagnostics.push(Diagnostic::error(
                         "Expected integer or float after '-' in map pattern value",
                         start,
                     ));
-                })
-            }
+                }),
             _ => {
                 let bad = self.advance();
                 self.diagnostics.push(Diagnostic::error(

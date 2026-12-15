@@ -175,7 +175,9 @@ fn diagnostic_category_table() -> impl Iterator<Item = (&'static str, Diagnostic
 
 /// Maps a `[diagnostics]` table key (kebab-case) to its [`DiagnosticCategory`].
 fn diagnostic_category_from_kebab(key: &str) -> Option<DiagnosticCategory> {
-    diagnostic_category_table().find(|(k, _)| *k == key).map(|(_, category)| category)
+    diagnostic_category_table()
+        .find(|(k, _)| *k == key)
+        .map(|(_, category)| category)
 }
 
 /// All valid `[diagnostics]` table keys, comma-separated, in table order —

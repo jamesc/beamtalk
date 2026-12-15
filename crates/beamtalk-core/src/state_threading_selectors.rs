@@ -79,6 +79,7 @@ const SPECIES_CONSTRUCTION_CLASS_SELECTORS: &[&str] = &["withAll:"];
 /// build no collection of the receiver's species. Every one is also in
 /// [`overridable_collection_selectors`]
 /// (`a_species_dependent_construct_is_an_overridable_collection_message`).
+#[cfg(test)]
 pub fn species_dependent_collection_selectors() -> impl Iterator<Item = &'static str> {
     CONSTRUCTS
         .iter()
