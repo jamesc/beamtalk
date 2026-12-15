@@ -1336,9 +1336,9 @@ t_remove_from_system_vs_save_method() ->
 
 %% A user's first load compiles against protocol v0 and is parked after its
 %% module loads but before its class registers (as a user of the protocol);
-%% meanwhile the protocol is reloaded as v1. That reload's fan-out cannot see
-%% the user, so without the re-check the user kept v0's provisions after the
-%% protocol moved on to v1.
+%% meanwhile the protocol is reloaded as v1. The load's compile and install are
+%% one edit (BT-6242), so the reload queues behind the whole load, finds the user
+%% registered and fans out to it: the user ends on v1's provisions.
 t_first_load_vs_protocol_reload(Proj) ->
     N = beamtalk_test_unique:id(),
     ProtoName = "Bt5743Proto" ++ N,
@@ -1377,68 +1377,6 @@ t_first_load_vs_protocol_reload(Proj) ->
     UserGreet = stored_method_source(list_to_atom(UserName), greet),
     ?assertNotEqual(nomatch, binary:match(UserGreet, <<"v1">>)).
 
-%% The review's trigger: protocol P v0 is loaded, and user U (`uses: P`,
-%% `uses: Q`) is compiling when P is reloaded as v1, which provides `greet` as
-%% Q already does: a clash, so U cannot be recompiled against v1. The reload
-%% found no users and succeeded. U's load has already committed by its
-%% re-check, so it must stay a successful load, with the module it loaded
-%% tracked in the returned REPL state, not turn into an error that drops it.
-t_first_load_recheck_clash_keeps_load(Proj) ->
-    N = beamtalk_test_unique:id(),
-    PName = "Bt5743ClashP" ++ N,
-    QName = "Bt5743ClashQ" ++ N,
-    UName = "Bt5743ClashUser" ++ N,
-    Protocol = fun(Name, Body) ->
-        list_to_binary("Protocol define: " ++ Name ++ "\n" ++ Body)
-    end,
-    PPath = write_bt(Proj, PName ++ ".bt", Protocol(PName, "  hello -> String => \"v0\"\n")),
-    QPath = write_bt(Proj, QName ++ ".bt", Protocol(QName, "  greet -> String => \"q\"\n")),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    {ok, _, State2} = beamtalk_repl_loader:handle_load(
-        QPath, State1, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    UPath = write_bt(
-        Proj,
-        UName ++ ".bt",
-        list_to_binary(
-            "Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n  uses: " ++ QName ++ "\n"
-        )
-    ),
-    %% BT-5954: both are edits of the single writer, so the reload cannot run
-    %% inside U's install. U is parked after its compile, before it submits its
-    %% install edit; the reload then commits first and U's install re-checks.
-    {Loaded, Reloaded} = race(
-        beamtalk_workspace_edit_executor,
-        run,
-        list_to_binary(UName),
-        fun() ->
-            beamtalk_repl_loader:handle_load(
-                UPath, State2, beamtalk_repl_compiler:build_class_indexes()
-            )
-        end,
-        fun() ->
-            ok = file:write_file(
-                PPath,
-                Protocol(PName, "  hello -> String => \"v1\"\n  greet -> String => \"p\"\n")
-            ),
-            beamtalk_repl_loader_reload:reload_class_file(PPath)
-        end
-    ),
-    ?assertMatch({ok, _}, Reloaded),
-    ?assertMatch({ok, [#{name := _}], _}, Loaded),
-    {ok, _, LoadedState} = Loaded,
-    UAtom = list_to_atom(UName),
-    {ok, UModule} = beamtalk_repl_loader_changelog_entries:class_module(list_to_binary(UName)),
-    %% Module state is workspace state (ADR 0157): the load leaves the session as is.
-    ?assertEqual(State2, LoadedState),
-    ?assertMatch({file, _}, code:is_loaded(UModule)),
-    ?assert(is_pid(beamtalk_class_registry:whereis_class(UAtom))),
-    %% It kept the provisions it loaded with.
-    ?assertNotEqual(nomatch, binary:match(stored_method_source(UAtom, hello), <<"v0">>)).
-
 %% `removeFromSystem` while the edit executor refuses the edit (it stopped
 %% before the edit started): refused as a structured error rather than a raw
 %% raise, and the class is left in place.
@@ -1456,324 +1394,6 @@ t_remove_from_system_busy_is_structured() ->
     after
         beamtalk_workspace_callback:uninstall()
     end.
-
-%% BT-5749: a load's recheck finds the protocol P its two users (each from its
-%% own file) loaded with has since been reloaded, recompiles both against the
-%% new source, and the second user's install fails. The first user was
-%% already installed against the new source: it must be rolled back, so both
-%% users keep the provisions they loaded with, as the warning says, rather
-%% than splitting across the two versions.
-t_recheck_partial_install_rolls_back(Proj) ->
-    N = beamtalk_test_unique:id(),
-    PName = "Bt5749P" ++ N,
-    AName = "Bt5749A" ++ N,
-    BName = "Bt5749B" ++ N,
-    Proto = fun(Text) ->
-        "Protocol define: " ++ PName ++ "\n  greet -> String => \"" ++ Text ++ "\"\n"
-    end,
-    User = fun(Name) ->
-        list_to_binary("Value subclass: " ++ Name ++ "\n  uses: " ++ PName ++ "\n")
-    end,
-    PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
-    APath = write_bt(Proj, AName ++ ".bt", User(AName)),
-    BFile = BName ++ ".bt",
-    BPath = write_bt(Proj, BFile, User(BName)),
-    {ok, AClasses, State2} = beamtalk_repl_loader:handle_load(
-        APath, State1, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    {ok, BClasses, _State3} = beamtalk_repl_loader:handle_load(
-        BPath, State2, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    AAtom = list_to_atom(AName),
-    BAtom = list_to_atom(BName),
-    ?assertNotEqual(nomatch, binary:match(stored_method_source(AAtom, greet), <<"v0">>)),
-    %% P is reloaded as v1 while the loads compiled: record v1 as P's current
-    %% source, as that reload did, without its fan-out (which found no users).
-    ok = beamtalk_workspace_meta:set_protocol_source(list_to_binary(PName), Proto("v1"), PPath),
-    meck:new(beamtalk_repl_loader_reload, [passthrough]),
-    meck:expect(beamtalk_repl_loader_reload, install_reload_result, fun(Compiled, LoadPath) ->
-        case filename:basename(LoadPath) of
-            BFile -> {error, {injected_fault, not_purged}};
-            _ -> meck:passthrough([Compiled, LoadPath])
-        end
-    end),
-    Classes = AClasses ++ BClasses,
-    Result = {ok, Classes, State2},
-    try
-        {Rechecked, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
-        end),
-        ?assertEqual(Result, Rechecked),
-        %% BT-5776: the load reports that both kept P's old provisions, and why.
-        ?assertMatch([_], Warnings),
-        [Warning] = Warnings,
-        assert_contains(Warning, [
-            <<"kept the old provisions of ">>,
-            list_to_binary(AName),
-            list_to_binary(BName),
-            list_to_binary(PName),
-            <<"installing a class against it failed:\n  - ", (list_to_binary(BName))/binary, ": ">>
-        ]),
-        %% A was installed against v1 before B failed, and rolled back.
-        ?assertNotEqual(nomatch, binary:match(stored_method_source(AAtom, greet), <<"v0">>)),
-        ?assertNotEqual(nomatch, binary:match(stored_method_source(BAtom, greet), <<"v0">>))
-    after
-        meck:unload(beamtalk_repl_loader_reload)
-    end.
-
-%% BT-5840: as `t_recheck_partial_install_rolls_back/1`, but A's rollback
-%% fails too, so A may be left on the reloaded protocol. The warning must not
-%% say A kept the old provisions: it names A apart, and says B kept them.
-t_recheck_unrestored_class_is_named(Proj) ->
-    N = beamtalk_test_unique:id(),
-    PName = "Bt5840P" ++ N,
-    AName = "Bt5840A" ++ N,
-    BName = "Bt5840B" ++ N,
-    Proto = fun(Text) ->
-        "Protocol define: " ++ PName ++ "\n  greet -> String => \"" ++ Text ++ "\"\n"
-    end,
-    User = fun(Name) ->
-        list_to_binary("Value subclass: " ++ Name ++ "\n  uses: " ++ PName ++ "\n")
-    end,
-    PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
-    AFile = AName ++ ".bt",
-    BFile = BName ++ ".bt",
-    APath = write_bt(Proj, AFile, User(AName)),
-    BPath = write_bt(Proj, BFile, User(BName)),
-    {ok, AClasses, State2} = beamtalk_repl_loader:handle_load(
-        APath, State1, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    {ok, BClasses, _State3} = beamtalk_repl_loader:handle_load(
-        BPath, State2, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    ok = beamtalk_workspace_meta:set_protocol_source(list_to_binary(PName), Proto("v1"), PPath),
-    %% A installs against v1; its second install (the rollback) fails. B's
-    %% first install (against v1) fails; its rollback succeeds.
-    Installs = counters:new(2, []),
-    meck:new(beamtalk_repl_loader_reload, [passthrough]),
-    meck:expect(beamtalk_repl_loader_reload, install_reload_result, fun(Compiled, LoadPath) ->
-        Nth = fun(Ix) ->
-            counters:add(Installs, Ix, 1),
-            counters:get(Installs, Ix)
-        end,
-        case filename:basename(LoadPath) of
-            AFile ->
-                case Nth(1) of
-                    1 -> meck:passthrough([Compiled, LoadPath]);
-                    _ -> {error, {injected_fault, rollback}}
-                end;
-            BFile ->
-                case Nth(2) of
-                    1 -> {error, {injected_fault, not_purged}};
-                    _ -> meck:passthrough([Compiled, LoadPath])
-                end;
-            _ ->
-                meck:passthrough([Compiled, LoadPath])
-        end
-    end),
-    Classes = AClasses ++ BClasses,
-    Result = {ok, Classes, State2},
-    try
-        {Rechecked, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
-        end),
-        ?assertEqual(Result, Rechecked),
-        ?assertMatch([_], Warnings),
-        [Warning] = Warnings,
-        ABin = list_to_binary(AName),
-        BBin = list_to_binary(BName),
-        PBin = list_to_binary(PName),
-        assert_contains(Warning, [
-            <<"Loaded, but ", BBin/binary, " kept the old provisions of ", PBin/binary>>,
-            <<ABin/binary, " could not be rolled back and may run the reloaded provisions of ",
-                PBin/binary>>
-        ]),
-        ?assertEqual(nomatch, binary:match(Warning, <<ABin/binary, ", ">>))
-    after
-        meck:unload(beamtalk_repl_loader_reload)
-    end.
-
-%% BT-5841: a recheck the edit executor refuses is skipped. When the protocol the class uses changed since the load compiled,
-%% the skip is reported; when it did not, the load is silent.
-t_recheck_skipped_for_refused_edit_warns(Proj) ->
-    N = beamtalk_test_unique:id(),
-    PName = "Bt5841P" ++ N,
-    UName = "Bt5841User" ++ N,
-    Proto = fun(Text) ->
-        "Protocol define: " ++ PName ++ "\n  greet -> String => \"" ++ Text ++ "\"\n"
-    end,
-    PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
-    UPath = write_bt(
-        Proj,
-        UName ++ ".bt",
-        list_to_binary("Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n")
-    ),
-    {ok, Classes, State2} = beamtalk_repl_loader:handle_load(
-        UPath, State1, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    Result = {ok, Classes, State2},
-    Recheck = fun() ->
-        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            with_refusing_executor(fun() ->
-                beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
-            end)
-        end)
-    end,
-    %% Nothing changed: skipped silently.
-    ?assertEqual({Result, []}, Recheck()),
-    %% P changed since the snapshot: the skip is reported.
-    ok = beamtalk_workspace_meta:set_protocol_source(
-        list_to_binary(PName), Proto("v1"), PPath
-    ),
-    {Rechecked, Warnings} = Recheck(),
-    ?assertEqual(Result, Rechecked),
-    ?assertMatch([_], Warnings),
-    [Warning] = Warnings,
-    assert_contains(Warning, [
-        <<"Loaded, but ", (list_to_binary(UName))/binary,
-            " may not have the current provisions of ", (list_to_binary(PName))/binary>>,
-        <<"`ClassName reload`">>
-    ]).
-
-%% BT-5847: an error raised once the recheck's edit is running is not a refused
-%% edit, so it is not reported as a skipped recheck. An install that raises is
-%% a failed install: the users are rolled back (BT-5749) and the warning names
-%% it. The load has committed, so it answers its result rather than crashing
-%% its caller (the session shell).
-t_recheck_error_inside_edit_is_not_a_skip(Proj) ->
-    N = beamtalk_test_unique:id(),
-    PName = "Bt5847P" ++ N,
-    UName = "Bt5847User" ++ N,
-    Proto = fun(Text) ->
-        "Protocol define: " ++ PName ++ "\n  greet -> String => \"" ++ Text ++ "\"\n"
-    end,
-    PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
-    UFile = UName ++ ".bt",
-    UPath = write_bt(
-        Proj, UFile, list_to_binary("Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n")
-    ),
-    {ok, Classes, State2} = beamtalk_repl_loader:handle_load(
-        UPath, State1, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    UAtom = list_to_atom(UName),
-    UBin = list_to_binary(UName),
-    ok = beamtalk_workspace_meta:set_protocol_source(list_to_binary(PName), Proto("v1"), PPath),
-    Result = {ok, Classes, State2},
-    Recheck = fun() ->
-        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
-        end)
-    end,
-    Busy = {bt5847_raised_inside_edit, <<"Bt5847Other">>},
-    meck:new(beamtalk_repl_loader_reload, [passthrough]),
-    try
-        %% U's install against v1 raises; its rollback (the second install)
-        %% succeeds, so U keeps v0.
-        Installs = counters:new(1, []),
-        meck:expect(beamtalk_repl_loader_reload, install_reload_result, fun(Compiled, LoadPath) ->
-            case filename:basename(LoadPath) of
-                UFile ->
-                    counters:add(Installs, 1, 1),
-                    case counters:get(Installs, 1) of
-                        1 -> error(Busy);
-                        _ -> meck:passthrough([Compiled, LoadPath])
-                    end;
-                _ ->
-                    meck:passthrough([Compiled, LoadPath])
-            end
-        end),
-        {Rechecked, [Warning]} = Recheck(),
-        ?assertEqual(Result, Rechecked),
-        assert_contains(Warning, [
-            <<"Loaded, but ", UBin/binary, " kept the old provisions">>,
-            <<"installing a class against it failed:\n  - ", UBin/binary, ": ">>
-        ]),
-        ?assertNotEqual(nomatch, binary:match(stored_method_source(UAtom, greet), <<"v0">>))
-    after
-        meck:unload(beamtalk_repl_loader_reload)
-    end.
-
-%% BT-5776: a `load-source` whose recheck cannot move the new class to the
-%% reloaded protocol says so in its reply, not only in the log. P is at v1,
-%% which provides `greet` as Q does; the load compiles against a snapshot that
-%% still holds P v0 (as when P is reloaded while the load compiles), so U
-%% compiles, installs, and its recheck against v1 clashes. The reply names U,
-%% the protocol it kept the old provisions of, and the clash.
-t_recheck_clash_warns_on_load_source(Proj) ->
-    N = beamtalk_test_unique:id(),
-    PName = "Bt5776P" ++ N,
-    QName = "Bt5776Q" ++ N,
-    UName = "Bt5776User" ++ N,
-    Protocol = fun(Name, Body) -> "Protocol define: " ++ Name ++ "\n" ++ Body end,
-    PV0 = Protocol(PName, "  hello -> String => \"v0\"\n"),
-    PV1 = Protocol(PName, "  hello -> String => \"v1\"\n  greet -> String => \"p\"\n"),
-    PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(PV1)),
-    QPath = write_bt(
-        Proj, QName ++ ".bt", list_to_binary(Protocol(QName, "  greet -> String => \"q\"\n"))
-    ),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        PPath, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    {ok, _, _State2} = beamtalk_repl_loader:handle_load(
-        QPath, State1, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    Stale = maps:put(
-        list_to_binary(PName), PV0, beamtalk_repl_loader_protocol:protocol_snapshot()
-    ),
-    {ok, SessionPid} = beamtalk_repl_shell:start_link(list_to_binary("bt5776-" ++ N)),
-    meck:new(beamtalk_repl_loader_protocol, [passthrough]),
-    meck:expect(beamtalk_repl_loader_protocol, protocol_snapshot, fun() -> Stale end),
-    try
-        Source = list_to_binary(
-            "Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n  uses: " ++ QName ++ "\n"
-        ),
-        Reply = beamtalk_repl_ops_load:handle_term(
-            <<"load-source">>, #{<<"source">> => Source}, undefined, SessionPid
-        ),
-        ?assertMatch({loaded, [#{name := _}], _}, Reply),
-        {loaded, _Classes, Warnings} = Reply,
-        ?assertMatch([_], Warnings),
-        [Warning] = Warnings,
-        assert_contains(Warning, [
-            <<"Loaded, but ">>,
-            list_to_binary(UName),
-            <<" kept the old provisions of ", (list_to_binary(PName))/binary>>,
-            <<"not every class compiles against it:\n  - ", (list_to_binary(UName))/binary, ": ">>
-        ]),
-        %% The load committed with the provisions it compiled against.
-        UAtom = list_to_atom(UName),
-        ?assert(is_pid(beamtalk_class_registry:whereis_class(UAtom))),
-        ?assertNotEqual(nomatch, binary:match(stored_method_source(UAtom, hello), <<"v0">>))
-    after
-        meck:unload(beamtalk_repl_loader_protocol),
-        beamtalk_test_proc:stop(SessionPid)
-    end.
-
-%% Assert `Text` contains each of `Parts`.
-assert_contains(Text, Parts) ->
-    [?assertNotEqual({Part, nomatch}, {Part, binary:match(Text, Part)}) || Part <- Parts],
-    ok.
 
 %% BT-5749: the edit entry points that run a class's module as an edit,
 %% while the edit executor refuses the edit (it stopped before the edit
@@ -1912,6 +1532,119 @@ t_module_gains_class_while_edit_runs() ->
         assert_has_method('GainRace', <<"GainRace">>, saved)
     after
         Holder ! release
+    end.
+
+%% BT-6242: a file load compiles inside the writer, in an install job, so an
+%% interrupt of the caller reaches it. The load is parked in its compile; the
+%% interrupt arrives before the load has claimed its commit, so it is cancelled
+%% and installs nothing.
+t_interrupt_reaches_a_load_in_the_writer() ->
+    Name = "IntrLoad" ++ beamtalk_test_unique:id(),
+    Path = write_bt_under(live_project_dir(), "src", Name ++ ".bt", race_source(Name, <<>>)),
+    Parent = self(),
+    ok = meck:new(beamtalk_repl_compiler, [passthrough, no_link]),
+    try
+        meck:expect(beamtalk_repl_compiler, compile_file, fun(Source, P, Stdlib, Override, Indexes) ->
+            Parent ! {in_compile, self()},
+            receive
+                go -> ok
+            after 30000 -> error(compile_gate_timeout)
+            end,
+            meck:passthrough([Source, P, Stdlib, Override, Indexes])
+        end),
+        Loader = spawn(fun() ->
+            Parent !
+                {race_result, self(),
+                    run_caught(fun() ->
+                        beamtalk_repl_loader:handle_load(
+                            Path,
+                            beamtalk_repl_state:new(),
+                            beamtalk_repl_compiler:build_class_indexes()
+                        )
+                    end)}
+        end),
+        Job =
+            receive
+                {in_compile, J} -> J
+            after 30000 -> error(compile_not_reached)
+            end,
+        %% The compile runs in the writer's job, not in the load's caller.
+        ?assertNotEqual(Loader, Job),
+        ?assertEqual(cancelled, beamtalk_workspace_install_job:interrupt(Loader)),
+        Job ! go,
+        ?assertMatch({raised, error, install_interrupted, _}, race_result(Loader)),
+        ?assertEqual(undefined, beamtalk_class_registry:whereis_class(list_to_atom(Name))),
+        ?assertEqual(undefined, beamtalk_workspace_meta:get_class_source(list_to_binary(Name)))
+    after
+        meck:unload(beamtalk_repl_compiler)
+    end.
+
+%% BT-6242: a project load is one edit per file, so an edit queued behind it
+%% runs between two files, not after the whole load. File A is parked in its
+%% compile (inside the writer); an eval-like edit queues; the load then
+%% submits file B only after A's reply, so the queued edit runs first.
+t_edit_queued_behind_project_load_runs_between_files() ->
+    N = beamtalk_test_unique:id(),
+    NameA = "ProjLoadA" ++ N,
+    NameB = "ProjLoadB" ++ N,
+    Proj = live_project_dir(),
+    PathA = write_bt_under(Proj, "src", NameA ++ ".bt", race_source(NameA, <<>>)),
+    PathB = write_bt_under(Proj, "src", NameB ++ ".bt", race_source(NameB, <<>>)),
+    FileAName = NameA ++ ".bt",
+    {ok, Session} = beamtalk_repl_shell:start_link(list_to_binary("projload-" ++ N)),
+    Parent = self(),
+    ok = meck:new(beamtalk_repl_compiler, [passthrough, no_link]),
+    try
+        meck:expect(beamtalk_repl_compiler, compile_file, fun(Source, P, Stdlib, Override, Indexes) ->
+            Parent ! {event, {compile, filename:basename(P)}, self()},
+            case filename:basename(P) =:= NameA ++ ".bt" of
+                true ->
+                    receive
+                        go -> ok
+                    after 30000 -> error(compile_gate_timeout)
+                    end;
+                false ->
+                    ok
+            end,
+            meck:passthrough([Source, P, Stdlib, Override, Indexes])
+        end),
+        ProjectLoad = spawn(fun() ->
+            Indexes = beamtalk_repl_compiler:build_class_indexes(),
+            [{ok, _, _} = beamtalk_repl_shell:load_file(Session, F, Indexes) || F <- [PathA, PathB]],
+            Parent ! {race_result, self(), done}
+        end),
+        GatedJob =
+            receive
+                {event, {compile, FileA}, J} when FileA =:= FileAName -> J
+            after 60000 -> error(file_a_not_compiled)
+            end,
+        Eval = spawn(fun() ->
+            {ok, ok} = beamtalk_workspace_edit_executor:run(#{keys => []}, fun() ->
+                Parent ! {event, eval, self()},
+                ok
+            end),
+            Parent ! {race_result, self(), done}
+        end),
+        wait_done_or_waiting(Eval, <<>>, 10000),
+        GatedJob ! go,
+        ?assertEqual(done, race_result(Eval)),
+        ?assertEqual(done, race_result(ProjectLoad)),
+        Events = collect_events([]),
+        ?assertEqual(
+            [eval, {compile, NameB ++ ".bt"}],
+            [E || {event, E, _} <- Events, E =:= eval orelse E =:= {compile, NameB ++ ".bt"}]
+        )
+    after
+        meck:unload(beamtalk_repl_compiler),
+        unlink(Session),
+        beamtalk_test_proc:shutdown(Session)
+    end.
+
+%% The `{event, _, _}` messages queued for the test process, oldest first.
+collect_events(Acc) ->
+    receive
+        {event, _, _} = Event -> collect_events([Event | Acc])
+    after 0 -> lists:reverse(Acc)
     end.
 
 %% Run `Fun` while `beamtalk_workspace_edit_executor:run/2` refuses every edit
@@ -2351,20 +2084,12 @@ loader_integration_test_() ->
                 {timeout, 180, fun() -> t_remove_from_system_vs_save_method() end}},
             {"a user's first load racing a protocol reload gets the new provisions (BT-5743)",
                 {timeout, 180, fun() -> t_first_load_vs_protocol_reload(Proj) end}},
-            {"a first load whose recheck clashes with the reloaded protocol stays loaded (BT-5743)",
-                {timeout, 180, fun() -> t_first_load_recheck_clash_keeps_load(Proj) end}},
             {"removeFromSystem the executor refuses raises a structured error (BT-5743)",
                 {timeout, 60, fun() -> t_remove_from_system_busy_is_structured() end}},
-            {"a recheck whose second install fails rolls the first back (BT-5749)",
-                {timeout, 180, fun() -> t_recheck_partial_install_rolls_back(Proj) end}},
-            {"a recheck warning names a class whose rollback failed apart (BT-5840)",
-                {timeout, 180, fun() -> t_recheck_unrestored_class_is_named(Proj) end}},
-            {"a recheck the executor refuses reports a changed protocol (BT-5841)",
-                {timeout, 180, fun() -> t_recheck_skipped_for_refused_edit_warns(Proj) end}},
-            {"an error inside the recheck edit is not a skip (BT-5847)",
-                {timeout, 180, fun() -> t_recheck_error_inside_edit_is_not_a_skip(Proj) end}},
-            {"a load-source whose recheck clashes reports a warning (BT-5776)",
-                {timeout, 180, fun() -> t_recheck_clash_warns_on_load_source(Proj) end}},
+            {"an interrupt reaches a file load that holds the writer (BT-6242)",
+                {timeout, 60, fun() -> t_interrupt_reaches_a_load_in_the_writer() end}},
+            {"an edit queued behind a project load runs between two files (BT-6242)",
+                {timeout, 120, fun() -> t_edit_queued_behind_project_load_runs_between_files() end}},
             {"edit entry points the executor refuses answer a structured error (BT-5749)",
                 {timeout, 60, fun() -> t_edit_entry_points_busy_are_structured() end}},
             {"protocol edit entry points the executor refuses answer a structured error (BT-5775)",

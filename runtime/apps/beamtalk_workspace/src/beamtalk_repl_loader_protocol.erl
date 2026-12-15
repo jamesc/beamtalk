@@ -30,21 +30,12 @@ single-site class paths share; the loader modules call into this module from
     reload_protocol_fanout/4,
     is_protocol_name/1,
     patch_protocol_provision/6,
-    remove_protocol_provision/3,
-    protocol_snapshot/0,
-    recheck_users/3
+    remove_protocol_provision/3
 ]).
 
 -include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
-
-%% Why `recompile_users/4` could not move a load's classes to the reloaded
-%% protocol: a user did not compile, or a user's install failed.
-%% For an install failure, `Unrestored` lists the classes whose rollback also
-%% failed, which may be left on the reloaded protocol (BT-5840).
--type recheck_failure() ::
-    {compile, [{atom(), term()}]} | {install, atom(), term(), Unrestored :: [atom()]}.
 
 %%% ----------------------------------------------------------------------------
 %%% ADR 0127 §11 / BT-3593: atomic protocol reload fan-out
@@ -142,9 +133,9 @@ reload_protocol_fanout(
             %% install job with its journal, with the users found inside the
             %% edit, so a concurrent method save of a user or another reload of
             %% this protocol neither loses an update nor races a load. (A
-            %% user's own first load, compiled against the old protocol while
-            %% this runs, re-checks the protocol's source after it installs:
-            %% `recheck_users/3`, BT-5743.)
+            %% user's own load compiles and installs inside its own edit, so it
+            %% runs wholly before this reload, and is found as a user, or wholly
+            %% after it, and compiles against the new source: BT-6242.)
             beamtalk_repl_loader_support:run_edit(
                 maps:get(protocols, ProtocolInfo),
                 fun() ->
@@ -173,279 +164,6 @@ the first time has none.
 has_users(ProtocolInfo) ->
     {Targets, Skipped} = discover_fanout_targets(protocol_atoms_from_info(ProtocolInfo)),
     Targets =/= [] orelse Skipped =/= [].
-
--doc """
-The protocol sources a class load compiles against: pass it to the compile
-(`beamtalk_repl_loader_support:with_ambient_protocol_sources/2`) and, once the
-load has installed, to `recheck_users/3`.
-""".
--spec protocol_snapshot() -> #{binary() => string()}.
-protocol_snapshot() ->
-    beamtalk_workspace_meta:all_protocol_sources().
-
--doc """
-Bring a class load up to date with a reload of a protocol it `uses:` that
-ran while it compiled (BT-5743). `Result` is the load's result, `Classes` its
-installed classes, and `Snapshot` the protocol sources it compiled against
-(`protocol_snapshot/0`).
-
-A load compiles first and joins the edit queue only to install. A
-protocol reload in between found no such user to recompile (a class becomes
-a user only when it registers, at install), so the class could keep the old
-provisions. So once the classes are registered, this runs as an edit of its own
-(inline when the caller is an edit already). A protocol reload is one edit from
-finding its users to recording its new source, so by the time this runs it has
-either finished, and the source differs from `Snapshot`, or not started, and
-will find and recompile these classes itself.
-If a used protocol's source changed, every class here that uses a protocol is
-recompiled from its stored source against the current protocol sources and
-installed, as the reload's fan-out would have done. That keeps any edit made
-to the class since this load installed it.
-
-Always answers `Result`, the load's own result and REPL state: the load has
-committed by now (its classes are installed and registered, their sources
-stored), so a failure here cannot turn it into an error. If the recompile
-fails (the reloaded protocol clashes with the class, say), the classes keep
-the provisions they loaded with, and the failure is logged and reported as a
-warning naming those classes and the reason (BT-5776). The warning goes to the
-load's reply through the reply-warning queue of the process running the load
-(`beamtalk_refactor_support:note_changelog_result/1`): an eval collects it into
-its reply's warnings, and the session shell into its `load_file`/`load_source`
-reply, so every surface that reports the load shows it. That holds for an install that fails part
-way too: the classes already installed against the reloaded protocol, and
-the one whose install failed, are recompiled against `Snapshot` and installed
-again (BT-5749), so the classes are never split between the two versions. A
-class whose own rollback fails is logged as an error by name
-(`log_rollback_failure/3`), as is a protocol the load compiled against that
-had no tracked source to roll back to; the warning names such classes apart,
-as ones that may run the reloaded provisions (BT-5840). Reloading the class,
-or the protocol, after resolving the clash brings them back in step.
-
-A recheck the edit queue refuses (the executor stopped before it started) is
-skipped. If a protocol the classes use changed since `Snapshot`, the
-skip is logged and reported as a warning too (BT-5841); otherwise it is silent.
-""".
--spec recheck_users(R, [map()], #{binary() => string()}) -> R.
-recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
-    ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(Classes),
-    case used_protocols(ClassAtoms) of
-        [] ->
-            Result;
-        _ ->
-            %% BT-5954: the recheck is an edit of the single writer (ADR 0157
-            %% A2). Called from inside a migrated edit it runs inline in that
-            %% edit's job, and then the protocol cannot have been reloaded
-            %% between the compile and here by an edit that ran, only by one
-            %% that finished before: the check below sees it. A refusal where
-            %% nothing ran is a skipped recheck (BT-5841, BT-5847).
-            Skipped = fun() ->
-                warn_recheck_skipped(ClassAtoms, Snapshot),
-                Result
-            end,
-            beamtalk_repl_loader_support:run_edit(
-                beamtalk_repl_loader_support:class_keys(Classes),
-                fun() -> recheck_users_locked(Result, ClassAtoms, Snapshot) end,
-                fun(_Refusal) -> Skipped() end
-            )
-    end;
-recheck_users(Result, _Classes, _Snapshot) ->
-    Result.
-
-%% The recheck itself, inside its edit.
--spec recheck_users_locked(R, [atom()], #{binary() => string()}) -> R.
-recheck_users_locked(Result, ClassAtoms, Snapshot) ->
-    Changed = changed_protocols(ClassAtoms, Snapshot),
-    case Changed of
-        [] ->
-            Result;
-        _ ->
-            Users = protocol_users(ClassAtoms),
-            case recompile_users(Users, Changed, protocol_snapshot(), Snapshot) of
-                ok ->
-                    ok;
-                {error, Failure} ->
-                    report_recheck_warning(
-                        recheck_failure_warning(Users, Changed, Failure),
-                        Users,
-                        Changed,
-                        #{error => Failure}
-                    )
-            end,
-            Result
-    end.
-
-%% A recheck skipped because the edit queue refused it (BT-5841): when a protocol
-%% the classes use changed since `Snapshot`, the classes may not
-%% have its current provisions. Log it and put it on the load's reply, as a
-%% failed recheck is (BT-5776). Silent when nothing changed.
--spec warn_recheck_skipped([atom()], #{binary() => string()}) -> ok.
-warn_recheck_skipped(ClassAtoms, Snapshot) ->
-    case changed_protocols(ClassAtoms, Snapshot) of
-        [] ->
-            ok;
-        Changed ->
-            Users = protocol_users(ClassAtoms),
-            Warning = iolist_to_binary([
-                <<"Loaded, but ">>,
-                class_names(Users),
-                <<" may not have the current provisions of ">>,
-                class_names(Changed),
-                <<
-                    ": the protocol was reloaded while the load compiled, and the edit queue "
-                    "refused the check.\nReload the classes (`ClassName reload`) to be sure."
-                >>
-            ]),
-            report_recheck_warning(Warning, Users, Changed, #{})
-    end.
-
-%% Log a recheck warning and put it on the load's reply too (BT-5776). The load
-%% answers its own result, so the warning rides the reply-warning queue of the
-%% process that ran it: an eval's reply, or the session's
-%% `load-source`/`load-project` reply.
--spec report_recheck_warning(binary(), [atom()], [atom()], map()) -> ok.
-report_recheck_warning(Warning, Users, Protocols, Meta) ->
-    ?LOG_WARNING(
-        "Class load: ~ts",
-        [Warning],
-        Meta#{domain => [beamtalk, runtime], users => Users, protocols => Protocols}
-    ),
-    beamtalk_refactor_support:note_changelog_result({warning, Warning}).
-
-%% The classes of `ClassAtoms` that use a protocol.
--spec protocol_users([atom()]) -> [atom()].
-protocol_users(ClassAtoms) ->
-    [C || C <- ClassAtoms, beamtalk_protocol_registry:used_protocols(C) =/= []].
-
-%% `A, B, C` for a warning.
--spec class_names([atom()]) -> iolist().
-class_names(Atoms) ->
-    lists:join(<<", ">>, [atom_to_binary(A, utf8) || A <- Atoms]).
-
-%% The protocols any of `ClassAtoms` uses whose source differs from `Snapshot`.
--spec changed_protocols([atom()], #{binary() => string()}) -> [atom()].
-changed_protocols(ClassAtoms, Snapshot) ->
-    Current = protocol_snapshot(),
-    [
-        P
-     || P <- used_protocols(ClassAtoms),
-        maps:get(atom_to_binary(P, utf8), Snapshot, undefined) =/=
-            maps:get(atom_to_binary(P, utf8), Current, undefined)
-    ].
-
-%% The protocols any of `ClassAtoms` uses, sorted.
--spec used_protocols([atom()]) -> [atom()].
-used_protocols(ClassAtoms) ->
-    lists:usort(lists:flatmap(fun beamtalk_protocol_registry:used_protocols/1, ClassAtoms)).
-
-%% Recompile `Users` from their stored sources against `ProtocolSources` and
-%% install them: the fan-out's two stages for users of `ProtocolAtoms`.
-%% A user with no stored source keeps its code, as in the fan-out.
-%%
-%% All or none (BT-5749): when one user's install fails, the users already
-%% installed, and the one that failed, are recompiled against `Snapshot`, the
-%% protocol sources the load compiled against, and installed again
-%% (`rollback_fanout_installs/3`, as a protocol reload's fan-out does). So
-%% every user keeps the provisions it loaded with, rather than some moving to
-%% the reloaded protocol and the rest not.
--spec recompile_users([atom()], [atom()], #{binary() => string()}, #{binary() => string()}) ->
-    ok | {error, recheck_failure()}.
-recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
-    {Targets, Skipped} = partition_by_stored_source(Users),
-    warn_skipped_fanout_users(ProtocolAtoms, Skipped),
-    Opts = #{protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()},
-    case compile_fanout_users(Targets, ProtocolSources, Opts) of
-        {ok, Compiled} ->
-            case install_fanout_users(Compiled, []) of
-                {ok, _} ->
-                    ok;
-                {error, Who, Reason, InstalledRev} ->
-                    OldSources = loaded_protocol_sources(ProtocolAtoms, Snapshot),
-                    NotRolledBack = rollback_fanout_installs(
-                        InstalledRev, OldSources, class_load_recheck
-                    ),
-                    %% A protocol `Snapshot` did not hold has no old source, so
-                    %% the rollback recompiles its users against its current
-                    %% one: they do not keep what they loaded with (BT-5840).
-                    Unrestored =
-                        case lists:member(undefined, maps:values(OldSources)) of
-                            true -> lists:usort([C || {C, _, _} <- InstalledRev]);
-                            false -> NotRolledBack
-                        end,
-                    {error, {install, Who, Reason, Unrestored}}
-            end;
-        {error, Failures} ->
-            {error, {compile, Failures}}
-    end.
-
-%% The user-visible warning for a recheck whose recompile failed (BT-5776):
-%% which classes kept which protocols' old provisions, and why. The load itself
-%% succeeded, so this says so rather than reusing the protocol reload's
-%% "nothing was loaded" error text. A class whose rollback failed after a
-%% failed install may run the reloaded provisions, so it is named apart
-%% (BT-5840).
--spec recheck_failure_warning([atom()], [atom()], recheck_failure()) -> binary().
-recheck_failure_warning(Users, ProtocolAtoms, Failure) ->
-    Names = fun class_names/1,
-    {Why, Failures, Unrestored} =
-        case Failure of
-            {compile, CompileFailures} ->
-                {<<"not every class compiles against it">>, CompileFailures, []};
-            {install, Who, Reason, NotRolledBack} ->
-                {<<"installing a class against it failed">>, [{Who, Reason}], NotRolledBack}
-        end,
-    Kept =
-        case Users -- Unrestored of
-            [] ->
-                [];
-            KeptUsers ->
-                [Names(KeptUsers), <<" kept the old provisions of ">>, Names(ProtocolAtoms)]
-        end,
-    Mixed =
-        case Unrestored of
-            [] ->
-                [];
-            _ ->
-                [
-                    [<<"; ">> || Kept =/= []],
-                    Names(Unrestored),
-                    <<" could not be rolled back and may run the reloaded provisions of ">>,
-                    Names(ProtocolAtoms)
-                ]
-        end,
-    iolist_to_binary([
-        <<"Loaded, but ">>,
-        Kept,
-        Mixed,
-        <<": the protocol was reloaded while the load compiled, and ">>,
-        Why,
-        <<":\n">>,
-        lists:join(<<"\n">>, [format_fanout_failure(C, R) || {C, R} <- Failures]),
-        <<"\nResolve the clash, then reload the classes (`ClassName reload`) or the protocol.">>
-    ]).
-
-%% The sources `Snapshot` held for `ProtocolAtoms`, in the form
-%% `rollback_fanout_installs/3` takes. A protocol `Snapshot` did not hold has
-%% no source to roll back to, so its users stay on its current source: that is
-%% logged, since then they do not keep what they loaded with.
--spec loaded_protocol_sources([atom()], #{binary() => string()}) ->
-    #{binary() => string() | undefined}.
-loaded_protocol_sources(ProtocolAtoms, Snapshot) ->
-    Sources = maps:from_list([
-        {Bin, maps:get(Bin, Snapshot, undefined)}
-     || P <- ProtocolAtoms, Bin <- [atom_to_binary(P, utf8)]
-    ]),
-    case [Bin || {Bin, undefined} <- maps:to_list(Sources)] of
-        [] ->
-            ok;
-        Untracked ->
-            ?LOG_ERROR(
-                "Class load: cannot roll back users of ~p to the provisions they loaded "
-                "with; those protocols had no tracked source when the load compiled",
-                [Untracked],
-                #{domain => [beamtalk, runtime], protocols => Untracked}
-            )
-    end,
-    Sources.
 
 %% One protocol edit by name (`P >> sel =>`, `P removeSelector:`): it reads the
 %% source and fans out inside one edit of the single writer (BT-5775, BT-5954).
@@ -681,7 +399,7 @@ install_protocol_fanout(
     end.
 
 %% Which edit a rollback undoes, for its log line.
--type rollback_context() :: protocol_reload | class_load_recheck.
+-type rollback_context() :: protocol_reload.
 
 -spec install_fanout_users([{atom(), string(), term()}], [tuple()]) ->
     {ok, [tuple()]} | {error, atom(), term(), [tuple()]}.
@@ -843,8 +561,7 @@ filter_defined(Sources) ->
 log_rollback_failure(Who, Reason, Context) ->
     What =
         case Context of
-            protocol_reload -> "a protocol reload's";
-            class_load_recheck -> "a class load's protocol re-check"
+            protocol_reload -> "a protocol reload's"
         end,
     ?LOG_ERROR(
         "Failed to roll back ~p to its previous source after ~ts partial install failure",
