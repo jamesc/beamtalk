@@ -52,7 +52,7 @@ cleanup(Pid) ->
 answers_survive_a_kill() ->
     Before = answers(),
     ?assertMatch(
-        #{defined := [_ | _], sends := #{indexed := [_ | _]}, references := [_ | _]}, Before
+        #{defined := [_ | _], sends := [_ | _], references := [_ | _]}, Before
     ),
     ?assertEqual([], beamtalk_xref:loaded_unindexed_classes()),
     kill_and_wait(),
@@ -72,7 +72,9 @@ nothing_is_indexed_through_a_fallback() ->
             end,
             lists:usort(Selectors)
         ),
-        ?assertMatch(#{fallback_classes := []}, beamtalk_xref:all_sends_bt()),
+        %% allSends/0 has no fallback partition since 2c (BT-6296): it reads
+        %% the index only, so the rebuilt index must answer with real rows.
+        ?assertMatch([_ | _], beamtalk_xref:allSends()),
         ?assertMatch(#{fallback_classes := []}, beamtalk_xref:references_to_bt(?USER_CLASS)),
         ?assertEqual([], beamtalk_xref:loaded_unindexed_classes()),
         ?assertEqual(
@@ -169,8 +171,8 @@ answers() ->
             {S, norm(beamtalk_xref:implementorsOf(S))}
          || S <- lists:usort([maps:get(selector, R) || R <- Defined])
         ],
-        sends => norm(beamtalk_xref:all_sends_bt()),
-        sent_selectors => norm(beamtalk_xref:all_sent_selectors_bt()),
+        sends => norm(beamtalk_xref:allSends()),
+        sent_selectors => norm(beamtalk_xref:allSentSelectors()),
         ffi => [{M, norm(beamtalk_xref:callers_of_native_module(M))} || M <- Natives],
         state_vars => lists:sort([
             {{C, N}, beamtalk_xref:state_var_line(C, N)}
