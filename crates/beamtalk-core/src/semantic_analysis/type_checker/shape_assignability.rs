@@ -591,11 +591,6 @@ impl TypeChecker {
     }
 }
 
-/// `true` when a map shape (ADR 0147) appears anywhere in `ty`.
-pub(super) fn declared_type_has_shape(ty: &DeclaredType) -> bool {
-    declared_type_any_shape(ty, &|_| false)
-}
-
 /// The one walker over a [`DeclaredType`] looking for a shape; `bare_name`
 /// decides whether a bare `Simple` name counts as one (e.g. an alias).
 fn declared_type_any_shape(ty: &DeclaredType, bare_name: &dyn Fn(&str) -> bool) -> bool {

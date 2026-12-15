@@ -17,10 +17,9 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Judge, Mode, assignable, assignable_in, resolve_declared_boundary,
+    Judge, Mode, assignable, assignable_in, resolve_declared_boundary, return_refinement,
 };
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
-use super::super::shape_assignability::declared_type_has_shape;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker};
@@ -225,73 +224,13 @@ impl TypeChecker {
         expected: &DeclaredType,
         hierarchy: &ClassHierarchy,
     ) -> bool {
-        if Self::declared_type_is_opaque(actual, hierarchy)
-            || Self::declared_type_is_opaque(expected, hierarchy)
-        {
-            return true;
-        }
-        match (actual, expected) {
-            (DeclaredType::Union(members), _) => members
-                .iter()
-                .all(|m| Self::is_return_type_refinement(m, expected, hierarchy)),
-            (_, DeclaredType::Union(members)) => members
-                .iter()
-                .any(|m| Self::is_return_type_refinement(actual, m, hierarchy)),
-            _ => {
-                // ADR 0147: the string helper knows no `#{...}` class (and
-                // would call it compatible), so a shape on either side is
-                // judged structurally.
-                if declared_type_has_shape(actual) || declared_type_has_shape(expected) {
-                    let subst = type_resolver::SubstitutionMap::new();
-                    let resolve = |t: &DeclaredType| {
-                        type_resolver::resolve_declared_type_in(
-                            t,
-                            &subst,
-                            None,
-                            None,
-                            super::super::TypeStringContext::Declared,
-                            Some(hierarchy),
-                        )
-                    };
-                    return Self::shape_assignable(&resolve(actual), &resolve(expected), hierarchy)
-                        .is_ok();
-                }
-                let actual_str: EcoString = actual.to_string().into();
-                let expected_str: EcoString = expected.to_string().into();
-                Self::is_type_compatible(&actual_str, &expected_str, hierarchy)
-            }
-        }
-    }
-
-    /// `true` when `ty` (anywhere inside it) has a shape
-    /// [`Self::is_return_type_refinement`] declines to judge — see that
-    /// function's doc for the list.
-    fn declared_type_is_opaque(ty: &DeclaredType, hierarchy: &ClassHierarchy) -> bool {
-        match ty {
-            DeclaredType::Simple(name) => {
-                text_names_type_var(name, hierarchy)
-                    || WellKnownClass::from_str(name) == Some(WellKnownClass::Dynamic)
-                    || hierarchy.is_protocol_class(name)
-            }
-            DeclaredType::Singleton(_) => false,
-            DeclaredType::Generic { base, parameters } => {
-                hierarchy.is_protocol_class(base)
-                    || parameters
-                        .iter()
-                        .any(|p| Self::declared_type_is_opaque(p, hierarchy))
-            }
-            DeclaredType::Union(members) => members
-                .iter()
-                .any(|m| Self::declared_type_is_opaque(m, hierarchy)),
-            DeclaredType::Shape { fields, .. } => fields
-                .iter()
-                .any(|f| Self::declared_type_is_opaque(&f.value, hierarchy)),
-            DeclaredType::Difference { .. }
-            | DeclaredType::Intersection { .. }
-            | DeclaredType::SelfType
-            | DeclaredType::SelfClass
-            | DeclaredType::ClassOf(_) => true,
-        }
+        // Both read once through the boundary (`Self`, a type parameter and a
+        // protocol stay opaque there), then the structured rule: a union actual
+        // needs every member, a union expected some member.
+        let read = |declared: &DeclaredType| {
+            resolve_declared_boundary(declared, hierarchy, None, None, None).0
+        };
+        return_refinement(&read(actual), &read(expected), &Judge::new(hierarchy, None))
     }
 
     /// `true` when two same-base, *both*-parameterized positional types

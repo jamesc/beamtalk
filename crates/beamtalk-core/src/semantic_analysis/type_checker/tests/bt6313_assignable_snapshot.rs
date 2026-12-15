@@ -973,56 +973,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         5,
     ),
     (
-        "A [is_return_type_refinement] class->class | rule=true assignable=false",
-        407,
-        0,
-    ),
-    (
-        "A [is_return_type_refinement] class->generic | rule=true assignable=false",
-        255,
-        0,
-    ),
-    (
-        "A [is_return_type_refinement] class->union | rule=true assignable=false",
-        101,
-        0,
-    ),
-    (
-        "A [is_return_type_refinement] generic->class | rule=false assignable=true",
-        85,
-        73,
-    ),
-    (
-        "A [is_return_type_refinement] generic->class | rule=true assignable=false",
-        255,
-        0,
-    ),
-    (
-        "A [is_return_type_refinement] generic->union | rule=false assignable=true",
-        85,
-        73,
-    ),
-    (
-        "A [is_return_type_refinement] singleton->class | rule=true assignable=false",
-        6,
-        0,
-    ),
-    (
-        "A [is_return_type_refinement] union->class | rule=false assignable=true",
-        4,
-        1,
-    ),
-    (
-        "A [is_return_type_refinement] union->class | rule=true assignable=false",
-        143,
-        0,
-    ),
-    (
-        "A [is_return_type_refinement] union->union | rule=false assignable=true",
-        4,
-        1,
-    ),
-    (
         "A [is_type_compatible] D1 | string=false assignable=true",
         2,
         0,
@@ -1436,26 +1386,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         "B [is_assignable_to_with_variance] D9 | string=false assignable=true",
         5,
         5,
-    ),
-    (
-        "B [is_return_type_refinement] generic->class | rule=false assignable=true",
-        85,
-        73,
-    ),
-    (
-        "B [is_return_type_refinement] generic->union | rule=false assignable=true",
-        85,
-        73,
-    ),
-    (
-        "B [is_return_type_refinement] union->class | rule=false assignable=true",
-        4,
-        1,
-    ),
-    (
-        "B [is_return_type_refinement] union->union | rule=false assignable=true",
-        4,
-        1,
     ),
     (
         "B [is_type_compatible] D1 | string=false assignable=true",
