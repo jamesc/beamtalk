@@ -1572,3 +1572,23 @@ fn single_colon_param_type_is_the_only_full_pipeline_diagnostic() {
     let msgs: Vec<_> = all.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(msgs, ["Use `::` for type annotations, not `:`"], "{all:?}");
 }
+
+#[test]
+fn single_colon_hint_keeps_the_whole_type() {
+    let src = "Object subclass: Acct\n  deposit: amount: List(Integer) => nil\n";
+    let diags = parse_err(src);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(
+        diags[0].hint.as_deref(),
+        Some("Write `amount :: List(Integer)`")
+    );
+}
+
+#[test]
+fn missing_param_name_is_not_read_as_single_colon_type() {
+    let diags = parse_err("Object subclass: Acct\n  at: put: value => nil\n");
+    assert!(
+        diags.iter().all(|d| !d.message.contains("Use `::`")),
+        "{diags:?}"
+    );
+}

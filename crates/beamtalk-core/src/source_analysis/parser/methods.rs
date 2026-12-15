@@ -205,23 +205,25 @@ impl Parser {
     /// the colon, suggesting `amount :: Integer`. The parameter is still
     /// built (name `amount`, type `Integer`) so no cascade follows.
     fn parse_keyword_param_definition(&mut self) -> ParameterDefinition {
+        // Only a capitalised identifier is a type; `at: put: value =>` is a
+        // missing parameter name, not a single-colon type.
         if let TokenKind::Keyword(kw) = self.current_kind()
-            && matches!(self.peek_at(1), Some(TokenKind::Identifier(_)))
+            && matches!(
+                self.peek_at(1),
+                Some(TokenKind::Identifier(t)) if t.starts_with(|c: char| c.is_ascii_uppercase())
+            )
         {
             let name = kw.trim_end_matches(':').to_string();
             let span = self.current_token().span();
             let colon = Span::new(span.end().saturating_sub(1), span.end());
             let name_span = Span::new(span.start(), colon.start());
             self.advance();
-            let type_text = match self.current_kind() {
-                TokenKind::Identifier(t) => t.to_string(),
-                _ => String::new(),
-            };
+            let ty = self.parse_type_annotation();
+            let shown = crate::unparse::unparse_type_annotation_display(&ty);
             self.diagnostics.push(
                 Diagnostic::error("Use `::` for type annotations, not `:`", colon)
-                    .with_hint(format!("Write `{name} :: {type_text}`")),
+                    .with_hint(format!("Write `{name} :: {shown}`")),
             );
-            let ty = self.parse_type_annotation();
             let mut param = ParameterDefinition::with_type(Identifier::new(name, name_span), ty);
             param.recovered = true;
             return param;

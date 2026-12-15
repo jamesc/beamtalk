@@ -873,12 +873,6 @@ impl Identifier {
         Self::new(Self::RECOVERY_NAME, span)
     }
 
-    /// True for the placeholder made by [`Identifier::recovery`].
-    #[must_use]
-    pub fn is_recovery(&self) -> bool {
-        self.name == Self::RECOVERY_NAME
-    }
-
     /// Creates a new identifier.
     #[must_use]
     pub fn new(name: impl Into<EcoString>, span: Span) -> Self {
