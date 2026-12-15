@@ -599,6 +599,48 @@ format_class_docs_integer_test_() ->
         end}
     ]}.
 
+%% BT-6261: the class row holds `none`, `nil`, a raw binary or a tagged String;
+%% none of them may crash `format_class_docs/1`.
+format_class_docs_doc_shapes_test_() ->
+    {setup, fun integration_setup/0, fun(_) -> ok end, [
+        {"nil doc leaves the description out", fun() ->
+            with_class_doc('Integer', nil, fun() ->
+                {ok, Result} = beamtalk_repl_docs:format_class_docs('Integer'),
+                ?assert(binary:match(Result, <<"== Integer">>) =/= nomatch),
+                ?assert(binary:match(Result, <<"Instance methods:">>) =/= nomatch),
+                ?assertEqual(nomatch, binary:match(Result, <<"BT6261 marker">>))
+            end)
+        end},
+        {"none doc leaves the description out", fun() ->
+            with_class_doc('Integer', none, fun() ->
+                ?assertMatch({ok, _}, beamtalk_repl_docs:format_class_docs('Integer'))
+            end)
+        end},
+        {"tagged doc is shown as its text", fun() ->
+            with_class_doc('Integer', {beamtalk_string, <<"BT6261 marker tagged">>}, fun() ->
+                {ok, Result} = beamtalk_repl_docs:format_class_docs('Integer'),
+                ?assert(binary:match(Result, <<"BT6261 marker tagged">>) =/= nomatch)
+            end)
+        end},
+        {"binary doc is shown as its text", fun() ->
+            with_class_doc('Integer', <<"BT6261 marker binary">>, fun() ->
+                {ok, Result} = beamtalk_repl_docs:format_class_docs('Integer'),
+                ?assert(binary:match(Result, <<"BT6261 marker binary">>) =/= nomatch)
+            end)
+        end}
+    ]}.
+
+%% Run `Fun` with `Class`'s published doc replaced, then put the original back.
+with_class_doc(Class, Doc, Fun) ->
+    Pid = beamtalk_runtime_api:ensure_class(Class),
+    Original = beamtalk_runtime_api:class_doc(Pid),
+    beamtalk_test_class_row:put_class_doc(Class, Doc),
+    try
+        Fun()
+    after
+        beamtalk_test_class_row:put_class_doc(Class, Original)
+    end.
+
 format_method_doc_known_test_() ->
     {setup, fun integration_setup/0, fun(_) -> ok end, [
         {"format_method_doc returns docs for Integer +", fun() ->
