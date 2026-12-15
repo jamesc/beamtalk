@@ -294,14 +294,14 @@ impl CoreErlangGenerator {
             1,
             Construct::DetectIfNone.selector(),
             "Fix: The detect block must take one argument (each element):\n\
-             \x20 list detect: [:item | item > 0] ifNone: ['not found']",
+             \x20 list detect: [:item | item > 0] ifNone: [\"not found\"]",
         )?;
         validate_block_arity_exact(
             if_none,
             0,
             Construct::DetectIfNone.selector(),
             "Fix: The ifNone block must take no arguments:\n\
-             \x20 list detect: [:item | item > 0] ifNone: ['not found']",
+             \x20 list detect: [:item | item > 0] ifNone: [\"not found\"]",
         )?;
 
         if let Some(pred_block) = self.block_needs_mutation_threading(predicate) {

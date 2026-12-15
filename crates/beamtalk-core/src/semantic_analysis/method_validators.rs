@@ -289,7 +289,7 @@ pub(crate) fn validate_primitive_instantiation(
     let hint = match class_name.as_str() {
         "Integer" => "Integer values are created with literals (e.g., 42)",
         "Float" => "Float values are created with literals (e.g., 3.14)",
-        "String" => "String values are created with literals (e.g., 'hello')",
+        "String" => "String values are created with literals (e.g., \"hello\")",
         "Symbol" => "Symbol values are created with literals (e.g., #name)",
         "True" => "Use the literal `true` instead",
         "False" => "Use the literal `false` instead",
@@ -1076,6 +1076,38 @@ mod tests {
                 .contains("Cannot instantiate primitive class `Integer`")
         );
         assert!(diag.hint.as_ref().unwrap().contains("42"));
+    }
+
+    /// BT-6329: the example in each primitive-instantiation hint is code a user
+    /// will copy, so it must compile (the hint once showed a retired
+    /// single-quoted string). Parses the `(e.g., <code>)` part of every hint.
+    #[test]
+    fn primitive_instantiation_hint_examples_parse_cleanly() {
+        let mut checked = 0;
+        for class in PRIMITIVE_CLASS_NAMES {
+            let receiver = Expression::ClassReference {
+                name: Identifier::new(*class, test_span()),
+                span: test_span(),
+                package: None,
+            };
+            let diag = validate_primitive_instantiation(&receiver, "new", test_span())
+                .expect("primitive class must be rejected");
+            let hint = diag.hint.expect("hint present").to_string();
+            if let Some(rest) = hint.split("(e.g., ").nth(1) {
+                let example = rest.strip_suffix(')').expect("example closes with `)`");
+                // `parse_ok` fails the test on any Error or Warning diagnostic.
+                crate::test_helpers::test_support::parse_ok(example);
+                checked += 1;
+            }
+            assert!(
+                !hint.contains("'hello'"),
+                "{class} hint shows a retired single-quoted string: {hint}"
+            );
+        }
+        assert!(
+            checked >= 4,
+            "expected several hints with examples, got {checked}"
+        );
     }
 
     #[test]
