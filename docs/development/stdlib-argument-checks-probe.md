@@ -25,6 +25,15 @@ Limits: one wrong value per parameter, so a method that checks some wrong types 
 
 **Deliberate narrowing (BT-6188).** `Integer`/`Float` `roundTo:`, `truncateTo:` and `Float atan2:` take a `Number` that is only used as a primitive number, so they are guarded with `is_number`. A user numeric type that reached them only through the `/` and `*` reflected hooks (ADR 0116) is now rejected with a `type_error` (these rows already raised `type_error` before; only the wording and `form` change, ADR 0160 decision 6).
 
+**Phase 5c (BT-6212): Integer, Float, Character, DateTime, Duration, Time, Uuid.** What is left unchanged on purpose, so no row hides:
+
+* **The 28 `*FromNumber:` `does_not_understand` rows stay.** `5 + "x"` raises `String does not understand 'plusFromNumber:'` because the `Number` parameter of `+ - * /` and `< > <= >=` (and `Number max:`, `min:`, `between:and:`) reaches the ADR 0116 reflected hooks, so a user numeric type keeps working. That is designed behaviour, not a defect, and those parameters are `@unchecked` with a reason (`Integer`, `Float`) or `_`-prefixed (`Number`).
+* **`Character` has no guard** (ADR 0160 decision 3: a `Character` is an integer at run time, so `is_integer` would accept any integer). Its 7 equality and ordering rows (`=:=`, `=/=`, `/=`, `<`, `>`, `<=`, `>=`) keep answering a Boolean for any argument, as before. `Character class value:` is guarded (its `Integer` parameter); its range check stays.
+* **Equality** (`=:= =/= /=` on `Integer`, `Float`) answers `false`/`true` for any argument (Rule B).
+* **`to:do:` and `to:by:do:` `end` and `step`** stay `@unchecked`: the declared `Integer` is narrower than the contract (any Number), and the inlined counted loop has no callee to guard, so both lowerings share one pinned `isKindOf: Number` message. Their `block` parameters are guarded at the public entry; `Interval do:` now calls the internal `runToBy:step:do:` so a bad block still names the selector the caller sent.
+* **Declarations widened first** (decision 3): `DateTime parse:format:`, `format:`, `fromString:`, `Duration fromString:`, `Uuid fromString:`, `isValid:` take `String | Binary`, because their Erlang code accepted a bare `Binary` (the valid-value ratchet found it). A union has no generated guard, so these keep one hand-written check, now in the one wording.
+* **Hand-written checks re-worded** where the declared type has no generated guard: `DateTime`/`Duration`/`Uuid` arguments (`-`, `<`, `<=`, `sameInstant:`, `differentInstant:`, ...) and `Time` `unit :: TimeUnit` (a union alias). `<=` and `differentInstant:` used to name `=<`/`=:=`; they now name the selector the caller sent.
+
 <!-- BEGIN GENERATED (report.py) -->
 
 ## Counts
@@ -33,15 +42,15 @@ Typed parameters probed: **343** (of 1082 typed parameters in `stdlib/src`).
 
 | Outcome | Count |
 |---|---:|
-| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 74 |
-| Structured error, any other wording | 174 |
-| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 92 |
+| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 138 |
+| Structured error, any other wording | 110 |
+| &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 33 |
 | Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 46 |
 | Silently accepted (a result came back) | 49 |
 | Probe crashed / hung the node | 0 |
 | Skipped (parameters) | 739 |
 
-The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. The most common wording today is `Type error in '<sel>' on <Class>`, used by 92 of the 248 structured errors; rows in it count as "other wording" until a class PR re-words them.
+The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' on <Class> expects <Type>, got <Type>`), not to the most common wording. It is now also the most common one: 138 of the 248 structured errors; every other wording counts as "other wording" until a class PR re-words it.
 
 ### Coverage split and exemptions
 
@@ -49,12 +58,12 @@ The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' o
 
 | Outcome | callee-reachable | call-site lowered | Exempt (of both) |
 |---|---:|---:|---:|
-| correct | 72 | 2 | 0 |
-| inconsistent | 116 | 58 | 46 |
+| correct | 118 | 20 | 0 |
+| inconsistent | 70 | 40 | 37 |
 | raw | 18 | 28 | 1 |
 | accepted | 23 | 26 | 27 |
 | crash | 0 | 0 | 0 |
-| **all** | 229 | 114 | 74 |
+| **all** | 229 | 114 | 65 |
 
 ## Raw Erlang errors a user can reach
 
@@ -203,21 +212,27 @@ Structured errors, message normalised (quoted selectors → `'<sel>'`, class nam
 
 | Count | Kind | Wording | Example (class selector) | Example message |
 |---:|---|---|---|---|
-| 92 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
-| 62 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
-| 43 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `do:` | Argument 1 of 'do:' on Binary expects Block, got Integer |
-| 18 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Binary `deserialize:` | Argument 1 of 'deserialize:' on Binary class expects Binary, got Integer |
-| 8 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `part:size:` | Argument 2 of 'part:size:' on Binary expects Integer, got String |
-| 4 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class>, got <Class>` | Digest `hmacSha256:key:` | Argument 2 of 'hmacSha256:key:' on Digest class expects Binary, got Integer |
+| 72 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `do:` | Argument 1 of 'do:' on Binary expects Block, got Integer |
+| 60 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Bag `withAll:` | Integer does not understand 'do:' |
+| 33 | `#type_error` | `<Class> error in '<sel>' on <Class>` | Array `withAll:` | Type error in 'withAll:' on Array |
+| 30 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Binary `deserialize:` | Argument 1 of 'deserialize:' on Binary class expects Binary, got Integer |
+| 10 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Binary `part:size:` | Argument 2 of 'part:size:' on Binary expects Integer, got String |
+| 7 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:` | Argument 2 of 'year:month:day:' on DateTime class expects Integer, got String |
+| 6 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class> \| <Class>, got <Class>` | Binary `withAll:` | Argument 1 of 'withAll:' on Binary class expects List \| Binary, got Integer |
+| 3 | `#type_error` | `<Class> 3 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:` | Argument 3 of 'year:month:day:' on DateTime class expects Integer, got String |
 | 3 | `#immutable_value` | `<Class> call '<sel>' on <Class> (immutable value)` | Object `fieldAt:` | Cannot call 'fieldAt:' on Integer (immutable value) |
 | 2 | `#type_error` | `<Class>>><: cannot order a <Class> against <Class>` | Bag `add:withCount:` | String>><: cannot order a String against Integer |
 | 2 | `#type_error` | `<Class>>>>: cannot order a <Class> against <Class>` | Collection `parallelCollect:maxConcurrency:` | String>>>: cannot order a String against Integer |
+| 2 | `#type_error` | `<Class> 4 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:hour:minute:second:` | Argument 4 of 'year:month:day:hour:minute:second:' on DateTime class expects In… |
+| 2 | `#type_error` | `<Class> 5 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:hour:minute:second:` | Argument 5 of 'year:month:day:hour:minute:second:' on DateTime class expects In… |
+| 2 | `#type_error` | `<Class> 6 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:hour:minute:second:` | Argument 6 of 'year:month:day:hour:minute:second:' on DateTime class expects In… |
 | 2 | `#type_error` | `<Class> limit must be a number` | Integer `to:do:` | Interval limit must be a number |
-| 2 | `#type_error` | `<Class> limit must be an <Class>` | Integer `to:` | Interval limit must be an Integer |
 | 2 | `#type_error` | `<Class>>>>=: cannot order a <Class> against <Class>` | Interval `at:` | String>>>=: cannot order a String against Integer |
-| 1 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class> \| <Class>, got <Class>` | Binary `withAll:` | Argument 1 of 'withAll:' on Binary class expects List \| Binary, got Integer |
+| 1 | `#type_error` | `<Class> 7 of '<sel>' on <Class> class expects <Class>, got <Class>` | DateTime `year:month:day:hour:minute:second:offsetMinutes:` | Argument 7 of 'year:month:day:hour:minute:second:offsetMinutes:' on DateTime cl… |
+| 1 | `#type_error` | `<Class> 2 of '<sel>' on <Class> class expects <Class> \| <Class>, got <Class>` | DateTime `parse:format:` | Argument 2 of 'parse:format:' on DateTime class expects String \| Binary, got I… |
+| 1 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class> \| <Class>, got <Class>` | DateTime `format:` | Argument 1 of 'format:' on DateTime expects String \| Binary, got Integer |
 | 1 | `#type_error` | `<Class> step must be a number` | Integer `to:by:do:` | Interval step must be a number |
-| 1 | `#type_error` | `<Class> step must be an <Class>` | Integer `to:by:` | Interval step must be an Integer |
+| 1 | `#type_error` | `<Class> 3 of '<sel>' on <Class> expects <Class>, got <Class>` | Integer `to:by:do:` | Argument 3 of 'to:by:do:' on Integer expects Block, got Integer |
 | 1 | `#runtime_error` | `{bad_generator,42}` | List `++` | {bad_generator,42} |
 | 1 | `#user_error` | `42` | Object `error:` | 42 |
 | 1 | `#type_error` | `tryDo: expected a zero-arity block, got: 42` | Result `tryDo:` | tryDo: expected a zero-arity block, got: 42 |
@@ -234,20 +249,13 @@ Raw Erlang errors surface with these messages:
 | 2 | `#internal_error` | internal error (case_clause) - this is a bug in Beamtalk |
 | 1 | `#type_error` | expected a Dictionary but got a non-map value |
 
-In 10 of the 92 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
+In 3 of the 33 `Type error in '…' on …` messages the quoted selector is not the selector the user called (it is the Erlang helper name, e.g. `from_bytes`, `string_to_binary`):
 
 | Class | Called | Message says |
 |---|---|---|
 | Array | `new:` | `withAll:` |
-| DateTime | `<=` | `=<` |
-| DateTime | `sameInstant:` | `=:=` |
-| DateTime | `differentInstant:` | `=:=` |
-| Duration | `<=` | `=<` |
-| Float | `raisedTo:` | `**` |
-| Integer | `raisedTo:` | `**` |
 | Set | `withAll:` | `fromList:` |
 | Set | `new:` | `fromList:` |
-| Uuid | `<=` | `=<` |
 
 ## BT-6187 reconciliation: methods versus probe rows
 
@@ -391,7 +399,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Boolean | `ifTrue:ifFalse:` | _falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable | unused (_) | `#does_not_understand` | Integer does not understand 'value' |
 | Boolean | `or:` | aBlock | `Block(Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | Boolean | `xor:` | other | `Boolean` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'not' |
-| Character class | `value:` | codepoint | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'value:' on Character |
 | Collection | `detect:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'detect:' on List |
 | Collection | `detect:ifNone:` | block | `Block(E, Boolean)` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in 'detect:ifNone:' on List |
 | Collection | `do:separatedBy:` | block | `Block(E, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
@@ -400,60 +407,13 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Collection | `parallelCollect:` | block | `Block(E, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Collection | `parallelCollect:maxConcurrency:` | block | `Block(E, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Collection | `parallelCollect:maxConcurrency:` | maxConcurrency | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>>>: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| DateTime | `-` | other | `DateTime` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '-' on DateTime |
-| DateTime | `<` | other | `DateTime` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '<' on DateTime |
-| DateTime | `<=` | other | `DateTime` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '=<' on DateTime |
-| DateTime | `>` | other | `DateTime` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '>' on DateTime |
-| DateTime | `>=` | other | `DateTime` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '>=' on DateTime |
-| DateTime | `addDays:` | days | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'addDays:' on DateTime |
-| DateTime | `addDuration:` | d | `Duration` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'addDuration:' on DateTime |
-| DateTime | `addSeconds:` | secs | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'addSeconds:' on DateTime |
-| DateTime | `diffSeconds:` | other | `DateTime` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'diffSeconds:' on DateTime |
-| DateTime | `differentInstant:` | other | `DateTime` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in '=:=' on DateTime |
-| DateTime | `format:` | pattern | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'format:' on DateTime |
-| DateTime class | `fromString:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromString:' on DateTime |
-| DateTime class | `fromTimestamp:` | ts | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromTimestamp:' on DateTime |
-| DateTime class | `parse:format:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'parse:format:' on DateTime |
-| DateTime class | `parse:format:` | pattern | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'parse:format:' on DateTime |
-| DateTime | `sameInstant:` | other | `DateTime` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in '=:=' on DateTime |
-| DateTime | `toOffset:` | minutes | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'toOffset:' on DateTime |
-| DateTime class | `year:month:day:` | y | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:' on DateTime |
-| DateTime class | `year:month:day:` | m | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:' on DateTime |
-| DateTime class | `year:month:day:` | d | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:' on DateTime |
-| DateTime class | `year:month:day:hour:minute:second:` | y | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:' on DateTime |
-| DateTime class | `year:month:day:hour:minute:second:` | m | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:' on DateTime |
-| DateTime class | `year:month:day:hour:minute:second:` | d | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:' on DateTime |
-| DateTime class | `year:month:day:hour:minute:second:` | h | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:' on DateTime |
-| DateTime class | `year:month:day:hour:minute:second:` | mi | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:' on DateTime |
-| DateTime class | `year:month:day:hour:minute:second:` | s | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:' on DateTime |
-| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | y | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
-| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | m | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
-| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | d | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
-| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | h | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
-| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | mi | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
-| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | s | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
-| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | off | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
 | Dictionary | `collect:` | block | `Block(V, R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Dictionary | `reject:` | block | `Block(V, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | Dictionary | `select:` | block | `Block(V, Boolean)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
-| Duration | `*` | scalar | `Number` | String "bad" | inconsistent | call-site lowered |  | `#type_error` | Type error in '*' on Duration |
-| Duration | `+` | other | `Duration` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '+' on Duration |
-| Duration | `-` | other | `Duration` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '-' on Duration |
-| Duration | `<` | other | `Duration` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '<' on Duration |
-| Duration | `<=` | other | `Duration` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '=<' on Duration |
-| Duration | `>` | other | `Duration` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '>' on Duration |
-| Duration | `>=` | other | `Duration` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '>=' on Duration |
-| Duration class | `days:` | n | `Number` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'days:' on Duration |
-| Duration class | `fromString:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromString:' on Duration |
-| Duration class | `hours:` | n | `Number` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'hours:' on Duration |
-| Duration class | `milliseconds:` | n | `Number` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'milliseconds:' on Duration |
-| Duration class | `minutes:` | n | `Number` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'minutes:' on Duration |
-| Duration class | `seconds:` | n | `Number` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'seconds:' on Duration |
 | False | `ifFalse:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | False | `ifFalse:ifTrue:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | False | `ifTrue:ifFalse:` | falseBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | Float | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'timesFromNumber:' |
-| Float | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#type_error` | Type error in '**' on Number |
 | Float | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'plusFromNumber:' |
 | Float | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'minusFromNumber:' |
 | Float | `/` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'divFromNumber:' |
@@ -461,9 +421,7 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Float | `<=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
 | Float | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
 | Float | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
-| Float | `raisedTo:` | exponent | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Type error in '**' on Number |
 | Integer | `*` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'timesFromNumber:' |
-| Integer | `**` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#type_error` | Type error in '**' on Number |
 | Integer | `+` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'plusFromNumber:' |
 | Integer | `-` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'minusFromNumber:' |
 | Integer | `/` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'divFromNumber:' |
@@ -471,15 +429,9 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer | `<=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'lessOrEqualFromNumber:' |
 | Integer | `>` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterThanFromNumber:' |
 | Integer | `>=` | other | `Number` | String "bad" | inconsistent | call-site lowered | unchecked | `#does_not_understand` | String does not understand 'greaterOrEqualFromNumber:' |
-| Integer | `raisedTo:` | exponent | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Type error in '**' on Number |
-| Integer | `to:` | stop | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be an Integer |
-| Integer | `to:by:` | stop | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be an Integer |
-| Integer | `to:by:` | step | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval step must be an Integer |
 | Integer | `to:by:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be a number |
 | Integer | `to:by:do:` | step | `Number` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval step must be a number |
-| Integer | `to:by:do:` | block | `Block(Number, Object)` | Integer 42 | inconsistent | callee-reachable | unchecked | `#does_not_understand` | Integer does not understand 'value:' |
 | Integer | `to:do:` | end | `Integer` | String "bad" | inconsistent | callee-reachable | unchecked | `#type_error` | Interval limit must be a number |
-| Integer | `to:do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable | unchecked | `#does_not_understand` | Integer does not understand 'value:' |
 | Interval | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | String>>>=: cannot order a String against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Interval | `do:` | block | `Block(Integer, Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value:' |
 | List | `++` | other | `List(E)` | Integer 42 | inconsistent | call-site lowered |  | `#runtime_error` | {bad_generator,42} — reason `{#bad_generator, 42}` |
@@ -530,19 +482,11 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Symbol | `<=` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>><=: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Symbol | `>` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>>>: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
 | Symbol | `>=` | other | `Symbol` | Integer 42 | inconsistent | call-site lowered | unchecked | `#type_error` | Symbol>>>=: cannot order a Symbol against Integer — reason `{#beamtalk_ordering_type_erro…` |
-| Time class | `monotonic:` | unit | `TimeUnit` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'monotonic:' on Time |
-| Time class | `systemTime:` | unit | `TimeUnit` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'systemTime:' on Time |
 | True | `ifFalse:ifTrue:` | trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | True | `ifTrue:` | trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | True | `ifTrue:ifFalse:` | trueBlock | `Block(R)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
 | Tuple | `at:` | index | `Integer` | String "bad" | inconsistent | callee-reachable |  | `#type_error` | Type error in 'at:' on Tuple |
 | Tuple | `unwrapOrElse:` | block | `Block(Object)` | Integer 42 | inconsistent | callee-reachable |  | `#does_not_understand` | Integer does not understand 'value' |
-| Uuid | `<` | other | `Uuid` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '<' on Uuid |
-| Uuid | `<=` | other | `Uuid` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '=<' on Uuid |
-| Uuid | `>` | other | `Uuid` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '>' on Uuid |
-| Uuid | `>=` | other | `Uuid` | Integer 42 | inconsistent | call-site lowered |  | `#type_error` | Type error in '>=' on Uuid |
-| Uuid class | `fromString:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'fromString:' on Uuid |
-| Uuid class | `isValid:` | str | `String` | Integer 42 | inconsistent | callee-reachable |  | `#type_error` | Type error in 'isValid:' on Uuid |
 | Binary | `at:` | index | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'at:' on Binary expects Integer, got String |
 | Binary | `byteAt:` | offset | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'byteAt:' on Binary expects Integer, got String |
 | Binary | `concat:` | other | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'concat:' on Binary expects Binary, got Integer |
@@ -558,6 +502,40 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Binary | `part:size:` | offset | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'part:size:' on Binary expects Integer, got String |
 | Binary | `part:size:` | length | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'part:size:' on Binary expects Integer, got String |
 | Binary class | `withAll:` | elements | `List \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on Binary class expects List \| Binary, got … |
+| Character class | `value:` | codepoint | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'value:' on Character class expects Integer, got String |
+| DateTime | `-` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '-' on DateTime expects DateTime, got Integer |
+| DateTime | `<` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<' on DateTime expects DateTime, got Integer |
+| DateTime | `<=` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<=' on DateTime expects DateTime, got Integer |
+| DateTime | `>` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>' on DateTime expects DateTime, got Integer |
+| DateTime | `>=` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>=' on DateTime expects DateTime, got Integer |
+| DateTime | `addDays:` | days | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'addDays:' on DateTime expects Integer, got String |
+| DateTime | `addDuration:` | d | `Duration` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'addDuration:' on DateTime expects Duration, got Integer |
+| DateTime | `addSeconds:` | secs | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'addSeconds:' on DateTime expects Integer, got String |
+| DateTime | `diffSeconds:` | other | `DateTime` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'diffSeconds:' on DateTime expects DateTime, got Integer |
+| DateTime | `differentInstant:` | other | `DateTime` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'differentInstant:' on DateTime expects DateTime, got I… |
+| DateTime | `format:` | pattern | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'format:' on DateTime expects String \| Binary, got Int… |
+| DateTime class | `fromString:` | str | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromString:' on DateTime class expects String \| Binar… |
+| DateTime class | `fromTimestamp:` | ts | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromTimestamp:' on DateTime class expects Integer, got… |
+| DateTime class | `parse:format:` | str | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parse:format:' on DateTime class expects String \| Bin… |
+| DateTime class | `parse:format:` | pattern | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'parse:format:' on DateTime class expects String \| Bin… |
+| DateTime | `sameInstant:` | other | `DateTime` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'sameInstant:' on DateTime expects DateTime, got Integer |
+| DateTime | `toOffset:` | minutes | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'toOffset:' on DateTime expects Integer, got String |
+| DateTime class | `year:month:day:` | y | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'year:month:day:' on DateTime class expects Integer, go… |
+| DateTime class | `year:month:day:` | m | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'year:month:day:' on DateTime class expects Integer, go… |
+| DateTime class | `year:month:day:` | d | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 3 of 'year:month:day:' on DateTime class expects Integer, go… |
+| DateTime class | `year:month:day:hour:minute:second:` | y | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'year:month:day:hour:minute:second:' on DateTime class … |
+| DateTime class | `year:month:day:hour:minute:second:` | m | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'year:month:day:hour:minute:second:' on DateTime class … |
+| DateTime class | `year:month:day:hour:minute:second:` | d | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 3 of 'year:month:day:hour:minute:second:' on DateTime class … |
+| DateTime class | `year:month:day:hour:minute:second:` | h | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 4 of 'year:month:day:hour:minute:second:' on DateTime class … |
+| DateTime class | `year:month:day:hour:minute:second:` | mi | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 5 of 'year:month:day:hour:minute:second:' on DateTime class … |
+| DateTime class | `year:month:day:hour:minute:second:` | s | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 6 of 'year:month:day:hour:minute:second:' on DateTime class … |
+| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | y | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
+| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | m | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
+| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | d | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 3 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
+| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | h | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 4 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
+| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | mi | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 5 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
+| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | s | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 6 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
+| DateTime class | `year:month:day:hour:minute:second:offsetMinutes:` | off | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 7 of 'year:month:day:hour:minute:second:offsetMinutes:' on D… |
 | Digest class | `hmacSha256:key:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'hmacSha256:key:' on Digest class expects Binary, got I… |
 | Digest class | `hmacSha256:key:` | key | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'hmacSha256:key:' on Digest class expects Binary, got I… |
 | Digest class | `hmacSha512:key:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'hmacSha512:key:' on Digest class expects Binary, got I… |
@@ -565,10 +543,26 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Digest class | `md5:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'md5:' on Digest class expects Binary, got Integer |
 | Digest class | `sha256:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'sha256:' on Digest class expects Binary, got Integer |
 | Digest class | `sha512:` | input | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'sha512:' on Digest class expects Binary, got Integer |
+| Duration | `*` | scalar | `Number` | String "bad" | correct | call-site lowered |  | `#type_error` | Argument 1 of '*' on Duration expects Number, got String |
+| Duration | `+` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '+' on Duration expects Duration, got Integer |
+| Duration | `-` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '-' on Duration expects Duration, got Integer |
+| Duration | `<` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<' on Duration expects Duration, got Integer |
+| Duration | `<=` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<=' on Duration expects Duration, got Integer |
+| Duration | `>` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>' on Duration expects Duration, got Integer |
+| Duration | `>=` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>=' on Duration expects Duration, got Integer |
+| Duration class | `days:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'days:' on Duration class expects Number, got String |
+| Duration class | `fromString:` | str | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromString:' on Duration class expects String \| Binar… |
+| Duration class | `hours:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'hours:' on Duration class expects Number, got String |
+| Duration class | `milliseconds:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'milliseconds:' on Duration class expects Number, got S… |
+| Duration class | `minutes:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'minutes:' on Duration class expects Number, got String |
+| Duration class | `seconds:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'seconds:' on Duration class expects Number, got String |
+| Float | `**` | other | `Number` | String "bad" | correct | call-site lowered |  | `#type_error` | Argument 1 of '**' on Float expects Number, got String |
 | Float | `atan2:` | other | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'atan2:' on Float expects Number, got String |
+| Float | `raisedTo:` | exponent | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'raisedTo:' on Float expects Number, got String |
 | Float | `roundTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'roundTo:' on Float expects Number, got String |
 | Float | `truncateTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'truncateTo:' on Float expects Number, got String |
 | Integer | `%` | other | `Number` | String "bad" | correct | call-site lowered |  | `#type_error` | Argument 1 of '%' on Integer expects Number, got String |
+| Integer | `**` | other | `Number` | String "bad" | correct | call-site lowered |  | `#type_error` | Argument 1 of '**' on Integer expects Number, got String |
 | Integer | `bitAnd:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitAnd:' on Integer expects Integer, got String |
 | Integer | `bitOr:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitOr:' on Integer expects Integer, got String |
 | Integer | `bitShift:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'bitShift:' on Integer expects Integer, got String |
@@ -578,8 +572,14 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Integer | `lcm:` | other | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'lcm:' on Integer expects Integer, got String |
 | Integer class | `parse:radix:` | text | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parse:radix:' on Integer class expects Binary, got Int… |
 | Integer class | `parse:radix:` | base | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'parse:radix:' on Integer class expects Integer, got St… |
+| Integer | `raisedTo:` | exponent | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'raisedTo:' on Integer expects Number, got String |
 | Integer | `roundTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'roundTo:' on Integer expects Number, got String |
 | Integer | `timesRepeat:` | block | `Block(R)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'timesRepeat:' on Integer expects Block, got Integer |
+| Integer | `to:` | stop | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'to:' on Integer expects Integer, got String |
+| Integer | `to:by:` | stop | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'to:by:' on Integer expects Integer, got String |
+| Integer | `to:by:` | step | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 2 of 'to:by:' on Integer expects Integer, got String |
+| Integer | `to:by:do:` | block | `Block(Number, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 3 of 'to:by:do:' on Integer expects Block, got Integer |
+| Integer | `to:do:` | block | `Block(Integer, Object)` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 2 of 'to:do:' on Integer expects Block, got Integer |
 | Integer | `truncateTo:` | quantum | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'truncateTo:' on Integer expects Number, got String |
 | Json class | `parse:` | jsonString | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'parse:' on Json class expects Binary, got Integer |
 | Regex class | `from:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'from:' on Regex class expects Binary, got Integer |
@@ -617,6 +617,14 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | String | `splitOn:` | pattern | `Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'splitOn:' on String expects Binary, got Integer |
 | String | `take:` | n | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'take:' on String expects Integer, got String |
 | String class | `withAll:` | list | `List` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'withAll:' on String class expects List, got Integer |
+| Time class | `monotonic:` | unit | `TimeUnit` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'monotonic:' on Time class expects TimeUnit, got Integer |
+| Time class | `systemTime:` | unit | `TimeUnit` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'systemTime:' on Time class expects TimeUnit, got Integ… |
+| Uuid | `<` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<' on Uuid expects Uuid, got Integer |
+| Uuid | `<=` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<=' on Uuid expects Uuid, got Integer |
+| Uuid | `>` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>' on Uuid expects Uuid, got Integer |
+| Uuid | `>=` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>=' on Uuid expects Uuid, got Integer |
+| Uuid class | `fromString:` | str | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromString:' on Uuid class expects String \| Binary, g… |
+| Uuid class | `isValid:` | str | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'isValid:' on Uuid class expects String \| Binary, got … |
 
 ## Skipped
 

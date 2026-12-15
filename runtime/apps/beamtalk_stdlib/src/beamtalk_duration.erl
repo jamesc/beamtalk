@@ -101,10 +101,8 @@ up to millisecond precision, but require a leading digit before the
 decimal point (`PT0.5S`, not `PT.5S`).
 """.
 -spec fromString(binary() | beamtalk_string:t()) -> t().
-%% BT-4173: strings arrive tagged from Beamtalk — unwrap to bytes.
-fromString({beamtalk_string, Str}) when is_binary(Str) ->
-    fromString(Str);
-fromString(Str) when is_binary(Str) ->
+fromString(Arg) ->
+    Str = beamtalk_text:unwrap_or_raise_arg(Arg, 'Duration class', 'fromString:', 1, str),
     case parse_iso8601(Str) of
         {ok, Ms} ->
             make_duration(Ms);
@@ -114,9 +112,7 @@ fromString(Str) when is_binary(Str) ->
                 'fromString:',
                 <<"Expected ISO 8601 duration format, e.g. PT1H30M15S or P1DT2H">>
             )
-    end;
-fromString(_) ->
-    beamtalk_error:raise_type_error('Duration', 'fromString:', <<"Argument must be a String">>).
+    end.
 
 %%% ============================================================================
 %%% Time-parameter normaliser
@@ -253,8 +249,8 @@ Zero components are omitted; negative durations get a leading `-`.
     ?BT_CLASS_TAG_KEY := 'Duration', millis := B
 }) ->
     make_duration(A + B);
-'+'(_, _) ->
-    beamtalk_error:raise_type_error('Duration', '+', <<"Argument must be a Duration">>).
+'+'(_, Other) ->
+    beamtalk_error:raise_arg_type('Duration', '+', 1, other, 'Duration', Other).
 
 -doc "Difference of two Durations (may be negative).".
 -spec '-'(t(), t()) -> t().
@@ -262,8 +258,8 @@ Zero components are omitted; negative durations get a leading `-`.
     ?BT_CLASS_TAG_KEY := 'Duration', millis := B
 }) ->
     make_duration(A - B);
-'-'(_, _) ->
-    beamtalk_error:raise_type_error('Duration', '-', <<"Argument must be a Duration">>).
+'-'(_, Other) ->
+    beamtalk_error:raise_arg_type('Duration', '-', 1, other, 'Duration', Other).
 
 -doc "Scale a Duration by an Integer or Float scalar (Float rounds to ms).".
 -spec '*'(t(), number()) -> t().
@@ -271,10 +267,8 @@ Zero components are omitted; negative durations get a leading `-`.
     make_duration(A * Scalar);
 '*'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := A}, Scalar) when is_float(Scalar) ->
     make_duration(round(A * Scalar));
-'*'(_, _) ->
-    beamtalk_error:raise_type_error(
-        'Duration', '*', <<"Argument must be an Integer or Float scalar">>
-    ).
+'*'(_, Scalar) ->
+    beamtalk_error:raise_arg_type('Duration', '*', 1, scalar, 'Number', Scalar).
 
 %%% ============================================================================
 %%% Instance Methods — Comparison
@@ -293,7 +287,7 @@ Zero components are omitted; negative durations get a leading `-`.
 %% function `self delegate` needs to reach for the `<=` method (a quoted
 %% atom is a valid Erlang function name for any selector, operators included).
 -spec '<='(t(), t()) -> boolean().
-'<='(Self, Other) -> '=<'(Self, Other).
+'<='(Self, Other) -> compare('<=', Self, Other).
 
 -spec '>='(t(), t()) -> boolean().
 '>='(Self, Other) -> compare('>=', Self, Other).
@@ -354,10 +348,8 @@ from_scaled(N, Scale, _Selector) when is_integer(N) ->
     make_duration(N * Scale);
 from_scaled(N, Scale, _Selector) when is_float(N) ->
     make_duration(round(N * Scale));
-from_scaled(_, _, Selector) ->
-    beamtalk_error:raise_type_error(
-        'Duration', Selector, <<"Argument must be an Integer or Float">>
-    ).
+from_scaled(Other, _, Selector) ->
+    beamtalk_error:raise_arg_type('Duration class', Selector, 1, n, 'Number', Other).
 
 %% Integer division truncating toward zero (Erlang `div` already truncates
 %% toward zero for mixed-sign operands).
@@ -448,9 +440,16 @@ compare(Op, #{?BT_CLASS_TAG_KEY := 'Duration', millis := A}, #{
         '<' -> A < B;
         '>' -> A > B;
         '=<' -> A =< B;
+        '<=' -> A =< B;
         '>=' -> A >= B;
         '=:=' -> A =:= B;
         '/=' -> A /= B
     end;
-compare(Op, _, _) ->
-    beamtalk_error:raise_type_error('Duration', Op, <<"Argument must be a Duration">>).
+compare(Op, _, Other) ->
+    %% The user's selector is `<=`; `=<` is only the Erlang spelling.
+    Selector =
+        case Op of
+            '=<' -> '<=';
+            _ -> Op
+        end,
+    beamtalk_error:raise_arg_type('Duration', Selector, 1, other, 'Duration', Other).

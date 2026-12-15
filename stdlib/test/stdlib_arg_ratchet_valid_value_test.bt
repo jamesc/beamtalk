@@ -550,7 +550,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:UndefinedObject=nil"
     self assert: out equals: expected
 
-  /// DateTime class `parse:format:`, parameter `str` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// DateTime class `parse:format:`, parameter `str` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
   testDateTimeClassParseFormatP1WithBinary =>
     recv := self id: DateTime
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -560,7 +560,27 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Result"
     self assert: out equals: expected
 
-  /// DateTime class `parse:format:`, parameter `pattern` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// DateTime class `parse:format:`, parameter `str` :: `String | Binary`, passed a String: must keep returning what it returns today.
+  testDateTimeClassParseFormatP1WithString =>
+    recv := self id: DateTime
+    x0 := self id: "ab"
+    x1 := self id: "a"
+    call := [recv parse: x0 format: x1]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// DateTime class `parse:format:`, parameter `str` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  testDateTimeClassParseFormatP1WithBinary2 =>
+    recv := self id: DateTime
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    x1 := self id: "a"
+    call := [recv parse: x0 format: x1]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// DateTime class `parse:format:`, parameter `pattern` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
   testDateTimeClassParseFormatP2WithBinary =>
     recv := self id: DateTime
     x0 := self id: "a"
@@ -570,8 +590,46 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Result"
     self assert: out equals: expected
 
-  /// DateTime `format:`, parameter `pattern` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// DateTime class `parse:format:`, parameter `pattern` :: `String | Binary`, passed a String: must keep returning what it returns today.
+  testDateTimeClassParseFormatP2WithString =>
+    recv := self id: DateTime
+    x0 := self id: "a"
+    x1 := self id: "ab"
+    call := [recv parse: x0 format: x1]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// DateTime class `parse:format:`, parameter `pattern` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  testDateTimeClassParseFormatP2WithBinary2 =>
+    recv := self id: DateTime
+    x0 := self id: "a"
+    x1 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv parse: x0 format: x1]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// DateTime `format:`, parameter `pattern` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
   testDateTimeFormatP1WithBinary =>
+    recv := self id: (DateTime fromTimestamp: 0)
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv format: x0]
+    out := self describeClass: call
+    expected := "ok:String"
+    self assert: out equals: expected
+
+  /// DateTime `format:`, parameter `pattern` :: `String | Binary`, passed a String: must keep returning what it returns today.
+  testDateTimeFormatP1WithString =>
+    recv := self id: (DateTime fromTimestamp: 0)
+    x0 := self id: "ab"
+    call := [recv format: x0]
+    out := self describeClass: call
+    expected := "ok:String"
+    self assert: out equals: expected
+
+  /// DateTime `format:`, parameter `pattern` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  testDateTimeFormatP1WithBinary2 =>
     recv := self id: (DateTime fromTimestamp: 0)
     x0 := self id: (Binary fromBytes: #(97, 98))
     call := [recv format: x0]
@@ -1041,17 +1099,17 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Integer `to:do:`, parameter `block` :: `Block(Integer, Object)`, passed a user object implementing value: must keep returning what it returns today.
+  /// Integer `to:do:`, parameter `block` :: `Block(Integer, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Integer is migrated, so a non-block now raises type_error.
   testIntegerToDoP2WithUserObjectImpl =>
     recv := self id: 5
     x0 := self id: 10
     x1 := self id: (ArgRatchetThunk new)
     call := [recv to: x0 do: x1]
-    out := self describeValue: call
-    expected := "ok:UndefinedObject=nil"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Integer `to:by:do:`, parameter `block` :: `Block(Number, Object)`, passed a user object implementing value: must keep returning what it returns today.
+  /// Integer `to:by:do:`, parameter `block` :: `Block(Number, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Integer is migrated, so a non-block now raises type_error.
   testIntegerToByDoP3WithUserObjectImpl =>
     recv := self id: 5
     x0 := self id: 10
@@ -1063,8 +1121,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
         by: x1
         do: x2
     ]
-    out := self describeValue: call
-    expected := "ok:UndefinedObject=nil"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Interval `do:`, parameter `block` :: `Block(Integer, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Interval is on the argument-guard allowlist the regenerated test pins type_error.
@@ -1795,7 +1853,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#runtime_error"
     self assert: out equals: expected
 
-  /// Uuid class `fromString:`, parameter `str` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// Uuid class `fromString:`, parameter `str` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
   testUuidClassFromStringP1WithBinary =>
     recv := self id: Uuid
     x0 := self id: (Binary fromBytes: #(97, 98))
@@ -1804,8 +1862,44 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Result"
     self assert: out equals: expected
 
-  /// Uuid class `isValid:`, parameter `str` :: `String`, passed a Binary: must keep returning what it returns today.
+  /// Uuid class `fromString:`, parameter `str` :: `String | Binary`, passed a String: must keep returning what it returns today.
+  testUuidClassFromStringP1WithString =>
+    recv := self id: Uuid
+    x0 := self id: "ab"
+    call := [recv fromString: x0]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// Uuid class `fromString:`, parameter `str` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  testUuidClassFromStringP1WithBinary2 =>
+    recv := self id: Uuid
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv fromString: x0]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// Uuid class `isValid:`, parameter `str` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
   testUuidClassIsValidP1WithBinary =>
+    recv := self id: Uuid
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv isValid: x0]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Uuid class `isValid:`, parameter `str` :: `String | Binary`, passed a String: must keep returning what it returns today.
+  testUuidClassIsValidP1WithString =>
+    recv := self id: Uuid
+    x0 := self id: "ab"
+    call := [recv isValid: x0]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Uuid class `isValid:`, parameter `str` :: `String | Binary`, passed a Binary: must keep returning what it returns today.
+  testUuidClassIsValidP1WithBinary2 =>
     recv := self id: Uuid
     x0 := self id: (Binary fromBytes: #(97, 98))
     call := [recv isValid: x0]

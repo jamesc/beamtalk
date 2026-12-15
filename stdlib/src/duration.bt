@@ -88,7 +88,7 @@ sealed typed Value subclass: Duration native: beamtalk_duration
   /// (Duration fromString: "PT1H30M") asMinutes     // => 90
   /// (Duration fromString: "PT0.250S") asMilliseconds  // => 250
   /// ```
-  class fromString: str :: String -> Duration => self delegate
+  class fromString: str :: String | Binary -> Duration => self delegate
 
   // ===== Instance Methods — Conversions =====
 
