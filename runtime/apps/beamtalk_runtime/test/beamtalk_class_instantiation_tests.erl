@@ -1366,7 +1366,7 @@ test_module_loaded_with_new_non_atom() ->
 %% A genuine beamtalk_class_metadata miss on the
 %% generic `new` path must fail toward *rejecting* instantiation (an
 %% internal_error), not toward silently treating the class as non-abstract.
-%% No beamtalk_class_metadata:insert/5 call here — 'BtciTrulyUnregistered'
+%% No beamtalk_test_class_row:insert/5 call here — 'BtciTrulyUnregistered'
 %% is never registered, so lookup_is_abstract/1 returns not_found.
 test_generic_new_metadata_miss_rejects() ->
     Result = beamtalk_class_instantiation:handle_new(

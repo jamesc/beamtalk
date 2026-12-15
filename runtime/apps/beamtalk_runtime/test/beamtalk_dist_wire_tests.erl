@@ -228,7 +228,7 @@ Runs ON the peer node (via `rpc:call/4`), installing a delegate-proxy stub
 (`beamtalk_shape_migration_tests:build_delegate_proxy/3`) that overrides
 `ShapeChainCart`'s `'__beamtalk_meta'/0` to report `shape_version = 3` with
 a real two-step `migrateFromV1:`/`migrateFromV2:` chain, by rewriting its
-class-registry module row (`beamtalk_class_metadata:merge_identity/5`) to
+class-registry module row (`beamtalk_test_class_row:merge_identity/5`) to
 the stub. The `migrateFromV1:`/`migrateFromV2:` hooks themselves are real,
 compiled `ShapeChainCart` class methods, untouched by the stub — only the
 meta lookup `resolve_migrations/1` reads is faked, exactly like

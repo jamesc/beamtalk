@@ -187,7 +187,7 @@ it is re-raised rather than swallowed.
 
 A class object whose pid is on another node answers `nil` without a message
 (BT-5192). The walk enumerates this node's classes only (`allClasses` reads the
-node-local members of `beamtalk_classes`), and a class object that crosses a
+live owners of this node's class-metadata rows), and a class object that crosses a
 node is resolved by name on the receiving node (ADR 0126 §5), so a remote class
 pid never belongs to it; calling into a peer's class process would block the
 walk for the call timeout while that peer is silently partitioned.

@@ -66,7 +66,7 @@ handle_scope_not_a_string_returns_error_test() ->
 %% handle/4 — success paths
 %%
 %% These do not require a populated class registry: when the pg group
-%% `beamtalk_classes` is empty (as in a stripped EUnit harness),
+%% the class enumeration is empty (as in a stripped EUnit harness),
 %% `beamtalk_runtime_api:all_classes/0` returns []. The op must still
 %% succeed and emit `value.classes = []` — that "no classes loaded"
 %% answer is what the LSP consumer relies on for the "empty workspace

@@ -10,9 +10,8 @@ The node-local `pg` scope for the runtime's own process groups (BT-5729).
 
 `pg` synchronises a scope with the scope of the **same name** on every
 connected node: at connect each side sends the other its whole membership, and
-every later join and leave is broadcast. The runtime's class group
-(`beamtalk_classes`) and spawn-family supervisor-instance group
-(`beamtalk_supervisor_instances`) are read node-locally only (BT-5192), so in
+every later join and leave is broadcast. The runtime's spawn-family supervisor-instance group
+(`beamtalk_supervisor_instances`) is read node-locally only (BT-5192), so in
 `pg`'s default scope that replication bought nothing and cost
 O(classes × peers) memory and connect-time sync on every node.
 

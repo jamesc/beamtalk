@@ -101,6 +101,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     publish/3,
     delete_if_owner/2,
     lookup_owner/1,
+    owners/0,
     lookup_module/1,
     lookup_methods/1,
     lookup_superclass/1,
@@ -653,6 +654,28 @@ lookup_owner(Name) ->
     end.
 
 -doc """
+Every class this node runs, as `{Name, Pid}`: the rows whose owner (the class
+process that published it) is alive. This is the one answer to "which classes
+are loaded and who runs them": `beamtalk_class_registry:all_classes/0` and
+`loaded_class_entries/0` read it, so there is no separate membership list to
+keep in step with the row. A row whose owner crashed (its row is kept for
+recovery) is skipped by liveness, a cheap local `is_process_alive/1`, never a
+message.
+""".
+-spec owners() -> [{class_name(), pid()}].
+owners() ->
+    Head = erlang:make_tuple(record_info(size, class_metadata), '_', [
+        {1, class_metadata},
+        {#class_metadata.name, '$1'},
+        {#class_metadata.owner, '$2'}
+    ]),
+    try ets:select(?TABLE, [{Head, [{is_pid, '$2'}], [{{'$1', '$2'}}]}]) of
+        Rows -> [{Name, Pid} || {Name, Pid} <- Rows, node(Pid) =:= node(), is_process_alive(Pid)]
+    catch
+        error:badarg -> []
+    end.
+
+-doc """
 BT-4794 / BT-4808: remove `Name`'s metadata row and its dependents only while
 they still belong to `Owner`, the (dead) class process seen by the caller's
 re-check.
@@ -688,7 +711,7 @@ delete_if_owner(Name, Owner) when is_pid(Owner) ->
         end,
     case Claimed of
         true ->
-            %% The row is already gone; drop what Owner hung off it (the same
+            %% The claim removed the row; drop what Owner hung off it (the
             %% same steps as a removal that finds the row, then its tail).
             drop_dependents(Name, Owner),
             finish_removal(Name, OldSuperclass, Owner),
@@ -724,7 +747,7 @@ drop_dependents(Name, Owner) ->
 
 %% The row of `Name` is gone: drop its subclass edge (the one `Owner` wrote, or
 %% any), then its derived flags.
--spec finish_removal(class_name(), superclass() | undefined, owner_scope()) -> ok.
+-spec finish_removal(class_name(), superclass() | undefined, pid()) -> ok.
 finish_removal(Name, OldSuperclass, Owner) ->
     case OldSuperclass of
         undefined -> ok;
@@ -858,7 +881,7 @@ lookup_method_records(Name, Side) ->
         error:badarg -> #{}
     end.
 
--spec drop_method_records(class_name(), owner_scope()) -> ok.
+-spec drop_method_records(class_name(), pid()) -> ok.
 drop_method_records(Name, Owner) ->
     try
         ets:match_delete(?METHOD_RECORDS, {{Name, '_', '_'}, '_', Owner}),
@@ -1532,7 +1555,7 @@ drop_class_method_funs_except(Name, Keep) ->
         error:badarg -> ok
     end.
 
--spec drop_class_method_funs(class_name(), owner_scope()) -> ok.
+-spec drop_class_method_funs(class_name(), pid()) -> ok.
 drop_class_method_funs(Name, Owner) ->
     case ets:info(?FUN_TABLE) of
         undefined ->

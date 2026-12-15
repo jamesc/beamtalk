@@ -7,7 +7,7 @@
 -moduledoc """
 Pins what `beamtalk_object_class` publishes about a class: the
 `beamtalk_class_metadata` writes (`put_reflection`, `put_flags`,
-`put_method_records`, `put_class_doc`, and since BT-5938 the single whole-row
+`put_class_doc`, and since BT-5938 the single whole-row
 `publish_update`, which the hot patch now uses instead of the four per-field
 writers, so the traces assert those four are no longer called) and the
 notification to the compiler server, in call order.
@@ -23,7 +23,7 @@ first two phases are unchanged.
 -include_lib("eunit/include/eunit.hrl").
 
 -define(WATCHED, [
-    put_reflection, put_flags, put_method_records, put_class_doc, publish_update
+    put_reflection, put_flags, put_class_doc, publish_update
 ]).
 
 setup() ->

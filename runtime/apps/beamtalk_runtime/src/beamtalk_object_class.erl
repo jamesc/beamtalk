@@ -19,7 +19,8 @@ Method lookup walks the class chain directly via has_method/2 + superclass/1.
 ## Registration
 
 Classes register via Erlang's built-in registry (beamtalk_class_Counter)
-and join the `beamtalk_classes` pg group for enumeration.
+and are enumerated through the owner of their metadata row
+(`beamtalk_class_metadata:owners/0`).
 """.
 
 -include("beamtalk.hrl").
@@ -722,14 +723,13 @@ init({ClassName, ClassInfo}) ->
     IsAbstract = State#class_state.is_abstract,
     InstanceMethods = State#class_state.instance_methods,
     %% BT-5908: the class's whole metadata row lands in one insert, *before* the
-    %% class joins the registry's name indexes, so nothing that finds the class
-    %% by pid, pg group or loaded-class index can see it without a row. (The
+    %% class is enumerated (the row's owner is the enumeration), so nothing that
+    %% finds the class by pid or by enumeration can see it without a row. (The
     %% gen_server's own registered name exists from before `init/1`; a reader
     %% that resolves it early gets `not_found` from the row lookups, the same as
     %% for a class that does not exist yet, and falls back to a call that waits
     %% for `init/1` to return.)
     publish_init_identity(ClassName, Module, Superclass, IsAbstract, InstanceMethods, State, Meta),
-    ok = join_class_registry(),
     register_class_indexes(ClassName, Meta),
     publish_init_state(State, ClassInfo, Meta),
     ok = beamtalk_class_metadata:put_is_constructible(
@@ -743,14 +743,8 @@ ensure_registry_tables() ->
     beamtalk_class_registry:ensure_pg_started(),
     beamtalk_class_metadata:new(),
     beamtalk_class_registry:ensure_pid_table(),
-    beamtalk_class_registry:ensure_loaded_classes_table(),
     beamtalk_class_registry:ensure_backing_module_index_table(),
     ok.
-
-%% Join the class pg group, once the class's row is published.
--spec join_class_registry() -> ok.
-join_class_registry() ->
-    ok = beamtalk_local_pg:join(beamtalk_classes, self()).
 
 %% The class's `__beamtalk_meta/0` map, preferring the one the compiler baked into
 %% `ClassInfo` (shared by init/1 and apply_class_info/2).
@@ -876,11 +870,6 @@ register_class_indexes(ClassName, Meta) ->
     %% This entry survives process death, allowing class_send to identify
     %% which class a dead pid belonged to and attempt auto-restart.
     beamtalk_class_registry:record_class_pid(self(), ClassName),
-    %% Record this class in the fast loaded-class name index so the
-    %% ADR 0087 xref miss-policy can compute the loaded-class set with one ETS
-    %% read instead of an O(loaded-classes) gen_server walk. Mirrors the
-    %% pg:join above and the forget_loaded_class in terminate/1.
-    beamtalk_class_registry:record_loaded_class(ClassName, self()),
     %% Record this class's native backing module (ADR 0056), if any,
     %% in the reverse index so the LiveView "Callers" op on a native module
     %% resolves its delegating classes in O(1) instead of scanning every
@@ -1115,11 +1104,9 @@ call_rename_class(
             %% object taken before both recovers to this class, and none is
             %% left naming `OldName` for a later, unrelated class of that name.
             beamtalk_class_registry:rename_class_pids(OldName, NewName),
-            beamtalk_class_registry:record_loaded_class(NewName, self()),
             %% BT-4808: only this class's own row and dependents; a class that
             %% registered `OldName` since the unregister keeps its own.
             _ = beamtalk_class_metadata:delete_if_owner(OldName, self()),
-            _ = beamtalk_class_registry:forget_loaded_class(OldName, self()),
             beamtalk_class_monitor:unwatch(OldName),
             beamtalk_class_monitor:watch(NewName, self()),
             {reply, ok, State#class_state{name = NewName}};

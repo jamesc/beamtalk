@@ -668,7 +668,7 @@ impl ClassHierarchy {
     /// BT-4316 static call key `{Module, new, Tag}` (BT-4409), installed only
     /// while the class's published `direct_constructors` still lists `new`.
     /// Reloading the class as `abstract` publishes `[]`, which erases the key
-    /// (`beamtalk_class_metadata:put_direct_constructors/2`), so the next
+    /// (`beamtalk_class_metadata:publish/3`), so the next
     /// send takes `class_send` and gets the `gen_server` `{new, _}` abstract
     /// rejection without recompiling the caller. The callee cannot reject it
     /// itself, because a Value subclass's generated `new/0` chains through
