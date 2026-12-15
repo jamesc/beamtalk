@@ -35,15 +35,15 @@
 
 // Access exception kind from caught error
 [42 noSuchMethod] on: Exception do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 // Access exception class from does_not_understand
 [42 noSuchMethod] on: Exception do: [:e | e errorClass]
-// => Integer
+// => #Integer
 
 // Access exception selector from does_not_understand
 [42 noSuchMethod] on: Exception do: [:e | e selector]
-// => noSuchMethod
+// => #noSuchMethod
 
 // Exception printString returns formatted error as a single string
 [42 noSuchMethod] on: Exception do: [:e | e printString]
@@ -126,10 +126,10 @@
 
 // Exception hierarchy field access — kind preserved through hierarchy
 [42 noSuchMethod] on: RuntimeError do: [:e | e kind]
-// => does_not_understand
+// => #does_not_understand
 
 [#(1, 2, 3) at: "hello"] on: TypeError do: [:e | e kind]
-// => type_error
+// => #type_error
 
 // on: InstantiationError do: catches instantiation_error kinds
 [Integer new] on: InstantiationError do: [:e | "caught instantiation"]

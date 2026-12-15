@@ -462,10 +462,62 @@ valid_class_object({?BT_CLASS_OBJECT_TAG, _, Pid}) when is_pid(Pid) ->
 valid_class_object(_) ->
     false.
 
+%% BT-6247: the source literal for symbol `Name` — bare (`#foo`, `#at:put:`,
+%% `#+`) when the lexer reads that spelling back as the same one symbol token,
+%% otherwise quoted with `'` doubled (`#'foo bar'`). The rule is checked against
+%% the lexer by the shared fixture `symbol_spelling_conformance.json`, asserted
+%% from `beamtalk_primitive_tests` and from the Rust lexer tests.
+-spec symbol_literal(binary()) -> binary().
+symbol_literal(Name) ->
+    case symbol_reads_back_bare(Name) of
+        true -> <<"#", Name/binary>>;
+        false -> <<"#'", (binary:replace(Name, <<"'">>, <<"''">>, [global]))/binary, "'">>
+    end.
+
+-spec symbol_reads_back_bare(binary()) -> boolean().
+symbol_reads_back_bare(<<C, _/binary>> = Name) when
+    (C >= $a andalso C =< $z); (C >= $A andalso C =< $Z); C =:= $_
+->
+    sym_ident(Name);
+symbol_reads_back_bare(<<>>) ->
+    false;
+symbol_reads_back_bare(Name) ->
+    %% Binary-operator symbol: every character is a binary-selector character.
+    lists:all(fun(C) -> lists:member(C, "+-*/<>=~%&?,\\") end, binary_to_list(Name)).
+
+%% identifier, then an optional keyword tail: `foo`, `foo:`, `at:put:`, `a:b`.
+sym_ident(Bin) ->
+    sym_after_ident(sym_skip_ident(Bin)).
+
+sym_skip_ident(<<C, Rest/binary>>) when
+    (C >= $a andalso C =< $z);
+    (C >= $A andalso C =< $Z);
+    (C >= $0 andalso C =< $9);
+    C =:= $_
+->
+    sym_skip_ident(Rest);
+sym_skip_ident(Rest) ->
+    Rest.
+
+sym_after_ident(<<>>) -> true;
+sym_after_ident(<<$:, Rest/binary>>) -> sym_keyword_tail(Rest);
+sym_after_ident(_) -> false.
+
+sym_keyword_tail(<<>>) ->
+    true;
+sym_keyword_tail(<<C, _/binary>> = Bin) when
+    (C >= $a andalso C =< $z); (C >= $A andalso C =< $Z); C =:= $_
+->
+    sym_after_ident(sym_skip_ident(Bin));
+sym_keyword_tail(_) ->
+    false.
+
 -doc """
 Return the printString representation of any value.
 
-Strings are quoted (developer representation), symbols use the `#` prefix.
+Strings are quoted (developer representation), symbols use the `#` prefix and
+are quoted (`#'foo bar'`) when the bare spelling would not read back as the
+same symbol, so the display pastes back as a literal (BT-6247).
 """.
 -spec print_string(term()) -> binary().
 print_string(X) when is_integer(X) -> erlang:integer_to_binary(X);
@@ -495,7 +547,7 @@ print_string(false) ->
 print_string(nil) ->
     <<"nil">>;
 print_string(X) when is_atom(X) ->
-    iolist_to_binary([<<"#">>, erlang:atom_to_binary(X, utf8)]);
+    symbol_literal(erlang:atom_to_binary(X, utf8));
 print_string(X) when is_list(X) ->
     iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [print_string(E) || E <- X]), <<")">>]);
 print_string({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->

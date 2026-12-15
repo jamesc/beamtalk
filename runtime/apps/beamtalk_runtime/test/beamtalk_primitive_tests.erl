@@ -2011,3 +2011,35 @@ power_negative_base_integral_exponent_test() ->
 
 power_non_number_test() ->
     ?assertBtError(type_error, beamtalk_primitive:power(2, <<"a">>)).
+
+%%% ============================================================================
+%%% BT-6247: a Symbol that needs quoting prints as a source literal
+%%% ============================================================================
+
+print_string_quoted_symbol_test() ->
+    ?assertEqual(<<"#'foo bar'">>, beamtalk_primitive:print_string('foo bar')),
+    ?assertEqual(<<"#'it''s'">>, beamtalk_primitive:print_string('it\'s')),
+    ?assertEqual(<<"#foo">>, beamtalk_primitive:print_string(foo)),
+    ?assertEqual(<<"#at:put:">>, beamtalk_primitive:print_string('at:put:')).
+
+%% The Rust lexer asserts the same file (`symbol_spelling_conformance` in
+%% `beamtalk-core`'s lexer tests), so the quoting rule cannot drift from it.
+print_string_symbol_matches_shared_fixture_test() ->
+    Cases = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "symbol_spelling_conformance.json"
+    ]),
+    ?assert(length(Cases) > 0),
+    lists:foreach(
+        fun(#{<<"name">> := Name, <<"spelling">> := Spelling}) ->
+            ?assertEqual(
+                Spelling,
+                beamtalk_primitive:print_string(binary_to_atom(Name, utf8))
+            )
+        end,
+        Cases
+    ).

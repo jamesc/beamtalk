@@ -341,7 +341,7 @@ impl ReplResponse {
     /// `#("stdlib")` is `["stdlib"]` again. An element that is not printed
     /// (a raw name, a number) is left as it is. Every non-List value answers
     /// [`value_string`](Self::value_string); a top-level Symbol (`#foo`,
-    /// BT-6228) answers its raw name.
+    /// BT-6228; `#'foo bar'`, BT-6247) answers its raw name.
     #[must_use]
     pub fn value_json_string(&self) -> String {
         match &self.value {
@@ -349,7 +349,7 @@ impl ReplResponse {
             // BT-6228: a top-level Symbol arrives as `#foo`; a JSON-document
             // tool wants the raw name.
             Some(serde_json::Value::String(s)) if self.value_type.as_deref() == Some("symbol") => {
-                s.strip_prefix('#').unwrap_or(s).to_string()
+                unquote_symbol_name(s.strip_prefix('#').unwrap_or(s))
             }
             _ => self.value_string(),
         }
@@ -371,6 +371,16 @@ impl ReplResponse {
             ),
             _ => self.value_string(),
         }
+    }
+}
+
+/// The raw name of a Symbol literal's text after its `#` (BT-6247):
+/// `foo` stays `foo`; the quoted spelling `'foo bar'` (with `''` for a quote)
+/// becomes `foo bar`.
+fn unquote_symbol_name(name: &str) -> String {
+    match name.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')) {
+        Some(inner) => inner.replace("''", "'"),
+        None => name.to_string(),
     }
 }
 
@@ -425,7 +435,7 @@ fn unprint_string(s: &str) -> String {
         && !name.starts_with('(')
         && !name.starts_with('{')
     {
-        name.to_string()
+        unquote_symbol_name(name)
     } else {
         s.to_string()
     }
@@ -1074,6 +1084,23 @@ mod tests {
         let resp: ReplResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.display_value(), "#foo");
         assert_eq!(resp.value_json_string(), "foo");
+    }
+
+    #[test]
+    fn quoted_symbol_displays_quoted_and_json_string_is_raw_bt_6247() {
+        let json = r##"{"id":"m","value":"#'foo bar'","value_type":"symbol","status":["done"]}"##;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        // The display is the source literal; the JSON-document path is the name.
+        assert_eq!(resp.display_value(), "#'foo bar'");
+        assert_eq!(resp.value_json_string(), "foo bar");
+        let json = r##"{"id":"m","value":"#'it''s'","value_type":"symbol","status":["done"]}"##;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.display_value(), "#'it''s'");
+        assert_eq!(resp.value_json_string(), "it's");
+        // A Symbol inside a List unprints the same way.
+        let json = r##"{"id":"m","value":["#'foo bar'","#foo"],"status":["done"]}"##;
+        let resp: ReplResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.value_json_string(), r#"["foo bar","foo"]"#);
     }
 
     #[test]

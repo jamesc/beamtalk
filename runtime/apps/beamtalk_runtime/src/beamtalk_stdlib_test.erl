@@ -255,7 +255,9 @@ format_result(false) ->
 format_result(nil) ->
     <<"nil">>;
 format_result(V) when is_atom(V) ->
-    atom_to_binary(V, utf8);
+    %% BT-6247: a Symbol result displays exactly as at the REPL (`#foo`,
+    %% `#'foo bar'`); `true`/`false`/`nil` are matched above.
+    beamtalk_repl_json:term_to_json(V);
 format_result(V) when is_binary(V) ->
     V;
 format_result({beamtalk_string, Bin}) when is_binary(Bin) ->
