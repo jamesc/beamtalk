@@ -1271,7 +1271,7 @@ mod tests {
                 "Dictionary",
                 "merge:",
                 &["Other"],
-                "call 'maps':'merge'(Self, Other)",
+                "call 'beamtalk_map':'merge'(Self, Other)",
             ),
             (
                 "test_dictionary_do_with_key",

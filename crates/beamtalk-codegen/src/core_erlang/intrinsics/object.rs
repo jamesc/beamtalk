@@ -153,11 +153,14 @@ impl CoreErlangGenerator {
             Some(WellKnownSelector::PerformWithArgs) => {
                 debug_assert_eq!(arguments.len(), 2);
                 // Hoist open-scope receiver + args (e.g. class method self-sends).
-                // ADR 0160 §2a: `perform:withArguments:` is declared on `Object`
-                // (a sealed override of `ProtoObject`'s, which a `ProtoObject`-only
-                // receiver such as `Erlang` reaches). Both declare the same
-                // parameter names, pinned by a test, so either path words the
-                // error alike. A symbol literal selector is statically a `Symbol`.
+                // ADR 0160 §2a: the check is keyed on `Object`'s declaration of
+                // `perform:withArguments:` for every receiver, including a
+                // `ProtoObject`-only one such as `Erlang` (a sealed `Object`
+                // method overrides `ProtoObject`'s, which that receiver would
+                // otherwise reach). Both declare the same parameter names and
+                // types, pinned by a test, so the error reads alike whichever
+                // declaration a path reads. A symbol literal selector is
+                // statically a `Symbol`.
                 let checked: Vec<usize> = [0, 1]
                     .into_iter()
                     .filter(|&i| i != 0 || !is_symbol_literal(&arguments[0]))
@@ -936,13 +939,15 @@ impl CoreErlangGenerator {
         // ADR 0160 §2a: `error:` is an `Object` method; its message is checked
         // in the arm that raises (a class object that answers `error:` itself
         // receives the send and its own callee check instead).
-        let raise_doc = self.with_call_site_arg_checks(
-            "Object",
-            "error:",
-            Some(&recv_var),
-            &[(0, &msg_var)],
-            raise_doc,
-        );
+        // A string literal or an interpolation is statically a `String`, so its
+        // check would be a no-op.
+        let checked: &[(usize, &str)] = if is_string_expression(&arguments[0]) {
+            &[]
+        } else {
+            &[(0, &msg_var)]
+        };
+        let raise_doc =
+            self.with_call_site_arg_checks("Object", "error:", Some(&recv_var), checked, raise_doc);
         // Possibly a class object: one whose class side understands `error:`
         // receives the send; anything else (an instance, or a class object
         // without a class-side `error:`) raises in place, exactly as the
@@ -1414,19 +1419,10 @@ impl CoreErlangGenerator {
             leaf::var(error_hint),
             ") end end",
         ];
-        // ADR 0160 §2a: `fieldAt:` is an `Object` method; its name is checked
-        // once both operands are bound, before the receiver is classified.
-        // A `#name` literal is statically a `Symbol`.
-        let checked: &[(usize, &str)] = if is_symbol_literal(&arguments[0]) {
-            &[]
-        } else {
-            &[(0, name_check_var.as_str())]
-        };
-        let reflected = self.with_call_site_arg_checks(
-            "Object",
+        let reflected = self.with_field_name_check(
             "fieldAt:",
-            Some(&receiver_check_var),
-            checked,
+            &arguments[0],
+            (&receiver_check_var, &name_check_var),
             reflected,
         );
         let call_doc = docvec![
@@ -1442,6 +1438,53 @@ impl CoreErlangGenerator {
             reflected,
         ];
         Ok(Some(seq.close(self, call_doc, "FAtRes")))
+    }
+
+    /// ADR 0160 §2a: `fieldAt:` and `fieldAt:put:` are `Object` methods lowered
+    /// at the call site, so the `name` check (parameter 0) wraps the reflected
+    /// `case` once both operands are bound, before the receiver is classified
+    /// (BT-6211 for `fieldAt:put:`; its `value` is `Object` and has no check).
+    /// A `#name` literal is statically a `Symbol`. `vars` are the variables the
+    /// receiver and the name are bound to.
+    fn with_field_name_check(
+        &self,
+        selector: &str,
+        name: &Expression,
+        (receiver_var, name_var): (&str, &str),
+        reflected: Document<'static>,
+    ) -> Document<'static> {
+        let checked: &[(usize, &str)] = if is_symbol_literal(name) {
+            &[]
+        } else {
+            &[(0, name_var)]
+        };
+        self.with_call_site_arg_checks("Object", selector, Some(receiver_var), checked, reflected)
+    }
+
+    /// `fieldAt:put:` on an actor's own `self`: delegates to
+    /// `beamtalk_primitive:send(State, 'fieldAt:put:', ...)` (see the caller).
+    fn self_field_at_put_doc(&mut self, arguments: &[Expression]) -> Result<Document<'static>> {
+        let name_var = self.fresh_var("Name");
+        let value_var = self.fresh_var("Value");
+        let name_code = self.expression_doc(&arguments[0])?;
+        let value_code = self.expression_doc(&arguments[1])?;
+        Ok(docvec![
+            "let ",
+            leaf::var(name_var.clone()),
+            " = ",
+            name_code,
+            " in let ",
+            leaf::var(value_var.clone()),
+            " = ",
+            value_code,
+            " in call 'beamtalk_primitive':'send'(",
+            leaf::var(self.current_state_var()),
+            ", 'fieldAt:put:', [",
+            leaf::var(name_var),
+            ", ",
+            leaf::var(value_var),
+            "])",
+        ])
     }
 
     /// `fieldAt:put:` — write an instance variable by name.
@@ -1474,28 +1517,7 @@ impl CoreErlangGenerator {
             && !self.in_class_method()
             && self.lookup_var("self").is_none()
         {
-            let name_var = self.fresh_var("Name");
-            let value_var = self.fresh_var("Value");
-            let name_code = self.expression_doc(&arguments[0])?;
-            let value_code = self.expression_doc(&arguments[1])?;
-            let doc = docvec![
-                "let ",
-                leaf::var(name_var.clone()),
-                " = ",
-                name_code,
-                " in let ",
-                leaf::var(value_var.clone()),
-                " = ",
-                value_code,
-                " in call 'beamtalk_primitive':'send'(",
-                leaf::var(self.current_state_var()),
-                ", 'fieldAt:put:', [",
-                leaf::var(name_var),
-                ", ",
-                leaf::var(value_var),
-                "])",
-            ];
-            return Ok(Some(doc));
+            return Ok(Some(self.self_field_at_put_doc(arguments)?));
         }
 
         // Hoist open-scope receiver + name + value (e.g. class method self-sends).
@@ -1522,20 +1544,9 @@ impl CoreErlangGenerator {
             "fieldAt:put:",
             vec![leaf::var(name_var.clone()), leaf::var(value_var.clone())],
         );
-        let call_doc = docvec![
-            "let ",
-            leaf::var(receiver_var.clone()),
-            " = ",
-            recv_doc,
-            " in let ",
-            leaf::var(name_var.clone()),
-            " = ",
-            name_doc,
-            " in let ",
-            leaf::var(value_var.clone()),
-            " = ",
-            value_doc,
-            " in case ",
+        let (receiver_check_var, name_check_var) = (receiver_var.clone(), name_var.clone());
+        let reflected = docvec![
+            "case ",
             object_reference_test_doc(&receiver_var),
             " of ",
             "<'true'> when 'true' -> ",
@@ -1559,6 +1570,28 @@ impl CoreErlangGenerator {
             "call 'beamtalk_error':'raise'(",
             leaf::var(error_hint),
             ") end",
+        ];
+        let reflected = self.with_field_name_check(
+            "fieldAt:put:",
+            &arguments[0],
+            (&receiver_check_var, &name_check_var),
+            reflected,
+        );
+        let call_doc = docvec![
+            "let ",
+            leaf::var(receiver_check_var),
+            " = ",
+            recv_doc,
+            " in let ",
+            leaf::var(name_check_var),
+            " = ",
+            name_doc,
+            " in let ",
+            leaf::var(value_var),
+            " = ",
+            value_doc,
+            " in ",
+            reflected,
         ];
         Ok(Some(seq.close(self, call_doc, "FAtPutRes")))
     }
@@ -1702,6 +1735,16 @@ fn is_symbol_literal(expr: &Expression) -> bool {
     matches!(
         expr,
         Expression::Literal(beamtalk_core::ast::Literal::Symbol(_), _)
+    )
+}
+
+/// A string literal or an interpolated string: statically a `String`, so a
+/// call-site check of a `String` parameter would be a no-op.
+fn is_string_expression(expr: &Expression) -> bool {
+    matches!(
+        expr,
+        Expression::Literal(beamtalk_core::ast::Literal::String(_), _)
+            | Expression::StringInterpolation { .. }
     )
 }
 

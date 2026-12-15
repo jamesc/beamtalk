@@ -32,8 +32,6 @@ run that those helpers scan strictly.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
--define(ARG_HINT, <<"Argument must be a Set">>).
-
 -export([
     new/0,
     from_list/1,
@@ -110,10 +108,8 @@ union(
     #{?BT_CLASS_TAG_KEY := 'Set', elements := E2}
 ) ->
     #{?BT_CLASS_TAG_KEY => 'Set', elements => beamtalk_list:unique(E1 ++ E2)};
-union(#{?BT_CLASS_TAG_KEY := 'Set'}, _Other) ->
-    beamtalk_error:raise_type_error('Set', 'union:', ?ARG_HINT);
-union(_, _) ->
-    beamtalk_error:raise_type_error('Set', 'union:', ?ARG_HINT).
+union(_, Other) ->
+    bad_set_argument('union:', Other).
 
 -doc "Return the intersection of two Sets.".
 -spec intersection(map(), map()) -> map().
@@ -122,10 +118,8 @@ intersection(
     #{?BT_CLASS_TAG_KEY := 'Set', elements := E2}
 ) ->
     #{?BT_CLASS_TAG_KEY => 'Set', elements => strict_intersection(E1, E2)};
-intersection(#{?BT_CLASS_TAG_KEY := 'Set'}, _Other) ->
-    beamtalk_error:raise_type_error('Set', 'intersection:', ?ARG_HINT);
-intersection(_, _) ->
-    beamtalk_error:raise_type_error('Set', 'intersection:', ?ARG_HINT).
+intersection(_, Other) ->
+    bad_set_argument('intersection:', Other).
 
 -doc "Return the difference of two Sets (elements in self but not other).".
 -spec difference(map(), map()) -> map().
@@ -134,10 +128,8 @@ difference(
     #{?BT_CLASS_TAG_KEY := 'Set', elements := E2}
 ) ->
     #{?BT_CLASS_TAG_KEY => 'Set', elements => strict_difference(E1, E2)};
-difference(#{?BT_CLASS_TAG_KEY := 'Set'}, _Other) ->
-    beamtalk_error:raise_type_error('Set', 'difference:', ?ARG_HINT);
-difference(_, _) ->
-    beamtalk_error:raise_type_error('Set', 'difference:', ?ARG_HINT).
+difference(_, Other) ->
+    bad_set_argument('difference:', Other).
 
 %%% ============================================================================
 %%% Predicates
@@ -150,10 +142,8 @@ is_subset_of(
     #{?BT_CLASS_TAG_KEY := 'Set', elements := E2}
 ) ->
     strict_is_subset(E1, E2);
-is_subset_of(#{?BT_CLASS_TAG_KEY := 'Set'}, _Other) ->
-    beamtalk_error:raise_type_error('Set', 'isSubsetOf:', ?ARG_HINT);
-is_subset_of(_, _) ->
-    beamtalk_error:raise_type_error('Set', 'isSubsetOf:', ?ARG_HINT).
+is_subset_of(_, Other) ->
+    bad_set_argument('isSubsetOf:', Other).
 
 %%% ============================================================================
 %%% Conversion
@@ -175,6 +165,18 @@ do(#{?BT_CLASS_TAG_KEY := 'Set', elements := Elements}, Block) when is_function(
     nil;
 do(#{?BT_CLASS_TAG_KEY := 'Set'}, _Block) ->
     beamtalk_error:raise_type_error('Set', 'do:', <<"Block must be a unary function">>).
+
+%%% ============================================================================
+%%% Argument errors
+%%% ============================================================================
+
+%% The one wording (ADR 0160 decision 4): a parameter declared `Set` gets no
+%% generated check (a tagged map has no entry in the v1 table, decision 3), so
+%% these four set-algebra selectors raise it by hand, naming the selector the
+%% user called.
+-spec bad_set_argument(atom(), term()) -> no_return().
+bad_set_argument(Selector, Other) ->
+    beamtalk_error:raise_arg_type('Set', Selector, 1, other, 'Set', Other).
 
 %%% ============================================================================
 %%% Internal Helpers

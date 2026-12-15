@@ -323,6 +323,40 @@ is_subset_of_type_error_test() ->
     Set = beamtalk_set:from_list([1, 2]),
     ?assertBtError(type_error, 'Set', 'isSubsetOf:', beamtalk_set:is_subset_of(Set, 42)).
 
+%% BT-6211 (ADR 0160 decision 4): the one wording, naming the selector the user called.
+set_algebra_type_error_wording_test_() ->
+    Set = beamtalk_set:from_list([1, 2]),
+    [
+        {atom_to_list(Selector), fun() ->
+            Message = iolist_to_binary(
+                io_lib:format("Argument 1 of '~ts' on Set expects Set, got Integer", [Selector])
+            ),
+            ?assertError(
+                #{
+                    error := #beamtalk_error{
+                        kind = type_error,
+                        class = 'Set',
+                        selector = Selector,
+                        message = {beamtalk_string, Message},
+                        details = #{
+                            argument := 1,
+                            parameter := other,
+                            expected := 'Set',
+                            actual := 'Integer'
+                        }
+                    }
+                },
+                Op(Set, 42)
+            )
+        end}
+     || {Selector, Op} <- [
+            {'union:', fun beamtalk_set:union/2},
+            {'intersection:', fun beamtalk_set:intersection/2},
+            {'difference:', fun beamtalk_set:difference/2},
+            {'isSubsetOf:', fun beamtalk_set:is_subset_of/2}
+        ]
+    ].
+
 do_type_error_test() ->
     Set = beamtalk_set:from_list([1]),
     ?assertBtError(type_error, 'Set', 'do:', beamtalk_set:do(Set, not_a_function)).

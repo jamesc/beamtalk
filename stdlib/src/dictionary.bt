@@ -132,7 +132,9 @@ sealed typed Collection(V) subclass: Dictionary(K, V)
   /// ```beamtalk
   /// #{#a => 1} merge: #{#b => 2}               // => #{#a => 1, #b => 2}
   /// ```
-  merge: other :: Dictionary(K, V) -> Dictionary(K, V) => @primitive
+  /// unchecked(other): the declared `Dictionary(K, V)` is narrower than the contract: a `Value` instance (a tagged map) has always been accepted (ADR 0160 decision 3), which the `Dictionary` guard would reject. `beamtalk_map:merge/2` accepts any map and raises the `type_error` for `merge:` for anything else.
+  merge: other :: Dictionary(K, V) -> Dictionary(K, V) @unchecked(other) =>
+    @primitive
 
   /// Test if the dictionary contains the given value.
   ///

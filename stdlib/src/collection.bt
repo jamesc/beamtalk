@@ -29,7 +29,17 @@ abstract typed Value subclass: Collection(E)
   /// List withAll: #(1, 2, 3)         // => #(1, 2, 3)
   /// Array withAll: #(1, 2, 3)        // => #[1, 2, 3]
   /// ```
-  class withAll: list :: List(E) -> Self => list
+  /// unchecked(list): the declared `List(E)` is narrower than the contract: this default has always answered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard would reject. The body checks for a `Collection` by hand, in the one wording, so `Collection withAll: 42` raises.
+  class withAll: list :: List(E) -> Self @unchecked(list) =>
+    list match: [
+      collection :: Collection -> list;
+      other :: Object -> (self
+        rejectArgument: list
+        selector: #withAll:
+        position: 1
+        parameter: #list
+        expected: #Collection)
+    ]
 
   // === Abstract protocol (subclasses must implement) ===
 
@@ -324,10 +334,18 @@ abstract typed Value subclass: Collection(E)
   /// ```beamtalk
   /// #(1, 2) detect: [:x | x > 5] ifNone: [0]  // => 0
   /// ```
-  /// unchecked(noneBlock): conditionally evaluated, so it stays accepted until BT-6211 settles the exemption (ADR 0160 decision 9)
+  /// unchecked(noneBlock): evaluated only when nothing matches, so `#(1, 2) detect: [...] ifNone: 42` keeps answering the match (ADR 0160 Rule 2, decision 9). A non-block that is evaluated raises the `type_error` for `detect:ifNone:`.
   detect: block :: Block(E, Boolean) ifNone: noneBlock :: Block(T) -> E | T @unchecked(noneBlock) =>
     self do: [:each | (block value: each) ifTrue: [^each]]
-    noneBlock value
+    noneBlock match: [
+      b :: Block -> b value;
+      other :: Object -> (self
+        rejectArgument: noneBlock
+        selector: #detect:ifNone:
+        position: 2
+        parameter: #noneBlock
+        expected: #Block)
+    ]
 
   /// Test if any element satisfies `block`.
   ///

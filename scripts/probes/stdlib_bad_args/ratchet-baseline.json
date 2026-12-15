@@ -3,32 +3,32 @@
  "rejected": [],
  "valid": {
   "Array class>>new: #0 on Array ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array class>>new: #0 on Array ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array class>>new: #0 on Array ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array class>>withAll: #0 on Array ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array class>>withAll: #0 on Array ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array class>>withAll: #0 on Array ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -73,9 +73,9 @@
    "status": "ok"
   },
   "Bag>>do: #0 on Bag withAll: #(1, 2) ~ user object implementing value": {
-   "class": "UndefinedObject",
-   "display": "nil",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Binary class>>deserialize: #0 on Binary ~ Binary": {
    "form": "other",
@@ -188,18 +188,18 @@
    "status": "ok"
   },
   "Block>>valueWithArguments: #0 on [1] ~ Array": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Block>>valueWithArguments: #0 on [1] ~ Interval": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Block>>valueWithArguments: #0 on [1] ~ Set": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Block>>whileFalse: #0 on [1] ~ user object implementing value": {
@@ -218,14 +218,14 @@
    "status": "ok"
   },
   "Boolean>>and: #0 on true ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>ifFalse: #0 on false ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>ifFalse: #0 on true ~ user object implementing value": {
    "class": "True",
@@ -233,9 +233,9 @@
    "status": "ok"
   },
   "Boolean>>ifFalse:ifTrue: #0 on false ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>ifFalse:ifTrue: #0 on true ~ user object implementing value": {
    "class": "Integer",
@@ -248,9 +248,9 @@
    "status": "ok"
   },
   "Boolean>>ifFalse:ifTrue: #1 on true ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>ifTrue: #0 on false ~ user object implementing value": {
    "class": "False",
@@ -258,9 +258,9 @@
    "status": "ok"
   },
   "Boolean>>ifTrue: #0 on true ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>ifTrue:ifFalse: #0 on false ~ user object implementing value": {
    "class": "Integer",
@@ -268,14 +268,14 @@
    "status": "ok"
   },
   "Boolean>>ifTrue:ifFalse: #0 on true ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>ifTrue:ifFalse: #1 on false ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>ifTrue:ifFalse: #1 on true ~ user object implementing value": {
    "class": "Integer",
@@ -283,9 +283,9 @@
    "status": "ok"
   },
   "Boolean>>or: #0 on false ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>or: #0 on true ~ user object implementing value": {
    "class": "True",
@@ -598,14 +598,14 @@
    "status": "error"
   },
   "False>>ifFalse: #0 on false ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "False>>ifFalse:ifTrue: #0 on false ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "False>>ifFalse:ifTrue: #1 on false ~ user object implementing value": {
    "class": "Integer",
@@ -623,9 +623,9 @@
    "status": "ok"
   },
   "False>>ifTrue:ifFalse: #1 on false ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Float>>* #0 on 2.5 ~ user numeric type with the ADR 0116 hooks": {
    "class": "ArgRatchetNumber",
@@ -878,18 +878,18 @@
    "status": "ok"
   },
   "List>>++ #0 on #(1, 2, 3) ~ Array": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>++ #0 on #(1, 2, 3) ~ Interval": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>++ #0 on #(1, 2, 3) ~ Set": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>allSatisfy: #0 on #(1, 2, 3) ~ user object implementing value": {
@@ -953,7 +953,7 @@
    "status": "error"
   },
   "List>>join: #0 on #(1, 2, 3) ~ Binary": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -988,17 +988,17 @@
    "status": "error"
   },
   "List>>zip: #0 on #(1, 2, 3) ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>zip: #0 on #(1, 2, 3) ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>zip: #0 on #(1, 2, 3) ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1063,8 +1063,8 @@
    "status": "error"
   },
   "Object>>error: #0 on 5 ~ Binary": {
-   "form": "other",
-   "kind": "#user_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>ifNil: #0 on 5 ~ user object implementing value": {
@@ -1098,18 +1098,18 @@
    "status": "ok"
   },
   "Object>>perform:withArguments: #1 on 5 ~ Array": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>perform:withArguments: #1 on 5 ~ Interval": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>perform:withArguments: #1 on 5 ~ Set": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Regex class>>from: #0 on Regex ~ Binary": {
@@ -1148,14 +1148,14 @@
    "status": "error"
   },
   "Result class>>tryDo: #0 on Result ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Result>>andThen: #0 on Result ok: 1 ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Result>>ifError: #0 on Result ok: 1 ~ user object implementing value": {
    "class": "Result",
@@ -1163,9 +1163,9 @@
    "status": "ok"
   },
   "Result>>ifOk:ifError: #0 on Result ok: 1 ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Result>>ifOk:ifError: #1 on Result ok: 1 ~ user object implementing value": {
    "class": "Integer",
@@ -1173,9 +1173,9 @@
    "status": "ok"
   },
   "Result>>map: #0 on Result ok: 1 ~ user object implementing value": {
-   "class": "Result",
-   "display": "Result ok: 1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Result>>mapError: #0 on Result ok: 1 ~ user object implementing value": {
    "class": "Result",
@@ -1188,52 +1188,52 @@
    "status": "ok"
   },
   "Set class>>new: #0 on Set ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set class>>new: #0 on Set ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set class>>new: #0 on Set ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set class>>withAll: #0 on Set ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set class>>withAll: #0 on Set ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set class>>withAll: #0 on Set ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>do: #0 on Set withAll: #(1, 2) ~ user object implementing value": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>fromList: #0 on Set withAll: #(1, 2) ~ Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>fromList: #0 on Set withAll: #(1, 2) ~ Interval": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>fromList: #0 on Set withAll: #(1, 2) ~ Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1418,19 +1418,19 @@
    "status": "ok"
   },
   "True>>ifFalse:ifTrue: #1 on true ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "True>>ifTrue: #0 on true ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "True>>ifTrue:ifFalse: #0 on true ~ user object implementing value": {
-   "class": "Integer",
-   "display": "1",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "True>>ifTrue:ifFalse: #1 on true ~ user object implementing value": {
    "class": "Integer",
@@ -1438,33 +1438,33 @@
    "status": "ok"
   },
   "Tuple class>>new: #0 on Tuple ~ Array": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple class>>new: #0 on Tuple ~ Interval": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple class>>new: #0 on Tuple ~ Set": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple class>>withAll: #0 on Tuple ~ Array": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple class>>withAll: #0 on Tuple ~ Interval": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple class>>withAll: #0 on Tuple ~ Set": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple>>do: #0 on {1, 2} ~ user object implementing value": {
@@ -1530,22 +1530,22 @@
  },
  "wrong": {
   "Array class>>new: #0 on Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array class>>withAll: #0 on Array": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array>>at: #0 on Array withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Array>>at:put: #0 on Array withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1560,7 +1560,7 @@
    "status": "error"
   },
   "Array>>drop: #0 on Array withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -1580,23 +1580,23 @@
    "status": "error"
   },
   "Array>>take: #0 on Array withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Bag class>>withAll: #0 on Bag": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Bag>>add:withCount: #1 on Bag withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Bag>>do: #0 on Bag withAll: #(1, 2)": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Binary class>>deserialize: #0 on Binary": {
@@ -1675,8 +1675,8 @@
    "status": "error"
   },
   "Block>>valueWithArguments: #0 on [1]": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Block>>whileFalse: #0 on [1]": {
@@ -1695,13 +1695,13 @@
    "status": "ok"
   },
   "Boolean>>and: #0 on true": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>ifFalse: #0 on false": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>ifFalse: #0 on true": {
@@ -1710,8 +1710,8 @@
    "status": "ok"
   },
   "Boolean>>ifFalse:ifTrue: #0 on false": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>ifFalse:ifTrue: #0 on true": {
@@ -1725,8 +1725,8 @@
    "status": "ok"
   },
   "Boolean>>ifFalse:ifTrue: #1 on true": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>ifTrue: #0 on false": {
@@ -1735,8 +1735,8 @@
    "status": "ok"
   },
   "Boolean>>ifTrue: #0 on true": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>ifTrue:ifFalse: #0 on false": {
@@ -1745,13 +1745,13 @@
    "status": "ok"
   },
   "Boolean>>ifTrue:ifFalse: #0 on true": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>ifTrue:ifFalse: #1 on false": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>ifTrue:ifFalse: #1 on true": {
@@ -1760,8 +1760,8 @@
    "status": "ok"
   },
   "Boolean>>or: #0 on false": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Boolean>>or: #0 on true": {
@@ -1770,13 +1770,13 @@
    "status": "ok"
   },
   "Boolean>>xor: #0 on false": {
-   "class": "Integer",
-   "display": "42",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Boolean>>xor: #0 on true": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Character class>>value: #0 on Character": {
@@ -1820,9 +1820,9 @@
    "status": "ok"
   },
   "Collection class>>withAll: #0 on Collection": {
-   "class": "Integer",
-   "display": "42",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Collection>>allSatisfy: #0 on #(1, 2, 3)": {
    "form": "arg",
@@ -1900,7 +1900,7 @@
    "status": "error"
   },
   "Collection>>parallelCollect:maxConcurrency: #1 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2120,7 +2120,7 @@
    "status": "error"
   },
   "Dictionary>>merge: #0 on #{#a => 1, #b => 2}": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2235,13 +2235,13 @@
    "status": "error"
   },
   "False>>ifFalse: #0 on false": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "False>>ifFalse:ifTrue: #0 on false": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "False>>ifFalse:ifTrue: #1 on false": {
@@ -2260,8 +2260,8 @@
    "status": "ok"
   },
   "False>>ifTrue:ifFalse: #1 on false": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Float>>* #0 on 2.5": {
@@ -2515,7 +2515,7 @@
    "status": "error"
   },
   "Interval>>at: #0 on 1 to: 5": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2545,18 +2545,18 @@
    "status": "error"
   },
   "List class>>new: #0 on List": {
-   "class": "Integer",
-   "display": "42",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "List class>>withAll: #0 on List": {
-   "class": "Integer",
-   "display": "42",
-   "status": "ok"
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "List>>++ #0 on #(1, 2, 3)": {
-   "form": "other",
-   "kind": "#runtime_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "List>>allSatisfy: #0 on #(1, 2, 3)": {
@@ -2570,7 +2570,7 @@
    "status": "error"
   },
   "List>>at: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2605,7 +2605,7 @@
    "status": "error"
   },
   "List>>drop: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2620,12 +2620,12 @@
    "status": "error"
   },
   "List>>from:to: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "List>>from:to: #1 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2640,7 +2640,7 @@
    "status": "error"
   },
   "List>>join: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2665,7 +2665,7 @@
    "status": "error"
   },
   "List>>take: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2680,7 +2680,7 @@
    "status": "error"
   },
   "List>>zip: #0 on #(1, 2, 3)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -2745,23 +2745,23 @@
    "status": "error"
   },
   "Object>>clearField: #0 on 5": {
-   "form": "other",
-   "kind": "#immutable_value",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>error: #0 on 5": {
-   "form": "other",
-   "kind": "#user_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>fieldAt: #0 on 5": {
-   "form": "other",
-   "kind": "#immutable_value",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>fieldAt:put: #0 on 5": {
-   "form": "other",
-   "kind": "#immutable_value",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>hasField: #0 on 5": {
@@ -2805,18 +2805,18 @@
    "status": "ok"
   },
   "Object>>perform: #0 on 5": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>perform:withArguments: #0 on 5": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>perform:withArguments: #1 on 5": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Object>>respondsTo: #0 on 5": {
@@ -2840,18 +2840,18 @@
    "status": "error"
   },
   "Result class>>fromTuple: #0 on Result": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Result class>>tryDo: #0 on Result": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Result>>andThen: #0 on Result ok: 1": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Result>>ifError: #0 on Result ok: 1": {
@@ -2860,8 +2860,8 @@
    "status": "ok"
   },
   "Result>>ifOk:ifError: #0 on Result ok: 1": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Result>>ifOk:ifError: #1 on Result ok: 1": {
@@ -2870,8 +2870,8 @@
    "status": "ok"
   },
   "Result>>map: #0 on Result ok: 1": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Result>>mapError: #0 on Result ok: 1": {
@@ -2885,42 +2885,42 @@
    "status": "ok"
   },
   "Set class>>new: #0 on Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set class>>withAll: #0 on Set": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>difference: #0 on Set withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>do: #0 on Set withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>fromList: #0 on Set withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>intersection: #0 on Set withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>isSubsetOf: #0 on Set withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Set>>union: #0 on Set withAll: #(1, 2)": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
@@ -3140,18 +3140,18 @@
    "status": "ok"
   },
   "True>>ifFalse:ifTrue: #1 on true": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "True>>ifTrue: #0 on true": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "True>>ifTrue:ifFalse: #0 on true": {
-   "form": "other",
-   "kind": "#does_not_understand",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "True>>ifTrue:ifFalse: #1 on true": {
@@ -3160,17 +3160,17 @@
    "status": "ok"
   },
   "Tuple class>>new: #0 on Tuple": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple class>>withAll: #0 on Tuple": {
-   "form": "other",
-   "kind": "#argument_error",
+   "form": "arg",
+   "kind": "#type_error",
    "status": "error"
   },
   "Tuple>>at: #0 on {1, 2}": {
-   "form": "other",
+   "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },

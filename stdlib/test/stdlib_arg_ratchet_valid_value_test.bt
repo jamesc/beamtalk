@@ -104,13 +104,13 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Bag=Bag(1, 2)"
     self assert: out equals: expected
 
-  /// Bag `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Bag is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Bag `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Bag is migrated, so a non-block now raises type_error.
   testBagDoP1WithUserObjectImpl =>
     recv := self id: (Bag withAll: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
     call := [recv do: x0]
-    out := self describeValue: call
-    expected := "ok:UndefinedObject=nil"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Binary class `withAll:`, parameter `elements` :: `List | Binary`, passed a Binary: must keep returning what it returns today.
@@ -218,8 +218,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     x0 := self id: (ArgRatchetThunk new)
     x1 := self id: [1]
     call := [recv ifTrue: x0 ifFalse: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Boolean `ifTrue:ifFalse:`, parameter `_falseBlock` :: `Block(R)`, passed a user object implementing value: must keep returning what it returns today.
@@ -248,8 +248,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     x0 := self id: [1]
     x1 := self id: (ArgRatchetThunk new)
     call := [recv ifTrue: x0 ifFalse: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Boolean `ifFalse:ifTrue:`, parameter `_falseBlock` :: `Block(R)`, passed a user object implementing value: must keep returning what it returns today.
@@ -268,8 +268,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     x0 := self id: [1]
     x1 := self id: (ArgRatchetThunk new)
     call := [recv ifFalse: x0 ifTrue: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Boolean `ifFalse:ifTrue:`, parameter `_falseBlock` :: `Block(R)`, passed a user object implementing value: must keep returning what it returns today.
@@ -278,8 +278,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     x0 := self id: (ArgRatchetThunk new)
     x1 := self id: [1]
     call := [recv ifFalse: x0 ifTrue: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Boolean `ifFalse:ifTrue:`, parameter `_trueBlock` :: `Block(R)`, passed a user object implementing value: must keep returning what it returns today.
@@ -297,8 +297,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: true
     x0 := self id: (ArgRatchetThunk new)
     call := [recv ifTrue: x0]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Boolean `ifTrue:`, parameter `_trueBlock` :: `Block(R)`, passed a user object implementing value: must keep returning what it returns today.
@@ -324,20 +324,20 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: false
     x0 := self id: (ArgRatchetThunk new)
     call := [recv ifFalse: x0]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Boolean `and:`, parameter `aBlock` :: `Block(Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Boolean is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Boolean `and:`, parameter `aBlock` :: `Block(Boolean)`, passed a user object implementing value: must keep returning what it returns today.
   testBooleanAndP1trueWithUserObjectImpl =>
     recv := self id: true
     x0 := self id: (ArgRatchetThunk new)
     call := [recv and: x0]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Boolean `and:`, parameter `aBlock` :: `Block(Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Boolean is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Boolean `and:`, parameter `aBlock` :: `Block(Boolean)`, passed a user object implementing value: must keep returning what it returns today.
   testBooleanAndP1falseWithUserObjectImpl =>
     recv := self id: false
     x0 := self id: (ArgRatchetThunk new)
@@ -346,7 +346,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:False=false"
     self assert: out equals: expected
 
-  /// Boolean `or:`, parameter `aBlock` :: `Block(Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Boolean is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Boolean `or:`, parameter `aBlock` :: `Block(Boolean)`, passed a user object implementing value: must keep returning what it returns today.
   testBooleanOrP1trueWithUserObjectImpl =>
     recv := self id: true
     x0 := self id: (ArgRatchetThunk new)
@@ -355,13 +355,13 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:True=true"
     self assert: out equals: expected
 
-  /// Boolean `or:`, parameter `aBlock` :: `Block(Boolean)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Boolean is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Boolean `or:`, parameter `aBlock` :: `Block(Boolean)`, passed a user object implementing value: must keep returning what it returns today.
   testBooleanOrP1falseWithUserObjectImpl =>
     recv := self id: false
     x0 := self id: (ArgRatchetThunk new)
     call := [recv or: x0]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed a Array: must keep returning what it returns today.
@@ -896,24 +896,24 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Integer=1"
     self assert: out equals: expected
 
-  /// False `ifTrue:ifFalse:`, parameter `falseBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once False is on the argument-guard allowlist the regenerated test pins type_error.
+  /// False `ifTrue:ifFalse:`, parameter `falseBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): False is migrated, so a non-block now raises type_error.
   testFalseIfTrueIfFalseP2WithUserObjectImpl =>
     recv := self id: false
     x0 := self id: [1]
     x1 := self id: (ArgRatchetThunk new)
     call := [recv ifTrue: x0 ifFalse: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// False `ifFalse:ifTrue:`, parameter `falseBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once False is on the argument-guard allowlist the regenerated test pins type_error.
+  /// False `ifFalse:ifTrue:`, parameter `falseBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): False is migrated, so a non-block now raises type_error.
   testFalseIfFalseIfTrueP1WithUserObjectImpl =>
     recv := self id: false
     x0 := self id: (ArgRatchetThunk new)
     x1 := self id: [1]
     call := [recv ifFalse: x0 ifTrue: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// False `ifFalse:ifTrue:`, parameter `_trueBlock` :: `Block(R)`, passed a user object implementing value: must keep returning what it returns today.
@@ -935,13 +935,13 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:False=false"
     self assert: out equals: expected
 
-  /// False `ifFalse:`, parameter `falseBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once False is on the argument-guard allowlist the regenerated test pins type_error.
+  /// False `ifFalse:`, parameter `falseBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): False is migrated, so a non-block now raises type_error.
   testFalseIfFalseP1WithUserObjectImpl =>
     recv := self id: false
     x0 := self id: (ArgRatchetThunk new)
     call := [recv ifFalse: x0]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// Float `+`, parameter `other` :: `Number`, passed a user numeric type with the ADR 0116 hooks: must keep returning what it returns today.
@@ -1510,7 +1510,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Result=Result ok: Regex(ab)"
     self assert: out equals: expected
 
-  /// Result class `tryDo:`, parameter `block` :: `Block(T)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result class `tryDo:`, parameter `block` :: `Block(T)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Result is migrated, so a non-block now raises type_error.
   testResultClassTryDoP1WithUserObjectImpl =>
     recv := self id: Result
     x0 := self id: (ArgRatchetThunk new)
@@ -1519,7 +1519,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Result `valueOrDo:`, parameter `block` :: `Block(E, T)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result `valueOrDo:`, parameter `block` :: `Block(E, T)`, passed a user object implementing value: must keep returning what it returns today.
   testResultValueOrDoP1WithUserObjectImpl =>
     recv := self id: (Result ok: 1)
     x0 := self id: (ArgRatchetThunk new)
@@ -1528,25 +1528,25 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Integer=1"
     self assert: out equals: expected
 
-  /// Result `map:`, parameter `block` :: `Block(T, R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result `map:`, parameter `block` :: `Block(T, R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Result is migrated, so a non-block now raises type_error.
   testResultMapP1WithUserObjectImpl =>
     recv := self id: (Result ok: 1)
     x0 := self id: (ArgRatchetThunk new)
     call := [recv map: x0]
-    out := self describeValue: call
-    expected := "ok:Result=Result ok: 1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Result `andThen:`, parameter `block` :: `Block(T, Result(R, E))`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result `andThen:`, parameter `block` :: `Block(T, Result(R, E))`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Result is migrated, so a non-block now raises type_error.
   testResultAndThenP1WithUserObjectImpl =>
     recv := self id: (Result ok: 1)
     x0 := self id: (ArgRatchetThunk new)
     call := [recv andThen: x0]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Result `mapError:`, parameter `block` :: `Block(E, F)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result `mapError:`, parameter `block` :: `Block(E, F)`, passed a user object implementing value: must keep returning what it returns today.
   testResultMapErrorP1WithUserObjectImpl =>
     recv := self id: (Result ok: 1)
     x0 := self id: (ArgRatchetThunk new)
@@ -1555,7 +1555,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Result=Result ok: 1"
     self assert: out equals: expected
 
-  /// Result `ifError:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result `ifError:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: must keep returning what it returns today.
   testResultIfErrorP1WithUserObjectImpl =>
     recv := self id: (Result ok: 1)
     x0 := self id: (ArgRatchetThunk new)
@@ -1564,17 +1564,17 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Result=Result ok: 1"
     self assert: out equals: expected
 
-  /// Result `ifOk:ifError:`, parameter `okBlock` :: `Block(T, R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result `ifOk:ifError:`, parameter `okBlock` :: `Block(T, R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Result is migrated, so a non-block now raises type_error.
   testResultIfOkIfErrorP1WithUserObjectImpl =>
     recv := self id: (Result ok: 1)
     x0 := self id: (ArgRatchetThunk new)
     x1 := self id: [:a0 | a0]
     call := [recv ifOk: x0 ifError: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Result `ifOk:ifError:`, parameter `errorBlock` :: `Block(E, R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Result is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Result `ifOk:ifError:`, parameter `errorBlock` :: `Block(E, R)`, passed a user object implementing value: must keep returning what it returns today.
   testResultIfOkIfErrorP2WithUserObjectImpl =>
     recv := self id: (Result ok: 1)
     x0 := self id: [:a0 | a0]
@@ -1584,7 +1584,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Integer=1"
     self assert: out equals: expected
 
-  /// Set `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once Set is on the argument-guard allowlist the regenerated test pins type_error.
+  /// Set `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Set is migrated, so a non-block now raises type_error.
   testSetDoP1WithUserObjectImpl =>
     recv := self id: (Set withAll: #(1, 2))
     x0 := self id: (ArgRatchetThunk new)
@@ -1719,14 +1719,14 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// True `ifTrue:ifFalse:`, parameter `trueBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once True is on the argument-guard allowlist the regenerated test pins type_error.
+  /// True `ifTrue:ifFalse:`, parameter `trueBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): True is migrated, so a non-block now raises type_error.
   testTrueIfTrueIfFalseP1WithUserObjectImpl =>
     recv := self id: true
     x0 := self id: (ArgRatchetThunk new)
     x1 := self id: [1]
     call := [recv ifTrue: x0 ifFalse: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// True `ifTrue:ifFalse:`, parameter `_falseBlock` :: `Block(R)`, passed a user object implementing value: must keep returning what it returns today.
@@ -1749,23 +1749,23 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Integer=1"
     self assert: out equals: expected
 
-  /// True `ifFalse:ifTrue:`, parameter `trueBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once True is on the argument-guard allowlist the regenerated test pins type_error.
+  /// True `ifFalse:ifTrue:`, parameter `trueBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): True is migrated, so a non-block now raises type_error.
   testTrueIfFalseIfTrueP2WithUserObjectImpl =>
     recv := self id: true
     x0 := self id: [1]
     x1 := self id: (ArgRatchetThunk new)
     call := [recv ifFalse: x0 ifTrue: x1]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// True `ifTrue:`, parameter `trueBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): pins TODAY's behaviour; once True is on the argument-guard allowlist the regenerated test pins type_error.
+  /// True `ifTrue:`, parameter `trueBlock` :: `Block(R)`, passed a user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): True is migrated, so a non-block now raises type_error.
   testTrueIfTrueP1WithUserObjectImpl =>
     recv := self id: true
     x0 := self id: (ArgRatchetThunk new)
     call := [recv ifTrue: x0]
-    out := self describeValue: call
-    expected := "ok:Integer=1"
+    out := self describeClass: call
+    expected := "error:#type_error"
     self assert: out equals: expected
 
   /// True `ifFalse:`, parameter `_falseBlock` :: `Block(R)`, passed a user object implementing value: must keep returning what it returns today.

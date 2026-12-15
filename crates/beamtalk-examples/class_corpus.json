@@ -754,7 +754,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: list",
-        "doc": "Create a Bag containing all elements from a list.\n\n## Examples\n```beamtalk\nBag withAll: #(1, 2, 1, 3)   // => Bag(1 x 2, 2, 3)\n```",
+        "doc": "Create a Bag containing all elements from a list.\n\n## Examples\n```beamtalk\nBag withAll: #(1, 2, 1, 3)   // => Bag(1 x 2, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval` or `Set` has always been accepted (ADR 0160 decision 3), which a `List` guard would reject. The body checks for a `Collection` by hand, in the one wording, so `Bag withAll: 42` raises.",
         "class_side": true
       }
     ],
@@ -1563,12 +1563,12 @@
       {
         "selector": "and:",
         "signature": "and: aBlock",
-        "doc": "Logical AND with lazy evaluation. Evaluates `aBlock` only if receiver is true.\n\n## Examples\n```beamtalk\ntrue and: [false]      // => false\nfalse and: [true]      // => false\n```"
+        "doc": "Logical AND with lazy evaluation. Evaluates `aBlock` only if receiver is true.\n\n## Examples\n```beamtalk\ntrue and: [false]      // => false\nfalse and: [true]      // => false\n```\nunchecked(aBlock): evaluated only when the receiver is true, so `false and: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `and:`; it is not passed on to `ifTrue:ifFalse:`, whose guard would name that selector instead."
       },
       {
         "selector": "or:",
         "signature": "or: aBlock",
-        "doc": "Logical OR with lazy evaluation. Evaluates `aBlock` only if receiver is false.\n\n## Examples\n```beamtalk\ntrue or: [false]       // => true\nfalse or: [true]       // => true\n```"
+        "doc": "Logical OR with lazy evaluation. Evaluates `aBlock` only if receiver is false.\n\n## Examples\n```beamtalk\ntrue or: [false]       // => true\nfalse or: [true]       // => true\n```\nunchecked(aBlock): evaluated only when the receiver is false, so `true or: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `or:`; it is not passed on to `ifTrue:ifFalse:`, whose guard would name that selector instead."
       },
       {
         "selector": "xor:",
@@ -2315,7 +2315,7 @@
       {
         "selector": "detect:ifNone:",
         "signature": "detect: block ifNone: noneBlock",
-        "doc": "Find the first element matching `block`, or evaluate `noneBlock` if none.\n\nUses `^` (non-local return) for early exit — compiles to throw/catch on BEAM.\n\n`noneBlock` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)`: the fallback commonly produces a value outside the element\ntype (`ifNone: [nil]`, `ifNone: [#missing]`), so narrowing it to `E`\nwould reject those legitimate uses. The trade-off — a wrong-typed\ndefault is not flagged — is intentional, and is why the return type is\n`E | T` rather than plain `E`. Using `T` instead of a hardcoded\n`Object` (BT-3409) lets the return type narrow to what `noneBlock`\nactually returns — `ifNone: [nil]` infers `E | Nil`, not the far wider\n`E | Object` — mirroring `Dictionary>>at:ifAbsent:`'s identical fix\n(BT-3408).\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]  // => 0\n```\nunchecked(noneBlock): conditionally evaluated, so it stays accepted until BT-6211 settles the exemption (ADR 0160 decision 9)"
+        "doc": "Find the first element matching `block`, or evaluate `noneBlock` if none.\n\nUses `^` (non-local return) for early exit — compiles to throw/catch on BEAM.\n\n`noneBlock` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)`: the fallback commonly produces a value outside the element\ntype (`ifNone: [nil]`, `ifNone: [#missing]`), so narrowing it to `E`\nwould reject those legitimate uses. The trade-off — a wrong-typed\ndefault is not flagged — is intentional, and is why the return type is\n`E | T` rather than plain `E`. Using `T` instead of a hardcoded\n`Object` (BT-3409) lets the return type narrow to what `noneBlock`\nactually returns — `ifNone: [nil]` infers `E | Nil`, not the far wider\n`E | Object` — mirroring `Dictionary>>at:ifAbsent:`'s identical fix\n(BT-3408).\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]  // => 0\n```\nunchecked(noneBlock): evaluated only when nothing matches, so `#(1, 2) detect: [...] ifNone: 42` keeps answering the match (ADR 0160 Rule 2, decision 9). A non-block that is evaluated raises the `type_error` for `detect:ifNone:`."
       },
       {
         "selector": "anySatisfy:",
@@ -2400,7 +2400,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: list",
-        "doc": "Factory method — create a collection of this type from a list.\n\nDefault implementation returns the list as-is, giving `List` results\nfor custom user-defined Collection subclasses. Sealed built-in types\n(List, Set, Array, Tuple, String) override this to produce their own type.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```",
+        "doc": "Factory method — create a collection of this type from a list.\n\nDefault implementation returns the list as-is, giving `List` results\nfor custom user-defined Collection subclasses. Sealed built-in types\n(List, Set, Array, Tuple, String) override this to produce their own type.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: this default has always answered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard would reject. The body checks for a `Collection` by hand, in the one wording, so `Collection withAll: 42` raises.",
         "class_side": true
       }
     ],
@@ -2823,7 +2823,7 @@
       {
         "selector": "merge:",
         "signature": "merge: other",
-        "doc": "Merge another dictionary into the receiver (other's values win on conflict).\n\n## Examples\n```beamtalk\n#{#a => 1} merge: #{#b => 2}               // => #{#a => 1, #b => 2}\n```"
+        "doc": "Merge another dictionary into the receiver (other's values win on conflict).\n\n## Examples\n```beamtalk\n#{#a => 1} merge: #{#b => 2}               // => #{#a => 1, #b => 2}\n```\nunchecked(other): the declared `Dictionary(K, V)` is narrower than the contract: a `Value` instance (a tagged map) has always been accepted (ADR 0160 decision 3), which the `Dictionary` guard would reject. `beamtalk_map:merge/2` accepts any map and raises the `type_error` for `merge:` for anything else."
       },
       {
         "selector": "includes:",
@@ -4993,7 +4993,7 @@
       {
         "selector": "detect:ifNone:",
         "signature": "detect: block ifNone: default",
-        "doc": "Find the first element matching `block`, or evaluate `default` if none.\n\n`default` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)` — matching the `Collection` ancestor (BT-3409). The\nfallback commonly produces a value outside the element type (`ifNone:\n[nil]`, `ifNone: [#missing]`), so narrowing it to `E` would reject\nthose legitimate uses; a wrong-typed default going unflagged is the\naccepted trade-off, hence the `E | T` return type — narrowing to what\n`default` actually returns (`ifNone: [nil]` infers `E | Nil`) rather\nthan the wider `E | Object` a hardcoded `Object` type param gave.\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]   // => 0\n```\nunchecked(default): conditionally evaluated, so it stays accepted until BT-6211 settles the exemption (ADR 0160 decision 9)"
+        "doc": "Find the first element matching `block`, or evaluate `default` if none.\n\n`default` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)` — matching the `Collection` ancestor (BT-3409). The\nfallback commonly produces a value outside the element type (`ifNone:\n[nil]`, `ifNone: [#missing]`), so narrowing it to `E` would reject\nthose legitimate uses; a wrong-typed default going unflagged is the\naccepted trade-off, hence the `E | T` return type — narrowing to what\n`default` actually returns (`ifNone: [nil]` infers `E | Nil`) rather\nthan the wider `E | Object` a hardcoded `Object` type param gave.\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]   // => 0\n```\nunchecked(default): evaluated only when nothing matches, and `#(1, 2) detect: [...] ifNone: 42` keeps answering the match or `42` (ADR 0160 Rule 2, decision 9): the list lowering and the primitive both treat a value that is not a block as the answer, and neither passes it to another method's guarded parameter."
       },
       {
         "selector": "do:",
@@ -5143,13 +5143,13 @@
       {
         "selector": "withAll:",
         "signature": "withAll: list",
-        "doc": "Create a List from a list (identity — a list is already a List).\n\nUsed by the species pattern on Collection so that `collect:` and\n`select:` on a List return a List.\n\n## Examples\n```beamtalk\nList class withAll: #(1, 2, 3)   // => #(1, 2, 3)\n```",
+        "doc": "Create a List from a list (identity — a list is already a List).\n\nUsed by the species pattern on Collection so that `collect:` and\n`select:` on a List return a List.\n\n## Examples\n```beamtalk\nList class withAll: #(1, 2, 3)   // => #(1, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval` or `Set` has always been accepted here and answered as is (ADR 0160 decision 3), which a `List` guard would reject. The primitive (`beamtalk_collection:listWithAll/1`, a direct call) checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.",
         "class_side": true
       },
       {
         "selector": "new:",
         "signature": "new: elements",
-        "doc": "Create a List from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n```",
+        "doc": "Create a List from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n```\nunchecked(elements): as `withAll:`, the declared `List(E)` is narrower than the contract. `beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`, so the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the caller (BT-4640).",
         "class_side": true
       }
     ],
@@ -5817,7 +5817,7 @@
       {
         "selector": "respondsTo:",
         "signature": "respondsTo: selector",
-        "doc": "Test if the receiver responds to the given selector.\n\n## Examples\n```beamtalk\n42 respondsTo: #abs    // => true\n```"
+        "doc": "Test if the receiver responds to the given selector.\n\n## Examples\n```beamtalk\n42 respondsTo: #abs    // => true\n```\nunchecked(selector): a predicate answers `false` for anything that is not a selector (`42 respondsTo: 42` is `false`), on the lowered call and on `perform:` alike (ADR 0160 decision 9)."
       },
       {
         "selector": "fieldNames",
@@ -5837,7 +5837,7 @@
       {
         "selector": "hasField:",
         "signature": "hasField: name",
-        "doc": "Test whether the receiver has the named field. Never raises — the\nnon-raising counterpart to `fieldAt:`, in particular for a `late`\nslot (ADR 0124): `fieldAt:` raises `UninitializedStateError` reading\nan unassigned `late` slot, `hasField:` is the question to ask first.\n\n## Examples\n```beamtalk\nc := CodexClient start: \"/tmp/ws\" config: cfg onEvent: nil\nc hasField: #proc      // => false — declared `late`, not yet assigned\nc launch\nc hasField: #proc      // => true\n42 hasField: #anything // => false — primitives have no fields\n```"
+        "doc": "Test whether the receiver has the named field. Never raises — the\nnon-raising counterpart to `fieldAt:`, in particular for a `late`\nslot (ADR 0124): `fieldAt:` raises `UninitializedStateError` reading\nan unassigned `late` slot, `hasField:` is the question to ask first.\n\n## Examples\n```beamtalk\nc := CodexClient start: \"/tmp/ws\" config: cfg onEvent: nil\nc hasField: #proc      // => false — declared `late`, not yet assigned\nc launch\nc hasField: #proc      // => true\n42 hasField: #anything // => false — primitives have no fields\n```\nunchecked(name): a presence test that never raises, so a name that is not a Symbol is a field that is not there and answers `false` (ADR 0160 decision 9)."
       },
       {
         "selector": "clearField:",
@@ -5877,7 +5877,7 @@
       {
         "selector": "isKindOf:",
         "signature": "isKindOf: aClass",
-        "doc": "Test if the receiver is an instance of aClass or any of its subclasses.\n\nFor class-object receivers, follows Smalltalk semantics: `self class`\nis the metaclass, so the check walks the *parallel metaclass hierarchy*.\nThe parallel chain is grounded at `ProtoObject class superclass == Class`\n(ADR 0036), so the metaclass tower merges into the instance-side\n`Class → Behaviour → Object → ProtoObject` chain. As a result,\n`Integer isKindOf: Object` and `Integer isKindOf: Class` both return `true`.\n\n## Examples\n```beamtalk\n42 isKindOf: Integer        // => true\n42 isKindOf: Object         // => true\n#foo isKindOf: Symbol       // => true\n#foo isKindOf: String       // => false\nInteger isKindOf: Number    // => false  // metaclass chain, not instance chain\nInteger isKindOf: Number class  // => true  // Number class is in the parallel chain\nInteger isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower\nInteger isKindOf: Class     // => true  // Integer class inherits from Class\n```"
+        "doc": "Test if the receiver is an instance of aClass or any of its subclasses.\n\nFor class-object receivers, follows Smalltalk semantics: `self class`\nis the metaclass, so the check walks the *parallel metaclass hierarchy*.\nThe parallel chain is grounded at `ProtoObject class superclass == Class`\n(ADR 0036), so the metaclass tower merges into the instance-side\n`Class → Behaviour → Object → ProtoObject` chain. As a result,\n`Integer isKindOf: Object` and `Integer isKindOf: Class` both return `true`.\n\n## Examples\n```beamtalk\n42 isKindOf: Integer        // => true\n42 isKindOf: Object         // => true\n#foo isKindOf: Symbol       // => true\n#foo isKindOf: String       // => false\nInteger isKindOf: Number    // => false  // metaclass chain, not instance chain\nInteger isKindOf: Number class  // => true  // Number class is in the parallel chain\nInteger isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower\nInteger isKindOf: Class     // => true  // Integer class inherits from Class\n```\nunchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR 0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false` (decision 9)."
       },
       {
         "selector": "error:",
@@ -6786,7 +6786,7 @@
       {
         "selector": "valueOrDo:",
         "signature": "valueOrDo: block",
-        "doc": "Unwrap the success value, or evaluate a block with the error reason.\n\n## Examples\n```beamtalk\n(Result ok: 42) valueOrDo: [:e | 0]       // => 42\n(Result error: #x) valueOrDo: [:e | -1]   // => -1\n```"
+        "doc": "Unwrap the success value, or evaluate a block with the error reason.\n\n## Examples\n```beamtalk\n(Result ok: 42) valueOrDo: [:e | 0]       // => 42\n(Result error: #x) valueOrDo: [:e | -1]   // => -1\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) valueOrDo: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `valueOrDo:`."
       },
       {
         "selector": "unwrap",
@@ -6806,17 +6806,17 @@
       {
         "selector": "mapError:",
         "signature": "mapError: block",
-        "doc": "Apply a block to the error reason, wrapping result in a new error Result.\nIf this is ok, returns self unchanged.\n\n## Examples\n```beamtalk\n(Result error: #x) mapError: [:e | \"wrapped: \" ++ e printString]\n  // => Result error: \"wrapped: #x\"\n(Result ok: 42) mapError: [:e | \"oops\"]   // => Result ok: 42\n```"
+        "doc": "Apply a block to the error reason, wrapping result in a new error Result.\nIf this is ok, returns self unchanged.\n\n## Examples\n```beamtalk\n(Result error: #x) mapError: [:e | \"wrapped: \" ++ e printString]\n  // => Result error: \"wrapped: #x\"\n(Result ok: 42) mapError: [:e | \"oops\"]   // => Result ok: 42\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) mapError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `mapError:`."
       },
       {
         "selector": "ifError:",
         "signature": "ifError: block",
-        "doc": "Evaluate a block with the error reason if this is an error; return self if ok.\n\nUse at the end of an `andThen:`/`map:` chain as a shared terminal error handler.\nThe error case is handled by the block; the ok case is passed through unchanged.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifError: [:e | 0]             // => Result ok: 42\n(Result error: #oops) ifError: [:e | e]        // => #oops\nchain := (Result ok: 1) andThen: [:v | Result error: #fail].\nchain ifError: [:_ | \"handled\"]                // => \"handled\"\n```"
+        "doc": "Evaluate a block with the error reason if this is an error; return self if ok.\n\nUse at the end of an `andThen:`/`map:` chain as a shared terminal error handler.\nThe error case is handled by the block; the ok case is passed through unchanged.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifError: [:e | 0]             // => Result ok: 42\n(Result error: #oops) ifError: [:e | e]        // => #oops\nchain := (Result ok: 1) andThen: [:v | Result error: #fail].\nchain ifError: [:_ | \"handled\"]                // => \"handled\"\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) ifError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifError:`."
       },
       {
         "selector": "ifOk:ifError:",
         "signature": "ifOk: okBlock ifError: errorBlock",
-        "doc": "Handle both ok and error cases with blocks.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifOk: [:v | v + 1] ifError: [:e | -1]    // => 43\n(Result error: #x) ifOk: [:v | v] ifError: [:e | 0]      // => 0\n```"
+        "doc": "Handle both ok and error cases with blocks.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifOk: [:v | v + 1] ifError: [:e | -1]    // => 43\n(Result error: #x) ifOk: [:v | v] ifError: [:e | 0]      // => 0\n```\nunchecked(errorBlock): evaluated only for an error, so `(Result ok: 1) ifOk: [...] ifError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifOk:ifError:`. `okBlock` stays checked at entry."
       },
       {
         "selector": "printString",

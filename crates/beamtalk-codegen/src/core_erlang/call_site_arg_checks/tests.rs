@@ -91,6 +91,11 @@ const EMITTERS: &[(&str, &str)] = &[
         "'raise_arg_type'('Block', 'whileTrue:', 1, 'bodyBlock', 'Block', ",
     ),
     ("x fieldAt: y", "'fieldAt:', 1, 'name', 'Symbol', "),
+    // BT-6211: `fieldAt:put:` is lowered like `fieldAt:`; only the name is typed.
+    (
+        "x fieldAt: y put: z",
+        "'fieldAt:put:', 1, 'name', 'Symbol', ",
+    ),
     ("x clearField: y", "'clearField:', 1, 'name', 'Symbol', "),
     ("x error: y", "'error:', 1, 'message', 'String', "),
 ];
@@ -244,33 +249,74 @@ fn a_non_literal_receiver_is_named_by_its_class_not_block() {
     });
 }
 
-/// `Object>>perform:withArguments:` (the call site's key) and
-/// `ProtoObject>>perform:withArguments:` (what an `Erlang`/`ErlangModule`
-/// receiver dispatches to) must declare the same parameter names and types,
-/// or one bad call reads differently by path.
+/// The wording the call site emits for `selector` must be the one its callee's
+/// declaration would raise (ADR 0160 Rule 3), or one bad call reads differently
+/// by path.
+///
+/// The call site is keyed on `Object`'s declaration; a `ProtoObject`-only
+/// receiver such as `Erlang` reaches `ProtoObject`'s. `perform:withArguments:`
+/// is declared on both (a sealed `Object` override), so their parameter names and
+/// types must agree. `perform:withArguments:timeout:` is declared on
+/// `ProtoObject` only: `Object` inherits it, so there is no second declaration to
+/// compare, and its lowering (`send/4`) emits no call-site check at all; the
+/// callee's own declaration is the only wording, and this pins both facts.
 #[test]
-fn perform_with_arguments_reads_alike_on_object_and_protoobject() {
-    use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
+fn perform_with_arguments_call_site_reads_like_its_callee() {
+    use beamtalk_core::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
     let hierarchy = ClassHierarchy::with_builtins();
-    for selector in ["perform:withArguments:", "perform:withArguments:timeout:"] {
-        let object = hierarchy.find_method("Object", selector);
-        let proto = hierarchy.find_method("ProtoObject", selector);
-        let (Some(object), Some(proto)) = (object, proto) else {
-            panic!("{selector} is declared on both Object and ProtoObject");
-        };
-        assert_eq!(object.param_names, proto.param_names, "{selector}");
-        assert_eq!(object.param_types, proto.param_types, "{selector}");
-        assert_eq!(
-            object.unchecked_params, proto.unchecked_params,
-            "{selector}"
-        );
-    }
-    // And the call site words the `args` check from that one name.
+    let head = |ty: &Option<DeclaredType>| match ty {
+        Some(DeclaredType::Simple(name)) => name.to_string(),
+        other => panic!("expected a simple declared type, got {other:?}"),
+    };
+    // The raise a callee guard on `ProtoObject`'s declaration would build for
+    // parameter `index` (1-based position, as the message counts it).
+    let callee_raise = |selector: &str, index: usize| {
+        let proto = hierarchy
+            .find_method("ProtoObject", selector)
+            .unwrap_or_else(|| panic!("{selector} is declared on ProtoObject"));
+        format!(
+            "'{selector}', {}, '{}', '{}', ",
+            index + 1,
+            proto.param_names[index],
+            head(&proto.param_types[index]),
+        )
+    };
+
+    // Declared on both: same names and types, so either path words the error alike.
+    let selector = "perform:withArguments:";
+    let object = hierarchy
+        .find_method("Object", selector)
+        .expect("on Object");
+    let proto = hierarchy
+        .find_method("ProtoObject", selector)
+        .expect("on ProtoObject");
+    assert_eq!(object.defined_in.as_str(), "Object", "{selector}");
+    assert_eq!(proto.defined_in.as_str(), "ProtoObject", "{selector}");
+    assert_eq!(object.param_names, proto.param_names, "{selector}");
+    assert_eq!(object.param_types, proto.param_types, "{selector}");
+    assert_eq!(
+        object.unchecked_params, proto.unchecked_params,
+        "{selector}"
+    );
+    // The call site (keyed on `Object`) emits exactly the callee's wording.
     crate::core_erlang::fault::with_argument_guard_classes(&["Object", "ProtoObject"], || {
         let code = compile("x perform: y withArguments: z");
-        assert!(
-            code.contains("'perform:withArguments:', 2, 'args', 'List', "),
-            "{code}"
-        );
+        assert!(code.contains(&callee_raise(selector, 1)), "{code}");
     });
+
+    // Declared on `ProtoObject` only: `Object` finds the same method, and the
+    // call site raises nothing, so the callee's declaration is the one wording.
+    let selector = "perform:withArguments:timeout:";
+    let inherited = hierarchy
+        .find_method("Object", selector)
+        .expect("inherited by Object");
+    assert_eq!(inherited.defined_in.as_str(), "ProtoObject", "{selector}");
+    crate::core_erlang::fault::with_argument_guard_classes(&["Object", "ProtoObject"], || {
+        let code = compile("x perform: y withArguments: z timeout: 1000");
+        assert!(!code.contains("raise_arg_type"), "{code}");
+    });
+    assert_eq!(
+        callee_raise(selector, 1),
+        "'perform:withArguments:timeout:', 2, 'args', 'List', "
+    );
 }
