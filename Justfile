@@ -2594,9 +2594,13 @@ llvm_cov_ignore := '(beamtalk-parity-tests/|beamtalk-build/|build-corpus/src/mai
 #     crates/beamtalk-desktop-broker/tests/live_front.rs) — never CI.
 #   - adr0131_measure_*: the ADR 0131 oracle harness runs on a BEAM; it is run
 #     by `just measure-adr0131-statements` (BT-3841, BT-3913).
+#   - bench_modules: an `#[ignore]` helper, not a test; it writes the modules
+#     `scripts/probes/stdlib_bad_args/bench_guard.escript` times and panics
+#     unless `BEAMTALK_GUARD_BENCH_DIR` is set (BT-6251).
 coverage_rust_skip := "--skip valid_specs_pass_dialyzer_validation \
     --skip negative_test_invalid_spec_detected_by_dialyzer \
     --skip adr0131_measure_ \
+    --skip bench_modules \
     --skip predict_node_name_matches_a_live_epmd_registration \
     --skip resolve_registered_node_name_matches_a_live_epmd_registration \
     --skip bad_cookie_readiness_resolves_within_the_default_budget \
