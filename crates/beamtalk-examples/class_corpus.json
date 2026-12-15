@@ -4574,7 +4574,7 @@
       {
         "selector": "to:by:",
         "signature": "to: stop by: step",
-        "doc": "Return an Interval from the receiver to `stop` with the given step.\n\nRaises an error if `step` is zero. An `Interval` holds integers only, so\na step that is not an Integer (`1 to: 2 by: 0.5`) raises a `TypeError`;\nuse `to:by:do:` to loop with a Float step (BT-5217). A `stop` that is not\nan Integer raises a `TypeError` too (\"Interval limit must be an Integer\",\nBT-5245).\n\n## Examples\n```beamtalk\n1 to: 10 by: 2   // => (1 to: 10 by: 2)\n```"
+        "doc": "Return an Interval from the receiver to `stop` with the given step.\n\nRaises an error if `step` is zero. An `Interval` holds integers only, so\na step that is not an Integer (`1 to: 2 by: 0.5`) raises a `TypeError`;\nuse `to:by:do:` to loop with a Float step (BT-5217). A `stop` that is not\nan Integer raises a `TypeError` too (\"Argument 1 of 'to:by:' on Integer\nexpects Integer, got Float\", BT-5245, ADR 0160).\n\n## Examples\n```beamtalk\n1 to: 10 by: 2   // => (1 to: 10 by: 2)\n```"
       },
       {
         "selector": "asFloat",
