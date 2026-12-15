@@ -7,9 +7,12 @@
 // `new`/`new:` asks `beamtalk_class_dispatch:lookup_direct_constructor/3`,
 // which needs `direct_call_ok/2` and, for `new:`, an ancestor chain with no
 // user class-side `new:` (decided at run time from the facts the ancestors
-// publish). So a runtime fun of `new` installed after warm-up is honoured
-// (BT-6239: through `ClassBuilder classMethods:`, the one way left), and so is
-// an ancestor's `new:` installed after a descendant warmed its direct `new:`.
+// publish). So an ancestor's `new:` installed after a descendant warmed its
+// direct `new:` is honoured. A runtime fun of `new` installed through
+// `ClassBuilder classMethods:` (BT-6239, the one way left) is honoured by a
+// dynamic `new` after earlier sends; the warmed static key and direct path
+// for that case are covered by `static_new_key_test_` in
+// beamtalk_class_direct_constructor_tests.
 //
 // Fixtures: fixtures/gc_base.bt, fixtures/gc_leaf.bt.
 
@@ -18,10 +21,12 @@ TestCase subclass: GuardedConstructorTest
   // The class held as a Dynamic value: sends to it compile to `class_send`.
   lookUp: name :: Symbol -> Dynamic => Beamtalk classNamed: name
 
-  // A runtime fun of `new` installed after warm-up wins (ADR 0084). BT-6239
-  // removed the Erlang install it used to use on a compiled class; a class
+  // A runtime fun of `new` installed after earlier sends wins (ADR 0084).
+  // BT-6239 removed the Erlang install it used on a compiled class; a class
   // gains a runtime fun now through `ClassBuilder classMethods:`, so the class
-  // is built, warmed, then registered again with the fun.
+  // is built, sent `new` twice, then registered again with the fun. A builder
+  // class has no baked `direct_constructors`, so no static key or direct path
+  // is warmed here; that lives in the EUnit test named in the header.
   testNewRuntimeFunAfterWarmUpWins =>
     Object classBuilder name: #GcBuilderPoint; superclass: Object; register
     [
