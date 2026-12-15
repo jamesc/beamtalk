@@ -191,37 +191,40 @@ differently_spelled_root_stages_under_build_after_build_is_deleted_test() ->
         end
     end).
 
-%% A sibling directory is not an ancestor, whatever the root's spelling.
-sibling_of_a_differently_spelled_root_is_staged_beside_it_test() ->
+%% BT-6348: no "is the target inside the project?" test decides where a file is
+%% staged, because its wrong answer put the file in the target's directory
+%% for a hard kill to leave there. A target the root's spelling cannot be matched
+%% to (a sibling directory stands in for a Windows path form no comparison
+%% equates) is staged under `_build/` like any other.
+target_unrelated_to_the_root_is_staged_under_build_test() ->
     with_dir(fun(Dir) ->
         ok = filelib:ensure_path(filename:join([Dir, "proj", "src"])),
         ok = filelib:ensure_path(filename:join([Dir, "elsewhere"])),
-        Spelled = filename:join([Dir, "elsewhere", "..", "proj"]),
-        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Spelled)}),
+        Root = filename:join(Dir, "proj"),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Root)}),
         unlink(Pid),
         try
             Path = filename:join([Dir, "elsewhere", "c.bt"]),
             {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"c">>),
-            ?assertEqual(filename:join(Dir, "elsewhere"), filename:dirname(Tmp)),
-            ok = beamtalk_workspace_staging:discard(Tmp)
+            ?assertEqual(
+                filename:join([Root, "_build", "flush-staging"]), filename:dirname(Tmp)
+            ),
+            ?assertEqual([], file_names(filename:join(Dir, "elsewhere"))),
+            ok = beamtalk_workspace_staging:commit(Tmp, Path),
+            ?assertEqual(["c.bt"], file_names(filename:join(Dir, "elsewhere")))
         after
             beamtalk_test_proc:stop(Pid)
         end
     end).
 
-%% A target outside the project still stages next to itself.
-file_outside_the_project_is_staged_beside_it_test() ->
-    with_project(fun(_Root) ->
-        Other = beamtalk_test_fs:tmp_dir("bt5648_outside"),
-        try
-            Path = filename:join(Other, "c.bt"),
-            {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"c">>),
-            ?assertEqual(Other, filename:dirname(Tmp)),
-            ok = beamtalk_workspace_staging:commit(Tmp, Path),
-            ?assertEqual(["c.bt"], file_names(Other))
-        after
-            beamtalk_test_fs:rm_rf(Other)
-        end
+%% Without a project there is nothing to stage under: next to the target.
+no_project_stages_beside_the_target_test() ->
+    with_server(fun(Dir) ->
+        Path = filename:join(Dir, "c.bt"),
+        {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"c">>),
+        ?assertEqual(Dir, filename:dirname(Tmp)),
+        ok = beamtalk_workspace_staging:commit(Tmp, Path),
+        ?assertEqual(["c.bt"], file_names(Dir))
     end).
 
 %% SIGTERM and an orderly stop still delete a staged file under `_build/`.
@@ -351,13 +354,30 @@ hard_kill_mid_flush_leaves_no_temp_file_in_src_test_() ->
     {timeout, 120, fun() ->
         hard_kill_case(fun(_Root) -> ok end, ok),
         %% The staging directory is unusable: the old code staged in `src/` here.
-        hard_kill_case(fun break_staging_dir/1, error)
+        hard_kill_case(fun break_staging_dir/1, error),
+        %% BT-6348: a target the project root's spelling cannot be matched to
+        %% (the shape of a Windows path form the old membership test missed).
+        hard_kill_case(fun(_Root) -> ok end, ok, unrelated)
     end}.
 
 hard_kill_case(Prepare, Expect) ->
+    hard_kill_case(Prepare, Expect, same).
+
+hard_kill_case(Prepare, Expect, Layout) ->
     Root = beamtalk_test_fs:tmp_dir("bt6282_kill"),
-    Src = filename:join(Root, "src"),
+    Src =
+        case Layout of
+            same -> filename:join(Root, "src");
+            unrelated -> filename:join([Root, "other", "src"])
+        end,
+    %% `unrelated`: the project is a sibling of the directory the target is in.
+    Project =
+        case Layout of
+            same -> Root;
+            unrelated -> filename:join(Root, "proj")
+        end,
     ok = filelib:ensure_path(Src),
+    ok = filelib:ensure_path(filename:join(Project, "src")),
     Path = filename:join(Src, "big.bt"),
     ok = file:write_file(Path, <<"old">>),
     {ok, Peer, _Node} = peer:start(#{
@@ -367,8 +387,8 @@ hard_kill_case(Prepare, Expect) ->
     }),
     Mon = erlang:monitor(process, Peer),
     try
-        ok = peer:call(Peer, ?MODULE, start_detached_server, [Root]),
-        Prepare(Root),
+        ok = peer:call(Peer, ?MODULE, start_detached_server, [Project]),
+        Prepare(Project),
         %% Staged, not yet renamed: the moment a kill must survive.
         Staged = peer:call(Peer, beamtalk_workspace_staging, stage, [
             Path, binary:copy(<<"x">>, 65536)
