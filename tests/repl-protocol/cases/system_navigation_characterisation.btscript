@@ -1,0 +1,222 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6289: characterisation of SystemNavigation / SelectorAudit as they behave
+// TODAY (step 0 of docs/development/system-navigation-native-wrappers.md).
+// NO behaviour change: every expectation below is what `main` answers before
+// the xref and wrapper steps (BT-6292 and later) move any code. A later step
+// that changes an answer changes the expectation in the same PR and says why.
+//
+// The per-method scanners (`MethodSourceScan` in the design) need the compiler
+// port, which BUnit does not run, so they are pinned here (E2E) only.
+
+// ===========================================================================
+// SCANNER ORDER — exact result order of each per-method scanner
+// ===========================================================================
+
+:load tests/repl-protocol/fixtures/field_fixture.bt
+// => Loaded: FieldFixture
+
+:load tests/repl-protocol/fixtures/field_fixture_child.bt
+// => Loaded: FieldChild
+
+:load tests/repl-protocol/fixtures/ffi_fixture.bt
+// => Loaded: FfiFixture
+
+:load tests/repl-protocol/fixtures/announce_event_a.bt
+// => Loaded: AnnounceEventA
+
+:load tests/repl-protocol/fixtures/announce_event_b.bt
+// => Loaded: AnnounceEventB
+
+:load tests/repl-protocol/fixtures/announce_emitter.bt
+// => Loaded: AnnounceEmitter
+
+// Each scanner returns records in a fixed order: classes in the order of the
+// walked scope (the class, then its subclasses), methods in definition order,
+// instance side before class side. The order is part of what later steps must
+// keep (the design's conformance corpus requires equal sets AND equal order).
+// `#line` is relative to the method source, not the file.
+
+// --- fieldReadersOf:in: / fieldWritersOf:in: ---
+
+SystemNavigation fieldReadersOf: #tally in: FieldFixture
+// => ["#{#class => FieldFixture, #line => 1, #selector => #readTally}","#{#class => FieldFixture, #line => 1, #selector => #bumpTally}","#{#class => FieldChild, #line => 1, #selector => #childBump}"]
+
+SystemNavigation fieldWritersOf: #tally in: FieldFixture
+// => ["#{#class => FieldFixture, #line => 1, #selector => #bumpTally}","#{#class => FieldFixture, #line => 1, #selector => #clearTally}","#{#class => FieldChild, #line => 1, #selector => #childBump}"]
+
+// --- ffiSitesFor: (the FfiFixture sites only: stdlib calls lists:reverse too) ---
+
+revSites := SystemNavigation ffiSitesFor: "lists:reverse"
+// => _
+
+revSites select: [:r | ((r at: #selector) == #revInstance:) or: [(r at: #selector) == #revClassSide:]]
+// => ["#{#class => FfiFixture, #line => 1, #selector => #revInstance:}","#{#class => FfiFixture class, #line => 1, #selector => #revClassSide:}"]
+
+// --- announcementsSentBy: / announcementSitesSentBy: ---
+
+SystemNavigation announcementsSentBy: AnnounceEmitter
+// => ["AnnounceEventA","AnnounceEventB"]
+
+SystemNavigation announcementSitesSentBy: AnnounceEmitter
+// => ["#{#announcementClass => AnnounceEventA, #class => AnnounceEmitter, #line => 3, #selector => #emitA}","#{#announcementClass => AnnounceEventA, #class => AnnounceEmitter, #line => 3, #selector => #emitBoth}","#{#announcementClass => AnnounceEventB, #class => AnnounceEmitter, #line => 4, #selector => #emitBoth}","#{#announcementClass => AnnounceEventA, #class => AnnounceEmitter class, #line => 3, #selector => #emitClassSide}"]
+
+// --- messagesSentBy: (source order; Erlang FFI sends are excluded) ---
+
+SystemNavigation messagesSentBy: FfiFixture >> #plainSend:
+// => ["#{#line => 1, #selector => #reverse}"]
+
+SystemNavigation messagesSentBy: FfiFixture >> #revInstance:
+// => []
+
+SystemNavigation messagesSentBy: AnnounceEmitter >> #emitBoth
+// => ["#{#line => 2, #selector => #new}","#{#line => 3, #selector => #announce:}","#{#line => 3, #selector => #payload:}","#{#line => 4, #selector => #announceAndWait:}","#{#line => 4, #selector => #new}"]
+
+// ===========================================================================
+// CLASSESNAMED: — resolves from the registry, dropping unknown names
+// ===========================================================================
+//
+// A class still inside `init/1` is skipped today, like an unknown name. That
+// case needs a class process caught mid-`init`, which a script cannot hold
+// open: it is pinned in `beamtalk_interface_tests` ("classesNamed skips a class
+// still inside init/1"). Step R4 changes it to nil-after-a-delay (owner-approved).
+
+SystemNavigation classesNamed: #(#FfiFixture, #NoSuchClassBT6289, #FieldChild)
+// => ["FfiFixture","FieldChild"]
+
+// ===========================================================================
+// AUDITS vs removeFromSystem — a removed class is never reported
+// ===========================================================================
+
+:load tests/repl-protocol/fixtures/audit_victim_a.bt
+// => Loaded: AuditVictimA
+
+:load tests/repl-protocol/fixtures/audit_victim_b.bt
+// => Loaded: AuditVictimB
+
+:load tests/repl-protocol/fixtures/audit_victim_c.bt
+// => Loaded: AuditVictimC
+
+:load tests/repl-protocol/fixtures/audit_victim_d.bt
+// => Loaded: AuditVictimD
+
+// Before removal each victim is reported by both audits.
+unimplBefore := (SelectorAudit unimplementedSelectors) collect: [:r | r at: #selector]
+// => _
+
+unimplBefore includes: #bt6289NoSuchSelectorA
+// => true
+
+unimplBefore includes: #bt6289NoSuchSelectorD
+// => true
+
+unusedBefore := (SelectorAudit unusedSelectors) collect: [:r | r at: #selector]
+// => _
+
+unusedBefore includes: #bt6289UnusedA
+// => true
+
+unusedBefore includes: #bt6289UnusedD
+// => true
+
+// Race: fork the removals and run both audits while they happen. Whatever the
+// interleaving, neither audit may raise. (Whether a victim is listed while it is
+// still live depends on timing, so it is not asserted here.)
+raceA := [AuditVictimA removeFromSystem] fork
+// => _
+
+raceB := [AuditVictimB removeFromSystem] fork
+// => _
+
+raceC := [AuditVictimC removeFromSystem] fork
+// => _
+
+raceD := [AuditVictimD removeFromSystem] fork
+// => _
+
+[SelectorAudit unimplementedSelectors. SelectorAudit unusedSelectors. SelectorAudit unimplementedSelectors. SelectorAudit unusedSelectors. #ok] on: Error do: [:e | e class name]
+// => #ok
+
+// Settle: every removal has finished once the registry no longer knows the names.
+(Beamtalk classNamed: #AuditVictimD) isNil
+// => true
+
+(Beamtalk classNamed: #AuditVictimA) isNil
+// => true
+
+(Beamtalk classNamed: #AuditVictimB) isNil
+// => true
+
+(Beamtalk classNamed: #AuditVictimC) isNil
+// => true
+
+// After removal no audit reports a removed class: none of the four typo sends
+// and none of the four unused methods is listed.
+unimplAfter := (SelectorAudit unimplementedSelectors) collect: [:r | r at: #selector]
+// => _
+
+(unimplAfter includes: #bt6289NoSuchSelectorA) or: [(unimplAfter includes: #bt6289NoSuchSelectorB) or: [(unimplAfter includes: #bt6289NoSuchSelectorC) or: [unimplAfter includes: #bt6289NoSuchSelectorD]]]
+// => false
+
+unusedAfter := (SelectorAudit unusedSelectors) collect: [:r | r at: #selector]
+// => _
+
+(unusedAfter includes: #bt6289UnusedA) or: [(unusedAfter includes: #bt6289UnusedB) or: [(unusedAfter includes: #bt6289UnusedC) or: [unusedAfter includes: #bt6289UnusedD]]]
+// => false
+
+// ===========================================================================
+// beamtalk_xref:loaded_unindexed_classes/0 — the index-miss invariant
+// ===========================================================================
+//
+// A loaded, method-bearing class absent from the xref index is a miss the
+// navigation queries cover only through the source-scan fallback (ADR 0087).
+// The invariant: the set is empty after the stdlib boots and after the example
+// packages load. This script shares one workspace with every other case, and
+// earlier cases leave loaded-but-unindexed classes of their own behind (every
+// `ClassBuilder ... methods:` class, plus some REPL-defined ones), so the
+// assertions are made on what THIS file adds, and on stdlib classes, which are
+// the ones the writer must never miss.
+
+baseline := (Erlang beamtalk_xref) loaded_unindexed_classes
+// => _
+
+// After the stdlib boot: no stdlib class is in the set.
+baseline select: [:n | (Erlang beamtalk_module_name) is_stdlib_module: ((Erlang beamtalk_class_metadata) lookup_module: n) unwrap]
+// => []
+
+// Loading the example classes adds nothing.
+:load examples/getting-started/src/hello.bt
+// => Loaded: Hello
+
+:load examples/getting-started/src/report.bt
+// => Loaded: Report
+
+:load examples/getting-started/src/shipping.bt
+// => Loaded: Shipping
+
+:load examples/getting-started/src/console_echo.bt
+// => Loaded: ConsoleEcho
+
+:load examples/getting-started/src/transparent_proxy.bt
+// => Loaded: TransparentProxy
+
+((Erlang beamtalk_xref) loaded_unindexed_classes) reject: [:n | baseline includes: n]
+// => []
+
+// KNOWN MISS (closed by step 1, BT-6292): a `ClassBuilder` class built from
+// `methods:` has runtime funs and no source text, so the writer emits no xref
+// rows for it and it is loaded-but-unindexed. This is the ONE expected entry.
+// When step 1 emits `unindexed_runtime_fun` rows for such a class, the line
+// below flips to `[]`: change the expectation and delete "KNOWN MISS".
+builderClass := Object classBuilder name: #BT6289BuilderProbe; superclass: Object; methods: #{ #ping => [:inst | 7] }; register
+// => _
+
+((Erlang beamtalk_xref) loaded_unindexed_classes) reject: [:n | baseline includes: n]
+// => ["#BT6289BuilderProbe"]
+
+BT6289BuilderProbe removeFromSystem
+// => nil
+
+((Erlang beamtalk_xref) loaded_unindexed_classes) reject: [:n | baseline includes: n]
+// => []

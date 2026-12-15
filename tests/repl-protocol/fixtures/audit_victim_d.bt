@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6289: Stable fixture for the "audit vs removeFromSystem" characterisation
+// case in `system_navigation_characterisation.btscript`.
+//
+// One of four sibling leaf classes (AuditVictimA..D, one per file; no subclasses,
+// so `removeFromSystem` accepts each). The class has:
+//   - a typo send: a selector that NO class implements, so
+//     `SelectorAudit unimplementedSelectors` lists it with this class as a site;
+//   - a method nobody sends, so `SelectorAudit unusedSelectors` lists it.
+// Selector names are unique to this fixture (STABLE: do not rename).
+
+Object subclass: AuditVictimD
+
+  bt6289TypoD => self bt6289NoSuchSelectorD
+
+  bt6289UnusedD => 4
