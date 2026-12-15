@@ -1750,14 +1750,30 @@ fn unparse_match(
         .iter()
         .map(|arm| gap_comments(arm.body.span().end(), GapSlot::AfterMatchArm))
         .collect();
-    let rest = if arm_docs.len() <= 1
+    // `next` (BT-6309): a single arm is laid out like several when it does
+    // not fit on the line or holds a newline of its own; a group decides the
+    // first, `contains_hard_line` the second.
+    let single_arm_inline = arm_docs.len() <= 1
         && gap.is_none()
         && open.is_none()
         && arm_gaps.iter().all(Option::is_none)
-    {
+        && (layout() == Layout::Current || !arm_docs.iter().any(Document::contains_hard_line));
+    let rest = if single_arm_inline {
         // Single arm: try inline, break if too wide
         let joined = join_docs(arm_docs, "; ");
-        return group(docvec![value_doc, " ", keyword, joined, "]"]);
+        return match layout() {
+            Layout::Current => group(docvec![value_doc, " ", keyword, joined, "]"]),
+            Layout::Next => docvec![
+                value_doc,
+                " ",
+                group(docvec![
+                    keyword,
+                    nest(2, docvec![break_("", ""), joined]),
+                    break_("", ""),
+                    "]"
+                ])
+            ],
+        };
     } else {
         // Multiple arms: one per line
         let mut body: Vec<Document<'static>> = Vec::new();
@@ -1949,8 +1965,7 @@ fn unparse_binary_segments<V>(
         .iter()
         .map(|seg| unparse_binary_segment(seg, unparse_value))
         .collect();
-    let joined = join_comma_separated(seg_docs);
-    docvec!["<<", joined, ">>"]
+    unparse_collection("<<", ">>", seg_docs, None)
 }
 
 fn unparse_binary_segment<V>(

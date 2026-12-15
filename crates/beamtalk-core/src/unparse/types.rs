@@ -4,6 +4,7 @@
 //! Type-annotation unparsing.
 //! Split from `mod.rs`; see the module docs there.
 
+use super::layout::{Layout, layout};
 use super::{
     Document, Literal, ShapeField, TypeAnnotation, break_, concat, docvec, group, join_docs, leaf,
     nest, nil, unparse_literal,
@@ -12,6 +13,17 @@ use super::{
 // --- Type annotation unparsing ---
 
 pub(super) fn unparse_type_annotation(ty: &TypeAnnotation) -> Document<'static> {
+    annotation(ty, false)
+}
+
+/// A type annotation that wraps at its separators when it does not fit, under
+/// `next` (BT-6309): the right-hand side of a type alias. Everywhere else
+/// (parameters, return types, state) an annotation stays on one line.
+pub(super) fn unparse_type_annotation_wrapping(ty: &TypeAnnotation) -> Document<'static> {
+    annotation(ty, layout() == Layout::Next)
+}
+
+fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {
     match ty {
         TypeAnnotation::Simple(id) => leaf::ident(&id.name),
         TypeAnnotation::Singleton { name, .. } => {
@@ -19,42 +31,91 @@ pub(super) fn unparse_type_annotation(ty: &TypeAnnotation) -> Document<'static> 
         }
         TypeAnnotation::Union { types, .. } => {
             let type_docs: Vec<Document<'static>> =
-                types.iter().map(unparse_type_annotation).collect();
-            join_docs(type_docs, " | ")
+                types.iter().map(|t| annotation(t, wrap)).collect();
+            if !wrap {
+                return join_docs(type_docs, " | ");
+            }
+            // BT-6309: a union that does not fit breaks before each `|`.
+            let mut members = type_docs.into_iter();
+            let first = members.next().unwrap_or_else(nil);
+            let rest: Vec<Document<'static>> = members
+                .flat_map(|member| [break_("", " "), docvec!["| ", member]])
+                .collect();
+            group(docvec![first, nest(2, concat(rest))])
         }
         TypeAnnotation::Generic {
             base, parameters, ..
         } => {
             let param_docs: Vec<Document<'static>> =
-                parameters.iter().map(unparse_type_annotation).collect();
-            let joined = join_docs(param_docs, ", ");
-            docvec![leaf::ident(&base.name), "(", joined, ")"]
+                parameters.iter().map(|t| annotation(t, wrap)).collect();
+            if !wrap {
+                let joined = join_docs(param_docs, ", ");
+                return docvec![leaf::ident(&base.name), "(", joined, ")"];
+            }
+            // BT-6309: type arguments that do not fit go one per line.
+            let last = param_docs.len().saturating_sub(1);
+            let mut body: Vec<Document<'static>> = vec![break_("", "")];
+            for (i, param) in param_docs.into_iter().enumerate() {
+                body.push(param);
+                if i < last {
+                    body.push(Document::Str(","));
+                    body.push(break_("", " "));
+                }
+            }
+            group(docvec![
+                leaf::ident(&base.name),
+                "(",
+                nest(2, concat(body)),
+                break_("", ""),
+                ")"
+            ])
         }
         TypeAnnotation::Difference { base, excluded, .. } => {
             // Re-derive grouping parens where re-parsing would
             // otherwise change the AST. The predicate is shared with
             // `TypeAnnotation::type_name` — single source of truth.
-            docvec![
-                unparse_grouped_type(base, base.needs_parens_in_difference(false)),
-                " \\ ",
-                unparse_grouped_type(excluded, excluded.needs_parens_in_difference(true))
-            ]
+            operator_type(
+                unparse_grouped_type(base, base.needs_parens_in_difference(false), wrap),
+                "\\",
+                unparse_grouped_type(excluded, excluded.needs_parens_in_difference(true), wrap),
+                wrap,
+            )
         }
         TypeAnnotation::Intersection { left, right, .. } => {
             // Mirror image of `Difference` above; predicate shared with
             // `TypeAnnotation::type_name`.
-            docvec![
-                unparse_grouped_type(left, left.needs_parens_in_intersection(false)),
-                " & ",
-                unparse_grouped_type(right, right.needs_parens_in_intersection(true))
-            ]
+            operator_type(
+                unparse_grouped_type(left, left.needs_parens_in_intersection(false), wrap),
+                "&",
+                unparse_grouped_type(right, right.needs_parens_in_intersection(true), wrap),
+                wrap,
+            )
         }
         TypeAnnotation::SelfType { .. } => Document::Str("Self"),
         TypeAnnotation::SelfClass { .. } => Document::Str("Self class"),
         TypeAnnotation::ClassOf { class_name, .. } => {
             docvec![leaf::ident(&class_name.name), " class"]
         }
-        TypeAnnotation::Shape { fields, open, .. } => unparse_shape_type(fields, *open),
+        TypeAnnotation::Shape { fields, open, .. } => unparse_shape_type(fields, *open, wrap),
+    }
+}
+
+/// `left op right` for the binary type operators `\` and `&`. When `wrap`
+/// (BT-6309) the right operand moves to the next line, indented, if the pair
+/// does not fit.
+fn operator_type(
+    left: Document<'static>,
+    operator: &'static str,
+    right: Document<'static>,
+    wrap: bool,
+) -> Document<'static> {
+    if wrap {
+        group(docvec![
+            left,
+            nest(2, docvec![break_("", " "), operator, " ", right])
+        ])
+    } else {
+        docvec![left, " ", operator, " ", right]
     }
 }
 
@@ -62,7 +123,7 @@ pub(super) fn unparse_type_annotation(ty: &TypeAnnotation) -> Document<'static> 
 ///
 /// Mirrors the map-literal layout: inline when it fits, otherwise one entry
 /// per line.
-fn unparse_shape_type(fields: &[ShapeField], open: bool) -> Document<'static> {
+fn unparse_shape_type(fields: &[ShapeField], open: bool, wrap: bool) -> Document<'static> {
     let mut entries: Vec<Document<'static>> = fields
         .iter()
         .map(|f| {
@@ -70,7 +131,7 @@ fn unparse_shape_type(fields: &[ShapeField], open: bool) -> Document<'static> {
                 if f.optional { "?" } else { "" },
                 unparse_literal(&Literal::Symbol(f.key.clone())),
                 " => ",
-                unparse_type_annotation(&f.value)
+                annotation(&f.value, wrap)
             ]
         })
         .collect();
@@ -97,11 +158,11 @@ fn unparse_shape_type(fields: &[ShapeField], open: bool) -> Document<'static> {
 /// when `parens` is set — i.e. when re-parsing the bare operand
 /// would bind differently (see the `Difference`/`Intersection` arms of
 /// [`unparse_type_annotation`]).
-fn unparse_grouped_type(ty: &TypeAnnotation, parens: bool) -> Document<'static> {
+fn unparse_grouped_type(ty: &TypeAnnotation, parens: bool, wrap: bool) -> Document<'static> {
     if parens {
-        docvec!["(", unparse_type_annotation(ty), ")"]
+        docvec!["(", annotation(ty, wrap), ")"]
     } else {
-        unparse_type_annotation(ty)
+        annotation(ty, wrap)
     }
 }
 
