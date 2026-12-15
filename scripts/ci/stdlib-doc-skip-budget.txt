@@ -40,6 +40,7 @@ stdlib/src/queue.bt	2
 stdlib/src/random.bt	7
 stdlib/src/reactive_subprocess.bt	1
 stdlib/src/reference.bt	7
+stdlib/src/selector_audit.bt	2
 stdlib/src/session.bt	6
 stdlib/src/stack_frame.bt	10
 stdlib/src/subprocess.bt	3
@@ -51,7 +52,7 @@ stdlib/src/supervision_tree.bt	11
 stdlib/src/supervisor.bt	9
 stdlib/src/supervisor_child.bt	3
 stdlib/src/system.bt	2
-stdlib/src/system_navigation.bt	15
+stdlib/src/system_navigation.bt	13
 stdlib/src/test_case.bt	1
 stdlib/src/test_result.bt	10
 stdlib/src/test_runner.bt	3
@@ -116,6 +117,7 @@ stdlib/src/reactive_subprocess.bt#unasserted	7
 stdlib/src/regex.bt#unasserted	2
 stdlib/src/reply_to.bt#unasserted	2
 stdlib/src/runtime_error.bt#unasserted	1
+stdlib/src/selector_audit.bt#unasserted	1
 stdlib/src/server.bt#unasserted	3
 stdlib/src/set.bt#unasserted	5
 stdlib/src/stack_frame.bt#unasserted	1
