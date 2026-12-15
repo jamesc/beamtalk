@@ -349,12 +349,12 @@ sigterm_removes_staged_files() ->
 %% (`-beamtalk_path_sensitive`, `just test-runtime-paths`).
 hard_kill_mid_flush_leaves_no_temp_file_in_src_test_() ->
     {timeout, 120, fun() ->
-        hard_kill_case(fun(_Root) -> ok end),
+        hard_kill_case(fun(_Root) -> ok end, ok),
         %% The staging directory is unusable: the old code staged in `src/` here.
-        hard_kill_case(fun break_staging_dir/1)
+        hard_kill_case(fun break_staging_dir/1, error)
     end}.
 
-hard_kill_case(Prepare) ->
+hard_kill_case(Prepare, Expect) ->
     Root = beamtalk_test_fs:tmp_dir("bt6282_kill"),
     Src = filename:join(Root, "src"),
     ok = filelib:ensure_path(Src),
@@ -370,7 +370,10 @@ hard_kill_case(Prepare) ->
         ok = peer:call(Peer, ?MODULE, start_detached_server, [Root]),
         Prepare(Root),
         %% Staged, not yet renamed: the moment a kill must survive.
-        _ = peer:call(Peer, beamtalk_workspace_staging, stage, [Path, binary:copy(<<"x">>, 65536)]),
+        Staged = peer:call(Peer, beamtalk_workspace_staging, stage, [
+            Path, binary:copy(<<"x">>, 65536)
+        ]),
+        ?assertEqual(Expect, element(1, Staged)),
         hard_kill(peer:call(Peer, os, getpid, [])),
         receive
             {'DOWN', Mon, process, Peer, _} -> ok
