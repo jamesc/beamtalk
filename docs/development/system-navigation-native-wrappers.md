@@ -1,6 +1,6 @@
 # SystemNavigation: Beamtalk logic over thin `native:` wrappers (BT-6269, phase 1 design)
 
-**Status:** design for owner review. No stdlib, runtime or codegen change in this phase.
+**Status:** accepted (owner, 2026-12-15). No stdlib, runtime or codegen change in this phase; phase 2 is section 9.
 **Issue:** BT-6269. **Direction (owner, 2026-12-15):** "More Beamtalk, with clean native wrappers underneath." Navigation logic stays in Beamtalk, readable and composed there. The Erlang side is a set of thin `native:` classes, one per backing module, with no composition in Erlang.
 **Related:** ADR 0101 Part 4 (the `internal` seams), ADR 0087 (maintained xref index and its miss policy), BT-6268 (`SelectorAudit` split, merged as #6540), BT-6238/BT-6240 (class row is the single store).
 
@@ -10,7 +10,7 @@ Contents: 1 Decisions · 2 Owner questions · 3 Context · 4 Evidence · 5 Alter
 
 ## 1. Decisions
 
-Status: **decided** (owner has ruled), **needs owner** (recommended option given, answer in section 2), **impl** (follows from other decisions; no open choice).
+Status: **decided** (owner has ruled; the date is given where it was a question), **impl** (follows from other decisions; no open choice). No decision is open.
 
 ### Wrappers
 
@@ -51,26 +51,26 @@ internal sealed typed Object subclass: XrefIndex native: beamtalk_xref
 | ID | Decision | Status |
 |----|----------|--------|
 | D6 | Widen `Beamtalk classNamed:` to `Symbol \| String` (the runtime already accepts both). `SystemNavigation` calls it in place of the `findClass:` seam; delete the `findClass/1` export (its body is identical to `classNamed/1`). `SystemNavigation allClasses` calls `Beamtalk allClasses` instead of its inline `(Erlang beamtalk_interface) allClasses`. | impl |
-| D7 | Resolve a class-side owner as `(Beamtalk classNamed: owner) class`, guarded for `nil`, instead of adding `Beamtalk metaclassNamed:`. Drops the `classObjectTag:` seam. Valid only if `class` on a class object is message-free (read: yes, see section 4; test: R2). | needs owner (Q4) |
-| D8 | Replace the `liveClassNameOf:` seam with a new public `Behaviour liveName -> Symbol \| Nil`: the registered name, `nil` once removed, never sends to the class. `isRemoved:` and `sortKeyOf:` use it. The name `registeredName` is taken (`Actor>>registeredName`, `actor.bt:652`, the process-registry name). | needs owner (Q5) |
-| D9 | The public `SystemNavigation classesNamed:` becomes a Beamtalk loop over `Beamtalk classNamed:` dropping `nil`; delete the Erlang `classesNamed/1` and the `registeredClassesNamed:` seam. Only R4 deletes that seam (the public method uses it until then). One behaviour difference: a class still inside `init/1` answers `nil` after a delay instead of being skipped at once. | needs owner (Q3) |
+| D7 | Resolve a class-side owner as `(Beamtalk classNamed: owner) class`, guarded for `nil`, instead of adding `Beamtalk metaclassNamed:`. Drops the `classObjectTag:` seam. Valid only if `class` on a class object is message-free (read: yes, see section 4; test: R2). | decided (owner, 2026-12-15) |
+| D8 | Replace the `liveClassNameOf:` seam with a new public `Behaviour liveName -> Symbol \| Nil`: the registered name, `nil` once removed, never sends to the class. `isRemoved:` and `sortKeyOf:` use it. The name `registeredName` is taken (`Actor>>registeredName`, `actor.bt:652`, the process-registry name). | decided (owner, 2026-12-15) |
+| D9 | The public `SystemNavigation classesNamed:` becomes a Beamtalk loop over `Beamtalk classNamed:` dropping `nil`; delete the Erlang `classesNamed/1` and the `registeredClassesNamed:` seam. Only R4 deletes that seam (the public method uses it until then). One behaviour difference: a class still inside `init/1` answers `nil` after a delay instead of being skipped at once. | decided (owner, 2026-12-15) |
 
 ### Index and fallback
 
 | ID | Decision | Status |
 |----|----------|--------|
 | D10 | Close the miss at its writer: `builder_method_xref/1` emits an `unindexed_runtime_fun` row for every installed selector without source. Side effect: a builder that mixes sourced and sourceless methods gains implementors for the sourceless ones, so `implementorsOf:` is not strictly "unchanged" for such a class. It is the intended answer. | impl |
-| D11 | Delete the fallback scans and the miss policy (`miss_partition/1`, `class_defines_methods/1`, `log_xref_miss/2`, `bt_site_result/2`, the `Loaded` filter). This **reverses ADR 0087's miss policy**; the authoritativeness rule becomes a tested invariant instead of a runtime scan. | needs owner (Q1) |
-| D12 | Keep `beamtalk_xref:loaded_unindexed_classes/0` as a reader for tests and `beamtalk doctor` only; it feeds no runtime scan. At class publish, when a method-bearing class arrives with no xref rows (a `ClassInfo` without `method_xref`, such as a beam built before ADR 0087, or `xref_not_running`), log one `?LOG_WARNING` from `beamtalk_class_publish`. The load-time policy is **warn**, decided before the net is removed. | needs owner (Q2) |
-| D13 | Audit-row liveness is checked in Beamtalk, in `SelectorAudit`: after `allSends`/`definedSelectors`, resolve each distinct owner once through `Beamtalk classNamed:` and drop rows whose owner is `nil`. The Erlang `Loaded` filter is the only guard on those paths today (the nil-drop in `senderClassFor:classSide:` covers senders, references and implementors only), so step 2d does not land before this check exists and its race case passes without the Erlang filter. | needs owner (Q6) |
+| D11 | Delete the fallback scans and the miss policy (`miss_partition/1`, `class_defines_methods/1`, `log_xref_miss/2`, `bt_site_result/2`, the `Loaded` filter). This **reverses ADR 0087's miss policy**; the authoritativeness rule becomes a tested invariant instead of a runtime scan. | decided (owner, 2026-12-15) |
+| D12 | Keep `beamtalk_xref:loaded_unindexed_classes/0` as a reader for tests and `beamtalk doctor` only; it feeds no runtime scan. At class publish, when a method-bearing class arrives with no xref rows (a `ClassInfo` without `method_xref`, such as a beam built before ADR 0087, or `xref_not_running`), log one `?LOG_WARNING` from `beamtalk_class_publish`. The load-time policy is **warn**, decided before the net is removed. | decided (owner, 2026-12-15) |
+| D13 | Audit-row liveness is checked in Beamtalk, in `SelectorAudit`: after `allSends`/`definedSelectors`, resolve each distinct owner once through `Beamtalk classNamed:` and drop rows whose owner is `nil`. The Erlang `Loaded` filter is the only guard on those paths today (the nil-drop in `senderClassFor:classSide:` covers senders, references and implementors only), so step 2d does not land before this check exists and its race case passes without the Erlang filter. | decided (owner, 2026-12-15) |
 | D14 | Answer `ffiSitesFor:` from the index: FFI call sites are already send rows (`recv_kind = erlang_ffi`, `target_module`); function name is the first keyword of the stored selector, arity the keyword count (unary 0). New reader `ffiSites/3`; delete the scan path. Rows are regrouped by `aScope methods` order so the result order is today's. | impl |
-| D17 | `sendersOf:`/`referencesTo:` keep the index row order (an ETS bag order, not asserted by any test today). `ffiSitesFor:` keeps today's order by regrouping (D14). | needs owner (Q7) |
+| D17 | `sendersOf:`/`referencesTo:` keep the index row order (an ETS bag order, not asserted by any test today). `ffiSitesFor:` keeps today's order by regrouping (D14). | decided (owner, 2026-12-15) |
 
 ### Scans
 
 | ID | Decision | Status |
 |----|----------|--------|
-| D15 | Do not index field reads/writes or announce emission sites. | needs owner (Q8) for the field half; announce half impl |
+| D15 | Do not index field reads/writes or announce emission sites. | decided (owner, 2026-12-15) for the field half; announce half impl |
 | D16 | Rule: index what is queried system-wide; scan what is queried per method or per hierarchy. Only `ffiSitesFor:` walks the whole system. | impl |
 | D18 | The tolerant class walk (`liveClassesIn:inject:into:`, `liveClassesIn:select:`, `isRemoved:`) and the row mapping (`siteRecordsFrom:`, `senderClassFor:classSide:`) stay in `SystemNavigation`. `SelectorAudit` sends to them and copies nothing. A third user would justify extracting a leaf `ClassWalk` below both (`architecture-principles.md` § Duplication & the Shared-Leaf-Module Pattern). | impl |
 
@@ -83,18 +83,18 @@ internal sealed typed Object subclass: XrefIndex native: beamtalk_xref
 
 ## 2. Owner questions
 
-Each has a recommended answer. D2 and D3 are decided and are not asked.
+None open. The eight questions raised in review were answered on 2026-12-15, each as recommended, and are recorded in the decisions above:
 
-| # | Question | Recommended answer |
-|---|----------|--------------------|
-| Q1 (D11) | Delete the miss policy, which reverses ADR 0087? | **Yes**, after D10 and D12 land, and not before: the miss is an index-writer bug, and the runtime scan has no path to ever find a sourceless method's sends. |
-| Q2 (D12) | What should the load-time policy be when a method-bearing class arrives unindexed: warn or refuse to load? | **Warn.** Refusing would break loading beams built before ADR 0087 and the `xref_not_running` bootstrap window. |
-| Q3 (D9) | Accept that `SystemNavigation classesNamed:` on a class still inside `init/1` answers `nil` after a delay, instead of skipping it? | **Accept.** It matters only under concurrent class loading, and moving the init-skip into `classNamed:` would change a public method. |
-| Q4 (D7) | `(Beamtalk classNamed: owner) class` or a new public `Beamtalk metaclassNamed:`? | **`class`**, if R2's race test shows it is message-free. No new API then. |
-| Q5 (D8) | Name for the removed-class-safe name reader: `liveName` or `isRemoved`? | **`liveName`.** `isRemoved` leaves `sortKeyOf:` with a check-then-`name` race (`name` exits `noproc` on a removed class). |
-| Q6 (D13) | Where is audit-row liveness checked: in `SelectorAudit` (Beamtalk) or by keeping the Erlang `Loaded` filter? | **In `SelectorAudit`.** It is the owner direction (no composition in Erlang) and costs one lookup per distinct owner. |
-| Q7 (D17) | Keep ETS bag order for `sendersOf:`/`referencesTo:`, or sort in Beamtalk? | **Keep.** The change is a no-behaviour-change refactor and nothing asserts an order today. |
-| Q8 (D15) | Is a release-mode answer for `fieldReadersOf:in:` (no compiler port) a requirement? | **No, not now.** The scan returns `[]` in a release today; that is an existing limit, tracked under section 7. |
+| # | Decision | Answer (owner, 2026-12-15) |
+|---|----------|----------------------------|
+| Q1 | D11 | Delete the miss policy (reverses ADR 0087), after D10 and D12 land. |
+| Q2 | D12 | Warn at load when a method-bearing class arrives unindexed. |
+| Q3 | D9 | Accept that `classesNamed:` answers `nil` for a class mid-`init`. |
+| Q4 | D7 | Use `(Beamtalk classNamed: owner) class` if R2's race test passes; otherwise add `Beamtalk metaclassNamed:`. |
+| Q5 | D8 | `Behaviour liveName`. |
+| Q6 | D13 | Audit-row liveness is checked in `SelectorAudit`. |
+| Q7 | D17 | Keep ETS bag order for `sendersOf:`/`referencesTo:`. |
+| Q8 | D15 | A release-mode `fieldReadersOf:in:` is not a requirement now. |
 
 ## 3. Context
 
@@ -221,7 +221,7 @@ Synthetic load: `register_class/2` of one class with 1 000 methods × (3 sends +
 
 ## 7. Out of scope
 
-- **Indexing field reads/writes and announce sites** (D15). Revisit only if a release-mode answer for `fieldReadersOf:in:` becomes a requirement (Q8); it needs a codegen visitor and a compiler-port operation for the live-patch path.
+- **Indexing field reads/writes and announce sites** (D15). Revisit only if a release-mode answer for `fieldReadersOf:in:` becomes a requirement (Q8: not now); it needs a codegen visitor and a compiler-port operation for the live-patch path.
 - **The live-patch `references` gap**: `build_method_entry/5` leaves `references` empty, so `referencesTo:` is incomplete for ClassBuilder methods built from `methodSource:`. Existing behaviour; the fallback never covered it.
 - **The `collectFieldAccessesOf:` race**: it walks `aClass allSubclasses` with a plain `inject:into:`, not `liveClassesIn:`, so a subclass removed mid-query can raise. Existing behaviour.
 - **BT-6240** (class readers to the row): the lookup functions stay where they are in `beamtalk_interface`; only their bodies change under it.
@@ -229,7 +229,7 @@ Synthetic load: `register_class/2` of one class with 1 000 methods × (3 sends +
 ## 8. Test plan
 
 - **Scanners are testable only in E2E.** The compiler port is not running under BUnit, so `MethodSourceScan` methods return `[]` there. Their behaviour is pinned in `tests/repl-protocol/cases/workspace_native_api.btscript`. BUnit covers selector existence, argument validation and, for the new wrappers, a round-trip against the real runtime module.
-- **Characterisation first (step 0), E2E:** order and mid-query tolerance of `sendersOf:`, `referencesTo:`, `ffiSitesFor:`, `fieldReadersOf:in:`, `implementorsOf:`; an audit query racing `removeFromSystem`; `classesNamed:` on a class mid-`init` (expectation depends on Q3); `implementorsOf:` on a ClassBuilder runtime-fun class (a `PIN-BUG` until step 1, per the repo's convention that a fix flips every pin for its issue).
+- **Characterisation first (step 0), E2E:** order and mid-query tolerance of `sendersOf:`, `referencesTo:`, `ffiSitesFor:`, `fieldReadersOf:in:`, `implementorsOf:`; an audit query racing `removeFromSystem`; `classesNamed:` on a class mid-`init` (expectation: `nil`, per Q3); `implementorsOf:` on a ClassBuilder runtime-fun class (a `PIN-BUG` until step 1, per the repo's convention that a fix flips every pin for its issue).
 - **Invariant (EUnit):** `beamtalk_xref:loaded_unindexed_classes/0` is `[]` after stdlib boot, after loading each example package, and after the BUnit fixtures load. Replaces `beamtalk_xref_tests:miss_policy_fallback_test_` and its per-query `xref_miss` cases when the policy goes (2d).
 - **Conformance corpus (step 3):** a generated test runs the old FFI scan and the new `ffiSites/3` over every `(Erlang m) f` site in stdlib and requires equal sets and equal order.
 - **`class` is message-free (R2):** a race test removes a class between `Beamtalk classNamed:` and `class` and requires no exit.
@@ -238,23 +238,23 @@ Synthetic load: `register_class/2` of one class with 1 000 methods × (3 sends +
 
 ## 9. Phase-2 steps
 
-Each step is one PR. "Implements" lists decisions; "Blocked by" lists owner questions whose answer changes the step. Independent steps can land in any order once their prerequisite is in. **Steps that add or change public API: R1 and R3.**
+Each step is one PR. "Implements" lists decisions. All owner questions are answered, so "Blocked by" is empty for every step; the column is kept to show which answer each step relies on. Independent steps can land in any order once their prerequisite is in. **Steps that add or change public API: R1 and R3.**
 
 Order: 0; 1; R1, R2, R3 any time (independent of the xref steps and of each other); 2a to 2c after 1 (2c also after #6540, which has merged); 3 any time after 0; 2d after 2a to 2c and D13's check; R4 after R1 and 2a to 2c; 4 after 2d, 3, R1 to R4; 5 last.
 
 | # | Step | Implements | Blocked by | Prerequisite | Acceptance check | Tests that pin it |
 |---|------|-----------|------------|--------------|------------------|-------------------|
-| 0 | **Characterise.** E2E cases and the invariant reader `beamtalk_xref:loaded_unindexed_classes/0` per section 8. No production change beyond the reader. | D12 | Q3 (mid-`init` expectation) | none | New cases pass on `main`; the ClassBuilder runtime-fun case is a `PIN-BUG`; invariant is `[]` for stdlib, examples and fixtures | `workspace_native_api.btscript`, `beamtalk_xref_tests` |
-| 1 | **Close the miss at the writer.** `builder_method_xref/1` emits `unindexed_runtime_fun` rows for installed selectors without source; `beamtalk_class_publish` logs the load-time warning for a method-bearing class with no rows. | D10, D12 | Q2 | 0 | Spike scenario: `fallback_classes` is `#()`; `implementorsOf:` answers from the index; the step-0 `PIN-BUG` flips | `beamtalk_class_builder_tests`, `beamtalk_xref_tests`, `class_builder_*` BUnit |
+| 0 | **Characterise.** E2E cases and the invariant reader `beamtalk_xref:loaded_unindexed_classes/0` per section 8. No production change beyond the reader. | D12 | Q3 (answered) | none | New cases pass on `main`; the ClassBuilder runtime-fun case is a `PIN-BUG`; invariant is `[]` for stdlib, examples and fixtures | `workspace_native_api.btscript`, `beamtalk_xref_tests` |
+| 1 | **Close the miss at the writer.** `builder_method_xref/1` emits `unindexed_runtime_fun` rows for installed selectors without source; `beamtalk_class_publish` logs the load-time warning for a method-bearing class with no rows. | D10, D12 | Q2 (answered) | 0 | Spike scenario: `fallback_classes` is `#()`; `implementorsOf:` answers from the index; the step-0 `PIN-BUG` flips | `beamtalk_class_builder_tests`, `beamtalk_xref_tests`, `class_builder_*` BUnit |
 | R1 | **Widen `classNamed:` (public API).** `Symbol \| String`; `SystemNavigation` uses `Beamtalk classNamed:` and `Beamtalk allClasses`; delete `findClass/1`, the `findClass:` seam and the inline `allClasses` call; fix the comments at `beamtalk_workspace_bootstrap.erl:50` and in `beamtalk_interface.erl`. CHANGELOG + docs. | D6 | none | none | `grep -rn 'findClass' runtime/apps/*/src stdlib/src/system_navigation.bt` has no code hit; navigation tests unchanged; metaclass tags still resolve | `beamtalk_interface_tests` (atom and binary), `beamtalk_interface_registry_tests` (renamed calls), a BUnit `String`-argument case |
-| R2 | **Class-side owner via `class`.** `senderClassFor:classSide:` uses `(Beamtalk classNamed: owner) class` with a `nil` guard; drop the `classObjectTag:` seam. If the race test fails, add `Beamtalk metaclassNamed:` instead (public API; CHANGELOG + docs). | D7 | Q4 | R1 | `grep -rn 'class_object_tag' stdlib/src` is empty; same objects for live, removed and class-side owners | race test (section 8), `system_navigation_senders_test`, `system_navigation_implementors_test` |
-| R3 | **`Behaviour liveName` (public API).** `sealed` `@primitive` over `class_name_or_undefined/1`; `nil` for a removed class or a remote-node class object. `isRemoved:` and `sortKeyOf:` use it; delete `liveClassName/1` and the `liveClassNameOf:` seam. CHANGELOG + docs + generated-builtins regeneration. | D8 | Q5 | none | `isRemoved:` and `sortedByName:` behave as before, including a crashed class that keeps its row (BT-4552) and a remote-node class object (BT-5192) | the `liveClassName` EUnit cases moved to the primitive (`beamtalk_interface_tests`, `beamtalk_dist_class_scope_tests`, `beamtalk_class_sup_tests`), `system_navigation_live_walk_test` |
-| 2a | **Senders and references.** Rename `senders_of_bt/1` → `sendersOf/1` and `references_to_bt/1` → `referencesTo/1` returning `[bt_row()]`; update callers (`SystemNavigation`, perf escripts, tests, generated builtins); delete `collectSendersFor…`, `appendSendersIn…`, `collectReferencesFor…`, `appendReferencesIn…` and the `sendersIn`/`referencesIn` seams. | D2, D3, D11 | Q1 | 1 | `system_navigation_senders_test`, `…_references_test`, E2E cases green and unchanged; ≈ 110 lines deleted | those tests; the step-0 invariant replaces the miss-policy EUnit case for these two queries |
-| 2b | **Implementors and selector search.** Rename `implementors_of_bt/1` → `implementorsOf/1` and `defined_selectors_bt/0` → `definedSelectors/0`; delete the fallback blocks and `selectorsForClass:`. The `registeredClassesNamed:` seam stays (public `classesNamed:` uses it until R4). | D2, D3, D11 | Q1 | 1; independent of 2a | `system_navigation_implementors_test`, `…_selectors_matching_test` unchanged and green | those tests |
-| 2c | **Audits.** Rename `all_sends_bt/0` → `allSends/0` and `all_sent_selectors_bt/0` → `allSentSelectors/0`; delete `collectAllSendsIn…`, `appendAllSendsIn…`, `recordSend…`, `collectSentSelectorsIn…`, `addSentSelectorsIn…`, `unionFallbackClasses…` in `SelectorAudit`; add the owner-liveness check (D13). | D2, D3, D11, D13 | Q1, Q6 | 1 | `selector_audit_unimplemented_test`, `…_unused_test` unchanged and green; the step-0 audit-vs-`removeFromSystem` case passes with the Erlang filter still in place | those tests, step-0 case |
-| 2d | **Retire the policy code.** Delete `miss_partition/1`, `class_defines_methods/1`, `log_xref_miss/2`, `bt_site_result/2` and the `Loaded` filter. | D11 | Q1, Q6 | 2a, 2b, 2c | The step-0 audit race case passes **without** the Erlang filter; `just lint`, `just dialyzer`, `just test-runtime`; no `xref_miss` string outside ADR 0087 | `beamtalk_xref_tests` |
-| 3 | **FFI sites from the index.** New `beamtalk_xref:ffiSites/3` over the existing `erlang_ffi` send rows; `ffiSitesFor:` composes `XrefIndex ffiSites…` with `siteRecordsFrom:`, rows regrouped by `aScope methods` order; delete the scan path, the `ffiSitesIn` seam and the Erlang `ffiSitesIn/4`. | D14, D16 | Q7 | 0 | Conformance corpus equal in set and order; `system_navigation_ffi_sites_test` unchanged; ≈ 49 BT lines and ≈ 40 Erlang lines deleted | conformance corpus, `system_navigation_ffi_sites_test`, E2E case from step 0 |
-| R4 | **Retire `classesNamed/1`.** `SystemNavigation classesNamed:` becomes a loop over `Beamtalk classNamed:` dropping `nil`; delete the Erlang export and the `registeredClassesNamed:` seam. | D9 | Q3 | R1, 2a, 2b, 2c | The doc example `classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)` still runs under `just test-stdlib-docs`; the step-0 mid-`init` case passes | `system_navigation_live_walk_test`, step-0 case |
+| R2 | **Class-side owner via `class`.** `senderClassFor:classSide:` uses `(Beamtalk classNamed: owner) class` with a `nil` guard; drop the `classObjectTag:` seam. If the race test fails, add `Beamtalk metaclassNamed:` instead (public API; CHANGELOG + docs). | D7 | Q4 (answered) | R1 | `grep -rn 'class_object_tag' stdlib/src` is empty; same objects for live, removed and class-side owners | race test (section 8), `system_navigation_senders_test`, `system_navigation_implementors_test` |
+| R3 | **`Behaviour liveName` (public API).** `sealed` `@primitive` over `class_name_or_undefined/1`; `nil` for a removed class or a remote-node class object. `isRemoved:` and `sortKeyOf:` use it; delete `liveClassName/1` and the `liveClassNameOf:` seam. CHANGELOG + docs + generated-builtins regeneration. | D8 | Q5 (answered) | none | `isRemoved:` and `sortedByName:` behave as before, including a crashed class that keeps its row (BT-4552) and a remote-node class object (BT-5192) | the `liveClassName` EUnit cases moved to the primitive (`beamtalk_interface_tests`, `beamtalk_dist_class_scope_tests`, `beamtalk_class_sup_tests`), `system_navigation_live_walk_test` |
+| 2a | **Senders and references.** Rename `senders_of_bt/1` → `sendersOf/1` and `references_to_bt/1` → `referencesTo/1` returning `[bt_row()]`; update callers (`SystemNavigation`, perf escripts, tests, generated builtins); delete `collectSendersFor…`, `appendSendersIn…`, `collectReferencesFor…`, `appendReferencesIn…` and the `sendersIn`/`referencesIn` seams. | D2, D3, D11 | Q1 (answered) | 1 | `system_navigation_senders_test`, `…_references_test`, E2E cases green and unchanged; ≈ 110 lines deleted | those tests; the step-0 invariant replaces the miss-policy EUnit case for these two queries |
+| 2b | **Implementors and selector search.** Rename `implementors_of_bt/1` → `implementorsOf/1` and `defined_selectors_bt/0` → `definedSelectors/0`; delete the fallback blocks and `selectorsForClass:`. The `registeredClassesNamed:` seam stays (public `classesNamed:` uses it until R4). | D2, D3, D11 | Q1 (answered) | 1; independent of 2a | `system_navigation_implementors_test`, `…_selectors_matching_test` unchanged and green | those tests |
+| 2c | **Audits.** Rename `all_sends_bt/0` → `allSends/0` and `all_sent_selectors_bt/0` → `allSentSelectors/0`; delete `collectAllSendsIn…`, `appendAllSendsIn…`, `recordSend…`, `collectSentSelectorsIn…`, `addSentSelectorsIn…`, `unionFallbackClasses…` in `SelectorAudit`; add the owner-liveness check (D13). | D2, D3, D11, D13 | Q1, Q6 (answered) | 1 | `selector_audit_unimplemented_test`, `…_unused_test` unchanged and green; the step-0 audit-vs-`removeFromSystem` case passes with the Erlang filter still in place | those tests, step-0 case |
+| 2d | **Retire the policy code.** Delete `miss_partition/1`, `class_defines_methods/1`, `log_xref_miss/2`, `bt_site_result/2` and the `Loaded` filter. | D11 | Q1, Q6 (answered) | 2a, 2b, 2c | The step-0 audit race case passes **without** the Erlang filter; `just lint`, `just dialyzer`, `just test-runtime`; no `xref_miss` string outside ADR 0087 | `beamtalk_xref_tests` |
+| 3 | **FFI sites from the index.** New `beamtalk_xref:ffiSites/3` over the existing `erlang_ffi` send rows; `ffiSitesFor:` composes `XrefIndex ffiSites…` with `siteRecordsFrom:`, rows regrouped by `aScope methods` order; delete the scan path, the `ffiSitesIn` seam and the Erlang `ffiSitesIn/4`. | D14, D16 | Q7 (answered) | 0 | Conformance corpus equal in set and order; `system_navigation_ffi_sites_test` unchanged; ≈ 49 BT lines and ≈ 40 Erlang lines deleted | conformance corpus, `system_navigation_ffi_sites_test`, E2E case from step 0 |
+| R4 | **Retire `classesNamed/1`.** `SystemNavigation classesNamed:` becomes a loop over `Beamtalk classNamed:` dropping `nil`; delete the Erlang export and the `registeredClassesNamed:` seam. | D9 | Q3 (answered) | R1, 2a, 2b, 2c | The doc example `classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)` still runs under `just test-stdlib-docs`; the step-0 mid-`init` case passes | `system_navigation_live_walk_test`, step-0 case |
 | 4 | **Wrappers and the narrow scan module.** Add `XrefIndex`; move the four surviving scanners to `beamtalk_method_source_scan` and wrap them as `MethodSourceScan`; every `(Erlang …)` expression leaves `SystemNavigation` and `SelectorAudit`. | D1, D4 | none | 2d, 3, R1, R2, R3, R4 | `grep -cE '^[^/]*\(Erlang ' stdlib/src/system_navigation.bt stdlib/src/selector_audit.bt` prints 0 for both files (a code-only pattern: doc comments start with `/`); wrappers carry return types (no `delegate` warning); `beamtalk_interface_*_tests` split to match the move | a BUnit file per wrapper (selectors and a round-trip), existing navigation tests unchanged, an assertion that the wrappers' methods are not reported by `unusedSelectors` |
 | 5 | **Docs and ADRs.** Amend ADR 0087 §Authoritativeness and ADR 0101 Part 4 (D20); confirm `surface-parity.md` needs no entry. | D20 | none | 4 | `just lint-docs-refs`, ADR status check, `just test-learn` | n/a |
 
