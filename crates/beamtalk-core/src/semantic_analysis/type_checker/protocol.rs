@@ -425,12 +425,14 @@ impl TypeChecker {
                 // sidesteps entirely.
                 let mut type_args: Vec<InferredType> = Vec::with_capacity(parameters.len());
                 for p in parameters {
-                    let (ty, deps) = super::type_resolver::resolve_type_annotation_with_alias_deps(
-                        p,
-                        &super::type_resolver::SubstitutionMap::new(),
-                        None,
-                        self.alias_registry.as_deref(),
-                    );
+                    let (ty, deps) =
+                        super::type_resolver::resolve_type_annotation_with_alias_deps_in(
+                            p,
+                            &super::type_resolver::SubstitutionMap::new(),
+                            None,
+                            self.alias_registry.as_deref(),
+                            Some(hierarchy),
+                        );
                     self.referenced_aliases.extend(deps);
                     type_args.push(ty);
                 }
@@ -580,11 +582,12 @@ impl TypeChecker {
         // parameters, expanding the alias before `is_assignable_to_with_variance`
         // ever sees it, instead of comparing against its opaque unresolved name.
         let (resolved_declared, alias_deps) =
-            super::type_resolver::resolve_type_annotation_with_alias_deps(
+            super::type_resolver::resolve_type_annotation_with_alias_deps_in(
                 type_annotation,
                 &super::type_resolver::SubstitutionMap::new(),
                 None,
                 self.alias_registry.as_deref(),
+                Some(hierarchy),
             );
         self.referenced_aliases.extend(alias_deps);
         let declared_type = resolved_declared.display_annotation();

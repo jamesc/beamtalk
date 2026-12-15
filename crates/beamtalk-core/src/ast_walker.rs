@@ -572,44 +572,63 @@ pub fn walk_pattern<F>(pattern: &Pattern, f: &mut F)
 where
     F: FnMut(&Expression),
 {
+    for_each_pattern_child(pattern, &mut |child| match child {
+        PatternChild::Pattern(inner) => walk_pattern(inner, f),
+        PatternChild::Size(size) => f(size),
+    });
+}
+
+/// One direct child of a [`Pattern`]: a nested pattern, or the size
+/// expression of a binary segment.
+enum PatternChild<'a> {
+    Pattern(&'a Pattern),
+    Size(&'a Expression),
+}
+
+/// Calls `f` on each direct child of `pattern`, in source order (a binary
+/// segment's value pattern, then its size).
+///
+/// The one place that knows what each [`Pattern`] variant holds:
+/// [`walk_pattern`] and [`walk_pattern_nodes`] both recurse through it.
+fn for_each_pattern_child<'a>(pattern: &'a Pattern, f: &mut dyn FnMut(PatternChild<'a>)) {
     match pattern {
         Pattern::Binary { segments, .. } => {
             for segment in segments {
-                walk_pattern(&segment.value, f);
+                f(PatternChild::Pattern(&segment.value));
                 if let Some(size) = &segment.size {
-                    f(size);
+                    f(PatternChild::Size(size));
                 }
             }
         }
         Pattern::Tuple { elements, .. } => {
             for element in elements {
-                walk_pattern(element, f);
+                f(PatternChild::Pattern(element));
             }
         }
         Pattern::Array { elements, rest, .. } => {
             for element in elements {
-                walk_pattern(element, f);
+                f(PatternChild::Pattern(element));
             }
             if let Some(rest_pattern) = rest {
-                walk_pattern(rest_pattern, f);
+                f(PatternChild::Pattern(rest_pattern));
             }
         }
         Pattern::List { elements, tail, .. } => {
             for element in elements {
-                walk_pattern(element, f);
+                f(PatternChild::Pattern(element));
             }
             if let Some(tail_pattern) = tail {
-                walk_pattern(tail_pattern, f);
+                f(PatternChild::Pattern(tail_pattern));
             }
         }
         Pattern::Map { pairs, .. } => {
             for pair in pairs {
-                walk_pattern(&pair.value, f);
+                f(PatternChild::Pattern(&pair.value));
             }
         }
         Pattern::Constructor { keywords, .. } => {
             for (_selector, inner) in keywords {
-                walk_pattern(inner, f);
+                f(PatternChild::Pattern(inner));
             }
         }
         Pattern::Wildcard(..)
@@ -669,52 +688,10 @@ where
     F: FnMut(WalkNode<'_>),
 {
     f(WalkNode::Pattern(pattern));
-    match pattern {
-        Pattern::Binary { segments, .. } => {
-            for segment in segments {
-                walk_pattern_nodes(&segment.value, f);
-                if let Some(size) = &segment.size {
-                    walk_expression_and_patterns(size, f);
-                }
-            }
-        }
-        Pattern::Tuple { elements, .. } => {
-            for element in elements {
-                walk_pattern_nodes(element, f);
-            }
-        }
-        Pattern::Array { elements, rest, .. } => {
-            for element in elements {
-                walk_pattern_nodes(element, f);
-            }
-            if let Some(rest_pattern) = rest {
-                walk_pattern_nodes(rest_pattern, f);
-            }
-        }
-        Pattern::List { elements, tail, .. } => {
-            for element in elements {
-                walk_pattern_nodes(element, f);
-            }
-            if let Some(tail_pattern) = tail {
-                walk_pattern_nodes(tail_pattern, f);
-            }
-        }
-        Pattern::Map { pairs, .. } => {
-            for pair in pairs {
-                walk_pattern_nodes(&pair.value, f);
-            }
-        }
-        Pattern::Constructor { keywords, .. } => {
-            for (_selector, inner) in keywords {
-                walk_pattern_nodes(inner, f);
-            }
-        }
-        Pattern::Wildcard(..)
-        | Pattern::Literal(..)
-        | Pattern::Variable(..)
-        | Pattern::Nil(..)
-        | Pattern::Type { .. } => {}
-    }
+    for_each_pattern_child(pattern, &mut |child| match child {
+        PatternChild::Pattern(inner) => walk_pattern_nodes(inner, f),
+        PatternChild::Size(size) => walk_expression_and_patterns(size, f),
+    });
 }
 
 // ── Cascade-expanding send iterator ──────────────────────────────────────────

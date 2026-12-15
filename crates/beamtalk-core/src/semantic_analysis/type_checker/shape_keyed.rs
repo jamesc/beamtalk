@@ -26,7 +26,6 @@ use ecow::{EcoString, eco_format};
 
 use crate::ast::{Expression, Literal, MapPatternKey, Pattern};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
-use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 
 use super::{DynamicReason, InferredType, ShapeFieldType, TypeChecker, TypeEnv};
@@ -140,13 +139,7 @@ impl<'a> SplitReceiver<'a> {
 /// The key names of a singleton symbol type (`#k`) or a union of them.
 fn singleton_keys(ty: &InferredType) -> Option<Vec<EcoString>> {
     match ty {
-        InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } if type_args.is_empty() && is_symbol_singleton_name(class_name) => {
-            Some(vec![EcoString::from(&class_name[1..])])
-        }
+        InferredType::Singleton { name, .. } => Some(vec![name.clone()]),
         InferredType::Union { members, .. } => {
             let mut keys = Vec::new();
             for m in members {

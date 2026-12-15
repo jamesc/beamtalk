@@ -22,7 +22,7 @@ fn test_literal_type_inference() {
     );
     assert_eq!(
         TypeChecker::infer_literal(&Literal::Symbol("sym".into())),
-        InferredType::known("#sym")
+        InferredType::singleton("sym")
     );
 }
 

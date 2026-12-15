@@ -17,7 +17,7 @@ fn h() -> ClassHierarchy {
 }
 
 fn ty(text: &str) -> InferredType {
-    resolve_declared_boundary(&DeclaredType::parse(text), &h(), None, None).0
+    resolve_declared_boundary(&DeclaredType::parse(text), &h(), None, None, None).0
 }
 
 fn lenient(actual: &str, expected: &str) -> bool {
@@ -182,15 +182,20 @@ fn the_boundary_returns_the_aliases_it_expanded() {
         None,
     );
     let (resolved, deps) =
-        resolve_declared_boundary(&DeclaredType::parse("Pace"), &h, Some(&aliases), None);
+        resolve_declared_boundary(&DeclaredType::parse("Pace"), &h, Some(&aliases), None, None);
     assert_eq!(
         deps,
         vec![EcoString::from("Pace"), EcoString::from("Speed")]
     );
     assert!(assignable(&ty("#slow"), &resolved, &h, Mode::Strict));
     assert!(!assignable(&ty("#other"), &resolved, &h, Mode::Strict));
-    let (plain, no_deps) =
-        resolve_declared_boundary(&DeclaredType::parse("Integer"), &h, Some(&aliases), None);
+    let (plain, no_deps) = resolve_declared_boundary(
+        &DeclaredType::parse("Integer"),
+        &h,
+        Some(&aliases),
+        None,
+        None,
+    );
     assert_eq!(plain.display_name(), "Integer");
     assert!(no_deps.is_empty());
 }
@@ -210,6 +215,7 @@ mod arms {
             &w.hierarchy,
             Some(&w.aliases),
             Some(&w.protocols),
+            None,
         )
         .0
     }
@@ -241,10 +247,18 @@ mod arms {
         )
     }
 
+    /// A class, or a symbol singleton spelled `#name` (the text boundary).
+    fn spelled(name: &str) -> InferredType {
+        match name.strip_prefix('#') {
+            Some(symbol) => InferredType::singleton(symbol),
+            None => InferredType::known(name),
+        }
+    }
+
     fn difference(w: &World, base: &str, excluded: &str) -> InferredType {
         InferredType::difference(
-            &InferredType::known(base),
-            &InferredType::known(excluded),
+            &spelled(base),
+            &spelled(excluded),
             TypeProvenance::Inferred(Span::default()),
             Some(&w.hierarchy),
         )
@@ -337,13 +351,13 @@ mod arms {
         let not_north = difference(&w, "Symbol", "#north");
         assert!(fits(
             &w,
-            &InferredType::known("#south"),
+            &InferredType::singleton("south"),
             &not_north,
             Mode::Lenient
         ));
         assert!(!fits(
             &w,
-            &InferredType::known("#north"),
+            &InferredType::singleton("north"),
             &not_north,
             Mode::Lenient
         ));
@@ -561,4 +575,33 @@ mod arms {
             classify_union_members_assignable(members, &speaker, &judge, Mode::Lenient).is_none()
         );
     }
+}
+
+/// ADR 0161 Gap 3 (BT-6314): `Self` is substituted with the receiver when the
+/// boundary is given one, and is the opaque `Dynamic(SelfUnresolved)` when not.
+#[test]
+fn self_is_the_receiver_or_unresolved_at_the_boundary() {
+    use crate::semantic_analysis::type_checker::DynamicReason;
+    let h = h();
+    let declared = DeclaredType::parse("Result(Self, Error)");
+    let receiver = InferredType::known("Integer");
+
+    let (with_receiver, _) = resolve_declared_boundary(&declared, &h, None, None, Some(&receiver));
+    assert_eq!(
+        with_receiver,
+        InferredType::known_with_args("Result", vec![receiver, InferredType::known("Error")]),
+    );
+
+    let (without, _) = resolve_declared_boundary(&declared, &h, None, None, None);
+    let InferredType::Known { type_args, .. } = &without else {
+        panic!("expected Result(..), got {without:?}");
+    };
+    assert!(
+        matches!(
+            type_args[0],
+            InferredType::Dynamic(DynamicReason::SelfUnresolved)
+        ),
+        "an unresolved `Self` is `Dynamic(SelfUnresolved)`, got {:?}",
+        type_args[0]
+    );
 }

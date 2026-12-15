@@ -21,6 +21,7 @@ use crate::semantic_analysis::validators::is_concrete_leaf_class;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
+use super::validation::compat::rule_class_name;
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, narrowing};
 
@@ -120,8 +121,7 @@ impl TypeChecker {
         // *closed* singleton union, so the suggestion pool is the finite,
         // known member set rather than an open-ended guess.
         if !negated
-            && let Some(suggestion) =
-                Self::closest_singleton_member(singleton.as_type_name(), current_ty)
+            && let Some(suggestion) = Self::closest_singleton_member(singleton.name(), current_ty)
         {
             use std::fmt::Write;
             let _ = write!(message, " — did you mean `{suggestion}`?");
@@ -145,21 +145,22 @@ impl TypeChecker {
         let InferredType::Union { members, .. } = ty else {
             return None;
         };
+        // Distances are over the source spelling (`#foo`), so the threshold
+        // counts the `#` as it always has.
+        let target = eco_format!("#{target}");
         let mut best: Option<(EcoString, usize)> = None;
         for member in members {
-            let InferredType::Known { class_name, .. } = member else {
+            let InferredType::Singleton { name, .. } = member else {
                 continue;
             };
-            if !crate::semantic_analysis::string_utils::is_symbol_singleton_name(class_name) {
-                continue;
-            }
-            let dist = edit_distance(target.as_str(), class_name.as_str());
+            let spelled = eco_format!("#{name}");
+            let dist = edit_distance(target.as_str(), spelled.as_str());
             if dist > 0
                 && dist <= 3
                 && dist < target.len() / 2 + 1
                 && best.as_ref().is_none_or(|(_, d)| dist < *d)
             {
-                best = Some((class_name.clone(), dist));
+                best = Some((spelled, dist));
             }
         }
         best.map(|(name, _)| name)
@@ -190,7 +191,7 @@ impl TypeChecker {
         singleton: &narrowing::SingletonName,
         hierarchy: &ClassHierarchy,
     ) -> bool {
-        let matched = InferredType::known(singleton.as_type_name().clone());
+        let matched = singleton.to_type();
         let provenance = super::TypeProvenance::Inferred(Span::default());
         !matches!(
             // No protocol registry needed — a bare singleton is never a
@@ -221,11 +222,7 @@ impl TypeChecker {
     ///   downgrades the whole union to `Open`".
     fn is_closed_singleton_union(ty: &InferredType) -> bool {
         matches!(ty, InferredType::Union { members, .. }
-        if !members.is_empty() && members.iter().all(|m| matches!(
-            m,
-            InferredType::Known { class_name, type_args, .. }
-                if type_args.is_empty() && crate::semantic_analysis::string_utils::is_symbol_singleton_name(class_name)
-        )))
+        if !members.is_empty() && members.iter().all(|m| matches!(m, InferredType::Singleton { .. })))
     }
 
     /// ADR 0107 Phase A: `true` when `ty` is a closed union eligible
@@ -702,13 +699,7 @@ impl TypeChecker {
             // pattern matches it; `difference` treats singletons as values,
             // so widen each singleton member to `Symbol` first.
             let widen = |t: &InferredType| match t {
-                InferredType::Known { class_name, .. }
-                    if crate::semantic_analysis::string_utils::is_symbol_singleton_name(
-                        class_name,
-                    ) =>
-                {
-                    InferredType::known("Symbol")
-                }
+                InferredType::Singleton { .. } => InferredType::known("Symbol"),
                 other => other.clone(),
             };
             let payload = match payload {
@@ -846,7 +837,7 @@ impl TypeChecker {
                 continue;
             }
             if let Pattern::Literal(Literal::Symbol(name), _) = &arm.pattern {
-                covered.push(InferredType::known(eco_format!("#{name}")));
+                covered.push(InferredType::singleton(name.clone()));
             }
         }
 
@@ -943,11 +934,14 @@ impl TypeChecker {
         let missing: Vec<EcoString> = match residual {
             InferredType::Union { members, .. } => members
                 .iter()
-                .filter_map(InferredType::as_known)
-                .map(|name| InferredType::class_name_for_diagnostic(name))
+                .filter_map(rule_class_name)
+                .map(|name| InferredType::class_name_for_diagnostic(&name))
                 .collect(),
-            InferredType::Known { class_name, .. } => {
-                vec![InferredType::class_name_for_diagnostic(class_name)]
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                rule_class_name(residual)
+                    .map(|name| InferredType::class_name_for_diagnostic(&name))
+                    .into_iter()
+                    .collect()
             }
             // Not reachable in practice: `difference` over a union of bare
             // singletons or concrete classes only ever normalises to `Never`,

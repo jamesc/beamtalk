@@ -8,17 +8,17 @@ unnoticed. The Justfile keeps a one-line dispatch:
 
     python scripts/ci/just_recipes.py <command> [args...]
 
-Commands: runtime, runtime-paths, corpus, fixture-readers, rust, cargo-summary,
-check-path-modules, list-path-modules, unix-only, stamp, git-bash, rm-rf, clean-rust,
+Commands: runtime, runtime-paths, rust,
+check-path-modules, unix-only, stamp, git-bash, rm-rf, clean-rust,
 purge-cargo-cache, erlang-compile, hex-bridge, build-vscode, test-desktop,
 dist-desktop-platform, dist-liveview, dist-vscode-platform, install, dist.
 
-Also `slow-cli` (BT-6049): the slow `beamtalk-cli` end-to-end tier.
+Also `slow-cli` (BT-6049): checks the slow `beamtalk-cli` tier's test names against the archive.
 
 And the build-once recipes (BT-6089, ADR 0159 step B): `pack-build` and `unpack-build`
 (the artifacts), and the run-only forms of the test recipes (`run-lang`, `run-examples`,
-`run-archived`, `run-rust`, `run-hermetic-home`, `doctests`, `corpus`, `slow-cli`,
-`fixture-readers` with `--archive`, `runtime --run-only`). A run-only form tests the build that
+`run-archived`, `run-rust`, `run-hermetic-home`, `doctests`, `slow-cli`,
+`runtime --run-only`). A run-only form tests the build that
 is already in the tree and never builds one.
 
 Each recipe behaves the same on every platform. Where the old Unix and Windows
@@ -199,12 +199,6 @@ def path_modules():
     return sorted(selected), unmarked
 
 
-def cmd_list_path_modules(_args):
-    for m in path_modules()[0]:
-        out(m)
-    return 0
-
-
 def cmd_check_path_modules(_args):
     selected, unmarked = path_modules()
     if unmarked:
@@ -239,91 +233,45 @@ NEXTEST = ["--lib", "--bins", "--tests", "--examples", "--no-fail-fast",
            "--status-level", "fail", "--final-status-level", "fail"]
 
 
-def cmd_corpus(args):
-    out("🧬 Running the Rust corpus tier (state-threading agreement and corpus proofs)...")
-    if have("cargo-nextest"):
-        cmd = ["cargo", "nextest", "run", *NEXTEST, "-E", args.filterset]
-        if args.partition:
-            cmd += ["--partition", args.partition]
-        rc = run(cmd)
-        if rc != 0:
-            return rc
-    else:
-        out("cargo-nextest not found: the corpus tier already ran inside "
-            "test-rust's cargo test fallback (no tiering without nextest)")
-    out("✅ Rust corpus tier complete")
-    return 0
-
-
 def cmd_slow_cli(args):
-    """`test-cli-slow` and `check-slow-cli-tier` (BT-6049): the slow `beamtalk-cli` tier.
+    """`run-check-slow-cli-tier` (BT-6049, BT-6089): check the slow `beamtalk-cli` tier names.
 
-    `--check-only` fails if a name in `slow_cli_test_names` matches no test: the
-    fast tier excludes the filterset by name, so a rename would otherwise quietly
-    move the test back to the fast tier (or a deletion leave a stale name behind).
-    Without it, runs the tier (the recipe has run the check first).
+    Fails if a name in `slow_cli_test_names` matches no test in the archive: the fast tier
+    excludes the filterset by name, so a rename would otherwise quietly move the test back
+    to the fast tier (or a deletion leave a stale name behind). Lists the archive's tests;
+    never builds. (The tier itself runs through `run-rust`.)
     """
-    if args.check_only:
-        out("🐢 Checking the slow beamtalk-cli tier names match tests...")
-    else:
-        out("🐢 Running the slow beamtalk-cli end-to-end tier (release build and boot tests)...")
+    out("🐢 Checking the slow beamtalk-cli tier names match tests...")
     if not have("cargo-nextest"):
         out("cargo-nextest not found: the slow CLI tier already ran inside "
             "test-rust's cargo test fallback (no tiering without nextest)")
         out("✅ Slow beamtalk-cli tier complete")
         return 0
-    if args.check_only:
-        # stdout is the JSON listing; build output stays on stderr.
-        if args.archive:
-            # run-check-slow-cli-tier (BT-6089): list the archive's tests; never build.
-            if not (require_build("run-check-slow-cli-tier", beam=False)
-                    and require_archive("run-check-slow-cli-tier", args.archive)):
-                return 1
-            scope = extracted(args.archive)
-        else:
-            scope = contextlib.nullcontext(NEXTEST[:4])
-        with scope as target:
-            proc = subprocess.run(
-                resolve(["cargo", "nextest", "list", *target, "--message-format", "json",
-                         "-E", args.filterset]),
-                stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
-        if proc.returncode != 0:
-            return proc.returncode
-        listed = set()
-        for suite in json.loads(proc.stdout).get("rust-suites", {}).values():
-            for name, case in suite.get("testcases", {}).items():
-                if case.get("filter-match", {}).get("status") == "matches":
-                    listed.add(name)
-        missing = [n for n in args.names.split() if n not in listed]
-        if missing:
-            out("❌ slow_cli_test_names (Justfile) lists tests that do not exist; a renamed test "
-                "has silently moved back to the fast tier:")
-            for n in missing:
-                out(f"   {n}")
-            return 1
-        out(f"✅ All {len(args.names.split())} slow-tier names match a test")
-        return 0
-    rc = run(["cargo", "nextest", "run", *NEXTEST, "-E", args.filterset])
-    if rc != 0:
-        return rc
-    out("✅ Slow beamtalk-cli tier complete")
+    if not (require_build("run-check-slow-cli-tier", beam=False)
+            and require_archive("run-check-slow-cli-tier", args.archive)):
+        return 1
+    # stdout is the JSON listing; build output stays on stderr.
+    with extracted(args.archive) as target:
+        proc = subprocess.run(
+            resolve(["cargo", "nextest", "list", *target, "--message-format", "json",
+                     "-E", args.filterset]),
+            stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        return proc.returncode
+    listed = set()
+    for suite in json.loads(proc.stdout).get("rust-suites", {}).values():
+        for name, case in suite.get("testcases", {}).items():
+            if case.get("filter-match", {}).get("status") == "matches":
+                listed.add(name)
+    missing = [n for n in args.names.split() if n not in listed]
+    if missing:
+        out("❌ slow_cli_test_names (Justfile) lists tests that do not exist; a renamed test "
+            "has silently moved back to the fast tier:")
+        for n in missing:
+            out(f"   {n}")
+        return 1
+    out(f"✅ All {len(args.names.split())} slow-tier names match a test")
     return 0
-
-
-def cmd_fixture_readers(args):
-    if IS_WINDOWS:
-        out("test-fixture-readers: skipped on Windows (covered by Linux CI)")
-        return 0
-    out("🧬 Running the corpus-tier tests that read the shared runtime fixtures...")
-    if have("cargo-nextest"):
-        rc = run(["cargo", "nextest", "run", *NEXTEST, "-E", args.filterset])
-        if rc != 0:
-            return rc
-    else:
-        out("cargo-nextest not found: these tests already ran inside test-rust's cargo test fallback")
-    out("✅ Shared-fixture reader tests complete")
-    return 0
-
 
 def cargo_summary(cmd):
     """Run `cmd`; print only the summary lines, or everything on failure. Return the code."""
@@ -335,16 +283,6 @@ def cargo_summary(cmd):
         sys.stdout.write(text)
         sys.stdout.flush()
     return rc
-
-
-def cmd_cargo_summary(args):
-    """`test-integration` / `test-mcp`: `cargo test ARGS`, summary lines only."""
-    out(f"🧪 Running {args.what}...")
-    rc = cargo_summary(["cargo", "test", *args.cargo_args])
-    if rc != 0:
-        return rc
-    out(f"✅ {args.done}")
-    return 0
 
 
 def lib_package_kinds(crate):
@@ -1322,25 +1260,11 @@ def main(argv=None):
     s.set_defaults(fn=cmd_runtime)
     sub.add_parser("runtime-paths").set_defaults(fn=cmd_runtime_paths)
     sub.add_parser("check-path-modules").set_defaults(fn=cmd_check_path_modules)
-    sub.add_parser("list-path-modules").set_defaults(fn=cmd_list_path_modules)
-    s = sub.add_parser("corpus")
-    s.add_argument("--filterset", required=True)
-    s.add_argument("--partition", default="")
-    s.set_defaults(fn=cmd_corpus)
     s = sub.add_parser("slow-cli")
     s.add_argument("--filterset", required=True)
     s.add_argument("--names", required=True)
-    s.add_argument("--check-only", action="store_true")
-    s.add_argument("--archive", default="")
+    s.add_argument("--archive", required=True)
     s.set_defaults(fn=cmd_slow_cli)
-    s = sub.add_parser("fixture-readers")
-    s.add_argument("--filterset", required=True)
-    s.set_defaults(fn=cmd_fixture_readers)
-    s = sub.add_parser("cargo-summary")
-    s.add_argument("what")
-    s.add_argument("done")
-    s.add_argument("cargo_args", nargs=argparse.REMAINDER)
-    s.set_defaults(fn=cmd_cargo_summary)
     s = sub.add_parser("rm-rf")
     s.add_argument("paths", nargs="+")
     s.set_defaults(fn=cmd_rm_rf)
