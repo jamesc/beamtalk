@@ -1354,7 +1354,7 @@ miss_policy_fallback_test_() ->
                 end
             end)},
         %%====================================================================
-        %% Composite-query aggregate readers: all_sends_bt/0 + all_sent_selectors_bt/0
+        %% Composite-query aggregate readers: allSends/0 + allSentSelectors/0
         %% (ADR 0087 Phase 5)
         %%====================================================================
         %% The two composite queries (`unimplementedSelectors` / `unusedSelectors`) read
@@ -1390,10 +1390,8 @@ miss_policy_fallback_test_() ->
                 ],
                 ok = beamtalk_xref:register_class(Class, StubRows),
                 try
-                    %% --- all_sends_bt/0: every send carried with site + recv. ---
-                    #{indexed := SendRows, fallback_classes := SendFb0} =
-                        beamtalk_xref:all_sends_bt(),
-                    ?assertNot(lists:member(Class, SendFb0)),
+                    %% --- allSends/0: every send carried with site + recv. ---
+                    SendRows = beamtalk_xref:allSends(),
                     OurSends = [
                         R
                      || R <- SendRows, maps:get(owner, R) =:= Class
@@ -1433,32 +1431,22 @@ miss_policy_fallback_test_() ->
                         )
                     ),
 
-                    %% --- all_sent_selectors_bt/0: distinct set, FFI excluded. ---
-                    #{indexed := SentSels, fallback_classes := SentFb0} =
-                        beamtalk_xref:all_sent_selectors_bt(),
-                    ?assertNot(lists:member(Class, SentFb0)),
+                    %% --- allSentSelectors/0: distinct set, FFI excluded. ---
+                    SentSels = beamtalk_xref:allSentSelectors(),
                     ?assert(lists:member('navAggNormalSend', SentSels)),
                     ?assert(lists:member('navAggSuperSend', SentSels)),
                     %% The FFI send's "selector" is an Erlang function name, not a
                     %% Beamtalk selector — it must not appear in the sent set.
                     ?assertNot(lists:member('navAggFfiSend', SentSels)),
 
-                    %% --- Artificially purge: now loaded-but-unindexed. ---
+                    %% --- Purged: the index is the only source, so the rows are gone
+                    %% from both readers (no source-scan fallback exists any more). ---
                     ok = beamtalk_xref:purge_class(Class),
-
-                    HandlerId = beamtalk_test_log:start_capture(all),
-                    try
-                        #{fallback_classes := SendFb1} = beamtalk_xref:all_sends_bt(),
-                        ?assert(lists:member(Class, SendFb1)),
-                        assert_single_miss(Class, unimplementedSelectors),
-
-                        #{fallback_classes := SentFb1} =
-                            beamtalk_xref:all_sent_selectors_bt(),
-                        ?assert(lists:member(Class, SentFb1)),
-                        assert_single_miss(Class, unusedSelectors)
-                    after
-                        beamtalk_test_log:stop_capture(HandlerId)
-                    end
+                    ?assertEqual(
+                        [],
+                        [R || R <- beamtalk_xref:allSends(), maps:get(owner, R) =:= Class]
+                    ),
+                    ?assertNot(lists:member('navAggNormalSend', beamtalk_xref:allSentSelectors()))
                 after
                     %% Drop the synthetic rows so sibling tests are unaffected.
                     ok = beamtalk_xref:purge_class(Class)
@@ -1485,7 +1473,7 @@ miss_policy_fallback_test_() ->
                 ],
                 ok = beamtalk_xref:register_class(Class, Gen1),
                 try
-                    #{indexed := S1} = beamtalk_xref:all_sends_bt(),
+                    S1 = beamtalk_xref:allSends(),
                     ?assert(
                         lists:any(
                             fun(R) ->
@@ -1511,7 +1499,7 @@ miss_policy_fallback_test_() ->
                     ],
                     ok = beamtalk_xref:register_class(Class, Gen2),
 
-                    #{indexed := S2} = beamtalk_xref:all_sends_bt(),
+                    S2 = beamtalk_xref:allSends(),
                     %% Stale gen-1 send is filtered out...
                     ?assertNot(
                         lists:any(
@@ -1534,7 +1522,7 @@ miss_policy_fallback_test_() ->
                     ),
 
                     %% The sent-selector set agrees with the gen filter.
-                    #{indexed := SentSels} = beamtalk_xref:all_sent_selectors_bt(),
+                    SentSels = beamtalk_xref:allSentSelectors(),
                     ?assertNot(lists:member('aggGenOneSend', SentSels)),
                     ?assert(lists:member('aggGenTwoSend', SentSels))
                 after

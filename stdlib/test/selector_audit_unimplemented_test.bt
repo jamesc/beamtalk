@@ -20,11 +20,9 @@
 // source — hence these checks stay structural.
 //
 // BT-2303 migrated the sent / defined sets to read the runtime-maintained xref
-// index (`beamtalk_xref:all_sends_bt/0` for sends, `defined_selectors_bt/0` for
-// defines) with the BT-2299 miss-policy fallback: a loaded-but-unindexed class
-// falls back to the source-scan helpers below for that class only. The legacy
-// `collectAllSendsIn:…` helpers are retained as that fallback path, so the
-// structural assertions on them still hold. End-to-end correctness of the
+// index (`beamtalk_xref:allSends/0` for sends, `definedSelectors/0` for
+// defines); the source-scan fallback is gone (BT-6296), and a row whose owner
+// was removed mid-query is dropped by `liveRowsOf:`. End-to-end correctness of the
 // index-backed result (the typo surfaces with sites; DNU / perform: / FFI do
 // not pollute) is covered by the E2E suite, which loads the fixtures into the
 // live index.
@@ -34,7 +32,7 @@
 // now carry `source_status => synthetic` rows in the index. They satisfy sends
 // to their own selectors — a `point value`/`point withValue:` send resolves to
 // a defined synthetic accessor, so it is NOT a false typo — because the defined
-// set (`defined_selectors_bt/0`) includes the synthetic rows. Their `sends`
+// set (`definedSelectors/0`) includes the synthetic rows. Their `sends`
 // lists are empty (they delegate to runtime map primitives), so they introduce
 // no new sent selectors and therefore no new unimplemented false positives. The
 // index-level behavioural assertions live in the runtime EUnit suite
@@ -72,34 +70,28 @@ TestCase subclass: SelectorAuditUnimplementedTest
     self assert: (Dictionary includesSelector: #at:put:)
     self assert: (Dictionary includesSelector: #keys)
 
-  // The internal helpers factor out per-scope iteration / per-method splitting /
-  // per-send recording so each `inject:into:` body stays a single expression
-  // and so they can be unit-checked separately.
-  testHelperCollectAllSendsIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #collectAllSendsIn:excluding:into:)
-
-  testHelperAppendAllSendsIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #appendAllSendsIn:owner:methodSelector:handlesDnu:excluding:into:)
-
-  testHelperRecordSendIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #recordSend:line:recv:owner:methodSelector:handlesDnu:excluding:into:)
-
   // --- the index-backed helpers (BT-2303) must be defined ---
 
-  // The defined set is built from indexed `defined_selectors_bt` rows via this
+  // The defined set is built from indexed `definedSelectors` rows via this
   // typed mapper; the DNU-handler scope set + indexed-send grouping back the
   // index-read path.
   testHelperDefinedSetFromIndexIsDefined =>
     self assert: (SelectorAudit class includesSelector: #definedSetFromIndex:into:)
 
   testHelperDnuHandlerScopesIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #dnuHandlerScopesFrom:fallback:into:)
+    self assert: (SelectorAudit class includesSelector: #dnuHandlerScopesFrom:into:)
+
+  testHelperLiveRowsOfIsDefined =>
+    self assert: (SelectorAudit class includesSelector: #liveRowsOf:)
+
+  // D13: rows whose owner no longer resolves are dropped; order is preserved.
+  testLiveRowsOfDropsRowsWithRemovedOwner =>
+    rows := #(#{#owner => #Object, #n => 1}, #{#owner => #NoSuchAuditClass, #n => 2}, #{#owner => #Object, #n => 3}, #{#owner => #NoSuchAuditClass, #n => 4})
+    kept := SelectorAudit liveRowsOf: rows
+    self assert: (kept collect: [:r | r at: #n]) equals: #(1, 3)
 
   testHelperGroupIndexedSendsIsDefined =>
     self assert: (SelectorAudit class includesSelector: #groupIndexedSends:excluding:dnuScopes:into:)
-
-  testHelperUnionFallbackClassesIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #unionFallbackClasses:with:)
 
   // The DNU-scope keying agrees across the indexed (owner-tag + side) and
   // fallback (Behaviour scope) paths: an instance scope keys to the bare name,

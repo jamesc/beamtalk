@@ -78,8 +78,8 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
     implementors_of_bt/1,
     defined_selectors/2,
     defined_selectors_bt/0,
-    all_sends_bt/0,
-    all_sent_selectors_bt/0,
+    allSends/0,
+    allSentSelectors/0,
     callers_of_native_module/1,
     method_info/3,
     method_origin/3,
@@ -1053,93 +1053,70 @@ defined_selectors_bt() ->
     #{indexed => IndexedRows, fallback_classes => FallbackClasses}.
 
 -doc """
-Return every send site across the whole index with the ADR 0087 miss-policy
-applied, the partition `SelectorAudit unimplementedSelectors` needs to
-compute `allSentSelectors − allDefinedSelectors` without re-parsing every method
-(Phase 5).
+Return every send site across the whole index as a flat list of `send_row()`
+(`XrefIndex allSends`). `SelectorAudit unimplementedSelectors` groups every send
+by its sent selector and reports the sites of any selector defined nowhere, so
+this returns the whole senders universe (not a single key's lookup).
 
-`unimplementedSelectors` groups *every* send by its sent selector and reports
-the sites of any selector defined nowhere, so this returns the whole senders
-universe (not a single key's lookup). It is the senders-table analogue of
-`defined_selectors_bt/0`. The return map mirrors the other `_bt` reads:
-
-- `indexed` — one `send_row()` per senders-table row whose owner class is still
-  loaded (**stale rows dropped**) and whose `gen` is live (Phase 4).
-  Each row carries the `sent` selector (the table key), the containing method's
-  `owner` / `class_side` / `method` / `line`, and the `recv` tag (mapped to the
-  FFI-facing `#self` / `#super` / `#erlang_ffi` / `#other` spelling) so the BT
-  side can apply the FFI and `doesNotUnderstand:` exclusions exactly as the
-  source-scan path does.
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes the BT
-  side must source-scan for sends. One `xref_miss` `?LOG_WARNING` is emitted per
-  class. See `senders_of_bt/1` for the full rationale.
+Each row carries the `sent` selector (the table key), the containing method's
+`owner` / `class_side` / `method` / `line`, and the `recv` tag (mapped to the
+`#self` / `#super` / `#erlang_ffi` / `#other` spelling) so the Beamtalk side can
+apply the FFI and `doesNotUnderstand:` exclusions. Rows whose owner class is no
+longer loaded, or whose `gen` is stale, are dropped; the audit re-checks each
+owner's liveness itself, so a class removed after this read is dropped there.
+Rows keep ETS bag order.
 """.
--spec all_sends_bt() ->
-    #{indexed := [send_row()], fallback_classes := [class_name()]}.
-all_sends_bt() ->
-    {Loaded, FallbackClasses} = miss_partition(unimplementedSelectors),
-    IndexedRows =
-        case ets:whereis(?SENDERS_TABLE) of
-            undefined ->
-                [];
-            _ ->
-                %% Whole-universe walk over the senders bag: each row is
-                %% `{SentSelector, Site}`. Pull every row under one stable
-                %% snapshot so the per-site `gen` is available, then keep only
-                %% sites whose owner is still loaded and whose generation is live
-                %% (mirrors `defined_selectors_bt/0`, but over senders).
-                {Snapshot, Rows} = read_stable(all, fun() ->
-                    ets:tab2list(?SENDERS_TABLE)
-                end),
-                [
-                    site_to_send_row(Sent, Site)
-                 || {Sent, Site} <- Rows,
-                    sets:is_element(maps:get(owner, Site), Loaded),
-                    is_live_gen(maps:get(owner, Site), Site, Snapshot)
-                ]
-        end,
-    #{indexed => IndexedRows, fallback_classes => FallbackClasses}.
+-spec allSends() -> [send_row()].
+allSends() ->
+    Loaded = loaded_class_name_set(),
+    case ets:whereis(?SENDERS_TABLE) of
+        undefined ->
+            [];
+        _ ->
+            {Snapshot, Rows} = read_stable(all, fun() ->
+                ets:tab2list(?SENDERS_TABLE)
+            end),
+            [
+                site_to_send_row(Sent, Site)
+             || {Sent, Site} <- Rows,
+                sets:is_element(maps:get(owner, Site), Loaded),
+                is_live_gen(maps:get(owner, Site), Site, Snapshot)
+            ]
+    end.
 
 -doc """
-Return the distinct set of *sent* selectors across the whole index with the ADR
-0087 miss-policy applied, the partition `SelectorAudit unusedSelectors` needs
-to compute `allDefinedSelectors − allSentSelectors` (Phase 5).
+Return the distinct set of *sent* selectors across the whole index
+(`XrefIndex allSentSelectors`), the set `SelectorAudit unusedSelectors` needs to
+compute `allDefinedSelectors − allSentSelectors`.
 
-`unusedSelectors` only needs the *set* of selectors that are sent somewhere — it
-does not need the sites — so this projects the senders universe down to the
-distinct sent selectors, dropping Erlang-FFI sends (an `Erlang module …` chain
-carries an Erlang function name, not a Beamtalk selector, and counting it would
-spuriously mark a same-named Beamtalk selector as used — the same exclusion the
-BT source-scan applies). The return map mirrors the other `_bt` reads:
-
-- `indexed` — the distinct sent selectors (FFI sends excluded) drawn from rows
-  whose owner class is still loaded and whose generation is live (**stale rows
-  dropped**).
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes the BT
-  side must source-scan for sends. One `xref_miss` `?LOG_WARNING` is emitted per
-  class. See `senders_of_bt/1`.
+Erlang-FFI sends are excluded: an `Erlang module …` chain carries an Erlang
+function name, not a Beamtalk selector, and counting it would spuriously mark a
+same-named Beamtalk selector as used. Rows whose owner class is no longer loaded
+or whose generation is stale are dropped.
 """.
--spec all_sent_selectors_bt() ->
-    #{indexed := [selector()], fallback_classes := [class_name()]}.
-all_sent_selectors_bt() ->
-    {Loaded, FallbackClasses} = miss_partition(unusedSelectors),
-    Selectors =
-        case ets:whereis(?SENDERS_TABLE) of
-            undefined ->
-                [];
-            _ ->
-                {Snapshot, Rows} = read_stable(all, fun() ->
-                    ets:tab2list(?SENDERS_TABLE)
-                end),
-                lists:usort([
-                    Sent
-                 || {Sent, Site} <- Rows,
-                    maps:get(recv_kind, Site, other) =/= erlang_ffi,
-                    sets:is_element(maps:get(owner, Site), Loaded),
-                    is_live_gen(maps:get(owner, Site), Site, Snapshot)
-                ])
-        end,
-    #{indexed => Selectors, fallback_classes => FallbackClasses}.
+-spec allSentSelectors() -> [selector()].
+allSentSelectors() ->
+    Loaded = loaded_class_name_set(),
+    case ets:whereis(?SENDERS_TABLE) of
+        undefined ->
+            [];
+        _ ->
+            {Snapshot, Rows} = read_stable(all, fun() ->
+                ets:tab2list(?SENDERS_TABLE)
+            end),
+            lists:usort([
+                Sent
+             || {Sent, Site} <- Rows,
+                maps:get(recv_kind, Site, other) =/= erlang_ffi,
+                sets:is_element(maps:get(owner, Site), Loaded),
+                is_live_gen(maps:get(owner, Site), Site, Snapshot)
+            ])
+    end.
+
+-spec loaded_class_name_set() -> sets:set(class_name()).
+loaded_class_name_set() ->
+    Entries = beamtalk_class_registry:loaded_class_entries(),
+    sets:from_list([Name || {Name, _Pid} <- Entries], [{version, 2}]).
 
 -doc """
 Return the Beamtalk methods that call into native (Erlang) module `Module` via
