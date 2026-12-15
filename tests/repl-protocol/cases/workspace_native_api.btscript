@@ -917,7 +917,7 @@ unusedSelectors includes: #hash
 
 // The override's body is real (non-primitive) Beamtalk, confirming the exclusion
 // above is doing the work rather than the primitive heuristic.
-SystemNavigation isPrimitiveMethod: #hash in: UnusedRuntimeCalled
+SelectorAudit isPrimitiveMethod: #hash in: UnusedRuntimeCalled
 // => false
 
 // BT-5083: a `Server` subclass overriding `handleInfo:` is NOT flagged — the
@@ -949,11 +949,11 @@ unusedSelectors includes: #fieldAt:put:
 // => false
 
 // The primitive heuristic helper agrees: a stdlib intrinsic reads as primitive.
-SystemNavigation isPrimitiveMethod: #hash in: Object
+SelectorAudit isPrimitiveMethod: #hash in: Object
 // => true
 
 // ...while an ordinary stdlib method does not.
-SystemNavigation isPrimitiveMethod: #displayString in: Object
+SelectorAudit isPrimitiveMethod: #displayString in: Object
 // => false
 
 // Documented limitation: a method reached ONLY via `self perform: #dynamicOnly`
