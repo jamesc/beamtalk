@@ -27,10 +27,10 @@ compare every read.
 rebuild_test_() ->
     {setup, fun setup/0, fun cleanup/1, fun(_) ->
         [
-            {timeout, 120, fun answers_survive_a_kill/0},
-            {timeout, 120, fun nothing_is_indexed_through_a_fallback/0},
-            {timeout, 120, fun a_purged_method_stays_purged/0},
-            {timeout, 120, fun a_reload_is_not_dropped_as_stale/0}
+            fun answers_survive_a_kill/0,
+            fun nothing_is_indexed_through_a_fallback/0,
+            fun a_purged_method_stays_purged/0,
+            fun a_reload_is_not_dropped_as_stale/0
         ]
     end}.
 

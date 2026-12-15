@@ -27,7 +27,7 @@ filter by `current_gen` throughout, so they never observe a partially-built
 or stale generation.
 
 Restart (BT-6346): the tables have no heir and die with this process. `init/1`
-rebuilds them from the class rows (ADR 0158), which hold exactly what each class
+rebuilds them from the class's xref inputs (ADR 0158), which hold exactly what each class
 published (`method_xref`, `state_var_xref`), so a crash never leaves a loaded
 class unindexed and nothing is repopulated at read time. The rebuild runs inside
 `init/1`, so writers (`gen_server:call`s) queue behind it, and the rows become
@@ -1646,7 +1646,7 @@ log_xref_miss(Class, Query) ->
 init([]) ->
     beamtalk_logging_config:set_domain(runtime),
 
-    %% BT-6346: the index is rebuilt from the class rows (ADR 0158) before this
+    %% BT-6346: the index is rebuilt from the classes' xref inputs (ADR 0158) before this
     %% process finishes `init/1`, so a restart after a crash never leaves a
     %% loaded class unindexed (D12 of the SystemNavigation design; there is no
     %% read-time scan to refill it, D11). The rows' inputs are read first, so the
@@ -1777,24 +1777,22 @@ code_change(OldVsn, State, Extra) ->
 -doc """
 The xref inputs of every loaded class, read from the class rows.
 
-The class row (ADR 0158) holds exactly what `beamtalk_class_publish` handed to
-`register_class/2` and `register_state_vars/2` at publish, so replaying it
-reproduces the index: the same lines, class references, synthetic accessors and
-provenance. A class whose row carries no method rows is not indexed (as at
-publish, where `register_xref/2` is a no-op for `[]`). A missing registry or row
-table (a unit test that starts `beamtalk_xref` alone) is an empty node.
+The class's xref inputs (`beamtalk_class_metadata:lookup_xref_inputs/1`, ADR 0158)
+are exactly what `beamtalk_class_publish` handed to `register_class/2` and
+`register_state_vars/2` at publish, so replaying them reproduces the index: the
+same lines, class references, synthetic accessors and provenance. A class with no
+method rows is not indexed (as at publish, where `register_xref/2` is a no-op for
+`[]`). The classes are the loaded ones (`loaded_class_entries/0`), so a class whose
+process is dead and waits for its auto-restart is not replayed; its rows come back
+when it restarts and publishes. Missing tables read as an empty node.
 """.
 -spec rebuild_inputs() -> [{class_name(), [method_xref_entry()], [map()]}].
 rebuild_inputs() ->
-    try
-        [
-            {Class, MethodXref, StateVarXref}
-         || {Class, _Pid} <- beamtalk_class_registry:loaded_class_entries(),
-            {ok, MethodXref, StateVarXref} <- [beamtalk_class_metadata:lookup_xref_inputs(Class)]
-        ]
-    catch
-        error:badarg -> []
-    end.
+    [
+        {Class, MethodXref, StateVarXref}
+     || {Class, _Pid} <- beamtalk_class_registry:loaded_class_entries(),
+        {ok, MethodXref, StateVarXref} <- [beamtalk_class_metadata:lookup_xref_inputs(Class)]
+    ].
 
 -doc """
 Insert every class's rows under generation `?REBUILD_GEN` and return the classes

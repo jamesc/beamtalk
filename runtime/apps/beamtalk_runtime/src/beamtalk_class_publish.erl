@@ -85,8 +85,8 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
 
 -doc """
 The xref inputs a `ClassInfo` carries: `{method_xref, state_var_xref}`, each `[]`
-when absent. The one reader of those two keys. A class publishes them into its
-row (`publish_class/5`) and forwards the same pair to `beamtalk_xref`
+when absent. The one reader of those two keys. A class publishes them to their own
+table (`publish_class/5`) and forwards the same pair to `beamtalk_xref`
 (`register_xref/2`, `register_state_var_xref/2`), so the index and what a restart
 rebuilds it from cannot differ (BT-6346).
 """.
@@ -114,7 +114,7 @@ compiled before the codegen baked the field). The call is synchronous so the
 index is populated before the class process finishes starting. `beamtalk_xref`
 may legitimately be absent (e.g. minimal embedded runtimes, or during its own
 supervisor restart), in which case we log at debug level and continue. The
-class row already holds the rows (`publish_class/5`), and `beamtalk_xref:init/1`
+class's xref inputs are already stored (`publish_class/5`), and `beamtalk_xref:init/1`
 replays them when it starts (BT-6346), so nothing is lost.
 """.
 -spec register_xref(class_name(), [map()]) -> ok.
@@ -300,8 +300,8 @@ row). `Mode` is `create` for `init/1` and `reload` for `apply_class_info/2`.
 
 `ExplicitConstructible` is the `ClassBuilder isConstructible:` value, `undefined`
 when none was set; it rides in the same insert, so a reader never sees the new
-row without it (BT-6240). `XrefInputs` (`xref_inputs/1`) rides there too, so the
-row is the one place `beamtalk_xref` can be rebuilt from (BT-6346).
+row without it (BT-6240). `XrefInputs` (`xref_inputs/1`) goes to its own table,
+ahead of the row, and is what `beamtalk_xref` rebuilds from (BT-6346).
 
 A concurrent reader sees the previous row or the new one whole. The derived
 cache and the class's static call keys are invalidated once, after the row
