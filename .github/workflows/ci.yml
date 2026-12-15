@@ -731,10 +731,20 @@ jobs:
 
   # ─── core-diff snapshot-only vs full equivalence (BT-3934) ────────────
   # `core-diff`'s snapshot-only mode (BT-3887) is only sound if it leaves
-  # exactly the same `.core` files as a full run. This job snapshots the PR
-  # head in both modes and fails on any difference. Runs only when the
-  # command pipelines or core-diff recipes change.
-  core-diff-modes:
+  # exactly the same `.core` files as a full run. These jobs snapshot the PR
+  # head in both modes and fail on any difference; a third snapshot, of a
+  # worktree at another path, checks the snapshots do not depend on the
+  # checkout directory (BT-4939). Runs only when the command pipelines or
+  # core-diff recipes change.
+  #
+  # BT-6272: the three snapshots are parallel jobs (they were one job that built
+  # and snapshotted one after the other, 16.6 minutes) and `core-diff-modes`, the
+  # name `ci-ok` and the budget know, compares them. Each snapshot job writes the
+  # same normalised tree the recipe always wrote and uploads it; the snapshots
+  # are pure functions of the commit, so nothing is built twice for the same
+  # mode. They keep their own build (the snapshot recipes `cargo run` the
+  # dev-profile binary; the `build` job's plain binary is another artifact).
+  core-diff-snapshot-only:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true'
     runs-on: ubuntu-latest
@@ -743,7 +753,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Setup Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
@@ -751,14 +760,100 @@ jobs:
           rust-cache-shared-key: linux-test
           erlang-cache: 'true'
 
-      - name: Compare snapshot-only and full .core output
-        run: just core-diff-modes
+      - name: Snapshot the .core output (snapshot-only)
+        run: just core-diff-snapshot target/core-diff-snapshots/core-diff-snapshot-only snapshot-only
 
-      # BT-4939: `core-diff:enforce` compares a head and a base built in
-      # different directories; prove two snapshots of one commit from
-      # different directories are identical.
-      - name: Check .core snapshots do not depend on the checkout directory
-        run: just core-diff-relocation
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: core-diff-snapshot-only
+          path: target/core-diff-snapshots/core-diff-snapshot-only
+          retention-days: 1
+          if-no-files-found: error
+
+  core-diff-full:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          erlang-cache: 'true'
+
+      - name: Snapshot the .core output (full)
+        run: just core-diff-snapshot target/core-diff-snapshots/core-diff-full full
+
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: core-diff-full
+          path: target/core-diff-snapshots/core-diff-full
+          retention-days: 1
+          if-no-files-found: error
+
+  # BT-4939: `core-diff:enforce` compares a head and a base built in different
+  # directories; this is the snapshot of one commit from a different directory.
+  # The full-history checkout the one job used is not needed: the worktree is
+  # `git worktree add HEAD`.
+  core-diff-relocated:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          erlang-cache: 'true'
+
+      - name: Snapshot the .core output of a relocated worktree (snapshot-only)
+        run: just core-diff-relocated target/core-diff-snapshots/core-diff-relocated
+
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: core-diff-relocated
+          path: target/core-diff-snapshots/core-diff-relocated
+          retention-days: 1
+          if-no-files-found: error
+
+  core-diff-modes:
+    needs: [changes, core-diff-snapshot-only, core-diff-full, core-diff-relocated]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup just
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust: 'false'
+          erlang: 'false'
+          rust-cache: 'false'
+
+      - name: Download the snapshots
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: core-diff-*
+          path: target/core-diff-snapshots
+
+      - name: Compare snapshot-only with full, and with the relocated worktree
+        run: just core-diff-compare-ci
 
   # ─── OTP support-window matrix (ADR 0125 §3.1, BT-3572) ────────────────
   # otp-support.toml is the single declared source of the OTP support
@@ -1060,7 +1155,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
+    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-snapshot-only, core-diff-full, core-diff-relocated, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

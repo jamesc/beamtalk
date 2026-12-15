@@ -120,12 +120,35 @@ gates = ["exec"]
 shards = 1
 recipes = []
 
-[job.core-diff-modes]
+# BT-6272: the snapshots `just core-diff-modes` and `just core-diff-relocation` take one
+# after the other run as three parallel jobs, and `core-diff-modes` compares them.
+[job.core-diff-snapshot-only]
 group = "release"
 needs = ["changes"]
 gates = ["core_diff_modes"]
 shards = 1
-recipes = ["core-diff-modes", "core-diff-relocation"]
+recipes = ["core-diff-snapshot"]
+
+[job.core-diff-full]
+group = "release"
+needs = ["changes"]
+gates = ["core_diff_modes"]
+shards = 1
+recipes = ["core-diff-snapshot"]
+
+[job.core-diff-relocated]
+group = "release"
+needs = ["changes"]
+gates = ["core_diff_modes"]
+shards = 1
+recipes = ["core-diff-relocated"]
+
+[job.core-diff-modes]
+group = "release"
+needs = ["changes", "core-diff-snapshot-only", "core-diff-full", "core-diff-relocated"]
+gates = ["core_diff_modes"]
+shards = 1
+recipes = ["core-diff-compare-ci"]
 
 # Runs in the merge queue only (dormant until BT-6069); corpus.yml runs the same two
 # shards on a push to main and on a PR with `ci:corpus`.

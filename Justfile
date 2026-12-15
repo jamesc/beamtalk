@@ -445,6 +445,16 @@ build-rust:
     @cargo build --all-targets --quiet
     @echo "✅ Rust build complete"
 
+# BT-6272: the binaries `core-diff-snapshot` runs (`cargo run --bin beamtalk`, which needs
+# the compiler port and exec binaries beside it), and nothing else. `build-rust` builds every
+# test target as well, which was the largest part of each core-diff job. Not `build-bins`: that
+# copies target/debug to target/plain/debug, and `core-diff-relocated` builds into another
+# checkout's CARGO_TARGET_DIR.
+build-snapshot-bins:
+    @echo "🔨 Building the beamtalk binaries..."
+    @cargo build --bins --quiet
+    @echo "✅ Binaries build complete"
+
 # Build in release mode (Rust + Erlang)
 build-release: build-rust-release build-erlang
 
@@ -2123,7 +2133,7 @@ verify-threaded-ir: test-stdlib test-bunit
 # `-i` takes a mandatory backup-suffix argument, so `-i -E` means something
 # different there — this would silently misbehave rather than fail loudly).
 [linux]
-core-diff-snapshot OUT_DIR MODE="snapshot-only": build-rust build-erlang
+core-diff-snapshot OUT_DIR MODE="snapshot-only": build-snapshot-bins build-erlang
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{MODE}}" in
@@ -2294,9 +2304,9 @@ core-diff BASE_REF="origin/main" BASE_SNAPSHOT="":
 # relies on — a snapshot-only run leaves exactly the same `.core` files as a
 # full run. Snapshots this checkout once in each mode and fails if `diff -r`
 # of the two output directories is non-empty (or either is empty). CI runs it
-# (the `core-diff-modes` job) only when the three commands' pipelines or the
-# `core-diff*` recipes change. ~3 min extra: a full run compiles `.beam`s and
-# executes the tests.
+# (the `core-diff-snapshot-only`, `core-diff-full` and `core-diff-modes` jobs,
+# BT-6272) only when the three commands' pipelines or the `core-diff*` recipes
+# change. A full run compiles `.beam`s and executes the tests.
 #
 # Linux only — see `core-diff-snapshot`'s own tag; this recipe calls it.
 [linux]
@@ -2307,20 +2317,47 @@ core-diff-modes OUT_DIR="target/core-diff-modes":
     OUT="$(cd "{{OUT_DIR}}" && pwd)"
     just core-diff-snapshot "$OUT/snapshot-only" snapshot-only
     just core-diff-snapshot "$OUT/full" full
-    for d in snapshot-only full; do
+    just core-diff-modes-compare "$OUT/snapshot-only" "$OUT/full"
+
+# BT-6272: the comparison half of `core-diff-modes`, on two snapshots already written
+# (`core-diff-snapshot` in each mode). CI runs the two snapshots as parallel jobs and this
+# in a third, `core-diff-compare-ci`.
+[linux]
+core-diff-modes-compare SNAPSHOT_ONLY FULL:
+    @just core-diff-compare core-diff-modes "{{SNAPSHOT_ONLY}}" "{{FULL}}" "snapshot-only and full leave identical .core files" "snapshot-only and full .core outputs differ (see diff above) — a .core write likely moved after a snapshot-only early return"
+
+# BT-6272: shared by the two comparisons. Fails when either side holds no `.core` file (an
+# empty pair would diff clean) or `diff -r` of the two directories is non-empty.
+[linux]
+core-diff-compare LABEL A B OK FAIL:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for d in "{{A}}" "{{B}}"; do
         # `-print -quit`, not `| grep -q .`: under pipefail, grep exiting on
         # the first match SIGPIPEs find and fails the pipeline.
-        if [[ -z "$(find "$OUT/$d" -name '*.core' -print -quit)" ]]; then
-            echo "❌ core-diff-modes: $d snapshot holds no .core files" >&2
+        if [[ -z "$(find "$d" -name '*.core' -print -quit)" ]]; then
+            echo "❌ {{LABEL}}: $(basename "$d") snapshot holds no .core files" >&2
             exit 1
         fi
     done
-    if diff -r "$OUT/snapshot-only" "$OUT/full"; then
-        echo "✅ core-diff-modes: snapshot-only and full leave identical .core files"
+    if diff -r "{{A}}" "{{B}}"; then
+        echo "✅ {{LABEL}}: {{OK}}"
     else
-        echo "❌ core-diff-modes: snapshot-only and full .core outputs differ (see diff above) — a .core write likely moved after a snapshot-only early return" >&2
+        echo "❌ {{LABEL}}: {{FAIL}}" >&2
         exit 1
     fi
+
+# BT-6272: CI's comparison job. DIR holds the three snapshots the parallel jobs wrote, one
+# directory per artifact (`core-diff-snapshot-only`, `core-diff-full`, `core-diff-relocated`);
+# runs both comparisons and fails if either does.
+[linux]
+core-diff-compare-ci DIR="target/core-diff-snapshots":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    rc=0
+    just core-diff-modes-compare "{{DIR}}/core-diff-snapshot-only" "{{DIR}}/core-diff-full" || rc=1
+    just core-diff-relocation-compare "{{DIR}}/core-diff-snapshot-only" "{{DIR}}/core-diff-relocated" || rc=1
+    exit "$rc"
 
 # BT-4939: the self-check behind `core-diff:enforce`. Snapshots this checkout,
 # then snapshots a git worktree of the same commit at a different path, and
@@ -2329,40 +2366,50 @@ core-diff-modes OUT_DIR="target/core-diff-modes":
 # in `target/core-diff/_base-worktree`, so this is exactly its situation.)
 # Uncommitted changes are not in the worktree, so run it on a clean tree. The
 # worktree shares this checkout's cargo target dir, so only the workspace
-# crates rebuild. CI runs it in the `core-diff-modes` job.
+# crates rebuild. CI runs its halves as the `core-diff-snapshot-only` and
+# `core-diff-relocated` jobs and compares them in `core-diff-modes` (BT-6272).
 #
 # Linux only — see `core-diff-snapshot`'s own tag; this recipe calls it.
 [linux]
 core-diff-relocation OUT_DIR="target/core-diff-relocation":
     #!/usr/bin/env bash
     set -euo pipefail
+    mkdir -p "{{OUT_DIR}}"
+    OUT="$(cd "{{OUT_DIR}}" && pwd)"
+    just core-diff-snapshot "$OUT/here" snapshot-only
+    just core-diff-relocated "$OUT/relocated"
+    just core-diff-relocation-compare "$OUT/here" "$OUT/relocated"
+
+# BT-6272: the relocated half of `core-diff-relocation`: a snapshot-only snapshot, written
+# to OUT_DIR, of a git worktree of HEAD at a different path. The worktree shares this
+# checkout's cargo target dir, so only the workspace crates rebuild. CI runs it as its own
+# job beside the two `core-diff-snapshot` jobs; the "here" side is the snapshot-only one.
+# Uncommitted changes are not in the worktree, so run it on a clean tree.
+[linux]
+core-diff-relocated OUT_DIR="target/core-diff-relocation/relocated":
+    #!/usr/bin/env bash
+    set -euo pipefail
     ROOT="$(pwd)"
     mkdir -p "{{OUT_DIR}}"
     OUT="$(cd "{{OUT_DIR}}" && pwd)"
-    WT="$OUT/_relocated-worktree/a/deliberately/different/checkout"
+    WT_BASE="$ROOT/target/core-diff-relocation/_relocated-worktree"
+    WT="$WT_BASE/a/deliberately/different/checkout"
     git worktree remove --force "$WT" >/dev/null 2>&1 || true
     git worktree prune
-    rm -rf "$OUT/_relocated-worktree"
+    rm -rf "$WT_BASE"
     mkdir -p "$(dirname "$WT")"
     git worktree add --detach --quiet "$WT" HEAD
     trap 'git worktree remove --force "$WT" >/dev/null 2>&1 || true' EXIT
-    just core-diff-snapshot "$OUT/here" snapshot-only
     # BT-4959: trust only this worktree's `mise.toml`, for this command only
     # (see `core-diff-base-snapshot`); it is a checkout of this repository's
     # own HEAD, and the global mise trust store is not touched.
-    (cd "$WT" && CARGO_TARGET_DIR="$ROOT/target" MISE_TRUSTED_CONFIG_PATHS="${MISE_TRUSTED_CONFIG_PATHS:+$MISE_TRUSTED_CONFIG_PATHS:}$WT" just core-diff-snapshot "$OUT/relocated" snapshot-only)
-    for d in here relocated; do
-        if [[ -z "$(find "$OUT/$d" -name '*.core' -print -quit)" ]]; then
-            echo "❌ core-diff-relocation: $d snapshot holds no .core files" >&2
-            exit 1
-        fi
-    done
-    if diff -r "$OUT/here" "$OUT/relocated"; then
-        echo "✅ core-diff-relocation: snapshots of one commit from two directories are identical"
-    else
-        echo "❌ core-diff-relocation: snapshots differ by checkout directory (see diff above) — extend scripts/ci/core_diff_normalise.py" >&2
-        exit 1
-    fi
+    (cd "$WT" && CARGO_TARGET_DIR="$ROOT/target" MISE_TRUSTED_CONFIG_PATHS="${MISE_TRUSTED_CONFIG_PATHS:+$MISE_TRUSTED_CONFIG_PATHS:}$WT" just core-diff-snapshot "$OUT" snapshot-only)
+
+# BT-6272: the comparison half of `core-diff-relocation`: HERE (snapshot-only, this
+# checkout) against RELOCATED (`core-diff-relocated`).
+[linux]
+core-diff-relocation-compare HERE RELOCATED:
+    @just core-diff-compare core-diff-relocation "{{HERE}}" "{{RELOCATED}}" "snapshots of one commit from two directories are identical" "snapshots differ by checkout directory (see diff above) — extend scripts/ci/core_diff_normalise.py"
 
 # Run the learning guide and reference page doctests (BT-6175): docs/learning/ plus the published pages in just_recipes.py DOC_PAGES
 # Runs every unmarked ```beamtalk block in one REPL session per page via test-docs

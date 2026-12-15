@@ -250,3 +250,19 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/test-desktop
+
+  # BT-6272: a push to main saves the desktop crate's Rust cache. A pull request's cache
+  # is private to it, so ci.yml's `test-desktop` (which never runs on main) found nothing
+  # to restore and built the Tauri dependency tree cold on every PR. The caller sets
+  # `desktop: false` on a push, so this is the cache-warming run the other jobs here do
+  # for their own caches (BT-5273). Same action, so the same `shared-key` entry.
+  warm-desktop-cache:
+    if: ${{ !inputs.desktop }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/test-desktop

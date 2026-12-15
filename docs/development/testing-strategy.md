@@ -917,7 +917,9 @@ mode depends on — a snapshot-only run must leave the *same* set of `.core`
 files a full run does. `MODE=full` runs the three commands to completion as
 before, and `just core-diff-modes` (BT-3934) snapshots the checkout once in
 each mode and fails if `diff -r` of the two output directories is non-empty.
-CI runs it as the `core-diff-modes` job whenever `build_stdlib.rs`, `test.rs`,
+CI runs it (BT-6272) as three parallel jobs, `core-diff-snapshot-only`, `core-diff-full` and
+`core-diff-relocated` (the snapshots), and `core-diff-modes` (the comparison, `just core-diff-compare-ci`),
+whenever `build_stdlib.rs`, `test.rs`,
 `test_stdlib.rs`, `util.rs` or the `core-diff*` Justfile recipes change:
 
 ```bash
@@ -953,7 +955,7 @@ snapshot's own copy (it changes no codegen):
   or cached before this fix still compares equal.
   `just core-diff-relocation` is the end-to-end self-check: it snapshots the
   commit here and from a worktree at a different path and fails on any
-  difference (CI: the `core-diff-modes` job).
+  difference (CI: the `core-diff-relocated` job snapshots the worktree, `core-diff-modes` compares).
 - Every class's `__beamtalk_meta` bakes in a `beamtalk_version` build
   provenance binary (ADR 0098 Phase 3, derived from `git describe`) and an
   `otp_release`. Real and desirable in a shipped `.beam`, but exactly the
