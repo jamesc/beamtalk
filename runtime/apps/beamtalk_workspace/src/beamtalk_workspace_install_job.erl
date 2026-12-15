@@ -254,9 +254,10 @@ forward(Ref, {died, Reason}, Outcomes) ->
     {Ref, {died, Reason, Outcomes}, []}.
 
 %% Run the journal's rule for what `JobPid` left, as the caller of the job did:
-%% same group leader, so an author-stamped ChangeLog entry is
-%% written under the same author. The job may also have finished by raising
-%% half-way through an install; the rule finishes that the same way.
+%% same group leader, so its output goes where the caller's would. The author of
+%% a ChangeLog entry the rule writes is not restored here: the journal's `emit`
+%% funs close over it. The job may also have finished by raising half-way
+%% through an install; the rule finishes that the same way.
 -spec recover_job(pid(), job()) -> [term()].
 recover_job(JobPid, #{group_leader := GroupLeader}) ->
     case beamtalk_workspace_install_journal:has_entries(JobPid) of
