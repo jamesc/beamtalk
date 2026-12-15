@@ -395,6 +395,7 @@ impl TypeChecker {
     /// protocol metatype `P class` whose `class` requirement supplies
     /// `param_types` (ADR 0144).
     #[allow(clippy::too_many_arguments)] // arg_exprs + env needed for origin tracing
+    #[allow(clippy::too_many_lines)] // one block per kind of argument
     pub(in super::super) fn check_args_against_param_types(
         &mut self,
         class_name: &EcoString,
@@ -1322,7 +1323,7 @@ impl TypeChecker {
             }
             other => list_element(other)?,
         };
-        if Self::element_type_is_unjudged(&element, hierarchy) {
+        if Self::element_type_is_unjudged(&element) {
             return None;
         }
         Some(ListLiteralElements {
@@ -1337,18 +1338,18 @@ impl TypeChecker {
     /// or mentions a type variable placeholder anywhere in it. A protocol
     /// element type is judged: the per-element rule checks structural
     /// conformance (BT-4482).
-    fn element_type_is_unjudged(ty: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+    fn element_type_is_unjudged(ty: &InferredType) -> bool {
         match ty {
             InferredType::Dynamic(_) | InferredType::TypeVar { .. } => true,
-            InferredType::Known { type_args, .. } => type_args
-                .iter()
-                .any(|arg| Self::element_type_is_unjudged(arg, hierarchy)),
-            InferredType::Union { members, .. } => members
-                .iter()
-                .any(|member| Self::element_type_is_unjudged(member, hierarchy)),
+            InferredType::Known { type_args, .. } => {
+                type_args.iter().any(Self::element_type_is_unjudged)
+            }
+            InferredType::Union { members, .. } => {
+                members.iter().any(Self::element_type_is_unjudged)
+            }
             InferredType::Shape { fields, .. } => fields
                 .iter()
-                .any(|f| Self::element_type_is_unjudged(&f.value, hierarchy)),
+                .any(|f| Self::element_type_is_unjudged(&f.value)),
             InferredType::Singleton { .. }
             | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. }
@@ -1562,7 +1563,7 @@ impl TypeChecker {
         if is_concat
             && WellKnownClass::from_str(arg_ty) != Some(WellKnownClass::String)
             && arg_ty.as_str() != "Symbol"
-            && !is_symbol_singleton_name(arg_ty)
+            && !matches!(arg, InferredType::Singleton { .. })
         {
             let diag = Self::concat_mismatch_diag(&arg_display, is_generic, span, arg_origin);
             self.diagnostics.push(diag);

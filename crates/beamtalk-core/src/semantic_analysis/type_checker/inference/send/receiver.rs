@@ -245,23 +245,10 @@ impl TypeChecker {
         // the type the user wrote (`#ok`): the send machinery below takes the
         // receiver's name as text and resolves it through `Symbol`
         // (`method_resolution_class`).
-        let singleton_text;
-        let known_receiver: Option<(&EcoString, &[InferredType])> = match &receiver_ty {
-            InferredType::Known {
-                class_name,
-                type_args,
-                ..
-            } => Some((class_name, type_args)),
-            InferredType::Singleton { name, .. } => {
-                singleton_text = eco_format!("#{name}");
-                Some((&singleton_text, &[]))
-            }
-            _ => None,
-        };
-        if let Some((class_name, type_args)) = known_receiver {
+        if let Some((class_name, type_args)) = Self::instance_receiver(&receiver_ty) {
             match self.infer_known_receiver_send(
                 &ctx,
-                class_name,
+                &class_name,
                 type_args,
                 &arg_types,
                 binary_operand_check_ran,
@@ -333,6 +320,21 @@ impl TypeChecker {
         } else {
             DynamicReason::DynamicReceiver
         })
+    }
+
+    /// The name and type arguments an instance-side send to `ty` dispatches
+    /// on: a `Known` class, or a symbol singleton under the name the user
+    /// wrote (`#ok`), which `method_resolution_class` resolves through `Symbol`.
+    fn instance_receiver(ty: &InferredType) -> Option<(EcoString, &[InferredType])> {
+        match ty {
+            InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            } => Some((class_name.clone(), type_args)),
+            InferredType::Singleton { name, .. } => Some((eco_format!("#{name}"), &[])),
+            _ => None,
+        }
     }
 
     /// A send to an intersection-typed receiver (ADR 0102 §1, ADR 0068 §
@@ -1980,6 +1982,7 @@ impl TypeChecker {
     /// here — an intentional tradeoff matching the non-union `Meta` path, since
     /// these operators are part of the universal `Object`/`ProtoObject`
     /// protocol and are not modelled as per-class hierarchy methods.
+    #[allow(clippy::too_many_lines)] // one block per kind of union member
     pub(in crate::semantic_analysis::type_checker) fn infer_union_message_send(
         &mut self,
         members: &[InferredType],

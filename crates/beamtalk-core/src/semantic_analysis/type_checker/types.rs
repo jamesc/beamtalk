@@ -456,12 +456,12 @@ impl PartialEq for InferredType {
                     ..
                 },
             ) => a == b && ta == tb,
-            (Self::TypeVar { name: a, .. }, Self::TypeVar { name: b, .. })
-            | (Self::Singleton { name: a, .. }, Self::Singleton { name: b, .. }) => a == b,
             (Self::Union { members: a, .. }, Self::Union { members: b, .. }) => {
                 a.len() == b.len() && a.iter().all(|m| b.contains(m))
             }
-            (Self::Meta { class_name: a, .. }, Self::Meta { class_name: b, .. })
+            (Self::TypeVar { name: a, .. }, Self::TypeVar { name: b, .. })
+            | (Self::Singleton { name: a, .. }, Self::Singleton { name: b, .. })
+            | (Self::Meta { class_name: a, .. }, Self::Meta { class_name: b, .. })
             | (
                 Self::ProtocolMeta {
                     protocol_name: a, ..

@@ -262,12 +262,12 @@ impl TypeChecker {
         let declared = self.resolve_pattern_class(class, hierarchy);
         // `Object` is never a useful typed-send target; keep the
         // unchecked `Dynamic` binding, as destructuring does.
-        if Self::is_dynamic_position(&declared, hierarchy) {
+        if Self::is_dynamic_position(&declared) {
             return;
         }
         let narrowed = match (position, &declared) {
             (Some(pos), InferredType::Known { class_name, .. })
-                if !Self::is_dynamic_position(pos, hierarchy) =>
+                if !Self::is_dynamic_position(pos) =>
             {
                 let refined = Self::intersect_with_class(
                     pos,
@@ -314,7 +314,7 @@ impl TypeChecker {
             // so an unknown or `Object` position resets it to `Dynamic`.
             Pattern::Variable(id) => {
                 let bound = match position {
-                    Some(pos) if !Self::is_dynamic_position(pos, hierarchy) => pos.clone(),
+                    Some(pos) if !Self::is_dynamic_position(pos) => pos.clone(),
                     _ => InferredType::Dynamic(DynamicReason::Unknown),
                 };
                 env.set_local(id.name.clone(), bound);
@@ -458,7 +458,7 @@ impl TypeChecker {
     /// Whether a destructured tuple position must bind as `Dynamic`: it is
     /// `Dynamic`, bare `Object`, or an unresolved type variable — or, for a
     /// union column, any member is (BT-4628).
-    fn is_dynamic_position(ty: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+    fn is_dynamic_position(ty: &InferredType) -> bool {
         match ty {
             InferredType::Dynamic(_) | InferredType::TypeVar { .. } => true,
             InferredType::Known {
@@ -466,9 +466,7 @@ impl TypeChecker {
                 type_args,
                 ..
             } => class_name == "Object" && type_args.is_empty(),
-            InferredType::Union { members, .. } => members
-                .iter()
-                .any(|m| Self::is_dynamic_position(m, hierarchy)),
+            InferredType::Union { members, .. } => members.iter().any(Self::is_dynamic_position),
             _ => false,
         }
     }

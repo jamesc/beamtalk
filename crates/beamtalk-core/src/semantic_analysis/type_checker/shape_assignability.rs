@@ -268,9 +268,6 @@ impl TypeChecker {
                     Err(ShapeMismatch::Incompatible)
                 }
             }
-            (InferredType::Known { .. }, InferredType::Singleton { .. }) => {
-                Err(ShapeMismatch::Incompatible)
-            }
             (InferredType::Singleton { .. }, InferredType::Known { .. }) => {
                 Self::known_assignable(&InferredType::known("Symbol"), expected, hierarchy)
             }
@@ -299,7 +296,9 @@ impl TypeChecker {
             ) => Self::known_assignable(actual, expected, hierarchy),
             // A shape against a class object / protocol metatype is a
             // mismatch; the reverse is judged by the callers' metatype paths.
-            (InferredType::Shape { .. }, _) | (_, InferredType::Shape { .. }) => {
+            (InferredType::Shape { .. }, _)
+            | (_, InferredType::Shape { .. })
+            | (InferredType::Known { .. }, InferredType::Singleton { .. }) => {
                 Err(ShapeMismatch::Incompatible)
             }
             // Intersections, negations, metatypes: not judged here.

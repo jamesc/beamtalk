@@ -390,7 +390,7 @@ pub(in crate::semantic_analysis) fn resolve_declared_type(
 ///
 /// In [`TypeStringContext::Substitution`] an unbound bare single-letter name
 /// collapses to `Dynamic` only when it is a type-variable placeholder per
-/// [`is_type_var_placeholder`] — i.e. *not* a real class. A user
+/// [`names_type_var`] — i.e. *not* a real class. A user
 /// `Object subclass: E` therefore resolves to `Known(E)` instead of silently
 /// degrading to `Dynamic`. Every substituting production call site must use
 /// this entry point; plain [`resolve_declared_type`] (no hierarchy) falls

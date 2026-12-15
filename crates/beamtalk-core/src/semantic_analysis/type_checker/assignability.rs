@@ -171,7 +171,11 @@ pub(super) fn assignable_in(
     };
     match (actual, expected) {
         (Dynamic(_) | Never, _) | (_, Dynamic(_)) => true,
-        (_, Never) => false,
+        // A symbol singleton is below only itself and `Symbol`'s ancestors: no
+        // class is below it, and a class object is no singleton.
+        (_, Never)
+        | (Known { .. }, Singleton { .. })
+        | (Singleton { .. }, Meta { .. } | ProtocolMeta { .. }) => false,
         (Union { members, .. }, _) => members.iter().all(|m| assignable_in(m, expected, cx, mode)),
         (_, Union { members, .. }) => members.iter().any(|m| assignable_in(actual, m, cx, mode)),
         (Shape { .. }, _) | (_, Shape { .. }) => shape_arm(actual, expected, cx),
@@ -198,8 +202,6 @@ pub(super) fn assignable_in(
                 ..
             },
         ) => known_in("Symbol", &[], class_name, type_args, cx, mode),
-        (Known { .. }, Singleton { .. })
-        | (Singleton { .. }, Meta { .. } | ProtocolMeta { .. }) => false,
         (
             Known {
                 class_name: actual_class,
@@ -641,12 +643,12 @@ pub(super) fn return_refinement(
                 type_args,
                 ..
             } => cx.names_protocol(class_name) || type_args.iter().any(|a| opaque(a, cx)),
-            InferredType::TypeVar { .. } => true,
             InferredType::Union { members, .. } => members.iter().any(|m| opaque(m, cx)),
             // `Self`/`Self class` resolve to `Dynamic`; a class object (`X class`)
             // is left to the callers' metatype rule, as the string rule's contract
             // says ("`X class` ... answers `true`").
-            InferredType::Dynamic(_)
+            InferredType::TypeVar { .. }
+            | InferredType::Dynamic(_)
             | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
             | InferredType::Meta { .. }
