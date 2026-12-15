@@ -54,7 +54,7 @@ every_emitter_warns_when_append_fails_test_() ->
     E = beamtalk_repl_loader_changelog_entries,
     Cases = [
         {"new-class", fun() -> E:emit_new_class_entry(<<"C5084">>, <<"src">>, <<"/p/c.bt">>) end},
-        {"class-def", fun() -> E:emit_class_def_entry(<<"C5084">>, "new", "old") end},
+        {"class-def", fun() -> E:emit_class_def_entry(<<"C5084">>, "new", "old", {<<"repl">>, human}) end},
         {"rewrite", fun() ->
             E:emit_rewrite_change_entry(
                 #{

@@ -72,6 +72,7 @@ verbatim.
     begin_changelog_warnings/0,
     collect_changelog_warnings/1,
     end_changelog_warnings/0,
+    requeue_changelog_warnings/1,
     %% Shared by the class-rename and method-rename pipelines (BT-4703).
     raise_if_colliding/2,
     rename_collision_error/3,
@@ -378,6 +379,26 @@ collect_changelog_warnings(Fun) ->
 end_changelog_warnings() ->
     _ = erlang:erase(?CHANGELOG_EVAL_KEY),
     take_changelog_warnings().
+
+%% Hand warnings an install job queued (oldest first) to this process's queue, if
+%% it is collecting (`begin_changelog_warnings/0`); a process that is not drops
+%% them, as `note_changelog_result/1` would have.
+-spec requeue_changelog_warnings([binary()]) -> ok.
+requeue_changelog_warnings([]) ->
+    ok;
+requeue_changelog_warnings(Warnings) ->
+    case erlang:get(?CHANGELOG_EVAL_KEY) of
+        true ->
+            Queued =
+                case erlang:get(?CHANGELOG_WARNINGS_KEY) of
+                    undefined -> [];
+                    List -> List
+                end,
+            _ = erlang:put(?CHANGELOG_WARNINGS_KEY, lists:reverse(Warnings) ++ Queued),
+            ok;
+        _ ->
+            ok
+    end.
 
 %% Drain the warnings queued by `note_changelog_result/1`, oldest first.
 -spec take_changelog_warnings() -> [binary()].

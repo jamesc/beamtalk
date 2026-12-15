@@ -4245,7 +4245,9 @@ t_load_class_module_multi_class_eval_no_class_def_entry(_Proj) ->
         <<"DefMultiB">> => "Object subclass: DefMultiB\n"
     },
     Expression = "Object subclass: DefMultiA\nObject subclass: DefMultiB\n",
-    AnyEmitted = beamtalk_repl_loader:emit_class_def_entries(Classes, Expression, PrevSources),
+    AnyEmitted = beamtalk_repl_loader:emit_class_def_entries(
+        Classes, Expression, PrevSources, {<<"repl">>, human}
+    ),
     ?assertEqual(false, AnyEmitted),
     ?assertEqual([], beamtalk_workspace_changelog:active_entries()).
 

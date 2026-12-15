@@ -31,7 +31,7 @@ Extracted from beamtalk_repl_eval.
     store_class_sources/4,
     %% ADR 0082 extension: class-redefinition ChangeLog entry helpers.
     snapshot_class_def_prev_sources/1,
-    emit_class_def_entries/3
+    emit_class_def_entries/4
 ]).
 -endif.
 
@@ -141,16 +141,20 @@ Returns:
 load_class_module(ClassInfo, Expression, State) ->
     %% BT-5724: snapshot, install and source write are one edit. BT-5953: it
     %% runs on the edit executor (ADR 0157 A2).
+    %% The author is the caller's: resolved here, outside the job the edit runs in.
+    Author = beamtalk_refactor_support:current_author_context(),
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(maps:get(classes, ClassInfo)),
-        fun() -> load_class_module_locked(ClassInfo, Expression, State) end,
+        fun() -> load_class_module_locked(ClassInfo, Expression, State, Author) end,
         fun(Refusal) -> {error, Refusal, State} end
     ).
 
--spec load_class_module_locked(map(), string(), beamtalk_repl_state:state()) ->
+-spec load_class_module_locked(
+    map(), string(), beamtalk_repl_state:state(), beamtalk_refactor_support:author()
+) ->
     {ok, term(), no_trailing | {trailing, atom(), binary()}, beamtalk_repl_state:state()}
     | {error, term(), beamtalk_repl_state:state()}.
-load_class_module_locked(ClassInfo, Expression, State) ->
+load_class_module_locked(ClassInfo, Expression, State, Author) ->
     #{binary := Binary, module_name := ClassModName, classes := Classes} = ClassInfo,
     %% ADR 0105 Phase 2: seed the shape-generation store from the
     %% about-to-be-replaced module's CURRENT __beamtalk_meta/0 before this
@@ -179,7 +183,7 @@ load_class_module_locked(ClassInfo, Expression, State) ->
     },
     case
         beamtalk_repl_loader_support:install_step(
-            with_class_def_log(Step, Classes, Expression, PrevSources), #{}
+            with_class_def_log(Step, Classes, Expression, PrevSources, Author), #{}
         )
     of
         {ok, _Warnings} ->
@@ -504,14 +508,16 @@ flushed to disk yet regardless).
 Returns `true` iff at least one entry was appended, so the caller knows
 whether an autoflush pass is worth triggering.
 """.
--spec emit_class_def_entries([map()], string(), #{binary() => string() | undefined}) -> boolean().
-emit_class_def_entries(Classes, Expression, PrevSources) ->
+-spec emit_class_def_entries(
+    [map()], string(), #{binary() => string() | undefined}, beamtalk_refactor_support:author()
+) -> boolean().
+emit_class_def_entries(Classes, Expression, PrevSources, Author) ->
     case class_def_log_target(Classes, PrevSources) of
         none ->
             false;
         {NameBin, PrevSource} ->
             beamtalk_refactor_support:note_changelog_result(
-                ?ENTRIES:emit_class_def_entry(NameBin, Expression, PrevSource)
+                ?ENTRIES:emit_class_def_entry(NameBin, Expression, PrevSource, Author)
             ),
             true
     end.
@@ -532,8 +538,14 @@ class_def_log_target(_MultipleOrNoClasses, _PrevSources) ->
 
 %% The journal step's ChangeLog entry for an inline class install: the entry
 %% `emit_class_def_entries/3` writes, found again by class and kind.
--spec with_class_def_log(map(), [map()], string(), #{binary() => string() | undefined}) -> map().
-with_class_def_log(Step, Classes, Expression, PrevSources) ->
+-spec with_class_def_log(
+    map(),
+    [map()],
+    string(),
+    #{binary() => string() | undefined},
+    beamtalk_refactor_support:author()
+) -> map().
+with_class_def_log(Step, Classes, Expression, PrevSources, Author) ->
     case class_def_log_target(Classes, PrevSources) of
         none ->
             Step;
@@ -541,7 +553,7 @@ with_class_def_log(Step, Classes, Expression, PrevSources) ->
             Step#{
                 log => #{
                     emit => fun() ->
-                        _ = emit_class_def_entries(Classes, Expression, PrevSources),
+                        _ = emit_class_def_entries(Classes, Expression, PrevSources, Author),
                         ok
                     end,
                     class => NameBin,

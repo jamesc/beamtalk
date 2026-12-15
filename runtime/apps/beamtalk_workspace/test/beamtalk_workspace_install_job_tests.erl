@@ -22,7 +22,7 @@ job_test_() ->
         fun runs_in_a_supervised_job_that_holds_the_executor_slot/1,
         fun a_killed_caller_does_not_stop_the_job/1,
         fun a_raise_comes_back_unchanged/1,
-        fun caller_context_reaches_the_job/1,
+        fun only_the_group_leader_reaches_the_job/1,
         fun changelog_warnings_come_back/1,
         fun a_nested_edit_runs_inline/1,
         fun a_class_process_runs_inline_and_refuses_its_own_class/1,
@@ -138,9 +138,20 @@ a_raise_comes_back_unchanged(_) ->
         ?assertEqual([], beamtalk_workspace_edit_executor:queued())
     end.
 
-caller_context_reaches_the_job(_) ->
+%% White-box: plants the process-dictionary keys an install used to read from its
+%% caller (author stamp and kind, session metadata and id, propagated author, the
+%% warnings marker) to pin that none reaches the job (ADR 0157: the author is an
+%% argument the edit's body closes over); only the group leader does.
+only_the_group_leader_reaches_the_job(_) ->
     fun() ->
-        Keys = beamtalk_workspace_install_job:context_keys(),
+        Keys = [
+            '$beamtalk_author',
+            '$beamtalk_author_kind',
+            beamtalk_session_meta,
+            beamtalk_session_id,
+            '$beamtalk_propagated_author',
+            '$beamtalk_changelog_eval'
+        ],
         Stamped = [{K, {stamp, K}} || K <- Keys],
         [erlang:put(K, V) || {K, V} <- Stamped],
         GroupLeader = spawn(fun() ->
@@ -153,7 +164,7 @@ caller_context_reaches_the_job(_) ->
             Seen = run_edit(fun() ->
                 {[{K, erlang:get(K)} || K <- Keys], erlang:group_leader()}
             end),
-            ?assertEqual({Stamped, GroupLeader}, Seen)
+            ?assertEqual({[{K, undefined} || K <- Keys], GroupLeader}, Seen)
         after
             GroupLeader ! stop,
             [erlang:erase(K) || K <- Keys]
