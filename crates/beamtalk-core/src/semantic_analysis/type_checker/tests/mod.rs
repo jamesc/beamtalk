@@ -105,6 +105,8 @@ mod bt6313_assignable;
 mod bt6313_assignable_snapshot;
 mod bt6314_variant_flows;
 mod bt6328_literal_arg_mismatch;
+mod bt6331_narrowed_block_param_annotations;
+mod bt6331_union_method_local_params;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;

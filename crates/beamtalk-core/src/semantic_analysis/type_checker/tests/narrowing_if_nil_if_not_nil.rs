@@ -416,11 +416,19 @@ typed Object subclass: Repro
     let (module, hierarchy) = parse_and_build(source);
 
     let checker = check(&module, &hierarchy);
-    // No panic is the primary assertion; also sanity-check a type was recorded.
-    assert!(
-        find_send_inferred_ty(&module, checker.type_map(), "ifNil:").is_some(),
-        "expected an inferred type to be recorded for the `ifNil:` send"
-    );
+    // No panic is the primary assertion.
+    // BT-6331: `UndefinedObject>>ifNil:` is `Block(R) -> R`, and `aBlock` is
+    // unannotated, so `R` has no binding. The `nil` member used to leak the
+    // unbound placeholder (`String | R`); it now resolves like every other
+    // receiver, to `Dynamic` (which the type map does not record). Either
+    // way the placeholder must not appear in the recorded type.
+    if let Some(ty) = find_send_inferred_ty(&module, checker.type_map(), "ifNil:") {
+        let shown = format!("{ty:?}");
+        assert!(
+            !shown.contains("class_name: \"R\""),
+            "unbound method-local `R` leaked into the `ifNil:` send type: {shown}"
+        );
+    }
 }
 
 /// A literal-`nil` receiver (`Known("UndefinedObject")`, not a `Union`) is
