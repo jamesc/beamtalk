@@ -46,6 +46,19 @@ TestCase subclass: Adr0160UncheckedForwardingTest
     e := self errorOf: [true xor: (self id: 42)]
     self assert: e kind equals: #type_error
     self assert: e selector equals: #xor:
+    self assert: e message equals: "Argument 1 of 'xor:' on True expects Boolean, got Integer"
+
+  // ADR 0160 decision 4 (BT-6267): the message names the receiver's class, so
+  // `xor:`, declared on Boolean, says True or False; a method declared on the
+  // receiver's own class says that class.
+  testXorNamesTheReceiversClass =>
+    e := self errorOf: [false xor: (self id: 42)]
+    self assert: e message equals: "Argument 1 of 'xor:' on False expects Boolean, got Integer"
+
+  testOwnClassMethodNamesItsClass =>
+    e := self errorOf: ["abc" at: (self id: "x")]
+    self assert: e kind equals: #type_error
+    self assert: e message equals: "Argument 1 of 'at:' on String expects Integer, got String"
 
   // === the four Result blocks ===
   testValueOrDoEvaluatedNamesValueOrDo =>
