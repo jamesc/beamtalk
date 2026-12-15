@@ -15,7 +15,6 @@ use std::collections::HashMap;
 use crate::ast::{Module, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
-use crate::semantic_analysis::string_utils::intersection_parts;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 
@@ -103,12 +102,7 @@ impl TypeChecker {
                 Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
                     .get(protocol_name)
                     .and_then(|info| info.find_class_requirement(&sel_name))
-                    .map(|req| {
-                        req.param_types
-                            .iter()
-                            .map(|t| t.as_deref().map(DeclaredType::parse))
-                            .collect()
-                    }),
+                    .map(|req| req.param_types.clone()),
                 _ => None,
             };
         if let Some(param_types) = param_types {
@@ -187,23 +181,8 @@ impl TypeChecker {
                     path.pop();
                     return;
                 }
-                // A rendered `A & B` held as one leaf, which
-                // `DeclaredType::parse` (BEAM metadata, protocol requirements)
-                // has no grammar for; it may even read `F(A) & G(B)` as one
-                // generic.
                 let name = other.to_string();
-                let parts = intersection_parts(&name);
-                if parts.len() > 1 {
-                    for part in parts {
-                        self.protocol_operands(
-                            &DeclaredType::parse(part),
-                            hierarchy,
-                            protocol_registry,
-                            path,
-                            out,
-                        );
-                    }
-                } else if Self::is_protocol_type(&name, hierarchy, protocol_registry)
+                if Self::is_protocol_type(&name, hierarchy, protocol_registry)
                     && !out.contains(&name)
                 {
                     out.push(name);

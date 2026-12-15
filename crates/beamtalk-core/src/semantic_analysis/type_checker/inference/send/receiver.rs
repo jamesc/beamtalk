@@ -1724,11 +1724,7 @@ impl TypeChecker {
         requirement
             .param_types
             .iter()
-            .map(|ty| {
-                ty.as_deref()
-                    .map(DeclaredType::parse)
-                    .filter(|ty| !ty.mentions_any(type_params))
-            })
+            .map(|ty| ty.clone().filter(|ty| !ty.mentions_any(type_params)))
             .collect()
     }
 
@@ -1821,7 +1817,7 @@ impl TypeChecker {
             let Some(ref ret) = requirement.return_type else {
                 return InferredType::Dynamic(DynamicReason::UnannotatedReturn);
             };
-            let ret_ty = DeclaredType::parse(ret);
+            let ret_ty = ret.clone();
             if ret_ty.mentions_any(&type_params) {
                 return InferredType::Dynamic(DynamicReason::Unknown);
             }
