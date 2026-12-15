@@ -1745,6 +1745,9 @@ impl Parser {
             .map_or_else(|| self.current_token().span(), |t: Token| t.span());
 
         let (parameters, bar_gap, mut open_gap) = self.parse_block_header();
+        // The opener's same-line comments also lead the first statement
+        // (below); keep a copy for the `AfterBlockOpen` gap (BT-6310).
+        let opener_comments = open_gap.same_line.clone();
 
         // Parse block body — statements separated by periods or newlines
         let mut body = Vec::new();
@@ -1834,6 +1837,13 @@ impl Parser {
         let span = start.merge(end);
         self.record_gap(span.start(), GapSlot::BeforeBlockBar, bar_gap);
         self.record_gap(span.end(), GapSlot::BeforeBlockClose, close_gap);
+        if !body.is_empty() {
+            let open_gap = GapComments {
+                same_line: opener_comments,
+                ..GapComments::default()
+            };
+            self.record_gap(span.start(), GapSlot::AfterBlockOpen, open_gap);
+        }
         // A parsed block is never zero-width (its span covers at least `[`):
         // `ast::normalize::written_unary_loop` reads a zero-width empty block as
         // the body it added to a unary `whileTrue`/`whileFalse` (BT-4313).
