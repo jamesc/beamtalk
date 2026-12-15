@@ -13,7 +13,7 @@ fn test_block_returned_from_method_with_field_mutation_compiles_against_the_cell
     // (never invoked in this method) is not caught by any of the semantic-analysis
     // passes that guard field mutations in blocks (they only flag blocks that are
     // stored to a variable or passed as a literal argument to an unsafe message
-    // send — see block_analyzer.rs's BlockContext::Stored check and
+    // send — see block_analyzer.rs's field-assignment check and
     // class_validators.rs's check). It still reaches generate_block's
     // generic fallback and must be rejected there.
     let src = "Actor subclass: Ctr\n  state: total = 0\n\n  makeBlock =>\n    ^[self.total := self.total + 1]\n";
