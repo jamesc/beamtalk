@@ -7,8 +7,8 @@
 
 -moduledoc """
 Tests for the tagged class and metaclass object tuples (ADR 0158 D2, BT-5939):
-building, recognising and taking them apart, the legacy shapes an older peer
-still sends, and the wire terms for a mixed-version cluster.
+building, recognising and taking them apart, and the wire terms for a
+mixed-version cluster. The pre-BT-5939 shapes are no longer accepted.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -83,45 +83,6 @@ classify_receiver_matches_the_tag_test() ->
     ).
 
 %%====================================================================
-%% Legacy shapes (ADR 0158 D2: accept old, send new)
-%%====================================================================
-
-legacy_class_object_is_normalised_test() ->
-    Pid = self(),
-    Legacy = #beamtalk_object{class = 'BT5939Shape class', class_mod = some_mod, pid = Pid},
-    ?assertEqual(beamtalk_class_object:new(?NAME, Pid), beamtalk_class_object:from_legacy(Legacy)).
-
-legacy_shape_round_trips_through_from_legacy_test() ->
-    Pid = self(),
-    Class = beamtalk_class_object:new(?NAME, Pid),
-    ?assertMatch(
-        #beamtalk_object{class = 'BT5939Shape class', pid = Pid},
-        beamtalk_class_object:legacy_shape(Class)
-    ),
-    ?assertEqual(
-        Class, beamtalk_class_object:from_legacy(beamtalk_class_object:legacy_shape(Class))
-    ).
-
-from_legacy_leaves_everything_else_alone_test() ->
-    Class = beamtalk_class_object:new(?NAME, self()),
-    Actor = #beamtalk_object{class = 'Counter', class_mod = counter, pid = self()},
-    ?assertEqual(Class, beamtalk_class_object:from_legacy(Class)),
-    ?assertEqual(Actor, beamtalk_class_object:from_legacy(Actor)),
-    ?assertEqual(42, beamtalk_class_object:from_legacy(42)).
-
-legacy_remote_class_object_classifies_as_a_class_test() ->
-    RemotePid = remote_pid(),
-    Legacy = #beamtalk_object{class = 'BT5939Shape class', class_mod = some_mod, pid = RemotePid},
-    ?assertEqual({class, RemotePid}, beamtalk_message_dispatch:classify_receiver(Legacy)).
-
-legacy_remote_metaclass_classifies_as_a_metaclass_test() ->
-    RemotePid = remote_pid(),
-    Legacy = #beamtalk_object{
-        class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = RemotePid
-    },
-    ?assertEqual(metaclass, beamtalk_message_dispatch:classify_receiver(Legacy)).
-
-%%====================================================================
 %% Wire: current terms and a mixed-version cluster
 %%====================================================================
 
@@ -143,12 +104,6 @@ class_ref_wire_term_is_unchanged_test() ->
         beamtalk_wire:encode(beamtalk_class_object:new(?NAME, self()))
     ).
 
-%% An older peer's raw class object (legacy shape) is sent as the by-name class
-%% ref, never as the actor-shaped tuple.
-wire_encodes_a_legacy_class_object_by_name_test() ->
-    Legacy = #beamtalk_object{class = 'BT5939Shape class', class_mod = some_mod, pid = self()},
-    ?assertEqual({ok, {?BT_CLASS_REF_TAG, ?NAME}}, beamtalk_wire:encode(Legacy)).
-
 %% The new metaclass term is a plain two-tuple: a peer on a release without
 %% BT-5939 walks it as an ordinary tuple (the accepted mixed-version cost,
 %% ADR 0158 D2), and `?BT_WIRE_VERSION` is unchanged so the envelope is still
@@ -159,13 +114,25 @@ metaclass_ref_is_a_plain_two_tuple_and_the_wire_version_is_unchanged_test() ->
     ?assertEqual(2, tuple_size(Term)),
     ?assertEqual(1, ?BT_WIRE_VERSION).
 
-%% An older peer's raw-term legacy shapes are accepted by the decoder as they
-%% arrive (they are not walked as wire refs).
-decode_accepts_the_legacy_shapes_test() ->
+%% The pre-BT-5939 spellings (`{beamtalk_object, 'Foo class', Mod, Pid}`, the
+%% `'Metaclass'`-tagged tuple) are no longer special (ADR 0158 D2): they are
+%% ordinary actor-shaped records. The decoder leaves them alone, a send classifies
+%% them as actors, and the encoder sends them as actors, never as class refs.
+old_class_shapes_are_plain_actor_records_test() ->
+    RemotePid = remote_pid(),
     Class = #beamtalk_object{class = 'BT5939Shape class', class_mod = some_mod, pid = self()},
     Meta = #beamtalk_object{class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = self()},
     ?assertEqual({ok, Class}, beamtalk_wire:decode(Class)),
-    ?assertEqual({ok, Meta}, beamtalk_wire:decode(Meta)).
+    ?assertEqual({ok, Meta}, beamtalk_wire:decode(Meta)),
+    ?assertMatch(
+        {actor, RemotePid, 'BT5939Shape class'},
+        beamtalk_message_dispatch:classify_receiver(Class#beamtalk_object{pid = RemotePid})
+    ),
+    ?assertMatch(
+        {actor, RemotePid, 'Metaclass'},
+        beamtalk_message_dispatch:classify_receiver(Meta#beamtalk_object{pid = RemotePid})
+    ),
+    ?assertMatch({ok, #beamtalk_object{class = 'BT5939Shape class'}}, beamtalk_wire:encode(Class)).
 
 %%====================================================================
 %% Helpers

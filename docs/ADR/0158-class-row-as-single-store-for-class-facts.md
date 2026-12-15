@@ -1,5 +1,7 @@
 # ADR 0158: The ETS Class Row as the Single Store for Class Facts, and the Future of the Per-Class Process
 
+> **Amended (2026-12-15), the "accept old" window of D2 is closed (BT-6238).** The legacy in-memory class and metaclass shapes (`{beamtalk_object, 'Foo class', Mod, Pid}` and the `'Metaclass'`-tagged tuple) are no longer accepted: `beamtalk_class_object:from_legacy/1` and `legacy_shape/1` are deleted, and `classify_receiver/1`, `beamtalk_wire:localise_class_object/1` and the wire encoder handle only the current shapes. Such a tuple is now an ordinary actor-shaped record. The window closed after v0.8.0, on the owner's decision (no old nodes are running). Nothing persisted can hold the old shapes: the workspace changelog is JSONL, the shape, signature and findings stores are in-memory ETS, and the runtime writes no `term_to_binary`, DETS or `disk_log` data. The cost accepted: nodes from before BT-5939 can no longer exchange class objects with current nodes. The rest of D2, the tags, the by-name wire terms and the unchanged `?BT_WIRE_VERSION`, stands.
+
 ## Status
 Accepted (stages (ii)-writes and (iv) only; process removal deferred) (2026-12-09)
 
