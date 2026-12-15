@@ -8979,7 +8979,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 
 ## Standard Library
 
-131 classes implemented and tested (`stdlib/src/*.bt`; see [Stdlib Implementation Status](stdlib-implementation-status.md) for the current per-class method audit). For detailed API documentation, see [API Reference](https://www.beamtalk.dev/apidocs/).
+131 classes implemented and tested (`stdlib/src/*.bt`). For detailed API documentation, see [API Reference](https://www.beamtalk.dev/apidocs/).
 
 **Core types:**
 
