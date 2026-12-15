@@ -4,7 +4,7 @@
 //! BT-4210: a method-local (or class-level) type variable named in a method
 //! parameter or block parameter annotation resolves through the enclosing
 //! method's substitution. Inside a method body that substitution is the
-//! identity: `:: E` resolves to the rigid placeholder `Known("E")`, the same
+//! identity: `:: E` resolves to the rigid placeholder `TypeVar("E")`, the same
 //! type a `-> E` return annotation resolves to. It never collapses to
 //! `Dynamic`, never picks up a callee's binding for a same-named variable,
 //! and is compatible with anything in mismatch checks.
@@ -13,15 +13,10 @@ use super::common::*;
 
 fn assert_placeholder(ty: &InferredType, name: &str, what: &str) {
     match ty {
-        InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } => {
-            assert_eq!(class_name.as_str(), name, "{what}: got {ty:?}");
-            assert!(type_args.is_empty(), "{what}: got {ty:?}");
+        InferredType::TypeVar { name: var, .. } => {
+            assert_eq!(var.as_str(), name, "{what}: got {ty:?}");
         }
-        other => panic!("{what}: expected placeholder Known({name}), got {other:?}"),
+        other => panic!("{what}: expected placeholder TypeVar({name}), got {other:?}"),
     }
 }
 
@@ -100,7 +95,11 @@ fn method_param_type_variable_resolves_to_placeholder_not_dynamic() {
         &mut env,
         &params,
         None,
-        &mut type_resolver::ResolutionContext::new(None, &mut std::collections::HashSet::new()),
+        &mut type_resolver::ResolutionContext::new(
+            None,
+            &mut std::collections::HashSet::new(),
+            None,
+        ),
     );
 
     assert_placeholder(&env.get_local("x").unwrap(), "E", "x :: E");

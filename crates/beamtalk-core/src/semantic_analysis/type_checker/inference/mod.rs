@@ -181,6 +181,7 @@ impl TypeChecker {
                         backing.name.as_str(),
                         method,
                         is_class_method,
+                        hierarchy,
                     );
                 }
             }
@@ -418,6 +419,7 @@ impl TypeChecker {
         let mut ctx = type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
             &mut self.referenced_aliases,
+            Some(hierarchy),
         );
         Self::set_param_types(
             &mut method_env,
@@ -425,7 +427,7 @@ impl TypeChecker {
             self.protocol_registry.as_deref(),
             &mut ctx,
         );
-        self.stash_return_position_block_pushdown(method);
+        self.stash_return_position_block_pushdown(method, hierarchy);
         self.block_written_locals =
             super::binary_string_compare::block_written_locals(&method.body);
         self.collected_returns.clear();
@@ -493,7 +495,7 @@ impl TypeChecker {
                     // BT-5290: report an error-variant `^x` with the declared
                     // success type, so a mismatch names the error type.
                     CollectedReturnKind::ResultErrorVariant(ty) => {
-                        self.error_variant_as_declared_success(method, &ty)
+                        self.error_variant_as_declared_success(method, &ty, hierarchy)
                     }
                 };
                 if matches!(ty, InferredType::Dynamic(_) | InferredType::Never)
@@ -539,6 +541,8 @@ impl TypeChecker {
         {
             match &body_type {
                 InferredType::Known { .. }
+                | InferredType::TypeVar { .. }
+                | InferredType::Singleton { .. }
                 | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
                 | InferredType::Never => {
@@ -686,7 +690,7 @@ impl TypeChecker {
             TypeAnnotation::SelfClass { .. } | TypeAnnotation::ClassOf { .. } => {
                 return body_type;
             }
-            _ => self.resolution_context().resolve_type_annotation(
+            _ => self.resolution_context(hierarchy).resolve_type_annotation(
                 declared,
                 &type_resolver::SubstitutionMap::new(),
                 None,
@@ -767,12 +771,13 @@ impl TypeChecker {
                                 } else if let Some(field_type) =
                                     hierarchy.state_field_type(&class_name, name)
                                 {
-                                    type_resolver::resolve_declared_type(
+                                    type_resolver::resolve_declared_type_in(
                                         &field_type,
                                         &type_resolver::SubstitutionMap::new(),
                                         self.protocol_registry.as_deref(),
                                         self.alias_registry.as_deref(),
                                         TypeStringContext::Declared,
+                                        Some(hierarchy),
                                     )
                                 } else {
                                     InferredType::Dynamic(DynamicReason::Unknown)
@@ -831,12 +836,13 @@ impl TypeChecker {
                         && let Some(field_type) =
                             hierarchy.state_field_type(&class_name, &field.name)
                     {
-                        result = type_resolver::resolve_declared_type(
+                        result = type_resolver::resolve_declared_type_in(
                             &field_type,
                             &type_resolver::SubstitutionMap::new(),
                             self.protocol_registry.as_deref(),
                             self.alias_registry.as_deref(),
                             TypeStringContext::Declared,
+                            Some(hierarchy),
                         );
                     }
                 }
@@ -1083,7 +1089,7 @@ impl TypeChecker {
     ///
     /// Only warns for root-cause Dynamic reasons: not `DynamicReceiver`
     /// (propagated from a receiver that already produced its own warning),
-    /// not `Unknown` (no actionable message), and not `ExplicitDynamic`
+    /// not `Unknown` or `SelfUnresolved` (no actionable message), and not `ExplicitDynamic`
     /// (the author already wrote `Dynamic` in a type annotation,
     /// so "add a type annotation" would be nonsensical advice for something
     /// that already has one), and not `DynamicBranch` (a branch join whose
@@ -1102,6 +1108,7 @@ impl TypeChecker {
             DynamicReason::DynamicReceiver
                 | DynamicReason::DynamicSpec
                 | DynamicReason::Unknown
+                | DynamicReason::SelfUnresolved
                 | DynamicReason::ExplicitDynamic
                 | DynamicReason::DynamicBranch
         ) {

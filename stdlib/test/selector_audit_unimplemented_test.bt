@@ -22,7 +22,8 @@
 // BT-2303 migrated the sent / defined sets to read the runtime-maintained xref
 // index (`beamtalk_xref:allSends/0` for sends, `definedSelectors/0` for
 // defines); the source-scan fallback is gone (BT-6296), and a row whose owner
-// was removed mid-query is dropped by `liveRowsOf:`. End-to-end correctness of the
+// was removed mid-query is dropped by `liveRowsOf:`. End-to-end correctness
+// of the
 // index-backed result (the typo surfaces with sites; DNU / perform: / FFI do
 // not pollute) is covered by the E2E suite, which loads the fixtures into the
 // live index.

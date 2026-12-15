@@ -623,7 +623,7 @@ mod tests {
     fn display_annotation_negation_non_union_excluded() {
         let ty = InferredType::Negation {
             base: Box::new(InferredType::known("Symbol")),
-            excluded: Box::new(InferredType::known("#foo")),
+            excluded: Box::new(InferredType::singleton("foo")),
             provenance: TypeProvenance::Extracted,
         };
         assert_eq!(ty.display_annotation().as_str(), "Symbol \\ #foo");

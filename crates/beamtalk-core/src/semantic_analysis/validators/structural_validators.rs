@@ -64,6 +64,34 @@ pub(crate) fn check_unresolved_classes(
                 diagnostics,
             );
         }
+        // BT-6333: state defaults are class positions too (`state: w = Lsit new`).
+        for default in class.state_default_exprs() {
+            walk_expr(
+                default,
+                hierarchy,
+                protocol_registry,
+                &class_type_params,
+                diagnostics,
+            );
+        }
+    }
+
+    // Provided-method bodies no class carries a flattened copy of (a copy is
+    // already walked above, with its class's type parameters).
+    for (protocol, method) in module.unused_protocol_provided_methods_with_owner() {
+        // Only the owning protocol's type parameters are in scope.
+        let protocol_type_params: Vec<&str> = protocol
+            .type_params
+            .iter()
+            .map(|tp| tp.name.name.as_str())
+            .collect();
+        walk_stmts(
+            &method.body,
+            hierarchy,
+            protocol_registry,
+            &protocol_type_params,
+            diagnostics,
+        );
     }
 
     // Standalone method definitions: no type parameters in scope.
@@ -87,16 +115,33 @@ fn walk_stmts(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for stmt in stmts {
-        walk_expression(&stmt.expression, &mut |expr| {
-            visit_unresolved_class(
-                expr,
-                hierarchy,
-                protocol_registry,
-                type_param_names,
-                diagnostics,
-            );
-        });
+        walk_expr(
+            &stmt.expression,
+            hierarchy,
+            protocol_registry,
+            type_param_names,
+            diagnostics,
+        );
     }
+}
+
+/// Walk one expression tree, checking each node for unresolved class references.
+fn walk_expr(
+    expr: &Expression,
+    hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
+    type_param_names: &[&str],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    walk_expression(expr, &mut |e| {
+        visit_unresolved_class(
+            e,
+            hierarchy,
+            protocol_registry,
+            type_param_names,
+            diagnostics,
+        );
+    });
 }
 
 /// Names that should never trigger unresolved-class warnings.
@@ -715,6 +760,84 @@ mod tests {
             diags.is_empty(),
             "Protocol names should not trigger unresolved class warnings"
         );
+    }
+
+    // ── Unresolved class in positions other than method bodies (BT-6333) ─────
+
+    /// Run `check_unresolved_classes` over `src` the way the pipeline does,
+    /// returning the class names it reports.
+    fn unresolved_names(src: &str) -> Vec<String> {
+        let (module, hierarchy) = parse_and_build(src);
+        let mut registry = ProtocolRegistry::new();
+        let _ = registry.register_module(&module, &hierarchy);
+        let mut diags = Vec::new();
+        check_unresolved_classes(&module, &hierarchy, &registry, &mut diags);
+        diags
+            .iter()
+            .filter(|d| d.message.starts_with("Unresolved class"))
+            .map(|d| d.message.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn unresolved_class_in_state_default_for_every_class_kind() {
+        for sup in ["Object", "Value", "Actor"] {
+            let src = format!("{sup} subclass: Holder\n  state: items = Lsit new\n");
+            assert_eq!(
+                unresolved_names(&src),
+                vec!["Unresolved class `Lsit`".to_string()],
+                "{sup} subclass state default"
+            );
+        }
+    }
+
+    #[test]
+    fn unresolved_class_in_class_method_and_protocol_provided_method() {
+        assert_eq!(
+            unresolved_names("Object subclass: Holder\n  class limit => Lsit new\n"),
+            vec!["Unresolved class `Lsit`".to_string()],
+            "class-side constant"
+        );
+        assert_eq!(
+            unresolved_names("Protocol define: Greeter\n  greet => Lsit new\n"),
+            vec!["Unresolved class `Lsit`".to_string()],
+            "unused protocol provided method"
+        );
+    }
+
+    #[test]
+    fn unused_protocol_provided_method_may_name_its_protocol_type_param() {
+        let src = "Protocol define: Box(E)\n  get -> Object\n  wrap => E new\n";
+        assert!(
+            unresolved_names(src).is_empty(),
+            "{:?}",
+            unresolved_names(src)
+        );
+    }
+
+    #[test]
+    fn unresolved_class_check_covers_every_position_walk_module_visits() {
+        // A new expression position added to `walk_module` must reach the
+        // check too: every misspelt reference `walk_module` sees is reported.
+        let src = "Object subclass: Holder\n  state: a = Aaa new\n  m => Bbb new\n  class k => Ccc new\n\
+                   Protocol define: Greeter\n  greet => Ddd new\n\
+                   Integer >> ext => Fff new\n";
+        let (module, hierarchy) = parse_and_build(src);
+        let mut registry = ProtocolRegistry::new();
+        let _ = registry.register_module(&module, &hierarchy);
+        let mut seen = std::collections::BTreeSet::new();
+        crate::ast_walker::walk_module(&module, &mut |e| {
+            if let Expression::ClassReference { name, .. } = e {
+                let n = name.name.as_str();
+                if !hierarchy.has_class(n) && !registry.has_protocol(n) {
+                    seen.insert(format!("Unresolved class `{n}`"));
+                }
+            }
+        });
+        assert_eq!(seen.len(), 5, "walk_module should see all five: {seen:?}");
+        let reported: std::collections::BTreeSet<String> =
+            unresolved_names(src).into_iter().collect();
+        assert_eq!(reported, seen);
     }
 
     // ── Unresolved type-alias tests (ADR 0108) ───────────────────────────────

@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use ecow::{EcoString, eco_format};
+use ecow::EcoString;
 
 use crate::semantic_analysis::type_checker::{EnvKey, InferredType};
 
@@ -142,48 +142,38 @@ pub(crate) struct SingletonEqInfo {
     pub(crate) negated: bool,
 }
 
-/// A bare-symbol singleton type name (`#foo`) — the leading `#` is guaranteed
-/// **by construction**.
+/// A bare-symbol singleton type name (`#foo`), held without its `#`.
 ///
 /// The narrowing paths (`refine_singleton_narrowing`,
 /// `check_impossible_singleton_comparison` → `type_admits_singleton`) rely on
-/// the tested name being a singleton, never a nominal class: singletons are
-/// not entries in the class hierarchy, so a nominal name smuggled through
+/// the tested name being a singleton, never a nominal class: a singleton is
+/// not an entry in the class hierarchy, so a nominal name smuggled through
 /// would silently mis-answer membership checks in release builds. This
-/// newtype enforces that precondition at the type level instead of a
-/// `debug_assert!`.
-///
-/// The stored spelling includes the leading `#` (e.g. `#infinity`), matching
-/// the `InferredType::Known { class_name }` spelling produced by
-/// `type_resolver` for `TypeAnnotation::Singleton`.
+/// newtype enforces that precondition at the type level; it becomes the
+/// [`InferredType::Singleton`] the narrowing intersects with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SingletonName(EcoString);
 
 impl SingletonName {
     /// Builds a singleton name from a bare symbol identifier *without* the
-    /// leading `#` (the spelling stored in `Literal::Symbol`), prefixing `#`
-    /// so the invariant holds by construction.
+    /// leading `#` (the spelling stored in `Literal::Symbol`).
     pub(crate) fn from_symbol_identifier(name: &str) -> Self {
-        Self(eco_format!("#{name}"))
+        Self(EcoString::from(name))
     }
 
-    /// The singleton's `InferredType::Known { class_name }` spelling,
-    /// including the leading `#`.
-    pub(crate) fn as_type_name(&self) -> &EcoString {
+    /// The symbol's name, without the leading `#`.
+    pub(crate) fn name(&self) -> &EcoString {
         &self.0
     }
 
-    /// The singleton's spelling as a `&str`, including the leading `#`.
-    /// Production code goes through [`as_type_name`](Self::as_type_name) or
-    /// `Display`; this exists for test assertions.
-    #[cfg(test)]
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
+    /// The singleton as a type: [`InferredType::Singleton`].
+    pub(crate) fn to_type(&self) -> InferredType {
+        InferredType::singleton(self.0.clone())
     }
 }
 
 impl fmt::Display for SingletonName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        write!(f, "#{}", self.0)
     }
 }

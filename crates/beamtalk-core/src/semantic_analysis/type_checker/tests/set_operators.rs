@@ -37,7 +37,7 @@ fn dynamic() -> InferredType {
 
 /// A symbol singleton `#name` (the type checker's singleton convention).
 fn singleton(name: &str) -> InferredType {
-    InferredType::known(name)
+    InferredType::singleton(name.strip_prefix('#').unwrap_or(name))
 }
 
 /// `List(arg)` — a single-argument generic, used for exact-generics tests.
@@ -117,8 +117,8 @@ fn intersect_lhs_union_distributes_to_bare_singleton() {
     let result = InferredType::intersect(&lhs, &singleton("#infinity"), prov(), None, None);
     assert_eq!(result, singleton("#infinity"));
     assert!(
-        matches!(result, InferredType::Known { .. }),
-        "expected a bare Known singleton, got {result:?}"
+        matches!(result, InferredType::Singleton { .. }),
+        "expected a bare Singleton, got {result:?}"
     );
 }
 
@@ -632,7 +632,10 @@ fn negation_excluded_is_canonically_sorted_ascending() {
     };
     let names: Vec<String> = members
         .iter()
-        .filter_map(|m| m.as_known().map(ToString::to_string))
+        .filter_map(|m| match m {
+            InferredType::Singleton { name, .. } => Some(format!("#{name}")),
+            _ => None,
+        })
         .collect();
     assert_eq!(
         names,

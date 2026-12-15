@@ -42,7 +42,7 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// Computes `allSentSelectors − allDefinedSelectors`, both sets read from the
   /// runtime-maintained xref index (`beamtalk_xref`) rather than re-parsed:
-  /// - The defined set is the indexed `defined_selectors_bt` rows
+  /// - The defined set is the indexed `definedSelectors` rows
   ///   (instance- and class-side), unioned with every selector a registered
   ///   protocol requires (`protocolRequiredSelectors`, BT-6196) and the
   ///   documented `runtimeProvidedSelectors`.
@@ -88,7 +88,7 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// ## Performance
   ///
-  /// Two ETS reads (`defined_selectors_bt` + `allSends`) plus one
+  /// Two ETS reads (`definedSelectors` + `allSends`) plus one
   /// `Beamtalk classNamed:` per distinct owner (`liveRowsOf:`),
   /// in place of the former per-call AST walk over every method source (same
   /// migration as `sendersOf:`; see `docs/development/benchmarks.md`).
@@ -107,7 +107,7 @@ sealed typed Object subclass: SelectorAudit
   class unimplementedSelectors -> List(Dictionary) =>
     // ADR 0087: the index is read once for the defined selectors and once for
     // every send. Rows whose owner was removed since are dropped here (D13).
-    definedRows := self liveRowsOf: ((SystemNavigation xrefDefinedSelectors) at: #indexed)
+    definedRows := self liveRowsOf: SystemNavigation xrefDefinedSelectors
     sendRows := self liveRowsOf: self xrefAllSends
     // Defined set = indexed defines + protocol-required + the documented
     // runtime-provided selectors.
@@ -139,10 +139,13 @@ sealed typed Object subclass: SelectorAudit
   /// `Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of
   /// its rows are discarded. Row order is preserved.
   ///
-  /// This is the audits' own liveness guard (the runtime readers still apply a
-  /// loaded-class filter until step 2d, which this check does not rely on): the runtime readers
-  /// (`beamtalk_xref:allSends/0`, `beamtalk_xref:defined_selectors_bt/0`) answer rows for
-  /// the classes loaded when they ran, and a class can be removed after that.
+  /// This is the audits' own liveness guard. The runtime readers still apply a
+  /// loaded-class filter until step 2d of
+  /// `docs/development/system-navigation-native-wrappers.md`; this check does
+  /// not rely on it. The readers (`beamtalk_xref:allSends/0`,
+  /// `beamtalk_xref:definedSelectors/0`) answer rows for the classes loaded
+  /// when they ran, and a class can be removed after that. For send rows,
+  /// `groupIndexedSends:` also drops an owner that no longer resolves.
   class liveRowsOf: rows :: List(Dictionary) -> List(Dictionary) =>
     liveness := rows
       inject: Dictionary new
@@ -154,7 +157,7 @@ sealed typed Object subclass: SelectorAudit
       ]
     rows select: [:row | liveness at: (row at: #owner)]
 
-  /// Add each indexed `defined_selectors_bt` row's `#selector` Symbol to the Set
+  /// Add each indexed `definedSelectors` row's `#selector` Symbol to the Set
   /// `result`. Returns the (possibly extended) Set. The explicit `-> Set(Symbol)`
   /// return anchors element-type inference for the defined-set accumulator
   /// (mirrors `indexedSelectorsFrom:into:`), keeping `acc` strongly typed rather
@@ -168,7 +171,7 @@ sealed typed Object subclass: SelectorAudit
   /// suppress `self`/`super` sends in (see `unimplementedSelectors`). Returns the
   /// (possibly extended) Set of String keys.
   ///
-  /// The handler set is read from the SAME indexed `defined_selectors_bt` rows
+  /// The handler set is read from the SAME indexed `definedSelectors` rows
   /// the defined set comes from (a row whose `#selector` is
   /// `doesNotUnderstand:args:` marks its `owner`/`class_side` scope). Keying on
   /// owner + side keeps the side-specific semantics: instance-side DNU

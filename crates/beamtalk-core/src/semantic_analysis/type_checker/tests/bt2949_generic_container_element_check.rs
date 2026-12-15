@@ -157,7 +157,7 @@ fn dictionary_at_ifabsent_different_singleton_key_no_warning() {
         &eco_string("Dictionary"),
         "at:ifAbsent:",
         &[
-            InferredType::known("#b"),
+            InferredType::singleton("b"),
             InferredType::known_with_args("Block", vec![InferredType::known("Integer")]),
         ],
         span(),
@@ -165,7 +165,7 @@ fn dictionary_at_ifabsent_different_singleton_key_no_warning() {
         false,
         None,
         None,
-        &[InferredType::known("#a"), InferredType::known("Integer")],
+        &[InferredType::singleton("a"), InferredType::known("Integer")],
     );
     assert_no_expects_diagnostic(checker.diagnostics());
 }

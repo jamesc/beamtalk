@@ -1,0 +1,5 @@
+# ADRs whose `## Status` word is meant to differ from their docs/ADR/README.md row,
+# read by scripts/ci/check_adr_status.py (BT-6180, BT-6340).
+# Format: one `<4-digit ADR number>: <reason>` per line; `#` lines and blank lines are ignored.
+# An entry is skipped by the check; an entry for an ADR with no index row, or whose status now
+# matches its row, fails as stale. Empty means every ADR agrees with the index.
