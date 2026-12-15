@@ -98,6 +98,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
 
 -export([
     new/0,
+    flush_derived/0,
     publish/3,
     delete_if_owner/2,
     lookup_owner/1,
@@ -852,6 +853,18 @@ finish_removal(Name, OldSuperclass, Owner) ->
     %% derived values, which re-derive.)
     invalidate_derived({class, Name}).
 
+-doc """
+Flush the derived-fact cache only, erasing no static call keys (BT-6284).
+
+Use it when a fact the cache memoised changed without a metadata row write,
+e.g. the class registry dropped a class pid (pid-dependent facts such as the
+defining-method owner read `whereis_class`). A row write goes through
+`invalidate_derived/1` instead, which also erases the class's static call keys.
+""".
+-spec flush_derived() -> ok.
+flush_derived() ->
+    ok = beamtalk_class_derived_cache:invalidate().
+
 %% The one place this module drops facts derived from the rows (BT-4064, BT-4299,
 %% BT-4316): every writer calls it after its write has landed, none flushes by
 %% hand. `table` is the metadata table itself being (re)created, which has no
@@ -863,7 +876,7 @@ finish_removal(Name, OldSuperclass, Owner) ->
 %% later flush would re-derive from the old memo and survive.
 -spec invalidate_derived({class, class_name()} | table) -> ok.
 invalidate_derived(Scope) ->
-    ok = beamtalk_class_derived_cache:invalidate(),
+    ok = flush_derived(),
     case Scope of
         table -> ok;
         {class, Name} -> beamtalk_class_shadow_flags:invalidate(Name)

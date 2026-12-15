@@ -129,7 +129,7 @@ announce_dead_class_removed(ClassName, Module) ->
         end),
     _ =
         (try
-            beamtalk_class_derived_cache:invalidate()
+            beamtalk_class_metadata:flush_derived()
         catch
             _:_ -> ok
         end),

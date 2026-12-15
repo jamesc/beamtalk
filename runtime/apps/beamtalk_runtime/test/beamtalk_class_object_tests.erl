@@ -7,8 +7,8 @@
 
 -moduledoc """
 Tests for the tagged class and metaclass object tuples (ADR 0158 D2, BT-5939):
-building, recognising and taking them apart, and the wire terms for a
-mixed-version cluster. The pre-BT-5939 shapes are no longer accepted.
+building, recognising and taking them apart, and the wire terms. The
+pre-BT-5939 shapes are not supported.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -83,7 +83,7 @@ classify_receiver_matches_the_tag_test() ->
     ).
 
 %%====================================================================
-%% Wire: current terms and a mixed-version cluster
+%% Wire: current terms
 %%====================================================================
 
 wire_encodes_class_and_metaclass_by_name_test() ->
@@ -104,10 +104,9 @@ class_ref_wire_term_is_unchanged_test() ->
         beamtalk_wire:encode(beamtalk_class_object:new(?NAME, self()))
     ).
 
-%% The new metaclass term is a plain two-tuple: a peer on a release without
-%% BT-5939 walks it as an ordinary tuple (the accepted mixed-version cost,
-%% ADR 0158 D2), and `?BT_WIRE_VERSION` is unchanged so the envelope is still
-%% accepted by it.
+%% The new metaclass term is a plain two-tuple: a peer from before
+%% BT-5939 is not supported (ADR 0158 D2), and `?BT_WIRE_VERSION` is
+%% unchanged.
 metaclass_ref_is_a_plain_two_tuple_and_the_wire_version_is_unchanged_test() ->
     {ok, Term} = beamtalk_wire:encode(beamtalk_class_object:new_meta(?NAME, self())),
     ?assertMatch({?BT_METACLASS_REF_TAG, ?NAME}, Term),

@@ -30,7 +30,7 @@ type, because message arguments are arbitrary runtime terms: `c addAll:
 | `#beamtalk_error{}` / Exception | passed as a raw term (runtime-owned shape, BT-3528) |
 | actor `#beamtalk_object{}` | kept; a local `{registered, Name}` ref is node-qualified to `{registered, Name, node()}` |
 | **class object** `{'\$beamtalk_class', Name, Pid}` | rewritten to `{'\$beamtalk_class_ref', Name}`, resolved on the *receiving* node's class registry on decode |
-| **metaclass object** `{'\$beamtalk_metaclass', Name, Pid}` | rewritten to `{'\$beamtalk_metaclass_ref', Name}`, resolved to the *receiving* node's metaclass of that name on decode (ADR 0158 D2; a peer on a release without BT-5939 decodes it as a plain tuple, the accepted mixed-version cost) |
+| **metaclass object** `{'\$beamtalk_metaclass', Name, Pid}` | rewritten to `{'\$beamtalk_metaclass_ref', Name}`, resolved to the *receiving* node's metaclass of that name on decode (ADR 0158 D2; a peer from before BT-5939 is not supported) |
 | NLR tuple (`?IS_NLR`) | `Value` slot walked; `Token`/`State` passed raw |
 | fun (block), pid, port, ref, other | raw term |
 
