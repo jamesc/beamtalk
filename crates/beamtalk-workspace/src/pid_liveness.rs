@@ -77,7 +77,9 @@ pub fn is_process_alive(pid: u32) -> bool {
 /// and a process that still looked alive, so it reported `unresponsive` with
 /// the dead pid (BT-6202). Every user process has a non-zero `vsize` while it
 /// runs; only kernel threads have 0, and no recorded node is one.
-#[cfg(unix)]
+// Only `is_zombie`'s Linux arm calls this outside tests; on other Unixes it
+// would be dead code, so it is built on Linux and for the unit test below.
+#[cfg(any(target_os = "linux", all(unix, test)))]
 fn stat_is_dead(stat: &str) -> bool {
     use beamtalk_process::proc_stat::field;
     matches!(field(stat, 3), Some("Z" | "X")) || field(stat, 23) == Some("0")
