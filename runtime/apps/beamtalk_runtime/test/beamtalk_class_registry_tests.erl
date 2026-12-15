@@ -2797,7 +2797,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [ping]}),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit) ->
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
         case maps:get(name, View) =:= New andalso self() =:= Pid of
             true ->
                 Test ! {bt4808_parked, self()},
@@ -2805,7 +2805,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
             false ->
                 ok
         end,
-        meck:passthrough([Mode, View, Meta, Explicit])
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
     end),
     try
         Renamer = spawn_link(fun() ->
