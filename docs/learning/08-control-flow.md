@@ -109,7 +109,7 @@ countdown := 0                                    // => _
 countdown                                         // => 15
 ```
 
-`to:collect:` — build an array from a range:
+`collect:` on a range (`1 to: 5` answers an `Interval`) builds a List:
 
 ```beamtalk
 squares := (1 to: 5) collect: [:n | n * n]  // => _

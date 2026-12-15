@@ -18,7 +18,7 @@ beamtalk repl
 You'll see a prompt:
 
 ```
-bt>
+>
 ```
 
 Type an expression and press Enter. The REPL evaluates it and prints the result.
@@ -41,11 +41,13 @@ Division always returns a float:
 
 ## Printing output
 
-`Transcript show:` prints a string to the console.
-`Transcript show: "foo"; cr` prints and adds a newline.
+`Transcript show:` writes a string to the REPL's shared log, the Transcript.
+`Transcript show: "foo"; cr` writes it and adds a newline.
 
-In the REPL you'll mostly see return values directly, but in scripts
-you'll use Transcript:
+In the REPL you'll mostly see return values directly, and Transcript is for
+tracing at the prompt. Outside the REPL `Transcript show:` becomes a Logger
+event; a program that prints uses `Console printLine:` (chapter 22 has the
+details):
 
 ```text
 Transcript show: "Hello, World!"; cr
