@@ -97,6 +97,13 @@ pub enum Document<'a> {
         /// Text emitted when the group is rendered in flat (single-line) mode.
         unbroken: &'a str,
     },
+    /// One of two documents, chosen by the mode of the enclosing group: the
+    /// first when that group is broken (multi-line), the second when it is
+    /// flat. Outside any group the mode is broken. Build with [`if_broken`].
+    IfBroken(Box<Document<'a>>, Box<Document<'a>>),
+    /// Increases indentation for the inner document only when the enclosing
+    /// group is broken. Build with [`nest_if_broken`].
+    NestIfBroken(isize, Box<Document<'a>>),
     /// Empty document.
     Nil,
 }
@@ -212,6 +219,23 @@ pub fn break_<'a>(broken: &'a str, unbroken: &'a str) -> Document<'a> {
     Document::Break { broken, unbroken }
 }
 
+/// Creates an `IfBroken` document: `broken` when the enclosing group is
+/// rendered broken, `flat` when it is rendered flat. Lets a layout indent or
+/// shape what follows a break by whether that break was taken.
+#[must_use]
+pub fn if_broken<'a>(broken: Document<'a>, flat: Document<'a>) -> Document<'a> {
+    Document::IfBroken(Box::new(broken), Box::new(flat))
+}
+
+/// Creates a `NestIfBroken` document: like [`nest`], but the indentation
+/// applies only when the enclosing group is rendered broken. Lets what
+/// follows a taken break sit one level deeper than what follows a break that
+/// was not taken, without writing the content twice.
+#[must_use]
+pub fn nest_if_broken(indent: isize, doc: Document<'_>) -> Document<'_> {
+    Document::NestIfBroken(indent, Box::new(doc))
+}
+
 /// Joins documents with a separator between each pair.
 #[must_use]
 pub fn join<'a>(
@@ -307,7 +331,10 @@ impl Document<'_> {
                 }
                 Document::Vec(parts) => parts.iter().all(|part| walk(part, out, want)),
                 Document::Nil => true,
-                Document::Line | Document::Break { .. } => false,
+                Document::Line
+                | Document::Break { .. }
+                | Document::IfBroken(..)
+                | Document::NestIfBroken(..) => false,
             }
         }
         let mut out = Vec::with_capacity(want);
@@ -320,7 +347,8 @@ impl Document<'_> {
     ///
     /// A [`Document::Break`] does not count: whether it becomes a newline is
     /// decided by the width of the enclosing group at render time, so it is
-    /// not a property of the document alone. Use this to ask "is this
+    /// not a property of the document alone. An [`Document::IfBroken`] counts
+    /// only when both of its branches do. Use this to ask "is this
     /// *structurally* multi-line?" without rendering at an assumed column.
     #[must_use]
     pub fn contains_hard_line(&self) -> bool {
@@ -332,6 +360,10 @@ impl Document<'_> {
                 inner.contains_hard_line()
             }
             Document::Vec(docs) => docs.iter().any(Document::contains_hard_line),
+            Document::IfBroken(broken, flat) => {
+                broken.contains_hard_line() && flat.contains_hard_line()
+            }
+            Document::NestIfBroken(_, inner) => inner.contains_hard_line(),
             Document::Break { .. } | Document::Nil => false,
         }
     }
@@ -407,6 +439,14 @@ impl Document<'_> {
                 }
                 Document::Annotated(inner) => {
                     work.push_front((indent, mode, inner));
+                }
+                Document::NestIfBroken(extra, inner) => {
+                    let extra = if mode == Mode::Break { *extra } else { 0 };
+                    work.push_front((indent + extra, mode, inner));
+                }
+                Document::IfBroken(broken, flat) => {
+                    let chosen = if mode == Mode::Break { broken } else { flat };
+                    work.push_front((indent, mode, chosen));
                 }
                 Document::Group(inner) => {
                     // Fit check: group content in Flat mode + continuation in
@@ -495,11 +535,16 @@ fn fits_deque(
                 Mode::Flat => remaining -= len_as_isize(unbroken.len()),
                 Mode::Break => return true,
             },
-            Document::Nest(_, inner) | Document::Annotated(inner) => local.push((mode, inner)),
+            Document::Nest(_, inner)
+            | Document::NestIfBroken(_, inner)
+            | Document::Annotated(inner) => local.push((mode, inner)),
             Document::Vec(docs) => {
                 for d in docs.iter().rev() {
                     local.push((mode, d));
                 }
+            }
+            Document::IfBroken(broken, flat) => {
+                local.push((mode, if mode == Mode::Break { broken } else { flat }));
             }
             Document::Group(inner) => local.push((Mode::Flat, inner)),
         }
@@ -535,6 +580,35 @@ fn write_indent(output: &mut String, indent: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn if_broken_follows_the_enclosing_group() {
+        let doc = |text: &'static str| {
+            group(concat([
+                Document::Str("a"),
+                nest(2, concat([break_("", " "), Document::Str(text)])),
+                if_broken(Document::Str(" [broken]"), Document::Str(" [flat]")),
+            ]))
+        };
+        assert_eq!(doc("b").to_pretty_string(), "a b [flat]");
+        assert_eq!(doc("b").to_pretty_string_width(3), "a\n  b [broken]");
+        // Outside a group the mode is broken.
+        assert_eq!(
+            if_broken(Document::Str("x"), Document::Str("y")).to_pretty_string(),
+            "x"
+        );
+    }
+
+    #[test]
+    fn nest_if_broken_indents_only_after_a_taken_break() {
+        let doc = group(concat([
+            Document::Str("a"),
+            nest(2, concat([break_("", " "), Document::Str("b")])),
+            nest_if_broken(2, nest(2, concat([line(), Document::Str("c")]))),
+        ]));
+        assert_eq!(doc.to_pretty_string(), "a b\n  c");
+        assert_eq!(doc.to_pretty_string_width(2), "a\n  b\n    c");
+    }
 
     #[test]
     fn contains_hard_line_ignores_width_dependent_breaks() {
