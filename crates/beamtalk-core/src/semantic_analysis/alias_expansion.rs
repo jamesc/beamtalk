@@ -172,12 +172,7 @@ impl InternalAliasExpander {
         if self.is_empty() {
             return signature.clone();
         }
-        let mut parsed = DeclaredType::parse(signature);
-        if signature.contains(['\\', '&'])
-            && let Some(real) = parse_type_with_parser(signature)
-        {
-            parsed = real;
-        }
+        let parsed = DeclaredType::parse(signature);
         let expanded = self.expand_shadowing(&parsed, shadowed);
         if expanded == parsed {
             signature.clone()
@@ -316,25 +311,6 @@ impl InternalAliasExpander {
             *ty = self.expand(ty);
         }
     }
-}
-
-/// Reads a flattened type string with the real parser, by wrapping it as a
-/// method return type. `None` when it does not parse cleanly.
-fn parse_type_with_parser(signature: &str) -> Option<DeclaredType> {
-    use crate::source_analysis::{Severity, lex_with_eof, parse};
-    let source = format!("Object subclass: AliasExpansionProbe\n  probe -> {signature} => nil\n");
-    let (module, diagnostics) = parse(lex_with_eof(&source));
-    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-        return None;
-    }
-    let ann = module
-        .classes
-        .first()?
-        .methods
-        .first()?
-        .return_type
-        .as_ref()?;
-    Some(DeclaredType::from(ann))
 }
 
 #[cfg(test)]

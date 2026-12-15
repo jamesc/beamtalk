@@ -69,6 +69,28 @@ pub(crate) fn intersection_parts(s: &str) -> Vec<&str> {
     split_top_level(s, '&')
 }
 
+/// Splits a type string into its top-level difference parts (`A \ B` →
+/// `[A, B]`); see [`intersection_parts`].
+pub(crate) fn difference_parts(s: &str) -> Vec<&str> {
+    split_top_level(s, '\\')
+}
+
+/// The inside of a type string that is one parenthesised group `( … )` whose
+/// opening paren closes at the very end; `None` otherwise (`(A) | (B)`,
+/// `F(A)`, unbalanced). Grouping parens are transparent in the grammar.
+pub(crate) fn strip_grouping_parens(s: &str) -> Option<&str> {
+    let inner = s.strip_prefix('(')?.strip_suffix(')')?;
+    let mut depth: u32 = 0;
+    for c in inner.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(inner)
+}
+
 /// Returns `true` if the type string names a symbol singleton (`#foo`).
 ///
 /// `#{` opens a map-shape type (ADR 0147), not a singleton, so it answers
