@@ -13,7 +13,7 @@ are noisy, so each verdict says which signal it rests on.
 | Skip `check_init_args` on literal-key `self new:` (BT-6058) | `d77c02ce8` | **paid off, one workload** | gof-patterns, disabled: reductions 65.1M → 87.1M (+34%), wall median 679 → 946 ms. sicp and bank instantiate little: no effect |
 | Warm-tier promotion moved to a worker process (BT-6104) | `359b6cc09` | **cannot be isolated by these benchmarks** | It fixes a dispatch stall after a class load (a latency bug), not throughput. Not a fast path, and not measurable here |
 | Memoised `function_exported` answer on warm Value sends (BT-5988) | `2d441b632` | **paid off, small** | untyped getter `o x` (dispatch-overhead row p3): 96 → 116 ns and 9 → 11 reductions when disabled (+20%). gof-patterns reductions +4.3% when disabled. Wall in real programs: not resolvable |
-| Tracing aggregates off by default, one flag read on the send path (BT-5984) | `298ac4394` | **paid off** | stats on vs off: reductions bank 44.1M → 39.0M (−12%), otp-tree 26.0M → 23.1M (−11%), sicp 53.7M → 50.3M (−6%); an actor sync call 47.3 → 33.3 reductions (−30%); bank wall 1855 → 1489 ms (+25% with stats on, 15 runs) |
+| Tracing aggregates off by default, one flag read on the send path (BT-5984) | `298ac4394` | **paid off** | stats on vs off: reductions bank 44.1M → 39.0M (−12%), otp-tree 26.0M → 23.1M (−11%), sicp 53.7M → 50.3M (−6%); an actor sync call 47.3 → 33.3 reductions (−30%); bank wall medians 1855 → 1489 ms with stats on (+25%, but the ranges overlap, so wall is not resolvable) |
 | `record_lifecycle/4` early return when stats and tracing are off (BT-6091) | `45df8a368` | **no measurable effect on wall time** | disabled: bank reductions 38.96M → 40.04M (+2.8%); bank wall 1489 → 1475 ms. Isolated on current main, still nothing. Removal deletes the lines listed [below](#lines-a-removal-would-delete) |
 | Sealed self-send direct call in cell mode (BT-5994) | `69ca9b8d4` | **cannot be isolated by these benchmarks** | No workload or benchmark in the suite has a sealed actor that self-sends: no compiled workload beam references `sealed_self_reply`, and the vs-elixir actor fixture `VbCounter` is open. The PR's own micro-benchmark (242.7 → 175.3 ms) was not re-run |
 
@@ -217,7 +217,7 @@ reductions per call with stats off, 47.3 with them on**. Its ns per call, 2074 a
 and 2732 with stats on, overlap (the two main runs differ by 15%).
 
 - **BT-5984 paid off in work done** (−12% reductions in bank, −30% per actor call) and the bank wall
-  difference is outside the spread. otp-tree and sicp go the same way with overlapping ranges.
+  difference (1489 against 1855 ms medians) is not resolvable: the ranges overlap. otp-tree and sicp go the same way, also with overlapping ranges. The verdict rests on reductions.
 - **BT-6091's early return changes bank by 2.7% in reductions and nothing you can see in time.** bank starts
   and stops 30,000 actors per run and the saving is per start or stop, so it cannot be bigger than this
   in any workload in the suite.
