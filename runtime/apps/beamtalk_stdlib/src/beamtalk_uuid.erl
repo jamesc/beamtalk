@@ -97,7 +97,7 @@ success, `Result error:` if `Str` isn't a syntactically valid Uuid string.
 """.
 -spec fromString(binary() | beamtalk_string:t()) -> beamtalk_result:t().
 fromString(Arg) ->
-    Str = string_arg(Arg, 'fromString:'),
+    Str = beamtalk_text:unwrap_or_raise_arg(Arg, 'Uuid class', 'fromString:', 1, str),
     case parse_uuid_string(Str) of
         {ok, Bytes} ->
             beamtalk_result:from_tagged_tuple({ok, make_uuid(Bytes)});
@@ -122,7 +122,7 @@ version/variant bits to be one this class would generate.
 """.
 -spec isValid(binary() | beamtalk_string:t()) -> boolean().
 isValid(Arg) ->
-    Str = string_arg(Arg, 'isValid:'),
+    Str = beamtalk_text:unwrap_or_raise_arg(Arg, 'Uuid class', 'isValid:', 1, str),
     case parse_uuid_string(Str) of
         {ok, _Bytes} -> true;
         error -> false
@@ -242,15 +242,4 @@ parse_uuid_string(Str) ->
             {ok, binary:decode_hex(Hex)};
         nomatch ->
             error
-    end.
-
-%% The bytes of a String argument, or the one ADR 0160 `type_error` naming the
-%% selector the user called (the class-side `fromString:` and `isValid:`).
--spec string_arg(term(), atom()) -> binary().
-string_arg(Arg, Selector) ->
-    case beamtalk_text:unwrap(Arg) of
-        {ok, Bin} ->
-            Bin;
-        error ->
-            beamtalk_error:raise_arg_type('Uuid class', Selector, 1, str, 'String | Binary', Arg)
     end.

@@ -160,7 +160,7 @@ def render(data, facts, stdlib_src):
     total = sum(tc.values())
     ref_n = cats["correct"]
     others = collections.Counter({t: n for t, n in tc.items() if not (t.startswith("<Class> ") and " of '<sel>' on <Class> expects " in t)})
-    common, common_n = others.most_common(1)[0]
+    common, common_n = (others.most_common(1) or [("", 0)])[0]
     if ref_n >= common_n:
         w(f"The reference wording is pinned to ADR 0160 decision 4 (`{REFERENCE_SHOWN}`), not to the most common wording. "
           f"It is now also the most common one: {ref_n} of the {total} structured errors; "

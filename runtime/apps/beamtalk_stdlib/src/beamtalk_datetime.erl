@@ -203,7 +203,7 @@ DateTime fromString: "2026-07-25T14:30:00+02:00"
 -spec fromString(binary() | beamtalk_string:t()) -> t().
 %% BT-4173: strings arrive tagged from Beamtalk — unwrap to bytes.
 fromString(Arg) ->
-    Str = string_arg(Arg, 'DateTime class', 'fromString:', 1, str),
+    Str = beamtalk_text:unwrap_or_raise_arg(Arg, 'DateTime class', 'fromString:', 1, str),
     case parse_iso8601(Str) of
         {ok, Y, Mo, D, H, Mi, S, Off} ->
             validate_offset(Off, 'fromString:'),
@@ -239,8 +239,10 @@ DateTime parse: "2026-07-25 14:30:00" format: "yyyy-MM-dd HH:mm:ss"
 -spec parse(binary() | beamtalk_string:t(), binary() | beamtalk_string:t()) ->
     beamtalk_result:t().
 parse(StrArg, PatternArg) ->
-    Str = string_arg(StrArg, 'DateTime class', 'parse:format:', 1, str),
-    Pattern = string_arg(PatternArg, 'DateTime class', 'parse:format:', 2, pattern),
+    Str = beamtalk_text:unwrap_or_raise_arg(StrArg, 'DateTime class', 'parse:format:', 1, str),
+    Pattern = beamtalk_text:unwrap_or_raise_arg(
+        PatternArg, 'DateTime class', 'parse:format:', 2, pattern
+    ),
     case parse_with_pattern(Str, Pattern) of
         {ok, Y, Mo, D, H, Mi, S} ->
             beamtalk_result:from_tagged_tuple({ok, make_datetime(Y, Mo, D, H, Mi, S, 0)});
@@ -379,7 +381,7 @@ numeric tokens (e.g. `M/d`, not `Md`) — without one, an unpadded field's
 """.
 -spec format(t(), Pattern :: binary() | beamtalk_string:t()) -> beamtalk_string:t().
 format(Self, PatternArg) ->
-    Pattern = string_arg(PatternArg, 'DateTime', 'format:', 1, pattern),
+    Pattern = beamtalk_text:unwrap_or_raise_arg(PatternArg, 'DateTime', 'format:', 1, pattern),
     Tokens = tokenize_pattern(Pattern, 'format:'),
     beamtalk_primitive:string_from_binary(
         iolist_to_binary([render_pattern_token(Token, Self) || Token <- Tokens])
@@ -579,17 +581,6 @@ make_datetime(Y, Mo, D, H, Mi, S, Off) ->
     }.
 
 -doc "Add `Secs` seconds to `Self`, preserving its offset; `Selector` names the caller in errors.".
-%% The bytes of a String argument, or the one ADR 0160 `type_error` naming the
-%% selector the user called.
--spec string_arg(term(), atom(), atom(), pos_integer(), atom()) -> binary().
-string_arg(Arg, Class, Selector, N, ParamName) ->
-    case beamtalk_text:unwrap(Arg) of
-        {ok, Bin} ->
-            Bin;
-        error ->
-            beamtalk_error:raise_arg_type(Class, Selector, N, ParamName, 'String | Binary', Arg)
-    end.
-
 -spec add_seconds(t(), integer(), atom()) -> t().
 add_seconds(Self, Secs, Selector) ->
     Ts = 'asTimestamp'(Self) + Secs,

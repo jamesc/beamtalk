@@ -101,10 +101,8 @@ up to millisecond precision, but require a leading digit before the
 decimal point (`PT0.5S`, not `PT.5S`).
 """.
 -spec fromString(binary() | beamtalk_string:t()) -> t().
-%% BT-4173: strings arrive tagged from Beamtalk — unwrap to bytes.
-fromString({beamtalk_string, Str}) when is_binary(Str) ->
-    fromString(Str);
-fromString(Str) when is_binary(Str) ->
+fromString(Arg) ->
+    Str = beamtalk_text:unwrap_or_raise_arg(Arg, 'Duration class', 'fromString:', 1, str),
     case parse_iso8601(Str) of
         {ok, Ms} ->
             make_duration(Ms);
@@ -114,11 +112,7 @@ fromString(Str) when is_binary(Str) ->
                 'fromString:',
                 <<"Expected ISO 8601 duration format, e.g. PT1H30M15S or P1DT2H">>
             )
-    end;
-fromString(Other) ->
-    beamtalk_error:raise_arg_type(
-        'Duration class', 'fromString:', 1, str, 'String | Binary', Other
-    ).
+    end.
 
 %%% ============================================================================
 %%% Time-parameter normaliser
