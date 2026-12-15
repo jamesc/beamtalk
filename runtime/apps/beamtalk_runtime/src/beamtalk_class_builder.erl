@@ -564,12 +564,21 @@ sourceless_xref(Installed, ClassSide, Sourced) ->
     ].
 
 -doc """
-Return the set of selectors installed by a `methodSpecs:`/`classMethods:` map.
+Return the set of selectors installed by a `methodSpecs:`/`classMethods:` map:
+atom keys whose spec is a fun or a map (what `build_method_map/1` installs).
 Non-map inputs yield the empty set.
 """.
 -spec installed_selectors(term()) -> sets:set(atom()).
 installed_selectors(SpecMap) when is_map(SpecMap) ->
-    sets:from_list(maps:keys(SpecMap));
+    %% Same filter `build_method_map/1` applies (a fun or a map spec installs; any
+    %% other value is dropped), plus atom keys only: xref selectors are atoms, so
+    %% a non-atom key is never indexed and cannot crash registration.
+    sets:from_list([
+        Selector
+     || {Selector, Spec} <- maps:to_list(SpecMap),
+        is_atom(Selector),
+        is_function(Spec) orelse is_map(Spec)
+    ]);
 installed_selectors(_Other) ->
     sets:new().
 

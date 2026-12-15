@@ -1008,12 +1008,6 @@ placeholder (`1`) because `beamtalk_xref` requires a `pos_integer()`.
 """.
 -spec protocol_class_xref_entry(atom()) -> map().
 protocol_class_xref_entry(Selector) ->
-    #{
-        class_side => true,
-        selector => Selector,
-        line => 1,
-        sends => [],
-        references => [],
-        source_status => unindexed_runtime_fun,
-        provenance => class_body
-    }.
+    beamtalk_xref:build_method_entry(
+        true, Selector, <<>>, unindexed_runtime_fun, class_body
+    ).

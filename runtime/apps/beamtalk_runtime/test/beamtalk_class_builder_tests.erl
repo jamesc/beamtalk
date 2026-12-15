@@ -940,6 +940,23 @@ classbuilder_sourceless_methods_indexed_test_() ->
                 ])
             )
         end),
+        %% Specs that are not installable (non-atom key, non-fun/map value) get
+        %% no row and do not crash registration.
+        ?_test(begin
+            Fun = fun(Self, _Args, State) -> {reply, ok, State, Self} end,
+            State = #{
+                className => 'BT6292Odd',
+                superclassRef => 'Object',
+                fieldSpecs => #{},
+                methodSpecs => #{"ping" => Fun, 'bt6292Num' => 42, 'bt6292Ok' => Fun}
+            },
+            ?assertEqual(
+                ['bt6292Ok'],
+                [maps:get(selector, R) || R <- beamtalk_class_builder:builder_method_xref(State)]
+            ),
+            {ok, _Pid} = beamtalk_class_builder:register(State),
+            ?assertEqual([], beamtalk_xref:implementors_of('bt6292Num'))
+        end),
         %% Mixed: the sourced selector stays `indexed`, the sourceless one is added.
         ?_test(begin
             Fun = fun(Self, _Args, State) -> {reply, ok, State, Self} end,
