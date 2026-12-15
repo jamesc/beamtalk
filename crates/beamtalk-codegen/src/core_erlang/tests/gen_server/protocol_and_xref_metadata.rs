@@ -149,6 +149,26 @@ fn test_bt_1944_typed_param_does_not_change_actor_codegen() {
 /// the selectors it sends (with receiver kind), and class references — all with
 /// `source_status => indexed`.
 #[test]
+fn test_method_xref_ffi_send_records_target_module() {
+    // BT-6297: an FFI send's baked row names the native module it calls, so
+    // `ffiSitesFor:` / `callers_of_native_module/1` can read it from the index.
+    let src = concat!(
+        "Object subclass: Rev\n",
+        "  flip: xs => (Erlang lists) reverse: xs\n",
+        "  plain: xs => xs reverse\n",
+    );
+    let code = codegen_named(src, "rev");
+    assert!(
+        code.contains("'recv_kind' => 'erlang_ffi', 'target_module' => 'lists', 'recv_type'"),
+        "FFI send should bake 'target_module' => 'lists'. Got:\n{code}"
+    );
+    assert!(
+        code.contains("'selector' => 'reverse', 'line' => 1, 'recv_kind' => 'other', 'recv_type'"),
+        "a non-FFI send carries no target_module. Got:\n{code}"
+    );
+}
+
+#[test]
 fn test_method_xref_baked_into_register_class() {
     let src = concat!(
         "Actor subclass: Counter\n",

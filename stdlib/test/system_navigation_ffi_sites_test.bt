@@ -33,9 +33,10 @@ TestCase subclass: SystemNavigationFfiSitesTest
 
   // --- composition primitives must be in place ---
   //
-  // The implementation walks `allClasses`, fetches each method via `>>`, reads
-  // its source, and asks the compiler to find matching FFI call line numbers.
-  // It also parses the spec via String `split:` / `isDigit` / `asInteger`.
+  // The implementation reads FFI call-site rows from the xref index, then walks
+  // `allClasses` and each scope's `methods` to regroup them into the legacy
+  // order. It also parses the spec via String `split:` / `isDigit` / `asInteger`.
+  // (The `>>` / `source` assertions below are retained from the former scan.)
   testCompositionPrimitivesPresent =>
     self assert: (Behaviour includesSelector: #methods)
     self assert: (Behaviour includesSelector: #'>>')
@@ -48,8 +49,8 @@ TestCase subclass: SystemNavigationFfiSitesTest
   // unit-checked separately.
   testHelpersDefined =>
     self assert: (SystemNavigation class includesSelector: #parseFfiSpec:)
-    self assert: (SystemNavigation class includesSelector: #collectFfiSitesFor:function:arity:in:into:)
-    self assert: (SystemNavigation class includesSelector: #appendFfiSitesIn:module:function:arity:owner:methodSelector:into:)
+    self assert: (SystemNavigation class includesSelector: #ffiRowsByOwner:classSide:)
+    self assert: (SystemNavigation class includesSelector: #ffiRecordsFrom:in:into:)
 
   // --- spec validation (decided by parseFfiSpec:, not the compiler port) ---
   //
