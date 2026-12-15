@@ -352,7 +352,7 @@ measured twice to expose drift:
 The same configuration ("today") moves 89–135 ms between rows and invocations, more than any difference between
 configurations. (The text→type cache of the "cached" row is cleared per module, because each module has its own
 hierarchy and a name must not resolve against another module's classes.) **The prototype cannot be told apart from today by this measurement; the effect is below the
-noise floor (≈±8 %).** (An earlier revision of this report mixed 7- and 9-run figures and four invocations; the
+noise floor (≈±20 % on this re-run).** (An earlier revision of this report mixed 7- and 9-run figures and four invocations; the
 table above is one consistent re-run, and every number in it is reproducible with the command above.)
 
 A bound that does not depend on that noise: one corpus analysis pass makes **3,551 calls** to `is_type_compatible`.
