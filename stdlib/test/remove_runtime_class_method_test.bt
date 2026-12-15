@@ -18,7 +18,10 @@ TestCase subclass: RemoveRuntimeClassMethodTest
   lookUp: name :: Symbol -> Dynamic => Beamtalk classNamed: name
 
   install: name :: Symbol selector: sel :: Symbol fun: aBlock :: Block =>
-    RuntimeFunShadow install: name selector: sel fun: aBlock
+    RuntimeFunShadow
+      install: name
+      selector: sel
+      fun: aBlock
 
   // A fun over a compiled method: removing it brings the compiled one back,
   // for static and dynamic sends alike, and it stays a local class method.

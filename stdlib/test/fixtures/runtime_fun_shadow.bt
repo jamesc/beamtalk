@@ -35,4 +35,6 @@ Object subclass: RuntimeFunShadow
     libDir := Erlang filename dirname: (Erlang filename dirname: ebinDir)
     supportEbin := "{libDir}/beamtalk_test_support/ebin"
     added := Erlang code add_patha: supportEbin
-    (added == true) ifFalse: [self error: "beamtalk_test_support is not built at {supportEbin}"]
+    (added == true) ifFalse: [
+      self error: "beamtalk_test_support is not built at {supportEbin}"
+    ]
