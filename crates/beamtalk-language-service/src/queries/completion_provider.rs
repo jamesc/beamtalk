@@ -637,11 +637,11 @@ fn compute_self_dot_completions(
         }
         if seen.insert(method.selector.clone()) {
             let doc = method_completion_doc(&method, false);
-            completions.push(
+            completions.push(with_method_doc(
                 Completion::new(method.selector.as_str(), CompletionKind::Function)
-                    .with_documentation(doc)
                     .with_detail(method_completion_detail(&method, class_name)),
-            );
+                doc,
+            ));
         }
     }
     completions
@@ -1163,11 +1163,11 @@ fn add_receiver_type_completions(
                 }
                 if seen.insert(method.selector.clone()) {
                     let doc = method_completion_doc(&method, false);
-                    completions.push(
+                    completions.push(with_method_doc(
                         Completion::new(method.selector.as_str(), CompletionKind::Function)
-                            .with_documentation(doc)
                             .with_detail(method_completion_detail(&method, class_name)),
-                    );
+                        doc,
+                    ));
                 }
             }
             true
@@ -1189,11 +1189,11 @@ fn add_receiver_type_completions(
                 }
                 if seen.insert(method.selector.clone()) {
                     let doc = method_completion_doc(&method, true);
-                    completions.push(
+                    completions.push(with_method_doc(
                         Completion::new(method.selector.as_str(), CompletionKind::Function)
-                            .with_documentation(doc)
                             .with_detail(method_completion_detail(&method, class_name)),
-                    );
+                        doc,
+                    ));
                 }
             }
             true
@@ -1229,11 +1229,11 @@ fn add_receiver_type_completions(
                 }
                 if seen.insert(method.selector.clone()) {
                     let doc = method_completion_doc(&method, false);
-                    completions.push(
+                    completions.push(with_method_doc(
                         Completion::new(method.selector.as_str(), CompletionKind::Function)
-                            .with_documentation(doc)
                             .with_detail(method_completion_detail(&method, &method.defined_in)),
-                    );
+                        doc,
+                    ));
                 }
             }
             true
@@ -1285,21 +1285,31 @@ fn signature_detail(
     }
     detail
 }
-/// Returns the documentation string for a method completion.
+/// Returns the documentation string for a method completion, or `None` when
+/// the method has a doc string that is nothing but `btskip` marker lines (so
+/// there is no documentation to show; BT-6256).
 ///
 /// Uses the generated `doc` string if present; otherwise falls back to the
 /// `DefinedIn#selector` format used for user-written methods.
 fn method_completion_doc(
     method: &beamtalk_core::semantic_analysis::class_hierarchy::MethodInfo,
     class_side: bool,
-) -> String {
+) -> Option<String> {
     if let Some(doc) = &method.doc {
-        return beamtalk_core::doc_extract::strip_skip_markers(doc).into_owned();
+        let stripped = beamtalk_core::doc_extract::strip_skip_markers(doc);
+        return (!stripped.trim().is_empty()).then(|| stripped.into_owned());
     }
-    if class_side {
+    Some(if class_side {
         format!("class {}#{}", method.defined_in, method.selector)
     } else {
         format!("{}#{}", method.defined_in, method.selector)
+    })
+}
+/// Attaches a method's completion documentation, when it has any.
+fn with_method_doc(completion: Completion, doc: Option<String>) -> Completion {
+    match doc {
+        Some(doc) => completion.with_documentation(doc),
+        None => completion,
     }
 }
 /// Returns `true` if the `delegate` method from `Actor` should be excluded from completions.
@@ -1508,10 +1518,10 @@ fn collect_method_completions(
         }
         if seen.insert(method.selector.clone()) {
             let doc = method_completion_doc(&method, is_class_side);
-            completions.push(
-                Completion::new(method.selector.as_str(), CompletionKind::Function)
-                    .with_documentation(doc),
-            );
+            completions.push(with_method_doc(
+                Completion::new(method.selector.as_str(), CompletionKind::Function),
+                doc,
+            ));
         }
     }
 }
@@ -2054,6 +2064,19 @@ mod tests {
             .expect("increment completion should carry documentation");
         assert!(doc.contains("Bumps the count."), "{doc}");
         assert!(!doc.contains("btskip"), "{doc}");
+    }
+
+    /// BT-6256: a doc made only of `btskip` marker lines has nothing to show, so
+    /// the completion carries no documentation at all (not an empty string).
+    #[test]
+    fn method_completion_documentation_is_none_when_only_skip_markers() {
+        let source = "Actor subclass: Counter\n  state: count = 0\n\n  /// <!-- btskip: needs a running actor -->\n  increment => self.count := self.count + 1\n\nc := Counter spawn\nc ";
+        let completions = completions_at(source, Position::new(7, 2));
+        let completion = completions
+            .iter()
+            .find(|c| c.label == "increment")
+            .expect("increment completion should be offered");
+        assert_eq!(completion.documentation, None);
     }
 
     #[test]

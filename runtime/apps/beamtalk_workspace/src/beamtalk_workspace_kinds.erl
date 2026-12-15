@@ -110,11 +110,7 @@ is_rename(Kind) ->
 -doc "How a persisted kind is written as a Beamtalk symbol literal: `#instance`, `#'new-class'`.".
 -spec filter_symbol(kind()) -> binary().
 filter_symbol(Kind) ->
-    Wire = wire_name(Kind),
-    case binary:match(Wire, <<"-">>) of
-        nomatch -> <<"#", Wire/binary>>;
-        _ -> <<"#'", Wire/binary, "'">>
-    end.
+    beamtalk_primitive:symbol_literal(wire_name(Kind)).
 
 -spec descriptor(kind()) -> descriptor().
 descriptor(Kind) ->
