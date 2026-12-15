@@ -30,8 +30,8 @@ first needed it (a class gen_server, a REPL shell, a test fixture), and it is
 the same owner whether or not the application is running. As a `temporary`
 child it is never restarted by the supervisor, so a scope that keeps crashing
 cannot exhaust `kernel_safe_sup`'s restart intensity; the next
-`ensure_started/0` (every class start and every supervisor-instance start
-calls it) starts it again.
+`ensure_started/0` (every supervisor-instance start, through `join/2`) starts it
+again.
 
 `kernel_safe_sup` is internal to kernel, not a documented API. This module
 depends on it being a registered `supervisor` that accepts `start_child/2`

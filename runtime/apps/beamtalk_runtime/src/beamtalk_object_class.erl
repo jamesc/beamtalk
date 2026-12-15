@@ -740,7 +740,6 @@ init({ClassName, ClassInfo}) ->
 %% Create the shared registry tables (idempotent).
 -spec ensure_registry_tables() -> ok.
 ensure_registry_tables() ->
-    beamtalk_class_registry:ensure_pg_started(),
     beamtalk_class_metadata:new(),
     beamtalk_class_registry:ensure_pid_table(),
     beamtalk_class_registry:ensure_backing_module_index_table(),

@@ -137,9 +137,10 @@ wait_for_class(ClassName, Retries) ->
 %% Stopping the runtime application stops `beamtalk_ets_heir`, which owns the
 %% shared registry tables (`beamtalk_class_pids`, ...); they die with it. Class
 %% processes that outlive the app are never re-recorded, so they read as
-%% unregistered (`class_identity/1` -> skip) even though they are in `pg`. In a
+%% unregistered (`class_identity/1` -> skip) even though they are running. In a
 %% release the heir never stops; here every live class is recorded again
-%% (BT-4934).
+%% (BT-4934). The classes are found by their registered `beamtalk_class_<Name>`
+%% process names: enumeration (`all_classes/0`) reads the pid index this repairs.
 repair_class_pid_index() ->
     ok = beamtalk_class_registry:ensure_pid_table(),
     lists:foreach(
@@ -151,7 +152,12 @@ repair_class_pid_index() ->
                 exit:_ -> ok
             end
         end,
-        beamtalk_class_registry:all_classes()
+        [
+            Pid
+         || Reg <- registered(),
+            Pid <- [whereis(Reg)],
+            beamtalk_test_class_teardown:is_class_process(Pid)
+        ]
     ).
 
 class_registered_within(ClassName, TimeoutMs) ->
