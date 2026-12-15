@@ -1181,10 +1181,9 @@ fn bt6064_cost_per_decision() {
     );
 }
 
-/// Macro benchmark: analysis time of the whole corpus. With the
-/// `COMPAT_HOOK` set (see `bt6064_cost_corpus_prototype`)
-/// `is_type_compatible`, see the spec § 6) this is run twice and compared; as
-/// committed it measures only today's time and the number of modules.
+/// Macro benchmark: analysis time of the whole corpus with today's string
+/// rules only. The comparison against parse-at-boundary + the reference (via
+/// `COMPAT_HOOK`, spec § 6) is `bt6064_cost_corpus_prototype`.
 #[test]
 #[ignore = "BT-6064 report-only cost measurement; run with --ignored --nocapture"]
 fn bt6064_cost_corpus_analysis() {
@@ -1300,15 +1299,20 @@ fn bt6064_cost_corpus_prototype() {
     let modules = corpus_modules();
     let run = |label: &str, hook: Hook| {
         COMPAT_HOOK.with(|c| c.set(hook));
-        for m in &modules {
-            std::hint::black_box(crate::semantic_analysis::analyse(m));
-        }
+        // Each module has its own hierarchy, so the text→type cache is
+        // cleared per module: a name must not resolve against another module's
+        // classes (that would change the decisions being timed).
+        let analyse_all = || {
+            for m in &modules {
+                PARSE_CACHE.with(|c| c.borrow_mut().clear());
+                std::hint::black_box(crate::semantic_analysis::analyse(m));
+            }
+        };
+        analyse_all();
         let mut runs = Vec::new();
         for _ in 0..9 {
             let t = Instant::now();
-            for m in &modules {
-                std::hint::black_box(crate::semantic_analysis::analyse(m));
-            }
+            analyse_all();
             runs.push(t.elapsed().as_secs_f64() * 1000.0);
         }
         let (lo, hi) = runs

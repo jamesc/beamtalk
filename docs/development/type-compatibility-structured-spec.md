@@ -345,12 +345,13 @@ measured twice to expose drift:
 
 | Invocation | today | parse each call + reference | parse cached by text + ref | today (again) |
 |---|---|---|---|---|
-| 1 | 99.4 [96.5..113.4] | 99.6 [95.2..109.2] | 96.3 [89.1..103.4] | 90.0 [88.0..96.7] |
-| 2 | 93.5 [91.7..102.2] | 103.4 [96.2..112.3] | 92.1 [90.8..102.1] | 98.5 [91.3..102.7] |
-| 3 | 93.0 [90.7..99.4] | 94.3 [90.6..101.6] | 90.2 [88.9..96.5] | 100.8 [89.8..107.3] |
+| 1 | 97.4 [88.6..102.4] | 98.6 [93.3..110.7] | 97.6 [90.4..114.1] | 134.6 [89.9..137.7] |
+| 2 | 106.9 [92.6..136.3] | 93.6 [91.9..101.9] | 94.7 [91.8..112.9] | 88.6 [87.8..89.8] |
+| 3 | 97.6 [89.2..100.7] | 115.6 [95.0..127.7] | 92.6 [90.5..107.5] | 91.1 [87.5..99.0] |
 
-The same configuration ("today") moves 90–101 ms between rows and invocations, more than any difference between
-configurations. **The prototype cannot be told apart from today by this measurement; the effect is below the
+The same configuration ("today") moves 89–135 ms between rows and invocations, more than any difference between
+configurations. (The text→type cache of the "cached" row is cleared per module, because each module has its own
+hierarchy and a name must not resolve against another module's classes.) **The prototype cannot be told apart from today by this measurement; the effect is below the
 noise floor (≈±8 %).** (An earlier revision of this report mixed 7- and 9-run figures and four invocations; the
 table above is one consistent re-run, and every number in it is reproducible with the command above.)
 
