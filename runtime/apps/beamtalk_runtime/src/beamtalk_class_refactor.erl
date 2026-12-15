@@ -303,8 +303,7 @@ protocol_provided_selector_error(ClassName, Selector, Protocol, Op) ->
     Error1 = beamtalk_error:with_message(
         Error0,
         iolist_to_binary([
-            <<"#">>,
-            SelectorBin,
+            beamtalk_primitive:symbol_literal(SelectorBin),
             <<" is provided by trait ">>,
             ProtocolBin,
             <<" on ">>,

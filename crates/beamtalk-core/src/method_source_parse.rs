@@ -33,7 +33,7 @@ pub const METHOD_SCOPE_CLASS: &str = "__SyntheticMethodScope";
 ///
 /// The second line is a state declaration so the class header is closed
 /// before the method begins: without it a method whose selector is `native:`
-/// or `shapeVersion:` reads as a class header clause (BT-6253).
+/// `shapeVersion:` or `handleScope:` reads as a class header clause (BT-6253).
 pub const METHOD_SCOPE_PREFIX: &str =
     "Object subclass: __SyntheticMethodScope\n  state: __scope = nil\n";
 
@@ -140,6 +140,7 @@ mod tests {
         for source in [
             "native: x => x foo: Counter",
             "shapeVersion: x => x bar: Counter",
+            "handleScope: x => x baz: Counter",
         ] {
             let parsed = ParsedMethodSource::parse(source);
             assert!(!parsed.has_errors(), "{source}: {:?}", parsed.diagnostics);
