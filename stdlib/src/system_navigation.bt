@@ -1105,7 +1105,8 @@ sealed typed Object subclass: SystemNavigation
   ///   call appears
   ///
   /// A method that calls the function multiple times produces one record per
-  /// occurrence. Iterates the navigation scope (`allClasses`) and walks both
+  /// occurrence, except that identical calls on the *same line* collapse into one
+  /// (the index stores a site once, as `sendersOf:` does). Iterates the navigation scope (`allClasses`) and walks both
   /// instance-side and class-side method dictionaries (BT-2195), so stdlib and
   /// user classes are covered on both. Returns an empty collection if no call
   /// sites are found (not an error).

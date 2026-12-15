@@ -1176,7 +1176,8 @@ live_ffi_sites(Module) ->
                 %% not target_module, so this read scans the whole table — unlike
                 %% senders_of/1 / references_to/1 which do keyed O(callers) lookups.
                 %% Fine for the user-triggered "Callers" button and for
-                %% `ffiSitesFor:` (queried system-wide, ADR 0087 D16).
+                %% `ffiSitesFor:` (queried system-wide; design D16 in
+                %% docs/development/system-navigation-native-wrappers.md).
                 ets:tab2list(?SENDERS_TABLE)
             end),
             [
