@@ -54,7 +54,9 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
+mod assignability;
 mod binary_string_compare;
+mod class_order;
 mod destructure_shape;
 mod diagnostic_facts;
 mod env_key;

@@ -8894,7 +8894,7 @@
       {
         "selector": "senderClassFor:classSide:",
         "signature": "senderClassFor: ownerTag classSide: isClassSide",
-        "doc": "Resolve an xref sender row's owning class (a class-name Symbol) and side\nflag to the class object the result record exposes as `#class`.\n\nInstance-side hits report the class object; class-side hits report the\nmetaclass object (`<class> class`), matching the legacy scan's `cls` /\n`cls class` convention (BT-2195).\n\nAnswers `nil` when the owner no longer resolves — a class removed after\nthe xref rows were read. Every caller drops such a row (BT-4111), so a\nquery never reports a raw owner Symbol in place of a class.\n\nBT-4095: the class-side hit resolves the metaclass tag (`#'Foo class'`)\nthrough the registry, rather than sending `isKindOf:` and `class` to the\nclass, so a class removed mid-query cannot make the mapping raise.",
+        "doc": "Resolve an xref sender row's owning class (a class-name Symbol) and side\nflag to the class object the result record exposes as `#class`.\n\nInstance-side hits report the class object; class-side hits report the\nmetaclass object (`<class> class`), matching the legacy scan's `cls` /\n`cls class` convention (BT-2195).\n\nAnswers `nil` when the owner no longer resolves — a class removed after\nthe xref rows were read. Every caller drops such a row (BT-4111), so a\nquery never reports a raw owner Symbol in place of a class.\n\nBT-6293: the class-side hit is `(Beamtalk classNamed: owner) class` after a\n`nil` check. `class` on a class object is a pure metaclass rewrite that\nsends no message to the class process, so a class removed between the\nlookup and `class` cannot make the mapping raise (BT-4095).",
         "class_side": true
       },
       {

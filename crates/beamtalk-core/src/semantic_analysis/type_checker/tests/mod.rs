@@ -101,6 +101,8 @@ mod bt5363_set_operator_unions;
 mod bt5831_destructure_length;
 mod bt5843_destructure_kind;
 mod bt6064_compat_differential;
+mod bt6313_assignable;
+mod bt6313_assignable_snapshot;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;

@@ -500,7 +500,7 @@ fn build_requirement_signature_help(
     signature_help_from_parts(
         &requirement.selector,
         &param_type_texts,
-        requirement.return_type.as_deref(),
+        signature_text::type_text(requirement.return_type.as_ref()).as_deref(),
         &format!("class requirement of protocol `{protocol_name}`"),
         active_parameter,
     )

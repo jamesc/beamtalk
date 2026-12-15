@@ -337,7 +337,11 @@ pub(crate) fn protocol_surface_value(
 ) -> serde_json::Value {
     let requirements = |reqs: &[beamtalk_core::semantic_analysis::protocol_registry::ProtocolMethodRequirement]| {
         reqs.iter()
-            .map(|r| serde_json::json!([r.selector.as_str(), r.arity, r.return_type.as_deref(), r.param_types]))
+            .map(|r| {
+                let text = |t: &Option<beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType>| t.as_ref().map(ToString::to_string);
+                let param_types: Vec<Option<String>> = r.param_types.iter().map(text).collect();
+                serde_json::json!([r.selector.as_str(), r.arity, text(&r.return_type), param_types])
+            })
             .collect::<Vec<_>>()
     };
     serde_json::json!({

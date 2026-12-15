@@ -636,7 +636,7 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
         methods: vec![ProtocolMethodRequirement {
             selector: eco_string("asString"),
             arity: 0,
-            return_type: Some(eco_string("String")),
+            return_type: Some(DeclaredType::simple("String")),
             param_types: vec![],
         }],
         class_methods: vec![],
