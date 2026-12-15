@@ -1245,43 +1245,21 @@ fn collect_alias_references(
                 out.push(type_id.name.clone());
             }
         }
-        TypeAnnotation::Generic {
-            base, parameters, ..
-        } => {
+        TypeAnnotation::Generic { base, .. } => {
             if record {
                 crate::semantic_analysis::consulted::record_name(&base.name);
             }
             if aliases.contains_key(&base.name) {
                 out.push(base.name.clone());
             }
-            for param in parameters {
-                collect_alias_references(param, aliases, out, record);
-            }
+            for_each_type_child(ann, &mut |child| {
+                collect_alias_references(child, aliases, out, record);
+            });
         }
-        TypeAnnotation::Union { types, .. } => {
-            for member in types {
-                collect_alias_references(member, aliases, out, record);
-            }
-        }
-        TypeAnnotation::Difference { base, excluded, .. } => {
-            collect_alias_references(base, aliases, out, record);
-            collect_alias_references(excluded, aliases, out, record);
-        }
-        TypeAnnotation::Intersection { left, right, .. } => {
-            collect_alias_references(left, aliases, out, record);
-            collect_alias_references(right, aliases, out, record);
-        }
-        TypeAnnotation::Shape { fields, .. } => {
-            for field in fields {
-                collect_alias_references(&field.value, aliases, out, record);
-            }
-        }
-        // SelfType / SelfClass / ClassOf / Singleton have no nested
-        // identifier position that could reference another alias.
-        TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. }
-        | TypeAnnotation::ClassOf { .. }
-        | TypeAnnotation::Singleton { .. } => {}
+        // Every other form only nests further annotations (or has none).
+        _ => for_each_type_child(ann, &mut |child| {
+            collect_alias_references(child, aliases, out, record);
+        }),
     }
 }
 
