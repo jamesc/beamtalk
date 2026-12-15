@@ -1,0 +1,35 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6291: `Behaviour liveName` answers the registered name without ever
+// sending to the class process, and `nil` once the class is removed (where
+// `Behaviour name` would exit `noproc`).
+
+TestCase subclass: BehaviourLiveNameTest
+  field: cls = nil
+
+  tearDown =>
+    (self.cls isNil or: [
+      self.cls liveName isNil
+    ]) ifFalse: [self.cls removeFromSystem]
+
+  makeProbe: aName :: Symbol -> Object =>
+    Object classBuilder name: aName;
+      superclass: Object;
+      methods: #{#probe => [:_self | 1]};
+      register
+
+  testLiveClassAnswersItsName =>
+    self assert: Integer liveName equals: #Integer
+    self assert: Object liveName equals: #Object
+
+  testMetaclassAnswersTheClassName =>
+    self assert: Integer class liveName equals: #Integer
+
+  testRemovedClassAnswersNil =>
+    self.cls := self makeProbe: #BT6291LiveNameProbe
+    self assert: self.cls liveName equals: #BT6291LiveNameProbe
+    meta := self.cls class
+    self.cls removeFromSystem
+    self assert: self.cls liveName equals: nil
+    self assert: meta liveName equals: nil

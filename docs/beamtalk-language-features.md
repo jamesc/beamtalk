@@ -648,6 +648,13 @@ Object superclassChain         // => #(Object)
 Counter class superclassChain  // => #(Counter class, Actor class, Object class)
 ```
 
+`liveName` answers a class's registered name, or `nil` once the class has been removed (BT-6291). Unlike `name`, it never sends a message to the class process, so it cannot exit `noproc` on a removed class. A metaclass answers its class's name, without ` class`.
+
+```beamtalk
+Integer liveName        // => #Integer
+Integer class liveName  // => #Integer
+```
+
 ### Message Sends
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->

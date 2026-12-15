@@ -42,6 +42,20 @@ abstract Object subclass: Behaviour
   /// ```
   sealed name -> Symbol => @primitive "className"
 
+  /// Return the registered name of the receiver's class, or `nil` once that
+  /// class has been removed from the system.
+  ///
+  /// Unlike `name`, this never sends a message to the class process, so it
+  /// cannot exit `noproc` on a removed class. A metaclass answers the name of
+  /// its class (without ` class`). Use it to test whether a class is still live.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Integer liveName         // => #Integer
+  /// Integer class liveName   // => #Integer
+  /// ```
+  sealed liveName -> Symbol | Nil => @primitive "classLiveName"
+
   // === Method lookup ===
 
   /// Look up a method by selector, returning a CompiledMethod object,

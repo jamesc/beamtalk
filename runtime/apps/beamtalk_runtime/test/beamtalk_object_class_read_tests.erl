@@ -53,6 +53,7 @@ self_branches_read_the_process_dictionary_test() ->
     try
         ?assertEqual('ReadSelfClass', beamtalk_object_class_read:class_name_safe(self())),
         ?assertEqual('ReadSelfClass', beamtalk_object_class_read:class_name_or_undefined(self())),
+        ?assertEqual('ReadSelfClass', beamtalk_object_class_read:live_name(self())),
         ?assertEqual('ReadSelfSuper', beamtalk_object_class_read:superclass_safe(self())),
         ?assertEqual(
             {ok, 'ReadSelfClass'}, beamtalk_object_class_read:reflection_class_name(self())
@@ -87,6 +88,7 @@ registry_test_() ->
                     ?assertEqual(
                         undefined, beamtalk_object_class_read:class_name_or_undefined(Pid)
                     ),
+                    ?assertEqual(nil, beamtalk_object_class_read:live_name(Pid)),
                     ?assertEqual(not_found, beamtalk_object_class_read:reflection_class_name(Pid))
                 after
                     stop_fake(Pid)
@@ -102,6 +104,7 @@ registry_test_() ->
                         'BT5369Named', beamtalk_object_class_read:class_name_or_undefined(Pid)
                     ),
                     ?assertEqual('BT5369Named', beamtalk_object_class_read:class_name_safe(Pid)),
+                    ?assertEqual('BT5369Named', beamtalk_object_class_read:live_name(Pid)),
                     ?assertEqual(
                         {ok, 'BT5369Named'}, beamtalk_object_class_read:reflection_class_name(Pid)
                     ),

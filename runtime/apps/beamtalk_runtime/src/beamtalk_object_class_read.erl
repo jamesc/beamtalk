@@ -20,6 +20,7 @@ Callers outside the class process call this module directly.
 -include_lib("kernel/include/logger.hrl").
 -export([
     class_name_or_undefined/1,
+    live_name/1,
     class_doc_safe/1,
     class_name_safe/1,
     compiled_method_map/7,
@@ -80,6 +81,20 @@ class_name_or_undefined(ClassPid) ->
     case beamtalk_class_registry:class_name_for_pid(ClassPid) of
         {ok, ClassName} -> ClassName;
         not_found -> undefined
+    end.
+
+-doc """
+The registered name of the class behind `ClassPid`, or `nil` once it has been
+removed (`Behaviour liveName`, BT-6291). The one place that decides what
+"live" means: `class_name_or_undefined/1` with `nil` for a miss, so it never
+sends a message and cannot exit `noproc`. The `liveName` primitive and the
+class and metaclass send intercepts in `beamtalk_class_dispatch` all call it.
+""".
+-spec live_name(pid()) -> beamtalk_object_class:class_name() | nil.
+live_name(ClassPid) ->
+    case class_name_or_undefined(ClassPid) of
+        undefined -> nil;
+        ClassName -> ClassName
     end.
 
 -doc """

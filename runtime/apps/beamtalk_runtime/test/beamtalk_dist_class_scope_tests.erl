@@ -18,7 +18,7 @@ only. Class enumeration reads node-local ETS rows and the
 1. `all_classes/0`, `live_class_entries/0` and `user_classes/0` on this node
    list none of the peer's class processes (before BT-5192 they listed them and
    resolved each with a blocking `gen_server:call`), and `SystemNavigation`'s
-   liveness probe (`beamtalk_interface:liveClassName/1`) does not call into a
+   liveness probe (`beamtalk_behaviour_intrinsics:classLiveName/1`) does not call into a
    peer's class process.
 2. A class removal published on this node does not reach a shell that joined
    `beamtalk_repl_shells` on the peer (before BT-5192 it was broadcast to it).
@@ -99,7 +99,7 @@ class_enumeration_excludes_peer_classes(PeerNode) ->
         %% peer's class process: before BT-5192 it answered the peer class's
         %% name by `gen_server:call`.
         RemoteClassObj = {?BT_CLASS_OBJECT_TAG, 'BT5192PeerOnlyClass', RemotePid},
-        ?assertEqual(nil, beamtalk_interface:liveClassName(RemoteClassObj)),
+        ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(RemoteClassObj)),
         %% And every member listed is this node's own.
         ?assertEqual(
             [], [P || P <- beamtalk_class_registry:all_classes(), node(P) =/= node()]

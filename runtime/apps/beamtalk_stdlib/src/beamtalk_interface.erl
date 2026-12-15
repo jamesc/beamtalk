@@ -39,7 +39,6 @@ dictionary or ETS state is required.
 -export([
     allClasses/0,
     classesNamed/1,
-    liveClassName/1,
     classNamed/1,
     help/1, help/2,
     erlangHelp/1, erlangHelp/2,
@@ -164,45 +163,6 @@ classesNamed(_) ->
     beamtalk_error:raise_type_error(
         'Beamtalk', 'classesNamed:', <<"classesNamed: expects a list of class-name atoms">>
     ).
-
--doc """
-The registered name of the class behind a class or metaclass object, or `nil`
-if that class has been removed (BT-4095).
-
-Called via `(Erlang beamtalk_interface) liveClassName: aClass` by
-`SystemNavigation`'s tolerant class walk, before and after each per-class
-step, to tell "this class was removed mid-walk" apart from a genuine error.
-
-For a local class this is message-free: the pid's reverse-index row
-(`class_name_for_pid/1`), which `terminate/2` deletes when the class is
-removed, together with the rows of its earlier, crashed incarnations
-(`forget_class_pids/2`). A crashed class keeps its row, whether it was killed
-untrappably (which skips `terminate/2`) or a callback raised (`terminate/2`
-does the removal teardown only for a deliberate stop, BT-4622), including
-after a restart (BT-4552): it is crashed and awaiting or past auto-restart,
-not removed, and still answers its name. The walk then
-sends to it, `class_send_with_recovery` restarts it, and a genuine error from
-it is re-raised rather than swallowed.
-
-A class object whose pid is on another node answers `nil` without a message
-(BT-5192). The walk enumerates this node's classes only (`allClasses` reads the
-live owners of this node's class-metadata rows), and a class object that crosses a
-node is resolved by name on the receiving node (ADR 0126 §5), so a remote class
-pid never belongs to it; calling into a peer's class process would block the
-walk for the call timeout while that peer is silently partitioned.
-""".
--spec liveClassName(term()) -> atom() | nil.
-liveClassName({Tag, _Name, Pid}) when
-    (Tag =:= ?BT_CLASS_OBJECT_TAG orelse Tag =:= ?BT_METACLASS_OBJECT_TAG),
-    is_pid(Pid),
-    node(Pid) =:= node()
-->
-    case beamtalk_class_registry:class_name_for_pid(Pid) of
-        {ok, Name} -> Name;
-        not_found -> nil
-    end;
-liveClassName(_) ->
-    nil.
 
 -doc """
 Look up a class by name (atom or binary).
