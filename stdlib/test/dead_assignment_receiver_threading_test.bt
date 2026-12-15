@@ -26,16 +26,6 @@
 TestCase subclass: DeadAssignmentReceiverThreadingTest
 
   // ── value / value:* ─────────────────────────────────────────────────────
-  testUnaryValueReceiverThreads =>
-    count := 0
-    [count := count + 1] value
-    self assert: count equals: 1
-
-  testValueColonReceiverThreads =>
-    total := 0
-    [:n | total := total + n] value: 7
-    self assert: total equals: 7
-
   testValueValueReceiverThreads =>
     total := 0
     [:a :b | total := total + a + b] value: 1 value: 2

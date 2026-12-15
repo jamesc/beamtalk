@@ -333,20 +333,6 @@ round_trip_nested_map_test() ->
 %%% FFI no-colon aliases
 %%% ============================================================================
 
-parse_alias_test() ->
-    R = beamtalk_json:parse(<<"42">>),
-    ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true, 'okValue' := 42}, R).
-
-parse_alias_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_json:parse(not_a_binary)).
-
-generate_alias_test() ->
-    ?assertEqual({beamtalk_string, <<"42">>}, beamtalk_json:generate(42)).
-
-pretty_print_alias_test() ->
-    Result = beamtalk_json:prettyPrint(42),
-    ?assertMatch({beamtalk_string, _}, Result).
-
 %%% ============================================================================
 %%% Additional coverage — prettify/4 edge cases
 %%% ============================================================================

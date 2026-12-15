@@ -92,6 +92,7 @@ recipes = [
   "lint-docs-refs",
   "lint-retired-syntax",
   "lint-env-docs",
+  "lint-duplicate-tests",
   "lint-path-test-modules",
   "fmt-check-beamtalk",
   "fmt-check-elixir",

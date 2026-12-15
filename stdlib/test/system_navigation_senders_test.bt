@@ -24,14 +24,6 @@ TestCase subclass: SystemNavigationSendersTest
 
   // --- composition primitives must be in place ---
 
-  // The implementation walks aClass methods, fetches each method via `>>`,
-  // reads its source, and asks the compiler to find matching MessageSend
-  // lines. All of those primitives have to be present.
-  testCompositionPrimitivesPresent =>
-    self assert: (Behaviour includesSelector: #methods)
-    self assert: (Behaviour includesSelector: #'>>')
-    self assert: (CompiledMethod includesSelector: #source)
-
   // The internal helper `collectSendersFor:in:into:` factors out per-class
   // iteration so it can be unit-checked separately.
   testHelperCollectSendersIsDefined =>
@@ -65,21 +57,3 @@ TestCase subclass: SystemNavigationSendersTest
   testMetaclassScopePrimitivesPresent =>
     self assert: ((SystemNavigation class) methods includes: #allClasses)
     self assert: ((SystemNavigation class) respondsTo: #'>>')
-
-  // --- BT-2299: xref-backed read path + miss-policy fallback ---
-  //
-  // `sendersOf:` now reads class-body call sites from the runtime-maintained
-  // xref index (`beamtalk_xref:senders_of_bt/1`) instead of walking every
-  // method source on each call, falling back to the source scan only for
-  // loaded-but-unindexed classes. The behavioural coverage — that a
-  // registry-loaded class artificially purged from the index still resolves
-  // via fallback and emits exactly one `xref_miss` warning — lives in the
-  // runtime EUnit suite (`beamtalk_xref_tests:miss_policy_fallback_test_`),
-  // because the live class registry + xref server are required and the BUnit
-  // harness does not start the compiler port. The checks below cover the parts
-  // that do not require those: that the migration's helper methods are present.
-
-  // The owner-tag/class-side -> `#class` resolver is present (instance-side
-  // hits report the class object, class-side hits the metaclass object).
-  testHelperSenderClassForIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #senderClassFor:classSide:)

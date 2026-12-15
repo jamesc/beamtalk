@@ -1081,10 +1081,6 @@ tempDirectory_returns_binary_test() ->
 tempDirectory_non_empty_test() ->
     ?assert(byte_size(element(2, beamtalk_file:'tempDirectory'())) > 0).
 
-tempDirectory_is_a_directory_test() ->
-    {beamtalk_string, TmpDir} = beamtalk_file:'tempDirectory'(),
-    ?assert(beamtalk_file:isDirectory(TmpDir)).
-
 %%% ============================================================================
 %%% readAll: — additional error paths
 %%% ============================================================================

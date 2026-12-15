@@ -24,9 +24,6 @@ Tests expression evaluation, file loading, and compilation.
 
 %%% Diagnostics formatting tests
 
-format_formatted_diagnostics_empty_test() ->
-    ?assertEqual(<<"Compilation failed">>, beamtalk_repl_compiler:format_formatted_diagnostics([])).
-
 format_formatted_diagnostics_single_test() ->
     FormattedDiagnostics = [<<"Unexpected token">>],
     ?assertEqual(
@@ -282,23 +279,6 @@ io_capture_reset_does_not_affect_unrelated_processes_test() ->
     PreExisting ! stop.
 
 %% === is_stdlib_path tests ===
-
-is_stdlib_path_relative_lib_test() ->
-    ?assert(beamtalk_repl_loader_support:is_stdlib_path("stdlib/src/integer.bt")).
-
-is_stdlib_path_non_lib_test() ->
-    ?assertNot(beamtalk_repl_loader_support:is_stdlib_path("src/MyClass.bt")).
-
-is_stdlib_path_non_lib_absolute_test() ->
-    ?assertNot(beamtalk_repl_loader_support:is_stdlib_path("/workspace/project/src/MyClass.bt")).
-
-is_stdlib_path_lib_without_trailing_slash_test() ->
-    %% "stdlib/src" alone (no trailing slash) is NOT a stdlib path
-    ?assertNot(beamtalk_repl_loader_support:is_stdlib_path("stdlib/src")).
-
-is_stdlib_path_libs_prefix_test() ->
-    %% "stdlib/srcs/" is NOT the same as "stdlib/src/"
-    ?assertNot(beamtalk_repl_loader_support:is_stdlib_path("stdlib/srcs/integer.bt")).
 
 is_stdlib_path_embedded_lib_test() ->
     %% Path with /stdlib/src/ deeper in the tree
@@ -584,27 +564,9 @@ handle_load_empty_file_test() ->
 
 %%% is_internal_key/1 tests
 
-is_internal_key_double_underscore_test() ->
-    ?assert(beamtalk_repl_compiler:is_internal_key('__workspace_user_bindings__')).
-
-is_internal_key_single_underscore_test() ->
-    ?assertNot(beamtalk_repl_compiler:is_internal_key('_error')).
-
-is_internal_key_regular_atom_test() ->
-    ?assertNot(beamtalk_repl_compiler:is_internal_key(x)).
-
-is_internal_key_empty_atom_test() ->
-    ?assertNot(beamtalk_repl_compiler:is_internal_key('')).
-
 %%% register_class_module/1 tests
 
-register_class_module_no_function_test() ->
-    ?assertEqual(ok, beamtalk_repl_loader_activate:register_class_module(lists)).
-
 %%% trigger_hot_reload/2 tests
-
-trigger_hot_reload_empty_classes_test() ->
-    ?assertEqual(ok, beamtalk_repl_loader_activate:trigger_hot_reload(some_module, [])).
 
 trigger_hot_reload_unknown_class_test() ->
     Classes = [#{name => <<"xyzzy_nonexistent_class_99999">>}],
@@ -619,9 +581,6 @@ trigger_hot_reload_atom_name_test() ->
     ?assertEqual(ok, beamtalk_repl_loader_activate:trigger_hot_reload(some_module, Classes)).
 
 %%% activate_module/2 tests
-
-activate_module_nonexistent_test() ->
-    ?assertEqual(ok, beamtalk_repl_loader_activate:activate_module(lists, [])).
 
 %%% io_passthrough_loop tests
 
@@ -732,19 +691,6 @@ compile_file_noproc_stdlib_test() ->
 %% ===================================================================
 %% to_snake_case
 %% ===================================================================
-
-to_snake_case_simple_test() ->
-    ?assertEqual("counter", beamtalk_repl_loader_support:to_snake_case("counter")).
-
-to_snake_case_camel_test() ->
-    ?assertEqual("counter", beamtalk_repl_loader_support:to_snake_case("Counter")).
-
-to_snake_case_multi_word_test() ->
-    ?assertEqual("scheme_symbol", beamtalk_repl_loader_support:to_snake_case("SchemeSymbol")).
-
-to_snake_case_acronym_test() ->
-    %% Acronyms: no underscores within consecutive uppercase
-    ?assertEqual("httprouter", beamtalk_repl_loader_support:to_snake_case("HTTPRouter")).
 
 %% ===================================================================
 %% handle_class_definition

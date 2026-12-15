@@ -676,18 +676,6 @@ map_type_result_bare_error_test() ->
         )
     ).
 
-%% Both bare ok and bare error
-map_type_result_both_bare_test() ->
-    ?assertEqual(
-        <<"Result(Nil, Exception)">>,
-        beamtalk_spec_reader:map_type(
-            {type, 0, union, [
-                {atom, 0, ok},
-                {atom, 0, error}
-            ]}
-        )
-    ).
-
 %%% ---------------------------------------------------------------
 %%% Real OTP module verification (ADR 0076 Phase 2)
 %%% ---------------------------------------------------------------

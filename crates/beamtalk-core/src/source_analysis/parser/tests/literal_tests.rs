@@ -785,11 +785,6 @@ fn incomplete_unterminated_string() {
 }
 
 #[test]
-fn incomplete_unterminated_interpolated_string() {
-    assert!(!is_input_complete("\"hello"));
-}
-
-#[test]
 fn incomplete_trailing_keyword() {
     assert!(!is_input_complete("array at:"));
     assert!(!is_input_complete("array at: 1 put:"));

@@ -19,10 +19,6 @@ TestCase subclass: ClassSideFacadesTest
   testBeamtalkClassNamedUnknownIsNil =>
     self assert: (Beamtalk classNamed: #NoSuchThingAnywhere) isNil
 
-  testBeamtalkVersion =>
-    self assert: (Beamtalk version isKindOf: String)
-    self assert: Beamtalk version isEmpty not
-
   testBeamtalkGlobalsRaisesDnu =>
     // `perform:` keeps the removed selector out of the static type check.
     self should: [Beamtalk perform: #globals] raise: #does_not_understand
@@ -52,10 +48,6 @@ TestCase subclass: ClassSideFacadesTest
   testWorkspaceIsAvailableIsFalse =>
     Workspace isAvailable ifTrue: [^self skip: "a workspace is running"]
     self assert: Workspace isAvailable equals: false
-
-  testWorkspaceClassesRaisesNoWorkspace =>
-    Workspace isAvailable ifTrue: [^self skip: "a workspace is running"]
-    self should: [Workspace classes] raise: #no_workspace
 
   // --- Transcript: writes work, the buffer needs a workspace ---
   testTranscriptShowCrSucceeds =>

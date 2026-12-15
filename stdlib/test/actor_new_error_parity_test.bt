@@ -11,14 +11,6 @@
 
 TestCase subclass: ActorNewErrorParityTest
 
-  testNewViaPerformRaisesInstantiationError =>
-    // Dynamic dispatch (perform:) must raise the same structured error as
-    // the static `Counter new` send.
-    self should: [Counter perform: #new] raise: #instantiation_error
-    self should: [
-      Counter perform: #new: withArguments: #(#{})
-    ] raise: #instantiation_error
-
   testSelfNewInsideClassMethodRaisesInstantiationError =>
     // `self new` inside a class method (BT-893's deadlock-avoiding
     // class_self_new path, exercised via ActorSelfNewFixture) must raise

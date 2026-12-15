@@ -260,16 +260,6 @@ mod tests {
         assert_eq!(out, "size");
     }
 
-    #[test]
-    fn missing_return_type_appends_nothing_even_when_shown() {
-        let out = render_signature_text(
-            SignatureSelector::Unary("size"),
-            None,
-            &SignatureRenderOptions::DISPLAY,
-        );
-        assert_eq!(out, "size");
-    }
-
     // --- Family-B (no parameter names): hover's resolved-call display and
     // signature help both consume `ClassHierarchy::MethodInfo`, which only
     // has types, not names.

@@ -224,14 +224,6 @@ fn standalone_method_return_type_union_double_colon_arrow() {
 }
 
 #[test]
-fn method_lookup_not_confused_with_method_definition() {
-    // Counter >> #increment is method lookup, not method definition
-    let module = parse_ok("Counter >> #increment");
-    assert!(module.method_definitions.is_empty());
-    assert_eq!(module.expressions.len(), 1);
-}
-
-#[test]
 fn deeply_nested_parens_does_not_stack_overflow() {
     // 300 levels of nesting exceeds MAX_NESTING_DEPTH (64)
     let source = "(".repeat(300) + "1" + &")".repeat(300);
