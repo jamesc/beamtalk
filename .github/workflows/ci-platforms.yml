@@ -26,8 +26,12 @@ on:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'desktop/src-tauri/Cargo.toml'
+      - 'desktop/src-tauri/Cargo.lock'
       - 'rust-toolchain.toml'
       - '.github/workflows/ci-platforms.yml'
+      - '.github/workflows/platform-checks.yml'
+      - '.github/actions/test-desktop/*'
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled]

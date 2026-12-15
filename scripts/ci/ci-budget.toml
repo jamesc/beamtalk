@@ -82,9 +82,29 @@ budget = 12
 timeout = "generous"
 reason = "builds cold on a Cargo.toml change (a Rust cache miss); every test job waits for it"
 
-[jobs.core-diff-modes]    # p90 19.9, max 20.2: builds a base worktree cold
-budget = 25
-timeout = "generous"
+# BT-6272: core-diff-modes was one job, 16.6 min median (p90 19.9, max 20.2): a cold workspace build,
+# then both modes, then a relocated worktree built cold, one after the other. The three snapshots are
+# parallel jobs and `core-diff-modes` compares them. PROVISIONAL budgets: re-measure with `just ci-budget`
+# once the new layout has a sample (the first run is the PR's own).
+[jobs.core-diff-snapshot-only]  # was the first 4.5 min of core-diff-modes
+budget = 8
+timeout = "generous"  # kept at 30
+reason = "builds the workspace cold on a Cargo.toml change (a Rust cache miss)"
+
+[jobs.core-diff-full]           # was the middle 5 min of core-diff-modes: runs the stdlib tests to completion
+budget = 9
+timeout = "generous"  # kept at 30
+reason = "builds the workspace cold on a Cargo.toml change (a Rust cache miss)"
+
+[jobs.core-diff-relocated]      # was the last 6 min of core-diff-modes: a worktree at another path builds the workspace crates again
+budget = 9
+timeout = "generous"  # kept at 30
+reason = "builds the workspace cold on a Cargo.toml change (a Rust cache miss)"
+
+[jobs.core-diff-modes]          # now only the comparison: downloads three artifacts and runs diff -r
+budget = 3
+timeout = "generous"  # kept at 30
+reason = "not a test job: it downloads artifacts and diffs them"
 
 [jobs.check-release-build] # p90 3.5, max 3.6: a release build
 budget = 5

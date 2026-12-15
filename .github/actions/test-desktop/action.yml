@@ -28,10 +28,16 @@ runs:
       with:
         node-version-file: .tool-versions
 
+    # BT-6272: a `shared-key`, so ci.yml's `test-desktop` and platform-checks.yml's
+    # `platform-desktop` and `warm-desktop-cache` read and write one entry. The default
+    # key carries the job name, and a pull request's cache cannot be read by another
+    # pull request, only main's can: with no run on main to save one, every PR job
+    # said "No cache found" and compiled the Tauri dependency tree twice (clippy, test).
     - name: Cache Rust dependencies (desktop/src-tauri)
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         workspaces: desktop/src-tauri -> target
+        shared-key: desktop-tauri
 
     # Tauri v2's documented Debian/Ubuntu prerequisites
     # (https://v2.tauri.app/start/prerequisites/) -- same list
@@ -43,7 +49,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y \
+        sudo apt-get install -y --no-install-recommends \
           libwebkit2gtk-4.1-dev \
           build-essential \
           curl \
