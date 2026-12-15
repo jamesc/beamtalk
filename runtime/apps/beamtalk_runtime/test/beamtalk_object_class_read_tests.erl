@@ -256,7 +256,7 @@ compiled_method_map_shape_test() ->
 %% exit. Once the process runs again, the write lands and the readers see the new row.
 reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
     with_registry(fun() ->
-        {timeout, 30, fun() ->
+        fun() ->
             beamtalk_class_registry:ensure_pg_started(),
             Name = 'BT6240SlowWrite',
             Old = #{
@@ -328,7 +328,7 @@ reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
                 after 0 -> ok
                 end,
                 ok = sys:resume(Pid),
-                ?awaitMessage({write_done, _}, 10000),
+                ?awaitMessage({write_done, _}),
                 After = Reads(),
                 ?assertEqual([newMethod], maps:get(methods, After)),
                 ?assertEqual([newMethod], maps:get(api_methods, After)),
@@ -340,7 +340,7 @@ reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
                 catch sys:resume(Pid),
                 gen_server:stop(Pid, normal, 5000)
             end
-        end}
+        end
     end).
 
 selector_of(#{'__selector__' := Selector}) -> Selector;

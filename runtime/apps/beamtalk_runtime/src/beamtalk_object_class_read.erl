@@ -178,14 +178,14 @@ local_instance_method_infos_safe(ClassPid) ->
     read_published(
         ClassPid,
         fun(ClassName) ->
-            case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
-                {ok, _} ->
+            case row_published(ClassName) of
+                true ->
                     {ok,
                         maps:map(
                             fun(_Sel, #{info := Info}) -> Info end,
                             beamtalk_class_metadata:lookup_method_records(ClassName, instance)
                         )};
-                not_found ->
+                false ->
                     not_found
             end
         end,
@@ -252,9 +252,9 @@ field_defaults_safe(ClassPid) ->
     read_published(
         ClassPid,
         fun(ClassName) ->
-            case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
-                {ok, _} -> {ok, beamtalk_class_metadata:lookup_field_defaults(ClassName)};
-                not_found -> not_found
+            case row_published(ClassName) of
+                true -> {ok, beamtalk_class_metadata:lookup_field_defaults(ClassName)};
+                false -> not_found
             end
         end,
         fun() -> gen_server:call(ClassPid, field_defaults) end
@@ -287,12 +287,22 @@ read_published(ClassPid, Lookup, Fallback) ->
 published_class_name(ClassPid) ->
     case reflection_class_name(ClassPid) of
         {ok, ClassName} ->
-            case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
-                {ok, _} -> {ok, ClassName};
-                not_found -> not_found
+            case row_published(ClassName) of
+                true -> {ok, ClassName};
+                false -> not_found
             end;
         not_found ->
             not_found
+    end.
+
+%% Has `ClassName` published its reflection row? The one rule behind every reader
+%% that needs a row to exist before it trusts an empty answer (a class with no
+%% fields or defaults is indistinguishable from an unpublished one otherwise).
+-spec row_published(beamtalk_object_class:class_name()) -> boolean().
+row_published(ClassName) ->
+    case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
+        {ok, _} -> true;
+        not_found -> false
     end.
 
 -spec published_compiled_method(
