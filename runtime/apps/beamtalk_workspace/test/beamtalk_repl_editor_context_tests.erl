@@ -444,7 +444,7 @@ walk_chain_superclass_inheritance_test() ->
     beamtalk_test_boot:registry(),
     Saved = beamtalk_test_class_row:snapshot_tables(),
     ets:delete_all_objects(beamtalk_class_metadata),
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         'WalkChainSub', undefined, undefined, 'WalkChainSuper', undefined
     ),
     PidSub = beamtalk_test_mock_class:spawn_with_return_types('WalkChainSub', #{}, #{}),

@@ -67,14 +67,14 @@ class_write_invalidates() ->
     PtKey = {beamtalk_class_derived_cache, warm, Key},
     ok = await_warm(Key),
     Warm = persistent_term:get(PtKey),
-    beamtalk_class_metadata:insert(Class, warm_tier_mod, [], none, false),
+    beamtalk_test_class_row:insert(Class, warm_tier_mod, [], none, false),
     try
         %% The writer did not touch the warm entry (no global GC): it is the
         %% same term, now stale by generation.
         ?assertEqual(Warm, persistent_term:get(PtKey)),
         ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, new} end))
     after
-        beamtalk_class_metadata:delete(Class)
+        beamtalk_test_class_row:delete(Class)
     end.
 
 valid_failure_repairs() ->

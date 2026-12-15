@@ -1567,14 +1567,14 @@ bt3218_cleanup(Pid) ->
 bt3218_hierarchy_setup() ->
     lists:foreach(
         fun({Name, Super}) ->
-            ok = beamtalk_class_metadata:insert(Name, undefined, undefined, Super, undefined)
+            ok = beamtalk_test_class_row:insert(Name, undefined, undefined, Super, undefined)
         end,
         bt3218_hierarchy_classes()
     ).
 
 bt3218_hierarchy_cleanup() ->
     lists:foreach(
-        fun({Name, _Super}) -> beamtalk_class_metadata:delete(Name) end,
+        fun({Name, _Super}) -> beamtalk_test_class_row:delete(Name) end,
         bt3218_hierarchy_classes()
     ).
 
@@ -2030,13 +2030,13 @@ composed_recv_type_test_() ->
         fun() ->
             Pid = setup(),
             bt3218_hierarchy_setup(),
-            ok = beamtalk_class_metadata:insert(
+            ok = beamtalk_test_class_row:insert(
                 'Bt3215Standalone', undefined, undefined, none, undefined
             ),
             Pid
         end,
         fun(Pid) ->
-            beamtalk_class_metadata:delete('Bt3215Standalone'),
+            beamtalk_test_class_row:delete('Bt3215Standalone'),
             bt3218_hierarchy_cleanup(),
             cleanup(Pid)
         end,

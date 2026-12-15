@@ -168,9 +168,9 @@ slow_class_never_fast() ->
     try
         with_class(Parent, #{a => 1}, fun() ->
             ?assertEqual({fast, ?CLASS}, beamtalk_class_instantiation:declared_fast(?CLASS, [a])),
-            ok = beamtalk_class_metadata:put_defines_user_class_new0(Parent, true),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => true}),
             ?assertEqual(slow, beamtalk_class_instantiation:declared_fast(?CLASS, [a])),
-            ok = beamtalk_class_metadata:put_defines_user_class_new0(Parent, false),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => false}),
             ?assertEqual({fast, ?CLASS}, beamtalk_class_instantiation:declared_fast(?CLASS, [a]))
         end)
     after

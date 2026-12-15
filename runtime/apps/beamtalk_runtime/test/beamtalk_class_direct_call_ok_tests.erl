@@ -69,7 +69,7 @@ direct_call_ok_test_() ->
             Name = 'Bt5158NoChain',
             Tag = tag(Name),
             beamtalk_class_metadata:new(),
-            ok = beamtalk_class_metadata:insert(Name, undefined, [], 'Bt5158Missing', false),
+            ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Bt5158Missing', false),
             _ = persistent_term:erase(Tag),
             try
                 ?assert(beamtalk_class_shadow_flags:direct_call_ok(Tag, Name)),
@@ -81,7 +81,7 @@ direct_call_ok_test_() ->
                 ?assertNot(beamtalk_class_shadow_flags:shadow_free(Tag, Name))
             after
                 beamtalk_class_shadow_flags:clear(runtime_fun, Name),
-                beamtalk_class_metadata:delete(Name),
+                beamtalk_test_class_row:delete(Name),
                 persistent_term:erase(Tag)
             end
         end},

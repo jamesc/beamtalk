@@ -706,13 +706,13 @@ with_class_module_override(ClassName, TempModule, Fun) ->
     {ok, OrigModule, Selectors} = beamtalk_class_metadata:lookup_methods(ClassName),
     {ok, Superclass} = beamtalk_class_metadata:lookup_superclass(ClassName),
     {ok, IsAbstract} = beamtalk_class_metadata:lookup_is_abstract(ClassName),
-    ok = beamtalk_class_metadata:merge_identity(
+    ok = beamtalk_test_class_row:merge_identity(
         ClassName, TempModule, Selectors, Superclass, IsAbstract
     ),
     try
         Fun()
     after
-        beamtalk_class_metadata:merge_identity(
+        beamtalk_test_class_row:merge_identity(
             ClassName, OrigModule, Selectors, Superclass, IsAbstract
         )
     end.

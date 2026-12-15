@@ -280,42 +280,42 @@ is_supervisor_unknown_class_test() ->
 is_supervisor_returns_true_for_supervisor_subclass_test() ->
     %% A class registered as inheriting from 'Supervisor' returns true.
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         'BT1960SupervisorChild', undefined, undefined, 'Supervisor', undefined
     ),
     try
         ?assertEqual(true, beamtalk_supervisor:is_supervisor('BT1960SupervisorChild'))
     after
-        beamtalk_class_metadata:delete('BT1960SupervisorChild')
+        beamtalk_test_class_row:delete('BT1960SupervisorChild')
     end.
 
 is_supervisor_returns_true_for_dynamic_supervisor_subclass_test() ->
     %% A class inheriting from 'DynamicSupervisor' returns true.
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         'BT1960DynChild', undefined, undefined, 'DynamicSupervisor', undefined
     ),
     try
         ?assertEqual(true, beamtalk_supervisor:is_supervisor('BT1960DynChild'))
     after
-        beamtalk_class_metadata:delete('BT1960DynChild')
+        beamtalk_test_class_row:delete('BT1960DynChild')
     end.
 
 is_supervisor_returns_false_for_non_supervisor_class_test() ->
     %% A class that inherits from 'Actor' (not Supervisor) returns false.
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert('BT1960Worker', undefined, undefined, 'Actor', undefined),
+    beamtalk_test_class_row:insert('BT1960Worker', undefined, undefined, 'Actor', undefined),
     %% Only claim the shared 'Actor' row when no real Actor is registered, and delete
     %% only a row inserted here: overwriting then deleting the real stdlib Actor's row
     %% broke the class chain for later modules (BT-4962).
     InsertedActor = beamtalk_class_metadata:lookup_module('Actor') =:= not_found,
     InsertedActor andalso
-        beamtalk_class_metadata:insert('Actor', undefined, undefined, none, undefined),
+        beamtalk_test_class_row:insert('Actor', undefined, undefined, none, undefined),
     try
         ?assertEqual(false, beamtalk_supervisor:is_supervisor('BT1960Worker'))
     after
-        beamtalk_class_metadata:delete('BT1960Worker'),
-        InsertedActor andalso beamtalk_class_metadata:delete('Actor')
+        beamtalk_test_class_row:delete('BT1960Worker'),
+        InsertedActor andalso beamtalk_test_class_row:delete('Actor')
     end.
 
 %%====================================================================
@@ -713,7 +713,7 @@ which_and_terminate_by_class_ambiguous_test() ->
     try
         Self = make_supervisor_tuple('BT3966Amb', bt3966_amb_sup_mod, SupPid),
         beamtalk_class_metadata:new(),
-        beamtalk_class_metadata:insert('Amb', bt3966_amb_mod, [], 'Object', false),
+        beamtalk_test_class_row:insert('Amb', bt3966_amb_mod, [], 'Object', false),
         ClassArg = {?BT_CLASS_OBJECT_TAG, 'Amb', self()},
         {error, E} = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertEqual(ambiguous_child, E#beamtalk_error.kind),
@@ -1348,7 +1348,7 @@ bt3963_supervisor_child_class(Name) ->
 %% a supervisor (`#spawn`, no args, `#permanent`, shutdown `#infinity`).
 fake_supervisor_class(Name, Module) ->
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert(Name, Module, undefined, 'Supervisor', undefined),
+    beamtalk_test_class_row:insert(Name, Module, undefined, 'Supervisor', undefined),
     Parent = self(),
     Ref = make_ref(),
     ClassPid = spawn(fun() ->
@@ -1449,7 +1449,7 @@ dynamic_init_reads_per_instance_config_test() ->
         end)
     after
         ChildPid ! stop,
-        beamtalk_class_metadata:delete('BT3963DynChildSup')
+        beamtalk_test_class_row:delete('BT3963DynChildSup')
     end.
 
 dynamic_init_invalid_values_fail_start_with_validator_error_test() ->
@@ -1475,7 +1475,7 @@ dynamic_init_invalid_values_fail_start_with_validator_error_test() ->
         )
     after
         ChildPid ! stop,
-        beamtalk_class_metadata:delete('BT3963DynChildSup2')
+        beamtalk_test_class_row:delete('BT3963DynChildSup2')
     end.
 
 %%====================================================================
@@ -1587,7 +1587,7 @@ setup_fake_class(ClassName, IsAbstract) ->
     RegName = beamtalk_class_registry:registry_name(ClassName),
     register(RegName, FakeClassPid),
     %% Register module mapping so call_class_method_direct can find our fake methods.
-    beamtalk_class_metadata:insert(ClassName, ?MODULE, undefined, undefined, IsAbstract),
+    beamtalk_test_class_row:insert(ClassName, ?MODULE, undefined, undefined, IsAbstract),
     FakeClassPid.
 
 -doc "Clean up after a fake class test.".
@@ -1599,7 +1599,7 @@ cleanup_fake_class(ClassName, FakeClassPid) ->
         _:_ -> ok
     end),
     FakeClassPid ! stop,
-    beamtalk_class_metadata:delete(ClassName),
+    beamtalk_test_class_row:delete(ClassName),
     ok.
 
 %% --- Tests ---
@@ -1903,15 +1903,15 @@ start_child_via_class_method_rejects_abstract_class_test() ->
 is_supervisor_transitive_inheritance_test() ->
     %% is_supervisor returns true for a grandchild of Supervisor.
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         'BT1960GrandChild', undefined, undefined, 'BT1960Middle', undefined
     ),
-    beamtalk_class_metadata:insert('BT1960Middle', undefined, undefined, 'Supervisor', undefined),
+    beamtalk_test_class_row:insert('BT1960Middle', undefined, undefined, 'Supervisor', undefined),
     try
         ?assertEqual(true, beamtalk_supervisor:is_supervisor('BT1960GrandChild'))
     after
-        beamtalk_class_metadata:delete('BT1960GrandChild'),
-        beamtalk_class_metadata:delete('BT1960Middle')
+        beamtalk_test_class_row:delete('BT1960GrandChild'),
+        beamtalk_test_class_row:delete('BT1960Middle')
     end.
 
 %%====================================================================
@@ -2408,7 +2408,7 @@ spec_to_otp_supervisor_child_mapping_test() ->
         ?assertBtError(type_error, Start('spawnAs:scope:', [n1], static))
     after
         FakePid ! stop,
-        beamtalk_class_metadata:delete('BT3962MapSupCls')
+        beamtalk_test_class_row:delete('BT3962MapSupCls')
     end.
 
 start_supervisor_child_passes_args_and_name_test() ->
@@ -2478,7 +2478,7 @@ nested_old_module_child_starts_through_the_trampoline_test() ->
         end
     after
         FakePid ! stop,
-        beamtalk_class_metadata:delete('BT3962OldSupCls')
+        beamtalk_test_class_row:delete('BT3962OldSupCls')
     end.
 
 nested_supervisor_children_with_integer_ids_restart_independently_test() ->
@@ -2515,7 +2515,7 @@ nested_supervisor_children_with_integer_ids_restart_independently_test() ->
             end
         after
             FakePid ! stop,
-            beamtalk_class_metadata:delete('BT3962PairLeafCls')
+            beamtalk_test_class_row:delete('BT3962PairLeafCls')
         end
     end).
 
@@ -2600,7 +2600,7 @@ terminate_child_by_class_not_found_test() ->
 %% the row.
 make_child_class_for_startchild(ChildClassName) ->
     beamtalk_class_metadata:new(),
-    beamtalk_class_metadata:insert(ChildClassName, ?MODULE, [], 'Object', false),
+    beamtalk_test_class_row:insert(ChildClassName, ?MODULE, [], 'Object', false),
     ChildClassPid = spawn(fun() ->
         (fun Loop() ->
             receive
@@ -2879,7 +2879,7 @@ wrap_child_supervisor_returns_beamtalk_supervisor_test() ->
     beamtalk_class_metadata:new(),
     %% The row names this module: a class object carries no module (ADR 0158
     %% D2), so `whichChild` reads it from here.
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         'BT1980WrapSupChildCls', ?MODULE, undefined, 'Supervisor', undefined
     ),
     Parent = self(),
@@ -2913,7 +2913,7 @@ wrap_child_supervisor_returns_beamtalk_supervisor_test() ->
     after
         FakeClassPid ! stop,
         gen_server:stop(SupPid),
-        beamtalk_class_metadata:delete('BT1980WrapSupChildCls')
+        beamtalk_test_class_row:delete('BT1980WrapSupChildCls')
     end.
 
 %%====================================================================
@@ -2939,7 +2939,7 @@ build_child_specs_nested_supervisor_test() ->
         ?assertEqual([bt1980_nested_sup_mod], maps:get(modules, Spec))
     after
         FakeClassPid ! stop,
-        beamtalk_class_metadata:delete('BT1980NestedSupCls')
+        beamtalk_test_class_row:delete('BT1980NestedSupCls')
     end.
 
 %%====================================================================
@@ -3592,7 +3592,7 @@ dynamic_init_installs_capacity_state_test() ->
         end)
     after
         ChildPid ! stop,
-        beamtalk_class_metadata:delete('BT4068DynChildSup')
+        beamtalk_test_class_row:delete('BT4068DynChildSup')
     end.
 
 dynamic_init_failing_child_releases_slot_test() ->
@@ -3625,7 +3625,7 @@ dynamic_init_failing_child_releases_slot_test() ->
         end)
     after
         ChildPid ! stop,
-        beamtalk_class_metadata:delete('BT4068DynFailSup')
+        beamtalk_test_class_row:delete('BT4068DynFailSup')
     end.
 
 %%====================================================================
@@ -4437,7 +4437,7 @@ class_arg_restores_existing_class_row_test() ->
     %% A row owned by another process stands in for a live class's row.
     Class = bt6132_live_class,
     Owner = spawn(fun() ->
-        beamtalk_class_metadata:insert(Class, bt6132_real_mod, [go], 'Actor', false),
+        beamtalk_test_class_row:insert(Class, bt6132_real_mod, [go], 'Actor', false),
         Parent ! {row_written, self()},
         receive
             stop -> ok
@@ -4466,7 +4466,7 @@ class_arg_restores_existing_class_row_test() ->
         ?assertEqual({ok, Row0}, beamtalk_class_metadata:snapshot(Class))
     after
         Owner ! stop,
-        beamtalk_class_metadata:delete(Class)
+        beamtalk_test_class_row:delete(Class)
     end.
 
 %%% Helpers for the named-child-spec tests above.
@@ -4946,7 +4946,7 @@ save_class_row(Name) ->
 %% (`merge_identity/5` keeps its owner and every other fact); `insert/5` would
 %% hand it to the calling test process.
 swap_class_row(Name, Module, Selectors, Super, Abstract) ->
-    beamtalk_class_metadata:merge_identity(Name, Module, Selectors, Super, Abstract).
+    beamtalk_test_class_row:merge_identity(Name, Module, Selectors, Super, Abstract).
 
 %% Undo `swap_class_row/5`: the saved identity goes back in place, or, when
 %% `Name` had no row, the swapped-in row (owned by `Owner`) is removed.

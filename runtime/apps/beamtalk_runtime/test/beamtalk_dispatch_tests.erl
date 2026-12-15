@@ -1563,7 +1563,7 @@ test_reparent_invalidates_cached_owner() ->
         %% info map, so metadata-less stubs cannot reparent through it; merge
         %% the identity row directly, as the reload path does.
         {ok, LeafMod, LeafSels} = beamtalk_class_metadata:lookup_methods(Leaf),
-        beamtalk_class_metadata:merge_identity(
+        beamtalk_test_class_row:merge_identity(
             Leaf, LeafMod, LeafSels, 'DifOrphanParent', false
         ),
         ?assertEqual(

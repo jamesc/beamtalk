@@ -2312,11 +2312,11 @@ object_is_kind_of_test_() ->
                     class = 'BT4065Bottom', class_mod = undefined, pid = self()
                 },
                 ?assert(beamtalk_behaviour_intrinsics:objectIsKindOf(Instance, Grand)),
-                ok = beamtalk_class_metadata:merge_identity(
+                ok = beamtalk_test_class_row:merge_identity(
                     'BT4065Bottom', undefined, undefined, 'Object', undefined
                 ),
                 ?assertNot(beamtalk_behaviour_intrinsics:objectIsKindOf(Instance, Grand)),
-                ok = beamtalk_class_metadata:merge_identity(
+                ok = beamtalk_test_class_row:merge_identity(
                     'BT4065Bottom', undefined, undefined, 'BT4065Grand', undefined
                 ),
                 ?assert(beamtalk_behaviour_intrinsics:objectIsKindOf(Instance, Grand))

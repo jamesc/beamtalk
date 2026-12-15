@@ -61,7 +61,7 @@ new_is_idempotent_test() ->
 
 insert_and_lookup_all_fields_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert(
+        ok = beamtalk_test_class_row:insert(
             'Counter', counter_mod, [increment, reset], 'Actor', undefined
         ),
         ?assertEqual({ok, counter_mod}, beamtalk_class_metadata:lookup_module('Counter')),
@@ -81,8 +81,8 @@ lookup_missing_class_test() ->
 
 insert_overwrites_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Hot', old_mod, [a], 'Object', undefined),
-        ok = beamtalk_class_metadata:insert('Hot', new_mod, [a, b], 'Value', undefined),
+        ok = beamtalk_test_class_row:insert('Hot', old_mod, [a], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Hot', new_mod, [a, b], 'Value', undefined),
         ?assertEqual({ok, new_mod}, beamtalk_class_metadata:lookup_module('Hot')),
         ?assertEqual({ok, new_mod, [a, b]}, beamtalk_class_metadata:lookup_methods('Hot')),
         ?assertEqual({ok, 'Value'}, beamtalk_class_metadata:lookup_superclass('Hot'))
@@ -95,7 +95,7 @@ insert_overwrites_test() ->
 
 partial_superclass_only_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Leaf', undefined, undefined, 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Leaf', undefined, undefined, 'Object', undefined),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Leaf')),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_methods('Leaf')),
         ?assertEqual({ok, 'Object'}, beamtalk_class_metadata:lookup_superclass('Leaf'))
@@ -103,7 +103,7 @@ partial_superclass_only_test() ->
 
 partial_module_only_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Reg', some_mod, undefined, undefined, undefined),
+        ok = beamtalk_test_class_row:insert('Reg', some_mod, undefined, undefined, undefined),
         ?assertEqual({ok, some_mod}, beamtalk_class_metadata:lookup_module('Reg')),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_methods('Reg')),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_superclass('Reg'))
@@ -112,14 +112,14 @@ partial_module_only_test() ->
 %% `none` is a real root-class superclass, distinct from the `undefined` sentinel.
 superclass_none_is_not_unset_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Root', root_mod, [], none, undefined),
+        ok = beamtalk_test_class_row:insert('Root', root_mod, [], none, undefined),
         ?assertEqual({ok, none}, beamtalk_class_metadata:lookup_superclass('Root'))
     end).
 
 %% An empty selector list is a real value, distinct from `undefined`.
 empty_selectors_is_not_unset_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('NoClassMethods', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('NoClassMethods', m, [], 'Object', undefined),
         ?assertEqual({ok, m, []}, beamtalk_class_metadata:lookup_methods('NoClassMethods'))
     end).
 
@@ -127,7 +127,7 @@ empty_selectors_is_not_unset_test() ->
 %% module is an incomplete row, so it reads as not_found (keeps the spec honest).
 lookup_methods_requires_module_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('SelectorsOnly', undefined, [foo], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('SelectorsOnly', undefined, [foo], 'Object', undefined),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_methods('SelectorsOnly'))
     end).
 
@@ -139,8 +139,8 @@ lookup_methods_requires_module_test() ->
 %% not a defaulted `false`.
 lookup_is_abstract_round_trips_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Abstract1', m, [], 'Object', true),
-        ok = beamtalk_class_metadata:insert('Concrete1', m, [], 'Object', false),
+        ok = beamtalk_test_class_row:insert('Abstract1', m, [], 'Object', true),
+        ok = beamtalk_test_class_row:insert('Concrete1', m, [], 'Object', false),
         ?assertEqual({ok, true}, beamtalk_class_metadata:lookup_is_abstract('Abstract1')),
         ?assertEqual({ok, false}, beamtalk_class_metadata:lookup_is_abstract('Concrete1'))
     end).
@@ -152,15 +152,15 @@ lookup_is_abstract_round_trips_test() ->
 lookup_is_abstract_not_found_test() ->
     with_clean_table(fun() ->
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_is_abstract('NoSuchClass')),
-        ok = beamtalk_class_metadata:insert('NoAbstractField', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('NoAbstractField', m, [], 'Object', undefined),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_is_abstract('NoAbstractField'))
     end).
 
 insert_overwrites_is_abstract_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Flippy', m, [], 'Object', true),
+        ok = beamtalk_test_class_row:insert('Flippy', m, [], 'Object', true),
         ?assertEqual({ok, true}, beamtalk_class_metadata:lookup_is_abstract('Flippy')),
-        ok = beamtalk_class_metadata:insert('Flippy', m, [], 'Object', false),
+        ok = beamtalk_test_class_row:insert('Flippy', m, [], 'Object', false),
         ?assertEqual({ok, false}, beamtalk_class_metadata:lookup_is_abstract('Flippy'))
     end).
 
@@ -170,8 +170,8 @@ insert_overwrites_is_abstract_test() ->
 
 delete_removes_whole_row_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Gone', m, [], 'Object', undefined),
-        ok = beamtalk_class_metadata:delete('Gone'),
+        ok = beamtalk_test_class_row:insert('Gone', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:delete('Gone'),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Gone')),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_methods('Gone')),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_superclass('Gone'))
@@ -179,7 +179,7 @@ delete_removes_whole_row_test() ->
 
 delete_missing_is_ok_test() ->
     with_clean_table(fun() ->
-        ?assertEqual(ok, beamtalk_class_metadata:delete('NeverInserted'))
+        ?assertEqual(ok, beamtalk_test_class_row:delete('NeverInserted'))
     end).
 
 %%====================================================================
@@ -188,10 +188,10 @@ delete_missing_is_ok_test() ->
 
 match_subclasses_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
-        ok = beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
-        ok = beamtalk_class_metadata:insert('Counter', undefined, undefined, 'Actor', undefined),
-        ok = beamtalk_class_metadata:insert('Timer', undefined, undefined, 'Actor', undefined),
+        ok = beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
+        ok = beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Counter', undefined, undefined, 'Actor', undefined),
+        ok = beamtalk_test_class_row:insert('Timer', undefined, undefined, 'Actor', undefined),
         ?assertEqual(['Actor'], beamtalk_class_metadata:match_subclasses('Object')),
         ?assertEqual([], beamtalk_class_metadata:match_subclasses('Counter')),
         ?assertEqual(
@@ -209,7 +209,7 @@ match_subclasses_test() ->
 match_subclasses_reflects_insert_test() ->
     with_clean_table(fun() ->
         ?assertEqual([], beamtalk_class_metadata:match_subclasses('Object')),
-        ok = beamtalk_class_metadata:insert('Widget', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Widget', m, [], 'Object', undefined),
         ?assertEqual(['Widget'], beamtalk_class_metadata:match_subclasses('Object'))
     end).
 
@@ -219,15 +219,15 @@ match_subclasses_reflects_insert_test() ->
 match_subclasses_many_under_hot_superclass_test() ->
     with_clean_tables(fun() ->
         Names = [list_to_atom("HotSub" ++ integer_to_list(I)) || I <- lists:seq(1, 500)],
-        [ok = beamtalk_class_metadata:insert(N, m, [], 'Hot', undefined) || N <- Names],
-        [ok = beamtalk_class_metadata:insert(N, m, [], 'Hot', undefined) || N <- Names],
-        ok = beamtalk_class_metadata:insert('HotSibling', m, [], 'Hotter', undefined),
+        [ok = beamtalk_test_class_row:insert(N, m, [], 'Hot', undefined) || N <- Names],
+        [ok = beamtalk_test_class_row:insert(N, m, [], 'Hot', undefined) || N <- Names],
+        ok = beamtalk_test_class_row:insert('HotSibling', m, [], 'Hotter', undefined),
         ?assertEqual(
             lists:sort(Names), lists:sort(beamtalk_class_metadata:match_subclasses('Hot'))
         ),
         ?assertEqual(500, ets:select_count(?SUBCLASS_INDEX, [{{{'Hot', '_'}, '_'}, [], [true]}])),
         ?assertEqual(['HotSibling'], beamtalk_class_metadata:match_subclasses('Hotter')),
-        ok = beamtalk_class_metadata:insert('HotSub1', m, [], 'Hotter', undefined),
+        ok = beamtalk_test_class_row:insert('HotSub1', m, [], 'Hotter', undefined),
         ?assertEqual(
             ['HotSibling', 'HotSub1'],
             lists:sort(beamtalk_class_metadata:match_subclasses('Hotter'))
@@ -239,8 +239,8 @@ match_subclasses_many_under_hot_superclass_test() ->
 %% superclass must not duplicate the edge or disturb it.
 match_subclasses_reflects_reregister_same_superclass_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Widget', m, [], 'Object', undefined),
-        ok = beamtalk_class_metadata:merge_identity('Widget', m2, [], 'Object', true),
+        ok = beamtalk_test_class_row:insert('Widget', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:merge_identity('Widget', m2, [], 'Object', true),
         ?assertEqual(['Widget'], beamtalk_class_metadata:match_subclasses('Object')),
         %% Field update still landed.
         ?assertEqual({ok, m2}, beamtalk_class_metadata:lookup_module('Widget'))
@@ -251,13 +251,13 @@ match_subclasses_reflects_reregister_same_superclass_test() ->
 %% superclass — the core invalidation case a naive cache would get wrong.
 match_subclasses_reflects_reregister_changed_superclass_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
-        ok = beamtalk_class_metadata:insert('Value', undefined, undefined, none, undefined),
-        ok = beamtalk_class_metadata:insert('Widget', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
+        ok = beamtalk_test_class_row:insert('Value', undefined, undefined, none, undefined),
+        ok = beamtalk_test_class_row:insert('Widget', m, [], 'Object', undefined),
         ?assertEqual(['Widget'], beamtalk_class_metadata:match_subclasses('Object')),
         ?assertEqual([], beamtalk_class_metadata:match_subclasses('Value')),
 
-        ok = beamtalk_class_metadata:merge_identity('Widget', m, [], 'Value', undefined),
+        ok = beamtalk_test_class_row:merge_identity('Widget', m, [], 'Value', undefined),
 
         ?assertEqual(
             [], beamtalk_class_metadata:match_subclasses('Object')
@@ -270,9 +270,9 @@ match_subclasses_reflects_reregister_changed_superclass_test() ->
 %% must also invalidate a stale edge from the row's previous superclass.
 match_subclasses_reflects_insert_changed_superclass_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Widget', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Widget', m, [], 'Object', undefined),
         ?assertEqual(['Widget'], beamtalk_class_metadata:match_subclasses('Object')),
-        ok = beamtalk_class_metadata:insert('Widget', m, [], 'Value', undefined),
+        ok = beamtalk_test_class_row:insert('Widget', m, [], 'Value', undefined),
         ?assertEqual([], beamtalk_class_metadata:match_subclasses('Object')),
         ?assertEqual(['Widget'], beamtalk_class_metadata:match_subclasses('Value'))
     end).
@@ -281,9 +281,9 @@ match_subclasses_reflects_insert_changed_superclass_test() ->
 %% its (former) superclass so the deleted class stops appearing as a subclass.
 match_subclasses_reflects_delete_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Widget', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Widget', m, [], 'Object', undefined),
         ?assertEqual(['Widget'], beamtalk_class_metadata:match_subclasses('Object')),
-        ok = beamtalk_class_metadata:delete('Widget'),
+        ok = beamtalk_test_class_row:delete('Widget'),
         ?assertEqual([], beamtalk_class_metadata:match_subclasses('Object'))
     end).
 
@@ -295,9 +295,9 @@ match_subclasses_reflects_delete_test() ->
 %% correctness — see beamtalk_class_metadata module doc.)
 match_subclasses_survives_parent_delete_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
-        ok = beamtalk_class_metadata:insert('Widget', m, [], 'Object', undefined),
-        ok = beamtalk_class_metadata:delete('Object'),
+        ok = beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
+        ok = beamtalk_test_class_row:insert('Widget', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:delete('Object'),
         ?assertEqual(['Widget'], beamtalk_class_metadata:match_subclasses('Object'))
     end).
 
@@ -305,14 +305,14 @@ match_subclasses_survives_parent_delete_test() ->
 %% a no-op on the index too.
 match_subclasses_delete_missing_is_ok_test() ->
     with_clean_table(fun() ->
-        ?assertEqual(ok, beamtalk_class_metadata:delete('NeverRegistered')),
+        ?assertEqual(ok, beamtalk_test_class_row:delete('NeverRegistered')),
         ?assertEqual([], beamtalk_class_metadata:match_subclasses('Object'))
     end).
 
 foldl_collects_entries_with_superclass_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
-        ok = beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
+        ok = beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
         Result = beamtalk_class_metadata:foldl(fun({C, S}, Acc) -> Acc#{C => S} end, #{}),
         ?assertEqual(#{'Object' => none, 'Actor' => 'Object'}, Result)
     end).
@@ -321,8 +321,8 @@ foldl_collects_entries_with_superclass_test() ->
 %% table which only ever held rows that had a superclass written.
 foldl_skips_rows_without_superclass_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
-        ok = beamtalk_class_metadata:insert(
+        ok = beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
+        ok = beamtalk_test_class_row:insert(
             'ModuleOnly', some_mod, undefined, undefined, undefined
         ),
         Result = beamtalk_class_metadata:foldl(fun({C, S}, Acc) -> Acc#{C => S} end, #{}),
@@ -338,8 +338,8 @@ foldl_empty_returns_acc_test() ->
 %% module written, regardless of superclass.
 foldl_modules_collects_entries_with_module_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Object', bt@object, undefined, none, undefined),
-        ok = beamtalk_class_metadata:insert('Actor', bt@actor, undefined, 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Object', bt@object, undefined, none, undefined),
+        ok = beamtalk_test_class_row:insert('Actor', bt@actor, undefined, 'Object', undefined),
         Result = beamtalk_class_metadata:foldl_modules(fun({C, M}, Acc) -> Acc#{C => M} end, #{}),
         ?assertEqual(#{'Object' => bt@object, 'Actor' => bt@actor}, Result)
     end).
@@ -349,8 +349,8 @@ foldl_modules_collects_entries_with_module_test() ->
 %% coverage of the opposite field.
 foldl_modules_skips_rows_without_module_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Actor', bt@actor, undefined, 'Object', undefined),
-        ok = beamtalk_class_metadata:insert(
+        ok = beamtalk_test_class_row:insert('Actor', bt@actor, undefined, 'Object', undefined),
+        ok = beamtalk_test_class_row:insert(
             'SuperclassOnly', undefined, undefined, 'Object', undefined
         ),
         Result = beamtalk_class_metadata:foldl_modules(fun({C, M}, Acc) -> Acc#{C => M} end, #{}),
@@ -379,7 +379,7 @@ foldl_modules_when_table_absent_test() ->
 %% Default: a freshly inserted compiled-class row has the gate flag off.
 has_runtime_class_methods_defaults_false_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('CompileOnly', m, [foo], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('CompileOnly', m, [foo], 'Object', undefined),
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('CompileOnly')),
         %% Unknown class is also false (no row).
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('NeverSeen'))
@@ -388,7 +388,7 @@ has_runtime_class_methods_defaults_false_test() ->
 %% Round-trip: write a fun, set the gate flag, fetch it back.
 put_and_lookup_class_method_fun_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('Tally', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Tally', m, [], 'Object', undefined),
         Fun = fun(_CS, CV) -> CV end,
         Info = #{block => Fun, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Tally', bump, Info),
@@ -403,7 +403,7 @@ put_and_lookup_class_method_fun_test() ->
 %% never consulted). This is the compile-time-only skip guarantee.
 lookup_class_method_fun_is_gated_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('Gated', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Gated', m, [], 'Object', undefined),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         %% Write the fun directly but leave the gate flag false.
         ok = beamtalk_class_metadata:put_class_method_fun('Gated', bump, Info),
@@ -414,25 +414,25 @@ lookup_class_method_fun_is_gated_test() ->
 %% A missing selector returns error even when the gate is open.
 lookup_class_method_fun_missing_selector_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('Tally', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Tally', m, [], 'Object', undefined),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Tally', bump, Info),
         ok = beamtalk_test_class_row:set_runtime_class_methods('Tally', [bump]),
         ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('Tally', notThere))
     end).
 
-%% delete_class_method_funs/1 removes only the target class's funs.
-delete_class_method_funs_test() ->
+%% Republishing a class with no runtime funs removes only that class's funs.
+republish_without_funs_removes_only_target_class_funs_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('A', m, [], 'Object', undefined),
-        ok = beamtalk_class_metadata:insert('B', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('A', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('B', m, [], 'Object', undefined),
         InfoA = #{block => fun(_, CV) -> CV end, arity => 2},
         InfoB = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('A', f, InfoA),
         ok = beamtalk_test_class_row:set_runtime_class_methods('A', [f]),
         ok = beamtalk_class_metadata:put_class_method_fun('B', g, InfoB),
         ok = beamtalk_test_class_row:set_runtime_class_methods('B', [g]),
-        ok = beamtalk_class_metadata:delete_class_method_funs('A'),
+        ok = beamtalk_test_class_row:put_facts('A', #{runtime_funs => #{}}),
         %% A's fun is gone (flag still set, but the entry was purged).
         ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('A', f)),
         %% B is untouched.
@@ -442,11 +442,11 @@ delete_class_method_funs_test() ->
 %% delete/1 (class teardown) also purges the funs sibling table.
 delete_row_purges_funs_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('Gone', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Gone', m, [], 'Object', undefined),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Gone', f, Info),
         ok = beamtalk_test_class_row:set_runtime_class_methods('Gone', [f]),
-        ok = beamtalk_class_metadata:delete('Gone'),
+        ok = beamtalk_test_class_row:delete('Gone'),
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('Gone')),
         ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('Gone', f))
     end).
@@ -458,8 +458,8 @@ delete_row_purges_funs_test() ->
 %% merge_identity/5 updates the identity fields exactly like insert/5 would.
 merge_identity_updates_identity_fields_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('Reload', old_mod, [a], 'Object', undefined),
-        ok = beamtalk_class_metadata:merge_identity('Reload', new_mod, [a, b], 'Value', true),
+        ok = beamtalk_test_class_row:insert('Reload', old_mod, [a], 'Object', undefined),
+        ok = beamtalk_test_class_row:merge_identity('Reload', new_mod, [a, b], 'Value', true),
         ?assertEqual({ok, new_mod}, beamtalk_class_metadata:lookup_module('Reload')),
         ?assertEqual({ok, new_mod, [a, b]}, beamtalk_class_metadata:lookup_methods('Reload')),
         ?assertEqual({ok, 'Value'}, beamtalk_class_metadata:lookup_superclass('Reload')),
@@ -472,13 +472,13 @@ merge_identity_updates_identity_fields_test() ->
 %% forgot to re-seed them afterward.
 merge_identity_preserves_runtime_class_methods_gate_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('Preserved', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Preserved', m, [], 'Object', undefined),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Preserved', bump, Info),
         ok = beamtalk_test_class_row:set_runtime_class_methods('Preserved', [bump]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Preserved')),
         %% Update identity fields only — no re-seed call at all.
-        ok = beamtalk_class_metadata:merge_identity('Preserved', m2, [bump], 'Value', false),
+        ok = beamtalk_test_class_row:merge_identity('Preserved', m2, [bump], 'Value', false),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Preserved')),
         ?assertEqual(
             {ok, Info}, beamtalk_class_metadata:lookup_class_method_fun('Preserved', bump)
@@ -491,7 +491,7 @@ merge_identity_preserves_runtime_class_methods_gate_test() ->
 merge_identity_creates_row_when_absent_test() ->
     with_clean_tables(fun() ->
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Fresh')),
-        ok = beamtalk_class_metadata:merge_identity('Fresh', m, [a], 'Object', false),
+        ok = beamtalk_test_class_row:merge_identity('Fresh', m, [a], 'Object', false),
         ?assertEqual({ok, m}, beamtalk_class_metadata:lookup_module('Fresh')),
         ?assertEqual({ok, m, [a]}, beamtalk_class_metadata:lookup_methods('Fresh')),
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('Fresh')),
@@ -500,16 +500,16 @@ merge_identity_creates_row_when_absent_test() ->
         ?assertEqual(['Fresh'], beamtalk_class_metadata:match_subclasses('Object'))
     end).
 
-%% reset_runtime_class_methods/1 explicitly clears the gate without touching
-%% the other identity fields.
-reset_runtime_class_methods_clears_gate_only_test() ->
+%% Republishing a class with no runtime funs closes the gate without touching
+%% the identity fields.
+republish_without_funs_clears_gate_only_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('Reset', m, [], 'Object', true),
+        ok = beamtalk_test_class_row:insert('Reset', m, [], 'Object', true),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Reset', bump, Info),
         ok = beamtalk_test_class_row:set_runtime_class_methods('Reset', [bump]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Reset')),
-        ok = beamtalk_class_metadata:reset_runtime_class_methods('Reset'),
+        ok = beamtalk_test_class_row:put_facts('Reset', #{runtime_funs => #{}}),
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('Reset')),
         %% Other fields are untouched by the reset.
         ?assertEqual({ok, m}, beamtalk_class_metadata:lookup_module('Reset')),
@@ -517,20 +517,12 @@ reset_runtime_class_methods_clears_gate_only_test() ->
         ?assertEqual({ok, true}, beamtalk_class_metadata:lookup_is_abstract('Reset'))
     end).
 
-%% reset_runtime_class_methods/1 is a no-op when the row is absent.
-reset_runtime_class_methods_when_row_absent_test() ->
-    with_clean_tables(fun() ->
-        ?assertEqual(ok, beamtalk_class_metadata:reset_runtime_class_methods('NeverSeen'))
-    end).
-
-%% The reload sequence: purge funs, explicitly reset the gate, merge in new
-%% identity, re-seed from the new class methods — mirrors
-%% beamtalk_object_class:apply_class_info/2's actual call order.
-%% Verifies the reload path preserves runtime class methods without relying on
-%% any particular ordering between the merge and the re-seed.
+%% The reload sequence: republish with the new identity and the new runtime
+%% fun for the same selector, as apply_class_info/2 does. Verifies the reload
+%% path replaces runtime class methods.
 reload_sequence_preserves_and_replaces_runtime_class_methods_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('Live', m, [bump], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('Live', m, [bump], 'Object', undefined),
         OldInfo = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Live', bump, OldInfo),
         ok = beamtalk_test_class_row:set_runtime_class_methods('Live', [bump]),
@@ -539,23 +531,22 @@ reload_sequence_preserves_and_replaces_runtime_class_methods_test() ->
         %% Reload with a *new* runtime fun for the same selector (as
         %% seed_runtime_class_methods/2 would do from beamtalk_object_class).
         NewInfo = #{block => fun(_, CV) -> CV end, arity => 2},
-        ok = beamtalk_class_metadata:delete_class_method_funs('Live'),
-        ok = beamtalk_class_metadata:reset_runtime_class_methods('Live'),
-        ok = beamtalk_class_metadata:merge_identity('Live', m2, [bump], 'Object', false),
-        ok = beamtalk_class_metadata:put_class_method_fun('Live', bump, NewInfo),
-        ok = beamtalk_test_class_row:set_runtime_class_methods('Live', [bump]),
+        ok = beamtalk_test_class_row:put_facts('Live', #{
+            module => m2,
+            selectors => [bump],
+            is_abstract => false,
+            runtime_funs => #{bump => NewInfo}
+        }),
 
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Live')),
         ?assertEqual({ok, NewInfo}, beamtalk_class_metadata:lookup_class_method_fun('Live', bump)),
         ?assertEqual({ok, m2}, beamtalk_class_metadata:lookup_module('Live'))
     end).
 
-%% A reload with no runtime funs in the new definition correctly drops the
-%% gate (the explicit reset_runtime_class_methods/1 call does this — no
-%% seed_runtime_class_methods/2 call follows since there are no funs to seed).
+%% A reload with no runtime funs in the new definition drops the gate.
 reload_sequence_drops_gate_when_no_new_funs_test() ->
     with_clean_tables(fun() ->
-        ok = beamtalk_class_metadata:insert('WasRuntime', m, [bump], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('WasRuntime', m, [bump], 'Object', undefined),
         OldInfo = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('WasRuntime', bump, OldInfo),
         ok = beamtalk_test_class_row:set_runtime_class_methods('WasRuntime', [bump]),
@@ -563,9 +554,9 @@ reload_sequence_drops_gate_when_no_new_funs_test() ->
 
         %% Reload with a pure compiled class method (no `block` — not a
         %% runtime fun), so nothing re-seeds the gate.
-        ok = beamtalk_class_metadata:delete_class_method_funs('WasRuntime'),
-        ok = beamtalk_class_metadata:reset_runtime_class_methods('WasRuntime'),
-        ok = beamtalk_class_metadata:merge_identity('WasRuntime', m2, [bump], 'Object', false),
+        ok = beamtalk_test_class_row:put_facts('WasRuntime', #{
+            module => m2, selectors => [bump], is_abstract => false, runtime_funs => #{}
+        }),
 
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('WasRuntime')),
         ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('WasRuntime', bump)),
@@ -603,23 +594,6 @@ with_no_main_table(Fun) ->
     %% White-box: drops the metadata table to reach the table-absent branches.
     ets:delete(?TABLE),
     ets:delete_all_objects(?SUBCLASS_INDEX),
-    try
-        Fun()
-    after
-        beamtalk_test_class_row:restore_tables(Saved)
-    end.
-
-%% Helper: delete the fun table, run Fun, restore state.
-%% Used by delete_class_method_funs_when_fun_table_absent_test below.
-%% Fun must not invoke new/0 (directly or via set_runtime_class_methods/2),
-%% as that would recreate ?FUN_TABLE and defeat the test.  Tests that need
-%% pre-deletion table setup (e.g. lookup_class_method_fun_when_fun_table_absent_test)
-%% must handle the two-phase setup-then-delete inline instead.
-with_no_fun_table(Fun) ->
-    beamtalk_class_metadata:new(),
-    Saved = beamtalk_test_class_row:snapshot_tables(),
-    %% White-box: drops the class-method-fun table to reach the table-absent branches.
-    ets:delete(?FUN_TABLE),
     try
         Fun()
     after
@@ -670,7 +644,7 @@ lookup_class_method_fun_when_fun_table_absent_test() ->
     ets:delete_all_objects(?FUN_TABLE),
     try
         %% Set up a class with the gate flag enabled while both tables exist.
-        ok = beamtalk_class_metadata:insert('GateClass', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:insert('GateClass', m, [], 'Object', undefined),
         Info = #{block => fun(_, V) -> V end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('GateClass', f, Info),
         ok = beamtalk_test_class_row:set_runtime_class_methods('GateClass', [f]),
@@ -684,13 +658,6 @@ lookup_class_method_fun_when_fun_table_absent_test() ->
         beamtalk_test_class_row:restore_tables(Saved)
     end.
 
-%% delete_class_method_funs/1 returns ok when the fun table does not exist.
-%% Exercises the ets:info(?FUN_TABLE) =:= undefined branch (line ~430).
-delete_class_method_funs_when_fun_table_absent_test() ->
-    with_no_fun_table(fun() ->
-        ?assertEqual(ok, beamtalk_class_metadata:delete_class_method_funs('AnyClass'))
-    end).
-
 %%====================================================================
 %% flatten_ancestor_map/2 (ADR 0125 §2.2/§3.4) — the shared ancestor
 %% walk-and-merge primitive beamtalk_workspace_shape_store and
@@ -701,7 +668,7 @@ delete_class_method_funs_when_fun_table_absent_test() ->
 %% nothing above it to merge.
 flatten_ancestor_map_root_class_is_empty_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Root', m, [], none, undefined),
+        ok = beamtalk_test_class_row:insert('Root', m, [], none, undefined),
         Reader = fun(_) -> #{unexpected => called} end,
         ?assertEqual(#{}, beamtalk_class_metadata:flatten_ancestor_map('Root', Reader))
     end).
@@ -718,9 +685,9 @@ flatten_ancestor_map_unregistered_class_is_empty_test() ->
 %% same-key conflict.
 flatten_ancestor_map_merges_closer_ancestor_wins_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Root', m, [], none, undefined),
-        ok = beamtalk_class_metadata:insert('Mid', m, [], 'Root', undefined),
-        ok = beamtalk_class_metadata:insert('Leaf', m, [], 'Mid', undefined),
+        ok = beamtalk_test_class_row:insert('Root', m, [], none, undefined),
+        ok = beamtalk_test_class_row:insert('Mid', m, [], 'Root', undefined),
+        ok = beamtalk_test_class_row:insert('Leaf', m, [], 'Mid', undefined),
         OwnMaps = #{
             'Root' => #{a => root_a, b => root_b},
             'Mid' => #{b => mid_b, c => mid_c}
@@ -736,8 +703,8 @@ flatten_ancestor_map_merges_closer_ancestor_wins_test() ->
 %% ancestors'.
 flatten_ancestor_map_excludes_starting_class_own_map_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Root', m, [], none, undefined),
-        ok = beamtalk_class_metadata:insert('Leaf', m, [], 'Root', undefined),
+        ok = beamtalk_test_class_row:insert('Root', m, [], none, undefined),
+        ok = beamtalk_test_class_row:insert('Leaf', m, [], 'Root', undefined),
         Reader = fun
             ('Root') -> #{a => root_a};
             ('Leaf') -> #{a => leaf_a}
@@ -749,9 +716,9 @@ flatten_ancestor_map_excludes_starting_class_own_map_test() ->
 %% nothing at its level rather than failing the whole flatten.
 flatten_ancestor_map_tolerates_a_raising_reader_test() ->
     with_clean_table(fun() ->
-        ok = beamtalk_class_metadata:insert('Root', m, [], none, undefined),
-        ok = beamtalk_class_metadata:insert('Mid', m, [], 'Root', undefined),
-        ok = beamtalk_class_metadata:insert('Leaf', m, [], 'Mid', undefined),
+        ok = beamtalk_test_class_row:insert('Root', m, [], none, undefined),
+        ok = beamtalk_test_class_row:insert('Mid', m, [], 'Root', undefined),
+        ok = beamtalk_test_class_row:insert('Leaf', m, [], 'Mid', undefined),
         Reader = fun
             ('Root') -> #{a => root_a};
             ('Mid') -> error(boom)
@@ -896,7 +863,7 @@ insert_drops_only_dead_owner_funs_of_that_class_test() ->
         Ref = monitor(process, Dead),
         ?awaitMessage({'DOWN', Ref, process, Dead, _}),
         ok = beamtalk_class_metadata:put_class_method_fun('Other', keep, Info),
-        ok = beamtalk_class_metadata:insert('Bt4831', mod, [], 'Object', false),
+        ok = beamtalk_test_class_row:insert('Bt4831', mod, [], 'Object', false),
         ok = beamtalk_class_metadata:put_class_method_fun('Bt4831', fresh, Info),
         Keys = lists:sort([K || {K, _, _} <- ets:tab2list(?FUN_TABLE)]),
         ?assertEqual(

@@ -181,7 +181,7 @@ module_to_class_lookup_test_() ->
         end,
         [
             {"known and unknown modules", fun() ->
-                beamtalk_class_metadata:insert('BT4892A', bt4892_mod_a, [], 'Object', false),
+                beamtalk_test_class_row:insert('BT4892A', bt4892_mod_a, [], 'Object', false),
                 ?assertEqual(
                     {ok, 'BT4892A'}, beamtalk_class_registry:class_name_for_module(bt4892_mod_a)
                 ),
@@ -189,7 +189,7 @@ module_to_class_lookup_test_() ->
                 ?assertEqual(not_found, beamtalk_class_registry:class_name_for_module("string"))
             end},
             {"the map is served from the cache until a class write", fun() ->
-                beamtalk_class_metadata:insert('BT4892B', bt4892_mod_b, [], 'Object', false),
+                beamtalk_test_class_row:insert('BT4892B', bt4892_mod_b, [], 'Object', false),
                 Map = beamtalk_class_registry:module_to_class_map(),
                 ?assertEqual('BT4892B', maps:get(bt4892_mod_b, Map)),
                 Gen = beamtalk_class_derived_cache:generation(),
@@ -208,12 +208,12 @@ module_to_class_lookup_test_() ->
             end},
             {"insert, module change and delete are seen on the next call", fun() ->
                 beamtalk_class_derived_cache:invalidate(),
-                beamtalk_class_metadata:insert('BT4892C', bt4892_mod_c1, [], 'Object', false),
+                beamtalk_test_class_row:insert('BT4892C', bt4892_mod_c1, [], 'Object', false),
                 ?assertEqual(
                     {ok, 'BT4892C'}, beamtalk_class_registry:class_name_for_module(bt4892_mod_c1)
                 ),
                 %% A reload moving the class to another module.
-                beamtalk_class_metadata:merge_identity(
+                beamtalk_test_class_row:merge_identity(
                     'BT4892C', bt4892_mod_c2, [], 'Object', false
                 ),
                 ?assertEqual(
@@ -222,7 +222,7 @@ module_to_class_lookup_test_() ->
                 ?assertEqual(
                     {ok, 'BT4892C'}, beamtalk_class_registry:class_name_for_module(bt4892_mod_c2)
                 ),
-                beamtalk_class_metadata:delete('BT4892C'),
+                beamtalk_test_class_row:delete('BT4892C'),
                 ?assertEqual(
                     not_found, beamtalk_class_registry:class_name_for_module(bt4892_mod_c2)
                 )
@@ -239,9 +239,9 @@ inherits_from_test_() ->
             beamtalk_class_metadata:new(),
             Saved = beamtalk_test_class_row:snapshot_tables(),
             ets:delete_all_objects(beamtalk_class_metadata),
-            beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
-            beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
-            beamtalk_class_metadata:insert('Counter', undefined, undefined, 'Actor', undefined),
+            beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
+            beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
+            beamtalk_test_class_row:insert('Counter', undefined, undefined, 'Actor', undefined),
             Saved
         end,
         fun(Saved) ->
@@ -285,10 +285,10 @@ direct_subclasses_test_() ->
             %% cleared/restored in lockstep with the main table.
             ets:delete_all_objects(beamtalk_class_metadata),
             ets:delete_all_objects(beamtalk_class_subclass_index),
-            beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
-            beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
-            beamtalk_class_metadata:insert('Counter', undefined, undefined, 'Actor', undefined),
-            beamtalk_class_metadata:insert('Timer', undefined, undefined, 'Actor', undefined),
+            beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
+            beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
+            beamtalk_test_class_row:insert('Counter', undefined, undefined, 'Actor', undefined),
+            beamtalk_test_class_row:insert('Timer', undefined, undefined, 'Actor', undefined),
             Saved
         end,
         fun(Saved) ->
@@ -323,10 +323,10 @@ all_subclasses_test_() ->
             %% subclass index must be cleared/restored alongside the main table.
             ets:delete_all_objects(beamtalk_class_metadata),
             ets:delete_all_objects(beamtalk_class_subclass_index),
-            beamtalk_class_metadata:insert('Object', undefined, undefined, none, undefined),
-            beamtalk_class_metadata:insert('Actor', undefined, undefined, 'Object', undefined),
-            beamtalk_class_metadata:insert('Counter', undefined, undefined, 'Actor', undefined),
-            beamtalk_class_metadata:insert('Timer', undefined, undefined, 'Actor', undefined),
+            beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
+            beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
+            beamtalk_test_class_row:insert('Counter', undefined, undefined, 'Actor', undefined),
+            beamtalk_test_class_row:insert('Timer', undefined, undefined, 'Actor', undefined),
             Saved
         end,
         fun(Saved) ->
@@ -345,8 +345,8 @@ all_subclasses_test_() ->
                 ?assertEqual([], beamtalk_class_registry:all_subclasses('Counter'))
             end},
             {"a superclass cycle terminates, each class listed once", fun() ->
-                beamtalk_class_metadata:insert('CycA', undefined, undefined, 'CycB', undefined),
-                beamtalk_class_metadata:insert('CycB', undefined, undefined, 'CycA', undefined),
+                beamtalk_test_class_row:insert('CycA', undefined, undefined, 'CycB', undefined),
+                beamtalk_test_class_row:insert('CycB', undefined, undefined, 'CycA', undefined),
                 ?assertEqual(['CycB'], beamtalk_class_registry:all_subclasses('CycA'))
             end}
         ]}.
@@ -815,7 +815,7 @@ get_method_return_type_test_() ->
                 superclass => none,
                 method_return_types => #{getValue => 'Integer'}
             }),
-            beamtalk_class_metadata:merge_identity(
+            beamtalk_test_class_row:merge_identity(
                 'TestObject1002', undefined, undefined, none, undefined
             ),
             {ok, ParentPid} = beamtalk_object_class:start('TestParent1002', #{
@@ -823,14 +823,14 @@ get_method_return_type_test_() ->
                 method_return_types => #{name => 'String'},
                 class_method_return_types => #{'from:' => 'TestParent1002'}
             }),
-            beamtalk_class_metadata:merge_identity(
+            beamtalk_test_class_row:merge_identity(
                 'TestParent1002', undefined, undefined, 'TestObject1002', undefined
             ),
             {ok, ChildPid} = beamtalk_object_class:start('TestChild1002', #{
                 superclass => 'TestParent1002',
                 method_return_types => #{size => 'Integer'}
             }),
-            beamtalk_class_metadata:merge_identity(
+            beamtalk_test_class_row:merge_identity(
                 'TestChild1002', undefined, undefined, 'TestParent1002', undefined
             ),
             {Saved, [ObjPid, ParentPid, ChildPid]}
@@ -1389,7 +1389,7 @@ bt1982_restart_class_already_started_test_() ->
             },
             {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
             %% Record in module table so restart_class can find it.
-            beamtalk_class_metadata:insert(
+            beamtalk_test_class_row:insert(
                 ClassName, beamtalk_class_bt, undefined, undefined, undefined
             ),
             {ClassName, Pid}
@@ -1452,7 +1452,7 @@ bt1982_restart_class_recovers_dead_process_test_() ->
             %% Use start/2 (unlinked) so we can kill it without taking
             %% down the EUnit test supervisor.
             {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
-            beamtalk_class_metadata:insert(
+            beamtalk_test_class_row:insert(
                 ClassName, beamtalk_class_bt, undefined, undefined, undefined
             ),
             %% Kill the class process so restart_class can resurrect it.
@@ -1513,14 +1513,14 @@ bt1982_get_method_return_type_walks_on_process_exit_test_() ->
                 superclass => none,
                 method_return_types => #{answer => 'Integer'}
             }),
-            beamtalk_class_metadata:merge_identity(
+            beamtalk_test_class_row:merge_identity(
                 'BT1982RTParent', undefined, undefined, none, undefined
             ),
             {ok, ChildPid} = beamtalk_object_class:start('BT1982RTChild', #{
                 superclass => 'BT1982RTParent',
                 method_return_types => #{}
             }),
-            beamtalk_class_metadata:merge_identity(
+            beamtalk_test_class_row:merge_identity(
                 'BT1982RTChild', undefined, undefined, 'BT1982RTParent', undefined
             ),
             [ParentPid, ChildPid]
@@ -2611,17 +2611,20 @@ bt4808_flag_clear_rechecks_under_the_tag_lock_test() ->
 bt4808_rebuild_drops_dead_owners_leftover_entries_test() ->
     Name = 'BT4808Orphans',
     Dead = spawn(fun() ->
-        ok = beamtalk_class_metadata:insert(Name, undefined, [], 'Object', false),
+        ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
         beamtalk_class_metadata:put_class_method_fun(Name, gone, #{
             block => fun() -> ok end, arity => 0
         }),
-        beamtalk_class_metadata:put_method_records(Name, class, #{
-            gone => #{info => #{}, source => <<>>, signature => none, doc => none}
+        beamtalk_test_class_row:put_facts(Name, #{
+            method_records => #{
+                instance => #{},
+                class => #{gone => #{info => #{}, source => <<>>, signature => none, doc => none}}
+            }
         })
     end),
     beamtalk_test_wait:dead(Dead),
     ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_method_record(Name, class, gone)),
-    ok = beamtalk_class_metadata:insert(Name, undefined, [], 'Object', false),
+    ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
     ?assertEqual([], ets:match_object(beamtalk_class_method_funs, {{Name, '_'}, '_', '_'})),
     ?assertEqual(not_found, beamtalk_class_metadata:lookup_method_record(Name, class, gone)),
     true = beamtalk_class_metadata:delete_if_owner(Name, self()).
@@ -2650,7 +2653,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     New = 'BT4808RenameNew',
     Pid = bt4808_builder_class(Old, 'Object'),
     ok = beamtalk_class_monitor:unwatch(Old),
-    ok = beamtalk_class_metadata:put_process_bound_selectors(Old, [ping]),
+    ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [ping]}),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta) ->
@@ -2675,7 +2678,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
         %% The old name is free now: a class with a process-bound list takes it.
         Interloper = bt4808_builder_class(Old, 'Object'),
         ok = beamtalk_class_monitor:unwatch(Old),
-        ok = beamtalk_class_metadata:put_process_bound_selectors(Old, [make]),
+        ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [make]}),
         ?assertEqual({ok, [make]}, beamtalk_class_metadata:lookup_process_bound_selectors(Old)),
         Parked ! bt4808_go,
         ?awaitMessage({bt4808_renamed, Result}),
@@ -2713,7 +2716,7 @@ bt4794_delete_if_owner_only_deletes_matching_owner_test() ->
             stop -> ok
         end
     end),
-    ok = beamtalk_class_metadata:insert(Name, undefined, [], 'Object', false),
+    ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
     {ok, Owner} = beamtalk_class_metadata:lookup_owner(Name),
     ?assertEqual(self(), Owner),
     ?assertNot(beamtalk_class_metadata:delete_if_owner(Name, Other)),

@@ -155,16 +155,16 @@ unrelated_subscriber_no_walk_test_() ->
                 {'ActorSpawned', #{actorClass => 'Counter'}},
                 {'ActorStopped', #{actorClass => 'Counter', reason => normal}}
             ],
-            beamtalk_class_metadata:insert('Announcement', undefined, undefined, none, undefined),
+            beamtalk_test_class_row:insert('Announcement', undefined, undefined, none, undefined),
             lists:foreach(
                 fun({C, _}) ->
-                    beamtalk_class_metadata:insert(
+                    beamtalk_test_class_row:insert(
                         C, undefined, undefined, 'Announcement', undefined
                     )
                 end,
                 Events
             ),
-            beamtalk_class_metadata:insert(
+            beamtalk_test_class_row:insert(
                 'ClassLoaded', undefined, undefined, 'Announcement', undefined
             ),
             _Monitor = subscribe_self('ClassLoaded'),
@@ -182,7 +182,7 @@ unrelated_subscriber_no_walk_test_() ->
                 lists:foreach(
                     fun(C) ->
                         try
-                            beamtalk_class_metadata:delete(C)
+                            beamtalk_test_class_row:delete(C)
                         catch
                             _:_ -> ok
                         end
@@ -202,11 +202,11 @@ exact_and_announcement_subscribers_still_receive_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         ?_test(begin
             beamtalk_class_metadata:new(),
-            beamtalk_class_metadata:insert('Announcement', undefined, undefined, none, undefined),
-            beamtalk_class_metadata:insert(
+            beamtalk_test_class_row:insert('Announcement', undefined, undefined, none, undefined),
+            beamtalk_test_class_row:insert(
                 'ActorSpawned', undefined, undefined, 'Announcement', undefined
             ),
-            beamtalk_class_metadata:insert(
+            beamtalk_test_class_row:insert(
                 'ClassLoaded', undefined, undefined, 'Announcement', undefined
             ),
             try
@@ -220,7 +220,7 @@ exact_and_announcement_subscribers_still_receive_test_() ->
                 lists:foreach(
                     fun(C) ->
                         try
-                            beamtalk_class_metadata:delete(C)
+                            beamtalk_test_class_row:delete(C)
                         catch
                             _:_ -> ok
                         end
@@ -312,7 +312,7 @@ class_removed_not_fired_on_callback_crash_test_() ->
                             _:_ -> ok
                         end
                 end,
-                beamtalk_class_metadata:delete(Name),
+                beamtalk_test_class_row:delete(Name),
                 beamtalk_class_registry:forget_class_pids(Pid, Name)
             end
         end)
@@ -334,8 +334,8 @@ system_events_reach_exact_and_superclass_subscribers_test_() ->
 
 check_exact_and_super(EventClass, Fields) ->
     clear_subscriptions(),
-    beamtalk_class_metadata:insert('Announcement', undefined, undefined, none, undefined),
-    beamtalk_class_metadata:insert(EventClass, undefined, undefined, 'Announcement', undefined),
+    beamtalk_test_class_row:insert('Announcement', undefined, undefined, none, undefined),
+    beamtalk_test_class_row:insert(EventClass, undefined, undefined, 'Announcement', undefined),
     Collector = self(),
     {ok, _} = beamtalk_announcements:subscribe(
         EventClass, self(), fun(E) -> Collector ! {exact, E} end, false

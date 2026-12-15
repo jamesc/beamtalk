@@ -255,14 +255,14 @@ install_meta_stub(ShapeVersion, Migrations) ->
     {ok, OrigModule, Selectors} = beamtalk_class_metadata:lookup_methods('ShapeChainCart'),
     {ok, Superclass} = beamtalk_class_metadata:lookup_superclass('ShapeChainCart'),
     {ok, IsAbstract} = beamtalk_class_metadata:lookup_is_abstract('ShapeChainCart'),
-    ok = beamtalk_class_metadata:merge_identity(
+    ok = beamtalk_test_class_row:merge_identity(
         'ShapeChainCart', StubMod, Selectors, Superclass, IsAbstract
     ),
     {OrigModule, Selectors, Superclass, IsAbstract}.
 
 -doc "Runs ON the peer node — reverts install_meta_stub/2's class-registry row swap and purges the stub module.".
 restore_meta_stub({OrigModule, Selectors, Superclass, IsAbstract}) ->
-    beamtalk_class_metadata:merge_identity(
+    beamtalk_test_class_row:merge_identity(
         'ShapeChainCart', OrigModule, Selectors, Superclass, IsAbstract
     ),
     StubMod = bt_3601_shape_chain_cart_meta_stub,

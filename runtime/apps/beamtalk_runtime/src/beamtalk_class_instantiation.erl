@@ -429,8 +429,8 @@ under `{declared_fields, Class}` (BT-4281): every `new:`/`spawnWith:` with
 a map used to re-walk the chain. Only a completed walk (`{ok, Fields}`) is
 cached; the `not_found` fallback depends on `BaseState`, so it is
 recomputed every time. Every input of the walk is written by a path that
-invalidates the cache — `module`/`superclass` by `insert/5` and
-`merge_identity/5` (load, hot reload, redefinition), `instance_variables`
+invalidates the cache — `module`/`superclass` by `publish/3`
+(load, hot reload, redefinition), `instance_variables`
 by `publish/3` and `publish_update/2` — so a reload is seen on the next call. A level's
 compiled `__beamtalk_meta/0` is read only when it has published no
 instance variables: during a reload's `-on_load` the old code is still
@@ -831,9 +831,8 @@ too; a class with no metadata row is not (`nocache`), so a later registration
 is seen at once.
 
 Every input is a `beamtalk_class_metadata` write that already invalidates the
-derived cache (module and superclass by `publish/3`, `insert/5`,
-`merge_identity/5` and `delete/1`; a runtime fun by `publish_update/2`; the
-user-`new` facts by `put_defines_user_class_new0/2`), so a hot reload,
+derived cache (module, superclass and the user-`new` facts by `publish/3`, removal by
+`delete_if_owner/2`; a runtime fun by `publish_update/2`), so a hot reload,
 redefinition, removal or newly installed constructor flips the verdict on the
 next call. Facts the generation does not track (whether `Module` is loaded and
 exports `new/0,1`) are re-checked by `plain_new/2` on every call.

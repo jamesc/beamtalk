@@ -34,6 +34,10 @@ through the whole-row writer the old `put_class_method` ended in).
 """.
 
 -export([
+    insert/5,
+    merge_identity/5,
+    delete/1,
+    put_facts/2,
     put_reflection/2,
     put_flags/2,
     put_class_doc/2,
@@ -53,6 +57,163 @@ through the whole-row writer the old `put_class_method` ended in).
 ]).
 
 -define(FUN_TABLE, beamtalk_class_method_funs).
+
+%% `insert/5` leaves facts unset (`undefined`) on purpose, which the production
+%% `publish_facts()` type does not allow: a class process always publishes them all.
+-dialyzer({nowarn_function, insert/5}).
+
+-doc """
+Create the metadata row of `Name` through `beamtalk_class_metadata:publish/3`
+(mode `create`), owned by the calling process, as a class process's `init/1`
+does. `module`, `selectors`, `superclass` and `is_abstract` are the four
+identity facts a test names; every other published fact is left unset
+(`undefined`, or the empty default), so a test that exercises one fact in
+isolation sees no other. `undefined` for an identity fact leaves it unset.
+""".
+-spec insert(
+    atom(), module() | undefined, [atom()] | undefined, atom() | undefined, boolean() | undefined
+) ->
+    ok.
+insert(Name, Module, Selectors, Superclass, IsAbstract) ->
+    beamtalk_class_metadata:publish(Name, create, #{
+        module => Module,
+        selectors => Selectors,
+        superclass => Superclass,
+        is_abstract => IsAbstract,
+        instance_methods => undefined,
+        instance_variables => undefined,
+        method_return_types => undefined,
+        class_method_return_types => undefined,
+        is_sealed => undefined,
+        is_typed => undefined,
+        is_internal => undefined,
+        shape_version => undefined,
+        direct_constructors => [],
+        defines_user_class_new1 => undefined,
+        defines_user_class_new0 => undefined,
+        process_bound_selectors => undefined,
+        constant_class_methods => #{},
+        caller_safe_primitives => #{},
+        doc => undefined,
+        field_defaults => #{},
+        method_records => #{instance => #{}, class => #{}},
+        runtime_funs => #{}
+    }).
+
+-doc """
+Replace the four identity facts of an **existing** row (a reload that moves a
+class to another module or superclass), keeping every other fact and the
+installed runtime funs. A missing row is created with `insert/5`.
+""".
+-spec merge_identity(
+    atom(), module() | undefined, [atom()] | undefined, atom() | undefined, boolean() | undefined
+) ->
+    ok.
+merge_identity(Name, Module, Selectors, Superclass, IsAbstract) ->
+    case beamtalk_class_metadata:snapshot(Name) of
+        not_found ->
+            insert(Name, Module, Selectors, Superclass, IsAbstract);
+        {ok, _} ->
+            put_facts(Name, #{
+                module => Module,
+                selectors => Selectors,
+                superclass => Superclass,
+                is_abstract => IsAbstract
+            })
+    end.
+
+-doc """
+Republish `Name`'s row (`beamtalk_class_metadata:publish/3`, mode `reload`)
+with `Changes` over its current facts. `Changes` may name any key of
+`beamtalk_class_metadata:publish_facts()`; `method_records` and `runtime_funs`
+default to what the tables hold now, so `runtime_funs => #{}` drops every fun of
+the class and closes the gate. A missing row is a no-op.
+""".
+-spec put_facts(atom(), map()) -> ok.
+put_facts(Name, Changes) ->
+    beamtalk_class_metadata:new(),
+    case beamtalk_class_metadata:snapshot(Name) of
+        not_found ->
+            ok;
+        {ok, Row} ->
+            Current = maps:with(
+                [
+                    module,
+                    selectors,
+                    superclass,
+                    is_abstract,
+                    instance_methods,
+                    instance_variables,
+                    method_return_types,
+                    class_method_return_types,
+                    is_sealed,
+                    is_typed,
+                    is_internal,
+                    shape_version,
+                    direct_constructors,
+                    defines_user_class_new1,
+                    defines_user_class_new0,
+                    process_bound_selectors,
+                    constant_class_methods,
+                    caller_safe_primitives,
+                    doc,
+                    field_defaults
+                ],
+                Row
+            ),
+            beamtalk_class_metadata:publish(
+                Name,
+                reload,
+                maps:merge(
+                    Current#{
+                        method_records => #{
+                            instance => beamtalk_class_metadata:lookup_method_records(
+                                Name, instance
+                            ),
+                            class => beamtalk_class_metadata:lookup_method_records(Name, class)
+                        },
+                        runtime_funs => funs(Name)
+                    },
+                    Changes
+                )
+            )
+    end.
+
+-doc """
+Remove `Name`'s row and everything hung off it, whoever wrote it: the row by its
+owner, then the funs, method records and subclass edge each other writer stamped
+(`beamtalk_class_metadata:delete_if_owner/2`, once per owner). Safe if the row,
+or the table, does not exist.
+""".
+-spec delete(atom()) -> ok.
+delete(Name) ->
+    beamtalk_class_metadata:new(),
+    RowOwners =
+        case beamtalk_class_metadata:lookup_owner(Name) of
+            {ok, Owner} -> [Owner];
+            not_found -> []
+        end,
+    %% The row's owner first: a row naming another owner is left alone.
+    Others =
+        lists:usort(
+            [
+                self()
+                | stamped_owners(?FUN_TABLE, {{Name, '_'}, '_', '$1'}) ++
+                    stamped_owners(beamtalk_class_method_records, {{Name, '_', '_'}, '_', '$1'}) ++
+                    stamped_owners(beamtalk_class_subclass_index, {{'_', Name}, '$1'})
+            ]
+        ),
+    lists:foreach(
+        fun(Owner) -> beamtalk_class_metadata:delete_if_owner(Name, Owner) end,
+        RowOwners ++ (Others -- RowOwners)
+    ).
+
+stamped_owners(Table, Pattern) ->
+    try
+        [Owner || [Owner] <- ets:match(Table, Pattern), is_pid(Owner)]
+    catch
+        error:badarg -> []
+    end.
 
 -doc """
 Save the class-metadata tables (rows, class-method funs, subclass index) so a

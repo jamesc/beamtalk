@@ -91,7 +91,7 @@ call_class_method_direct_ancestor_without_module_raises_test() ->
     ParentName = 'BtCallTestNoModParent',
     %% Insert the child with a known superclass, but do NOT insert the parent:
     %% lookup_module(ParentName) will return not_found.
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         ClassName, nonexistent_child_mod_bt5099, [], ParentName, undefined
     ),
     try
@@ -104,7 +104,7 @@ call_class_method_direct_ancestor_without_module_raises_test() ->
             )
         )
     after
-        beamtalk_class_metadata:delete(ClassName)
+        beamtalk_test_class_row:delete(ClassName)
     end.
 
 %%====================================================================
@@ -122,10 +122,10 @@ call_class_method_direct_finds_and_calls_ancestor_method_test() ->
     ChildName = 'BtCallTestAncestor',
     ParentName = 'BtCallTestAncestorParent',
     %% Parent is registered with this test module, which exports class_ancestor_method_bt5099/1.
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         ChildName, nonexistent_child_mod2_bt5099, [], ParentName, undefined
     ),
-    beamtalk_class_metadata:insert(ParentName, ?MODULE, [], undefined, undefined),
+    beamtalk_test_class_row:insert(ParentName, ?MODULE, [], undefined, undefined),
     try
         ChildTag = beamtalk_class_registry:class_object_tag(ChildName),
         ClassSelf = beamtalk_class_object:new(ChildName, self()),
@@ -134,8 +134,8 @@ call_class_method_direct_finds_and_calls_ancestor_method_test() ->
         ),
         ?assertMatch({ok, ancestor_called, _}, Result)
     after
-        beamtalk_class_metadata:delete(ChildName),
-        beamtalk_class_metadata:delete(ParentName)
+        beamtalk_test_class_row:delete(ChildName),
+        beamtalk_test_class_row:delete(ParentName)
     end.
 
 %%====================================================================
@@ -151,10 +151,10 @@ call_class_method_direct_ancestor_module_lacks_method_continues_test() ->
     %% Insert the child with MidName as superclass.  MidName's module is a
     %% nonexistent atom, so function_exported returns false → recurse.
     %% MidName has no superclass → lookup_superclass returns not_found → error.
-    beamtalk_class_metadata:insert(
+    beamtalk_test_class_row:insert(
         ChildName, nonexistent_child_mod3_bt5099, [], MidName, undefined
     ),
-    beamtalk_class_metadata:insert(MidName, nonexistent_mid_mod_bt5099, [], undefined, undefined),
+    beamtalk_test_class_row:insert(MidName, nonexistent_mid_mod_bt5099, [], undefined, undefined),
     try
         ChildTag = beamtalk_class_registry:class_object_tag(ChildName),
         ClassSelf = beamtalk_class_object:new(ChildName, self()),
@@ -165,8 +165,8 @@ call_class_method_direct_ancestor_module_lacks_method_continues_test() ->
             )
         )
     after
-        beamtalk_class_metadata:delete(ChildName),
-        beamtalk_class_metadata:delete(MidName)
+        beamtalk_test_class_row:delete(ChildName),
+        beamtalk_test_class_row:delete(MidName)
     end.
 
 %%====================================================================
@@ -179,8 +179,8 @@ call_class_method_direct_ancestor_module_lacks_method_continues_test() ->
 call_class_method_direct_deep_hierarchy_hits_depth_limit_test() ->
     CycleA = 'BtCallTestCycleA',
     CycleB = 'BtCallTestCycleB',
-    beamtalk_class_metadata:insert(CycleA, nonexistent_cycle_mod_a_bt5099, [], CycleB, undefined),
-    beamtalk_class_metadata:insert(CycleB, nonexistent_cycle_mod_b_bt5099, [], CycleA, undefined),
+    beamtalk_test_class_row:insert(CycleA, nonexistent_cycle_mod_a_bt5099, [], CycleB, undefined),
+    beamtalk_test_class_row:insert(CycleB, nonexistent_cycle_mod_b_bt5099, [], CycleA, undefined),
     try
         ATag = beamtalk_class_registry:class_object_tag(CycleA),
         ClassSelf = beamtalk_class_object:new(CycleA, self()),
@@ -191,6 +191,6 @@ call_class_method_direct_deep_hierarchy_hits_depth_limit_test() ->
             )
         )
     after
-        beamtalk_class_metadata:delete(CycleA),
-        beamtalk_class_metadata:delete(CycleB)
+        beamtalk_test_class_row:delete(CycleA),
+        beamtalk_test_class_row:delete(CycleB)
     end.
