@@ -474,56 +474,6 @@ fn universe(h: &ClassHierarchy) -> Vec<(String, u8)> {
         .collect()
 }
 
-// ── feature tags (the grouping key) ─────────────────────────────────────────
-
-fn features(text: &str, ty: &InferredType, h: &ClassHierarchy) -> String {
-    let mut tags = Vec::new();
-    let top = crate::semantic_analysis::string_utils::union_members(text).len() > 1;
-    match ty {
-        InferredType::Union { .. } => tags.push("union"),
-        InferredType::Dynamic(_) => tags.push("dynamic"),
-        InferredType::Never => tags.push("never"),
-        InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => tags.push("metatype"),
-        InferredType::Shape { .. } => tags.push("shape"),
-        InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } => {
-            if is_singleton(class_name) {
-                tags.push("singleton");
-            } else if is_type_var_placeholder(class_name, h) {
-                tags.push("typevar");
-            } else if h.is_protocol_class(class_name) {
-                tags.push("protocol");
-            } else if !h.has_class(class_name) {
-                tags.push("unknown-class");
-            } else if matches!(class_name.as_str(), "UndefinedObject") {
-                tags.push("nil");
-            } else if class_name == "Class" {
-                tags.push("Class");
-            } else if type_args.is_empty() {
-                tags.push("class");
-            }
-            if !type_args.is_empty() {
-                tags.push("generic");
-            }
-        }
-        _ => tags.push("other"),
-    }
-    if top && !tags.contains(&"union") {
-        tags.push("union-text-not-union-type"); // normalisation collapsed it
-    }
-    if !top && matches!(ty, InferredType::Union { .. }) {
-        tags.push("union-type-not-union-text");
-    }
-    if matches!(ty, InferredType::Union { members, .. } if members.iter().any(|m| matches!(m, InferredType::Known{class_name,..} if class_name=="UndefinedObject")))
-    {
-        tags.push("has-nil");
-    }
-    tags.join("+")
-}
-
 /// The cause bucket of one disagreeing pair: the first rule below that
 /// applies. Ordered from "callers never send this pair to the string rule"
 /// (shapes, metatypes) through the representation-borne causes to a plain pair.
@@ -562,8 +512,10 @@ fn cause(
     if ["nil", "true", "false"]
         .iter()
         .any(|k| word(a, k) || word(e, k))
+        || a == "Nil"
+        || e == "Nil"
     {
-        return "D4 lowercase keyword `nil`/`true`/`false` (only `Nil` is aliased by the string rule)";
+        return "D4 `nil`/`true`/`false`, bare `Nil` (only `is_type_compatible` aliases `Nil`, and only that spelling)";
     }
     let tv = |t: &InferredType| matches!(t, InferredType::Known { class_name, .. } if is_type_var_placeholder(class_name, h));
     if any_member(at, &tv) || any_member(et, &tv) {
@@ -665,12 +617,8 @@ fn bt6064_string_vs_structured_differential() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(usize::MAX);
     let texts: Vec<String> = texts.into_iter().take(cap).collect();
+    let origins: Vec<u8> = origins.into_iter().take(texts.len()).collect();
     let structured: Vec<InferredType> = texts.iter().map(|t| to_structured(t, &h)).collect();
-    let feats: Vec<String> = texts
-        .iter()
-        .zip(&structured)
-        .map(|(t, s)| features(t, s, &h))
-        .collect();
     let registry = ProtocolRegistry::new();
 
     let mut pairs = 0usize;
@@ -708,7 +656,6 @@ fn bt6064_string_vs_structured_differential() {
                         string_says,
                         structured_says
                     );
-                    let _ = (&feats[i], &feats[j]);
                     record(
                         &mut entry.1,
                         key,
@@ -760,11 +707,6 @@ fn bt6064_string_vs_structured_differential() {
 }
 
 // ── cost: parse-at-boundary vs today ────────────────────────────────────────
-
-thread_local! {
-    static PARSE_CACHE: std::cell::RefCell<std::collections::HashMap<String, InferredType>> =
-        std::cell::RefCell::default();
-}
 
 fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -834,7 +776,6 @@ fn bt6064_cost_per_decision() {
         median(parsed_once_ns.clone()),
         spread(&parsed_once_ns)
     );
-    let _ = &PARSE_CACHE;
 }
 
 /// Macro benchmark: analysis time of the whole corpus. With the
@@ -869,7 +810,7 @@ fn bt6064_cost_corpus_analysis() {
     );
 }
 
-/// Explains pairs by hand: `BT6064_PAIRS='Integer => Number; Foo | Nil => Foo'`
+/// Explains pairs by hand: `BT6064_PAIRS='Integer =>> Number; Foo | Nil =>> Foo'`
 /// prints, for each, both sides' resolved structured type and the answer of
 /// every string rule and of the reference.
 #[test]
