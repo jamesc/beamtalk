@@ -122,7 +122,7 @@ pid (already node-qualified natively by BEAM) all pass through unchanged.
 
 The single leaf both cross-node actor-ref paths route through (AGENTS.md
 "No duplicate implementations"): `beamtalk_wire`'s generic term walk
-(`encode_beamtalk_object/2`, for an actor ref the walk meets directly) and
+(`encode_beamtalk_object/1`, for an actor ref the walk meets directly) and
 `beamtalk_shape_migration`'s `sendable_ref`-tier field packing (for an
 Actor-typed field inside a `Value` instance) both call this instead of
 each carrying their own copy of the rewrite.

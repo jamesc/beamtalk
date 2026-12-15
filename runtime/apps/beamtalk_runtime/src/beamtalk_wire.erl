@@ -139,21 +139,6 @@ localise_class_object({Tag, Name, Pid}) when
         ?BT_CLASS_OBJECT_TAG -> decode_class_ref(Name);
         ?BT_METACLASS_OBJECT_TAG -> decode_metaclass_ref(Name)
     end;
-localise_class_object(#beamtalk_object{class = Class, pid = Pid} = Obj) when
-    is_pid(Pid), node(Pid) =/= node()
-->
-    %% An older peer's class or metaclass object (ADR 0158 D2: legacy shapes are
-    %% accepted, never sent).
-    case beamtalk_class_object:from_legacy(Obj) of
-        Obj when Class =:= 'Metaclass' ->
-            %% A legacy metaclass object names its class only through the peer's
-            %% pid, and asking the peer is exactly what must not happen.
-            {error, unnamed_metaclass_error(Pid)};
-        Obj ->
-            {ok, Obj};
-        Current ->
-            localise_class_object(Current)
-    end;
 localise_class_object(Term) ->
     {ok, Term}.
 
@@ -225,8 +210,8 @@ encode_term(Term, Path, Depth) when ?IS_NLR(Term) ->
     encode_nlr(Term, Path, Depth);
 encode_term(Obj, _Path, _Depth) when ?IS_CLASS_OBJECT(Obj); ?IS_METACLASS_OBJECT(Obj) ->
     encode_class_object(Obj);
-encode_term(#beamtalk_object{} = Obj, Path, _Depth) ->
-    encode_beamtalk_object(Obj, Path);
+encode_term(#beamtalk_object{} = Obj, _Path, _Depth) ->
+    encode_beamtalk_object(Obj);
 encode_term(#beamtalk_error{} = Err, _Path, _Depth) ->
     %% Exception / #beamtalk_error{} — a raw term (runtime-owned shape,
     %% BT-3528), not walked element-by-element.
@@ -356,7 +341,7 @@ encode_classified_instance(Class, Map, Path, _Depth) ->
         sendable_ref ->
             %% Defensive: actor state never reaches the wire walk as a
             %% tagged map (actor references are #beamtalk_object{} records,
-            %% handled by encode_beamtalk_object/2) — but if it ever did,
+            %% handled by encode_beamtalk_object/1) — but if it ever did,
             %% §5.4's "pids are fine on the wire" applies here too.
             {ok, Map};
         passthrough ->
@@ -383,18 +368,9 @@ encode_class_object({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
     %% Metaclass object: the same, as a metaclass reference (ADR 0158 D2).
     {ok, {?BT_METACLASS_REF_TAG, Name}}.
 
--spec encode_beamtalk_object(#beamtalk_object{}, [term()]) ->
-    {ok, term()}.
-encode_beamtalk_object(#beamtalk_object{pid = Pid} = Obj, Path) ->
-    case beamtalk_class_object:from_legacy(Obj) of
-        Obj ->
-            {ok, Obj#beamtalk_object{pid = encode_actor_pid(Pid)}};
-        ClassObj ->
-            %% A pre-BT-5939 class or metaclass object (ADR 0158 D2): sent as the
-            %% current by-name reference, never as the actor-shaped legacy tuple.
-            _ = Path,
-            encode_class_object(ClassObj)
-    end.
+-spec encode_beamtalk_object(#beamtalk_object{}) -> {ok, term()}.
+encode_beamtalk_object(#beamtalk_object{pid = Pid} = Obj) ->
+    {ok, Obj#beamtalk_object{pid = encode_actor_pid(Pid)}}.
 
 -spec encode_actor_pid(
     pid() | {registered, atom()} | {registered, atom(), node()} | {global, atom()}
@@ -450,9 +426,8 @@ decode_term({?BT_METACLASS_REF_TAG, ClassName}, _Path, _Depth) when is_atom(Clas
 decode_term(Term, Path, Depth) when ?IS_NLR(Term) ->
     decode_nlr(Term, Path, Depth);
 decode_term(#beamtalk_object{} = Obj, _Path, _Depth) ->
-    %% An older peer's raw class or metaclass object is accepted as it arrived
-    %% (ADR 0158 D2); a send to it is resolved at send time
-    %% (`beamtalk_message_dispatch:localise_receiver/2`).
+    %% An actor reference is accepted as it arrived; the pre-BT-5939 class and
+    %% metaclass spellings are not special any more (ADR 0158 D2).
     {ok, Obj};
 decode_term(#beamtalk_error{} = Err, _Path, _Depth) ->
     {ok, Err};
@@ -575,19 +550,6 @@ decode_metaclass_ref(ClassName) ->
         {ok, ClassObj} -> {ok, beamtalk_class_object:to_meta(ClassObj)};
         {error, _} = Err -> Err
     end.
-
--spec unnamed_metaclass_error(pid()) -> #beamtalk_error{}.
-unnamed_metaclass_error(Pid) ->
-    beamtalk_error:with_hint(
-        beamtalk_error:new(class_not_found, 'Metaclass'),
-        unicode:characters_to_binary(
-            io_lib:format(
-                "a metaclass object from ~p (a node on a release that sends metaclass "
-                "objects by pid) cannot be resolved by name on this node",
-                [node(Pid)]
-            )
-        )
-    ).
 
 -spec decode_nlr(tuple(), [term()], non_neg_integer()) ->
     {ok, tuple()} | {error, #beamtalk_error{}}.

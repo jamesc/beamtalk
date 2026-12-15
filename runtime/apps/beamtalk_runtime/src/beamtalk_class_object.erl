@@ -16,16 +16,6 @@ what the value is, so nothing reads a name suffix to tell a class from an actor.
 `Name` is the class's own name (`'Counter'`, for both `Counter` and
 `Counter class`); the pid is the per-class process, kept until that process
 goes (ADR 0158 D3).
-
-## Legacy shapes
-
-Releases before BT-5939 spelled a class object `{beamtalk_object, 'Foo class',
-Mod, Pid}` and a metaclass object `{beamtalk_object, 'Metaclass',
-beamtalk_metaclass_bt, Pid}`. An older peer's raw-term traffic (FFI, `erpc`
-results, raw messages) still carries them, so `from_legacy/1` accepts them for at
-least one release (ADR 0158 D2, "accept old, send new"). Nothing here ever
-*emits* a legacy shape. `from_legacy/1` is the only function that reads the old
-convention.
 """.
 
 -include("beamtalk.hrl").
@@ -41,9 +31,7 @@ convention.
     with_pid/2,
     module/1,
     to_meta/1,
-    to_class/1,
-    from_legacy/1,
-    legacy_shape/1
+    to_class/1
 ]).
 
 -export_type([class_object/0, metaclass_object/0, t/0]).
@@ -114,56 +102,3 @@ to_meta({?BT_METACLASS_OBJECT_TAG, _Name, _Pid} = Meta) -> Meta.
 -spec to_class(class_object() | metaclass_object()) -> class_object().
 to_class({?BT_METACLASS_OBJECT_TAG, Name, Pid}) -> {?BT_CLASS_OBJECT_TAG, Name, Pid};
 to_class({?BT_CLASS_OBJECT_TAG, _Name, _Pid} = Class) -> Class.
-
--doc """
-Normalise a pre-BT-5939 class or metaclass object to the current shape; any
-other term, including a current-shape class object, is returned unchanged.
-
-The only reader of the old suffix convention. A legacy metaclass object
-(`'Metaclass'`) names its class only through its pid, so it is named from the
-class row when the pid is local, and left as it is when the pid is a peer's (the
-name cannot be asked of a peer's class process).
-""".
--spec from_legacy(term()) -> term().
-from_legacy(#beamtalk_object{class = 'Metaclass', pid = Pid} = Legacy) when is_pid(Pid) ->
-    case node(Pid) =:= node() of
-        true ->
-            case beamtalk_class_registry:class_name_for_pid(Pid) of
-                {ok, Name} -> new_meta(Name, Pid);
-                not_found -> Legacy
-            end;
-        false ->
-            Legacy
-    end;
-from_legacy(#beamtalk_object{class = Tag, pid = Pid} = Legacy) when is_atom(Tag), is_pid(Pid) ->
-    case legacy_base_name(Tag) of
-        {ok, Name} -> new(Name, Pid);
-        error -> Legacy
-    end;
-from_legacy(Term) ->
-    Term.
-
--doc """
-The pre-BT-5939 spelling of a current class or metaclass object. Nothing sends
-it (we emit the new shape only); it exists so a test can build the legacy shapes
-`from_legacy/1` must accept.
-""".
--spec legacy_shape(class_object() | metaclass_object()) -> #beamtalk_object{}.
-legacy_shape({?BT_CLASS_OBJECT_TAG, Name, Pid}) ->
-    #beamtalk_object{
-        class = list_to_atom(atom_to_list(Name) ++ " class"),
-        class_mod = undefined,
-        pid = Pid
-    };
-legacy_shape({?BT_METACLASS_OBJECT_TAG, _Name, Pid}) ->
-    #beamtalk_object{class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = Pid}.
-
--spec legacy_base_name(atom()) -> {ok, atom()} | error.
-legacy_base_name(Tag) ->
-    Bin = atom_to_binary(Tag, utf8),
-    Size = byte_size(Bin) - 6,
-    case Size > 0 andalso binary:part(Bin, Size, 6) =:= <<" class">> of
-        % elp:fixme W0023 intentional atom creation, one per legacy class tag
-        true -> {ok, binary_to_atom(binary:part(Bin, 0, Size), utf8)};
-        false -> error
-    end.

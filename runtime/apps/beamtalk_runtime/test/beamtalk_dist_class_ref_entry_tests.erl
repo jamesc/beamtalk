@@ -113,11 +113,7 @@ class_ref_entry_test_() ->
                 end},
                 {"metaclass send: a nested peer metaclass runs on this node's class", fun() ->
                     with_classes(PeerNode, fun nested_peer_metaclass_send_is_local/3)
-                end},
-                {"mixed version: an older peer's raw class and metaclass shapes still classify",
-                    fun() ->
-                        with_classes(PeerNode, fun legacy_peer_shapes_are_accepted/3)
-                    end}
+                end}
             ]
         end}}.
 
@@ -466,29 +462,5 @@ nested_peer_metaclass_send_is_local(Name, LocalPid, PeerPid) ->
         ?assertEqual(
             beamtalk_message_dispatch:send(LocalMeta, class, []),
             beamtalk_message_dispatch:send(PeerRef, class, [])
-        )
-    end).
-
-%% ADR 0158 D2: an older peer's raw-term traffic keeps its legacy shapes
-%% (`{beamtalk_object, 'Foo class', Mod, Pid}` and the `'Metaclass'`-tagged tuple).
-%% They classify and are accepted; a legacy class object is this node's class by
-%% name, and a legacy metaclass (which names its class only by the peer's pid)
-%% is refused with `class_not_found` rather than sent to the peer.
-legacy_peer_shapes_are_accepted(Name, LocalPid, PeerPid) ->
-    LegacyClass = beamtalk_class_object:legacy_shape(peer_class_object(Name, PeerPid)),
-    LegacyMeta = beamtalk_class_object:legacy_shape(peer_metaclass_object(Name, PeerPid)),
-    ?assertEqual({class, PeerPid}, beamtalk_message_dispatch:classify_receiver(LegacyClass)),
-    ?assertEqual(metaclass, beamtalk_message_dispatch:classify_receiver(LegacyMeta)),
-    with_peer_suspended(PeerPid, fun() ->
-        assert_local_class(
-            Name,
-            LocalPid,
-            beamtalk_message_dispatch:send(LegacyClass, testClassSelf, [], ?SEND_TIMEOUT_MS)
-        ),
-        ?assertBtError(
-            class_not_found,
-            'Metaclass',
-            name,
-            beamtalk_message_dispatch:send(LegacyMeta, name, [])
         )
     end).
