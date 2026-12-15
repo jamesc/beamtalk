@@ -336,10 +336,8 @@ actors (Ref: `pid()` or `{registered, Name}`, ADR 0079; `ClassName` is the
 `#beamtalk_object.class` field, already at hand here). `{dead, ClassName}` covers
 an invalid PID slot.
 
-An actor-shaped tuple whose pid is on another node can be an older peer's class
-or metaclass object (ADR 0158 D2: legacy shapes are accepted, never sent);
-`classify_remote_actor/2` normalises it. A local pid is never checked, so the
-local actor send pays nothing for it.
+An actor-shaped tuple is always an actor: the pre-BT-5939 class and metaclass
+spellings that used to share that shape are no longer accepted (ADR 0158 D2).
 """.
 -spec classify_receiver(term()) ->
     primitive | metaclass | {class, pid()} | {actor, term(), atom()} | {dead, atom()}.
@@ -355,26 +353,11 @@ classify_receiver(Receiver) ->
             ClassName = element(2, Receiver),
             Ref = element(4, Receiver),
             case is_actor_ref(Ref) of
-                true when is_pid(Ref), node(Ref) =/= node() ->
-                    classify_remote_actor(Receiver, {actor, Ref, ClassName});
                 true ->
                     {actor, Ref, ClassName};
                 false ->
                     {dead, ClassName}
             end
-    end.
-
--spec classify_remote_actor(term(), {actor, term(), atom()}) ->
-    metaclass | {class, pid()} | {actor, term(), atom()}.
-classify_remote_actor(#beamtalk_object{class = 'Metaclass'}, _Actor) ->
-    %% A legacy metaclass object classifies as a metaclass whether or not it can be
-    %% named; `localise_receiver/2` then resolves or refuses it.
-    metaclass;
-classify_remote_actor(Receiver, Actor) ->
-    case beamtalk_class_object:from_legacy(Receiver) of
-        {?BT_CLASS_OBJECT_TAG, _Name, ClassPid} -> {class, ClassPid};
-        {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid} -> metaclass;
-        _ -> Actor
     end.
 
 -doc """

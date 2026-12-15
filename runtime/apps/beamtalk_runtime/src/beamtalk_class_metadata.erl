@@ -837,15 +837,16 @@ finish_removal(Name, OldSuperclass, Owner) ->
         _ -> delete_subclass_edge(OldSuperclass, Name, Owner)
     end,
     %% BT-4299 / BT-4301: erase the class's derived flag and its descendants'
-    %% (and, BT-4064, flush the derived-fact cache so a removed class does not
-    %% keep resolving through it) only now that the row is gone. Their static call keys read this row
+    %% only now that the row is gone, after first flushing the derived-fact cache
+    %% (BT-4064, `invalidate_derived/1`) so a removed class does not keep
+    %% resolving through it. Their static call keys read this row
     %% (`in_caller_owner/2`), so an erase before the removal could be followed
     %% by an install from the row still present; after it, the row is gone and
-    %% re-derives decline. The edges keyed on
-    %% Name (its children) survive the row, so the descendants are still
-    %% found; each erase takes its tag lock, so an install in flight that read
-    %% the old row is waited for and its value removed. (A class rebuilt under
-    %% the name in the meantime only loses derived values, which re-derive.)
+    %% re-derives decline. The edges keyed on Name (its children) survive the
+    %% row, so the descendants are still found; each erase takes its tag lock, so
+    %% an install in flight that read the old row is waited for and its value
+    %% removed. (A class rebuilt under the name in the meantime only loses
+    %% derived values, which re-derive.)
     invalidate_derived({class, Name}).
 
 %% The one place this module drops facts derived from the rows (BT-4064, BT-4299,

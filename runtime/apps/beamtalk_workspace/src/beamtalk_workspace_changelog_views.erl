@@ -264,7 +264,7 @@ disk_method_body(DiskSource, Class, Selector, Kind) ->
 %% The class's current whole-definition body on disk. Unlike a
 %% method's `selector_not_found` case, a `'class-def'` entry only ever exists
 %% for a class this ChangeLog already knows had a prior tracked source (see
-%% `beamtalk_repl_loader:emit_class_def_entries/3`'s doc), so the class is
+%% `beamtalk_repl_loader:emit_class_def_entries/4`'s doc), so the class is
 %% expected to resolve on disk; any resolution failure throws so the caller
 %% degrades to "no diff" rather than reporting a misleading verdict.
 -spec disk_class_body(binary(), binary()) -> binary().

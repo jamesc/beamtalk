@@ -24,11 +24,12 @@ here (`new_job/1`, `start_wrapper/1`, `await/3`):
   eval worker, WebSocket handler or class process that asked for the edit.
 * The caller waits on a monitor. If the caller dies, the job carries on and
   its reply is dropped.
-* The caller context the install reads (author stamp, session metadata,
-  propagated author, ChangeLog-warning collection) and its group leader are
-  snapshotted in the caller and handed to the job (`context_keys/0`); the
-  warnings the job queued come back with the reply and are queued in the
-  caller. A raise in the job is raised again in the caller.
+* The caller's group leader is snapshotted and handed to the job. No other
+  caller state is copied: what the install needs of the caller (its author) is
+  an argument its body closes over (ADR 0157). The job collects the ChangeLog
+  warnings it queues itself; they come back with the reply and are queued in
+  the caller if it is collecting. A raise in the job is raised again in the
+  caller.
 * The job runs outside the eval heap limit, so it has its own bounds:
   `max_heap_size` on the job (application env `install_job_max_heap_mb` of
   `beamtalk_workspace`, 512 by default, `0` unlimited) and a deadline
@@ -70,7 +71,6 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     mark_edit/0,
     unmark_edit/0,
     is_class_process/0,
-    context_keys/0,
     claim_commit/0,
     interrupt/1
 ]).
@@ -98,43 +98,23 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 %% One row per running job, keyed by its caller: `{Caller, Job, pending |
 %% committed | cancelled}`. Owned by `beamtalk_workspace_install_job_sup`.
 -define(COMMITS, beamtalk_install_job_commits).
--define(WARNINGS_KEY, '$beamtalk_changelog_warnings').
 -define(DEFAULT_MAX_HEAP_MB, 512).
 -define(DEFAULT_DEADLINE_MS, 300000).
 -define(ROLLED_FORWARD_HINT,
     <<"The class had already loaded, so the edit was completed by recovery: it is live, its source is stored and it is in the ChangeLog.">>
 ).
 
-%% The caller state the install reads (ADR 0157, "Caller context, passed
-%% explicitly"): author stamp and kind, session metadata and id, the author an
-%% actor message or `fork` carried in, and whether the caller is collecting
-%% ChangeLog warnings. The one list; `beamtalk_refactor_support` owns the
-%% reads.
--define(CONTEXT_KEYS, [
-    '$beamtalk_author',
-    '$beamtalk_author_kind',
-    beamtalk_session_meta,
-    beamtalk_session_id,
-    '$beamtalk_propagated_author',
-    '$beamtalk_changelog_eval'
-]).
-
 -type job() :: #{
     caller := pid(),
     wrapper => pid(),
     ref := reference(),
     fun_ := fun(() -> term()),
-    context := [{term(), term()}],
     group_leader := pid(),
     max_heap_mb := non_neg_integer(),
     deadline := timeout()
 }.
 
 %%% Public API
-
--doc "The process-dictionary keys copied from the caller into a job.".
--spec context_keys() -> [term()].
-context_keys() -> ?CONTEXT_KEYS.
 
 -doc "Whether the calling process is an install job.".
 -spec in_job() -> boolean().
@@ -274,18 +254,18 @@ forward(Ref, {died, Reason}, Outcomes) ->
     {Ref, {died, Reason, Outcomes}, []}.
 
 %% Run the journal's rule for what `JobPid` left, as the caller of the job did:
-%% same group leader and context, so an author-stamped ChangeLog entry is
-%% written under the same author. The job may also have finished by raising
-%% half-way through an install; the rule finishes that the same way.
+%% same group leader, so its output goes where the caller's would. The author of
+%% a ChangeLog entry the rule writes is not restored here: the journal's `emit`
+%% funs close over it. The job may also have finished by raising half-way
+%% through an install; the rule finishes that the same way.
 -spec recover_job(pid(), job()) -> [term()].
-recover_job(JobPid, #{context := Context, group_leader := GroupLeader}) ->
+recover_job(JobPid, #{group_leader := GroupLeader}) ->
     case beamtalk_workspace_install_journal:has_entries(JobPid) of
         false ->
             [];
         true ->
             logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
             erlang:group_leader(GroupLeader, self()),
-            lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Context),
             %% The wrapper still holds the edit's slot: what recovery installs
             %% runs here, not in a queued edit.
             ok = mark_edit(),
@@ -300,7 +280,6 @@ job_main(
         wrapper := Wrapper,
         ref := Ref,
         fun_ := Fun,
-        context := Context,
         group_leader := GroupLeader,
         max_heap_mb := HeapMb,
         deadline := Deadline
@@ -309,8 +288,11 @@ job_main(
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
     ok = limit_heap(HeapMb),
     erlang:group_leader(GroupLeader, self()),
-    lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Context),
     erlang:put(?IN_JOB_KEY, true),
+    %% The job collects the ChangeLog warnings it queues for the caller (its own
+    %% marker, not a copy of the caller's); `await/3` hands them to the caller
+    %% only if the caller is collecting.
+    ok = beamtalk_refactor_support:begin_changelog_warnings(),
     erlang:put(?CALLER_KEY, Caller),
     track(Caller),
     ok = start_watchdog(Deadline),
@@ -320,7 +302,7 @@ job_main(
         catch
             Class:Reason:Stack -> {raised, Class, Reason, Stack}
         end,
-    Wrapper ! {job_result, Ref, Result, take_warnings()},
+    Wrapper ! {job_result, Ref, Result, beamtalk_refactor_support:end_changelog_warnings()},
     ok.
 
 %%% Internal
@@ -429,8 +411,8 @@ own_class_edit_error(Name) ->
     ).
 
 -doc """
-The job record for running `Fun` on behalf of the calling process: its context
-and group leader snapshotted, its bounds read. Nothing is started.
+The job record for running `Fun` on behalf of the calling process: its
+group leader snapshotted, its bounds read. Nothing is started.
 """.
 -spec new_job(fun(() -> term())) -> job().
 new_job(Fun) ->
@@ -438,7 +420,6 @@ new_job(Fun) ->
         caller => self(),
         ref => make_ref(),
         fun_ => Fun,
-        context => snapshot_context(),
         group_leader => erlang:group_leader(),
         max_heap_mb => env(install_job_max_heap_mb, ?DEFAULT_MAX_HEAP_MB),
         deadline => env_deadline()
@@ -474,7 +455,7 @@ await(#{ref := Ref}, Mon, Pid) ->
             erlang:error(job_died_error(Reason, Outcomes));
         {Ref, Result, Warnings} ->
             erlang:demonitor(Mon, [flush]),
-            requeue_warnings(Warnings),
+            ok = beamtalk_refactor_support:requeue_changelog_warnings(Warnings),
             case Result of
                 {ok, Value} -> {done, Value};
                 {raised, Class, Reason, Stack} -> erlang:raise(Class, Reason, Stack)
@@ -505,30 +486,6 @@ start_job(Job) ->
 -spec start_link_detached(job()) -> {ok, pid()}.
 start_link_detached(Job) ->
     {ok, proc_lib:spawn(?MODULE, job_main, [Job])}.
-
--spec snapshot_context() -> [{term(), term()}].
-snapshot_context() ->
-    [{K, V} || K <- ?CONTEXT_KEYS, V <- [erlang:get(K)], V =/= undefined].
-
-%% The ChangeLog warnings the job queued, newest first as the queue keeps them.
--spec take_warnings() -> [binary()].
-take_warnings() ->
-    case erlang:erase(?WARNINGS_KEY) of
-        undefined -> [];
-        List -> List
-    end.
-
--spec requeue_warnings([binary()]) -> ok.
-requeue_warnings([]) ->
-    ok;
-requeue_warnings(Warnings) ->
-    Queued =
-        case erlang:get(?WARNINGS_KEY) of
-            undefined -> [];
-            List -> List
-        end,
-    _ = erlang:put(?WARNINGS_KEY, Warnings ++ Queued),
-    ok.
 
 %% Kill the job at its deadline. A separate process, not a timer message the
 %% busy job cannot read; it ends when the job does. The exit reason is the

@@ -156,7 +156,10 @@ revert_e2e_test_() ->
 %% + runtime). Stopping/restarting them per case is slow and flaky.
 suite_setup() ->
     beamtalk_test_boot:compiler(),
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    %% Boot the runtime and the real stdlib: the stdlib-policy tests assert the
+    %% stdlib class `ErlangModule` is registered, which must not depend on an
+    %% earlier suite having loaded it (BT-6276).
+    ok = beamtalk_test_boot:boot_real_stdlib('ErlangModule'),
     %% Let the runtime register bootstrap classes before compiling user code.
     ok = beamtalk_test_wait:class('Object'),
     %% ADR 0129: workspace-only operations (rename/remove/revert) refuse with

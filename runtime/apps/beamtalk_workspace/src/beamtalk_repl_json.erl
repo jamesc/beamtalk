@@ -27,13 +27,13 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
 -define(VALUE_PRINT_WATCHDOG_GRACE_MS, 1000).
 
 -export([
-    format_error/1,
     term_to_json/1,
     value_type/1,
     element_to_json/1,
     format_error_message/1,
     parse_json/1,
-    encode_error/2, encode_error/4, encode_error/5
+    encode_error/2, encode_error/4, encode_error/5,
+    encode_unreadable_request/1
 ]).
 
 -ifdef(TEST).
@@ -62,30 +62,16 @@ parse_json(Data) ->
 
 %%% Response Formatting
 
--doc "Format an error response as JSON.".
--spec format_error(term()) -> binary().
-format_error(Reason) ->
-    try
-        Message = format_error_message(Reason),
-        iolist_to_binary(json:encode(#{<<"type">> => <<"error">>, <<"message">> => Message}))
-    catch
-        Class:FormatError:Stack ->
-            ?LOG_DEBUG("Failed to format error", #{
-                class => Class,
-                reason => FormatError,
-                stack => lists:sublist(Stack, 5),
-                original_reason => Reason,
-                domain => [beamtalk, runtime]
-            }),
-            iolist_to_binary(
-                json:encode(#{
-                    <<"type">> => <<"error">>,
-                    <<"message">> => beamtalk_error:chars_to_binary(
-                        io_lib:format("Error: ~tp", [Reason])
-                    )
-                })
-            )
-    end.
+-doc """
+Encode the reply to a frame that could not be read as a request (it is not
+JSON, not an object, or has no `op`): the one structured error every request
+error uses (`error`, `status`), with no `id` or `session` because none could
+be read (BT-6274). `Reason` is what `beamtalk_repl_protocol:decode/1` refused.
+""".
+-spec encode_unreadable_request(term()) -> binary().
+encode_unreadable_request(Reason) ->
+    {ok, NoRequest} = beamtalk_repl_protocol:decode_map(#{<<"op">> => <<>>}),
+    encode_error(Reason, NoRequest).
 
 -doc """
 Encode an error response using the REPL error formatter. The reply carries

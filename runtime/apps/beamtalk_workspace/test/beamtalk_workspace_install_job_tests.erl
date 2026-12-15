@@ -8,9 +8,9 @@
 -moduledoc """
 BT-5923 (ADR 0157, stage A1a): the install job. What the job boundary
 guarantees, apart from the loader: it outlives its caller, is the edit the
-executor's single writer runs (BT-5957: the class lock is gone), carries the
-caller's context both ways, raises what it raised, and ends at its own memory
-bound and deadline.
+executor's single writer runs (BT-5957: the class lock is gone), gets only the
+caller's group leader (its ChangeLog warnings come back with the reply), raises
+what it raised, and ends at its own memory bound and deadline.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -22,7 +22,8 @@ job_test_() ->
         fun runs_in_a_supervised_job_that_holds_the_executor_slot/1,
         fun a_killed_caller_does_not_stop_the_job/1,
         fun a_raise_comes_back_unchanged/1,
-        fun caller_context_reaches_the_job/1,
+        fun only_the_group_leader_reaches_the_job/1,
+        fun changelog_warnings_are_dropped_when_the_caller_is_not_collecting/1,
         fun changelog_warnings_come_back/1,
         fun a_nested_edit_runs_inline/1,
         fun a_class_process_runs_inline_and_refuses_its_own_class/1,
@@ -138,9 +139,19 @@ a_raise_comes_back_unchanged(_) ->
         ?assertEqual([], beamtalk_workspace_edit_executor:queued())
     end.
 
-caller_context_reaches_the_job(_) ->
+%% White-box: plants the process-dictionary keys an install used to read from its
+%% caller (author stamp and kind, session metadata and id, propagated author) to
+%% pin that none reaches the job (ADR 0157: the author is an argument the edit's
+%% body closes over); only the group leader does.
+only_the_group_leader_reaches_the_job(_) ->
     fun() ->
-        Keys = beamtalk_workspace_install_job:context_keys(),
+        Keys = [
+            '$beamtalk_author',
+            '$beamtalk_author_kind',
+            beamtalk_session_meta,
+            beamtalk_session_id,
+            '$beamtalk_propagated_author'
+        ],
         Stamped = [{K, {stamp, K}} || K <- Keys],
         [erlang:put(K, V) || {K, V} <- Stamped],
         GroupLeader = spawn(fun() ->
@@ -153,11 +164,21 @@ caller_context_reaches_the_job(_) ->
             Seen = run_edit(fun() ->
                 {[{K, erlang:get(K)} || K <- Keys], erlang:group_leader()}
             end),
-            ?assertEqual({Stamped, GroupLeader}, Seen)
+            ?assertEqual({[{K, undefined} || K <- Keys], GroupLeader}, Seen)
         after
             GroupLeader ! stop,
             [erlang:erase(K) || K <- Keys]
         end
+    end.
+
+%% A caller that is not collecting gets no warnings queued: the job's own
+%% collector is not the caller's marker.
+changelog_warnings_are_dropped_when_the_caller_is_not_collecting(_) ->
+    fun() ->
+        run_edit(fun() ->
+            ok = beamtalk_refactor_support:note_changelog_result({warning, <<"one">>})
+        end),
+        ?assertEqual([], beamtalk_refactor_support:take_changelog_warnings())
     end.
 
 changelog_warnings_come_back(_) ->

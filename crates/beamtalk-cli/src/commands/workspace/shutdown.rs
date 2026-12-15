@@ -24,7 +24,8 @@ use super::storage::{
     NodeInfo, acquire_workspace_lock, cleanup_stale_node_info, get_node_info,
     read_workspace_cookie, workspace_exists,
 };
-use beamtalk_repl_protocol::RequestBuilder;
+use beamtalk_repl_protocol::handshake::AUTH_REJECTED_PREFIX;
+use beamtalk_repl_protocol::{ReplResponse, RequestBuilder};
 use beamtalk_workspace::pid_liveness::still_same_process;
 
 use crate::commands::protocol::ProtocolClient;
@@ -35,18 +36,53 @@ const EXIT_PROBE_CONNECT_TIMEOUT_MS: u64 = 500;
 /// How long to wait for port release after a forced kill, in seconds.
 const FORCE_KILL_WAIT_TIMEOUT_SECS: u64 = 5;
 
+/// Why [`tcp_send_shutdown`] did not get a shutdown accepted.
+///
+/// The two are told apart because they call for opposite things: a node that
+/// *refused* is alive and answering, so `workspace stop` reports the refusal
+/// and never kills it (BT-6274); a *failed* exchange (connection refused,
+/// timeout, dropped socket) says nothing about the node, so `stop` may fall
+/// back to the force-kill.
+#[derive(Debug)]
+pub(super) enum ShutdownError {
+    /// The node answered and refused the `shutdown` (wrong or missing cookie).
+    Refused(String),
+    /// No answer: the connection or the exchange failed.
+    Failed(miette::Report),
+}
+
+impl std::fmt::Display for ShutdownError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(reason) => write!(f, "Shutdown rejected: {reason}"),
+            Self::Failed(report) => write!(f, "{report}"),
+        }
+    }
+}
+
+impl From<miette::Report> for ShutdownError {
+    fn from(report: miette::Report) -> Self {
+        Self::Failed(report)
+    }
+}
+
 /// Send a WebSocket shutdown message to a workspace (ADR 0020).
 ///
 /// Connects to the workspace's WebSocket endpoint, authenticates with the
 /// cookie, sends a `{"op":"shutdown","cookie":"..."}` message, and waits for
 /// acknowledgement. The workspace will call `init:stop()` for OTP-level
 /// graceful teardown.
+///
+/// A refusal is read with [`ReplResponse::is_error`], so it is recognised in
+/// both shapes: the structured error (`status` carries `error`) the server
+/// sends, and the id-less legacy `{"type":"error"}` frame a node from before
+/// BT-6274 sent. Reading only an `error` key took a refusal for an ack.
 pub(super) fn tcp_send_shutdown(
     paths: &BeamtalkPaths,
     host: &str,
     port: u16,
     cookie: &str,
-) -> Result<()> {
+) -> std::result::Result<(), ShutdownError> {
     // The `shutdown` admin surface is exempt from the version lock on both
     // sides (BT-4327): the server skips its auth gate for it and restricts
     // the connection to the `shutdown` op, and this client skips the
@@ -58,15 +94,30 @@ pub(super) fn tcp_send_shutdown(
         port,
         cookie,
         Some(Duration::from_millis(TCP_READ_TIMEOUT_MS)),
-    )?;
+    )
+    .map_err(|e| {
+        // The node rejects a wrong cookie at the handshake, before any `shutdown`
+        // op: that is the same refusal, from a node that answered.
+        let reason = e.to_string();
+        if reason.starts_with(AUTH_REJECTED_PREFIX) {
+            ShutdownError::Refused(reason)
+        } else {
+            ShutdownError::Failed(e)
+        }
+    })?;
 
     // Send shutdown request with cookie
     let request = RequestBuilder::shutdown(cookie);
     let response = client.send_raw(&request)?;
 
-    // Check for error in response
-    if let Some(error) = response.get("error") {
-        return Err(miette!("Shutdown rejected: {error}"));
+    let response: ReplResponse =
+        serde_json::from_value(response).map_err(|e| miette!("Unreadable shutdown reply: {e}"))?;
+    if response.is_error() {
+        let reason = response
+            .error_message()
+            .unwrap_or("the node gave no reason")
+            .to_string();
+        return Err(ShutdownError::Refused(reason));
     }
 
     Ok(())
@@ -197,6 +248,73 @@ pub(super) fn wait_for_node_gone(info: &NodeInfo, timeout_secs: u64) {
     let _ = wait_for_epmd_deregistration(&info.node_name, budget);
 }
 
+/// Stop a running node through its `shutdown` op, force-killing only when the
+/// op got no answer (BT-6274: never after a refusal).
+///
+/// A node that answered and *refused* is alive and was told nothing, so killing
+/// it would override its refusal: the refusal is the error, and `stop` exits
+/// non-zero. A shutdown that could not be sent, or that was acknowledged but
+/// whose port never closed, falls back to the force-kill (if the PID is known).
+fn stop_gracefully(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    info: &NodeInfo,
+    host: &str,
+    cookie: &str,
+) -> Result<()> {
+    match tcp_send_shutdown(paths, host, info.port, cookie) {
+        Ok(()) => {
+            // Wait for the workspace to actually exit.
+            // OTP init:stop() does orderly application teardown which
+            // can take 10+ seconds under CI load.
+            if wait_for_workspace_exit(host, info.port, 30).is_err() {
+                // Graceful shutdown acknowledged but process didn't exit
+                // Fall back to force-kill (if PID available)
+                if info.pid == 0 {
+                    return Err(miette!(
+                        "Graceful shutdown timed out. Cannot force-kill \
+                         (process ID unknown). Please manually stop \
+                         the BEAM process or retry."
+                    ));
+                }
+                eprintln!("Graceful shutdown timed out, force-killing...");
+                force_kill_and_wait(
+                    info.pid,
+                    info.start_time,
+                    host,
+                    info.port,
+                    FORCE_KILL_WAIT_TIMEOUT_SECS,
+                )?;
+            }
+            Ok(())
+        }
+        Err(ShutdownError::Refused(reason)) => Err(miette!(
+            "Workspace '{workspace_id}' refused the shutdown request: {reason}\n\
+             The workspace was not stopped. If the stored cookie is stale, \
+             `beamtalk workspace stop --force {workspace_id}` kills the node by PID."
+        )),
+        Err(e @ ShutdownError::Failed(_)) => {
+            // TCP shutdown failed (e.g. connection refused, timeout)
+            // Fall back to force-kill (if PID available)
+            if info.pid == 0 {
+                return Err(miette!(
+                    "TCP shutdown failed ({e}). Cannot force-kill \
+                     (process ID unknown). Please manually stop \
+                     the BEAM process or retry."
+                ));
+            }
+            eprintln!("TCP shutdown failed ({e}), force-killing...");
+            force_kill_and_wait(
+                info.pid,
+                info.start_time,
+                host,
+                info.port,
+                FORCE_KILL_WAIT_TIMEOUT_SECS,
+            )
+        }
+    }
+}
+
 /// Stop a workspace by name or ID.
 ///
 /// If `name_or_id` is `None`, attempts to find the workspace for the current directory.
@@ -257,51 +375,7 @@ pub fn stop_workspace(
 
                 // Try graceful TCP shutdown first
                 let cookie = read_workspace_cookie(paths, &workspace_id)?;
-                match tcp_send_shutdown(paths, host, info.port, &cookie) {
-                    Ok(()) => {
-                        // Wait for the workspace to actually exit.
-                        // OTP init:stop() does orderly application teardown which
-                        // can take 10+ seconds under CI load.
-                        if wait_for_workspace_exit(host, info.port, 30).is_err() {
-                            // Graceful shutdown acknowledged but process didn't exit
-                            // Fall back to force-kill (if PID available)
-                            if info.pid == 0 {
-                                return Err(miette!(
-                                    "Graceful shutdown timed out. Cannot force-kill \
-                                     (process ID unknown). Please manually stop \
-                                     the BEAM process or retry."
-                                ));
-                            }
-                            eprintln!("Graceful shutdown timed out, force-killing...");
-                            force_kill_and_wait(
-                                info.pid,
-                                info.start_time,
-                                host,
-                                info.port,
-                                FORCE_KILL_WAIT_TIMEOUT_SECS,
-                            )?;
-                        }
-                    }
-                    Err(e) => {
-                        // TCP shutdown failed (e.g. connection refused, auth error)
-                        // Fall back to force-kill (if PID available)
-                        if info.pid == 0 {
-                            return Err(miette!(
-                                "TCP shutdown failed ({e}). Cannot force-kill \
-                                 (process ID unknown). Please manually stop \
-                                 the BEAM process or retry."
-                            ));
-                        }
-                        eprintln!("TCP shutdown failed ({e}), force-killing...");
-                        force_kill_and_wait(
-                            info.pid,
-                            info.start_time,
-                            host,
-                            info.port,
-                            FORCE_KILL_WAIT_TIMEOUT_SECS,
-                        )?;
-                    }
-                }
+                stop_gracefully(paths, &workspace_id, &info, host, &cookie)?;
             }
 
             // BT-5398: the port closing is not the node exiting. Wait until
@@ -350,10 +424,28 @@ mod tests {
     use std::net::TcpListener;
     use tungstenite::{Message, WebSocket};
 
+    /// How the fake workspace backend answers the one `shutdown` request.
+    #[derive(Clone, Copy)]
+    enum ShutdownReply {
+        /// The ack: `{"id": <request id>, "status": ["done"]}`.
+        Ack,
+        /// The refusal the real server sends (BT-6274): the ops layer's
+        /// structured error, with the request's `id`, `error`, `error_kind`
+        /// and `status: ["done", "error"]`.
+        Refused(&'static str),
+        /// The id-less legacy frame (`{"type":"error","message":...}`) a node
+        /// from before BT-6274 sent for the same refusal.
+        LegacyRefused(&'static str),
+        /// The node rejects the cookie at the handshake (`auth_error`), as it
+        /// does for a wrong cookie before any `shutdown` op is sent.
+        AuthRejected(&'static str),
+        /// The connection closes without any reply (a transport failure).
+        Hangup,
+    }
+
     /// Spawn a fake workspace backend that completes the ADR 0020 auth
     /// handshake, waits for exactly one `{"op":"shutdown",...}` request, and
-    /// replies with an ack (`error` is `None`) or a rejection (`error` is
-    /// `Some(message)`). The listening socket is dropped as soon as this one
+    /// answers it as `reply` says. The listening socket is dropped as soon as this one
     /// connection is handled, so a subsequent TCP probe (as
     /// `wait_for_workspace_exit` performs) sees the port close — simulating
     /// the BEAM node actually exiting after `init:stop()`.
@@ -364,15 +456,21 @@ mod tests {
     /// all of these is tracked separately; not folded into `spawn_auth_ok_server`
     /// itself since none of the existing doubles model "one request then the
     /// port closes".
-    fn spawn_shutdown_server(error: Option<&'static str>) -> u16 {
+    fn spawn_shutdown_server(reply: ShutdownReply) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake server");
         let port = listener.local_addr().expect("local_addr").port();
         std::thread::spawn(move || {
-            let Ok((stream, _)) = listener.accept() else {
-                return;
-            };
-            let Ok(mut ws) = tungstenite::accept(stream) else {
-                return;
+            // `stop_workspace` first probes the port with a connect-only
+            // `is_node_running` check, which is not a WebSocket client: skip
+            // any connection that does not complete the upgrade so the
+            // real exchange that follows is the one served.
+            let mut ws = loop {
+                let Ok((stream, _)) = listener.accept() else {
+                    return;
+                };
+                if let Ok(ws) = tungstenite::accept(stream) {
+                    break ws;
+                }
             };
             let send = |ws: &mut WebSocket<std::net::TcpStream>, v: serde_json::Value| {
                 let _ = ws.send(Message::Text(v.to_string().into()));
@@ -391,6 +489,13 @@ mod tests {
                 })
                 .unwrap_or_default()
                 == "shutdown";
+            if let ShutdownReply::AuthRejected(message) = reply {
+                send(
+                    &mut ws,
+                    serde_json::json!({"type": "auth_error", "message": message}),
+                );
+                return;
+            }
             if !shutdown_surface {
                 send(
                     &mut ws,
@@ -423,9 +528,25 @@ mod tests {
                 ) {
                     continue;
                 }
-                match error {
-                    None => send(&mut ws, serde_json::json!({"status": ["done"]})),
-                    Some(message) => send(&mut ws, serde_json::json!({"error": message})),
+                let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                match reply {
+                    ShutdownReply::Ack => {
+                        send(&mut ws, serde_json::json!({"id": id, "status": ["done"]}));
+                    }
+                    ShutdownReply::Refused(message) => send(
+                        &mut ws,
+                        serde_json::json!({
+                            "id": id,
+                            "error": message,
+                            "error_kind": "auth_error",
+                            "status": ["done", "error"]
+                        }),
+                    ),
+                    ShutdownReply::LegacyRefused(message) => send(
+                        &mut ws,
+                        serde_json::json!({"type": "error", "message": message}),
+                    ),
+                    ShutdownReply::AuthRejected(_) | ShutdownReply::Hangup => {}
                 }
                 break;
             }
@@ -440,7 +561,7 @@ mod tests {
     fn tcp_send_shutdown_acks_returns_ok() {
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
-        let port = spawn_shutdown_server(None);
+        let port = spawn_shutdown_server(ShutdownReply::Ack);
         tcp_send_shutdown(paths, "127.0.0.1", port, "cookie").expect("ack should succeed");
     }
 
@@ -453,7 +574,7 @@ mod tests {
         // stopping a stale node must succeed precisely when its versions
         // do not match this client's. (A version-checking `connect`
         // against this same fake would fail.)
-        let port = spawn_shutdown_server(None);
+        let port = spawn_shutdown_server(ShutdownReply::Ack);
         tcp_send_shutdown(paths, "127.0.0.1", port, "cookie")
             .expect("shutdown of a stale node should succeed");
     }
@@ -462,11 +583,47 @@ mod tests {
     fn tcp_send_shutdown_rejected_returns_err_with_message() {
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
-        let port = spawn_shutdown_server(Some("bad cookie"));
+        let port = spawn_shutdown_server(ShutdownReply::Refused("bad cookie"));
         let err = tcp_send_shutdown(paths, "127.0.0.1", port, "cookie").unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("Shutdown rejected"), "got: {msg}");
         assert!(msg.contains("bad cookie"), "got: {msg}");
+        assert!(matches!(err, ShutdownError::Refused(_)), "got: {msg}");
+    }
+
+    /// BT-6274: a node from before the fix refuses with the id-less legacy
+    /// frame; the CLI still reads that as a refusal.
+    #[test]
+    fn tcp_send_shutdown_legacy_error_frame_is_a_refusal() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let port = spawn_shutdown_server(ShutdownReply::LegacyRefused("Invalid shutdown cookie"));
+        let err = tcp_send_shutdown(paths, "127.0.0.1", port, "cookie").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("Shutdown rejected"), "got: {msg}");
+        assert!(msg.contains("Invalid shutdown cookie"), "got: {msg}");
+        assert!(matches!(err, ShutdownError::Refused(_)), "got: {msg}");
+    }
+
+    /// A wrong cookie is rejected at the handshake, before the `shutdown` op.
+    #[test]
+    fn tcp_send_shutdown_handshake_auth_rejection_is_a_refusal() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let port = spawn_shutdown_server(ShutdownReply::AuthRejected("Invalid cookie"));
+        let err = tcp_send_shutdown(paths, "127.0.0.1", port, "cookie").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("Invalid cookie"), "got: {msg}");
+        assert!(matches!(err, ShutdownError::Refused(_)), "got: {msg}");
+    }
+
+    #[test]
+    fn tcp_send_shutdown_transport_failure_is_not_a_refusal() {
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let port = spawn_shutdown_server(ShutdownReply::Hangup);
+        let err = tcp_send_shutdown(paths, "127.0.0.1", port, "cookie").unwrap_err();
+        assert!(matches!(err, ShutdownError::Failed(_)), "got: {err}");
     }
 
     // -- wait_for_workspace_exit -----------------------------------------
@@ -636,7 +793,7 @@ mod tests {
         let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
-        let port = spawn_shutdown_server(None);
+        let port = spawn_shutdown_server(ShutdownReply::Ack);
         // pid is unused on this path: the server acks and its port closes,
         // so `wait_for_workspace_exit` succeeds without ever force-killing.
         let fixture = WorkspaceFixture::new(paths, "graceful", port, 999_999);
@@ -649,16 +806,54 @@ mod tests {
         );
     }
 
+    /// BT-6274: a refused shutdown is reported and never force-killed. The
+    /// node's PID is a live child here, so a kill would be visible.
+    #[cfg(unix)]
     #[test]
-    fn stop_workspace_tcp_shutdown_rejected_and_pid_unknown_errors() {
+    fn stop_workspace_refused_shutdown_errors_without_force_kill() {
+        for reply in [
+            ShutdownReply::Refused("Invalid cookie"),
+            ShutdownReply::LegacyRefused("Invalid shutdown cookie"),
+            ShutdownReply::AuthRejected("Invalid cookie"),
+        ] {
+            let env = &beamtalk_cli::env::Env::from_process();
+            let home = crate::commands::test_support::TestHome::new();
+            let paths = home.paths();
+            let port = spawn_shutdown_server(reply);
+            let mut child = std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .expect("spawn sleep");
+            let fixture = WorkspaceFixture::new(paths, "refused", port, child.id());
+
+            let err = stop_workspace(env, paths, Some(&fixture.id), false).unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("refused"), "got: {msg}");
+            assert!(msg.contains("Invalid"), "got: {msg}");
+            assert!(!msg.contains("force-killing"), "got: {msg}");
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "a refused shutdown must not kill the node"
+            );
+            assert!(
+                get_node_info(paths, &fixture.id).unwrap().is_some(),
+                "a refused shutdown must leave node.info alone"
+            );
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// The force-kill fallback stays for a graceful shutdown that never got
+    /// an answer (here the connection closes; pid 0 cannot be killed, so the
+    /// error says so instead of panicking or hanging).
+    #[test]
+    fn stop_workspace_tcp_shutdown_failed_and_pid_unknown_errors() {
         let env = &beamtalk_cli::env::Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
-        let port = spawn_shutdown_server(Some("bad cookie"));
-        // pid=0 is the sentinel for "PID tracking unavailable" (e.g.
-        // Windows) — the rejected-shutdown fallback can't force-kill, so it
-        // must surface a clear error instead of panicking or hanging.
-        let fixture = WorkspaceFixture::new(paths, "tcp-reject-pid0", port, 0);
+        let port = spawn_shutdown_server(ShutdownReply::Hangup);
+        let fixture = WorkspaceFixture::new(paths, "tcp-fail-pid0", port, 0);
 
         let err = stop_workspace(env, paths, Some(&fixture.id), false).unwrap_err();
         let msg = err.to_string();

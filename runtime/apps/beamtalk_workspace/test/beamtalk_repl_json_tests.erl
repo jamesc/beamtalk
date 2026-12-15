@@ -30,51 +30,49 @@ parse_json_empty_object_test() ->
     ?assertEqual(#{}, Map).
 
 %%% ============================================================================
-%%% format_error tests
+%%% format_error_message tests
+%%% (BT-6274: `format_error/1` and its id-less `{"type":"error"}` frame are gone;
+%%% the message text each reason formats to is unchanged, asserted directly.)
 %%% ============================================================================
 
 format_error_beamtalk_error_test() ->
     Error = beamtalk_error:new(does_not_understand, 'Integer'),
-    Result = beamtalk_repl_json:format_error(Error),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertEqual(<<"error">>, maps:get(<<"type">>, Decoded)),
-    ?assert(is_binary(maps:get(<<"message">>, Decoded))).
+    ?assert(is_binary(beamtalk_repl_json:format_error_message(Error))).
 
 format_error_empty_expression_test() ->
-    Result = beamtalk_repl_json:format_error(empty_expression),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertEqual(<<"Empty expression">>, maps:get(<<"message">>, Decoded)).
+    ?assertEqual(
+        <<"Empty expression">>, beamtalk_repl_json:format_error_message(empty_expression)
+    ).
 
 format_error_timeout_test() ->
-    Result = beamtalk_repl_json:format_error(timeout),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertEqual(<<"Request timed out">>, maps:get(<<"message">>, Decoded)).
+    ?assertEqual(<<"Request timed out">>, beamtalk_repl_json:format_error_message(timeout)).
 
 format_error_compile_error_binary_test() ->
-    Result = beamtalk_repl_json:format_error({compile_error, <<"syntax error">>}),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertEqual(<<"syntax error">>, maps:get(<<"message">>, Decoded)).
+    ?assertEqual(
+        <<"syntax error">>,
+        beamtalk_repl_json:format_error_message({compile_error, <<"syntax error">>})
+    ).
 
 format_error_compile_error_list_test() ->
-    Result = beamtalk_repl_json:format_error({compile_error, "syntax error"}),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertEqual(<<"syntax error">>, maps:get(<<"message">>, Decoded)).
+    ?assertEqual(
+        <<"syntax error">>,
+        beamtalk_repl_json:format_error_message({compile_error, "syntax error"})
+    ).
 
 format_error_undefined_variable_test() ->
-    Result = beamtalk_repl_json:format_error({undefined_variable, <<"x">>}),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertMatch(<<"Undefined variable: ", _/binary>>, maps:get(<<"message">>, Decoded)).
+    ?assertMatch(
+        <<"Undefined variable: ", _/binary>>,
+        beamtalk_repl_json:format_error_message({undefined_variable, <<"x">>})
+    ).
 
 format_error_file_not_found_test() ->
-    Result = beamtalk_repl_json:format_error({file_not_found, <<"/foo/bar.bt">>}),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertMatch(<<"File not found: ", _/binary>>, maps:get(<<"message">>, Decoded)).
+    ?assertMatch(
+        <<"File not found: ", _/binary>>,
+        beamtalk_repl_json:format_error_message({file_not_found, <<"/foo/bar.bt">>})
+    ).
 
 format_error_fallback_test() ->
-    Result = beamtalk_repl_json:format_error(some_unknown_thing),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertEqual(<<"error">>, maps:get(<<"type">>, Decoded)),
-    ?assert(is_binary(maps:get(<<"message">>, Decoded))).
+    ?assert(is_binary(beamtalk_repl_json:format_error_message(some_unknown_thing))).
 
 %%% ============================================================================
 %%% term_to_json tests
@@ -395,53 +393,40 @@ format_error_message_method_not_found_test() ->
     ),
     ?assert(binary:match(Result, <<"does not understand">>) =/= nomatch).
 
-%%% format_error additional tests
+%%% format_error_message additional tests
 
 format_error_compile_error_test() ->
-    Response = beamtalk_repl_json:format_error({compile_error, <<"Syntax error">>}),
-    Decoded = json:decode(Response),
-    ?assertEqual(<<"Syntax error">>, maps:get(<<"message">>, Decoded)).
+    ?assertEqual(
+        <<"Syntax error">>,
+        beamtalk_repl_json:format_error_message({compile_error, <<"Syntax error">>})
+    ).
 
 format_error_eval_error_test() ->
-    Response = beamtalk_repl_json:format_error({eval_error, error, badarg}),
-    Decoded = json:decode(Response),
-    Message = maps:get(<<"message">>, Decoded),
+    Message = beamtalk_repl_json:format_error_message({eval_error, error, badarg}),
     ?assert(binary:match(Message, <<"Evaluation error">>) =/= nomatch).
 
 format_error_load_error_test() ->
-    Response = beamtalk_repl_json:format_error({load_error, badfile}),
-    Decoded = json:decode(Response),
-    Message = maps:get(<<"message">>, Decoded),
+    Message = beamtalk_repl_json:format_error_message({load_error, badfile}),
     ?assert(binary:match(Message, <<"Failed to load bytecode">>) =/= nomatch).
 
 format_error_read_error_test() ->
-    Response = beamtalk_repl_json:format_error({read_error, eacces}),
-    Decoded = json:decode(Response),
-    Message = maps:get(<<"message">>, Decoded),
+    Message = beamtalk_repl_json:format_error_message({read_error, eacces}),
     ?assert(binary:match(Message, <<"Failed to read file">>) =/= nomatch).
 
 format_error_generic_tuple_test() ->
-    Response = beamtalk_repl_json:format_error({unknown_error_type, "details"}),
-    Decoded = json:decode(Response),
-    ?assertEqual(<<"error">>, maps:get(<<"type">>, Decoded)),
-    Message = maps:get(<<"message">>, Decoded),
+    Message = beamtalk_repl_json:format_error_message({unknown_error_type, "details"}),
     ?assertEqual(<<"{unknown_error_type,\"details\"}">>, Message).
 
 format_error_generic_atom_test() ->
-    Response = beamtalk_repl_json:format_error(some_unknown_error),
-    Decoded = json:decode(Response),
-    Message = maps:get(<<"message">>, Decoded),
+    Message = beamtalk_repl_json:format_error_message(some_unknown_error),
     %% Generic errors are formatted with ~p, so should contain the atom name
     ?assertEqual(<<"some_unknown_error">>, Message).
 
-%% format_error with #beamtalk_error{} record (with selector)
+%% format_error_message with #beamtalk_error{} record (with selector)
 format_error_beamtalk_error_with_selector_test() ->
     Error = beamtalk_error:new(does_not_understand, 'Counter'),
     ErrorWithSelector = beamtalk_error:with_selector(Error, super),
-    Response = beamtalk_repl_json:format_error(ErrorWithSelector),
-    Decoded = json:decode(Response),
-    ?assertEqual(<<"error">>, maps:get(<<"type">>, Decoded)),
-    Message = maps:get(<<"message">>, Decoded),
+    Message = beamtalk_repl_json:format_error_message(ErrorWithSelector),
     ?assert(binary:match(Message, <<"Counter">>) =/= nomatch),
     ?assert(binary:match(Message, <<"does not understand">>) =/= nomatch),
     ?assert(binary:match(Message, <<"'super'">>) =/= nomatch).
@@ -450,12 +435,22 @@ format_error_beamtalk_error_with_hint_test() ->
     Error0 = beamtalk_error:new(does_not_understand, 'Integer'),
     Error1 = beamtalk_error:with_selector(Error0, foo),
     Error = beamtalk_error:with_hint(Error1, <<"Check spelling">>),
-    Response = beamtalk_repl_json:format_error(Error),
-    Decoded = json:decode(Response),
-    Message = maps:get(<<"message">>, Decoded),
+    Message = beamtalk_repl_json:format_error_message(Error),
     ?assert(binary:match(Message, <<"Integer">>) =/= nomatch),
     ?assert(binary:match(Message, <<"Hint:">>) =/= nomatch),
     ?assert(binary:match(Message, <<"Check spelling">>) =/= nomatch).
+
+%% BT-6274: a frame that cannot be read as a request gets the structured error
+%% (`error`, `status`), and no `id`/`session`/legacy `type` since none was read.
+encode_unreadable_request_test() ->
+    Decoded = json:decode(
+        beamtalk_repl_json:encode_unreadable_request({invalid_request, not_json})
+    ),
+    ?assertEqual([<<"done">>, <<"error">>], maps:get(<<"status">>, Decoded)),
+    ?assertMatch(<<"Invalid request: ", _/binary>>, maps:get(<<"error">>, Decoded)),
+    ?assertNot(maps:is_key(<<"id">>, Decoded)),
+    ?assertNot(maps:is_key(<<"session">>, Decoded)),
+    ?assertNot(maps:is_key(<<"type">>, Decoded)).
 
 %%% term_to_json additional tests
 
@@ -904,22 +899,6 @@ format_error_message_invalid_module_test() ->
     %% Falls through to generic formatter
     ?assert(is_binary(Msg)),
     ?assert(byte_size(Msg) > 0).
-
-%%% ============================================================================
-%%% Catch-block coverage tests (BT-nightly-20260820)
-%%% ============================================================================
-
-%% format_error/1 catch branch (lines 88, 94-95).
-%% A tagged-exception map whose `error` field is not a #beamtalk_error{} record
-%% causes beamtalk_error:format/1 to throw function_clause inside
-%% format_error_message/1.  The outer try/catch in format_error/1 produces a
-%% fallback error response instead of crashing.
-format_error_catch_test() ->
-    Reason = #{'$beamtalk_class' => 'TestClass', error => not_a_beamtalk_error_record},
-    Result = beamtalk_repl_json:format_error(Reason),
-    {ok, Decoded} = beamtalk_repl_json:parse_json(Result),
-    ?assertEqual(<<"error">>, maps:get(<<"type">>, Decoded)),
-    ?assert(is_binary(maps:get(<<"message">>, Decoded))).
 
 %%% ============================================================================
 %%% encode_error/2, /4, /5 (lines 236, 241, 251)
