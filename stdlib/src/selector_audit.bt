@@ -129,11 +129,9 @@ sealed typed Object subclass: SelectorAudit
       excluding: excludedSet
       dnuScopes: dnuScopes
       into: Dictionary new
-    grouped keys
-      inject: List new
-      into: [:acc :sel |
-        acc add: #{#selector => sel, #sites => (grouped at: sel)}
-      ]
+    grouped keys inject: List new into: [:acc :sel |
+      acc add: #{#selector => sel, #sites => (grouped at: sel)}
+    ]
 
   /// Drop every audit row whose owner class has been removed since the index
   /// was read (D13). Each distinct `#owner` is resolved once through
@@ -148,9 +146,9 @@ sealed typed Object subclass: SelectorAudit
       inject: Dictionary new
       into: [:acc :row |
         owner := row at: #owner
-        (acc includesKey: owner)
-          ifTrue: [acc]
-          ifFalse: [acc at: owner put: (Beamtalk classNamed: owner) notNil]
+        (acc includesKey: owner) ifTrue: [
+          acc
+        ] ifFalse: [acc at: owner put: (Beamtalk classNamed: owner) notNil]
       ]
     rows select: [:row | liveness at: (row at: #owner)]
 

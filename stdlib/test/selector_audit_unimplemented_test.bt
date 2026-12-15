@@ -86,7 +86,13 @@ TestCase subclass: SelectorAuditUnimplementedTest
 
   // D13: rows whose owner no longer resolves are dropped; order is preserved.
   testLiveRowsOfDropsRowsWithRemovedOwner =>
-    rows := #(#{#owner => #Object, #n => 1}, #{#owner => #NoSuchAuditClass, #n => 2}, #{#owner => #Object, #n => 3}, #{#owner => #NoSuchAuditClass, #n => 4})
+    rows := #(#{
+      #owner => #Object,
+      #n => 1
+    }, #{
+      #owner => #NoSuchAuditClass,
+      #n => 2
+    }, #{#owner => #Object, #n => 3}, #{#owner => #NoSuchAuditClass, #n => 4})
     kept := SelectorAudit liveRowsOf: rows
     self assert: (kept collect: [:r | r at: #n]) equals: #(1, 3)
 
