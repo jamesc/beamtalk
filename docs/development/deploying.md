@@ -386,8 +386,9 @@ trade-offs](#include-compiler-trade-offs)). Turning it on:
    loopback; doing so logs a warning at boot naming ADR 0058 and the
    reverse-proxy alternative, but does not refuse to start.
 
-Once a console is up, `beamtalk repl --host <host> --port <port>` attaches
-over the same WebSocket protocol dev uses, with the identical op vocabulary
+Once a console is up, `beamtalk workspace attach --port <port> --cookie <cookie>`
+attaches (a localhost port; from another host, tunnel it first, e.g.
+`ssh -L <port>:127.0.0.1:<port>`) over the same WebSocket protocol dev uses, with the identical op vocabulary
 minus the release's compiler-dependent refusals (below).
 
 ### Tuning: minimum actor heap (`actor_min_heap_size`)

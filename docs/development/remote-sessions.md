@@ -50,7 +50,8 @@ with no marker is treated as stale once. It prints one line, for example
 never fails the session: no network, a missing release, a failed download or
 a read-only prefix print a warning and leave the installed build in place.
 
-The hook kills the script at 360s, so its own limits are budgeted to stay well
+The hook kills the script at 330s (`timeout 330` in `worktree-init.sh`; the
+script's own comments still say 360s), so its own limits are budgeted to stay well
 under that (BT-4841): checksum fetch 10s, `install.sh` fetch 20s, its checksum
 10s, the install itself `timeout -k 5 240`, and the 5s `--version` probe, a
 worst case of 290s (`just test-refresh-edge` asserts the sum stays under 300s).
@@ -121,7 +122,7 @@ interactive critical path.
   running `rebar3 compile` against the same `runtime/_build/` at once — and
   an agent's first move in a fresh session is often `just build`, which
   compiles that same tree. `flock -n runtime/.rebar3-compile.lock` (also
-  taken by `build-erlang` in the Justfile) makes the two mutually exclusive;
+  taken by `build-erlang` in the Justfile, through `scripts/ci/just_recipes.py erlang-compile`) makes the two mutually exclusive;
   non-blocking here so the background warmer skips the runtime step
   entirely — and lets `warm-otp-cache` report "not warmed yet" below, which
   it already treats as non-fatal — rather than stall waiting on an
