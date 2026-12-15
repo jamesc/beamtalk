@@ -33,10 +33,10 @@
 //! results — any sub-trees that parsed successfully still contribute results.
 
 use crate::ast::{
-    BinarySegment, CascadeMessage, Expression, Identifier, MessageSelector, MethodDefinition,
-    Pattern, StringSegment, TypeAnnotation,
+    CascadeMessage, Expression, Identifier, MessageSelector, MethodDefinition, Pattern,
+    TypeAnnotation,
 };
-use crate::ast_walker::walk_expression;
+use crate::ast_walker::WalkNode;
 use crate::method_source_parse::{METHOD_SCOPE_PREFIX_LINES, ParsedMethodSource};
 use crate::source_analysis::{
     MethodSide, Span, SpanResolveError, lex_with_eof, parse, validate_selector_input,
@@ -296,39 +296,17 @@ fn walk_expr<V: SendVisitor>(expr: &Expression, source: &str, visitor: &mut V) {
         Expression::MessageSend {
             receiver,
             selector,
-            arguments,
             span,
             ..
         } => {
             if !receiver_rooted_in_error(receiver) {
                 visitor.visit_send(selector, *span, receiver, source);
             }
-            walk_expr(receiver, source, visitor);
-            for arg in arguments {
-                walk_expr(arg, source, visitor);
-            }
+            walk_children(expr, source, visitor);
         }
         Expression::Cascade {
             receiver, messages, ..
         } => walk_cascade(receiver, messages, source, visitor),
-        Expression::Assignment { target, value, .. } => {
-            walk_expr(target, source, visitor);
-            walk_expr(value, source, visitor);
-        }
-        Expression::DestructureAssignment { value, .. } | Expression::Return { value, .. } => {
-            walk_expr(value, source, visitor);
-        }
-        Expression::Block(block) => {
-            for stmt in &block.body {
-                walk_expr(&stmt.expression, source, visitor);
-            }
-        }
-        Expression::Parenthesized { expression, .. } => {
-            walk_expr(expression, source, visitor);
-        }
-        Expression::FieldAccess { receiver, .. } => {
-            walk_expr(receiver, source, visitor);
-        }
         Expression::Match { value, arms, .. } => {
             walk_expr(value, source, visitor);
             for arm in arms {
@@ -339,46 +317,18 @@ fn walk_expr<V: SendVisitor>(expr: &Expression, source: &str, visitor: &mut V) {
                 walk_expr(&arm.body, source, visitor);
             }
         }
-        Expression::StringInterpolation { segments, .. } => {
-            for segment in segments {
-                if let StringSegment::Interpolation(inner) = segment {
-                    walk_expr(inner, source, visitor);
-                }
-            }
+        Expression::DestructureAssignment { pattern, value, .. } => {
+            walk_pattern(pattern, source, visitor);
+            walk_expr(value, source, visitor);
         }
-        Expression::BinaryConstruction { segments, .. } => {
-            for inner in segments.iter().flat_map(BinarySegment::sub_expressions) {
-                walk_expr(inner, source, visitor);
-            }
-        }
-        Expression::ListLiteral { elements, tail, .. } => {
-            for element in elements {
-                walk_expr(element, source, visitor);
-            }
-            if let Some(tail_expr) = tail {
-                walk_expr(tail_expr, source, visitor);
-            }
-        }
-        Expression::ArrayLiteral { elements, .. } | Expression::TupleLiteral { elements, .. } => {
-            for element in elements {
-                walk_expr(element, source, visitor);
-            }
-        }
-        Expression::MapLiteral { pairs, .. } => {
-            for pair in pairs {
-                walk_expr(&pair.key, source, visitor);
-                walk_expr(&pair.value, source, visitor);
-            }
-        }
-        Expression::Literal(..)
-        | Expression::Identifier(..)
-        | Expression::ClassReference { .. }
-        | Expression::Super(..)
-        | Expression::Primitive { .. }
-        | Expression::ExpectDirective { .. }
-        | Expression::Spread { .. }
-        | Expression::Error { .. } => {}
+        _ => walk_children(expr, source, visitor),
     }
+}
+
+/// Recurses into `expr`'s direct children via the shared
+/// [`crate::ast_walker::for_each_child`].
+fn walk_children<V: SendVisitor>(expr: &Expression, source: &str, visitor: &mut V) {
+    crate::ast_walker::for_each_child(expr, &mut |child| walk_expr(child, source, visitor));
 }
 
 fn walk_cascade<V: SendVisitor>(
@@ -400,52 +350,7 @@ fn walk_cascade<V: SendVisitor>(
 }
 
 fn walk_pattern<V: SendVisitor>(pattern: &Pattern, source: &str, visitor: &mut V) {
-    match pattern {
-        Pattern::Binary { segments, .. } => {
-            for segment in segments {
-                walk_pattern(&segment.value, source, visitor);
-                if let Some(size) = &segment.size {
-                    walk_expr(size, source, visitor);
-                }
-            }
-        }
-        Pattern::Tuple { elements, .. } => {
-            for element in elements {
-                walk_pattern(element, source, visitor);
-            }
-        }
-        Pattern::Array { elements, rest, .. } => {
-            for element in elements {
-                walk_pattern(element, source, visitor);
-            }
-            if let Some(rest_pattern) = rest {
-                walk_pattern(rest_pattern, source, visitor);
-            }
-        }
-        Pattern::List { elements, tail, .. } => {
-            for element in elements {
-                walk_pattern(element, source, visitor);
-            }
-            if let Some(tail_pattern) = tail {
-                walk_pattern(tail_pattern, source, visitor);
-            }
-        }
-        Pattern::Map { pairs, .. } => {
-            for pair in pairs {
-                walk_pattern(&pair.value, source, visitor);
-            }
-        }
-        Pattern::Constructor { keywords, .. } => {
-            for (_selector, inner) in keywords {
-                walk_pattern(inner, source, visitor);
-            }
-        }
-        Pattern::Wildcard(..)
-        | Pattern::Literal(..)
-        | Pattern::Variable(..)
-        | Pattern::Nil(..)
-        | Pattern::Type { .. } => {}
-    }
+    crate::ast_walker::walk_pattern(pattern, &mut |size| walk_expr(size, source, visitor));
 }
 
 // ---------------------------------------------------------------------------
@@ -593,16 +498,10 @@ pub fn first_token_span_after(source: &str, pos: u32) -> Option<Span> {
 /// error.
 ///
 /// Only a send whose receiver is written literally as `self` or `super`
-/// counts — a cascade's non-first cascaded message (`self foo: 1; bar: 2`'s
-/// `bar: 2`) is not walked as its own `Expression::MessageSend` node and is
-/// therefore NOT found by this resolver (only the cascade's first message,
-/// folded into `receiver` by the parser, is an ordinary `MessageSend` and IS
-/// found). This is a deliberate, documented scope limit — cascaded self/
-/// super sends of a renamed selector are rare — rather than a correctness
-/// bug: an unresolved occurrence is simply never added to the confirmed
-/// rewrite set, the same "accepted completeness gap" category ADR 0114
-/// already names for `renameTo:`'s live-patch/string-literal blind spots,
-/// never a corruption risk.
+/// counts. Every message of a cascade on such a receiver counts too: the
+/// first (folded into the cascade's `receiver` by the parser) and each later
+/// one (`self foo: 1; bar: 2`'s `bar: 2`), so a rename leaves no send of the
+/// old selector behind (BT-6332).
 ///
 /// Returns an empty vector if `method_source` contains no matching sends or
 /// cannot be parsed at all (mirrors `find_all_sends_in_source`'s contract).
@@ -626,12 +525,14 @@ pub fn find_selector_send_spans(
 
     crate::ast_walker::for_each_expr_seq(&module, |seq| {
         for stmt in seq {
-            collect_selector_send_spans(
+            walk_expr(
                 &stmt.expression,
                 &wrapped,
-                old_selector,
-                new_selector,
-                &mut occurrences,
+                &mut SelectorSpanVisitor {
+                    old_selector,
+                    new_selector,
+                    out: &mut occurrences,
+                },
             );
         }
     });
@@ -679,127 +580,54 @@ fn check_new_selector(new_selector: &str) -> Result<(), SpanResolveError> {
     })
 }
 
-/// Mirrors [`collect_sends`]'s recursive shape, but only records a match
-/// (pushing one whole occurrence's worth of [`SelectorSendSpan`]s) at a
-/// direct self/super-receiver `MessageSend` of `old_selector`; every other
-/// node is walked purely for recursion, never itself pushed. Pattern-nested
-/// expressions (a `Match` arm's constructor-pattern keyword defaults, a
-/// binary-pattern segment's size expression) are not walked — self/super
-/// sends there are vanishingly rare and, per this function's own doc,
-/// missing one is a completeness gap, not a corruption risk.
-#[expect(
-    clippy::too_many_lines,
-    reason = "exhaustive match over every Expression variant, kept as one function"
-)]
-fn collect_selector_send_spans(
-    expr: &Expression,
-    source: &str,
-    old_selector: &str,
-    new_selector: &str,
-    out: &mut Vec<Vec<SelectorSendSpan>>,
-) {
-    match expr {
-        Expression::MessageSend {
-            receiver,
-            selector,
-            arguments,
-            ..
-        } => {
-            if !receiver_rooted_in_error(receiver)
-                && self_or_super_kind(receiver).is_some()
-                && selector.name() == old_selector
-                && let Some(spans) =
-                    selector_send_spans_for_match(selector, receiver, source, new_selector)
-            {
-                out.push(spans);
-            }
-            collect_selector_send_spans(receiver, source, old_selector, new_selector, out);
-            for arg in arguments {
-                collect_selector_send_spans(arg, source, old_selector, new_selector, out);
-            }
+/// Collects one occurrence's worth of [`SelectorSendSpan`]s at every
+/// self/super-receiver send of `old_selector` — plain sends and every
+/// message of a cascade — walking with the shared [`walk_expr`] (the same
+/// traversal as [`collect_sends`]).
+struct SelectorSpanVisitor<'a> {
+    old_selector: &'a str,
+    new_selector: &'a str,
+    out: &'a mut Vec<Vec<SelectorSendSpan>>,
+}
+
+impl SendVisitor for SelectorSpanVisitor<'_> {
+    fn visit_send(
+        &mut self,
+        selector: &MessageSelector,
+        _send_span: Span,
+        receiver: &Expression,
+        source: &str,
+    ) {
+        if self_or_super_kind(receiver).is_some()
+            && selector.name() == self.old_selector
+            && let Some(spans) = selector_send_spans_for_match(
+                selector,
+                receiver.span().end(),
+                source,
+                self.new_selector,
+            )
+        {
+            self.out.push(spans);
         }
-        Expression::Cascade {
-            receiver, messages, ..
-        } => {
-            collect_selector_send_spans(receiver, source, old_selector, new_selector, out);
-            for msg in messages {
-                for arg in &msg.arguments {
-                    collect_selector_send_spans(arg, source, old_selector, new_selector, out);
-                }
-            }
+    }
+
+    fn visit_cascade_message(
+        &mut self,
+        selector: &MessageSelector,
+        msg_span: Span,
+        cascade_receiver: &Expression,
+        source: &str,
+    ) {
+        // A cascade message's span starts at its selector token.
+        if matches!(
+            cascade_receiver_kind(cascade_receiver),
+            ReceiverKind::SelfReceiver | ReceiverKind::SuperReceiver
+        ) && selector.name() == self.old_selector
+            && let Some(spans) =
+                selector_send_spans_for_match(selector, msg_span.start(), source, self.new_selector)
+        {
+            self.out.push(spans);
         }
-        Expression::Assignment { target, value, .. } => {
-            collect_selector_send_spans(target, source, old_selector, new_selector, out);
-            collect_selector_send_spans(value, source, old_selector, new_selector, out);
-        }
-        Expression::DestructureAssignment { value, .. } | Expression::Return { value, .. } => {
-            collect_selector_send_spans(value, source, old_selector, new_selector, out);
-        }
-        Expression::Block(block) => {
-            for stmt in &block.body {
-                collect_selector_send_spans(
-                    &stmt.expression,
-                    source,
-                    old_selector,
-                    new_selector,
-                    out,
-                );
-            }
-        }
-        Expression::Parenthesized { expression, .. } => {
-            collect_selector_send_spans(expression, source, old_selector, new_selector, out);
-        }
-        Expression::FieldAccess { receiver, .. } => {
-            collect_selector_send_spans(receiver, source, old_selector, new_selector, out);
-        }
-        Expression::Match { value, arms, .. } => {
-            collect_selector_send_spans(value, source, old_selector, new_selector, out);
-            for arm in arms {
-                if let Some(guard) = &arm.guard {
-                    collect_selector_send_spans(guard, source, old_selector, new_selector, out);
-                }
-                collect_selector_send_spans(&arm.body, source, old_selector, new_selector, out);
-            }
-        }
-        Expression::StringInterpolation { segments, .. } => {
-            for segment in segments {
-                if let StringSegment::Interpolation(inner) = segment {
-                    collect_selector_send_spans(inner, source, old_selector, new_selector, out);
-                }
-            }
-        }
-        Expression::BinaryConstruction { segments, .. } => {
-            for inner in segments.iter().flat_map(BinarySegment::sub_expressions) {
-                collect_selector_send_spans(inner, source, old_selector, new_selector, out);
-            }
-        }
-        Expression::ListLiteral { elements, tail, .. } => {
-            for element in elements {
-                collect_selector_send_spans(element, source, old_selector, new_selector, out);
-            }
-            if let Some(tail_expr) = tail {
-                collect_selector_send_spans(tail_expr, source, old_selector, new_selector, out);
-            }
-        }
-        Expression::ArrayLiteral { elements, .. } | Expression::TupleLiteral { elements, .. } => {
-            for element in elements {
-                collect_selector_send_spans(element, source, old_selector, new_selector, out);
-            }
-        }
-        Expression::MapLiteral { pairs, .. } => {
-            for pair in pairs {
-                collect_selector_send_spans(&pair.key, source, old_selector, new_selector, out);
-                collect_selector_send_spans(&pair.value, source, old_selector, new_selector, out);
-            }
-        }
-        Expression::Literal(..)
-        | Expression::Identifier(..)
-        | Expression::ClassReference { .. }
-        | Expression::Super(..)
-        | Expression::Primitive { .. }
-        | Expression::ExpectDirective { .. }
-        | Expression::Spread { .. }
-        | Expression::Error { .. } => {}
     }
 }
 
@@ -808,7 +636,7 @@ fn collect_selector_send_spans(
 /// module's shape-specific rules — see [`find_selector_send_spans`]'s doc.
 fn selector_send_spans_for_match(
     selector: &MessageSelector,
-    receiver: &Expression,
+    selector_search_start: u32,
     source: &str,
     new_selector: &str,
 ) -> Option<Vec<SelectorSendSpan>> {
@@ -841,7 +669,7 @@ fn selector_send_spans_for_match(
             // splice span, silently deleting it on rewrite) — see
             // `first_token_span_after`'s own doc for why re-lexing rather
             // than scanning bytes is exact here regardless of trivia.
-            let span = first_token_span_after(source, receiver.span().end())?;
+            let span = first_token_span_after(source, selector_search_start)?;
             Some(vec![SelectorSendSpan {
                 span,
                 new_text: new_selector.to_string(),
@@ -1061,24 +889,8 @@ impl SendVisitor for ReceiverSpanVisitor<'_> {
     ) {
         self.hits.push(ReceiverSpanHit {
             selector: selector.name().to_string(),
-            span: cascade_receiver_span(cascade_receiver),
+            span: crate::ast_walker::cascade_shared_receiver(cascade_receiver).span(),
         });
-    }
-}
-
-/// A cascade's `receiver` field holds the *first* cascaded message's full send
-/// tree (the parser folds `a foo: 1; bar: 2` into
-/// `Cascade { receiver: (a foo: 1), messages: [bar: 2] }`), so the span every
-/// cascade message shares is the *inner* receiver of that send (`a`), not the
-/// send tree itself.
-fn cascade_receiver_span(receiver: &Expression) -> Span {
-    if let Expression::MessageSend {
-        receiver: inner, ..
-    } = receiver
-    {
-        inner.span()
-    } else {
-        receiver.span()
     }
 }
 
@@ -1238,75 +1050,22 @@ pub fn find_all_references_in_source(method_source: &str) -> Vec<ReferenceHit> {
 }
 
 /// Collects every class reference in `expr` — expression-position
-/// `ClassReference`s plus the class names in `match:` arm patterns — walking
-/// with the shared [`walk_expression`]. Hits within one call are left in
-/// source (line) order.
+/// `ClassReference`s plus the class names in `match:` arm and destructuring
+/// patterns — walking with the shared
+/// [`crate::ast_walker::walk_expression_and_patterns`]. Hits within one call
+/// are left in source (line) order.
 fn collect_all_references(expr: &Expression, source: &str, hits: &mut Vec<(String, u32)>) {
     let first_new = hits.len();
-    walk_expression(expr, &mut |e| match e {
-        Expression::ClassReference { name, span, .. } => {
+    crate::ast_walker::walk_expression_and_patterns(expr, &mut |node| match node {
+        WalkNode::Expr(Expression::ClassReference { name, span, .. }) => {
             hits.push((name.name.to_string(), span.line_number(source)));
         }
-        Expression::Match { arms, .. } => {
-            for arm in arms {
-                collect_all_pattern_refs(&arm.pattern, source, hits);
-            }
+        WalkNode::Pattern(Pattern::Constructor { class, .. } | Pattern::Type { class, .. }) => {
+            hits.push((class.name.to_string(), class.span.line_number(source)));
         }
         _ => {}
     });
     hits[first_new..].sort_by_key(|hit| hit.1);
-}
-
-fn collect_all_pattern_refs(pattern: &Pattern, source: &str, hits: &mut Vec<(String, u32)>) {
-    match pattern {
-        Pattern::Constructor {
-            class, keywords, ..
-        } => {
-            hits.push((class.name.to_string(), class.span.line_number(source)));
-            for (_selector, inner) in keywords {
-                collect_all_pattern_refs(inner, source, hits);
-            }
-        }
-        Pattern::Tuple { elements, .. } => {
-            for element in elements {
-                collect_all_pattern_refs(element, source, hits);
-            }
-        }
-        Pattern::Array { elements, rest, .. } => {
-            for element in elements {
-                collect_all_pattern_refs(element, source, hits);
-            }
-            if let Some(rest_pattern) = rest {
-                collect_all_pattern_refs(rest_pattern, source, hits);
-            }
-        }
-        Pattern::List { elements, tail, .. } => {
-            for element in elements {
-                collect_all_pattern_refs(element, source, hits);
-            }
-            if let Some(tail_pattern) = tail {
-                collect_all_pattern_refs(tail_pattern, source, hits);
-            }
-        }
-        Pattern::Map { pairs, .. } => {
-            for pair in pairs {
-                collect_all_pattern_refs(&pair.value, source, hits);
-            }
-        }
-        Pattern::Binary { segments, .. } => {
-            for segment in segments {
-                collect_all_pattern_refs(&segment.value, source, hits);
-                if let Some(size) = &segment.size {
-                    collect_all_references(size, source, hits);
-                }
-            }
-        }
-        Pattern::Type { class, .. } => {
-            hits.push((class.name.to_string(), class.span.line_number(source)));
-        }
-        Pattern::Wildcard(..) | Pattern::Literal(..) | Pattern::Variable(..) | Pattern::Nil(..) => {
-        }
-    }
 }
 
 /// Visits every class-reference [`Identifier`] in a [`TypeAnnotation`] tree,
@@ -1422,6 +1181,62 @@ mod tests {
     }
 
     // ---- find_selector_send_spans ----
+
+    /// BT-6332: a cascade's second and later messages are sends too; renaming
+    /// the selector must rewrite every one, not just the folded first message.
+    #[test]
+    fn cascade_later_self_sends_are_found() {
+        let src = "run => self oldSel; oldSel; oldSel";
+        let occurrences =
+            find_selector_send_spans(src, "oldSel", "newSel").expect("a valid new selector");
+        assert_eq!(occurrences.len(), 3, "got {occurrences:?}");
+        let starts: Vec<u32> = occurrences.iter().map(|o| o[0].span.start()).collect();
+        let mut sorted = starts.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 3, "three distinct sites: {starts:?}");
+        for o in &occurrences {
+            assert_eq!(slice(src, o[0].span), "oldSel");
+            assert_eq!(o[0].new_text, "newSel");
+        }
+    }
+
+    #[test]
+    fn cascade_later_keyword_and_binary_self_sends_are_found() {
+        let src = "run => self foo; at: 1 put: 2; at: 3 put: 4";
+        let occurrences =
+            find_selector_send_spans(src, "at:put:", "set:to:").expect("a valid new selector");
+        assert_eq!(occurrences.len(), 2, "got {occurrences:?}");
+        for o in &occurrences {
+            assert_eq!(o.len(), 2);
+            assert_eq!(slice(src, o[0].span), "at:");
+            assert_eq!(slice(src, o[1].span), "put:");
+        }
+        let src = "run => self foo; + 1";
+        let occurrences = find_selector_send_spans(src, "+", "plus").expect("a valid new selector");
+        assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
+        assert_eq!(slice(src, occurrences[0][0].span), "+");
+    }
+
+    /// BT-6332: a cascade on a non-self receiver is not a self send.
+    #[test]
+    fn cascade_later_non_self_sends_are_not_renamed() {
+        let src = "run => x foo; oldSel";
+        let occurrences =
+            find_selector_send_spans(src, "oldSel", "newSel").expect("a valid new selector");
+        assert!(occurrences.is_empty(), "got {occurrences:?}");
+    }
+
+    /// BT-6332: a class named in a destructuring pattern is a reference.
+    #[test]
+    fn destructuring_pattern_class_is_a_reference() {
+        let src = "run =>\n  {a :: Integer, _} := self pair\n  a";
+        let hits = find_all_references_in_source(src);
+        assert!(
+            hits.iter().any(|h| h.class == "Integer" && h.line == 2),
+            "got {hits:?}"
+        );
+    }
 
     #[test]
     fn unary_self_send_is_found() {
