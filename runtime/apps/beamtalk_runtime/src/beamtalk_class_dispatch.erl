@@ -142,6 +142,17 @@ class_send(undefined, Selector, _Args, _Timeout) ->
 class_send(ClassName, Selector, _Args, _Timeout) when is_atom(ClassName) ->
     Error = beamtalk_error:new(class_not_found, ClassName, Selector),
     beamtalk_error:raise(Error);
+%% BT-6291: `Behaviour liveName` answers from the pid's reverse-index row and
+%% never reaches the class process, so it must not take the generic route: a
+%% removed class has no process to answer, and that route would raise
+%% `class_not_found` (or restart a crashed class) instead of answering `nil`.
+%% A class on another node has no row here and answers `nil` too (BT-5192).
+%% Not process-bound, so it is not one of `class_send_plain/4`'s selectors.
+class_send(ClassPid, 'liveName', [], _Timeout) when is_pid(ClassPid) ->
+    case beamtalk_object_class_read:class_name_or_undefined(ClassPid) of
+        undefined -> nil;
+        Name -> Name
+    end;
 %% BT-5274 (ADR 0126 §5.1/§5.5): a class send never runs in a peer's class
 %% process. A class object that carries a peer's pid is resolved by name
 %% before it gets here (`beamtalk_message_dispatch:local_class_pid/3`); a bare
@@ -259,17 +270,6 @@ class_send_plain(ClassPid, 'spawnWith:', [Map], Timeout) ->
     class_send_with_recovery(ClassPid, 'spawnWith:', fun(P) ->
         unwrap_class_call(instantiation_call(P, {spawn, [Map]}, 'spawnWith:', Timeout))
     end);
-%% BT-6291: `Behaviour liveName` answers from the pid's reverse-index row and
-%% never reaches the class process, so it must not take the generic route
-%% below: a removed class has no process to answer, and that route would raise
-%% `class_not_found` (or restart a crashed one) instead of answering `nil`. Like
-%% the instantiation selectors above, it keeps this routing whatever a class
-%% declares (`liveName` is `sealed` on `Behaviour`).
-class_send_plain(ClassPid, 'liveName', [], _Timeout) ->
-    case beamtalk_object_class_read:class_name_or_undefined(ClassPid) of
-        undefined -> nil;
-        Name -> Name
-    end;
 %% ADR 0032 Phase 2: 8 of the originally planned 12 hardcoded selector
 %% clauses were removed here (methods, superclass, class_name, module_name,
 %% printString, class, subclasses, allSubclasses); they now dispatch through the
