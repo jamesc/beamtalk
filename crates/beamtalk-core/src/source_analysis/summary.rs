@@ -169,48 +169,10 @@ impl DiagnosticSummary {
     }
 }
 
-/// Human-readable name for a `DiagnosticCategory`.
-fn category_label(cat: DiagnosticCategory) -> &'static str {
-    match cat {
-        DiagnosticCategory::Dnu => "Dnu",
-        DiagnosticCategory::Type => "Type",
-        DiagnosticCategory::Unused => "Unused",
-        DiagnosticCategory::EmptyBody => "EmptyBody",
-        DiagnosticCategory::Lint => "Lint",
-        DiagnosticCategory::DeadAssignment => "DeadAssignment",
-        DiagnosticCategory::ActorNew => "ActorNew",
-        DiagnosticCategory::Visibility => "Visibility",
-        DiagnosticCategory::UnresolvedClass => "UnresolvedClass",
-        DiagnosticCategory::UnresolvedFfi => "UnresolvedFfi",
-        DiagnosticCategory::ArityMismatch => "ArityMismatch",
-        DiagnosticCategory::TypeAnnotation => "TypeAnnotation",
-        DiagnosticCategory::Inheritance => "Inheritance",
-        DiagnosticCategory::Sendability => "Sendability",
-        DiagnosticCategory::NativeDeclarationLocation => "NativeDeclarationLocation",
-        DiagnosticCategory::FileClassNameMismatch => "FileClassNameMismatch",
-        DiagnosticCategory::DefiniteAssignment => "DefiniteAssignment",
-        DiagnosticCategory::UnguardedLateRead => "UnguardedLateRead",
-        DiagnosticCategory::HandleInfoNoCatchAll => "HandleInfoNoCatchAll",
-        DiagnosticCategory::NarrowingCast => "NarrowingCast",
-        DiagnosticCategory::MatchArmBlock => "MatchArmBlock",
-        DiagnosticCategory::ClassMethodProcessResource => "ClassMethodProcessResource",
-        DiagnosticCategory::ActorStateAbroad => "ActorStateAbroad",
-        DiagnosticCategory::FfiNestedString => "FfiNestedString",
-        DiagnosticCategory::BinaryStringCompare => "BinaryStringCompare",
-        DiagnosticCategory::CascadeDropsUpdate => "CascadeDropsUpdate",
-        DiagnosticCategory::DiscardedUpdate => "DiscardedUpdate",
-        DiagnosticCategory::Tier2BlockNoReturnChannel => "Tier2BlockNoReturnChannel",
-        DiagnosticCategory::UnthreadedLocalWrite => "UnthreadedLocalWrite",
-        DiagnosticCategory::InternalVerifier => "InternalVerifier",
-        DiagnosticCategory::CodegenReport => "CodegenReport",
-        DiagnosticCategory::MisplacedExtension => "MisplacedExtension",
-    }
-}
-
 /// Return the category label — useful for JSON keys and text display.
 #[must_use]
 pub fn category_name(cat: DiagnosticCategory) -> &'static str {
-    category_label(cat)
+    cat.label()
 }
 
 /// Format a severity count as the dominant severity label (e.g. "12 warning").
@@ -256,7 +218,7 @@ impl fmt::Display for DiagnosticSummary {
             if total == 0 {
                 continue;
             }
-            let label = category_label(*cat);
+            let label = cat.label();
             let sev = severity_label(counts);
             write!(f, "  {label:<22}{sev}")?;
             // Annotate categories excluded from --warnings-as-errors.
@@ -403,7 +365,7 @@ mod tests {
             .iter()
             .map(|cat| (*cat, format!("{cat:?}")));
         for (cat, expected) in all {
-            assert_eq!(category_label(cat), expected);
+            assert_eq!(cat.label(), expected);
             assert_eq!(
                 category_name(cat),
                 expected,

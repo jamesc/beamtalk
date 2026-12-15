@@ -12,17 +12,75 @@ use ecow::{EcoString, eco_format};
 use super::ExpressionStatement;
 use super::pattern::{BinarySegment, MatchArm, Pattern};
 
-/// The diagnostic category that an `@expect` directive suppresses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExpectCategory {
+/// Declares [`ExpectCategory`] and every table derived from it from one list:
+/// the `@expect` name of each variant, and whether that name is advertised in
+/// error messages (`listed`) or is deprecated and parse-only (`hidden`).
+macro_rules! expect_categories {
+    ($(
+        $(#[$meta:meta])*
+        $variant:ident => $name:literal, $listed:literal;
+    )+) => {
+        /// The diagnostic category that an `@expect` directive suppresses.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum ExpectCategory {
+            $($(#[$meta])* $variant,)+
+        }
+
+        impl ExpectCategory {
+            /// Every variant, in declaration order: the one list tests iterate
+            /// when they must cover every `ExpectCategory`.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            /// Parses a category name from a Beamtalk identifier string.
+            #[must_use]
+            pub fn from_name(s: &str) -> Option<Self> {
+                match s {
+                    $($name => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+
+            /// Returns the canonical string representation of this category.
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)+
+                }
+            }
+
+            /// Returns the list of valid category name strings, for use in error
+            /// messages. Omits the deprecated parse-only names (`hidden` in the
+            /// declaration) so they are not advertised.
+            #[must_use]
+            pub const fn valid_names() -> &'static [&'static str] {
+                const COUNT: usize = 0 $(+ $listed as usize)+;
+                const NAMES: [&str; COUNT] = {
+                    let mut names = [""; COUNT];
+                    let mut next = 0;
+                    $(
+                        if $listed {
+                            names[next] = $name;
+                            next += 1;
+                        }
+                    )+
+                    assert!(next == COUNT);
+                    names
+                };
+                &NAMES
+            }
+        }
+    };
+}
+
+expect_categories! {
     /// Suppress does-not-understand (DNU) hints.
-    Dnu,
+    Dnu => "dnu", true;
     /// Suppress type-related warnings/hints.
-    Type,
+    Type => "type", true;
     /// Suppress unused-variable warnings.
-    Unused,
+    Unused => "unused", true;
     /// Suppress dead-block-assignment warnings.
-    DeadAssignment,
+    DeadAssignment => "dead_assignment", true;
     /// Suppress style/redundancy lint findings (`DiagnosticCategory::Lint`):
     /// `beamtalk lint`'s dedicated passes (unnecessary parentheses,
     /// redundant trailing `^`, cascade candidates, …) plus the few
@@ -30,255 +88,82 @@ pub enum ExpectCategory {
     /// (unreachable code after `^`, shadowed variables, unattached doc
     /// comments). Intended for test fixtures that deliberately pin a
     /// codegen shape the style lint would otherwise rewrite away.
-    Lint,
+    Lint => "lint", true;
     /// Accepted for existing directives, suppresses nothing: using `new`/`new:`
     /// on an Actor subclass is always an error, and `@expect` never removes an
     /// error (BT-5725); such a directive reports `@expect cannot suppress an error`.
-    ActorNew,
+    ActorNew => "actor_new", true;
     /// Suppress visibility warnings — cross-package internal method access
     /// (ADR 0071). The visibility errors are not suppressible (BT-5725).
-    Visibility,
+    Visibility => "visibility", true;
     /// Suppress unresolved class warnings.
-    UnresolvedClass,
+    UnresolvedClass => "unresolved_class", true;
     /// Suppress unresolved FFI module warnings.
-    UnresolvedFfi,
+    UnresolvedFfi => "unresolved_ffi", true;
     /// Suppress arity mismatch warnings.
-    ArityMismatch,
+    ArityMismatch => "arity_mismatch", true;
     /// Suppress missing type annotation warnings in typed classes.
-    TypeAnnotation,
+    TypeAnnotation => "type_annotation", true;
     /// Accepted for existing directives, suppresses nothing: the inheritance
     /// constraint violations (sealed subclass/method) are errors, and `@expect`
     /// never removes an error (BT-5725).
-    Inheritance,
+    Inheritance => "inheritance", true;
     /// Suppress sendability advisories — scoped handle crossing a process
     /// boundary or undeclared handle-wrapping class (ADR 0103).
-    Sendability,
+    Sendability => "sendability", true;
     /// Suppress match-arm-block warnings — a `match:` arm whose body is a
     /// bare block literal answers the Block without running it (BT-4028).
-    MatchArmBlock,
+    MatchArmBlock => "match_arm_block", true;
     /// Suppress class-method-process-resource warnings — a class-side method
     /// that is direct-called in the caller's process directly creates a
     /// resource tied to, or acts on, the calling process (BT-4302).
-    ClassMethodProcessResource,
+    ClassMethodProcessResource => "class_method_process_resource", true;
     /// Deprecated, parse-only (ADR 0153, BT-5155): the
     /// `class-var-reflection-shadowing` lint was removed, because a class
     /// method named `fieldAt:` etc. now answers on every route; reported as
     /// a stale expectation.
-    ClassVarReflectionShadowing,
+    ClassVarReflectionShadowing => "class_var_reflection_shadowing", false;
     /// Suppress actor-state-abroad warnings — a block literal that touches
     /// its actor's state used where it runs outside the actor's process
     /// (ADR 0137).
-    ActorStateAbroad,
+    ActorStateAbroad => "actor_state_abroad", true;
     /// Suppress ffi-nested-string hints — a `String` nested in a collection
     /// argument to a stock Erlang call reaches it tagged (BT-4243).
-    FfiNestedString,
+    FfiNestedString => "ffi_nested_string", true;
     /// Suppress binary-string-compare hints — a provable raw `Binary`
     /// compared with, or looked up against, a `String` (BT-4257).
-    BinaryStringCompare,
+    BinaryStringCompare => "binary_string_compare", true;
     /// Suppress cascade-drops-update warnings — a non-final cascade message
     /// on a value receiver whose updated copy the cascade discards
     /// (ADR 0145 § 3, BT-4512).
-    CascadeDropsUpdate,
+    CascadeDropsUpdate => "cascade_drops_update", true;
     /// Suppress discarded-update warnings — a non-final statement-level send
     /// on a value receiver whose updated copy is thrown away (ADR 0145 § 3,
     /// BT-4522).
-    DiscardedUpdate,
+    DiscardedUpdate => "discarded_update", true;
     /// Deprecated, parse-only (ADR 0130 §Migration Path): the stored-closure
     /// advisory it suppressed no longer exists, so nothing produces a matching
     /// diagnostic. The name is still accepted so existing
     /// `@expect stored_closure` annotations keep compiling; the directive
     /// then falls through the ordinary unused-`@expect` path and is reported
     /// as a stale-expectation warning. New code must not use it.
-    StoredClosure,
+    StoredClosure => "stored_closure", false;
     /// Deprecated, parse-only (ADR 0153): the `class-state-abroad` lint was
     /// removed with class variables. Like [`Self::StoredClosure`], an
     /// existing `@expect class_state_abroad` keeps compiling and is reported
     /// as a stale expectation.
-    ClassStateAbroad,
+    ClassStateAbroad => "class_state_abroad", false;
     /// Deprecated, parse-only (ADR 0153): the `class-process-ffi` lint was
     /// removed with class variables; reported as a stale expectation.
-    ClassProcessFfi,
+    ClassProcessFfi => "class_process_ffi", false;
     /// Deprecated, parse-only (BT-5196): the `deprecation` diagnostic was
     /// never emitted; reported as a stale expectation.
-    Deprecation,
+    Deprecation => "deprecation", false;
     /// Deprecated, parse-only (BT-5196): the shadowed-class diagnostic was
     /// never emitted; reported as a stale expectation.
-    ShadowedClass,
+    ShadowedClass => "shadowed_class", false;
     /// Suppress any diagnostic on the following expression.
-    All,
-}
-
-impl ExpectCategory {
-    /// Every variant, in declaration order: the one list tests iterate when
-    /// they must cover every `ExpectCategory`. A new variant needs an arm in
-    /// [`Self::ordinal`] (an exhaustive match), which points at this list.
-    pub const ALL: &'static [Self] = &[
-        Self::Dnu,
-        Self::Type,
-        Self::Unused,
-        Self::DeadAssignment,
-        Self::Lint,
-        Self::ActorNew,
-        Self::Visibility,
-        Self::UnresolvedClass,
-        Self::UnresolvedFfi,
-        Self::ArityMismatch,
-        Self::TypeAnnotation,
-        Self::Inheritance,
-        Self::Sendability,
-        Self::MatchArmBlock,
-        Self::ClassMethodProcessResource,
-        Self::ClassVarReflectionShadowing,
-        Self::ActorStateAbroad,
-        Self::FfiNestedString,
-        Self::BinaryStringCompare,
-        Self::CascadeDropsUpdate,
-        Self::DiscardedUpdate,
-        Self::StoredClosure,
-        Self::ClassStateAbroad,
-        Self::ClassProcessFfi,
-        Self::Deprecation,
-        Self::ShadowedClass,
-        Self::All,
-    ];
-
-    /// This variant's position in [`Self::ALL`]. The match is exhaustive, so a
-    /// new variant must be given an ordinal; `all_lists_every_variant` checks
-    /// that every listed variant sits at its ordinal and that the ordinals are
-    /// exactly `0..ALL.len()`.
-    #[must_use]
-    pub const fn ordinal(self) -> usize {
-        match self {
-            Self::Dnu => 0,
-            Self::Type => 1,
-            Self::Unused => 2,
-            Self::DeadAssignment => 3,
-            Self::Lint => 4,
-            Self::ActorNew => 5,
-            Self::Visibility => 6,
-            Self::UnresolvedClass => 7,
-            Self::UnresolvedFfi => 8,
-            Self::ArityMismatch => 9,
-            Self::TypeAnnotation => 10,
-            Self::Inheritance => 11,
-            Self::Sendability => 12,
-            Self::MatchArmBlock => 13,
-            Self::ClassMethodProcessResource => 14,
-            Self::ClassVarReflectionShadowing => 15,
-            Self::ActorStateAbroad => 16,
-            Self::FfiNestedString => 17,
-            Self::BinaryStringCompare => 18,
-            Self::CascadeDropsUpdate => 19,
-            Self::DiscardedUpdate => 20,
-            Self::StoredClosure => 21,
-            Self::ClassStateAbroad => 22,
-            Self::ClassProcessFfi => 23,
-            Self::Deprecation => 24,
-            Self::ShadowedClass => 25,
-            Self::All => 26,
-        }
-    }
-
-    /// Parses a category name from a Beamtalk identifier string.
-    #[must_use]
-    pub fn from_name(s: &str) -> Option<Self> {
-        match s {
-            "dnu" => Some(Self::Dnu),
-            "type" => Some(Self::Type),
-            "unused" => Some(Self::Unused),
-            "dead_assignment" => Some(Self::DeadAssignment),
-            "lint" => Some(Self::Lint),
-            "actor_new" => Some(Self::ActorNew),
-            "visibility" => Some(Self::Visibility),
-            "unresolved_class" => Some(Self::UnresolvedClass),
-            "unresolved_ffi" => Some(Self::UnresolvedFfi),
-            "arity_mismatch" => Some(Self::ArityMismatch),
-            "type_annotation" => Some(Self::TypeAnnotation),
-            "inheritance" => Some(Self::Inheritance),
-            "sendability" => Some(Self::Sendability),
-            "match_arm_block" => Some(Self::MatchArmBlock),
-            "class_method_process_resource" => Some(Self::ClassMethodProcessResource),
-            "class_var_reflection_shadowing" => Some(Self::ClassVarReflectionShadowing),
-            "actor_state_abroad" => Some(Self::ActorStateAbroad),
-            "ffi_nested_string" => Some(Self::FfiNestedString),
-            "binary_string_compare" => Some(Self::BinaryStringCompare),
-            "cascade_drops_update" => Some(Self::CascadeDropsUpdate),
-            "discarded_update" => Some(Self::DiscardedUpdate),
-            "stored_closure" => Some(Self::StoredClosure),
-            "class_state_abroad" => Some(Self::ClassStateAbroad),
-            "class_process_ffi" => Some(Self::ClassProcessFfi),
-            "deprecation" => Some(Self::Deprecation),
-            "shadowed_class" => Some(Self::ShadowedClass),
-            "all" => Some(Self::All),
-            _ => None,
-        }
-    }
-
-    /// Returns the canonical string representation of this category.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Dnu => "dnu",
-            Self::Type => "type",
-            Self::Unused => "unused",
-            Self::DeadAssignment => "dead_assignment",
-            Self::Lint => "lint",
-            Self::ActorNew => "actor_new",
-            Self::Visibility => "visibility",
-            Self::UnresolvedClass => "unresolved_class",
-            Self::UnresolvedFfi => "unresolved_ffi",
-            Self::ArityMismatch => "arity_mismatch",
-            Self::TypeAnnotation => "type_annotation",
-            Self::Inheritance => "inheritance",
-            Self::Sendability => "sendability",
-            Self::MatchArmBlock => "match_arm_block",
-            Self::ClassMethodProcessResource => "class_method_process_resource",
-            Self::ClassVarReflectionShadowing => "class_var_reflection_shadowing",
-            Self::ActorStateAbroad => "actor_state_abroad",
-            Self::FfiNestedString => "ffi_nested_string",
-            Self::BinaryStringCompare => "binary_string_compare",
-            Self::CascadeDropsUpdate => "cascade_drops_update",
-            Self::DiscardedUpdate => "discarded_update",
-            Self::StoredClosure => "stored_closure",
-            Self::ClassStateAbroad => "class_state_abroad",
-            Self::ClassProcessFfi => "class_process_ffi",
-            Self::Deprecation => "deprecation",
-            Self::ShadowedClass => "shadowed_class",
-            Self::All => "all",
-        }
-    }
-
-    /// Returns the list of valid category name strings, for use in error messages.
-    /// Omits the deprecated parse-only names (`stored_closure`,
-    /// `class_state_abroad`, `class_process_ffi`, `deprecation`,
-    /// `shadowed_class`, `class_var_reflection_shadowing`) so they are not
-    /// advertised.
-    #[must_use]
-    pub const fn valid_names() -> &'static [&'static str] {
-        &[
-            "dnu",
-            "type",
-            "unused",
-            "dead_assignment",
-            "lint",
-            "actor_new",
-            "visibility",
-            "unresolved_class",
-            "unresolved_ffi",
-            "arity_mismatch",
-            "type_annotation",
-            "inheritance",
-            "sendability",
-            "match_arm_block",
-            "class_method_process_resource",
-            "actor_state_abroad",
-            "ffi_nested_string",
-            "binary_string_compare",
-            "cascade_drops_update",
-            "discarded_update",
-            "all",
-        ]
-    }
+    All => "all", true;
 }
 
 /// A Beamtalk expression.
@@ -783,6 +668,13 @@ pub enum Literal {
     /// A list literal (compile-time constant list).
     ///
     /// Example: `#(1, 2, 3)`
+    ///
+    /// The parser builds this only empty, as the `#()` default of an optional
+    /// map-pattern key (`MapPatternDefault::Literal`); source list literals
+    /// are `Expression::ListLiteral`. The general form stays for now because
+    /// replacing it with a `MapPatternDefault::EmptyList` also edits the
+    /// `unparse/` match arms, which the formatter series (BT-6303) owns.
+    /// Delete it together with those arms once that series lands (BT-6338, F9).
     List(Vec<Literal>),
 
     /// A character literal.

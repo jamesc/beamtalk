@@ -73,6 +73,7 @@ mod types;
 
 use depth_ledger::DepthLedger;
 use types::DoubleColonSkip;
+use declarations::MethodHeaderMode;
 
 // Property-based tests (ADR 0011 Phase 2)
 #[cfg(test)]
@@ -584,56 +585,107 @@ fn is_diagnostic_error(msg: &str) -> bool {
         && !super::lexer::is_header_stopped_string_error(msg)
 }
 
-/// The semantic category of a diagnostic, used by `@expect` for suppression.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum DiagnosticCategory {
+/// Declares [`DiagnosticCategory`] and the tables derived from it from one list.
+///
+/// Per variant: `config` is its `[diagnostics]` table key (kebab-case), `None`
+/// when the category is not user-configurable; `expect` is the `@expect`
+/// category that names it, `None` when no `@expect` category does (only
+/// `@expect all` covers it). The `@expect type` umbrella that also covers
+/// `Dnu` and `TypeAnnotation` is the one rule not in this list: see
+/// [`DiagnosticCategory::is_covered_by`].
+macro_rules! diagnostic_categories {
+    ($(
+        $(#[$meta:meta])*
+        $variant:ident, config: $config:expr, expect: $expect:expr;
+    )+) => {
+        /// The semantic category of a diagnostic, used by `@expect` for suppression.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        pub enum DiagnosticCategory {
+            $($(#[$meta])* $variant,)+
+        }
+
+        impl DiagnosticCategory {
+            /// Every variant, in declaration order: the one list tests iterate
+            /// when they must cover every `DiagnosticCategory`.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            /// The variant's name, as used for JSON keys and text display.
+            #[must_use]
+            pub const fn label(self) -> &'static str {
+                match self {
+                    $(Self::$variant => stringify!($variant),)+
+                }
+            }
+
+            /// The `[diagnostics]` table key of this category, or `None` when
+            /// it is not user-configurable.
+            #[must_use]
+            pub const fn config_key(self) -> Option<&'static str> {
+                match self {
+                    $(Self::$variant => $config,)+
+                }
+            }
+
+            /// The `@expect` category named after this diagnostic category, or
+            /// `None` when only `@expect all` can suppress it.
+            #[must_use]
+            pub const fn own_expect_category(self) -> Option<crate::ast::ExpectCategory> {
+                match self {
+                    $(Self::$variant => $expect,)+
+                }
+            }
+        }
+    };
+}
+
+diagnostic_categories! {
     /// Does-not-understand (DNU) hint.
-    Dnu,
+    Dnu, config: Some("dnu"), expect: Some(crate::ast::ExpectCategory::Dnu);
     /// Type-related warning or hint.
-    Type,
+    Type, config: Some("type"), expect: Some(crate::ast::ExpectCategory::Type);
     /// Unused-variable warning.
-    Unused,
+    Unused, config: Some("unused"), expect: Some(crate::ast::ExpectCategory::Unused);
     /// Empty-method-body error.
-    EmptyBody,
+    EmptyBody, config: Some("empty-body"), expect: None;
     /// Style/redundancy lint.
-    Lint,
+    Lint, config: Some("lint"), expect: Some(crate::ast::ExpectCategory::Lint);
     /// Dead assignment in block closure.
-    DeadAssignment,
+    DeadAssignment, config: Some("dead-assignment"), expect: Some(crate::ast::ExpectCategory::DeadAssignment);
     /// Actor-new error — using `new`/`new:` on an Actor subclass.
-    ActorNew,
+    ActorNew, config: Some("actor-new"), expect: Some(crate::ast::ExpectCategory::ActorNew);
     /// Visibility error/warning (ADR 0071) — cross-package access to internal methods.
-    Visibility,
+    Visibility, config: Some("visibility"), expect: Some(crate::ast::ExpectCategory::Visibility);
     /// Unresolved class reference — class not found in hierarchy.
-    UnresolvedClass,
+    UnresolvedClass, config: Some("unresolved-class"), expect: Some(crate::ast::ExpectCategory::UnresolvedClass);
     /// Unresolved FFI module — Erlang module not in known OTP set.
-    UnresolvedFfi,
+    UnresolvedFfi, config: Some("unresolved-ffi"), expect: Some(crate::ast::ExpectCategory::UnresolvedFfi);
     /// Arity mismatch — wrong argument count for known Erlang function.
-    ArityMismatch,
+    ArityMismatch, config: Some("arity-mismatch"), expect: Some(crate::ast::ExpectCategory::ArityMismatch);
     /// Missing type annotation in typed class.
     ///
     /// Separate from `Type` so that `@expect type_annotation` suppresses
     /// only missing-annotation warnings without hiding real type mismatches.
-    TypeAnnotation,
+    TypeAnnotation, config: Some("type-annotation"), expect: Some(crate::ast::ExpectCategory::TypeAnnotation);
     /// Inheritance constraint violation — subclassing a sealed class
     /// or overriding a sealed method.
-    Inheritance,
+    Inheritance, config: Some("inheritance"), expect: Some(crate::ast::ExpectCategory::Inheritance);
     /// Sendability advisory (ADR 0103) — a scoped handle crossing a process
     /// boundary (actor message arg, `spawnWith:`, block capture, Announcement
     /// payload), or an FFI-wrapping class with no declared `handleScope:`.
-    Sendability,
+    Sendability, config: Some("sendability"), expect: Some(crate::ast::ExpectCategory::Sendability);
     /// Misplaced `declare native:` block — an Erlang FFI type
     /// declaration outside a `stubs/` directory.
-    NativeDeclarationLocation,
+    NativeDeclarationLocation, config: Some("native-declaration-location"), expect: None;
     /// File name doesn't agree with its declared class name under Erlang
     /// module-name case-folding — breaks self-dispatch codegen.
-    FileClassNameMismatch,
+    FileClassNameMismatch, config: Some("file-class-name-mismatch"), expect: None;
     /// Definite-assignment advisory (ADR 0124 §6, §7) — a construction site
     /// (`Cls new`, a literal-map `Cls new: #{...}`) leaves a declared,
     /// no-default, non-nilable, non-`late` field unassigned. No `@expect`
     /// category suppresses this one by design (ADR 0124 §6): the exemption
     /// is the language construct `late`, not an annotation.
-    DefiniteAssignment,
+    DefiniteAssignment, config: Some("definite-assignment"), expect: None;
     /// Unguarded `late`-slot read reachable from `terminate:`/`handleInfo:`
     /// (ADR 0124 §4d, Implementation B6) — `terminate/2` wraps its dispatch
     /// in `try … catch -> 'ok'`, so an unguarded read that raises
@@ -650,33 +702,33 @@ pub enum DiagnosticCategory {
     /// `[diagnostics]` escalate/mute it independently. Like
     /// `DefiniteAssignment`, no `@expect` category suppresses this one by
     /// design — the exemption is the `hasField:` guard, not an annotation.
-    UnguardedLateRead,
+    UnguardedLateRead, config: Some("unguarded-late-read"), expect: None;
     /// A `handleInfo:` whose body is a `match:` with no catch-all arm
     /// (ADR 0134, BT-3959): errors in `handleInfo:` crash the server, and a
     /// `match:` with no matching arm raises `#pattern_mismatch`, so any
     /// message the author did not anticipate crashes it. The fix is a
     /// `_ -> nil` arm. No `@expect` category suppresses this one by design
     /// (the catch-all arm is the fix); `@expect all` still covers it.
-    HandleInfoNoCatchAll,
+    HandleInfoNoCatchAll, config: Some("handleinfo-no-catch-all"), expect: None;
     /// A local annotation narrower than its right-hand side, such as
     /// `n :: Integer := opts at: #max` (BT-4719): nothing checks the claim at
     /// runtime, so it is an unchecked cast. Opt-in: dropped unless the
     /// package's `[diagnostics]` table sets `narrowing-cast` to something
     /// other than `"off"`. `beamtalk type-coverage` reports these regardless.
     /// No `@expect` category suppresses it (`@expect all` still does).
-    NarrowingCast,
+    NarrowingCast, config: Some("narrowing-cast"), expect: None;
     /// A `match:` arm whose body is a bare block literal (BT-4028): the arm
     /// answers the Block as a value and never runs its statements. Skipped
     /// when every arm of the match is a block literal (an intentional
     /// block-valued match). Suppressible with `@expect match_arm_block`.
-    MatchArmBlock,
+    MatchArmBlock, config: Some("match-arm-block"), expect: Some(crate::ast::ExpectCategory::MatchArmBlock);
     /// A class-side method, which runs in the caller's process (ADR 0142),
     /// directly calls an Erlang function that creates a resource tied to the
     /// calling process (ETS table, port, linked process, link, monitor,
     /// registered name, timer) or acts on the calling process itself
     /// (`self()`, the process dictionary, process flags) (BT-4302).
     /// Suppressible with `@expect class_method_process_resource`.
-    ClassMethodProcessResource,
+    ClassMethodProcessResource, config: Some("class-method-process-resource"), expect: Some(crate::ast::ExpectCategory::ClassMethodProcessResource);
     /// A block literal that reads or writes a `state:` field of its actor,
     /// probes with `hasField:`, or makes a synchronous `self` send, and is
     /// passed to `Timer`, to a send whose receiver is statically another
@@ -684,7 +736,7 @@ pub enum DiagnosticCategory {
     /// the write raises `actor_state_unreachable`, the read sees
     /// creation-time values, and the send can deadlock. A lint, not a
     /// guarantee.
-    ActorStateAbroad,
+    ActorStateAbroad, config: Some("actor-state-abroad"), expect: Some(crate::ast::ExpectCategory::ActorStateAbroad);
     /// A `String` nested inside a collection argument (`List(String)`,
     /// `Dictionary` keys or values, `Tuple(…, String, …)`, at
     /// any depth) of an inline `Erlang <mod> <fn>:` call or a `native:`
@@ -694,7 +746,7 @@ pub enum DiagnosticCategory {
     /// an Erlang comparison against raw binaries (`lists:member/2`,
     /// `maps:get/2`) silently misses. A hint, silent on `Dynamic` element
     /// types (ADR 0100 Rule 1). Suppressible with `@expect ffi_nested_string`.
-    FfiNestedString,
+    FfiNestedString, config: Some("ffi-nested-string"), expect: Some(crate::ast::ExpectCategory::FfiNestedString);
     /// A value that is provably a raw `Binary` (built by a Binary-only
     /// producer such as `Binary fromBytes:`) compared with `==`/`/=`/`=`
     /// against a statically-`String` value, or used as the key of a
@@ -703,42 +755,42 @@ pub enum DiagnosticCategory {
     /// comparison is always false and the lookup always misses. A hint,
     /// silent on `Dynamic` types and on a declared `Binary` that may hold a
     /// String (ADR 0086). Suppressible with `@expect binary_string_compare`.
-    BinaryStringCompare,
+    BinaryStringCompare, config: Some("binary-string-compare"), expect: Some(crate::ast::ExpectCategory::BinaryStringCompare);
     /// A non-final cascade message on a value receiver answers an updated
     /// copy that the cascade discards (ADR 0145 § 3, BT-4512): `p withX: 5;
     /// withY: 10` sends `withY:` to `p`, not to the copy `withX:` answered.
     /// A warning, silent on `Dynamic` targets. Suppressible with
     /// `@expect cascade_drops_update`.
-    CascadeDropsUpdate,
+    CascadeDropsUpdate, config: Some("cascade-drops-update"), expect: Some(crate::ast::ExpectCategory::CascadeDropsUpdate);
     /// A non-final statement that is a plain send on a value receiver and
     /// answers an updated copy nothing uses (ADR 0145 § 3, BT-4522): the
     /// statement `p withX: 5.` leaves `p` unchanged. A warning, silent on
     /// `Dynamic` receivers. Suppressible with `@expect discarded_update`.
-    DiscardedUpdate,
+    DiscardedUpdate, config: Some("discarded-update"), expect: Some(crate::ast::ExpectCategory::DiscardedUpdate);
     /// ADR 0131 §6 (BT-3745): a Tier 2 block value — a block literal that
     /// writes an outer local, or a local bound to one — flows to a send that
     /// has no way to return the write (anything but a control-flow construct,
     /// an actor instance self-send or an Erlang FFI argument). An error.
-    Tier2BlockNoReturnChannel,
+    Tier2BlockNoReturnChannel, config: None, expect: None;
     /// ADR 0131 (BT-3745, BT-3913): a local-threading construct whose blocks
     /// write an outer local sits in a position that does not thread the
     /// write back (not a statement, and not an operand site a producer
     /// lowers). A permanent error for the shapes it still covers; it was
     /// named `UnmigratedLocalThreading` while the Phase 0 position check was
     /// a stopgap. Renamed in BT-4368.
-    UnthreadedLocalWrite,
+    UnthreadedLocalWrite, config: None, expect: None;
     /// A codegen-internal invariant violation caught by the `ThreadedIr`
     /// verifier (ADR 0111 amendment, BT-3724). Always a *warning* whose
     /// message starts with `internal:`: it flags a compiler bug (the emitted
     /// code may be wrong), never a problem in the user's program, and never
     /// blocks a build. Not suppressible by `@expect`, not a `[diagnostics]`
     /// key — the user cannot act on it except by reporting it.
-    InternalVerifier,
+    InternalVerifier, config: None, expect: None;
     /// An opt-in codegen report hint, emitted only when
     /// `BEAMTALK_CODEGEN_DIAGNOSTICS=1` asked for it (the BT-4292
     /// dynamic-site report among them). Drivers surface exactly this
     /// category alongside `InternalVerifier`. Not a `[diagnostics]` key.
-    CodegenReport,
+    CodegenReport, config: None, expect: None;
     /// A standalone `X >> m => ...` that cannot compile where it is written
     /// (ADR 0152, BT-5184): its target is not a class declared in this file
     /// (cross-file extension methods were removed), it names another
@@ -747,88 +799,22 @@ pub enum DiagnosticCategory {
     /// No `@expect` directive suppresses it, not even `@expect all` (it is
     /// an error, see [`Diagnostic::is_expect_suppressible`]), and it is not a
     /// `[diagnostics]` key: the method would otherwise silently not exist.
-    MisplacedExtension,
+    MisplacedExtension, config: None, expect: None;
 }
 
 impl DiagnosticCategory {
-    /// Every variant, in declaration order: the one list tests iterate when
-    /// they must cover every `DiagnosticCategory`. A new variant needs an arm in
-    /// [`Self::ordinal`] (an exhaustive match), which points at this list.
-    pub const ALL: &'static [Self] = &[
-        Self::Dnu,
-        Self::Type,
-        Self::Unused,
-        Self::EmptyBody,
-        Self::Lint,
-        Self::DeadAssignment,
-        Self::ActorNew,
-        Self::Visibility,
-        Self::UnresolvedClass,
-        Self::UnresolvedFfi,
-        Self::ArityMismatch,
-        Self::TypeAnnotation,
-        Self::Inheritance,
-        Self::Sendability,
-        Self::NativeDeclarationLocation,
-        Self::FileClassNameMismatch,
-        Self::DefiniteAssignment,
-        Self::UnguardedLateRead,
-        Self::HandleInfoNoCatchAll,
-        Self::NarrowingCast,
-        Self::MatchArmBlock,
-        Self::ClassMethodProcessResource,
-        Self::ActorStateAbroad,
-        Self::FfiNestedString,
-        Self::BinaryStringCompare,
-        Self::CascadeDropsUpdate,
-        Self::DiscardedUpdate,
-        Self::Tier2BlockNoReturnChannel,
-        Self::UnthreadedLocalWrite,
-        Self::InternalVerifier,
-        Self::CodegenReport,
-        Self::MisplacedExtension,
-    ];
-
-    /// This variant's position in [`Self::ALL`]. The match is exhaustive, so a
-    /// new variant must be given an ordinal; `all_lists_every_variant` checks
-    /// that every listed variant sits at its ordinal and that the ordinals are
-    /// exactly `0..ALL.len()`.
+    /// Whether the `@expect` category `expect` covers a diagnostic of this
+    /// category: `@expect all` covers every one, a named category covers the
+    /// category named after it ([`Self::own_expect_category`]), and
+    /// `@expect type` also covers method-not-found (`Dnu`) hints and missing
+    /// type-annotation (`TypeAnnotation`) warnings, so one annotation
+    /// suppresses everything type-related.
     #[must_use]
-    pub const fn ordinal(self) -> usize {
-        match self {
-            Self::Dnu => 0,
-            Self::Type => 1,
-            Self::Unused => 2,
-            Self::EmptyBody => 3,
-            Self::Lint => 4,
-            Self::DeadAssignment => 5,
-            Self::ActorNew => 6,
-            Self::Visibility => 7,
-            Self::UnresolvedClass => 8,
-            Self::UnresolvedFfi => 9,
-            Self::ArityMismatch => 10,
-            Self::TypeAnnotation => 11,
-            Self::Inheritance => 12,
-            Self::Sendability => 13,
-            Self::NativeDeclarationLocation => 14,
-            Self::FileClassNameMismatch => 15,
-            Self::DefiniteAssignment => 16,
-            Self::UnguardedLateRead => 17,
-            Self::HandleInfoNoCatchAll => 18,
-            Self::NarrowingCast => 19,
-            Self::MatchArmBlock => 20,
-            Self::ClassMethodProcessResource => 21,
-            Self::ActorStateAbroad => 22,
-            Self::FfiNestedString => 23,
-            Self::BinaryStringCompare => 24,
-            Self::CascadeDropsUpdate => 25,
-            Self::DiscardedUpdate => 26,
-            Self::Tier2BlockNoReturnChannel => 27,
-            Self::UnthreadedLocalWrite => 28,
-            Self::InternalVerifier => 29,
-            Self::CodegenReport => 30,
-            Self::MisplacedExtension => 31,
-        }
+    pub fn is_covered_by(self, expect: crate::ast::ExpectCategory) -> bool {
+        use crate::ast::ExpectCategory;
+        expect == ExpectCategory::All
+            || self.own_expect_category() == Some(expect)
+            || (expect == ExpectCategory::Type && matches!(self, Self::Dnu | Self::TypeAnnotation))
     }
 
     /// Whether an `@expect` directive (including `@expect all`) may suppress
@@ -2710,57 +2696,7 @@ impl Parser {
         offset += 1;
 
         // After `>>`, must have a method selector followed by `=>`
-        self.is_method_selector_at(offset)
-    }
-
-    /// Checks if there is a method selector followed by `=>` (or `-> Type =>`) at the given offset.
-    ///
-    /// Skips method modifiers (`sealed`, `internal`) before the selector, using
-    /// the same disambiguation as [`is_at_method_definition`]: `internal` and
-    /// other modifier-like identifiers are only treated as modifiers when NOT
-    /// directly followed by `=>` or `-> Type =>`.
-    fn is_method_selector_at(&self, offset: usize) -> bool {
-        let mut offset = offset;
-
-        // Skip optional method modifiers: sealed, internal
-        while let Some(TokenKind::Identifier(name)) = self.peek_at(offset) {
-            if matches!(name.as_str(), "sealed") {
-                offset += 1;
-            } else if name == "internal" {
-                // Only treat as modifier if next token is not `=>` or `-> Type =>`
-                if self.is_fat_arrow_or_return_type(offset + 1) {
-                    break;
-                }
-                offset += 1;
-            } else {
-                break;
-            }
-        }
-
-        match self.peek_at(offset) {
-            // Unary: `identifier =>` or `identifier -> Type =>`
-            Some(TokenKind::Identifier(_)) => self.is_fat_arrow_or_return_type(offset + 1),
-            // Binary: `+ other =>` or `+ other :: Type (| Type)* =>` or `+ other -> Type =>`
-            Some(TokenKind::BinarySelector(_)) => {
-                if !matches!(self.peek_at(offset + 1), Some(TokenKind::Identifier(_))) {
-                    return false;
-                }
-                let after_param = match self.skip_double_colon_type(offset + 2) {
-                    DoubleColonSkip::Valid(o) | DoubleColonSkip::Malformed(o) => o,
-                    DoubleColonSkip::NotPresent => offset + 2,
-                };
-                self.is_fat_arrow_or_return_type(after_param)
-            }
-            // Keyword: `at: index put: value =>` or `at: index :: Type =>`
-            Some(TokenKind::Keyword(_)) => self.is_keyword_method_selector_at(offset),
-            _ => false,
-        }
-    }
-
-    /// Checks if there's a keyword method selector followed by `=>` (or `-> Type =>`) at the given offset.
-    /// Delegates to the shared helper.
-    fn is_keyword_method_selector_at(&self, start_offset: usize) -> bool {
-        self.is_keyword_method_params_at(start_offset)
+        self.is_method_header_at(offset, MethodHeaderMode::ExtensionSelector)
     }
 
     /// Shared lookahead helper for keyword method definitions.
@@ -2783,113 +2719,75 @@ impl Parser {
             }
             offset += 1;
 
-            // Check for typed parameter written as `paramName: Type`
-            // where `paramName:` is lexed as a Keyword token followed by an Identifier (the type)
             if let Some(TokenKind::Keyword(_)) = self.peek_at(offset) {
-                // Skip `paramName:`
-                offset += 1;
-                // Must be followed by a type Identifier
+                // Typed parameter written as `paramName: Type`, where
+                // `paramName:` is lexed as a Keyword token followed by an
+                // Identifier (the type).
+                match self.skip_type_name_at(offset + 1) {
+                    Some(after) => offset = after,
+                    None => return false,
+                }
+            } else {
+                // Expect parameter name (untyped or `param : Type` form)
                 if !matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
                     return false;
                 }
                 offset += 1;
-                // Skip generic type params: `Type(T, E)`
-                if matches!(self.peek_at(offset), Some(TokenKind::LeftParen))
-                    && let Some(after) = self.skip_paren_type_params(offset)
+                // Optional `:: Type (| Type)*` annotation on this parameter
+                if let DoubleColonSkip::Valid(after) | DoubleColonSkip::Malformed(after) =
+                    self.skip_double_colon_type(offset)
                 {
                     offset = after;
                 }
-                // Skip union tail: `| Type | Type ...`
-                while self.is_type_chain_operator(offset) {
-                    offset += 1;
-                    if !matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
-                        return false;
+                // Typed parameter: `paramName : Type`
+                if matches!(self.peek_at(offset), Some(TokenKind::Colon)) {
+                    match self.skip_type_name_at(offset + 1) {
+                        Some(after) => offset = after,
+                        None => return false,
                     }
-                    offset += 1;
-                    // Skip generic type params on union member
-                    if matches!(self.peek_at(offset), Some(TokenKind::LeftParen))
-                        && let Some(after) = self.skip_paren_type_params(offset)
-                    {
-                        offset = after;
-                    }
-                }
-                match self.peek_at(offset) {
-                    Some(TokenKind::FatArrow | TokenKind::AtUnchecked) => return true,
-                    Some(TokenKind::Keyword(_)) => continue,
-                    Some(TokenKind::Arrow) => {
-                        return self.is_return_type_then_fat_arrow(offset);
-                    }
-                    // ADR 0066 Phase 4: `:: -> Type =>` extension type annotation
-                    Some(TokenKind::DoubleColon) => {
-                        return self.is_return_type_then_fat_arrow(offset + 1);
-                    }
-                    _ => return false,
                 }
             }
 
-            // Expect parameter name (untyped or `param : Type` form)
+            if let Some(is_header) = self.keyword_params_end_at(offset) {
+                return is_header;
+            }
+        }
+    }
+
+    /// Skips a type written as a name, optional `(T, E)` arguments and a
+    /// `| Type | Type ...` union tail, starting at `offset`. `None` when no
+    /// type name sits there (or a `|` is not followed by one).
+    fn skip_type_name_at(&self, mut offset: usize) -> Option<usize> {
+        loop {
             if !matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
-                return false;
+                return None;
             }
             offset += 1;
-            // Optional `:: Type (| Type)*` annotation on this parameter
-            if let DoubleColonSkip::Valid(after) | DoubleColonSkip::Malformed(after) =
-                self.skip_double_colon_type(offset)
+            // Skip generic type params: `Type(T, E)`
+            if matches!(self.peek_at(offset), Some(TokenKind::LeftParen))
+                && let Some(after) = self.skip_paren_type_params(offset)
             {
                 offset = after;
             }
-            match self.peek_at(offset) {
-                Some(TokenKind::FatArrow | TokenKind::AtUnchecked) => return true,
-                Some(TokenKind::Keyword(_)) => {} // More keyword parts, continue loop
-                Some(TokenKind::Arrow) => {
-                    return self.is_return_type_then_fat_arrow(offset);
-                }
-                // ADR 0066 Phase 4: `:: -> Type =>` extension type annotation
-                Some(TokenKind::DoubleColon) => {
-                    return self.is_return_type_then_fat_arrow(offset + 1);
-                }
-                Some(TokenKind::Colon) => {
-                    // Typed parameter: `paramName : Type`
-                    offset += 1; // skip `:`
-                    if !matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
-                        return false;
-                    }
-                    offset += 1; // skip type name
-                    // Skip generic type params: `Type(T, E)`
-                    if matches!(self.peek_at(offset), Some(TokenKind::LeftParen))
-                        && let Some(after) = self.skip_paren_type_params(offset)
-                    {
-                        offset = after;
-                    }
-                    // Skip union tail: `| Type | Type ...`
-                    while self.is_type_chain_operator(offset) {
-                        offset += 1;
-                        if !matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
-                            return false;
-                        }
-                        offset += 1;
-                        // Skip generic type params on union member
-                        if matches!(self.peek_at(offset), Some(TokenKind::LeftParen))
-                            && let Some(after) = self.skip_paren_type_params(offset)
-                        {
-                            offset = after;
-                        }
-                    }
-                    match self.peek_at(offset) {
-                        Some(TokenKind::FatArrow | TokenKind::AtUnchecked) => return true,
-                        Some(TokenKind::Keyword(_)) => {} // More keyword parts, continue loop
-                        Some(TokenKind::Arrow) => {
-                            return self.is_return_type_then_fat_arrow(offset);
-                        }
-                        // ADR 0066 Phase 4: `:: -> Type =>` extension type annotation
-                        Some(TokenKind::DoubleColon) => {
-                            return self.is_return_type_then_fat_arrow(offset + 1);
-                        }
-                        _ => return false,
-                    }
-                }
-                _ => return false,
+            if !self.is_type_chain_operator(offset) {
+                return Some(offset);
             }
+            offset += 1;
+        }
+    }
+
+    /// What the token after a keyword parameter says about a method header:
+    /// `Some(true)` it is one (`=>`, `@unchecked`, or a return type that
+    /// reaches `=>`), `Some(false)` it is not, `None` another keyword part
+    /// follows.
+    fn keyword_params_end_at(&self, offset: usize) -> Option<bool> {
+        match self.peek_at(offset) {
+            Some(TokenKind::FatArrow | TokenKind::AtUnchecked) => Some(true),
+            Some(TokenKind::Keyword(_)) => None,
+            Some(TokenKind::Arrow) => Some(self.is_return_type_then_fat_arrow(offset)),
+            // ADR 0066 Phase 4: `:: -> Type =>` extension type annotation
+            Some(TokenKind::DoubleColon) => Some(self.is_return_type_then_fat_arrow(offset + 1)),
+            _ => Some(false),
         }
     }
 
