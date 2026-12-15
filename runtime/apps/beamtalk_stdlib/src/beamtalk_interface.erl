@@ -49,7 +49,6 @@ dictionary or ETS state is required.
     findReferencesToIn/2,
     findFieldReadersIn/2,
     findFieldWritersIn/2,
-    ffiSitesIn/4,
     announceSitesIn/1
 ]).
 
@@ -508,51 +507,6 @@ find_field_access(SourceArg, Field, Kind, Selector) ->
             %% source must not abort the whole fieldReadersOf:/fieldWritersOf:
             %% walk. The log gives systemic-failure visibility.
             log_compiler_diagnostics(Diagnostics, Selector),
-            []
-    end.
-
--doc """
-Find Erlang FFI call sites within a single method's source.
-
-Backs `SystemNavigation ffiSitesFor:`. Delegates to
-`beamtalk_compiler:find_ffi_sites_in_source/4`, which parses the source via the
-OTP-port compiler and walks the AST for `MessageSend` nodes that resolve through
-the `Erlang` FFI bridge to the named function.
-
-Called via
-`(Erlang beamtalk_interface) ffiSitesIn: source module: m function: f arity: a`.
-`Module` and `Function` are normalised to binaries so a Symbol from Beamtalk
-and a String both work. `Arity` is a non-negative integer to constrain the match
-to that argument count, or the atom `any` (the conventional Beamtalk encoding of
-"any arity"). Returns a list of 1-based line numbers (relative to the supplied
-source); returns `[]` if no sites are found or the source cannot be parsed.
-
-Mirrors `findSendersIn/2`: a transient port failure on one method's source is
-logged and degraded to `[]` rather than aborting the caller's whole iteration.
-""".
--spec ffiSitesIn(binary(), atom() | binary(), atom() | binary(), non_neg_integer() | any) ->
-    [pos_integer()].
-ffiSitesIn(SourceArg, Module, Function, Arity) ->
-    Selector = 'ffiSitesIn:module:function:arity:',
-    Message = <<
-        "ffiSitesIn:module:function:arity: expects a binary source, atom or "
-        "binary module and function, and a non-negative integer arity or the "
-        "atom any"
-    >>,
-    Source = beamtalk_text:unwrap_or_raise_message(SourceArg, 'Beamtalk', Selector, Message),
-    ModuleBin = name_arg(Module, Selector, Message),
-    FunctionBin = name_arg(Function, Selector, Message),
-    (Arity =:= any orelse (is_integer(Arity) andalso Arity >= 0)) orelse
-        beamtalk_error:raise_type_error_message('Beamtalk', Selector, Message),
-    case beamtalk_compiler:find_ffi_sites_in_source(Source, ModuleBin, FunctionBin, Arity) of
-        {ok, Lines} ->
-            Lines;
-        {error, Diagnostics} ->
-            %% Degrade to [] on a per-method basis (same contract as
-            %% findSendersIn/2): a transient port failure on one method's source
-            %% must not abort the whole ffiSitesFor: walk. The log gives
-            %% systemic-failure visibility.
-            log_compiler_diagnostics(Diagnostics, 'ffiSitesIn:module:function:arity:'),
             []
     end.
 

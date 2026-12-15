@@ -159,22 +159,6 @@ find_field_writers_in_returns_list_test() ->
 find_field_access_rejects_bad_args_test() ->
     ?assertBtError(type_error, beamtalk_interface:findFieldReadersIn(not_a_binary, count)).
 
-ffi_sites_in_returns_list_test() ->
-    Result = beamtalk_interface:ffiSitesIn(<<"x + 1">>, <<"lists">>, <<"reverse">>, any),
-    ?assertEqual([], Result).
-
-ffi_sites_in_integer_arity_test() ->
-    Result = beamtalk_interface:ffiSitesIn(<<"x + 1">>, lists, reverse, 1),
-    ?assertEqual([], Result).
-
-ffi_sites_in_rejects_bad_args_test() ->
-    ?assertBtError(
-        type_error,
-        _,
-        'ffiSitesIn:module:function:arity:',
-        beamtalk_interface:ffiSitesIn(<<"x">>, <<"lists">>, <<"reverse">>, -1)
-    ).
-
 %%% ============================================================================
 %%% version/0 fallback
 %%%

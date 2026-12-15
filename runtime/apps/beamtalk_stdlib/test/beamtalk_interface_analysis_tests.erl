@@ -16,7 +16,6 @@
 "- allSendsIn/1   — type guard and compiler-unavailable degradation\n"
 "- findReferencesToIn/2 — type guard and compiler-unavailable degradation\n"
 "- findFieldReadersIn/2 / findFieldWritersIn/2 — type guard and degradation\n"
-"- ffiSitesIn/4 — type guard and compiler-unavailable degradation\n"
 "- log_compiler_diagnostics/2 — port-unavailable (ERROR) and parse-warn (WARNING) paths\n"
 "".
 
@@ -248,30 +247,6 @@ find_field_writers_in_binary_field_degrades_to_empty_test() ->
 
 find_field_writers_in_non_binary_source_raises_type_error_test() ->
     ?assertBtError(type_error, beamtalk_interface:findFieldWritersIn(42, <<"field">>)).
-
-%%====================================================================
-%% ffiSitesIn/4 — compiler-unavailable degradation
-%%====================================================================
-
-ffi_sites_in_integer_arity_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:ffiSitesIn(<<"(Erlang lists) reverse: x">>, lists, reverse, 1),
-        ?assertEqual([], Result)
-    end).
-
-ffi_sites_in_binary_any_arity_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:ffiSitesIn(
-            <<"(Erlang lists) reverse: x">>, <<"lists">>, <<"reverse">>, any
-        ),
-        ?assertEqual([], Result)
-    end).
-
-ffi_sites_in_non_binary_source_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_interface:ffiSitesIn(42, lists, reverse, 1)).
-
-ffi_sites_in_negative_arity_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_interface:ffiSitesIn(<<"source">>, lists, reverse, -1)).
 
 %%====================================================================
 %% log_compiler_diagnostics/2 — TEST export

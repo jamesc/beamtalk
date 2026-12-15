@@ -383,6 +383,20 @@ impl CoreErlangGenerator {
                         ReceiverKind::ErlangFfi => "erlang_ffi",
                         ReceiverKind::Other => "other",
                     };
+                    // BT-6297: an FFI send records the native module it calls
+                    // (the live-patch path already does), so `ffiSitesFor:` and
+                    // `callers_of_native_module/1` read compiled classes from
+                    // the index. Absent for non-FFI sends (the reader defaults
+                    // it to `undefined`).
+                    let target_module: Document<'static> = match hit.target_module.as_deref() {
+                        Some(module)
+                            if hit.receiver == ReceiverKind::ErlangFfi
+                                && module.len() <= MAX_ATOM_BYTES =>
+                        {
+                            docvec![", 'target_module' => ", leaf::atom(module.to_string())]
+                        }
+                        _ => Document::Str(""),
+                    };
                     docvec![
                         "~{'selector' => ",
                         leaf::atom(hit.selector.clone()),
@@ -390,6 +404,7 @@ impl CoreErlangGenerator {
                         leaf::int_lit(i64::from(hit.line)),
                         ", 'recv_kind' => ",
                         leaf::atom(recv_kind),
+                        target_module,
                         ", 'recv_type' => ",
                         recv_type_atom(recv_type),
                         "}~",
