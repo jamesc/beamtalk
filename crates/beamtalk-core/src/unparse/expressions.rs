@@ -247,8 +247,7 @@ pub(super) fn unparse_literal(lit: &Literal) -> Document<'static> {
                 Document::Str("#()")
             } else {
                 let item_docs: Vec<Document<'static>> = items.iter().map(unparse_literal).collect();
-                let joined = join_comma_separated(item_docs);
-                docvec!["#(", joined, ")"]
+                unparse_collection("#(", ")", item_docs, None)
             }
         }
         // $a, $\n, $\t etc. — re-escape control characters (see `leaf::char_lit`)
@@ -336,6 +335,51 @@ fn join_comma_separated(docs: Vec<Document<'static>>) -> Document<'static> {
         .map(|(i, doc)| if i < last { before_comma(doc) } else { doc })
         .collect();
     join_docs(docs, ", ")
+}
+
+/// A collection literal or pattern under the active layout (BT-6308).
+///
+/// `current` joins the elements with `, ` and never wraps. `next` is one
+/// group, like a map: on one line when it fits where it stands, otherwise
+/// one element per line, indented one level, with the closer on its own
+/// line. A `tail` (`#(a, b | rest)`) goes on the last line, after a `|`. An
+/// element with a newline of its own (a multi-statement block) forces the
+/// one-per-line form, because a group measures only up to that newline.
+fn unparse_collection(
+    open: &'static str,
+    close: &'static str,
+    docs: Vec<Document<'static>>,
+    tail: Option<Document<'static>>,
+) -> Document<'static> {
+    if layout() == Layout::Current {
+        let joined = join_comma_separated(docs);
+        return match tail {
+            Some(tail) => docvec![open, joined, " | ", tail, close],
+            None => docvec![open, joined, close],
+        };
+    }
+    let forced = docs
+        .iter()
+        .chain(tail.iter())
+        .any(Document::contains_hard_line);
+    let separator = |flat: &'static str| if forced { line() } else { break_("", flat) };
+    let last = docs.len().saturating_sub(1);
+    let mut body: Vec<Document<'static>> = Vec::new();
+    for (i, doc) in docs.into_iter().enumerate() {
+        if i > 0 {
+            body.push(Document::Str(","));
+            body.push(separator(" "));
+        } else {
+            body.push(separator(""));
+        }
+        body.push(if i < last { before_comma(doc) } else { doc });
+    }
+    if let Some(tail) = tail {
+        body.push(separator(" "));
+        body.push(docvec!["| ", tail]);
+    }
+    let doc = docvec![open, nest(2, concat(body)), separator(""), close];
+    if forced { doc } else { group(doc) }
 }
 
 /// `doc` with its last printed token quoted when that token is a bare
@@ -1805,17 +1849,16 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
             if let Some(slots) = literal_comment_slots(*span) {
                 return unparse_commented_literal("{", "}", elem_docs, None, &slots);
             }
-            let joined = join_comma_separated(elem_docs);
-            docvec!["{", joined, "}"]
+            unparse_collection("{", "}", elem_docs, None)
         }
         Pattern::List { elements, tail, .. } => {
             let elem_docs: Vec<Document<'static>> = elements.iter().map(unparse_pattern).collect();
-            let joined = join_comma_separated(elem_docs);
-            if let Some(t) = tail {
-                docvec!["#(", joined, " | ", unparse_pattern(t), ")"]
-            } else {
-                docvec!["#(", joined, ")"]
-            }
+            unparse_collection(
+                "#(",
+                ")",
+                elem_docs,
+                tail.as_ref().map(|t| unparse_pattern(t)),
+            )
         }
         Pattern::Binary { segments, .. } => unparse_binary_segments(segments, unparse_pattern),
         Pattern::Array {
@@ -1829,11 +1872,10 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
             if let Some(rest_pat) = rest {
                 elem_docs.push(docvec!["...", unparse_pattern(rest_pat)]);
             }
-            let joined = join_comma_separated(elem_docs);
             if *list_syntax {
-                docvec!["#(", joined, ")"]
+                unparse_collection("#(", ")", elem_docs, None)
             } else {
-                docvec!["#[", joined, "]"]
+                unparse_collection("#[", "]", elem_docs, None)
             }
         }
         Pattern::Map { pairs, span } => {
@@ -2115,6 +2157,9 @@ fn unparse_map_literal(pairs: &[MapPair], span: Span) -> Document<'static> {
 /// `#{a => 1, b => 2}` inline when it fits, one entry per line otherwise.
 /// Shared by map literals and map patterns so both wrap identically.
 fn unparse_wrapped_map(pair_docs: Vec<Document<'static>>) -> Document<'static> {
+    if layout() == Layout::Next {
+        return unparse_collection("#{", "}", pair_docs, None);
+    }
     let mut body = Vec::new();
     let last = pair_docs.len().saturating_sub(1);
     for (i, pair_doc) in pair_docs.into_iter().enumerate() {
@@ -2165,12 +2210,7 @@ fn unparse_list_literal(
             &slots,
         );
     }
-    let joined = join_comma_separated(elem_docs);
-    if let Some(t) = tail {
-        docvec!["#(", joined, " | ", unparse_expression(t), ")"]
-    } else {
-        docvec!["#(", joined, ")"]
-    }
+    unparse_collection("#(", ")", elem_docs, tail.map(unparse_expression))
 }
 
 // --- Array literal unparsing ---
@@ -2187,8 +2227,7 @@ fn unparse_array_literal(elements: &[Expression], span: Span) -> Document<'stati
     if let Some(slots) = slots {
         return unparse_commented_literal("#[", "]", elem_docs, None, &slots);
     }
-    let joined = join_comma_separated(elem_docs);
-    docvec!["#[", joined, "]"]
+    unparse_collection("#[", "]", elem_docs, None)
 }
 
 // --- Tuple literal unparsing ---
@@ -2206,8 +2245,7 @@ fn unparse_tuple_literal(elements: &[Expression], span: Span) -> Document<'stati
     if let Some(slots) = slots {
         return unparse_commented_literal("{", "}", elem_docs, None, &slots);
     }
-    let joined = join_comma_separated(elem_docs);
-    docvec!["{", joined, "}"]
+    unparse_collection("{", "}", elem_docs, None)
 }
 
 /// Whether `expr` unparses to text that begins with a bare `{` — a tuple
