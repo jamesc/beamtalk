@@ -1527,3 +1527,74 @@ fn a_wrapped_keyword_method_header_parses_like_the_one_line_header() {
         );
     }
 }
+
+// ========================================================================
+// Single-colon parameter type (BT-6327)
+// ========================================================================
+
+fn single_colon_errors(source: &str) -> Vec<Diagnostic> {
+    parse_err(source)
+}
+
+#[test]
+fn single_colon_param_type_gives_one_error_at_the_colon() {
+    let src = "Object subclass: Acct\n  deposit: amount: Integer => nil\n";
+    let diags = single_colon_errors(src);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].message, "Use `::` for type annotations, not `:`");
+    assert_eq!(diags[0].hint.as_deref(), Some("Write `amount :: Integer`"));
+    let colon = src.find("amount:").unwrap() + "amount".len();
+    assert_eq!(diags[0].span.start() as usize, colon);
+    assert_eq!(diags[0].span.end() as usize, colon + 1);
+}
+
+#[test]
+fn single_colon_param_type_multi_keyword() {
+    let src = "Object subclass: Acct\n  at: i: Integer put: v: String => nil\n";
+    let diags = single_colon_errors(src);
+    assert_eq!(diags.len(), 2, "one error per bad colon: {diags:?}");
+    assert!(diags.iter().all(|d| d.message.contains("Use `::`")));
+}
+
+#[test]
+fn single_colon_param_type_class_side() {
+    let src = "Object subclass: Acct\n  class deposit: amount: Integer => nil\n";
+    let diags = single_colon_errors(src);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].hint.as_deref(), Some("Write `amount :: Integer`"));
+}
+
+#[test]
+fn single_colon_param_type_is_the_only_full_pipeline_diagnostic() {
+    let src = "Object subclass: Acct\n  deposit: amount: Integer => nil\n";
+    let (module, parse_diags) = parse(lex_with_eof(src));
+    let all = crate::compilation::diagnostics_policy::compute_diagnostics(&module, parse_diags);
+    let msgs: Vec<_> = all.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(msgs, ["Use `::` for type annotations, not `:`"], "{all:?}");
+}
+
+#[test]
+fn single_colon_hint_keeps_the_whole_type() {
+    let src = "Object subclass: Acct\n  deposit: amount: List(Integer) => nil\n";
+    let diags = parse_err(src);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(
+        diags[0].hint.as_deref(),
+        Some("Write `amount :: List(Integer)`")
+    );
+}
+
+#[test]
+fn missing_param_name_is_not_read_as_single_colon_type() {
+    let diags = parse_err("Object subclass: Acct\n  at: put: value => nil\n");
+    assert!(
+        diags.iter().all(|d| !d.message.contains("Use `::`")),
+        "{diags:?}"
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("Expected parameter name after keyword")),
+        "{diags:?}"
+    );
+}

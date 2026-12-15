@@ -215,6 +215,10 @@ impl NameResolver {
         for param in &method.parameters {
             self.scope
                 .define(&param.name.name, param.name.span, BindingKind::Parameter);
+            if param.recovered {
+                // Header already reported as malformed: no "unused" follow-up.
+                let _ = self.scope.lookup(&param.name.name);
+            }
         }
 
         // Resolve method body, checking for dead code after early return
