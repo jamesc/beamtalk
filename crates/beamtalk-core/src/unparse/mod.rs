@@ -32,6 +32,7 @@
 
 mod comments;
 mod declarations;
+mod doc_reflow;
 mod expressions;
 mod layout;
 mod leaf;
@@ -71,6 +72,7 @@ use layout::{line_width, render, with_layout};
 
 use comments::{
     leading_ends_with_orphaned_doc_comment, unparse_comment, unparse_comment_attachment_leading,
+    unparse_doc_comment,
 };
 pub(crate) use declarations::*;
 pub use expressions::prints_as_pipeline;
@@ -361,7 +363,7 @@ pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String,
         formatted
     };
 
-    round_trip::verify_round_trip(source, &module, &formatted)?;
+    round_trip::verify_round_trip_with(source, &module, &formatted, layout)?;
     Ok(formatted)
 }
 

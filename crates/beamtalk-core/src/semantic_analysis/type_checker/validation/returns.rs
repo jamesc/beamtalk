@@ -10,9 +10,11 @@ use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
+use super::super::assignability::{Mode, assignable};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{DynamicReason, InferredType, TypeChecker};
+#[cfg(test)]
 use super::compat::rule_class_name;
 
 /// Where a checked return value comes from: the method's tail expression
@@ -178,15 +180,11 @@ impl TypeChecker {
         }
 
         let singleton_text;
-        let (actual_ty, actual_args): (&EcoString, &[InferredType]) = match body_type {
-            InferredType::Known {
-                class_name,
-                type_args,
-                ..
-            } => (class_name, type_args),
+        let actual_ty: &EcoString = match body_type {
+            InferredType::Known { class_name, .. } => class_name,
             InferredType::Singleton { name, .. } => {
                 singleton_text = eco_format!("#{name}");
-                (&singleton_text, &[])
+                &singleton_text
             }
             _ => {
                 // `Union` and `Dynamic` bodies must not bail out of return-type
@@ -245,25 +243,14 @@ impl TypeChecker {
         };
         match &expected {
             InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                let Some((expected_ty, expected_args)) = expected_nominal else {
+                let Some((expected_ty, _)) = expected_nominal else {
                     return;
                 };
-                // Check base class compatibility, then inner type args.
-                let base_mismatch = !Self::is_type_compatible(actual_ty, expected_ty, hierarchy);
-                // When the base class matches, also verify inner type args
-                // match. `same_base_type_args_compatible` recurses into nested generics so
-                // mismatches like `Result(Array(Integer), Error)` vs
-                // `Result(Array(String), Error)` are caught (Copilot review on
-                // PR #2059), and rejects a positional-tuple arity mismatch
-                // (`-> Tuple(A, B)` with body `Tuple(A, B, C)`, BT-4220).
-                let args_mismatch = !base_mismatch
-                    && !Self::same_base_type_args_compatible(
-                        expected_ty,
-                        expected_args,
-                        actual_args,
-                        hierarchy,
-                    );
-                if base_mismatch || args_mismatch {
+                // One structured judgement: the base class and, where both
+                // sides carry them, the type arguments (`Result(Array(Integer),
+                // Error)` against `Result(Array(String), Error)`, a positional
+                // tuple of another arity).
+                if !assignable(body_type, &expected, hierarchy, Mode::Lenient) {
                     let expected_display = expected.display_for_diagnostic().unwrap_or_else(|| {
                         InferredType::class_name_for_diagnostic(expected_ty.as_str())
                     });
@@ -288,14 +275,9 @@ impl TypeChecker {
                 // `Result(Integer, Error)` is wrongly treated as compatible with
                 // a declared `Result(String, Error) | Nil` just because the
                 // `Result` base class matches.
-                let compatible = members.iter().any(|member| {
-                    Self::known_type_compatible_with_union_member(
-                        actual_ty,
-                        actual_args,
-                        member,
-                        hierarchy,
-                    )
-                });
+                let compatible = members
+                    .iter()
+                    .any(|member| Self::body_fits_union_member(body_type, member, hierarchy));
                 if !compatible {
                     let selector = method.selector.name();
                     let union_display = expected
@@ -456,6 +438,60 @@ impl TypeChecker {
         self.diagnostics.push(diag);
     }
 
+    /// Whether a body type — a method body's whole inferred type or one member
+    /// of a `Union` body — fits the `expected` (resolved declared) return
+    /// type: [`assignable`] in the lenient mode, which compares the type
+    /// arguments of a generic as well as its class. `expected == Never` is
+    /// always a mismatch for a concrete value (a divergent declaration
+    /// requires a divergent body). A `Meta` / `Dynamic` / `Negation` /
+    /// `Intersection` / shape expected type has no reliable comparison here,
+    /// so it is treated as compatible (a conservative skip, not a false
+    /// positive).
+    pub(in crate::semantic_analysis::type_checker) fn body_fits_expected(
+        body: &InferredType,
+        expected: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        match expected {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                assignable(body, expected, hierarchy, Mode::Lenient)
+            }
+            InferredType::Union { members, .. } => members
+                .iter()
+                .any(|member| Self::body_fits_union_member(body, member, hierarchy)),
+            InferredType::Never => false,
+            InferredType::TypeVar { .. }
+            | InferredType::Meta { .. }
+            | InferredType::ProtocolMeta { .. }
+            | InferredType::Dynamic(_)
+            | InferredType::Negation { .. }
+            | InferredType::Intersection { .. }
+            // A shape is judged by `shape_assignable` (ADR 0147).
+            | InferredType::Shape { .. } => true,
+        }
+    }
+
+    /// A body type against one member of a `Union` expected return type: the
+    /// lenient rule for a class or singleton member (type arguments included,
+    /// so `Result(Integer, Error)` does not fit `Result(String, Error) | Nil`
+    /// merely by base class), and compatible for any other member, which
+    /// can't be reasoned about precisely enough to warn.
+    fn body_fits_union_member(
+        body: &InferredType,
+        member: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        match member {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                assignable(body, member, hierarchy, Mode::Lenient)
+            }
+            _ => true,
+        }
+    }
+
+    /// The string rule `body_fits_expected` replaces, kept as the reference side of
+    /// the BT-6313 snapshot until the string rules go (ADR 0161 step 5).
+    #[cfg(test)]
     /// Returns whether a `Known` type — either a method body's whole inferred
     /// type or one member of a `Union` body (Part A) — is compatible
     /// with an `expected` (resolved declared) return type.
@@ -542,6 +578,7 @@ impl TypeChecker {
     /// (`Dynamic`/`Union`/`Meta`/`Never`) — those can't be reasoned about
     /// precisely enough to warn without risking a false positive, matching
     /// the previous `member.as_known().is_none_or(...)` behavior.
+    #[cfg(test)]
     fn known_type_compatible_with_union_member(
         actual_ty: &EcoString,
         actual_args: &[InferredType],
@@ -637,24 +674,21 @@ impl TypeChecker {
         let instance_members = Self::non_class_object_members(members);
         let members = instance_members.as_slice();
 
-        let mut known_members: Vec<(EcoString, &[InferredType])> =
-            Vec::with_capacity(members.len());
-        for member in members {
-            let args: &[InferredType] = match member {
-                InferredType::Known { type_args, .. } => type_args,
-                InferredType::Singleton { .. } | InferredType::TypeVar { .. } => &[],
-                // Non-`Known` member — can't reliably check, skip conservatively.
-                _ => return,
-            };
-            let Some(member_ty) = rule_class_name(member) else {
-                return;
-            };
-            known_members.push((member_ty, args));
+        // A member that is not a plain class can't be judged reliably: skip
+        // rather than risk a false positive.
+        if members.iter().any(|member| {
+            !matches!(
+                member,
+                InferredType::Known { .. }
+                    | InferredType::Singleton { .. }
+                    | InferredType::TypeVar { .. }
+            )
+        }) {
+            return;
         }
-
-        let all_compatible = known_members.iter().all(|(member_ty, member_args)| {
-            Self::known_type_compatible_with_expected(member_ty, member_args, expected, hierarchy)
-        });
+        let all_compatible = members
+            .iter()
+            .all(|member| Self::body_fits_expected(member, expected, hierarchy));
         if all_compatible {
             return;
         }

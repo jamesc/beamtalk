@@ -17,6 +17,9 @@
 
 use crate::ast::{Expression, MessageSelector};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::type_checker::assignability::{
+    Judge, Mode, assignable, classify_union_arg_assignable,
+};
 use crate::semantic_analysis::type_checker::validation::UnionArgCompat;
 use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
@@ -342,11 +345,13 @@ impl TypeChecker {
                     let Some(actual) = &rule_class_name(arg_ty) else {
                         continue;
                     };
-                    // Use the same subtyping predicate the `Union` arm
+                    // Use the same subtyping rule the `Union` arm
                     // below already uses, rather than bare name equality — a
                     // lone singleton `#first` is a subtype of a `Symbol` param
                     // (Erlang spec `atom()`) exactly as `#first | #last` is.
-                    if expected_is_object || Self::is_type_compatible(actual, expected, hierarchy) {
+                    if expected_is_object
+                        || assignable(arg_ty, &param.type_, hierarchy, Mode::Lenient)
+                    {
                         continue;
                     }
                     let actual_display = InferredType::class_name_for_diagnostic(actual.as_str());
@@ -367,17 +372,20 @@ impl TypeChecker {
                     if expected_is_object {
                         continue;
                     }
-                    let (compat, incompatible) =
-                        match Self::classify_union_arg_compat(members, expected, hierarchy) {
-                            UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => {
-                                continue;
-                            }
-                            UnionArgCompat::SomeIncompatible {
-                                compat,
-                                incompatible,
-                                ..
-                            } => (compat, incompatible),
-                        };
+                    let (compat, incompatible) = match classify_union_arg_assignable(
+                        members,
+                        &param.type_,
+                        &Judge::new(hierarchy, None),
+                    ) {
+                        UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => {
+                            continue;
+                        }
+                        UnionArgCompat::SomeIncompatible {
+                            compat,
+                            incompatible,
+                            ..
+                        } => (compat, incompatible),
+                    };
                     let union_display = arg_ty
                         .display_for_diagnostic()
                         .unwrap_or_else(|| EcoString::from("Dynamic"));

@@ -104,6 +104,7 @@ mod bt6064_compat_differential;
 mod bt6313_assignable;
 mod bt6313_assignable_snapshot;
 mod bt6314_variant_flows;
+mod bt6316_argument_rule;
 mod bt6328_literal_arg_mismatch;
 mod bt6331_narrowed_block_param_annotations;
 mod bt6331_union_method_local_params;

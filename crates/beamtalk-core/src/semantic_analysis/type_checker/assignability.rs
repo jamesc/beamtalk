@@ -51,7 +51,7 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
-// Wired to nothing until ADR 0161 step 4a-1: only the tests call it.
+// Wired in piecemeal by ADR 0161 step 4: the rest is still called only by tests.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use ecow::EcoString;
@@ -65,6 +65,24 @@ use super::diagnostic_facts::ClassObjectType;
 use super::shape_assignability::ShapeMismatch;
 use super::validation::UnionArgCompat;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
+
+impl TypeChecker {
+    /// Is a value declared `actual` accepted where `expected` is declared?
+    /// Both are read once through [`resolve_declared_boundary`] (no alias or
+    /// protocol registry: an alias or protocol name is judged as any class
+    /// name) and judged by [`assignable`] leniently. For the callers outside
+    /// the type checker that hold declared types only, e.g. trait expansion.
+    pub(crate) fn declared_assignable(
+        actual: &DeclaredType,
+        expected: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        let read = |declared: &DeclaredType| {
+            resolve_declared_boundary(declared, hierarchy, None, None, None).0
+        };
+        assignable(&read(actual), &read(expected), hierarchy, Mode::Lenient)
+    }
+}
 
 /// What the rule consults besides the two types: the class hierarchy and, for
 /// protocol conformance and protocol metatypes, the protocol registry.
@@ -326,11 +344,52 @@ fn arguments_assignable(
         .enumerate()
         .all(|(i, (a, e))| {
             if class == "Block" && i < last && (a.contains_shape() || e.contains_shape()) {
-                assignable_in(e, a, cx, Mode::Lenient)
+                argument_slot_assignable(e, a, cx)
             } else {
-                assignable_in(a, e, cx, Mode::Lenient)
+                argument_slot_assignable(a, e, cx)
             }
         })
+}
+
+/// The class slot of a shape judgement: is an instance of the class named
+/// `actual` accepted where the class named `expected` is declared, leniently?
+/// What `shape_assignable` asks for a `Known` pair and `Dictionary` against a
+/// shape, with the type arguments judged by the caller.
+pub(super) fn class_slot_assignable(
+    actual: &str,
+    expected: &str,
+    hierarchy: &ClassHierarchy,
+) -> bool {
+    assignable(
+        &InferredType::known(actual),
+        &InferredType::known(expected),
+        hierarchy,
+        Mode::Lenient,
+    )
+}
+
+/// One type-argument slot: [`assignable_in`], leniently, except that a union
+/// `actual` with a member that is no plain class (`Dynamic`, `Never`, a
+/// metatype, a nested union) is skipped whole — it cannot be judged without
+/// risking a false positive, as `classify_union_members` skips a top-level one.
+pub(super) fn argument_slot_assignable(
+    actual: &InferredType,
+    expected: &InferredType,
+    cx: &Judge<'_>,
+) -> bool {
+    if let InferredType::Union { members, .. } = actual
+        && members.iter().any(|m| {
+            !matches!(
+                m,
+                InferredType::Known { .. }
+                    | InferredType::Singleton { .. }
+                    | InferredType::TypeVar { .. }
+            )
+        })
+    {
+        return true;
+    }
+    assignable_in(actual, expected, cx, Mode::Lenient)
 }
 
 /// A map shape (`#{#a => Integer}`, ADR 0147) on either side. `shape_assignable`'s
