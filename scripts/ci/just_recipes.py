@@ -8,17 +8,17 @@ unnoticed. The Justfile keeps a one-line dispatch:
 
     python scripts/ci/just_recipes.py <command> [args...]
 
-Commands: runtime, runtime-paths, corpus, fixture-readers, rust, cargo-summary,
-check-path-modules, list-path-modules, unix-only, stamp, git-bash, rm-rf, clean-rust,
+Commands: runtime, runtime-paths, rust,
+check-path-modules, unix-only, stamp, git-bash, rm-rf, clean-rust,
 purge-cargo-cache, erlang-compile, hex-bridge, build-vscode, test-desktop,
 dist-desktop-platform, dist-liveview, dist-vscode-platform, install, dist.
 
-Also `slow-cli` (BT-6049): the slow `beamtalk-cli` end-to-end tier.
+Also `slow-cli` (BT-6049): checks the slow `beamtalk-cli` tier's test names against the archive.
 
 And the build-once recipes (BT-6089, ADR 0159 step B): `pack-build` and `unpack-build`
 (the artifacts), and the run-only forms of the test recipes (`run-lang`, `run-examples`,
-`run-archived`, `run-rust`, `run-hermetic-home`, `doctests`, `corpus`, `slow-cli`,
-`fixture-readers` with `--archive`, `runtime --run-only`). A run-only form tests the build that
+`run-archived`, `run-rust`, `run-hermetic-home`, `doctests`, `slow-cli`,
+`runtime --run-only`). A run-only form tests the build that
 is already in the tree and never builds one.
 
 Each recipe behaves the same on every platform. Where the old Unix and Windows
