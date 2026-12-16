@@ -90,6 +90,34 @@ pub enum Document<'a> {
     Annotated(Box<Document<'a>>),
     /// A group that can be rendered flat or broken across lines.
     Group(Box<Document<'a>>),
+    /// A group that is laid out like [`Document::Group`], but that the fit
+    /// check of an *earlier* group measures only up to its first break
+    /// instead of treating it as flat. A run of these fills a line: each one
+    /// breaks only when its own content would overflow (BT-6375).
+    Fill(Box<Document<'a>>),
+    /// A choice made while printing, by whether text fits where it will stand
+    /// (BT-6375). It prints `yes` when every probe, laid out flat, fits the
+    /// line from the column it starts at, and `no` otherwise.
+    ///
+    /// Unlike a [`Document::Group`] it makes no layout of its own: the probes
+    /// only measure, and the chosen document is printed in the mode the
+    /// `Fits` is in.
+    Fits {
+        /// What must fit, each measured flat from the same column. The first
+        /// is followed by the text after the `Fits` up to the next break, as
+        /// a group's content is, unless `restart` is set.
+        probes: Vec<Document<'a>>,
+        /// `Some(n)`: measure from the column `n` past the current indent, as
+        /// if a line were broken here and the probes came after it.
+        restart: Option<isize>,
+        /// `Some(n)`: the line is `n` columns wide at most, when that is
+        /// less than the printer's width.
+        cap: Option<isize>,
+        /// Printed when every probe fits.
+        yes: Box<Document<'a>>,
+        /// Printed when one does not.
+        no: Box<Document<'a>>,
+    },
     /// A break point — rendered as given string when flat, newline when broken.
     Break {
         /// Text emitted when the group is rendered in broken (multi-line) mode.
@@ -212,6 +240,77 @@ pub fn group(doc: Document<'_>) -> Document<'_> {
     Document::Group(Box::new(doc))
 }
 
+/// Creates a `Fill` document: a [`group`] whose break an earlier group's fit
+/// check does not count as flat. Put one in front of each item of a run that
+/// should pack onto lines (`a ++ b ++ c`): an item moves to the next line only
+/// when it would overflow the current one.
+#[must_use]
+pub fn fill(doc: Document<'_>) -> Document<'_> {
+    Document::Fill(Box::new(doc))
+}
+
+/// A choice by fit (see [`Document::Fits`]): `yes` when `probe`, flat, fits
+/// from the column the choice starts at, with the text after it up to the next
+/// break; `no` otherwise.
+#[must_use]
+pub fn fits<'a>(probe: Document<'a>, yes: Document<'a>, no: Document<'a>) -> Document<'a> {
+    fits_all(vec![probe], yes, no)
+}
+
+/// Like [`fits`], for several probes that must all fit from the same column
+/// (the lines of a run that should break together).
+#[must_use]
+pub fn fits_all<'a>(
+    probes: Vec<Document<'a>>,
+    yes: Document<'a>,
+    no: Document<'a>,
+) -> Document<'a> {
+    Document::Fits {
+        probes,
+        restart: None,
+        cap: None,
+        yes: Box::new(yes),
+        no: Box::new(no),
+    }
+}
+
+/// Like [`fits`], measured from the column `indent` past the current indent:
+/// "would `probe` fit if the line broke here?" The text after the choice is
+/// not counted.
+#[must_use]
+pub fn fits_after_break<'a>(
+    indent: isize,
+    probe: Document<'a>,
+    yes: Document<'a>,
+    no: Document<'a>,
+) -> Document<'a> {
+    Document::Fits {
+        probes: vec![probe],
+        restart: Some(indent),
+        cap: None,
+        yes: Box::new(yes),
+        no: Box::new(no),
+    }
+}
+
+/// Like [`fits`], with the line capped at `cap` columns when that is less than
+/// the printer's width.
+#[must_use]
+pub fn fits_within<'a>(
+    cap: isize,
+    probe: Document<'a>,
+    yes: Document<'a>,
+    no: Document<'a>,
+) -> Document<'a> {
+    Document::Fits {
+        probes: vec![probe],
+        restart: None,
+        cap: Some(cap),
+        yes: Box::new(yes),
+        no: Box::new(no),
+    }
+}
+
 /// Creates a `Break` document — renders `broken` string followed by a newline
 /// when in break mode, or `unbroken` string when in flat mode.
 #[must_use]
@@ -326,11 +425,13 @@ impl Document<'_> {
                     }
                     out.len() < want
                 }
-                Document::Nest(_, inner) | Document::Group(inner) | Document::Annotated(inner) => {
-                    walk(inner, out, want)
-                }
+                Document::Nest(_, inner)
+                | Document::Group(inner)
+                | Document::Fill(inner)
+                | Document::Annotated(inner) => walk(inner, out, want),
                 Document::Vec(parts) => parts.iter().all(|part| walk(part, out, want)),
                 Document::Nil => true,
+                Document::Fits { yes, .. } => walk(yes, out, want),
                 Document::Line
                 | Document::Break { .. }
                 | Document::IfBroken(..)
@@ -356,14 +457,16 @@ impl Document<'_> {
             Document::Line => true,
             Document::Str(s) => s.contains('\n'),
             Document::Owned(s) => s.contains('\n'),
-            Document::Nest(_, inner) | Document::Group(inner) | Document::Annotated(inner) => {
-                inner.contains_hard_line()
-            }
+            Document::Nest(_, inner)
+            | Document::Group(inner)
+            | Document::Fill(inner)
+            | Document::Annotated(inner)
+            | Document::NestIfBroken(_, inner) => inner.contains_hard_line(),
             Document::Vec(docs) => docs.iter().any(Document::contains_hard_line),
             Document::IfBroken(broken, flat) => {
                 broken.contains_hard_line() && flat.contains_hard_line()
             }
-            Document::NestIfBroken(_, inner) => inner.contains_hard_line(),
+            Document::Fits { yes, no, .. } => yes.contains_hard_line() && no.contains_hard_line(),
             Document::Break { .. } | Document::Nil => false,
         }
     }
@@ -448,7 +551,28 @@ impl Document<'_> {
                     let chosen = if mode == Mode::Break { broken } else { flat };
                     work.push_front((indent, mode, chosen));
                 }
-                Document::Group(inner) => {
+                Document::Fits {
+                    probes,
+                    restart,
+                    cap,
+                    yes,
+                    no,
+                } => {
+                    let line_end = cap.map_or(width, |cap| cap.min(width));
+                    let start = restart.map_or(col, |extra| indent + extra);
+                    let remaining = line_end - start;
+                    let empty = VecDeque::new();
+                    let all_fit = probes.iter().enumerate().all(|(i, probe)| {
+                        let after = if i == 0 && restart.is_none() {
+                            &work
+                        } else {
+                            &empty
+                        };
+                        fits_deque(remaining, probe, Mode::Flat, after)
+                    });
+                    work.push_front((indent, mode, if all_fit { yes } else { no }));
+                }
+                Document::Group(inner) | Document::Fill(inner) => {
                     // Fit check: group content in Flat mode + continuation in
                     // their current modes, to correctly account for trailing
                     // siblings that share the same line.
@@ -501,8 +625,8 @@ fn fits_deque(
     continuation: &std::collections::VecDeque<(isize, Mode, &Document<'_>)>,
 ) -> bool {
     // Small local stack for expanding documents without cloning the deque.
-    let mut local: Vec<(Mode, &Document<'_>)> = Vec::new();
-    local.push((doc_mode, doc));
+    let mut local: Vec<(Mode, &Document<'_>, bool)> = Vec::new();
+    local.push((doc_mode, doc, false));
 
     // Index into continuation (front-to-back iteration order).
     let mut cont_idx = 0;
@@ -510,7 +634,7 @@ fn fits_deque(
 
     loop {
         // Try to get the next item from the local stack, or from continuation.
-        let (mode, current) = if let Some(item) = local.pop() {
+        let (mode, current, in_continuation) = if let Some(item) = local.pop() {
             item
         } else {
             // Local stack exhausted — pull next continuation item.
@@ -519,7 +643,7 @@ fn fits_deque(
             }
             let (_, cont_mode, cont_doc) = continuation[cont_idx];
             cont_idx += 1;
-            (cont_mode, cont_doc)
+            (cont_mode, cont_doc, true)
         };
 
         if remaining < 0 {
@@ -537,16 +661,30 @@ fn fits_deque(
             },
             Document::Nest(_, inner)
             | Document::NestIfBroken(_, inner)
-            | Document::Annotated(inner) => local.push((mode, inner)),
+            | Document::Annotated(inner) => local.push((mode, inner, in_continuation)),
             Document::Vec(docs) => {
                 for d in docs.iter().rev() {
-                    local.push((mode, d));
+                    local.push((mode, d, in_continuation));
                 }
             }
             Document::IfBroken(broken, flat) => {
-                local.push((mode, if mode == Mode::Break { broken } else { flat }));
+                local.push((
+                    mode,
+                    if mode == Mode::Break { broken } else { flat },
+                    in_continuation,
+                ));
             }
-            Document::Group(inner) => local.push((Mode::Flat, inner)),
+            Document::Group(inner) => local.push((Mode::Flat, inner, in_continuation)),
+            // A choice by fit measures its flat form.
+            Document::Fits { yes, .. } => local.push((mode, yes, in_continuation)),
+            // A fill that follows the group being checked decides for itself
+            // (the printer measures it on its own), so its first break is
+            // where the line can end, whatever mode its parent is in. One
+            // inside the group being checked is flat with it.
+            Document::Fill(inner) => {
+                let fill_mode = if in_continuation { Mode::Break } else { mode };
+                local.push((fill_mode, inner, in_continuation));
+            }
         }
     }
 }
@@ -913,5 +1051,109 @@ mod tests {
                         \x20   {Result, State}\n\
                         end\n";
         assert_eq!(doc.to_pretty_string(), expected);
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_of_fills_packs_lines_and_ignores_a_far_overflow() {
+        let items = ["aaaa", "bbbb", "cccc", "dddddddddddddddddddddddddddd"];
+        let rest: Vec<Document<'static>> = items
+            .iter()
+            .map(|i| fill(concat([break_("", " "), Document::Str(i)])))
+            .collect();
+        let doc = concat([Document::Str("x"), nest(2, concat(rest))]);
+        assert_eq!(
+            doc.to_pretty_string_width(16),
+            "x aaaa bbbb cccc\n  dddddddddddddddddddddddddddd"
+        );
+    }
+}
+
+#[cfg(test)]
+mod fits_tests {
+    use super::*;
+
+    fn s(text: &'static str) -> Document<'static> {
+        Document::Str(text)
+    }
+
+    #[test]
+    fn fits_picks_yes_when_the_probe_fits_from_the_real_column() {
+        let doc = concat([s("abcd "), fits(s("1234"), s("YES"), s("NO"))]);
+        assert_eq!(doc.to_pretty_string_width(9), "abcd YES");
+        assert_eq!(doc.to_pretty_string_width(8), "abcd NO");
+    }
+
+    #[test]
+    fn fits_counts_the_text_after_it_up_to_the_next_break() {
+        let doc = concat([
+            fits(s("1234"), s("YES"), s("NO")),
+            s("tail"),
+            break_("", " "),
+            s("later"),
+        ]);
+        assert_eq!(doc.to_pretty_string_width(8), "YEStail\nlater");
+        assert_eq!(doc.to_pretty_string_width(7), "NOtail\nlater");
+    }
+
+    #[test]
+    fn fits_after_break_measures_from_the_indent_not_the_column() {
+        // The probe is 6 wide: it fits at indent 2 in 8 columns although the
+        // current column (10) is past the width.
+        let doc = nest(
+            2,
+            concat([
+                s("0123456789"),
+                fits_after_break(0, s("123456"), s("YES"), s("NO")),
+            ]),
+        );
+        assert_eq!(doc.to_pretty_string_width(8), "0123456789YES");
+        assert_eq!(doc.to_pretty_string_width(7), "0123456789NO");
+    }
+
+    #[test]
+    fn fits_within_caps_the_line_below_the_printer_width() {
+        let doc = concat([s("ab"), fits_within(6, s("cdef"), s("YES"), s("NO"))]);
+        assert_eq!(doc.to_pretty_string_width(100), "abYES");
+        let doc = concat([s("ab"), fits_within(5, s("cdef"), s("YES"), s("NO"))]);
+        assert_eq!(doc.to_pretty_string_width(100), "abNO");
+        // A cap above the width does not widen the line.
+        let doc = concat([s("ab"), fits_within(100, s("cdef"), s("YES"), s("NO"))]);
+        assert_eq!(doc.to_pretty_string_width(5), "abNO");
+    }
+
+    #[test]
+    fn fits_all_needs_every_probe_to_fit() {
+        let probes = |second: &'static str| vec![s("1234"), s(second)];
+        let yes = fits_all(probes("12345"), s("YES"), s("NO"));
+        assert_eq!(yes.to_pretty_string_width(5), "YES");
+        let no = fits_all(probes("123456"), s("YES"), s("NO"));
+        assert_eq!(no.to_pretty_string_width(5), "NO");
+    }
+
+    #[test]
+    fn a_fit_choice_works_under_a_flat_parent_with_forced_lines() {
+        // The decision is the choice's own, not the enclosing group's mode.
+        let doc = group(concat([
+            s("x"),
+            line(),
+            fits(s("12345678"), s("YES"), s("NO")),
+        ]));
+        assert_eq!(doc.to_pretty_string_width(6), "x\nNO");
+        assert_eq!(doc.to_pretty_string_width(10), "x\nYES");
+    }
+
+    #[test]
+    fn fill_after_a_line_packs_like_prose() {
+        let rest: Vec<Document<'static>> = ["bbbb", "cccc", "dddd"]
+            .iter()
+            .map(|i| fill(concat([break_("", " "), Document::Str(i)])))
+            .collect();
+        let doc = group(concat([s("x"), line(), s("aaaa"), nest(2, concat(rest))]));
+        assert_eq!(doc.to_pretty_string_width(11), "x\naaaa bbbb\n  cccc dddd");
     }
 }
