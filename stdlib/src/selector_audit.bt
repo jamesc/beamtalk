@@ -143,8 +143,8 @@ sealed typed Object subclass: SelectorAudit
   /// loaded-class filter (step 2d of
   /// `docs/development/system-navigation-native-wrappers.md`), so this check is
   /// the only one. The readers (`beamtalk_xref:allSends/0`,
-  /// `beamtalk_xref:definedSelectors/0`) answer rows for the classes loaded
-  /// when they ran, and a class can be removed after that. For send rows,
+  /// `beamtalk_xref:definedSelectors/0`) answer rows for every indexed class,
+  /// loaded or not, and a class can be removed after that. For send rows,
   /// `groupIndexedSends:` also drops an owner that no longer resolves.
   class liveRowsOf: rows :: List(Dictionary) -> List(Dictionary) =>
     liveness := rows

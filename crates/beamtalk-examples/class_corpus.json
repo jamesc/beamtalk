@@ -6931,7 +6931,7 @@
       {
         "selector": "liveRowsOf:",
         "signature": "liveRowsOf: rows",
-        "doc": "Drop every audit row whose owner class has been removed since the index\nwas read (D13). Each distinct `#owner` is resolved once through\n`Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of\nits rows are discarded. Row order is preserved.\n\nThis is the audits' own liveness guard. The runtime readers apply no\nloaded-class filter (step 2d of\n`docs/development/system-navigation-native-wrappers.md`), so this check is\nthe only one. The readers (`beamtalk_xref:allSends/0`,\n`beamtalk_xref:definedSelectors/0`) answer rows for the classes loaded\nwhen they ran, and a class can be removed after that. For send rows,\n`groupIndexedSends:` also drops an owner that no longer resolves.",
+        "doc": "Drop every audit row whose owner class has been removed since the index\nwas read (D13). Each distinct `#owner` is resolved once through\n`Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of\nits rows are discarded. Row order is preserved.\n\nThis is the audits' own liveness guard. The runtime readers apply no\nloaded-class filter (step 2d of\n`docs/development/system-navigation-native-wrappers.md`), so this check is\nthe only one. The readers (`beamtalk_xref:allSends/0`,\n`beamtalk_xref:definedSelectors/0`) answer rows for every indexed class,\nloaded or not, and a class can be removed after that. For send rows,\n`groupIndexedSends:` also drops an owner that no longer resolves.",
         "class_side": true
       },
       {
