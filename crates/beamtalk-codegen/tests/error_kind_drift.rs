@@ -122,6 +122,8 @@ fn exception_kind_type() -> BTreeSet<String> {
         .expect("ExceptionKind has a body")
         .split('|')
         .map(|t| t.trim().trim_start_matches('#').to_string())
+        // A union that does not fit leads with its own `|`: an empty first member.
+        .filter(|t| !t.is_empty())
         .collect()
 }
 

@@ -357,9 +357,11 @@ TestCase subclass: StdlibArgRatchetValidValueTest
 
   failure: e => "error:" ++ e kind printString
 
-  describeClass: aBlock => [self classOf: aBlock value] on: Exception do: [:e | self failure: e]
+  describeClass: aBlock =>
+    [self classOf: aBlock value] on: Exception do: [:e | self failure: e]
 
-  describeValue: aBlock => [self valueOf: aBlock value] on: Exception do: [:e | self failure: e]
+  describeValue: aBlock =>
+    [self valueOf: aBlock value] on: Exception do: [:e | self failure: e]
 
   classOf: v => "ok:" ++ v class printString
 
