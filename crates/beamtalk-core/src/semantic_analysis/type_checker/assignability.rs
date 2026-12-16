@@ -404,11 +404,16 @@ pub(super) fn argument_slot_assignable(
 }
 
 /// `expected` with each symbol-literal type argument (`#a`, `#a | #b`, a
-/// symbol-union alias) widened to `Symbol` (D13). Only a call's argument check
+/// symbol-union alias) widened to `Symbol` where the matching type argument of
+/// an `actuals` member is exactly `Symbol` (D13). Only a call's argument check
 /// asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
 /// declared, as a bare `Symbol` is for a symbol-union parameter, while a
-/// declared return, a local or a shape slot judge the slots as written.
-pub(super) fn widen_symbol_literal_slots(expected: &InferredType) -> InferredType {
+/// declared return, a local or a shape slot judge the slots as written, and a
+/// slot that is itself a wrong literal (`List(#c)`) is still judged.
+pub(super) fn widen_symbol_literal_slots(
+    expected: &InferredType,
+    actuals: &[&InferredType],
+) -> InferredType {
     fn is_symbol_literal_type(ty: &InferredType) -> bool {
         match ty {
             InferredType::Singleton { .. } => true,
@@ -416,37 +421,65 @@ pub(super) fn widen_symbol_literal_slots(expected: &InferredType) -> InferredTyp
             _ => false,
         }
     }
-    // A type argument: a symbol-literal slot becomes `Symbol`, any other is
-    // searched in turn (a nested slot, a union's members).
-    fn widen_slot(arg: &InferredType) -> InferredType {
-        if is_symbol_literal_type(arg) {
-            InferredType::known("Symbol")
-        } else {
-            widen(arg)
-        }
+    fn is_bare_symbol(ty: &InferredType) -> bool {
+        matches!(ty, InferredType::Known { class_name, type_args, .. }
+            if class_name == "Symbol" && type_args.is_empty())
     }
-    fn widen(ty: &InferredType) -> InferredType {
+    fn widen(ty: &InferredType, actuals: &[&InferredType]) -> InferredType {
         match ty {
             InferredType::Known {
                 class_name,
                 type_args,
                 provenance,
-            } if !type_args.is_empty() => InferredType::Known {
-                class_name: class_name.clone(),
-                type_args: type_args.iter().map(widen_slot).collect(),
-                provenance: provenance.clone(),
-            },
+            } if !type_args.is_empty() => {
+                // The actuals of this class whose slots line up with ours.
+                let aligned: Vec<&[InferredType]> = actuals
+                    .iter()
+                    .filter_map(|actual| match actual {
+                        InferredType::Known {
+                            class_name: a,
+                            type_args: a_args,
+                            ..
+                        } if a == class_name && a_args.len() == type_args.len() => {
+                            Some(a_args.as_slice())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let args = type_args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, arg)| {
+                        let slot_actuals: Vec<&InferredType> =
+                            aligned.iter().map(|a| &a[i]).collect();
+                        if is_symbol_literal_type(arg) {
+                            if slot_actuals.iter().any(|a| is_bare_symbol(a)) {
+                                InferredType::known("Symbol")
+                            } else {
+                                arg.clone()
+                            }
+                        } else {
+                            widen(arg, &slot_actuals)
+                        }
+                    })
+                    .collect();
+                InferredType::Known {
+                    class_name: class_name.clone(),
+                    type_args: args,
+                    provenance: provenance.clone(),
+                }
+            }
             InferredType::Union {
                 members,
                 provenance,
             } => InferredType::Union {
-                members: members.iter().map(widen).collect(),
+                members: members.iter().map(|m| widen(m, actuals)).collect(),
                 provenance: provenance.clone(),
             },
             other => other.clone(),
         }
     }
-    widen(expected)
+    widen(expected, actuals)
 }
 
 /// `ty` with each union type argument replaced by `Dynamic`.

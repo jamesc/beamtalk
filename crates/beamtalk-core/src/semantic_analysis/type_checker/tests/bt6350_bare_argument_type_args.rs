@@ -193,3 +193,18 @@ fn a_symbol_slot_fits_through_a_union_parameter_and_a_nested_slot() {
     ));
     assert_eq!(msgs, Vec::<String>::new());
 }
+
+/// D13 forgives a `Symbol` slot only: a slot that is itself a wrong symbol
+/// literal still warns (`List(#c)` is never a `List(#a | #b)`).
+#[test]
+fn a_wrong_symbol_literal_slot_still_warns() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  \
+           take: xs :: List(Opt) -> Integer => 1\n  \
+           run: ys :: List(#c) -> Integer => self take: ys\n  \
+           runMixed: ys :: List(#a | #c) -> Integer => self take: ys\n  \
+           class takeC: xs :: List(Opt) -> Integer => 1\n  \
+           class runC: ys :: List(#c) -> Integer => self takeC: ys\n"
+    ));
+    assert_eq!(msgs.len(), 3, "got: {msgs:#?}");
+}

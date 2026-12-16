@@ -1080,7 +1080,7 @@ impl TypeChecker {
             self.protocol_registry.as_deref().filter(|_| has_type_args),
         );
         // D13: a `Symbol` type argument fits a symbol-literal one at a call.
-        let expected_args_widened = widen_symbol_literal_slots(expected);
+        let expected_args_widened = widen_symbol_literal_slots(expected, &[arg_ty]);
         let instance_compat = assignable_in(&judged, &expected_args_widened, &judge, Mode::Lenient);
         // Spans judged while a loop head speculates are discarded with its
         // diagnostics; the real pass records them again.
@@ -1265,7 +1265,8 @@ impl TypeChecker {
         // expected type via the shared classification.
         let instance_members = Self::non_class_object_members(members);
         // D13 applies to a union argument's members too.
-        let expected_args_widened = widen_symbol_literal_slots(expected);
+        let union_members: Vec<&InferredType> = instance_members.iter().collect();
+        let expected_args_widened = widen_symbol_literal_slots(expected, &union_members);
         let (compat, incompatible) = match classify_union_arg_assignable(
             &instance_members,
             &expected_args_widened,
