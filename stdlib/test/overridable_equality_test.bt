@@ -128,3 +128,12 @@ TestCase subclass: OverridableEqualityTest
     b := Counter spawn
     self deny: (a equals: b)
     self assert: (a equals: a)
+
+  // BT-6377: the override takes any object, as `Object>>equals:` does; a
+  // non-Fraction is never equal (it used to be a narrowed `Fraction` parameter).
+  testFractionEqualsAnObjectOfAnotherKindIsFalse =>
+    half := Fraction numer: 1 denom: 2
+    self deny: (half equals: 2)
+    self deny: (half equals: "1/2")
+    self deny: (half equals: nil)
+    self deny: (half equals: #half)

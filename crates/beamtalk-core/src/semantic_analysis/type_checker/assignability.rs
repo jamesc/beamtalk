@@ -876,8 +876,21 @@ pub(super) fn classify_union_members_assignable(
     cx: &Judge<'_>,
     mode: Mode,
 ) -> Option<(usize, usize, Vec<EcoString>)> {
+    classify_union_members_assignable_each(members, |_| expected.clone(), cx, mode)
+}
+
+/// [`classify_union_members_assignable`] where the expected type is asked for
+/// per member: a call's D13 widening ([`widen_symbol_literal_slots`]) must see
+/// one member's slots at a time, or a `Symbol` slot in one member would excuse
+/// a wrong literal in another.
+fn classify_union_members_assignable_each(
+    members: &[InferredType],
+    expected_for: impl Fn(&InferredType) -> InferredType,
+    cx: &Judge<'_>,
+    mode: Mode,
+) -> Option<(usize, usize, Vec<EcoString>)> {
     TypeChecker::classify_union_members_with(members, |member, _| {
-        assignable_in(member, expected, cx, mode)
+        assignable_in(member, &expected_for(member), cx, mode)
     })
 }
 
@@ -888,9 +901,31 @@ pub(super) fn classify_union_arg_assignable(
     expected: &InferredType,
     cx: &Judge<'_>,
 ) -> UnionArgCompat {
-    let Some((compat, total, incompatible)) =
-        classify_union_members_assignable(members, expected, cx, Mode::Lenient)
-    else {
+    union_arg_compat(classify_union_members_assignable(
+        members,
+        expected,
+        cx,
+        Mode::Lenient,
+    ))
+}
+
+/// [`classify_union_arg_assignable`] with the expected type asked for per member
+/// ([`classify_union_members_assignable_each`]).
+pub(super) fn classify_union_arg_assignable_each(
+    members: &[InferredType],
+    expected_for: impl Fn(&InferredType) -> InferredType,
+    cx: &Judge<'_>,
+) -> UnionArgCompat {
+    union_arg_compat(classify_union_members_assignable_each(
+        members,
+        expected_for,
+        cx,
+        Mode::Lenient,
+    ))
+}
+
+fn union_arg_compat(classified: Option<(usize, usize, Vec<EcoString>)>) -> UnionArgCompat {
+    let Some((compat, total, incompatible)) = classified else {
         return UnionArgCompat::Unclassifiable;
     };
     if compat == total {

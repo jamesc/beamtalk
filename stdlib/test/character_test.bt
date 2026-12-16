@@ -261,3 +261,31 @@ TestCase subclass: CharacterTest
     self assert: (flag ifTrue: [$A]) class equals: Integer
     @expect type
     self assert: (flag and: [$A]) class equals: Integer
+
+  // BT-6377: Character declares its parent's parameter types (`Number` for the
+  // ordering operators, `ProtoObject` for equality), so a send reaching it through
+  // an untyped argument takes what an Integer takes: a character is its code
+  // point. (An operator written with a literal argument of the wrong kind still
+  // draws the checker's "expects a Character argument" warning.)
+  testCharacterOrderingAcceptsAnInteger =>
+    ordered := [:op :other | op value: other]
+    self assert: (ordered value: [:o | $A < o] value: 66) equals: true
+    self assert: (ordered value: [:o | $A > o] value: 66) equals: false
+    self assert: (ordered value: [:o | $A <= o] value: 65) equals: true
+    self assert: (ordered value: [:o | $A >= o] value: 66) equals: false
+
+  testCharacterEqualityAcceptsAnyObject =>
+    self assert: ($A =:= 65) equals: true
+    self assert: ($A =:= "A") equals: false
+    self assert: ($A =:= #A) equals: false
+    self assert: ($A =/= 65) equals: false
+    self assert: ($A =/= "A") equals: true
+    self assert: ($A /= 66) equals: true
+    self assert: ($A /= nil) equals: true
+
+  testCharacterOrderingRejectsANonNumber =>
+    kindOf := [:op :other | [op value: other] on: Error do: [:e | e kind]]
+    self assert: (kindOf value: [:o | $A < o] value: "x") equals: #does_not_understand
+    self assert: (kindOf value: [:o | $A > o] value: "x") equals: #does_not_understand
+    self assert: (kindOf value: [:o | $A <= o] value: "x") equals: #does_not_understand
+    self assert: (kindOf value: [:o | $A >= o] value: "x") equals: #does_not_understand

@@ -34,20 +34,17 @@ sealed typed Collection(E) subclass: List(E)
   /// checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.
   class withAll: list :: List(E) -> List(E) @unchecked(list) => @primitive
 
-  // BT-6377: parameter List(E) narrows Object
-
   /// Create a List from a list. Convenience alias for `withAll:`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// List new: #(1, 2, 3)             // => #(1, 2, 3)
   /// ```
-  /// unchecked(elements): as `withAll:`, the declared `List(E)` is narrower than the contract.
-  /// `beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`,
-  /// so the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the
-  /// caller (BT-4640).
-  @expect type
-  class new: elements :: List(E) -> List(E) @unchecked(elements) =>
+  /// unchecked(elements): the parameter is `Dynamic`, as wide as `Value class>>new:`'s `Object`
+  /// (BT-6377: an override may widen a parameter, not narrow it). `beamtalk_collection:listNew/1`
+  /// makes the list check itself rather than forwarding to `withAll:`, so the error names `new:`.
+  /// It stays a plain FFI forward, the shape that lets `new:` run in the caller (BT-4640).
+  class new: elements :: Dynamic -> List(E) @unchecked(elements) =>
     (Erlang beamtalk_collection) listNew: elements
 
   // === Accessing ===

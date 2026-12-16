@@ -15,7 +15,7 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_oper
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Judge, Mode, assignable, assignable_in, class_only, classify_union_arg_assignable,
+    Judge, Mode, assignable, assignable_in, class_only, classify_union_arg_assignable_each,
     resolve_declared_boundary, widen_symbol_literal_slots,
 };
 use super::super::diagnostic_facts::ClassObjectType;
@@ -1264,12 +1264,10 @@ impl TypeChecker {
         // Check every other union member against the
         // expected type via the shared classification.
         let instance_members = Self::non_class_object_members(members);
-        // D13 applies to a union argument's members too.
-        let union_members: Vec<&InferredType> = instance_members.iter().collect();
-        let expected_args_widened = widen_symbol_literal_slots(expected, &union_members);
-        let (compat, incompatible) = match classify_union_arg_assignable(
+        // D13 applies to a union argument's members too, one member at a time.
+        let (compat, incompatible) = match classify_union_arg_assignable_each(
             &instance_members,
-            &expected_args_widened,
+            |member| widen_symbol_literal_slots(expected, &[member]),
             &Judge::new(hierarchy, None),
         ) {
             UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => return,

@@ -239,11 +239,20 @@ TestCase subclass: NumberComparisonArgTest
     self assert: (self money: 100) < (self money: 200)
     self deny: (self lt: (self money: 300) with: (self money: 200))
 
+  /// Carried over from the arg-ratchet's valid-value rows: equality against a user numeric
+  /// type with the ADR 0116 hooks answers like any other object (`ProtoObject` parameter).
+  testIntegerAndFloatEqualityAgainstAUserNumericType =>
+    m := self money: 500
+    self assert: (5 =:= m) equals: false
+    self assert: (5 =/= m) equals: true
+    self assert: (5 /= m) equals: true
+    self assert: (2.5 =:= m) equals: false
+    self assert: (2.5 =/= m) equals: true
+    self assert: (2.5 /= m) equals: true
+
   testEqualityStaysTotal =>
     self deny: 3 == nil
-    @expect type
     self deny: 3 =:= #sym
-    @expect type
     self assert: 3 /= nil
     self deny: (self money: 3) == 3
 

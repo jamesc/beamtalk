@@ -207,4 +207,53 @@ fn a_wrong_symbol_literal_slot_still_warns() {
            class runC: ys :: List(#c) -> Integer => self takeC: ys\n"
     ));
     assert_eq!(msgs.len(), 3, "got: {msgs:#?}");
+    // Each call names the argument type that warns (BT-6377: pin which sites warn).
+    assert!(
+        msgs.iter()
+            .filter(|m| m.contains("'take:'") && m.contains("got List(#c)"))
+            .count()
+            == 1,
+        "instance side List(#c): {msgs:#?}"
+    );
+    assert!(
+        msgs.iter()
+            .filter(|m| m.contains("'take:'") && m.contains("got List(#a | #c)"))
+            .count()
+            == 1,
+        "instance side List(#a | #c): {msgs:#?}"
+    );
+    assert!(
+        msgs.iter()
+            .filter(|m| m.contains("'takeC:'") && m.contains("got List(#c)"))
+            .count()
+            == 1,
+        "class side List(#c): {msgs:#?}"
+    );
+}
+
+/// D13 widens per union member: a `Symbol` slot in one member does not excuse a
+/// wrong literal in a sibling (`List(#c) | List(Symbol)`).
+#[test]
+fn a_mixed_union_argument_warns_for_the_wrong_literal_member() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  \
+           take: xs :: List(Opt) -> Integer => 1\n  \
+           runMixedUnion: ys :: List(#c) | List(Symbol) -> Integer => self take: ys\n"
+    ));
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("List(#c)"), "got: {msgs:#?}");
+}
+
+/// A union argument of a `Symbol`-slot list and a right-literal list is still accepted.
+#[test]
+fn a_union_argument_of_symbol_slot_lists_is_accepted() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  \
+           take: xs :: List(Opt) -> Integer => 1\n  \
+           runUnion: ys :: List(Symbol) | List(#a) -> Integer => self take: ys\n"
+    ));
+    assert!(
+        msgs.iter().all(|m| !m.contains("'take:'")),
+        "got: {msgs:#?}"
+    );
 }

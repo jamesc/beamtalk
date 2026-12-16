@@ -1,0 +1,35 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6377: `String class>>withAll:` declares `List | Binary`, as `Binary class>>withAll:`
+// does (an override may widen a parameter, not narrow it). A list of Strings is joined;
+// a Binary, and anything else that is not a list, still raises `type_error`.
+
+TestCase subclass: StringWithAllArgumentTest
+
+  testAListOfStringsIsJoined =>
+    self assert: (String withAll: #("h", "i")) equals: "hi"
+    self assert: (String withAll: #()) equals: ""
+
+  testABinaryIsRejected =>
+    // The argument comes through a block parameter, so the call is not type-checked statically.
+    kindOf := [:build :arg | [build value: arg] on: Error do: [:e | e kind]]
+    self
+      assert: (kindOf value: [:x | String withAll: x] value: (Binary withAll: #(104, 105)))
+      equals: #type_error
+
+  testANonListIsRejected =>
+    kindOf := [:build :arg | [build value: arg] on: Error do: [:e | e kind]]
+    self assert: (kindOf value: [:x | String withAll: x] value: 5) equals: #type_error
+    self assert: (kindOf value: [:x | String withAll: x] value: nil) equals: #type_error
+
+  /// The wording is the generated class-side check's (`on String class`), pinned so it cannot
+  /// drift.
+  testTheArgumentErrorNamesTheClassSide =>
+    messageOf := [:build :arg | [build value: arg] on: Error do: [:e | e message]]
+    self
+      assert: (messageOf value: [:x | String withAll: x] value: 42)
+      equals: "Argument 1 of 'withAll:' on String class expects List | Binary, got Integer"
+    self
+      assert: (messageOf value: [:x | String withAll: x] value: (Binary withAll: #(104)))
+      equals: "Type error in 'withAll:' on String class"

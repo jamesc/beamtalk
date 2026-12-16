@@ -1106,36 +1106,6 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:ArgRatchetNumber"
     self assert: out equals: expected
 
-  /// Float `=:=`, parameter `other` :: `Number`, passed a user numeric type with the ADR 0116
-  /// hooks: must keep returning what it returns today.
-  testFloatOpEqXEqP1WithUserNumericTyp =>
-    recv := self id: 2.5
-    x0 := self id: ((ArgRatchetNumber new) withAmount: 3)
-    call := [recv =:= x0]
-    out := self describeValue: call
-    expected := "ok:False=false"
-    self assert: out equals: expected
-
-  /// Float `=/=`, parameter `other` :: `Number`, passed a user numeric type with the ADR 0116
-  /// hooks: must keep returning what it returns today.
-  testFloatOpEqDivideEqP1WithUserNumericTyp =>
-    recv := self id: 2.5
-    x0 := self id: ((ArgRatchetNumber new) withAmount: 3)
-    call := [recv =/= x0]
-    out := self describeValue: call
-    expected := "ok:True=true"
-    self assert: out equals: expected
-
-  /// Float `/=`, parameter `other` :: `Number`, passed a user numeric type with the ADR 0116 hooks:
-  /// must keep returning what it returns today.
-  testFloatOpDivideEqP1WithUserNumericTyp =>
-    recv := self id: 2.5
-    x0 := self id: ((ArgRatchetNumber new) withAmount: 3)
-    call := [recv /= x0]
-    out := self describeValue: call
-    expected := "ok:True=true"
-    self assert: out equals: expected
-
   /// Integer class `parse:radix:`, parameter `text` :: `Binary`, passed a Binary: must keep
   /// returning what it returns today.
   testIntegerClassParseRadixP1WithBinary =>
@@ -1196,36 +1166,6 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     call := [recv / x0]
     out := self describeClass: call
     expected := "ok:ArgRatchetNumber"
-    self assert: out equals: expected
-
-  /// Integer `=:=`, parameter `other` :: `Number`, passed a user numeric type with the ADR 0116
-  /// hooks: must keep returning what it returns today.
-  testIntegerOpEqXEqP1WithUserNumericTyp =>
-    recv := self id: 5
-    x0 := self id: ((ArgRatchetNumber new) withAmount: 3)
-    call := [recv =:= x0]
-    out := self describeValue: call
-    expected := "ok:False=false"
-    self assert: out equals: expected
-
-  /// Integer `=/=`, parameter `other` :: `Number`, passed a user numeric type with the ADR 0116
-  /// hooks: must keep returning what it returns today.
-  testIntegerOpEqDivideEqP1WithUserNumericTyp =>
-    recv := self id: 5
-    x0 := self id: ((ArgRatchetNumber new) withAmount: 3)
-    call := [recv =/= x0]
-    out := self describeValue: call
-    expected := "ok:True=true"
-    self assert: out equals: expected
-
-  /// Integer `/=`, parameter `other` :: `Number`, passed a user numeric type with the ADR 0116
-  /// hooks: must keep returning what it returns today.
-  testIntegerOpDivideEqP1WithUserNumericTyp =>
-    recv := self id: 5
-    x0 := self id: ((ArgRatchetNumber new) withAmount: 3)
-    call := [recv /= x0]
-    out := self describeValue: call
-    expected := "ok:True=true"
     self assert: out equals: expected
 
   /// Integer `timesRepeat:`, parameter `block` :: `Block(R)`, passed a user object implementing
@@ -1354,36 +1294,6 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: List
     x0 := self id: (Set withAll: #(1, 2))
     call := [recv withAll: x0]
-    out := self describeValue: call
-    expected := "ok:Set=Set(1, 2)"
-    self assert: out equals: expected
-
-  /// List class `new:`, parameter `elements` :: `List(E)`, passed a Array: must keep returning what
-  /// it returns today.
-  testListClassNewP1WithArray =>
-    recv := self id: List
-    x0 := self id: (Array withAll: #(1, 2))
-    call := [recv new: x0]
-    out := self describeClass: call
-    expected := "ok:Array"
-    self assert: out equals: expected
-
-  /// List class `new:`, parameter `elements` :: `List(E)`, passed a Interval: must keep returning
-  /// what it returns today.
-  testListClassNewP1WithInterval =>
-    recv := self id: List
-    x0 := self id: (1 to: 3)
-    call := [recv new: x0]
-    out := self describeValue: call
-    expected := "ok:Interval=(1 to: 3)"
-    self assert: out equals: expected
-
-  /// List class `new:`, parameter `elements` :: `List(E)`, passed a Set: must keep returning what
-  /// it returns today.
-  testListClassNewP1WithSet =>
-    recv := self id: List
-    x0 := self id: (Set withAll: #(1, 2))
-    call := [recv new: x0]
     out := self describeValue: call
     expected := "ok:Set=Set(1, 2)"
     self assert: out equals: expected
