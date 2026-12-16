@@ -23,10 +23,7 @@ Object subclass: RuntimeFunShadow
   /// `aBlock` takes the class object, then one argument per selector part.
   class install: name :: Symbol selector: sel :: Symbol fun: aBlock :: Block =>
     self ensureSupportOnPath
-    Erlang beamtalk_test_class_row
-      shadow_class_method: name
-      selector: sel
-      fun: aBlock
+    Erlang beamtalk_test_class_row shadow_class_method: name selector: sel fun: aBlock
 
   /// Load the helper module from its `ebin` beside the runtime's. The runtime's
   /// directory comes from `code:lib_dir/1`, not `code:which/1`: a module that
@@ -35,16 +32,11 @@ Object subclass: RuntimeFunShadow
   /// `code:add_patha/1` a binary where it needs a charlist, so the one module is
   /// loaded as a binary instead.
   class ensureSupportOnPath =>
-    (Erlang code is_loaded: #beamtalk_test_class_row) == false
-      ifTrue: [
-        libDir := Erlang filename dirname: (Erlang code lib_dir: #beamtalk_runtime)
-        beamPath := Erlang filename join: #(libDir, "beamtalk_test_support", "ebin", "beamtalk_test_class_row.beam")
-        read := Erlang file read_file: beamPath
-        read isOk ifFalse: [
-          self error: "beamtalk_test_support is not built: {beamPath}"
-        ]
-        Erlang code
-          load_binary: #beamtalk_test_class_row
-          filename: #()
-          binary: read value
-      ]
+    (Erlang code is_loaded: #beamtalk_test_class_row) == false ifTrue: [
+      libDir := Erlang filename dirname: (Erlang code lib_dir: #beamtalk_runtime)
+      beamPath := Erlang filename
+        join: #(libDir, "beamtalk_test_support", "ebin", "beamtalk_test_class_row.beam")
+      read := Erlang file read_file: beamPath
+      read isOk ifFalse: [self error: "beamtalk_test_support is not built: {beamPath}"]
+      Erlang code load_binary: #beamtalk_test_class_row filename: #() binary: read value
+    ]

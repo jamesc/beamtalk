@@ -85,12 +85,7 @@ TestCase subclass: DirectConstructionTest
   testNativeKeywordStaysDirect =>
     n := Node name: #'w1@localhost'
     self assert: n name equals: #'w1@localhost'
-    p := Package
-      name: "pkg"
-      version: "1.0"
-      classes: #()
-      dependencies: #()
-      source: ""
+    p := Package name: "pkg" version: "1.0" classes: #() dependencies: #() source: ""
     self assert: p name equals: "pkg"
     self assert: p version equals: "1.0"
 

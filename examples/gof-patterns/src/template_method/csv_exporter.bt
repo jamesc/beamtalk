@@ -20,7 +20,5 @@ DataExporter subclass: CsvExporter
 
   /// Format row as comma-separated cell values followed by a newline.
   formatRow: row =>
-    (row inject: "" into: [:acc :cell |
-      acc isEmpty ifTrue: [cell] ifFalse: ["{acc},{cell}"]
-    ])
+    (row inject: "" into: [:acc :cell | acc isEmpty ifTrue: [cell] ifFalse: ["{acc},{cell}"]])
       ++ "\n"

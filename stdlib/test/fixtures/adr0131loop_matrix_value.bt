@@ -105,44 +105,40 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        #(1, 2) do: [:x | t := t + x]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:x | t := t + x]
+    ]
     #[t, r, s]
 
   do_while_assign_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #(1, 2) do: [:x | t := t + x]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #(1, 2) do: [:x | t := t + x]
+    ]
     #[t, r, s]
 
   do_while_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[#(1, 2) do: [:x | t := t + x], t]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[#(1, 2) do: [:x | t := t + x], t]
+    ]
     #[t, r, s]
 
   do_while_afterRead_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[t, #(1, 2) do: [:x | t := t + x], t]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[t, #(1, 2) do: [:x | t := t + x], t]
+    ]
     #[t, r, s]
 
   do_collect_bare_plain =>
@@ -150,11 +146,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        #(1, 2) do: [:x | t := t + x]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      #(1, 2) do: [:x | t := t + x]
+      k
+    ]
     #[t, r, s]
 
   do_collect_assign_plain =>
@@ -162,11 +157,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := #(1, 2) do: [:x | t := t + x]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      r := #(1, 2) do: [:x | t := t + x]
+      k
+    ]
     #[t, r, s]
 
   do_collect_literal_plain =>
@@ -174,11 +168,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := #[#(1, 2) do: [:x | t := t + x], t]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      r := #[#(1, 2) do: [:x | t := t + x], t]
+      k
+    ]
     #[t, r, s]
 
   do_collect_afterRead_plain =>
@@ -186,11 +179,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := #[t, #(1, 2) do: [:x | t := t + x], t]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      r := #[t, #(1, 2) do: [:x | t := t + x], t]
+      k
+    ]
     #[t, r, s]
 
   do_inject_bare_plain =>
@@ -259,18 +251,14 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      #(1, 2) do: [:m | r := #[#(1, 2) do: [:x | t := t + x], t]]
-    ]
+    #(1, 2) do: [:k | #(1, 2) do: [:m | r := #[#(1, 2) do: [:x | t := t + x], t]]]
     #[t, r, s]
 
   do_doDo_afterRead_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      #(1, 2) do: [:m | r := #[t, #(1, 2) do: [:x | t := t + x], t]]
-    ]
+    #(1, 2) do: [:k | #(1, 2) do: [:m | r := #[t, #(1, 2) do: [:x | t := t + x], t]]]
     #[t, r, s]
 
   do_doToDo_bare_plain =>
@@ -291,18 +279,14 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      1 to: 2 do: [:m | r := #[#(1, 2) do: [:x | t := t + x], t]]
-    ]
+    #(1, 2) do: [:k | 1 to: 2 do: [:m | r := #[#(1, 2) do: [:x | t := t + x], t]]]
     #[t, r, s]
 
   do_doToDo_afterRead_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      1 to: 2 do: [:m | r := #[t, #(1, 2) do: [:x | t := t + x], t]]
-    ]
+    #(1, 2) do: [:k | 1 to: 2 do: [:m | r := #[t, #(1, 2) do: [:x | t := t + x], t]]]
     #[t, r, s]
 
   do_collectTimes_bare_plain =>
@@ -310,11 +294,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2 timesRepeat: [#(1, 2) do: [:x | t := t + x]]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [#(1, 2) do: [:x | t := t + x]]
+      k
+    ]
     #[t, r, s]
 
   do_collectTimes_assign_plain =>
@@ -322,11 +305,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2 timesRepeat: [r := #(1, 2) do: [:x | t := t + x]]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [r := #(1, 2) do: [:x | t := t + x]]
+      k
+    ]
     #[t, r, s]
 
   do_collectTimes_literal_plain =>
@@ -334,11 +316,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2 timesRepeat: [r := #[#(1, 2) do: [:x | t := t + x], t]]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [r := #[#(1, 2) do: [:x | t := t + x], t]]
+      k
+    ]
     #[t, r, s]
 
   do_collectTimes_afterRead_plain =>
@@ -346,161 +327,140 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2 timesRepeat: [r := #[t, #(1, 2) do: [:x | t := t + x], t]]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [r := #[t, #(1, 2) do: [:x | t := t + x], t]]
+      k
+    ]
     #[t, r, s]
 
   do_threeDeep_bare_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      1 to: 2 do: [:m | 2 timesRepeat: [#(1, 2) do: [:x | t := t + x]]]
-    ]
+    #(1, 2) do: [:k | 1 to: 2 do: [:m | 2 timesRepeat: [#(1, 2) do: [:x | t := t + x]]]]
     #[t, r, s]
 
   do_threeDeep_assign_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      1 to: 2 do: [:m | 2 timesRepeat: [r := #(1, 2) do: [:x | t := t + x]]]
-    ]
+    #(1, 2) do: [:k | 1 to: 2 do: [:m | 2 timesRepeat: [r := #(1, 2) do: [:x | t := t + x]]]]
     #[t, r, s]
 
   do_threeDeep_literal_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1 to: 2 do: [:m |
-          2 timesRepeat: [r := #[#(1, 2) do: [:x | t := t + x], t]]
-        ]
-      ]
+    #(1, 2) do: [:k | 1 to: 2 do: [:m | 2 timesRepeat: [r := #[#(1, 2) do: [:x | t := t + x], t]]]]
     #[t, r, s]
 
   do_threeDeep_afterRead_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1 to: 2 do: [:m |
-          2 timesRepeat: [r := #[t, #(1, 2) do: [:x | t := t + x], t]]
-        ]
-      ]
+    #(1, 2) do: [:k |
+      1 to: 2 do: [:m | 2 timesRepeat: [r := #[t, #(1, 2) do: [:x | t := t + x], t]]]
+    ]
     #[t, r, s]
 
   do_whileDo_bare_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2) do: [:m | #(1, 2) do: [:x | t := t + x]]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:m | #(1, 2) do: [:x | t := t + x]]
+    ]
     #[t, r, s]
 
   do_whileDo_assign_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2) do: [:m | r := #(1, 2) do: [:x | t := t + x]]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:m | r := #(1, 2) do: [:x | t := t + x]]
+    ]
     #[t, r, s]
 
   do_whileDo_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2) do: [:m | r := #[#(1, 2) do: [:x | t := t + x], t]]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:m | r := #[#(1, 2) do: [:x | t := t + x], t]]
+    ]
     #[t, r, s]
 
   do_whileDo_afterRead_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2) do: [:m | r := #[t, #(1, 2) do: [:x | t := t + x], t]]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:m | r := #[t, #(1, 2) do: [:x | t := t + x], t]]
+    ]
     #[t, r, s]
 
   do_whileInject_bare_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :m |
-            #(1, 2) do: [:x | t := t + x]
-            a + m
-          ]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :m |
+          #(1, 2) do: [:x | t := t + x]
+          a + m
+        ]
+    ]
     #[t, r, s]
 
   do_whileInject_assign_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :m |
-            r := #(1, 2) do: [:x | t := t + x]
-            a + m
-          ]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :m |
+          r := #(1, 2) do: [:x | t := t + x]
+          a + m
+        ]
+    ]
     #[t, r, s]
 
   do_whileInject_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :m |
-            r := #[#(1, 2) do: [:x | t := t + x], t]
-            a + m
-          ]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :m |
+          r := #[#(1, 2) do: [:x | t := t + x], t]
+          a + m
+        ]
+    ]
     #[t, r, s]
 
   do_whileInject_afterRead_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :m |
-            r := #[t, #(1, 2) do: [:x | t := t + x], t]
-            a + m
-          ]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :m |
+          r := #[t, #(1, 2) do: [:x | t := t + x], t]
+          a + m
+        ]
+    ]
     #[t, r, s]
 
   do_toDo_assign_selfsend =>
@@ -510,11 +470,10 @@ Value subclass: Adr0131LoopMatrixValue
     1
       to: 2
       do: [:k |
-        r := #(1, 2)
-          do: [:x |
-            t := t + x
-            self plain
-          ]
+        r := #(1, 2) do: [:x |
+          t := t + x
+          self plain
+        ]
       ]
     #[t, r, s]
 
@@ -525,11 +484,13 @@ Value subclass: Adr0131LoopMatrixValue
     1
       to: 2
       do: [:k |
-        r := #[#(1, 2)
-          do: [:x |
+        r := #[
+          #(1, 2) do: [:x |
             t := t + x
             self plain
-          ], t]
+          ],
+          t
+        ]
       ]
     #[t, r, s]
 
@@ -537,58 +498,56 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        r := #(1, 2)
-          do: [:x |
-            t := t + x
-            self plain
-          ]
+    #(1, 2) do: [:k |
+      r := #(1, 2) do: [:x |
+        t := t + x
+        self plain
       ]
+    ]
     #[t, r, s]
 
   do_do_literal_selfsend =>
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        r := #[#(1, 2)
-          do: [:x |
-            t := t + x
-            self plain
-          ], t]
+    #(1, 2) do: [:k |
+      r := #[
+        #(1, 2) do: [:x |
+          t := t + x
+          self plain
+        ],
+        t
       ]
+    ]
     #[t, r, s]
 
   do_while_assign_selfsend =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #(1, 2)
-          do: [:x |
-            t := t + x
-            self plain
-          ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #(1, 2) do: [:x |
+        t := t + x
+        self plain
       ]
+    ]
     #[t, r, s]
 
   do_while_literal_selfsend =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[#(1, 2)
-          do: [:x |
-            t := t + x
-            self plain
-          ], t]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        #(1, 2) do: [:x |
+          t := t + x
+          self plain
+        ],
+        t
       ]
+    ]
     #[t, r, s]
 
   inject_toDo_assign_plain =>
@@ -614,12 +573,15 @@ Value subclass: Adr0131LoopMatrixValue
     1
       to: 2
       do: [:k |
-        r := #[#(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a
-          ], t]
+        r := #[
+          #(1, 2)
+            inject: 0
+            into: [:a :x |
+              t := t + x
+              a
+            ],
+          t
+        ]
       ]
     #[t, r, s]
 
@@ -627,70 +589,72 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a
-          ]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a
+        ]
+    ]
     #[t, r, s]
 
   inject_while_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[#(1, 2)
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        #(1, 2)
           inject: 0
           into: [:a :x |
             t := t + x
             a
-          ], t]
+          ],
+        t
       ]
+    ]
     #[t, r, s]
 
   inject_doToDo_assign_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            r := #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                a
-              ]
-          ]
-      ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          r := #(1, 2)
+            inject: 0
+            into: [:a :x |
+              t := t + x
+              a
+            ]
+        ]
+    ]
     #[t, r, s]
 
   inject_doToDo_literal_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            r := #[#(1, 2)
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          r := #[
+            #(1, 2)
               inject: 0
               into: [:a :x |
                 t := t + x
                 a
-              ], t]
+              ],
+            t
           ]
-      ]
+        ]
+    ]
     #[t, r, s]
 
   inject_collect_assign_plain =>
@@ -698,16 +662,15 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a
-          ]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      r := #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a
+        ]
+      k
+    ]
     #[t, r, s]
 
   inject_collect_literal_plain =>
@@ -715,16 +678,18 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := #[#(1, 2)
+    #(1, 2) collect: [:k |
+      r := #[
+        #(1, 2)
           inject: 0
           into: [:a :x |
             t := t + x
             a
-          ], t]
-        k
+          ],
+        t
       ]
+      k
+    ]
     #[t, r, s]
 
   times_toDo_assign_plain =>
@@ -745,22 +710,20 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := 2 timesRepeat: [t := t + 1]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := 2 timesRepeat: [t := t + 1]
+    ]
     #[t, r, s]
 
   times_while_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[2 timesRepeat: [t := t + 1], t]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[2 timesRepeat: [t := t + 1], t]
+    ]
     #[t, r, s]
 
   times_doToDo_assign_plain =>
@@ -782,11 +745,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := 2 timesRepeat: [t := t + 1]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      r := 2 timesRepeat: [t := t + 1]
+      k
+    ]
     #[t, r, s]
 
   times_collect_literal_plain =>
@@ -794,11 +756,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := #[2 timesRepeat: [t := t + 1], t]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      r := #[2 timesRepeat: [t := t + 1], t]
+      k
+    ]
     #[t, r, s]
 
   toDo_toDo_assign_plain =>
@@ -819,22 +780,20 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := 1 to: 2 do: [:x | t := t + x]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := 1 to: 2 do: [:x | t := t + x]
+    ]
     #[t, r, s]
 
   toDo_while_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[1 to: 2 do: [:x | t := t + x], t]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[1 to: 2 do: [:x | t := t + x], t]
+    ]
     #[t, r, s]
 
   toDo_doToDo_assign_plain =>
@@ -848,9 +807,7 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      1 to: 2 do: [:m | r := #[1 to: 2 do: [:x | t := t + x], t]]
-    ]
+    #(1, 2) do: [:k | 1 to: 2 do: [:m | r := #[1 to: 2 do: [:x | t := t + x], t]]]
     #[t, r, s]
 
   toDo_collect_assign_plain =>
@@ -858,11 +815,10 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := 1 to: 2 do: [:x | t := t + x]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      r := 1 to: 2 do: [:x | t := t + x]
+      k
+    ]
     #[t, r, s]
 
   toDo_collect_literal_plain =>
@@ -870,9 +826,8 @@ Value subclass: Adr0131LoopMatrixValue
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        r := #[1 to: 2 do: [:x | t := t + x], t]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      r := #[1 to: 2 do: [:x | t := t + x], t]
+      k
+    ]
     #[t, r, s]

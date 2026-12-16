@@ -27,10 +27,7 @@ TestCase subclass: WritingFoldClassDnuOverrideTest
 
   writingToByDo: r =>
     n := 0
-    r
-      to: 3
-      by: 1
-      do: [:i | n := n + i]
+    r to: 3 by: 1 do: [:i | n := n + i]
     n
 
   sendUnary: r => r zork
@@ -67,29 +64,19 @@ TestCase subclass: WritingFoldClassDnuOverrideTest
 
   // === Writing-fold guard ===
   testWritingCollectRefuses =>
-    self should: [
-      self writingCollect: Bt5270ClassDnuProxy
-    ] raise: #stateful_block_dispatch
+    self should: [self writingCollect: Bt5270ClassDnuProxy] raise: #stateful_block_dispatch
 
   testWritingInjectRefuses =>
-    self should: [
-      self writingInject: Bt5270ClassDnuProxy
-    ] raise: #stateful_block_dispatch
+    self should: [self writingInject: Bt5270ClassDnuProxy] raise: #stateful_block_dispatch
 
   testWritingToDoRefuses =>
-    self should: [
-      self writingToDo: Bt5270ClassDnuProxy
-    ] raise: #stateful_block_dispatch
+    self should: [self writingToDo: Bt5270ClassDnuProxy] raise: #stateful_block_dispatch
 
   testWritingToByDoRefuses =>
-    self should: [
-      self writingToByDo: Bt5270ClassDnuProxy
-    ] raise: #stateful_block_dispatch
+    self should: [self writingToByDo: Bt5270ClassDnuProxy] raise: #stateful_block_dispatch
 
   testSubclassInheritsOverrideInGuard =>
-    self should: [
-      self writingCollect: Bt5270ClassDnuProxySub
-    ] raise: #stateful_block_dispatch
+    self should: [self writingCollect: Bt5270ClassDnuProxySub] raise: #stateful_block_dispatch
 
   testInheritedDefaultIsNotAnOverrideInGuard =>
     self should: [self writingCollect: Object] raise: #does_not_understand

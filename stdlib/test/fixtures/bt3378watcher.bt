@@ -69,13 +69,9 @@ Actor subclass: BT3378Watcher
             which == #registry
               ifTrue: [self configureRegistry]
               ifFalse: [
-                which == #receiver ifTrue: [
-                  self configureReceiver
-                ] ifFalse: [
-                  which == #dashboard ifTrue: [
-                    self configureDashboard
-                  ] ifFalse: [self]
-                ]
+                which == #receiver
+                  ifTrue: [self configureReceiver]
+                  ifFalse: [which == #dashboard ifTrue: [self configureDashboard] ifFalse: [self]]
               ]
           ]
       ]

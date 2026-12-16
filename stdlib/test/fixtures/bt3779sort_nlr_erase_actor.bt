@@ -16,29 +16,26 @@ Actor subclass: Bt3779SortNlrEraseActor
   /// comparison.
   nlrSort =>
     @expect discarded_update
-    #(3, 1, 2)
-      sort: [:a :b |
-        self.n := self.n + 1
-        ^0
-      ]
+    #(3, 1, 2) sort: [:a :b |
+      self.n := self.n + 1
+      ^0
+    ]
     1
 
   /// Comparator completes normally; answers the sorted list.
   normalSort =>
-    #(3, 1, 2)
-      sort: [:a :b |
-        self.n := self.n + 1
-        a < b
-      ]
+    #(3, 1, 2) sort: [:a :b |
+      self.n := self.n + 1
+      a < b
+    ]
 
   /// Comparator raises; the error is caught outside the sort.
   raisingSort =>
     [
-      #(3, 1, 2)
-        sort: [:a :b |
-          self.n := self.n + 1
-          Error signal: "boom"
-        ]
+      #(3, 1, 2) sort: [:a :b |
+        self.n := self.n + 1
+        Error signal: "boom"
+      ]
     ] on: Error do: [:e | #caught]
 
   count => self.n

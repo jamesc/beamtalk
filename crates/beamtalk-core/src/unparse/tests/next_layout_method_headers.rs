@@ -6,11 +6,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 /// `fetch: aKey from: aSource timeout: <padding> =>`, exactly `len` columns.
@@ -52,8 +48,6 @@ fn a_header_one_column_too_wide_wraps_one_keyword_per_line() {
             "x".repeat(98 - "fetch: aKey from: aSource timeout: t =>".len())
         )
     );
-    // `current` never wraps a header.
-    assert_eq!(current(&src), src);
 }
 
 #[test]
@@ -208,9 +202,7 @@ fn a_wrapped_header_parses_to_the_same_program_as_the_one_line_header() {
 fn the_display_signature_stays_on_one_line_under_next() {
     let module = parse_source(&in_class(LONG_HEADER_TAIL, "aSource at: aKey"));
     let method = &module.classes[0].methods[0];
-    let shown = super::super::layout::with_layout(Layout::Next, || {
-        unparse_method_display_signature(method)
-    });
+    let shown = unparse_method_display_signature(method);
     assert_eq!(
         shown,
         "fetch: aKey from: aSource timeout: aTimeout retries: aCount onFailure: aHandler logging: aLogger"

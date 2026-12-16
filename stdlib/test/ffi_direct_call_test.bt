@@ -14,10 +14,7 @@
 TestCase subclass: FfiDirectCallTest
 
   proxy: fn args: args =>
-    (Erlang beamtalk_erlang_proxy)
-      direct_call: #beamtalk_character
-      fn: fn
-      args: args
+    (Erlang beamtalk_erlang_proxy) direct_call: #beamtalk_character fn: fn args: args
 
   kindAndMessage: aBlock => aBlock on: Error do: [:e | {e kind, e message}]
 
@@ -28,13 +25,19 @@ TestCase subclass: FfiDirectCallTest
 
   testBooleanResult =>
     self assert: (Erlang beamtalk_character is_digit: 55) equals: true
-    self assert: (Erlang beamtalk_character is_digit: 55) equals: (self proxy: #is_digit args: #(55))
+    self
+      assert: (Erlang beamtalk_character is_digit: 55)
+      equals: (self proxy: #is_digit args: #(55))
 
   // BT-4755: a `binary()` spec result (`String | Binary`) is proved too: same
   // answer as the proxy, and the error translation is kept.
   testBinaryResult =>
-    self assert: (Erlang beamtalk_character as_string: 97) equals: (self proxy: #as_string args: #(97))
-    self assert: (Erlang beamtalk_character print_string: 97) equals: (self proxy: #print_string args: #(97))
+    self
+      assert: (Erlang beamtalk_character as_string: 97)
+      equals: (self proxy: #as_string args: #(97))
+    self
+      assert: (Erlang beamtalk_character print_string: 97)
+      equals: (self proxy: #print_string args: #(97))
 
   testBinaryResultErrorMatchesProxy =>
     direct := self kindAndMessage: [Erlang beamtalk_character print_string: -1]
@@ -51,14 +54,11 @@ TestCase subclass: FfiDirectCallTest
   // `function_clause` at the callee's head becomes the proxy's `type_error`
   // (BT-4866: no clause matched; it is never an `arity_mismatch`).
   testFunctionClauseMatchesProxy =>
-    direct := self
-      kindAndMessage: [
-        @expect type
-        Erlang beamtalk_character is_digit: #notAnInteger
-      ]
-    proxied := self kindAndMessage: [
-      self proxy: #is_digit args: #(#notAnInteger)
+    direct := self kindAndMessage: [
+      @expect type
+      Erlang beamtalk_character is_digit: #notAnInteger
     ]
+    proxied := self kindAndMessage: [self proxy: #is_digit args: #(#notAnInteger)]
     self assert: direct equals: proxied
     self assert: (direct at: 1) equals: #type_error
 
@@ -69,9 +69,9 @@ TestCase subclass: FfiDirectCallTest
       @expect type
       Erlang beamtalk_character is_digit: #notAnInteger
     ] on: Error do: [:e | self proxyFrames: e]
-    proxied := [
-      self proxy: #is_digit args: #(#notAnInteger)
-    ] on: Error do: [:e | self proxyFrames: e]
+    proxied := [self proxy: #is_digit args: #(#notAnInteger)]
+      on: Error
+      do: [:e | self proxyFrames: e]
     self assert: direct equals: 0
     self assert: proxied > 0
 
@@ -85,9 +85,9 @@ TestCase subclass: FfiDirectCallTest
   // parameter fails the direct call's runtime guard and goes through the
   // proxy, so it behaves exactly as the proxied call.
   testMistypedArgumentFallsBackToTheProxy =>
-    direct := [
-      self perform: #digit: withArguments: #("7")
-    ] on: Error do: [:e | {e kind, self proxyFrames: e}]
+    direct := [self perform: #digit: withArguments: #("7")]
+      on: Error
+      do: [:e | {e kind, self proxyFrames: e}]
     self assert: (direct at: 1) equals: #type_error
     self assert: (direct at: 2) > 0
     self assert: (self digit: 55) equals: true

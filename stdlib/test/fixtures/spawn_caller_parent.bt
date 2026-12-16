@@ -14,40 +14,33 @@ Actor subclass: SpawnCallerParent
 
   // The handler returns right after the spawn; the child calls back later.
   spawnAsync: useContinue =>
-    self.child := (SpawnedCallerActor spawnMonitoredAsyncWith: #{
-      #parent => self,
-      #useContinue => useContinue
-    }) at: 1
+    self.child := (SpawnedCallerActor
+      spawnMonitoredAsyncWith: #{#parent => self, #useContinue => useContinue})
+      at: 1
     nil
 
   spawnPlain: useContinue =>
-    self.child := SpawnedCallerActor spawnWith: #{
-      #parent => self,
-      #useContinue => useContinue
-    }
+    self.child := SpawnedCallerActor spawnWith: #{#parent => self, #useContinue => useContinue}
     nil
 
   // Still inside this handler (not waiting on the child) while the child calls.
   spawnAsyncAndStay =>
-    self.child := (SpawnedCallerActor spawnMonitoredAsyncWith: #{
-      #parent => self,
-      #useContinue => true
-    }) at: 1
+    self.child := (SpawnedCallerActor
+      spawnMonitoredAsyncWith: #{#parent => self, #useContinue => true})
+      at: 1
     Timer sleep: 300
     #stayed
 
   // A genuine cycle: this handler synchronously calls the child, which calls
   // back to this actor while it is in the call chain.
   spawnAsyncThenCallChild =>
-    self.child := (SpawnedCallerActor spawnMonitoredAsyncWith: #{
-      #parent => self,
-      #useContinue => false
-    }) at: 1
+    self.child := (SpawnedCallerActor
+      spawnMonitoredAsyncWith: #{#parent => self, #useContinue => false})
+      at: 1
     [self.child relayPing] on: Exception do: [:e | e kind]
 
   // The callee side of a sync call from the child: an `isKindOf:` check and a
   // `::`-typed parameter on the calling actor, which is in the call chain.
   checkKind: who => who isKindOf: SpawnedCallerActor
 
-  checkTyped: who :: SpawnedCallerActor =>
-    who isNil ifTrue: [#nil] ifFalse: [#typed]
+  checkTyped: who :: SpawnedCallerActor => who isNil ifTrue: [#nil] ifFalse: [#typed]

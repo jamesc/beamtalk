@@ -72,9 +72,9 @@ TestCase subclass: SystemAnnouncementsTest
     // Filter to Counter: the SystemAnnouncer is a global singleton, so under
     // parallel test execution other actors may spawn concurrently. Recording
     // only Counter events keeps the assertion deterministic.
-    sub := SystemAnnouncer current when: ActorSpawned do: [:e |
-      e actorClass =:= #Counter ifTrue: [table at: #class put: e actorClass]
-    ]
+    sub := SystemAnnouncer current
+      when: ActorSpawned
+      do: [:e | e actorClass =:= #Counter ifTrue: [table at: #class put: e actorClass]]
     Counter spawn
     50 timesRepeat: [(table at: #class) isNil ifTrue: [Timer sleep: 10]]
     self assert: (table at: #class) equals: #Counter
@@ -90,11 +90,10 @@ TestCase subclass: SystemAnnouncementsTest
     sub := SystemAnnouncer current
       when: ActorStopped
       do: [:e |
-        (e actorClass =:= #Counter and: [e reason =:= #normal])
-          ifTrue: [
-            table at: #class put: e actorClass
-            table at: #reason put: e reason
-          ]
+        (e actorClass =:= #Counter and: [e reason =:= #normal]) ifTrue: [
+          table at: #class put: e actorClass
+          table at: #reason put: e reason
+        ]
       ]
     counter := Counter spawn
     counter stop

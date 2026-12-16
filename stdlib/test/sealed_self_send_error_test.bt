@@ -16,16 +16,14 @@ TestCase subclass: SealedSelfSendErrorTest
   tearDown => self.a isNil ifFalse: [self.a stop]
 
   testRaiseCarriesSelectorOfTheSelfSend =>
-    result := [
-      self.a triggerBadArithForwarded
-    ] on: TypeError do: [:e | e selector]
+    result := [self.a triggerBadArithForwarded] on: TypeError do: [:e | e selector]
     self assert: result equals: #triggerBadArithDirect
 
   testRaiseMessageNamesTheClassAndSelector =>
-    result := [
-      self.a triggerBadArithForwarded
-    ] on: TypeError do: [:e | e message]
-    self assert: (result includesSubstring: "SealedSelfSendErrorActor>>triggerBadArithDirect") equals: true
+    result := [self.a triggerBadArithForwarded] on: TypeError do: [:e | e message]
+    self
+      assert: (result includesSubstring: "SealedSelfSendErrorActor>>triggerBadArithDirect")
+      equals: true
 
   testRaiseIsStillClassified =>
     result := [self.a triggerBadArithForwarded] on: TypeError do: [:e | e kind]
@@ -41,8 +39,7 @@ TestCase subclass: SealedSelfSendErrorTest
     self assert: self.a bumpTwice equals: 2
     self assert: self.a count equals: 2
 
-  testNonLocalReturnThroughSelfSendUnwindsTheMethod =>
-    self assert: self.a earlyReturn equals: 42
+  testNonLocalReturnThroughSelfSendUnwindsTheMethod => self assert: self.a earlyReturn equals: 42
 
   testArgumentThatWritesTheCellIsSeenByTheCallee =>
     // bump answers 1 (count 0 -> 1), then record: adds it: 1 + 1 = 2.

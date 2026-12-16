@@ -19,12 +19,11 @@ Actor subclass: ClosureCellP
   runEnsure => self each: [:x | [self peek] ensure: [self.total]]
 
   runWriting =>
-    self
-      each: [:x |
-        [
-          self bump
-          self.total
-        ] on: Error do: [:e | 0]
-      ]
+    self each: [:x |
+      [
+        self bump
+        self.total
+      ] on: Error do: [:e | 0]
+    ]
 
   total => self.total

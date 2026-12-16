@@ -23,11 +23,10 @@ Object subclass: Adr0131NestedAssignClass
 
   class doPlain =>
     t := 0
-    #(1, 2)
-      do: [:x |
-        t := t + 1
-        t > 0
-      ]
+    #(1, 2) do: [:x |
+      t := t + 1
+      t > 0
+    ]
     t
 
   class rootIf =>
@@ -40,45 +39,40 @@ Object subclass: Adr0131NestedAssignClass
   class doIf =>
     t := 0
     u := 0
-    #(1, 2)
-      do: [:x |
-        t := t + 1
-        t > 1 ifTrue: [u := 9]
-      ]
+    #(1, 2) do: [:x |
+      t := t + 1
+      t > 1 ifTrue: [u := 9]
+    ]
     #[t, u]
 
   class doIfElse =>
     t := 0
     u := 0
-    #(1, 2)
-      do: [:x |
-        t := t + 1
-        t > 1 ifTrue: [u := u + 9] ifFalse: [u := u + 1]
-      ]
+    #(1, 2) do: [:x |
+      t := t + 1
+      t > 1 ifTrue: [u := u + 9] ifFalse: [u := u + 1]
+    ]
     #[t, u]
 
   class doAnd =>
     t := 0
     u := 0
-    #(1, 2)
-      do: [:x |
-        t := t + 1
-        t > 1
-          and: [
-            u := 9
-            true
-          ]
+    #(1, 2) do: [:x |
+      t := t + 1
+      t > 1 and: [
+        u := 9
+        true
       ]
+    ]
     #[t, u]
 
   class doIfFalse =>
     t := 0
     u := 0
-    #(1, 2)
-      do: [:x |
-        t := t + 1
-        t > 5 ifFalse: [u := u + 1]
-      ]
+    #(1, 2) do: [:x |
+      t := t + 1
+      t > 5 ifFalse: [u := u + 1]
+    ]
     #[t, u]
 
   class toDoIf =>
@@ -95,34 +89,31 @@ Object subclass: Adr0131NestedAssignClass
   class timesIf =>
     t := 0
     u := 0
-    2
-      timesRepeat: [
-        t := t + 1
-        t > 1 ifTrue: [u := 9]
-      ]
+    2 timesRepeat: [
+      t := t + 1
+      t > 1 ifTrue: [u := 9]
+    ]
     #[t, u]
 
   class whileIf =>
     t := 0
     u := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        t := t + 1
-        t > 1 ifTrue: [u := 9]
-        i := i + 1
-      ]
+    [i < 2] whileTrue: [
+      t := t + 1
+      t > 1 ifTrue: [u := 9]
+      i := i + 1
+    ]
     #[t, u]
 
   class collectIf =>
     t := 0
     u := 0
-    r := #(1, 2)
-      collect: [:x |
-        t := t + 1
-        t > 1 ifTrue: [u := 9]
-        x
-      ]
+    r := #(1, 2) collect: [:x |
+      t := t + 1
+      t > 1 ifTrue: [u := 9]
+      x
+    ]
     #[t, u, r]
 
   class injectIf =>

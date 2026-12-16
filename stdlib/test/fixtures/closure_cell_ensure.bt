@@ -50,11 +50,10 @@ Actor subclass: ClosureCellEnsure
   loopError: rec =>
     [
       [
-        #(1, 2, 3)
-          do: [:i |
-            self.n := self.n + i
-            i == 2 ifTrue: [1 / 0]
-          ]
+        #(1, 2, 3) do: [:i |
+          self.n := self.n + i
+          i == 2 ifTrue: [1 / 0]
+        ]
       ] ensure: [rec record: self.n]
     ] on: Error do: [:e | nil]
     self.n
@@ -164,9 +163,7 @@ Actor subclass: ClosureCellEnsure
   nestedPerformedCleanupsAfterReturn =>
     c1 := [self.n := self.n + 100]
     c2 := [self.n := self.n * 2]
-    [
-      [^1] perform: #ensure: withArguments: #(c1)
-    ] perform: #ensure: withArguments: #(c2)
+    [[^1] perform: #ensure: withArguments: #(c1)] perform: #ensure: withArguments: #(c2)
     0
 
   performedInsideCompiledCleanupsAfterReturn =>
@@ -176,9 +173,7 @@ Actor subclass: ClosureCellEnsure
 
   compiledInsidePerformedCleanupsAfterReturn =>
     c2 := [self.n := self.n * 2]
-    [
-      [^1] ensure: [self.n := self.n + 100]
-    ] perform: #ensure: withArguments: #(c2)
+    [[^1] ensure: [self.n := self.n + 100]] perform: #ensure: withArguments: #(c2)
     0
 
   // BT-4448: this actor's `^` block run by `peer`, an actor of the same
@@ -197,9 +192,7 @@ Actor subclass: ClosureCellEnsure
 
   performedCleanupInALoopAfterReturn =>
     c := [self.n := self.n + 1]
-    #(1, 2, 3) do: [:i |
-      [i == 2 ifTrue: [^i]] perform: #ensure: withArguments: #(c)
-    ]
+    #(1, 2, 3) do: [:i | [i == 2 ifTrue: [^i]] perform: #ensure: withArguments: #(c)]
     0
 
   // ADR 0146 R1 (BT-4534): a `^` of this method, from a block it passes to
@@ -222,9 +215,8 @@ Actor subclass: ClosureCellEnsure
     0
 
   runEnsureAfterACall: blk =>
-    [blk value]
-      ensure: [
-        self bump
-        self.n := self.n + 40
-      ]
+    [blk value] ensure: [
+      self bump
+      self.n := self.n + 40
+    ]
     0

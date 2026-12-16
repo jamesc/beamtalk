@@ -348,177 +348,160 @@ Object subclass: Bt3981EvalblockClass
     flag ifTrue: [#(3) includes: [self peek: 3] value] ifFalse: [0]
 
   class collectAssignedSimple =>
-    #(1)
-      collect: [:z |
-        r := [
-          n := 3
-          n
-        ] value
-        r
-      ]
+    #(1) collect: [:z |
+      r := [
+        n := 3
+        n
+      ] value
+      r
+    ]
 
   class collectAssignedLoop =>
-    #(1)
-      collect: [:z |
-        r := [
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-        r
-      ]
+    #(1) collect: [:z |
+      r := [
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+      r
+    ]
 
   class collectAssignedSeq =>
-    #(1)
-      collect: [:z |
-        r := [
-          n := 1
-          n := n + 2
-          n
-        ] value
-        r
-      ]
+    #(1) collect: [:z |
+      r := [
+        n := 1
+        n := n + 2
+        n
+      ] value
+      r
+    ]
 
   class collectAssignedSend =>
-    #(1)
-      collect: [:z |
-        r := [self peek: 3] value
-        r
-      ]
+    #(1) collect: [:z |
+      r := [self peek: 3] value
+      r
+    ]
 
   class collectLastSimple =>
-    #(1)
-      collect: [:z |
-        [
-          n := 3
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      [
+        n := 3
+        n
+      ] value
+    ]
 
   class collectLastLoop =>
-    #(1)
-      collect: [:z |
-        [
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      [
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+    ]
 
   class collectLastSeq =>
-    #(1)
-      collect: [:z |
-        [
-          n := 1
-          n := n + 2
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      [
+        n := 1
+        n := n + 2
+        n
+      ] value
+    ]
 
   class collectLastSend => #(1) collect: [:z | [self peek: 3] value]
 
   class collectNestedSimple =>
-    #(1)
-      collect: [:z |
+    #(1) collect: [:z |
+      [
         [
-          [
-            n := 3
-            n
-          ] value
-        ] value
-      ]
-
-  class collectNestedLoop =>
-    #(1)
-      collect: [:z |
-        [
-          [
-            n := 0
-            #(1, 2) do: [:y | n := n + y]
-            n
-          ] value
-        ] value
-      ]
-
-  class collectNestedSeq =>
-    #(1)
-      collect: [:z |
-        [
-          [
-            n := 1
-            n := n + 2
-            n
-          ] value
-        ] value
-      ]
-
-  class collectNestedSend => #(1) collect: [:z | [[self peek: 3] value] value]
-
-  class collectReturnSimple =>
-    #(1)
-      collect: [:z |
-        ^[
           n := 3
           n
         ] value
-      ]
+      ] value
+    ]
 
-  class collectReturnLoop =>
-    #(1)
-      collect: [:z |
-        ^[
+  class collectNestedLoop =>
+    #(1) collect: [:z |
+      [
+        [
           n := 0
           #(1, 2) do: [:y | n := n + y]
           n
         ] value
-      ]
+      ] value
+    ]
 
-  class collectReturnSeq =>
-    #(1)
-      collect: [:z |
-        ^[
+  class collectNestedSeq =>
+    #(1) collect: [:z |
+      [
+        [
           n := 1
           n := n + 2
           n
         ] value
-      ]
+      ] value
+    ]
+
+  class collectNestedSend => #(1) collect: [:z | [[self peek: 3] value] value]
+
+  class collectReturnSimple =>
+    #(1) collect: [:z |
+      ^[
+        n := 3
+        n
+      ] value
+    ]
+
+  class collectReturnLoop =>
+    #(1) collect: [:z |
+      ^[
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+    ]
+
+  class collectReturnSeq =>
+    #(1) collect: [:z |
+      ^[
+        n := 1
+        n := n + 2
+        n
+      ] value
+    ]
 
   class collectReturnSend => #(1) collect: [:z | ^[self peek: 3] value]
 
   class collectArgumentSimple =>
-    #(1)
-      collect: [:z |
-        #(3)
-          includes: [
-            n := 3
-            n
-          ] value
-      ]
+    #(1) collect: [:z |
+      #(3)
+        includes: [
+          n := 3
+          n
+        ] value
+    ]
 
   class collectArgumentLoop =>
-    #(1)
-      collect: [:z |
-        #(3)
-          includes: [
-            n := 0
-            #(1, 2) do: [:y | n := n + y]
-            n
-          ] value
-      ]
+    #(1) collect: [:z |
+      #(3)
+        includes: [
+          n := 0
+          #(1, 2) do: [:y | n := n + y]
+          n
+        ] value
+    ]
 
   class collectArgumentSeq =>
-    #(1)
-      collect: [:z |
-        #(3)
-          includes: [
-            n := 1
-            n := n + 2
-            n
-          ] value
-      ]
+    #(1) collect: [:z |
+      #(3)
+        includes: [
+          n := 1
+          n := n + 2
+          n
+        ] value
+    ]
 
-  class collectArgumentSend =>
-    #(1) collect: [:z | #(3) includes: [self peek: 3] value]
+  class collectArgumentSend => #(1) collect: [:z | #(3) includes: [self peek: 3] value]
 
   class protectedAssignedSimple =>
     [
@@ -615,8 +598,7 @@ Object subclass: Bt3981EvalblockClass
       ] value
     ] on: Error do: [:e | 0]
 
-  class protectedNestedSend =>
-    [[[self peek: 3] value] value] on: Error do: [:e | 0]
+  class protectedNestedSend => [[[self peek: 3] value] value] on: Error do: [:e | 0]
 
   class protectedReturnSimple =>
     [
@@ -675,8 +657,7 @@ Object subclass: Bt3981EvalblockClass
         ] value
     ] on: Error do: [:e | 0]
 
-  class protectedArgumentSend =>
-    [#(3) includes: [self peek: 3] value] on: Error do: [:e | 0]
+  class protectedArgumentSend => [#(3) includes: [self peek: 3] value] on: Error do: [:e | 0]
 
   class storedAssignedSimple =>
     b := [:z |
@@ -933,8 +914,7 @@ Object subclass: Bt3981EvalblockClass
       ]
       with: #(1)
 
-  class ffiLastSend =>
-    (Erlang lists) map: [:z | [self peek: 3] value] with: #(1)
+  class ffiLastSend => (Erlang lists) map: [:z | [self peek: 3] value] with: #(1)
 
   class ffiNestedSimple =>
     (Erlang lists)
@@ -974,8 +954,7 @@ Object subclass: Bt3981EvalblockClass
       ]
       with: #(1)
 
-  class ffiNestedSend =>
-    (Erlang lists) map: [:z | [[self peek: 3] value] value] with: #(1)
+  class ffiNestedSend => (Erlang lists) map: [:z | [[self peek: 3] value] value] with: #(1)
 
   class ffiReturnSimple =>
     (Erlang lists)
@@ -1009,8 +988,7 @@ Object subclass: Bt3981EvalblockClass
       ]
       with: #(1)
 
-  class ffiReturnSend =>
-    (Erlang lists) map: [:z | ^[self peek: 3] value] with: #(1)
+  class ffiReturnSend => (Erlang lists) map: [:z | ^[self peek: 3] value] with: #(1)
 
   class ffiArgumentSimple =>
     (Erlang lists)
@@ -1047,178 +1025,161 @@ Object subclass: Bt3981EvalblockClass
       ]
       with: #(1)
 
-  class ffiArgumentSend =>
-    (Erlang lists) map: [:z | #(3) includes: [self peek: 3] value] with: #(1)
+  class ffiArgumentSend => (Erlang lists) map: [:z | #(3) includes: [self peek: 3] value] with: #(1)
 
   class userAssignedSimple =>
-    self
-      ap: [
-        r := [
-          n := 3
-          n
-        ] value
-        r
-      ]
+    self ap: [
+      r := [
+        n := 3
+        n
+      ] value
+      r
+    ]
 
   class userAssignedLoop =>
-    self
-      ap: [
-        r := [
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-        r
-      ]
+    self ap: [
+      r := [
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+      r
+    ]
 
   class userAssignedSeq =>
-    self
-      ap: [
-        r := [
-          n := 1
-          n := n + 2
-          n
-        ] value
-        r
-      ]
+    self ap: [
+      r := [
+        n := 1
+        n := n + 2
+        n
+      ] value
+      r
+    ]
 
   class userAssignedSend =>
-    self
-      ap: [
-        r := [self peek: 3] value
-        r
-      ]
+    self ap: [
+      r := [self peek: 3] value
+      r
+    ]
 
   class userLastSimple =>
-    self
-      ap: [
-        [
-          n := 3
-          n
-        ] value
-      ]
+    self ap: [
+      [
+        n := 3
+        n
+      ] value
+    ]
 
   class userLastLoop =>
-    self
-      ap: [
-        [
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-      ]
+    self ap: [
+      [
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+    ]
 
   class userLastSeq =>
-    self
-      ap: [
-        [
-          n := 1
-          n := n + 2
-          n
-        ] value
-      ]
+    self ap: [
+      [
+        n := 1
+        n := n + 2
+        n
+      ] value
+    ]
 
   class userLastSend => self ap: [[self peek: 3] value]
 
   class userNestedSimple =>
-    self
-      ap: [
+    self ap: [
+      [
         [
-          [
-            n := 3
-            n
-          ] value
-        ] value
-      ]
-
-  class userNestedLoop =>
-    self
-      ap: [
-        [
-          [
-            n := 0
-            #(1, 2) do: [:y | n := n + y]
-            n
-          ] value
-        ] value
-      ]
-
-  class userNestedSeq =>
-    self
-      ap: [
-        [
-          [
-            n := 1
-            n := n + 2
-            n
-          ] value
-        ] value
-      ]
-
-  class userNestedSend => self ap: [[[self peek: 3] value] value]
-
-  class userReturnSimple =>
-    self
-      ap: [
-        ^[
           n := 3
           n
         ] value
-      ]
+      ] value
+    ]
 
-  class userReturnLoop =>
-    self
-      ap: [
-        ^[
+  class userNestedLoop =>
+    self ap: [
+      [
+        [
           n := 0
           #(1, 2) do: [:y | n := n + y]
           n
         ] value
-      ]
+      ] value
+    ]
 
-  class userReturnSeq =>
-    self
-      ap: [
-        ^[
+  class userNestedSeq =>
+    self ap: [
+      [
+        [
           n := 1
           n := n + 2
           n
         ] value
-      ]
+      ] value
+    ]
+
+  class userNestedSend => self ap: [[[self peek: 3] value] value]
+
+  class userReturnSimple =>
+    self ap: [
+      ^[
+        n := 3
+        n
+      ] value
+    ]
+
+  class userReturnLoop =>
+    self ap: [
+      ^[
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+    ]
+
+  class userReturnSeq =>
+    self ap: [
+      ^[
+        n := 1
+        n := n + 2
+        n
+      ] value
+    ]
 
   class userReturnSend => self ap: [^[self peek: 3] value]
 
   class userArgumentSimple =>
-    self
-      ap: [
-        #(3)
-          includes: [
-            n := 3
-            n
-          ] value
-      ]
+    self ap: [
+      #(3)
+        includes: [
+          n := 3
+          n
+        ] value
+    ]
 
   class userArgumentLoop =>
-    self
-      ap: [
-        #(3)
-          includes: [
-            n := 0
-            #(1, 2) do: [:y | n := n + y]
-            n
-          ] value
-      ]
+    self ap: [
+      #(3)
+        includes: [
+          n := 0
+          #(1, 2) do: [:y | n := n + y]
+          n
+        ] value
+    ]
 
   class userArgumentSeq =>
-    self
-      ap: [
-        #(3)
-          includes: [
-            n := 1
-            n := n + 2
-            n
-          ] value
-      ]
+    self ap: [
+      #(3)
+        includes: [
+          n := 1
+          n := n + 2
+          n
+        ] value
+    ]
 
   class userArgumentSend => self ap: [#(3) includes: [self peek: 3] value]
 

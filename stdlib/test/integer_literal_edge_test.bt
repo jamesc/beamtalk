@@ -17,7 +17,9 @@ TestCase subclass: IntegerLiteralEdgeTest
 
   testRadixLiteralAboveI64 =>
     self assert: 16rFFFFFFFFFFFFFFFFFF equals: ("FFFFFFFFFFFFFFFFFF" asIntegerRadix: 16)
-    self assert: 2r10000000000000000000000000000000000000000000000000000000000000000 equals: 18446744073709551616
+    self
+      assert: 2r10000000000000000000000000000000000000000000000000000000000000000
+      equals: 18446744073709551616
 
   testNegativeRadixLiteral =>
     self assert: -16rFF equals: -255

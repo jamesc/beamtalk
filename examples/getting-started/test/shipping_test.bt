@@ -11,11 +11,12 @@ TestCase subclass: ShippingTest
     self assert: (Shipping priceFor: #express weight: 2500) equals: 1500
     self assert: (Shipping priceFor: #overnight weight: 2500) equals: 2500
 
-  testQuoteOk =>
-    self assert: (Shipping quote: {#parcel, #standard, 500}) equals: (Result ok: 500)
+  testQuoteOk => self assert: (Shipping quote: {#parcel, #standard, 500}) equals: (Result ok: 500)
 
   testQuoteRejectsZeroWeight =>
-    self assert: (Shipping quote: {#parcel, #standard, 0}) equals: (Result error: "weight must be positive")
+    self
+      assert: (Shipping quote: {#parcel, #standard, 0})
+      equals: (Result error: "weight must be positive")
 
   testQuoteRejectsOtherShapes =>
     self assert: (Shipping quote: {#letter, 1}) equals: (Result error: "not a parcel order")

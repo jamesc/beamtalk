@@ -25,8 +25,7 @@ TestCase subclass: SetTheoreticDocsExamplesTest
   // Pins that the `\` annotation resolves and runs. The call-site rejection of
   // `#north` is a warning, so it is pinned in
   // `type_checker/tests/bt5360_set_operator_params.rs` (BT-5360).
-  testDifferenceParameter =>
-    self assert: (self describeHeading: #south) equals: "south"
+  testDifferenceParameter => self assert: (self describeHeading: #south) equals: "south"
 
   testEqualityGuardNarrowsToDifference =>
     self assert: (self stopOrGo: #stop) equals: "stopped"
@@ -38,8 +37,7 @@ TestCase subclass: SetTheoreticDocsExamplesTest
     self assert: (self incrementIfInteger: "x") equals: 0
 
   // --- examples under test -------------------------------------------------
-  countOrdered: items :: Collection(Object) & Comparable -> Integer =>
-    items size
+  countOrdered: items :: Collection(Object) & Comparable -> Integer => items size
 
   describeHeading: heading :: Symbol \ #north -> String => heading asString
 

@@ -36,11 +36,9 @@
 DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
 
   // === Shared helpers ===
-  widget -> SealedDirectDiffWidget =>
-    SealedDirectDiffWidget new: #{#x => 3, #y => 4}
+  widget -> SealedDirectDiffWidget => SealedDirectDiffWidget new: #{#x => 3, #y => 4}
 
-  impostor -> SealedDirectDiffImpostor =>
-    SealedDirectDiffImpostor new: #{#x => 5}
+  impostor -> SealedDirectDiffImpostor => SealedDirectDiffImpostor new: #{#x => 5}
 
   // The fixture's compiled module: what `beamtalk test` emits for it
   // (unqualified `bt@<stem>`, BT-4152).
@@ -49,11 +47,7 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
   // Runs one selector on a widget through the module's `dispatch/3` arm and
   // through the dynamic send, asserts they agree, and answers the outcome.
   armOutcome: selector :: Symbol args: args :: List -> List =>
-    self
-      armOutcome: selector
-      args: args
-      on: self widget
-      in: self widgetModule
+    self armOutcome: selector args: args on: self widget in: self widgetModule
 
   // === Direct shape (receiver declared SealedDirectDiffWidget) ===
   directSum: w :: SealedDirectDiffWidget => w sum
@@ -143,96 +137,84 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
   // === Plain and keyword sends ===
   testUnarySend =>
     w := self widget
-    self assert: (self assertSameOutcome: [
-      self directSum: w
-    ] as: [self dynSum: w]) equals: #(#returned, 7)
+    self
+      assert: (self assertSameOutcome: [self directSum: w] as: [self dynSum: w])
+      equals: #(#returned, 7)
 
   testKeywordSend =>
     w := self widget
-    self assert: (self assertSameOutcome: [
-      self directAdd: w
-    ] as: [self dynAdd: w]) equals: #(#returned, 17)
+    self
+      assert: (self assertSameOutcome: [self directAdd: w] as: [self dynAdd: w])
+      equals: #(#returned, 17)
 
   testMultiKeywordSend =>
     w := self widget
-    self assert: (self assertSameOutcome: [
-      self directAddAnd: w
-    ] as: [self dynAddAnd: w]) equals: #(#returned, 10)
+    self
+      assert: (self assertSameOutcome: [self directAddAnd: w] as: [self dynAddAnd: w])
+      equals: #(#returned, 10)
 
   testOwnOverrideOfInheritedSelector =>
     w := self widget
-    self assert: (self assertSameOutcome: [
-      self directDescribe: w
-    ] as: [self dynDescribe: w]) equals: #(#returned, "widget")
+    self
+      assert: (self assertSameOutcome: [self directDescribe: w] as: [self dynDescribe: w])
+      equals: #(#returned, "widget")
 
   testGeneratedFunctionalSetter =>
     w := self widget
-    self assert: (self assertSameOutcome: [
-      self directWithY: w
-    ] as: [
-      self dynWithY: w
-    ]) equals: #(#returned, SealedDirectDiffWidget new: #{#x => 3, #y => 40})
+    self
+      assert: (self assertSameOutcome: [self directWithY: w] as: [self dynWithY: w])
+      equals: #(#returned, SealedDirectDiffWidget new: #{#x => 3, #y => 40})
 
   // === Superclass-inherited selectors ===
   testKeywordInheritedFromValueParent =>
     w := self widget
-    self assert: (self assertSameOutcome: [
-      self directScaled: w
-    ] as: [self dynScaled: w]) equals: #(#returned, 6)
+    self
+      assert: (self assertSameOutcome: [self directScaled: w] as: [self dynScaled: w])
+      equals: #(#returned, 6)
 
   testUnaryInheritedFromValueParent =>
     w := self widget
-    self assert: (self assertSameOutcome: [
-      self directBaseOnly: w
-    ] as: [self dynBaseOnly: w]) equals: #(#returned, #fromBase)
+    self
+      assert: (self assertSameOutcome: [self directBaseOnly: w] as: [self dynBaseOnly: w])
+      equals: #(#returned, #fromBase)
 
   testSelectorInheritedFromObject =>
     w := self widget
-    outcome := self assertSameOutcome: [
-      self directPrintString: w
-    ] as: [self dynPrintString: w]
+    outcome := self assertSameOutcome: [self directPrintString: w] as: [self dynPrintString: w]
     self assert: (outcome at: 1) equals: #returned
 
   // === Errors: DNU and errors raised inside the method ===
   testUnknownUnarySelector =>
     w := self widget
-    outcome := self assertSameOutcome: [
-      self directUnknown: w
-    ] as: [self dynUnknown: w]
+    outcome := self assertSameOutcome: [self directUnknown: w] as: [self dynUnknown: w]
     self assert: (outcome at: 3) equals: #does_not_understand
     self assert: (outcome at: 4) equals: #noSuchSelector
 
   testUnknownKeywordSelector =>
     w := self widget
-    outcome := self assertSameOutcome: [
-      self directUnknownKeyword: w
-    ] as: [self dynUnknownKeyword: w]
+    outcome := self
+      assertSameOutcome: [self directUnknownKeyword: w]
+      as: [self dynUnknownKeyword: w]
     self assert: (outcome at: 3) equals: #does_not_understand
     self assert: (outcome at: 4) equals: #noSuch:selector:
 
   testErrorRaisedInsideMethod =>
     w := self widget
-    outcome := self assertSameOutcome: [
-      self directBoom: w
-    ] as: [self dynBoom: w]
+    outcome := self assertSameOutcome: [self directBoom: w] as: [self dynBoom: w]
     self assert: (outcome at: 1) equals: #raised
     self assert: (outcome at: 6) equals: "widget boom"
 
   testRawErlangErrorInsideMethod =>
     w := self widget
-    outcome := self assertSameOutcome: [
-      self directAddWrongType: w
-    ] as: [self dynAddWrongType: w]
+    outcome := self assertSameOutcome: [self directAddWrongType: w] as: [self dynAddWrongType: w]
     self assert: (outcome at: 3) equals: #type_error
 
   // === Selectors an earlier handler claims: pin the dispatch/3 arm ===
   testClassArm => self armOutcome: #class args: #()
 
-  testFieldAtArm =>
-    self assert: (self armOutcome: #fieldAt: args: #(#y)) equals: #(#returned, 4)
+  testFieldAtArm => self assert: (self armOutcome: #fieldAt: args: #(#y)) equals: #(#returned, 4)
 
-  testPerformArm =>
-    self assert: (self armOutcome: #perform: args: #(#sum)) equals: #(#returned, 7)
+  testPerformArm => self assert: (self armOutcome: #perform: args: #(#sum)) equals: #(#returned, 7)
 
   testPerformWithArgumentsArm =>
     outcome := self armOutcome: #perform:withArguments: args: #(#add:and:, #(1, 2))
@@ -250,13 +232,13 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
   // of the performed selector.
   testSourcePerformOnTypedReceiver =>
     w := self widget
-    self assert: (self assertSameOutcome: [
-      w perform: #sum
-    ] as: [self dynSum: w]) equals: #(#returned, 7)
     self
-      assert: (self assertSameOutcome: [
-        w perform: #add:and: withArguments: #(1, 2)
-      ] as: [self dynAddAnd: w])
+      assert: (self assertSameOutcome: [w perform: #sum] as: [self dynSum: w])
+      equals: #(#returned, 7)
+    self
+      assert: (self
+        assertSameOutcome: [w perform: #add:and: withArguments: #(1, 2)]
+        as: [self dynAddAnd: w])
       equals: #(#returned, 10)
 
   // `fieldAt:put:` raises `immutable_value` from three places: the module's
@@ -283,46 +265,38 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
   testFieldAtPutOnIntegerMatchesDynamicSend =>
     outcome := self
       assertSameOutcome: [self putOn: 42]
-      as: [
-        self
-          dynamic: #fieldAt:put:
-          args: #(#x, 1)
-          to: 42
-      ]
+      as: [self dynamic: #fieldAt:put: args: #(#x, 1) to: 42]
     self assert: (outcome at: 5) equals: #Integer
     self assert: (outcome at: 3) equals: #immutable_value
     self assert: (outcome at: 4) equals: #fieldAt:put:
-    self assert: (outcome at: 7) equals: "Cannot modify slot on value type — use withSlot: to create a new instance"
+    self
+      assert: (outcome at: 7)
+      equals: "Cannot modify slot on value type — use withSlot: to create a new instance"
 
   testFieldAtPutOnStringMatchesDynamicSend =>
     outcome := self
       assertSameOutcome: [self putOn: "abc"]
-      as: [
-        self
-          dynamic: #fieldAt:put:
-          args: #(#x, 1)
-          to: "abc"
-      ]
+      as: [self dynamic: #fieldAt:put: args: #(#x, 1) to: "abc"]
     self assert: (outcome at: 5) equals: #String
     self assert: (outcome at: 3) equals: #immutable_value
-    self assert: (outcome at: 7) equals: "Cannot modify slot on value type — use withSlot: to create a new instance"
+    self
+      assert: (outcome at: 7)
+      equals: "Cannot modify slot on value type — use withSlot: to create a new instance"
 
   // === Guard mismatch: a lying annotation takes the dynamic fallback ===
   testLyingAnnotationOtherValueClassDispatches =>
     imp := self impostor
     @expect type
     direct := [self directSum: imp]
-    self assert: (self assertSameOutcome: direct as: [
-      self dynSum: imp
-    ]) equals: #(#returned, 1005)
+    self assert: (self assertSameOutcome: direct as: [self dynSum: imp]) equals: #(#returned, 1005)
 
   testLyingAnnotationOtherValueClassOverride =>
     imp := self impostor
     @expect type
     direct := [self directDescribe: imp]
-    self assert: (self assertSameOutcome: direct as: [
-      self dynDescribe: imp
-    ]) equals: #(#returned, "impostor")
+    self
+      assert: (self assertSameOutcome: direct as: [self dynDescribe: imp])
+      equals: #(#returned, "impostor")
 
   testLyingAnnotationOtherValueClassDnu =>
     imp := self impostor

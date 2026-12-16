@@ -54,11 +54,10 @@ Actor subclass: LocalAssignControlFlowMatrixActor
   whileTrueBodyAssign: items =>
     i := 0
     mapped := nil
-    [i < 1]
-      whileTrue: [
-        mapped := items collect: [:x | self helper: x]
-        i := i + 1
-      ]
+    [i < 1] whileTrue: [
+      mapped := items collect: [:x | self helper: x]
+      i := i + 1
+    ]
     mapped class
 
   // P3: to:do: loop body (BT-3428).
@@ -78,19 +77,16 @@ Actor subclass: LocalAssignControlFlowMatrixActor
   // assignment lowering, distinct from the whileTrue:/to:do:/timesRepeat:
   // (Letrec/counted-loop) call site above.
   nestedListOpBodyAssign: items =>
-    items
-      collect: [:sub |
-        inner := sub collect: [:x | self helper: x]
-        inner class
-      ]
+    items collect: [:sub |
+      inner := sub collect: [:x | self helper: x]
+      inner class
+    ]
 
   // P6: on:do: body (already correct — shares BT-3425's
   // `lower_local_var_assignment_bind` fix with the ifTrue:/ifFalse: case).
   onDoBodyAssign: items =>
     mapped := nil
-    [
-      mapped := items collect: [:x | self helper: x]
-    ] on: Exception do: [:e | nil]
+    [mapped := items collect: [:x | self helper: x]] on: Exception do: [:e | nil]
     mapped class
 
   // P7 (BT-3428 review-finding regression): a DIFFERENT outer local than the
@@ -102,13 +98,11 @@ Actor subclass: LocalAssignControlFlowMatrixActor
   whileTrueOtherLocalRebind: items =>
     i := 0
     localCount := 0
-    [i < 1]
-      whileTrue: [
-        _result := items
-          collect: [:item |
-            localCount := localCount + 1
-            self helper: item
-          ]
-        i := i + 1
+    [i < 1] whileTrue: [
+      _result := items collect: [:item |
+        localCount := localCount + 1
+        self helper: item
       ]
+      i := i + 1
+    ]
     localCount

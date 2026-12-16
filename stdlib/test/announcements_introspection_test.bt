@@ -36,19 +36,16 @@ TestCase subclass: AnnouncementsIntrospectionTest
 
   // --- SubscriptionNode fields ---
   testNodeAnnouncementClass =>
-    self withTestNode: [:node |
-      self assert: node announcementClass equals: IntrospectionEvent
-    ]
+    self withTestNode: [:node | self assert: node announcementClass equals: IntrospectionEvent]
 
   testNodeSubscriberIsPid =>
     self withTestNode: [:node | self assert: node subscriber class equals: Pid]
 
   testNodeHandlerKindDoForBlock =>
-    self
-      withTestNode: [:node |
-        self assert: node handlerKind equals: #do
-        self deny: node once
-      ]
+    self withTestNode: [:node |
+      self assert: node handlerKind equals: #do
+      self deny: node once
+    ]
 
   testNodeHandlerKindDoOnce =>
     sub := self.announcer when: IntrospectionEvent doOnce: [:e | nil]
@@ -59,10 +56,7 @@ TestCase subclass: AnnouncementsIntrospectionTest
 
   testNodeHandlerKindSend =>
     handler := Announcer new
-    sub := self.announcer
-      when: IntrospectionEvent
-      send: #class
-      to: handler
+    sub := self.announcer when: IntrospectionEvent send: #class to: handler
     node := (self.announcer subscribersOf: IntrospectionEvent) first
     self assert: node handlerKind equals: #send
     self assert: node isSend
@@ -118,8 +112,7 @@ TestCase subclass: AnnouncementsIntrospectionTest
 
   // --- SubscriptionNode printString ---
   testNodePrintStringMentionsClass =>
-    self
-      withTestNode: [:node |
-        self assert: (node printString includesSubstring: "IntrospectionEvent")
-        self assert: (node printString includesSubstring: "SubscriptionNode")
-      ]
+    self withTestNode: [:node |
+      self assert: (node printString includesSubstring: "IntrospectionEvent")
+      self assert: (node printString includesSubstring: "SubscriptionNode")
+    ]

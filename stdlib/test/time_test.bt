@@ -102,71 +102,29 @@ TestCase subclass: TimeTest
 
   // ===== Conversion (BT-4076) =====
   testConvertTimeSecondsToMilliseconds =>
-    self
-      assert: (Time
-        convertTime: 1
-        from: #second
-        to: #millisecond)
-      equals: 1000
+    self assert: (Time convertTime: 1 from: #second to: #millisecond) equals: 1000
 
   testConvertTimeMicrosecondsToSeconds =>
-    self
-      assert: (Time
-        convertTime: 1000000
-        from: #microsecond
-        to: #second)
-      equals: 1
+    self assert: (Time convertTime: 1000000 from: #microsecond to: #second) equals: 1
 
   testConvertTimeSecondsToNanoseconds =>
-    self
-      assert: (Time
-        convertTime: 1
-        from: #second
-        to: #nanosecond)
-      equals: 1000000000
+    self assert: (Time convertTime: 1 from: #second to: #nanosecond) equals: 1000000000
 
   testConvertTimeNativeRoundTripTruncates =>
     // native -> ms -> native loses precision, so the round trip is <= n
     n := Time monotonic
-    ms := Time
-      convertTime: n
-      from: #native
-      to: #millisecond
-    back := Time
-      convertTime: ms
-      from: #millisecond
-      to: #native
+    ms := Time convertTime: n from: #native to: #millisecond
+    back := Time convertTime: ms from: #millisecond to: #native
     self assert: (back <= n)
 
   testConvertTimeBadFromRaisesTypeError =>
     @expect type
-    self
-      should: [
-        Time
-          convertTime: 1
-          from: #fortnight
-          to: #millisecond
-      ]
-      raise: #type_error
+    self should: [Time convertTime: 1 from: #fortnight to: #millisecond] raise: #type_error
 
   testConvertTimeBadToRaisesTypeError =>
     @expect type
-    self
-      should: [
-        Time
-          convertTime: 1
-          from: #second
-          to: #fortnight
-      ]
-      raise: #type_error
+    self should: [Time convertTime: 1 from: #second to: #fortnight] raise: #type_error
 
   testConvertTimeNonIntegerRaisesTypeError =>
     @expect type
-    self
-      should: [
-        Time
-          convertTime: 1.5
-          from: #second
-          to: #millisecond
-      ]
-      raise: #type_error
+    self should: [Time convertTime: 1.5 from: #second to: #millisecond] raise: #type_error

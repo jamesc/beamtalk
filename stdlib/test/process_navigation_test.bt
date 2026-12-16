@@ -62,10 +62,7 @@ TestCase subclass: ProcessNavigationTest
       behaviourClass: nil
       childCount: 0
       node: nil)
-    linked := Erlang maps
-      put: #parent_pid
-      value: parentPid
-      map: child
+    linked := Erlang maps put: #parent_pid value: parentPid map: child
     SupervisionTree flatNodes: #(parent, linked)
 
   testElementsAreEnriched =>
@@ -102,8 +99,7 @@ TestCase subclass: ProcessNavigationTest
     self assert: node parentPid equals: nil
 
   // === Serialisable form (surface wire shape, BT-2431) ===
-  testAsDictionariesCount =>
-    self assert: self sampleTree asDictionaries size equals: 3
+  testAsDictionariesCount => self assert: self sampleTree asDictionaries size equals: 3
 
   // BT-5821: only the first `limit` rows are built, in `asDictionaries` order.
   testAsDictionariesUpToKeepsTheFirstRows =>
@@ -120,15 +116,13 @@ TestCase subclass: ProcessNavigationTest
     self assert: (first at: #class) equals: #Counter
 
   // === SupervisionTree: collection protocol ===
-  testNodesOfKind =>
-    self assert: (self sampleTree nodesOfKind: #beamtalkActor) size equals: 1
+  testNodesOfKind => self assert: (self sampleTree nodesOfKind: #beamtalkActor) size equals: 1
 
   testFindClass =>
     // Both the supervisor and the actor carry behaviourClass Counter.
     self assert: (self sampleTree findClass: Counter) size equals: 2
 
-  testSelect =>
-    self assert: (self sampleTree select: [:n | n isSupervisor]) size equals: 1
+  testSelect => self assert: (self sampleTree select: [:n | n isSupervisor]) size equals: 1
 
   testCollect =>
     kinds := self sampleTree collect: [:n | n kind]
@@ -139,9 +133,7 @@ TestCase subclass: ProcessNavigationTest
     self assert: found kind equals: #otpProcess
 
   testDetectIfNoneFallback =>
-    found := self sampleTree detect: [:n |
-      n kind == #neverHappens
-    ] ifNone: [nil]
+    found := self sampleTree detect: [:n | n kind == #neverHappens] ifNone: [nil]
     self assert: found equals: nil
 
   // BT-4515: `do:` is declared `-> Nil` like every other stdlib `do:`; the walk
@@ -157,8 +149,7 @@ TestCase subclass: ProcessNavigationTest
   // this class's own methods (asserted above; class wins, ADR 0127 §3), and
   // `elements` (required by Enumerable) is `self nodes`. What's new is
   // `isNotEmpty`, `inject:into:`, `anySatisfy:`, `count:`.
-  testEnumerableElements =>
-    self assert: self sampleTree elements equals: self sampleTree nodes
+  testEnumerableElements => self assert: self sampleTree elements equals: self sampleTree nodes
 
   testEnumerableIsNotEmpty =>
     self assert: self sampleTree isNotEmpty
@@ -173,9 +164,7 @@ TestCase subclass: ProcessNavigationTest
     self deny: (self sampleTree anySatisfy: [:n | n kind == #neverHappens])
 
   testEnumerableCount =>
-    self assert: (self sampleTree count: [:n |
-      n behaviourClass == Counter
-    ]) equals: 2
+    self assert: (self sampleTree count: [:n | n behaviourClass == Counter]) equals: 2
 
   testUsesEnumerableProtocol =>
     self assert: (SupervisionTree usesProtocol: #Enumerable)

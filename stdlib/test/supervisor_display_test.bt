@@ -34,5 +34,7 @@ TestCase subclass: SupervisorDisplayTest
 
   testDynamicSupervisorPrintStringIsKindHeaded =>
     pool := (TestDynamicSupervisorCustom supervise) unwrap
-    self assert: (pool printString startsWith: "DynamicSupervisor(TestDynamicSupervisorCustom, ") equals: true
+    self
+      assert: (pool printString startsWith: "DynamicSupervisor(TestDynamicSupervisorCustom, ")
+      equals: true
     [pool stop] on: Error do: [:e | nil]

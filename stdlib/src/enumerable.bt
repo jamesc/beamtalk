@@ -62,16 +62,13 @@ Protocol define: Enumerable(E)
     self elements detect: block ifNone: noneBlock
 
   /// True if any element satisfies `block`.
-  anySatisfy: block :: Block(E, Boolean) -> Boolean =>
-    self elements anySatisfy: block
+  anySatisfy: block :: Block(E, Boolean) -> Boolean => self elements anySatisfy: block
 
   /// True if every element satisfies `block`.
-  allSatisfy: block :: Block(E, Boolean) -> Boolean =>
-    self elements allSatisfy: block
+  allSatisfy: block :: Block(E, Boolean) -> Boolean => self elements allSatisfy: block
 
   /// True if no element satisfies `block`.
-  noneSatisfy: block :: Block(E, Boolean) -> Boolean =>
-    self elements noneSatisfy: block
+  noneSatisfy: block :: Block(E, Boolean) -> Boolean => self elements noneSatisfy: block
 
   /// Return the elements for which `block` answers `false`.
   reject: block :: Block(E, Boolean) -> List(E) => self elements reject: block

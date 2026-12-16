@@ -303,11 +303,7 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
   testReentrantBlock =>
     outcome := self
       classSend: #reentrantBlock
-      literal: [
-        GuardedDiffClassLeaf each: #(1, 2) do: [:x |
-          GuardedDiffClassLeaf double: x
-        ]
-      ]
+      literal: [GuardedDiffClassLeaf each: #(1, 2) do: [:x | GuardedDiffClassLeaf double: x]]
       dynamic: [:cls | cls each: #(1, 2) do: [:x | cls double: x]]
       on: GuardedDiffClassLeaf
     self assert: outcome equals: #(#returned, #(2, 4))

@@ -16,25 +16,15 @@ TestCase subclass: CollectionProtocolTest
     self assert: ((Set new add: 1) includes: 1)
     self deny: ((Set new add: 1) includes: 2)
     // Set collect: (inherited from Collection)
-    self assert: (((Set new add: 1) add: 2) collect: [:x |
-      x * 10
-    ]) size equals: 2
+    self assert: (((Set new add: 1) add: 2) collect: [:x | x * 10]) size equals: 2
     // Set select: (inherited from Collection)
-    self assert: ((((Set new add: 1) add: 2) add: 3) select: [:x |
-      x > 1
-    ]) size equals: 2
+    self assert: ((((Set new add: 1) add: 2) add: 3) select: [:x | x > 1]) size equals: 2
     // Set reject: (inherited from Collection)
-    self assert: ((((Set new add: 1) add: 2) add: 3) reject: [:x |
-      x > 2
-    ]) size equals: 2
+    self assert: ((((Set new add: 1) add: 2) add: 3) reject: [:x | x > 2]) size equals: 2
     // Set inject:into: (inherited from Collection)
-    self assert: ((((Set new add: 1) add: 2) add: 3) inject: 0 into: [:sum :x |
-      sum + x
-    ]) equals: 6
+    self assert: ((((Set new add: 1) add: 2) add: 3) inject: 0 into: [:sum :x | sum + x]) equals: 6
     // Set detect: (inherited from Collection)
-    self assert: ((((Set new add: 1) add: 2) add: 3) detect: [:x |
-      x > 1
-    ]) notNil
+    self assert: ((((Set new add: 1) add: 2) add: 3) detect: [:x | x > 1]) notNil
     // Set detect:ifNone: (inherited from Collection)
     self assert: ((Set new add: 1) detect: [:x | x > 5] ifNone: [0]) equals: 0
     // Set anySatisfy: (inherited from Collection)
@@ -56,17 +46,9 @@ TestCase subclass: CollectionProtocolTest
     // Dictionary collect: (inherited from Collection via do:)
     self assert: (#{#a => 1, #b => 2} collect: [:v | v * 10]) size equals: 2
     // Dictionary select: (inherited from Collection via do:)
-    self assert: (#{
-      #a => 1,
-      #b => 2,
-      #c => 3
-    } select: [:v | v > 1]) size equals: 2
+    self assert: (#{#a => 1, #b => 2, #c => 3} select: [:v | v > 1]) size equals: 2
     // Dictionary inject:into: (inherited from Collection via do:)
-    self assert: (#{
-      #a => 1,
-      #b => 2,
-      #c => 3
-    } inject: 0 into: [:sum :v | sum + v]) equals: 6
+    self assert: (#{#a => 1, #b => 2, #c => 3} inject: 0 into: [:sum :v | sum + v]) equals: 6
     // Dictionary detect: (inherited from Collection via do:)
     self assert: (#{#a => 1, #b => 5, #c => 3} detect: [:v | v > 4]) equals: 5
     // Dictionary detect:ifNone:
@@ -103,9 +85,7 @@ TestCase subclass: CollectionProtocolTest
     self assert: (((Set new add: 1) add: 2) add: 3) sum equals: 6
     self assert: (((Set new add: 3) add: 1) add: 2) max equals: 3
     self assert: (((Set new add: 3) add: 1) add: 2) min equals: 1
-    self assert: ((((Set new add: 1) add: 2) add: 3) count: [:x |
-      x > 1
-    ]) equals: 2
+    self assert: ((((Set new add: 1) add: 2) add: 3) count: [:x | x > 1]) equals: 2
     // Interval (inherited from Collection via do:)
     self assert: (1 to: 5) sum equals: 15
     self assert: (1 to: 5) max equals: 5
@@ -127,9 +107,7 @@ TestCase subclass: CollectionProtocolTest
   testEachWithIndexInheritedFromCollection =>
     // List inherits eachWithIndex: from Collection: 1-based index paired
     // with the matching element. Verified with assertions inside the block.
-    #("a", "b", "c") eachWithIndex: [:item :i |
-      self assert: (#("a", "b", "c") at: i) equals: item
-    ]
+    #("a", "b", "c") eachWithIndex: [:item :i | self assert: (#("a", "b", "c") at: i) equals: item]
 
   testDoSeparatedBySingleElementHasNoSeparator =>
     // For a single element the separator block must never run — if it does,

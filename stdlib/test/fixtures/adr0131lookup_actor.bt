@@ -235,15 +235,14 @@ Actor subclass: Adr0131LookupActor
     t := 0
     d :: Dictionary := #{#a => 1}
     r := nil
-    flag
-      ifTrue: [
-        r := d
-          at: #k
-          ifAbsent: [
-            t := t + 1
-            0
-          ]
-      ]
+    flag ifTrue: [
+      r := d
+        at: #k
+        ifAbsent: [
+          t := t + 1
+          0
+        ]
+    ]
     #[r, t]
 
   // A handler-writing lookup in the protected body of an `on:do:` producer.
@@ -476,15 +475,14 @@ Actor subclass: Adr0131LookupActor
     t := 0
     d :: Dictionary := #{#a => 1}
     r := nil
-    flag
-      ifTrue: [
-        r := d
-          at: #a
-          ifPresent: [:v |
-            t := t + v
-            v
-          ]
-      ]
+    flag ifTrue: [
+      r := d
+        at: #a
+        ifPresent: [:v |
+          t := t + v
+          v
+        ]
+    ]
     #[r, t]
 
   // The present handler returns from the method; a miss continues.

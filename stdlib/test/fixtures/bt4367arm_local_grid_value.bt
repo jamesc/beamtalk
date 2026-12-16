@@ -515,17 +515,16 @@ Value subclass: Bt4367ArmLocalGridValue
     m + s
 
   ifTrue_last_assign_injectArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
 
   ifTrue_last_stmt_doRoot =>
     m := 0
@@ -533,12 +532,11 @@ Value subclass: Bt4367ArmLocalGridValue
     m
 
   ifTrue_last_stmt_doArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    c ifTrue: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
 
   ifTrue_last_final_injectRoot =>
     m := 0
@@ -550,27 +548,25 @@ Value subclass: Bt4367ArmLocalGridValue
       ]
 
   ifTrue_last_final_injectArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    c ifTrue: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
 
   ifTrue_last_final_collectRoot =>
     m := 0
     #(1, 2) collect: [:e | m := m + e]
 
   ifTrue_last_final_collectArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    c ifTrue: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
 
   ifTrue_last_early_returnRoot =>
     m := 0
@@ -583,17 +579,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifTrue_last_early_returnArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
 
   ifTrue_nonlast_assign_injectRoot =>
     m := 0
@@ -607,17 +602,16 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifTrue_nonlast_assign_injectArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
     7
 
   ifTrue_nonlast_stmt_doRoot =>
@@ -627,12 +621,11 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifTrue_nonlast_stmt_doArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    c ifTrue: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
     7
 
   ifTrue_nonlast_final_injectRoot =>
@@ -646,16 +639,15 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifTrue_nonlast_final_injectArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    c ifTrue: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
     7
 
   ifTrue_nonlast_final_collectRoot =>
@@ -665,11 +657,10 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifTrue_nonlast_final_collectArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    c ifTrue: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
     7
 
   ifTrue_nonlast_early_returnRoot =>
@@ -683,17 +674,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifTrue_nonlast_early_returnArm: c =>
-    c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
     7
 
   ifTrue_assign_assign_injectRoot =>
@@ -708,17 +698,16 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifTrue_assign_assign_injectArm: c =>
-    r := c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    r := c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
     r
 
   ifTrue_assign_stmt_doRoot =>
@@ -728,12 +717,11 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifTrue_assign_stmt_doArm: c =>
-    r := c
-      ifTrue: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    r := c ifTrue: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
     r
 
   ifTrue_assign_final_injectRoot =>
@@ -747,16 +735,15 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifTrue_assign_final_injectArm: c =>
-    r := c
-      ifTrue: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    r := c ifTrue: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
     r
 
   ifTrue_assign_final_collectRoot =>
@@ -765,11 +752,10 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifTrue_assign_final_collectArm: c =>
-    r := c
-      ifTrue: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    r := c ifTrue: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
     r
 
   ifTrue_assign_early_returnRoot =>
@@ -783,17 +769,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifTrue_assign_early_returnArm: c =>
-    r := c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    r := c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
     r
 
   ifTrue_return_assign_injectRoot =>
@@ -807,17 +792,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifTrue_return_assign_injectArm: c =>
-    ^c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    ^c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
 
   ifTrue_return_stmt_doRoot =>
     m := 0
@@ -825,12 +809,11 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m
 
   ifTrue_return_stmt_doArm: c =>
-    ^c
-      ifTrue: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    ^c ifTrue: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
 
   ifTrue_return_final_injectRoot =>
     m := 0
@@ -842,27 +825,25 @@ Value subclass: Bt4367ArmLocalGridValue
       ]
 
   ifTrue_return_final_injectArm: c =>
-    ^c
-      ifTrue: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    ^c ifTrue: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
 
   ifTrue_return_final_collectRoot =>
     m := 0
     ^#(1, 2) collect: [:e | m := m + e]
 
   ifTrue_return_final_collectArm: c =>
-    ^c
-      ifTrue: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    ^c ifTrue: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
 
   ifTrue_return_early_returnRoot =>
     m := 0
@@ -875,17 +856,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifTrue_return_early_returnArm: c =>
-    ^c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    ^c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
 
   ifTrue_operand_assign_injectRoot =>
     m := 0
@@ -898,17 +878,16 @@ Value subclass: Bt4367ArmLocalGridValue
     1 + (m + s)
 
   ifTrue_operand_assign_injectArm: c =>
-    1 + (c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ])
+    1 + (c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ])
 
   ifTrue_operand_stmt_doRoot =>
     m := 0
@@ -916,12 +895,11 @@ Value subclass: Bt4367ArmLocalGridValue
     1 + (m)
 
   ifTrue_operand_stmt_doArm: c =>
-    1 + (c
-      ifTrue: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ])
+    1 + (c ifTrue: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ])
 
   ifTrue_operand_final_injectRoot =>
     m := 0
@@ -933,16 +911,15 @@ Value subclass: Bt4367ArmLocalGridValue
       ])
 
   ifTrue_operand_final_injectArm: c =>
-    1 + (c
-      ifTrue: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ])
+    1 + (c ifTrue: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ])
 
   ifTrue_operand_early_returnRoot =>
     m := 0
@@ -955,17 +932,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifTrue_operand_early_returnArm: c =>
-    1 + (c
-      ifTrue: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ])
+    1 + (c ifTrue: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ])
 
   ifFalse_last_assign_injectRoot =>
     m := 0
@@ -978,17 +954,16 @@ Value subclass: Bt4367ArmLocalGridValue
     m + s
 
   ifFalse_last_assign_injectArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
 
   ifFalse_last_stmt_doRoot =>
     m := 0
@@ -996,12 +971,11 @@ Value subclass: Bt4367ArmLocalGridValue
     m
 
   ifFalse_last_stmt_doArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    c ifFalse: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
 
   ifFalse_last_final_injectRoot =>
     m := 0
@@ -1013,27 +987,25 @@ Value subclass: Bt4367ArmLocalGridValue
       ]
 
   ifFalse_last_final_injectArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    c ifFalse: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
 
   ifFalse_last_final_collectRoot =>
     m := 0
     #(1, 2) collect: [:e | m := m + e]
 
   ifFalse_last_final_collectArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    c ifFalse: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
 
   ifFalse_last_early_returnRoot =>
     m := 0
@@ -1046,17 +1018,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifFalse_last_early_returnArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
 
   ifFalse_nonlast_assign_injectRoot =>
     m := 0
@@ -1070,17 +1041,16 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifFalse_nonlast_assign_injectArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
     7
 
   ifFalse_nonlast_stmt_doRoot =>
@@ -1090,12 +1060,11 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifFalse_nonlast_stmt_doArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    c ifFalse: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
     7
 
   ifFalse_nonlast_final_injectRoot =>
@@ -1109,16 +1078,15 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifFalse_nonlast_final_injectArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    c ifFalse: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
     7
 
   ifFalse_nonlast_final_collectRoot =>
@@ -1128,11 +1096,10 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifFalse_nonlast_final_collectArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    c ifFalse: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
     7
 
   ifFalse_nonlast_early_returnRoot =>
@@ -1146,17 +1113,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifFalse_nonlast_early_returnArm: c =>
-    c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
     7
 
   ifFalse_assign_assign_injectRoot =>
@@ -1171,17 +1137,16 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifFalse_assign_assign_injectArm: c =>
-    r := c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    r := c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
     r
 
   ifFalse_assign_stmt_doRoot =>
@@ -1191,12 +1156,11 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifFalse_assign_stmt_doArm: c =>
-    r := c
-      ifFalse: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    r := c ifFalse: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
     r
 
   ifFalse_assign_final_injectRoot =>
@@ -1210,16 +1174,15 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifFalse_assign_final_injectArm: c =>
-    r := c
-      ifFalse: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    r := c ifFalse: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
     r
 
   ifFalse_assign_final_collectRoot =>
@@ -1228,11 +1191,10 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifFalse_assign_final_collectArm: c =>
-    r := c
-      ifFalse: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    r := c ifFalse: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
     r
 
   ifFalse_assign_early_returnRoot =>
@@ -1246,17 +1208,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifFalse_assign_early_returnArm: c =>
-    r := c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    r := c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
     r
 
   ifFalse_return_assign_injectRoot =>
@@ -1270,17 +1231,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifFalse_return_assign_injectArm: c =>
-    ^c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    ^c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
 
   ifFalse_return_stmt_doRoot =>
     m := 0
@@ -1288,12 +1248,11 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m
 
   ifFalse_return_stmt_doArm: c =>
-    ^c
-      ifFalse: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    ^c ifFalse: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
 
   ifFalse_return_final_injectRoot =>
     m := 0
@@ -1305,27 +1264,25 @@ Value subclass: Bt4367ArmLocalGridValue
       ]
 
   ifFalse_return_final_injectArm: c =>
-    ^c
-      ifFalse: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    ^c ifFalse: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
 
   ifFalse_return_final_collectRoot =>
     m := 0
     ^#(1, 2) collect: [:e | m := m + e]
 
   ifFalse_return_final_collectArm: c =>
-    ^c
-      ifFalse: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    ^c ifFalse: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
 
   ifFalse_return_early_returnRoot =>
     m := 0
@@ -1338,17 +1295,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifFalse_return_early_returnArm: c =>
-    ^c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    ^c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
 
   ifFalse_operand_assign_injectRoot =>
     m := 0
@@ -1361,17 +1317,16 @@ Value subclass: Bt4367ArmLocalGridValue
     1 + (m + s)
 
   ifFalse_operand_assign_injectArm: c =>
-    1 + (c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ])
+    1 + (c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ])
 
   ifFalse_operand_stmt_doRoot =>
     m := 0
@@ -1379,12 +1334,11 @@ Value subclass: Bt4367ArmLocalGridValue
     1 + (m)
 
   ifFalse_operand_stmt_doArm: c =>
-    1 + (c
-      ifFalse: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ])
+    1 + (c ifFalse: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ])
 
   ifFalse_operand_final_injectRoot =>
     m := 0
@@ -1396,16 +1350,15 @@ Value subclass: Bt4367ArmLocalGridValue
       ])
 
   ifFalse_operand_final_injectArm: c =>
-    1 + (c
-      ifFalse: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ])
+    1 + (c ifFalse: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ])
 
   ifFalse_operand_early_returnRoot =>
     m := 0
@@ -1418,17 +1371,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifFalse_operand_early_returnArm: c =>
-    1 + (c
-      ifFalse: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ])
+    1 + (c ifFalse: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ])
 
   ifNil_ifNotNil_last_assign_injectRoot =>
     m := 0
@@ -3876,17 +3828,16 @@ Value subclass: Bt4367ArmLocalGridValue
     m + s
 
   ifNil_last_assign_injectArm: c =>
-    c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
 
   ifNil_last_stmt_doRoot =>
     m := 0
@@ -3894,12 +3845,11 @@ Value subclass: Bt4367ArmLocalGridValue
     m
 
   ifNil_last_stmt_doArm: c =>
-    c
-      ifNil: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    c ifNil: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
 
   ifNil_last_final_injectRoot =>
     m := 0
@@ -3911,27 +3861,25 @@ Value subclass: Bt4367ArmLocalGridValue
       ]
 
   ifNil_last_final_injectArm: c =>
-    c
-      ifNil: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    c ifNil: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
 
   ifNil_last_final_collectRoot =>
     m := 0
     #(1, 2) collect: [:e | m := m + e]
 
   ifNil_last_final_collectArm: c =>
-    c
-      ifNil: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    c ifNil: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
 
   ifNil_last_early_returnRoot =>
     m := 0
@@ -3944,17 +3892,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNil_last_early_returnArm: c =>
-    c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
 
   ifNil_nonlast_assign_injectRoot =>
     m := 0
@@ -3968,17 +3915,16 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifNil_nonlast_assign_injectArm: c =>
-    c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
     7
 
   ifNil_nonlast_stmt_doRoot =>
@@ -3988,12 +3934,11 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifNil_nonlast_stmt_doArm: c =>
-    c
-      ifNil: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    c ifNil: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
     7
 
   ifNil_nonlast_final_injectRoot =>
@@ -4007,16 +3952,15 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifNil_nonlast_final_injectArm: c =>
-    c
-      ifNil: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    c ifNil: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
     7
 
   ifNil_nonlast_final_collectRoot =>
@@ -4026,11 +3970,10 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifNil_nonlast_final_collectArm: c =>
-    c
-      ifNil: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    c ifNil: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
     7
 
   ifNil_nonlast_early_returnRoot =>
@@ -4044,17 +3987,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNil_nonlast_early_returnArm: c =>
-    c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
     7
 
   ifNil_assign_assign_injectRoot =>
@@ -4069,17 +4011,16 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifNil_assign_assign_injectArm: c =>
-    r := c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    r := c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
     r
 
   ifNil_assign_stmt_doRoot =>
@@ -4089,12 +4030,11 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifNil_assign_stmt_doArm: c =>
-    r := c
-      ifNil: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    r := c ifNil: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
     r
 
   ifNil_assign_final_injectRoot =>
@@ -4108,16 +4048,15 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifNil_assign_final_injectArm: c =>
-    r := c
-      ifNil: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    r := c ifNil: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
     r
 
   ifNil_assign_final_collectRoot =>
@@ -4126,11 +4065,10 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifNil_assign_final_collectArm: c =>
-    r := c
-      ifNil: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    r := c ifNil: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
     r
 
   ifNil_assign_early_returnRoot =>
@@ -4144,17 +4082,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNil_assign_early_returnArm: c =>
-    r := c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    r := c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
     r
 
   ifNil_return_assign_injectRoot =>
@@ -4168,17 +4105,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNil_return_assign_injectArm: c =>
-    ^c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    ^c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
 
   ifNil_return_stmt_doRoot =>
     m := 0
@@ -4186,12 +4122,11 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m
 
   ifNil_return_stmt_doArm: c =>
-    ^c
-      ifNil: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    ^c ifNil: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
 
   ifNil_return_final_injectRoot =>
     m := 0
@@ -4203,27 +4138,25 @@ Value subclass: Bt4367ArmLocalGridValue
       ]
 
   ifNil_return_final_injectArm: c =>
-    ^c
-      ifNil: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    ^c ifNil: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
 
   ifNil_return_final_collectRoot =>
     m := 0
     ^#(1, 2) collect: [:e | m := m + e]
 
   ifNil_return_final_collectArm: c =>
-    ^c
-      ifNil: [
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    ^c ifNil: [
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
 
   ifNil_return_early_returnRoot =>
     m := 0
@@ -4236,17 +4169,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNil_return_early_returnArm: c =>
-    ^c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    ^c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
 
   ifNil_operand_assign_injectRoot =>
     m := 0
@@ -4259,17 +4191,16 @@ Value subclass: Bt4367ArmLocalGridValue
     1 + (m + s)
 
   ifNil_operand_assign_injectArm: c =>
-    1 + (c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ])
+    1 + (c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ])
 
   ifNil_operand_stmt_doRoot =>
     m := 0
@@ -4277,12 +4208,11 @@ Value subclass: Bt4367ArmLocalGridValue
     1 + (m)
 
   ifNil_operand_stmt_doArm: c =>
-    1 + (c
-      ifNil: [
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ])
+    1 + (c ifNil: [
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ])
 
   ifNil_operand_final_injectRoot =>
     m := 0
@@ -4294,16 +4224,15 @@ Value subclass: Bt4367ArmLocalGridValue
       ])
 
   ifNil_operand_final_injectArm: c =>
-    1 + (c
-      ifNil: [
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ])
+    1 + (c ifNil: [
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ])
 
   ifNil_operand_early_returnRoot =>
     m := 0
@@ -4316,17 +4245,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNil_operand_early_returnArm: c =>
-    1 + (c
-      ifNil: [
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ])
+    1 + (c ifNil: [
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ])
 
   ifNotNil_last_assign_injectRoot =>
     m := 0
@@ -4339,17 +4267,16 @@ Value subclass: Bt4367ArmLocalGridValue
     m + s
 
   ifNotNil_last_assign_injectArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
 
   ifNotNil_last_stmt_doRoot =>
     m := 0
@@ -4357,12 +4284,11 @@ Value subclass: Bt4367ArmLocalGridValue
     m
 
   ifNotNil_last_stmt_doArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
 
   ifNotNil_last_final_injectRoot =>
     m := 0
@@ -4374,27 +4300,25 @@ Value subclass: Bt4367ArmLocalGridValue
       ]
 
   ifNotNil_last_final_injectArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
 
   ifNotNil_last_final_collectRoot =>
     m := 0
     #(1, 2) collect: [:e | m := m + e]
 
   ifNotNil_last_final_collectArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
 
   ifNotNil_last_early_returnRoot =>
     m := 0
@@ -4407,17 +4331,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNotNil_last_early_returnArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
 
   ifNotNil_nonlast_assign_injectRoot =>
     m := 0
@@ -4431,17 +4354,16 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifNotNil_nonlast_assign_injectArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
     7
 
   ifNotNil_nonlast_stmt_doRoot =>
@@ -4451,12 +4373,11 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifNotNil_nonlast_stmt_doArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
     7
 
   ifNotNil_nonlast_final_injectRoot =>
@@ -4470,16 +4391,15 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifNotNil_nonlast_final_injectArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
     7
 
   ifNotNil_nonlast_final_collectRoot =>
@@ -4489,11 +4409,10 @@ Value subclass: Bt4367ArmLocalGridValue
     7
 
   ifNotNil_nonlast_final_collectArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
     7
 
   ifNotNil_nonlast_early_returnRoot =>
@@ -4507,17 +4426,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNotNil_nonlast_early_returnArm: c =>
-    c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
     7
 
   ifNotNil_assign_assign_injectRoot =>
@@ -4532,17 +4450,16 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifNotNil_assign_assign_injectArm: c =>
-    r := c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    r := c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
     r
 
   ifNotNil_assign_stmt_doRoot =>
@@ -4552,12 +4469,11 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifNotNil_assign_stmt_doArm: c =>
-    r := c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    r := c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
     r
 
   ifNotNil_assign_final_injectRoot =>
@@ -4571,16 +4487,15 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifNotNil_assign_final_injectArm: c =>
-    r := c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    r := c ifNotNil: [:_x |
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
     r
 
   ifNotNil_assign_final_collectRoot =>
@@ -4589,11 +4504,10 @@ Value subclass: Bt4367ArmLocalGridValue
     r
 
   ifNotNil_assign_final_collectArm: c =>
-    r := c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    r := c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
     r
 
   ifNotNil_assign_early_returnRoot =>
@@ -4607,17 +4521,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNotNil_assign_early_returnArm: c =>
-    r := c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    r := c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
     r
 
   ifNotNil_return_assign_injectRoot =>
@@ -4631,17 +4544,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNotNil_return_assign_injectArm: c =>
-    ^c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ]
+    ^c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ]
 
   ifNotNil_return_stmt_doRoot =>
     m := 0
@@ -4649,12 +4561,11 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m
 
   ifNotNil_return_stmt_doArm: c =>
-    ^c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ]
+    ^c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ]
 
   ifNotNil_return_final_injectRoot =>
     m := 0
@@ -4666,27 +4577,25 @@ Value subclass: Bt4367ArmLocalGridValue
       ]
 
   ifNotNil_return_final_injectArm: c =>
-    ^c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ]
+    ^c ifNotNil: [:_x |
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ]
 
   ifNotNil_return_final_collectRoot =>
     m := 0
     ^#(1, 2) collect: [:e | m := m + e]
 
   ifNotNil_return_final_collectArm: c =>
-    ^c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) collect: [:e | m := m + e]
-      ]
+    ^c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) collect: [:e | m := m + e]
+    ]
 
   ifNotNil_return_early_returnRoot =>
     m := 0
@@ -4699,17 +4608,16 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNotNil_return_early_returnArm: c =>
-    ^c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ]
+    ^c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ]
 
   ifNotNil_operand_assign_injectRoot =>
     m := 0
@@ -4722,17 +4630,16 @@ Value subclass: Bt4367ArmLocalGridValue
     1 + (m + s)
 
   ifNotNil_operand_assign_injectArm: c =>
-    1 + (c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        m + s
-      ])
+    1 + (c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      m + s
+    ])
 
   ifNotNil_operand_stmt_doRoot =>
     m := 0
@@ -4740,12 +4647,11 @@ Value subclass: Bt4367ArmLocalGridValue
     1 + (m)
 
   ifNotNil_operand_stmt_doArm: c =>
-    1 + (c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2) do: [:e | m := m + e]
-        m
-      ])
+    1 + (c ifNotNil: [:_x |
+      m := 0
+      #(1, 2) do: [:e | m := m + e]
+      m
+    ])
 
   ifNotNil_operand_final_injectRoot =>
     m := 0
@@ -4757,16 +4663,15 @@ Value subclass: Bt4367ArmLocalGridValue
       ])
 
   ifNotNil_operand_final_injectArm: c =>
-    1 + (c
-      ifNotNil: [:_x |
-        m := 0
-        #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-      ])
+    1 + (c ifNotNil: [:_x |
+      m := 0
+      #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+    ])
 
   ifNotNil_operand_early_returnRoot =>
     m := 0
@@ -4779,14 +4684,13 @@ Value subclass: Bt4367ArmLocalGridValue
     ^m + s
 
   ifNotNil_operand_early_returnArm: c =>
-    1 + (c
-      ifNotNil: [:_x |
-        m := 0
-        s := #(1, 2)
-          inject: 0
-          into: [:acc :e |
-            m := m + e
-            acc + e
-          ]
-        ^m + s
-      ])
+    1 + (c ifNotNil: [:_x |
+      m := 0
+      s := #(1, 2)
+        inject: 0
+        into: [:acc :e |
+          m := m + e
+          acc + e
+        ]
+      ^m + s
+    ])

@@ -214,11 +214,11 @@ fn bt_6302_comments_stay_where_they_were_written() {
         ),
         (
             "Object subclass: A\n  foo =>\n    #{\"a\" => a,  // c\n    \"b\" => b} := c\n    a\n",
-            "Object subclass: A\n\n  foo =>\n    #{\n      \"a\" => a, // c\n      \"b\" => b\n    } := c\n    a\n",
+            "Object subclass: A\n\n  foo =>\n    #{\n      \"a\" => a,  // c\n      \"b\" => b\n    } := c\n    a\n",
         ),
         (
             "Object subclass: A\n  foo =>\n    {a,  // c\n    b} := c\n    a\n",
-            "Object subclass: A\n\n  foo =>\n    {\n      a, // c\n      b\n    } := c\n    a\n",
+            "Object subclass: A\n\n  foo =>\n    {\n      a,  // c\n      b\n    } := c\n    a\n",
         ),
     ];
     for (source, expected) in cases {

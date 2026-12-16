@@ -10,15 +10,13 @@ Actor subclass: Bt3913NestedSeedActor
   run =>
     t := 0
     m := 0
-    [m < 2]
-      whileTrue: [
-        m := m + 1
-        #(1, 2)
-          do: [:z |
-            self.n := self.n + 1
-            u := 0
-            #(1, 2) do: [:x | u := u + x] separatedBy: [u := u + 10]
-            t := t + u
-          ]
+    [m < 2] whileTrue: [
+      m := m + 1
+      #(1, 2) do: [:z |
+        self.n := self.n + 1
+        u := 0
+        #(1, 2) do: [:x | u := u + x] separatedBy: [u := u + 10]
+        t := t + u
       ]
+    ]
     #[t, self.n]

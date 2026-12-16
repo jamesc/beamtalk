@@ -28,8 +28,7 @@ TestCase subclass: ThenTest
     self assert: (3 then: [:x | x * x]) equals: 9
     self assert: ("abc" then: [:s | s size]) equals: 3
 
-  testNilReceiverIsPassedToTheBlock =>
-    self assert: (nil then: [:x | x isNil]) equals: true
+  testNilReceiverIsPassedToTheBlock => self assert: (nil then: [:x | x isNil]) equals: true
 
   testAfterPipeline =>
     // `/` answers a Float, the mean of 20, 40 and 60.
@@ -72,12 +71,7 @@ TestCase subclass: ThenTest
 
   testActorAfterPipeline =>
     a := ThenProbeActor spawn
-    [
-      self assert: (a add: 1
-        |> add: 2
-        |> total
-        |> then: [:n | n * 10]) equals: 30
-    ] ensure: [a stop]
+    [self assert: (a add: 1 |> add: 2 |> total |> then: [:n | n * 10]) equals: 30] ensure: [a stop]
 
   // --- Class receivers ---
   testClassReceiver =>
@@ -110,8 +104,7 @@ TestCase subclass: ThenTest
     target := ThenPromiseActor spawn
     target resolve: 41
     proxy := target withTimeout: 30000
-    [self assert: (proxy then: [:v | v + 1]) equals: 42]
-      ensure: [
-        proxy stop
-        target stop
-      ]
+    [self assert: (proxy then: [:v | v + 1]) equals: 42] ensure: [
+      proxy stop
+      target stop
+    ]

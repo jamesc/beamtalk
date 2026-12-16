@@ -7,8 +7,7 @@
 
 TestCase subclass: Tier2ValueCallLiftTest
 
-  testActorToDoAssigned =>
-    self assert: Tier2ValueCallLiftActor spawn toDoAssigned equals: 6
+  testActorToDoAssigned => self assert: Tier2ValueCallLiftActor spawn toDoAssigned equals: 6
 
   testActorToDoWithArgument =>
     self assert: Tier2ValueCallLiftActor spawn toDoWithArgument equals: 22
@@ -16,20 +15,16 @@ TestCase subclass: Tier2ValueCallLiftTest
   testActorToDoValueIsNotTheLocal =>
     self assert: Tier2ValueCallLiftActor spawn toDoValueIsNotTheLocal equals: 3
 
-  testActorWhileAssigned =>
-    self assert: Tier2ValueCallLiftActor spawn whileAssigned equals: 6
+  testActorWhileAssigned => self assert: Tier2ValueCallLiftActor spawn whileAssigned equals: 6
 
   testActorWithFieldWrite =>
     self assert: Tier2ValueCallLiftActor spawn withFieldWrite equals: #[6, 3]
 
-  testClassToDoAssigned =>
-    self assert: Tier2ValueCallLiftClass toDoAssigned equals: 6
+  testClassToDoAssigned => self assert: Tier2ValueCallLiftClass toDoAssigned equals: 6
 
-  testClassToDoWithArgument =>
-    self assert: Tier2ValueCallLiftClass toDoWithArgument equals: 22
+  testClassToDoWithArgument => self assert: Tier2ValueCallLiftClass toDoWithArgument equals: 22
 
   testClassToDoValueIsNotTheLocal =>
     self assert: Tier2ValueCallLiftClass toDoValueIsNotTheLocal equals: 3
 
-  testClassWhileAssigned =>
-    self assert: Tier2ValueCallLiftClass whileAssigned equals: 6
+  testClassWhileAssigned => self assert: Tier2ValueCallLiftClass whileAssigned equals: 6

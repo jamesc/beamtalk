@@ -11,43 +11,33 @@ TestCase subclass: FileHandleTest
 
   // === BT-1762: Object-inherited methods work after removing module_for_value override ===
   testDisplayString =>
-    result := (File open: "test/fixtures/stream_test.txt" do: [:h |
-      h displayString
-    ]) unwrap
+    result := (File open: "test/fixtures/stream_test.txt" do: [:h | h displayString]) unwrap
     self assert: (result isKindOf: String)
 
   testRespondsToDisplayString =>
-    result := (File open: "test/fixtures/stream_test.txt" do: [:h |
-      h respondsTo: #displayString
-    ]) unwrap
+    result := (File
+      open: "test/fixtures/stream_test.txt"
+      do: [:h | h respondsTo: #displayString]) unwrap
     self assert: result
 
   testRespondsToHash =>
-    result := (File open: "test/fixtures/stream_test.txt" do: [:h |
-      h respondsTo: #hash
-    ]) unwrap
+    result := (File open: "test/fixtures/stream_test.txt" do: [:h | h respondsTo: #hash]) unwrap
     self assert: result
 
   testRespondsToIsNil =>
-    result := (File open: "test/fixtures/stream_test.txt" do: [:h |
-      h respondsTo: #isNil
-    ]) unwrap
+    result := (File open: "test/fixtures/stream_test.txt" do: [:h | h respondsTo: #isNil]) unwrap
     self assert: result
 
   testIsNilReturnsFalse =>
-    result := (File open: "test/fixtures/stream_test.txt" do: [:h |
-      h isNil
-    ]) unwrap
+    result := (File open: "test/fixtures/stream_test.txt" do: [:h | h isNil]) unwrap
     self deny: result
 
   testHash =>
-    result := (File open: "test/fixtures/stream_test.txt" do: [:h |
-      h hash
-    ]) unwrap
+    result := (File open: "test/fixtures/stream_test.txt" do: [:h | h hash]) unwrap
     self assert: (result isKindOf: Integer)
 
   testRespondsToNonExistentMethod =>
-    result := (File open: "test/fixtures/stream_test.txt" do: [:h |
-      h respondsTo: #totallyBogusMethod
-    ]) unwrap
+    result := (File
+      open: "test/fixtures/stream_test.txt"
+      do: [:h | h respondsTo: #totallyBogusMethod]) unwrap
     self deny: result

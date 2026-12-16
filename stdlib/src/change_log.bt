@@ -49,9 +49,7 @@ sealed typed Value subclass: ChangeLog
   /// clean", BT-2575). `select:` (which reaches orphaned, shadowed, and clean
   /// entries) uses the full set instead, so the audit trail stays complete.
   activeEntries -> List(ChangeEntry) =>
-    self.entries select: [:e |
-      e isActive and: [e isShadowed not and: [e isClean not]]
-    ]
+    self.entries select: [:e | e isActive and: [e isShadowed not and: [e isClean not]]]
 
   /// Return all entries, including prior-epoch and orphan entries.
   ///
@@ -124,8 +122,7 @@ sealed typed Value subclass: ChangeLog
   /// Workspace changes select: [:e | e isOrphan]    // orphans only
   /// Workspace changes select: [:e | e isAgent]     // agent changes only
   /// ```
-  select: block :: Block(ChangeEntry, Boolean) -> List(ChangeEntry) =>
-    self.entries select: block
+  select: block :: Block(ChangeEntry, Boolean) -> List(ChangeEntry) => self.entries select: block
 
   /// Reject entries for which `block` returns true, over the *full* entry set.
   ///
@@ -137,8 +134,7 @@ sealed typed Value subclass: ChangeLog
   /// ```beamtalk
   /// Workspace changes reject: [:e | e isOrphan]    // everything but orphans
   /// ```
-  reject: block :: Block(ChangeEntry, Boolean) -> List(ChangeEntry) =>
-    self.entries reject: block
+  reject: block :: Block(ChangeEntry, Boolean) -> List(ChangeEntry) => self.entries reject: block
 
   /// Return the dirty methods grouped by class: `#{Class -> #{selectors}}`.
   ///
@@ -205,7 +201,8 @@ sealed typed Value subclass: ChangeLog
   /// Flush only the Tier 1 ChangeEntries whose kind or author_kind is in
   /// `kinds` (ADR 0082 Phase 4).
   ///
-  /// `kinds` is a List (or Set) of Symbols; there is no set literal, so write a list literal. Allowed values:
+  /// `kinds` is a List (or Set) of Symbols; there is no set literal, so write a list literal.
+  /// Allowed values:
   ///   - entry kinds: `#instance`, `#class`, `#'new-class'`,
   ///     `#'remove-method'`, `#'remove-class'`
   ///   - author kinds: `#human`, `#agent`
@@ -242,7 +239,9 @@ sealed typed Value subclass: ChangeLog
   /// Workspace changes flushKinds: #( #'remove-class' ) confirmDestructive: true  // => _
   /// ```
   flushKinds: kinds :: Object confirmDestructive: confirmDestructive :: Boolean -> Dictionary =>
-    (Erlang beamtalk_workspace_interface_primitives) changeLogFlushKinds: kinds confirmDestructive: confirmDestructive
+    (Erlang beamtalk_workspace_interface_primitives)
+      changeLogFlushKinds: kinds
+      confirmDestructive: confirmDestructive
 
   // === Printing ===
 
@@ -254,6 +253,6 @@ sealed typed Value subclass: ChangeLog
   /// ```
   printString -> String =>
     n := self size
-    n =:= 1 ifTrue: [
-      "ChangeLog with 1 entry"
-    ] ifFalse: ["ChangeLog with " ++ n asString ++ " entries"]
+    n =:= 1
+      ifTrue: ["ChangeLog with 1 entry"]
+      ifFalse: ["ChangeLog with " ++ n asString ++ " entries"]

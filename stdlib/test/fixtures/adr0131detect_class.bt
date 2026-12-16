@@ -25,18 +25,17 @@ Object subclass: Adr0131DetectClass
 
   class inArmHit: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    c ifTrue: [
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          true
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inArmElseHit: c =>
@@ -58,18 +57,17 @@ Object subclass: Adr0131DetectClass
 
   class inDoHit =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    #(1, 2) do: [:z |
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          true
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inToDoHit =>
@@ -91,36 +89,34 @@ Object subclass: Adr0131DetectClass
 
   class inTimesHit =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    2 timesRepeat: [
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          true
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inWhileHit =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          true
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inOnDoHit =>
@@ -172,28 +168,9 @@ Object subclass: Adr0131DetectClass
 
   class inArmInDoHit: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              detect: [:v |
-                t := t + v
-                true
-              ]
-              ifNone: [
-                t := t + 100
-                0
-              ]
-          ]
-      ]
-    t
-
-  class returnInArmHit: c =>
-    t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2)
           detect: [:v |
             t := t + v
             true
@@ -203,6 +180,22 @@ Object subclass: Adr0131DetectClass
             0
           ]
       ]
+    ]
+    t
+
+  class returnInArmHit: c =>
+    t := 0
+    c ifTrue: [
+      ^#(1, 2)
+        detect: [:v |
+          t := t + v
+          true
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class assignedHit =>
@@ -233,18 +226,17 @@ Object subclass: Adr0131DetectClass
 
   class inArmMiss: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            false
-          ]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    c ifTrue: [
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          false
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inArmElseMiss: c =>
@@ -266,18 +258,17 @@ Object subclass: Adr0131DetectClass
 
   class inDoMiss =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            false
-          ]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    #(1, 2) do: [:z |
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          false
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inToDoMiss =>
@@ -299,36 +290,34 @@ Object subclass: Adr0131DetectClass
 
   class inTimesMiss =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            false
-          ]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    2 timesRepeat: [
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          false
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inWhileMiss =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            false
-          ]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          false
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inOnDoMiss =>
@@ -380,28 +369,9 @@ Object subclass: Adr0131DetectClass
 
   class inArmInDoMiss: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              detect: [:v |
-                t := t + v
-                false
-              ]
-              ifNone: [
-                t := t + 100
-                0
-              ]
-          ]
-      ]
-    t
-
-  class returnInArmMiss: c =>
-    t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2)
           detect: [:v |
             t := t + v
             false
@@ -411,6 +381,22 @@ Object subclass: Adr0131DetectClass
             0
           ]
       ]
+    ]
+    t
+
+  class returnInArmMiss: c =>
+    t := 0
+    c ifTrue: [
+      ^#(1, 2)
+        detect: [:v |
+          t := t + v
+          false
+        ]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class assignedMiss =>
@@ -438,15 +424,14 @@ Object subclass: Adr0131DetectClass
 
   class inArmSearch: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
-          ifNone: [0]
-      ]
+    c ifTrue: [
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          v > 1
+        ]
+        ifNone: [0]
+    ]
     t
 
   class inArmElseSearch: c =>
@@ -465,15 +450,14 @@ Object subclass: Adr0131DetectClass
 
   class inDoSearch =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
-          ifNone: [0]
-      ]
+    #(1, 2) do: [:z |
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          v > 1
+        ]
+        ifNone: [0]
+    ]
     t
 
   class inToDoSearch =>
@@ -492,30 +476,28 @@ Object subclass: Adr0131DetectClass
 
   class inTimesSearch =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
-          ifNone: [0]
-      ]
+    2 timesRepeat: [
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          v > 1
+        ]
+        ifNone: [0]
+    ]
     t
 
   class inWhileSearch =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
-          ifNone: [0]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2)
+        detect: [:v |
+          t := t + v
+          v > 1
+        ]
+        ifNone: [0]
+    ]
     t
 
   class inOnDoSearch =>
@@ -558,31 +540,28 @@ Object subclass: Adr0131DetectClass
 
   class inArmInDoSearch: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              detect: [:v |
-                t := t + v
-                v > 1
-              ]
-              ifNone: [0]
-          ]
-      ]
-    t
-
-  class returnInArmSearch: c =>
-    t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2)
           detect: [:v |
             t := t + v
             v > 1
           ]
           ifNone: [0]
       ]
+    ]
+    t
+
+  class returnInArmSearch: c =>
+    t := 0
+    c ifTrue: [
+      ^#(1, 2)
+        detect: [:v |
+          t := t + v
+          v > 1
+        ]
+        ifNone: [0]
+    ]
     t
 
   class assignedSearch =>
@@ -607,15 +586,14 @@ Object subclass: Adr0131DetectClass
 
   class inArmHandler: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          detect: [:v | v > 5]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    c ifTrue: [
+      #(1, 2)
+        detect: [:v | v > 5]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inArmElseHandler: c =>
@@ -634,15 +612,14 @@ Object subclass: Adr0131DetectClass
 
   class inDoHandler =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          detect: [:v | v > 5]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    #(1, 2) do: [:z |
+      #(1, 2)
+        detect: [:v | v > 5]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inToDoHandler =>
@@ -661,30 +638,28 @@ Object subclass: Adr0131DetectClass
 
   class inTimesHandler =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          detect: [:v | v > 5]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    2 timesRepeat: [
+      #(1, 2)
+        detect: [:v | v > 5]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inWhileHandler =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          detect: [:v | v > 5]
-          ifNone: [
-            t := t + 100
-            0
-          ]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2)
+        detect: [:v | v > 5]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class inOnDoHandler =>
@@ -727,31 +702,28 @@ Object subclass: Adr0131DetectClass
 
   class inArmInDoHandler: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              detect: [:v | v > 5]
-              ifNone: [
-                t := t + 100
-                0
-              ]
-          ]
-      ]
-    t
-
-  class returnInArmHandler: c =>
-    t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2)
           detect: [:v | v > 5]
           ifNone: [
             t := t + 100
             0
           ]
       ]
+    ]
+    t
+
+  class returnInArmHandler: c =>
+    t := 0
+    c ifTrue: [
+      ^#(1, 2)
+        detect: [:v | v > 5]
+        ifNone: [
+          t := t + 100
+          0
+        ]
+    ]
     t
 
   class assignedHandler =>

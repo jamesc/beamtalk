@@ -22,22 +22,16 @@ TestCase subclass: ActorSelfCallErrorTest
   // Direct call (no forwarding hop) raises correctly — sanity baseline.
   testDirectCallRaisesUserError =>
     self should: [self.a doItLong] raise: #user_error
-    self assert: ([
-      self.a doItLong
-    ] on: Exception do: [:e | e message]) equals: "boom"
+    self assert: ([self.a doItLong] on: Exception do: [:e | e message]) equals: "boom"
 
   // Forwarded call via a plain unary self-send must raise the same error,
   // not crash with an internal function_clause error.
   testForwardedSelfSendRaisesUserError =>
     self should: [self.a doIt] raise: #user_error
-    self assert: ([
-      self.a doIt
-    ] on: Exception do: [:e | e message]) equals: "boom"
+    self assert: ([self.a doIt] on: Exception do: [:e | e message]) equals: "boom"
 
   // Forwarded call via a keyword self-send, with an argument threaded
   // through to the raising method's message.
   testForwardedKeywordSelfSendRaisesUserError =>
     self should: [self.a doItWith: "kaboom"] raise: #user_error
-    self assert: ([
-      self.a doItWith: "kaboom"
-    ] on: Exception do: [:e | e message]) equals: "kaboom"
+    self assert: ([self.a doItWith: "kaboom"] on: Exception do: [:e | e message]) equals: "kaboom"

@@ -62,5 +62,4 @@ sealed typed Value subclass: InspectorField
   /// ```beamtalk
   /// field printString   // => "#InspectorField<x: 3>"
   /// ```
-  printString -> String =>
-    "#InspectorField<" ++ self label ++ ": " ++ self value printString ++ ">"
+  printString -> String => "#InspectorField<" ++ self label ++ ": " ++ self value printString ++ ">"

@@ -1,0 +1,22 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# One fixture for the rule "this doc-comment line is the `unchecked(param): reason`
+# line of an @unchecked opt-out" (ADR 0160 section 9). Two implementations read it:
+# `lint-unchecked-params.py` (REASON, its --self-test) and the formatter's doc reflow
+# (`starts_unchecked_reason` in beamtalk-core/src/unparse/doc_reflow.rs), which must
+# keep such a line at the start of its own line. Each row is `accept` or `reject`,
+# a TAB, then the text after `///`. A row the two disagree on fails both tests.
+accept	unchecked(end): the limit is checked by hand
+accept	unchecked( end ): spaces inside the parentheses
+accept	unchecked(end) : a space before the colon
+accept	unchecked(end):   padded reason
+accept	  unchecked(block): indented
+reject	unchecked(end):
+# The next row ends in spaces on purpose (a reason of only whitespace); keep them.
+reject	unchecked(end):   
+reject	unchecked(): no parameter
+reject	unchecked(end) no colon
+reject	see unchecked(end): not at the start
+reject	Unchecked(end): wrong case
+reject	unchecked(end-x): not an identifier

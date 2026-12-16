@@ -19,20 +19,16 @@ TestCase subclass: ErlangObjectInheritanceTest
   setUp => (self withProxy: Erlang lists) withE: Erlang
 
   // === ErlangModule: Object-inherited methods ===
-  testErlangModuleDisplayString =>
-    self assert: (self.proxy displayString isKindOf: String)
+  testErlangModuleDisplayString => self assert: (self.proxy displayString isKindOf: String)
 
   // ADR 0095 Phase 3 (BT-2504): inspect returns an Inspector cursor, not a String.
-  testErlangModuleInspect =>
-    self assert: (self.proxy inspect isKindOf: Inspector)
+  testErlangModuleInspect => self assert: (self.proxy inspect isKindOf: Inspector)
 
   testErlangModuleIsNilReturnsFalse => self deny: self.proxy isNil
 
-  testErlangModuleRespondsToDisplayString =>
-    self assert: (self.proxy respondsTo: #displayString)
+  testErlangModuleRespondsToDisplayString => self assert: (self.proxy respondsTo: #displayString)
 
-  testErlangModuleRespondsToIsNil =>
-    self assert: (self.proxy respondsTo: #isNil)
+  testErlangModuleRespondsToIsNil => self assert: (self.proxy respondsTo: #isNil)
 
   testErlangModuleHash => self assert: (self.proxy hash isKindOf: Integer)
 
@@ -40,31 +36,26 @@ TestCase subclass: ErlangObjectInheritanceTest
   testErlangModuleKeywordDispatch =>
     self assert: (self.proxy reverse: #(3, 2, 1)) equals: #(1, 2, 3)
 
-  testErlangModuleUnaryDispatch =>
-    self assert: ((Erlang erlang) node isKindOf: Symbol)
+  testErlangModuleUnaryDispatch => self assert: ((Erlang erlang) node isKindOf: Symbol)
 
   // === Erlang: Object-inherited methods ===
   // Note: Must use dynamic dispatch (via variable or perform:) because
   // compile-time `Erlang <selector>` always creates an ErlangModule proxy.
   // self.e holds the Erlang class object and provides the needed indirection.
-  testErlangDisplayString =>
-    self assert: (self.e displayString isKindOf: String)
+  testErlangDisplayString => self assert: (self.e displayString isKindOf: String)
 
   // ADR 0095 Phase 3 (BT-2504): inspect returns an Inspector cursor, not a String.
   testErlangInspect => self assert: (self.e inspect isKindOf: Inspector)
 
   testErlangIsNilReturnsFalse => self deny: self.e isNil
 
-  testErlangRespondsToDisplayString =>
-    self assert: (self.e respondsTo: #displayString)
+  testErlangRespondsToDisplayString => self assert: (self.e respondsTo: #displayString)
 
   testErlangRespondsToIsNil => self assert: (self.e respondsTo: #isNil)
 
   testErlangHash => self assert: (self.e hash isKindOf: Integer)
 
   // === Erlang: module lookup still works ===
-  testErlangModuleLookup =>
-    self assert: (Erlang lists) class equals: ErlangModule
+  testErlangModuleLookup => self assert: (Erlang lists) class equals: ErlangModule
 
-  testErlangModuleLookupAndDispatch =>
-    self assert: (Erlang lists reverse: #(1, 2)) equals: #(2, 1)
+  testErlangModuleLookupAndDispatch => self assert: (Erlang lists reverse: #(1, 2)) equals: #(2, 1)

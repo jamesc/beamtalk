@@ -13,11 +13,10 @@ TestCase subclass: SupervisorStartArgsTest
   class serial -> Boolean => true
 
   tearDown =>
-    #(Bt3963ArgsSup, Bt3963CallsSelfSup, Bt3963PoolOfPools)
-      do: [:cls |
-        sup := cls current
-        sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
-      ]
+    #(Bt3963ArgsSup, Bt3963CallsSelfSup, Bt3963PoolOfPools) do: [:cls |
+      sup := cls current
+      sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
+    ]
 
   // `supervise` starts with nil args: `childSpecs` saw nil (one worker), and
   // `args` reads nil from outside too.
@@ -59,16 +58,9 @@ TestCase subclass: SupervisorStartArgsTest
   testPerInstanceDynamicConfigFromArgs =>
     outer := Bt3963PoolOfPools supervise unwrap
     self assert: outer args equals: nil
-    p1 := (outer startChild: #{
-      #handler => Bt3963Worker,
-      #max => 1,
-      #shutdown => 100
-    }) unwrap
-    p2 := (outer startChild: #{
-      #handler => Bt3963Worker,
-      #max => 2,
-      #shutdown => #brutalKill
-    }) unwrap
+    p1 := (outer startChild: #{#handler => Bt3963Worker, #max => 1, #shutdown => 100}) unwrap
+    p2 := (outer
+      startChild: #{#handler => Bt3963Worker, #max => 2, #shutdown => #brutalKill}) unwrap
     self assert: (p1 args at: #max) equals: 1
     self assert: p1 maxChildren equals: 1
     self assert: p2 maxChildren equals: 2
@@ -96,12 +88,10 @@ TestCase subclass: SupervisorStartArgsTest
   // the validator's message.
   testInvalidPerInstanceValueFailsStart =>
     outer := Bt3963PoolOfPools supervise unwrap
-    bad := outer startChild: #{
-      #handler => Bt3963Worker,
-      #max => -1,
-      #shutdown => nil
-    }
+    bad := outer startChild: #{#handler => Bt3963Worker, #max => -1, #shutdown => nil}
     self assert: bad isError equals: true
     self assert: bad error kind equals: #child_start_failed
-    self assert: (bad error hint includesSubstring: "maxChildren must be a non-negative Integer") equals: true
+    self
+      assert: (bad error hint includesSubstring: "maxChildren must be a non-negative Integer")
+      equals: true
     self assert: outer count equals: 0

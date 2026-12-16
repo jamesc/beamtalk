@@ -8,8 +8,7 @@
 Collection subclass: SelfDrivenCollection
   field: items :: List = #()
 
-  class of: aList :: List -> SelfDrivenCollection =>
-    SelfDrivenCollection new: #{#items => aList}
+  class of: aList :: List -> SelfDrivenCollection => SelfDrivenCollection new: #{#items => aList}
 
   size -> Integer => self.items size
 

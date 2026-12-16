@@ -11,7 +11,11 @@
 TestCase subclass: Adr0131LocalProducerTest
 
   answersOf: selector =>
-    #[Adr0131LocalProducerClass perform: selector, (Adr0131LocalProducerValue new) perform: selector, (Adr0131LocalProducerActor spawn) perform: selector]
+    #[
+      Adr0131LocalProducerClass perform: selector,
+      (Adr0131LocalProducerValue new) perform: selector,
+      (Adr0131LocalProducerActor spawn) perform: selector
+    ]
 
   assertAll: selector equal: expected =>
     self assert: (self answersOf: selector) equals: #[expected, expected, expected]
@@ -22,8 +26,7 @@ TestCase subclass: Adr0131LocalProducerTest
 
   testReturnFoldPlusLocal => self assertAll: #returnFoldPlusLocal equal: 4
 
-  testWhileInReturnedLiteral =>
-    self assertAll: #whileInReturnedLiteral equal: #[nil, 6]
+  testWhileInReturnedLiteral => self assertAll: #whileInReturnedLiteral equal: #[nil, 6]
 
   testFoldAsArgument => self assertAll: #foldAsArgument equal: #[2, 2]
 
@@ -35,11 +38,16 @@ TestCase subclass: Adr0131LocalProducerTest
 
   testFoldInLastExpression => self assertAll: #foldInLastExpression equal: 2
 
-  testDetectHandlerWritesSameLocal =>
-    self assertAll: #detectHandlerWritesSameLocal equal: #[1, 12]
+  testDetectHandlerWritesSameLocal => self assertAll: #detectHandlerWritesSameLocal equal: #[1, 12]
 
   testLoopToParameter =>
-    self assert: #[Adr0131LocalProducerClass loopToParameter: 3, (Adr0131LocalProducerValue new) loopToParameter: 3, (Adr0131LocalProducerActor spawn) loopToParameter: 3] equals: #[#[true, 6], #[true, 6], #[true, 6]]
+    self
+      assert: #[
+        Adr0131LocalProducerClass loopToParameter: 3,
+        (Adr0131LocalProducerValue new) loopToParameter: 3,
+        (Adr0131LocalProducerActor spawn) loopToParameter: 3
+      ]
+      equals: #[#[true, 6], #[true, 6], #[true, 6]]
 
   testFoldTwoLocals => self assertAll: #foldTwoLocals equal: #[12, 6, 3]
 
@@ -48,11 +56,8 @@ TestCase subclass: Adr0131LocalProducerTest
 
   testReturnedFoldOfFold => self assertAll: #returnedFoldOfFold equal: 234
 
-  testAssignedFoldOfFold =>
-    self assertAll: #assignedFoldOfFold equal: #[4, 3, 2]
+  testAssignedFoldOfFold => self assertAll: #assignedFoldOfFold equal: #[4, 3, 2]
 
-  testParenthesisedLoopStatement =>
-    self assertAll: #parenthesisedLoopStatement equal: 9
+  testParenthesisedLoopStatement => self assertAll: #parenthesisedLoopStatement equal: 9
 
-  testParenthesisedFoldLast =>
-    self assertAll: #parenthesisedFoldLast equal: #(1, 3)
+  testParenthesisedFoldLast => self assertAll: #parenthesisedFoldLast equal: #(1, 3)

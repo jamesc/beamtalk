@@ -56,11 +56,10 @@ Value subclass: DoAccumulatorValue
   sumAndCount: items :: List -> List =>
     sum := 0
     count := 0
-    items
-      do: [:each |
-        sum := sum + each
-        count := count + 1
-      ]
+    items do: [:each |
+      sum := sum + each
+      count := count + 1
+    ]
     #(sum, count)
 
   // Simulate the abstract Collection.inject:into: pattern:
@@ -86,11 +85,10 @@ Value subclass: DoAccumulatorValue
   // capture of the same stale initial value.
   collectAccumulateEnsure: items :: List -> List =>
     t := 0
-    items
-      collect: [:x |
-        [t := t + x] ensure: [nil]
-        t
-      ]
+    items collect: [:x |
+      [t := t + x] ensure: [nil]
+      t
+    ]
 
   // Same shape as sumListEnsure:, but the nested construct is on:do: instead
   // of ensure: — on:do:'s receiver (the try body) is likewise inline and

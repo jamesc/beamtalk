@@ -36,11 +36,10 @@ Actor subclass: Bt4367ArmLocalActor
     c
       ifTrue: [
         m := 0
-        sq := #(1, 2, 3)
-          select: [:e |
-            m := m + e
-            e > 1
-          ]
+        sq := #(1, 2, 3) select: [:e |
+          m := m + e
+          e > 1
+        ]
         sq size + m
       ]
       ifFalse: [0]
@@ -49,11 +48,10 @@ Actor subclass: Bt4367ArmLocalActor
     c
       ifTrue: [
         m := 0
-        found := #(1, 2)
-          anySatisfy: [:e |
-            m := m + e
-            e > 5
-          ]
+        found := #(1, 2) anySatisfy: [:e |
+          m := m + e
+          e > 5
+        ]
         found ifTrue: [100] ifFalse: [m]
       ]
       ifFalse: [0]

@@ -28,7 +28,10 @@ sealed typed Collection(E) subclass: List(E)
   /// ```beamtalk
   /// List class withAll: #(1, 2, 3)   // => #(1, 2, 3)
   /// ```
-  /// unchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval` or `Set` has always been accepted here and answered as is (ADR 0160 decision 3), which a `List` guard would reject. The primitive (`beamtalk_collection:listWithAll/1`, a direct call) checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.
+  /// unchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval`
+  /// or `Set` has always been accepted here and answered as is (ADR 0160 decision 3), which a
+  /// `List` guard would reject. The primitive (`beamtalk_collection:listWithAll/1`, a direct call)
+  /// checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.
   class withAll: list :: List(E) -> List(E) @unchecked(list) => @primitive
 
   /// Create a List from a list. Convenience alias for `withAll:`.
@@ -37,7 +40,10 @@ sealed typed Collection(E) subclass: List(E)
   /// ```beamtalk
   /// List new: #(1, 2, 3)             // => #(1, 2, 3)
   /// ```
-  /// unchecked(elements): as `withAll:`, the declared `List(E)` is narrower than the contract. `beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`, so the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the caller (BT-4640).
+  /// unchecked(elements): as `withAll:`, the declared `List(E)` is narrower than the contract.
+  /// `beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`,
+  /// so the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the
+  /// caller (BT-4640).
   class new: elements :: List(E) -> List(E) @unchecked(elements) =>
     (Erlang beamtalk_collection) listNew: elements
 
@@ -196,15 +202,13 @@ sealed typed Collection(E) subclass: List(E)
     // sorted list, so adding to it is linear and the loop would be quadratic.
     seen := Dictionary new
     kept := #()
-    self
-      do: [:each |
-        key := block value: each
-        (seen includesKey: key)
-          ifFalse: [
-            seen := seen at: key put: true
-            kept := kept addFirst: each
-          ]
+    self do: [:each |
+      key := block value: each
+      (seen includesKey: key) ifFalse: [
+        seen := seen at: key put: true
+        kept := kept addFirst: each
       ]
+    ]
     kept reversed
 
   // === Searching ===
@@ -239,7 +243,10 @@ sealed typed Collection(E) subclass: List(E)
   /// ```beamtalk
   /// #(1, 2) detect: [:x | x > 5] ifNone: [0]   // => 0
   /// ```
-  /// unchecked(default): evaluated only when nothing matches, and `#(1, 2) detect: [...] ifNone: 42` keeps answering the match or `42` (ADR 0160 Rule 2, decision 9): the list lowering and the primitive both treat a value that is not a block as the answer, and neither passes it to another method's guarded parameter.
+  /// unchecked(default): evaluated only when nothing matches, and
+  /// `#(1, 2) detect: [...] ifNone: 42` keeps answering the match or `42` (ADR 0160 Rule 2,
+  /// decision 9): the list lowering and the primitive both treat a value that is not a block as the
+  /// answer, and neither passes it to another method's guarded parameter.
   detect: block :: Block(E, Boolean) ifNone: default :: Block(T) -> E | T @unchecked(default) =>
     @primitive
 
@@ -430,8 +437,7 @@ sealed typed Collection(E) subclass: List(E)
   /// #(1, 2, 3, 4) partition: [:x | x isEven]
   ///   // => #{"matching" => #(2, 4), "nonMatching" => #(1, 3)}
   /// ```
-  partition: block :: Block(E, Boolean) -> Dictionary(String, List(E)) =>
-    @primitive
+  partition: block :: Block(E, Boolean) -> Dictionary(String, List(E)) => @primitive
 
   // === Conditional slicing and construction ===
 

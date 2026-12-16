@@ -98,24 +98,22 @@ Object subclass: Bt3947InlineBlockLoopClass
 
   class cell7 =>
     t := 0
-    [t < 3]
-      whileTrue: [
-        t := t + ([:z |
-          w := z
-          w
-        ] value: 1)
-      ]
+    [t < 3] whileTrue: [
+      t := t + ([:z |
+        w := z
+        w
+      ] value: 1)
+    ]
     t
 
   class cell8 =>
     t := 0
-    3
-      timesRepeat: [
-        t := t + ([:z |
-          w := z
-          w
-        ] value: 1)
-      ]
+    3 timesRepeat: [
+      t := t + ([:z |
+        w := z
+        w
+      ] value: 1)
+    ]
     t
 
   class cell9 =>
@@ -125,13 +123,12 @@ Object subclass: Bt3947InlineBlockLoopClass
       to: 3
       do: [:i |
         t := t + 1
-        c
-          ifTrue: [
-            [:z |
-              w := z
-              w
-            ] value: i
-          ]
+        c ifTrue: [
+          [:z |
+            w := z
+            w
+          ] value: i
+        ]
       ]
     t
 
@@ -141,13 +138,12 @@ Object subclass: Bt3947InlineBlockLoopClass
     1
       to: 3
       do: [:i |
-        c
-          ifTrue: [
-            t := t + ([:z |
-              w := z
-              w
-            ] value: i)
-          ]
+        c ifTrue: [
+          t := t + ([:z |
+            w := z
+            w
+          ] value: i)
+        ]
       ]
     t
 
@@ -157,13 +153,12 @@ Object subclass: Bt3947InlineBlockLoopClass
     1
       to: 3
       do: [:i |
-        c
-          and: [
-            ([:z |
-              w := z
-              w
-            ] value: i) > 0
-          ]
+        c and: [
+          ([:z |
+            w := z
+            w
+          ] value: i) > 0
+        ]
       ]
     t
 
@@ -173,13 +168,12 @@ Object subclass: Bt3947InlineBlockLoopClass
     1
       to: 3
       do: [:i |
-        c
-          ifTrue: [
-            t := ([:z |
-              w := z
-              w
-            ] value: i)
-          ]
+        c ifTrue: [
+          t := ([:z |
+            w := z
+            w
+          ] value: i)
+        ]
       ]
     t
 
@@ -189,49 +183,44 @@ Object subclass: Bt3947InlineBlockLoopClass
     1
       to: 3
       do: [:i |
-        c
-          ifTrue: [
-            c
-              ifTrue: [
-                t := t + ([:z |
-                  w := z
-                  w
-                ] value: i)
-              ]
+        c ifTrue: [
+          c ifTrue: [
+            t := t + ([:z |
+              w := z
+              w
+            ] value: i)
           ]
+        ]
       ]
     t
 
   class cell14 =>
     t := 0
     c := true
-    [t < 3]
-      whileTrue: [
-        t := t + 1
-        c
-          and: [
-            ([:z |
-              w := z
-              w
-            ] value: 1) > 0
-          ]
+    [t < 3] whileTrue: [
+      t := t + 1
+      c and: [
+        ([:z |
+          w := z
+          w
+        ] value: 1) > 0
       ]
+    ]
     t
 
   class cell15 =>
     t := 0
     c := true
-    c
-      ifTrue: [
-        1
-          to: 3
-          do: [:i |
-            t := t + ([:z |
-              w := z
-              w
-            ] value: i)
-          ]
-      ]
+    c ifTrue: [
+      1
+        to: 3
+        do: [:i |
+          t := t + ([:z |
+            w := z
+            w
+          ] value: i)
+        ]
+    ]
     t
 
   class cell16 =>
@@ -278,42 +267,23 @@ Object subclass: Bt3947InlineBlockLoopClass
 
   class cell19 =>
     t := 0
-    #(1)
-      do: [:e |
-        1
-          to: 3
-          do: [:i |
-            t := t + ([:z |
-              w := z
-              w
-            ] value: i)
-          ]
-      ]
+    #(1) do: [:e |
+      1
+        to: 3
+        do: [:i |
+          t := t + ([:z |
+            w := z
+            w
+          ] value: i)
+        ]
+    ]
     t
 
   class cell20 =>
     t := 0
     c := true
-    c
-      ifTrue: [
-        c
-          ifTrue: [
-            1
-              to: 3
-              do: [:i |
-                t := t + ([:z |
-                  w := z
-                  w
-                ] value: i)
-              ]
-          ]
-      ]
-    t
-
-  class cell21 =>
-    t := 0
-    2
-      timesRepeat: [
+    c ifTrue: [
+      c ifTrue: [
         1
           to: 3
           do: [:i |
@@ -323,6 +293,21 @@ Object subclass: Bt3947InlineBlockLoopClass
             ] value: i)
           ]
       ]
+    ]
+    t
+
+  class cell21 =>
+    t := 0
+    2 timesRepeat: [
+      1
+        to: 3
+        do: [:i |
+          t := t + ([:z |
+            w := z
+            w
+          ] value: i)
+        ]
+    ]
     t
 
   class cell22 =>
@@ -368,30 +353,28 @@ Object subclass: Bt3947InlineBlockLoopClass
     1
       to: 3
       do: [:i |
-        #(1, 2)
-          do: [:e |
-            t := t + ([:z |
-              w := z
-              w
-            ] value: e)
-          ]
+        #(1, 2) do: [:e |
+          t := t + ([:z |
+            w := z
+            w
+          ] value: e)
+        ]
       ]
     t
 
   class cell26 =>
     t := 0
     c := true
-    c
-      ifTrue: [
-        1
-          to: 3
-          do: [:i |
-            [:z |
-              w := z
-              w
-            ] value: i
-          ]
-      ]
+    c ifTrue: [
+      1
+        to: 3
+        do: [:i |
+          [:z |
+            w := z
+            w
+          ] value: i
+        ]
+    ]
     t
 
   class cell27 =>
@@ -496,13 +479,12 @@ Object subclass: Bt3947InlineBlockLoopClass
   class cell40 =>
     t := 0
     [
-      t < 3
-        and: [
-          ([:z |
-            w := z
-            w
-          ] value: t) > 0
-        ]
+      t < 3 and: [
+        ([:z |
+          w := z
+          w
+        ] value: t) > 0
+      ]
     ] whileTrue: [t := t + 1]
     t
 
@@ -523,14 +505,13 @@ Object subclass: Bt3947InlineBlockLoopClass
   class cell43 =>
     r := 0
     i := 0
-    [i < 1]
-      whileTrue: [
-        i := i + 1
-        r := [
-          n := 3
-          n
-        ] value
-      ]
+    [i < 1] whileTrue: [
+      i := i + 1
+      r := [
+        n := 3
+        n
+      ] value
+    ]
     r
 
   class cell44 =>
@@ -585,61 +566,57 @@ Object subclass: Bt3947InlineBlockLoopClass
 
   class cell47 =>
     r := 0
-    1
-      timesRepeat: [
-        r := 3
+    1 timesRepeat: [
+      r := 3
+      [
         [
-          [
-            n := 3
-            n
-          ] value
+          n := 3
+          n
         ] value
-      ]
+      ] value
+    ]
     r
 
   class cell48 =>
     c := true
     r := 0
-    1
-      timesRepeat: [
-        r := 3
-        c
-          ifTrue: [
-            [
-              n := 4
-              n
-            ] value
-          ]
-          ifFalse: [0]
-      ]
+    1 timesRepeat: [
+      r := 3
+      c
+        ifTrue: [
+          [
+            n := 4
+            n
+          ] value
+        ]
+        ifFalse: [0]
+    ]
     r
 
   class cell49 =>
     c := true
     r := 0
-    1
-      timesRepeat: [
-        c
-          ifTrue: [
-            r := [
-              n := 3
-              n
-            ] value
-          ]
-          ifFalse: [0]
-      ]
+    1 timesRepeat: [
+      c
+        ifTrue: [
+          r := [
+            n := 3
+            n
+          ] value
+        ]
+        ifFalse: [0]
+    ]
     r
 
   class cell50 =>
     i := 0
-    [i >= 1]
-      whileFalse: [
-        i := i + 1
-        [
-          n := 3
-          n
-        ] value
-      ]
+    [i >= 1] whileFalse: [
+      i := i + 1
+      [
+        n := 3
+        n
+      ] value
+    ]
     i
 
   class cell51 =>
@@ -670,13 +647,12 @@ Object subclass: Bt3947InlineBlockLoopClass
     1
       to: 3
       do: [:i |
-        fs := fs
-          add: [:x |
-            [:z |
-              w := z + i
-              w
-            ] value: x
-          ]
+        fs := fs add: [:x |
+          [:z |
+            w := z + i
+            w
+          ] value: x
+        ]
       ]
     fs inject: 0 into: [:a :f | a + (f value: 2)]
 

@@ -22,12 +22,7 @@ TestCase subclass: BlocksTest
     // Block with subtraction
     self assert: ([:a :b | a - b] value: 10 value: 3) equals: 7
     // Block with three arguments
-    self
-      assert: ([:x :y :z | x + y + z]
-        value: 1
-        value: 2
-        value: 3)
-      equals: 6
+    self assert: ([:x :y :z | x + y + z] value: 1 value: 2 value: 3) equals: 6
     // Nested blocks - outer returns inner block that captures x
     self assert: ([[:x | [:y | x + y]] value: 10] value value: 5) equals: 15
     // Higher-order block (makeAdder pattern)
@@ -84,12 +79,10 @@ TestCase subclass: BlocksTest
     // does_not_understand. Pure (Tier 1) blocks now get a real fix.
     self assert: ([42] perform: #value withArguments: #()) equals: 42
     self assert: ([:x | x + 1] perform: #value: withArguments: #(3)) equals: 4
-    self assert: ([:x :y |
-      x + y
-    ] perform: #value:value: withArguments: #(3, 4)) equals: 7
-    self assert: ([:x :y :z |
-      x + y + z
-    ] perform: #value:value:value: withArguments: #(1, 2, 3)) equals: 6
+    self assert: ([:x :y | x + y] perform: #value:value: withArguments: #(3, 4)) equals: 7
+    self
+      assert: ([:x :y :z | x + y + z] perform: #value:value:value: withArguments: #(1, 2, 3))
+      equals: 6
 
   // The guards below raise `stateful_block_dispatch` for a fun of one more
   // parameter than the send passes: the shape of a Tier 2 (stateful) block,
@@ -109,9 +102,9 @@ TestCase subclass: BlocksTest
     // branch even though it captures no state at all, so the error kind is
     // reused for both causes and the message/hint deliberately don't assert
     // a specific one.
-    self should: [
-      [:a :b | a + b] perform: #value: withArguments: #(3)
-    ] raise: #stateful_block_dispatch
+    self
+      should: [[:a :b | a + b] perform: #value: withArguments: #(3)]
+      raise: #stateful_block_dispatch
 
   testUnaryValueOnDynamicallyObtainedStatefulBlockRaisesClearError =>
     // BT-2914: the unary `value` fallback guard (statically-unknown
@@ -119,9 +112,7 @@ TestCase subclass: BlocksTest
     // a Tier 2 (stateful) 0-arg block is an arity-1 fun whose StateAcc a
     // generic call site can't supply. Laundering the block through an Erlang
     // tuple hides it from the call site, so the runtime guard is what fires.
-    laundered := (Erlang erlang element: 1 of: (Erlang erlang make_tuple: 1 init: [:acc |
-      42
-    ]))
+    laundered := (Erlang erlang element: 1 of: (Erlang erlang make_tuple: 1 init: [:acc | 42]))
     self should: [laundered value] raise: #stateful_block_dispatch
 
     // A pure 0-arg block through the same laundering keeps working.
@@ -133,17 +124,11 @@ TestCase subclass: BlocksTest
     // (bypassing the call-site interception) used to resolve to the wrong
     // internal intrinsic name and raise a confusing does_not_understand.
     // Pure (Tier 1) condition/body blocks now run a real generic loop.
-    self assert: ([
-      false
-    ] perform: #whileTrue: withArguments: #([42])) equals: nil
-    self assert: ([
-      true
-    ] perform: #whileFalse: withArguments: #([42])) equals: nil
+    self assert: ([false] perform: #whileTrue: withArguments: #([42])) equals: nil
+    self assert: ([true] perform: #whileFalse: withArguments: #([42])) equals: nil
     counter := AtomicCounter new: #bt2908WhileTrueCounter
     [
-      [
-        counter value < 3
-      ] perform: #whileTrue: withArguments: #([counter increment])
+      [counter value < 3] perform: #whileTrue: withArguments: #([counter increment])
       self assert: counter value equals: 3
     ] ensure: [counter delete]
 
@@ -167,19 +152,13 @@ TestCase subclass: BlocksTest
     // BT-2908: on:do: reached via perform:withArguments: now runs the same
     // try/catch/matches_class semantics generate_on_do produces for a
     // literal `on:do:` send, for pure (Tier 1) receiver/handler blocks.
-    self assert: ([
-      1 / 0
-    ] perform: #on:do: withArguments: #(Error, [:e |
-      "caught"
-    ])) equals: "caught"
-    self assert: ([
-      42
-    ] perform: #on:do: withArguments: #(Error, [:e | "unused"])) equals: 42
-    self assert: ([
-      1 / 0
-    ] perform: #on:do: withArguments: #(Error, [
-      "zero-arg handler"
-    ])) equals: "zero-arg handler"
+    self
+      assert: ([1 / 0] perform: #on:do: withArguments: #(Error, [:e | "caught"]))
+      equals: "caught"
+    self assert: ([42] perform: #on:do: withArguments: #(Error, [:e | "unused"])) equals: 42
+    self
+      assert: ([1 / 0] perform: #on:do: withArguments: #(Error, ["zero-arg handler"]))
+      equals: "zero-arg handler"
 
   testPerformOnPureEnsureSelector =>
     // BT-2908: ensure: reached via perform:withArguments: now runs cleanup
@@ -187,13 +166,11 @@ TestCase subclass: BlocksTest
     // literal-send semantics, for pure (Tier 1) receiver/cleanup blocks.
     counter := AtomicCounter new: #bt2908EnsureCounter
     [
-      self assert: ([
-        42
-      ] perform: #ensure: withArguments: #([counter increment])) equals: 42
+      self assert: ([42] perform: #ensure: withArguments: #([counter increment])) equals: 42
       self assert: counter value equals: 1
-      caught := [
-        [1 / 0] perform: #ensure: withArguments: #([counter increment])
-      ] on: Exception do: [:e | "caught"]
+      caught := [[1 / 0] perform: #ensure: withArguments: #([counter increment])]
+        on: Exception
+        do: [:e | "caught"]
       self assert: caught equals: "caught"
       self assert: counter value equals: 2
     ] ensure: [counter delete]
@@ -208,24 +185,23 @@ TestCase subclass: BlocksTest
     // (A pure block of the Tier 2 arity stands in for one: see the note
     // above testPerformWithWrongArityOnPureBlockAlsoRaisesSameErrorKind.)
     i := 0
-    launderedIncrement := (Erlang erlang element: 1 of: (Erlang erlang make_tuple: 1 init: [:acc |
-      i + 1
-    ]))
-    self should: [
-      [i < 3] perform: #whileTrue: withArguments: #(launderedIncrement)
-    ] raise: #stateful_block_dispatch
+    launderedIncrement := (Erlang erlang
+      element: 1
+      of: (Erlang erlang make_tuple: 1 init: [:acc | i + 1]))
+    self
+      should: [[i < 3] perform: #whileTrue: withArguments: #(launderedIncrement)]
+      raise: #stateful_block_dispatch
     statefulBody := [:acc | nil]
     self
       should: [
-        [
-          false
-        ] perform: #whileTrue: withArguments: (Erlang erlang tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBody))
+        [false]
+          perform: #whileTrue:
+          withArguments: (Erlang erlang
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBody))
       ]
       raise: #stateful_block_dispatch
     launderedBody := (Erlang erlang element: 1 of: (Erlang erlang make_tuple: 1 init: statefulBody))
-    self should: [
-      launderedBody perform: #repeat withArguments: #()
-    ] raise: #stateful_block_dispatch
+    self should: [launderedBody perform: #repeat withArguments: #()] raise: #stateful_block_dispatch
 
   testPerformOnStatefulExceptionBlockRaisesClearError =>
     // BT-2908: same Tier 2 gap as the loop family above, for on:do:/ensure:'s
@@ -234,22 +210,25 @@ TestCase subclass: BlocksTest
     // testPerformWithWrongArityOnPureBlockAlsoRaisesSameErrorKind.)
     statefulReceiver := [:acc | nil]
     laundered := (Erlang erlang element: 1 of: (Erlang erlang make_tuple: 1 init: statefulReceiver))
-    self should: [
-      laundered perform: #on:do: withArguments: #(Error, [:e | "unused"])
-    ] raise: #stateful_block_dispatch
+    self
+      should: [laundered perform: #on:do: withArguments: #(Error, [:e | "unused"])]
+      raise: #stateful_block_dispatch
     statefulHandler := [:e :acc | nil]
-    launderedHandler := (Erlang erlang element: 1 of: (Erlang erlang make_tuple: 1 init: statefulHandler))
-    self should: [
-      [1 / 0] perform: #on:do: withArguments: #(Error, launderedHandler)
-    ] raise: #stateful_block_dispatch
-    self should: [
-      laundered perform: #ensure: withArguments: #([nil])
-    ] raise: #stateful_block_dispatch
+    launderedHandler := (Erlang erlang
+      element: 1
+      of: (Erlang erlang make_tuple: 1 init: statefulHandler))
+    self
+      should: [[1 / 0] perform: #on:do: withArguments: #(Error, launderedHandler)]
+      raise: #stateful_block_dispatch
+    self
+      should: [laundered perform: #ensure: withArguments: #([nil])]
+      raise: #stateful_block_dispatch
     self
       should: [
-        [
-          42
-        ] perform: #ensure: withArguments: (Erlang erlang tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulReceiver))
+        [42]
+          perform: #ensure:
+          withArguments: (Erlang erlang
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulReceiver))
       ]
       raise: #stateful_block_dispatch
 
@@ -259,16 +238,14 @@ TestCase subclass: BlocksTest
     // exactly like a literal on:do: send (mirrors custom_exceptions_test.bt's
     // testNonMatchingClassTypeError).
     result := [
-      [
-        MyCustomError signal: "no"
-      ] perform: #on:do: withArguments: #(TypeError, [:e | "wrong"])
-    ] on: Exception do: [:e | "correct"]
+      [MyCustomError signal: "no"] perform: #on:do: withArguments: #(TypeError, [:e | "wrong"])
+    ]
+      on: Exception
+      do: [:e | "correct"]
     self assert: result equals: "correct"
 
   performOnDoNlrHelper =>
-    [
-      Error signal: "trigger"
-    ] perform: #on:do: withArguments: #(Error, [:e | ^42])
+    [Error signal: "trigger"] perform: #on:do: withArguments: #(Error, [:e | ^42])
     99
 
   testPerformOnDoNonLocalReturnPropagatesThroughGenericDispatch =>

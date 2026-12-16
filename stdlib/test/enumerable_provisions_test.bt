@@ -31,12 +31,6 @@ TestCase subclass: EnumerableProvisionsTest
 
   testAgreesWithList =>
     xs := #(1, 2, 3, 4)
-    self assert: (self items reject: [:x |
-      x isEven
-    ]) equals: (xs reject: [:x | x isEven])
-    self assert: (self items allSatisfy: [:x |
-      x < 5
-    ]) equals: (xs allSatisfy: [:x | x < 5])
-    self assert: (self items noneSatisfy: [:x |
-      x < 0
-    ]) equals: (xs noneSatisfy: [:x | x < 0])
+    self assert: (self items reject: [:x | x isEven]) equals: (xs reject: [:x | x isEven])
+    self assert: (self items allSatisfy: [:x | x < 5]) equals: (xs allSatisfy: [:x | x < 5])
+    self assert: (self items noneSatisfy: [:x | x < 0]) equals: (xs noneSatisfy: [:x | x < 0])

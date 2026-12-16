@@ -51,8 +51,7 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree nodes   // => #(#SupervisionNode<...>, ...)
   /// ```
-  nodes -> List(SupervisionNode) =>
-    (Erlang beamtalk_process_navigation) enrich: self flatNodes
+  nodes -> List(SupervisionNode) => (Erlang beamtalk_process_navigation) enrich: self flatNodes
 
   /// The snapshot root — the first node with no parent — or `nil` for an empty
   /// snapshot.
@@ -67,8 +66,7 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree root   // => #SupervisionNode<...> | nil
   /// ```
-  root -> SupervisionNode | Nil =>
-    (Erlang beamtalk_process_navigation) rootOf: self flatNodes
+  root -> SupervisionNode | Nil => (Erlang beamtalk_process_navigation) rootOf: self flatNodes
 
   // === Enumerable (ADR 0127 §9) ===
 
@@ -131,8 +129,7 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree detect: [:node | node registeredName == #DatabasePool]
   /// ```
-  detect: aBlock :: Block(SupervisionNode, Boolean) -> SupervisionNode =>
-    self nodes detect: aBlock
+  detect: aBlock :: Block(SupervisionNode, Boolean) -> SupervisionNode => self nodes detect: aBlock
 
   /// The first node for which `aBlock` answers `true`, or the value of
   /// `noneBlock` if none match.
@@ -146,7 +143,8 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree detect: [:n | n isSupervisor] ifNone: [nil]
   /// ```
-  detect: aBlock :: Block(SupervisionNode, Boolean) ifNone: noneBlock :: Block(T) -> SupervisionNode | T =>
+  detect: aBlock :: Block(SupervisionNode, Boolean)
+    ifNone: noneBlock :: Block(T) -> SupervisionNode | T =>
     self nodes detect: aBlock ifNone: noneBlock
 
   /// Collect the result of applying `aBlock` to every node.
@@ -155,8 +153,7 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree collect: [:node | node registeredName]
   /// ```
-  collect: aBlock :: Block(SupervisionNode, Object) -> List =>
-    self nodes collect: aBlock
+  collect: aBlock :: Block(SupervisionNode, Object) -> List => self nodes collect: aBlock
 
   /// The nodes whose `kind` equals `aKind` (e.g. `#beamtalkActor`,
   /// `#otpProcess`).
@@ -213,22 +210,17 @@ typed Value subclass: SupervisionTree
   asDictionariesUpTo: limit :: Integer -> List(Dictionary) =>
     // A row reads only a node's own fields, so the nodes need no sibling
     // enrichment (`nodes`), which would visit the whole snapshot.
-    (self flatNodes take: limit)
-      collect: [:n |
-        #{
-          #pid => (n pid isNil ifTrue: [nil] ifFalse: [n pid asString]),
-          #registeredName => n registeredName,
-          #kind => n kind,
-          #class => (n behaviourClass isNil ifTrue: [
-            nil
-          ] ifFalse: [n behaviourClass name]),
-          #childCount => n childCount,
-          #isSupervisor => n isSupervisor,
-          #parentPid => (n parentPid isNil ifTrue: [
-            nil
-          ] ifFalse: [n parentPid asString])
-        }
-      ]
+    (self flatNodes take: limit) collect: [:n |
+      #{
+        #pid => (n pid isNil ifTrue: [nil] ifFalse: [n pid asString]),
+        #registeredName => n registeredName,
+        #kind => n kind,
+        #class => (n behaviourClass isNil ifTrue: [nil] ifFalse: [n behaviourClass name]),
+        #childCount => n childCount,
+        #isSupervisor => n isSupervisor,
+        #parentPid => (n parentPid isNil ifTrue: [nil] ifFalse: [n parentPid asString])
+      }
+    ]
 
   // === Printing ===
 
@@ -248,14 +240,10 @@ typed Value subclass: SupervisionTree
       ifFalse: [
         rootNode behaviourClass isNil
           ifTrue: [
-            rootNode registeredName isNil ifTrue: [
-              rootNode kind printString
-            ] ifFalse: [rootNode registeredName printString]
+            rootNode registeredName isNil
+              ifTrue: [rootNode kind printString]
+              ifFalse: [rootNode registeredName printString]
           ]
           ifFalse: [rootNode behaviourClass name printString]
       ]
-    "#SupervisionTree<"
-      ++ self size asString
-      ++ " nodes, root: "
-      ++ rootLabel
-      ++ ">"
+    "#SupervisionTree<" ++ self size asString ++ " nodes, root: " ++ rootLabel ++ ">"

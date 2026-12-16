@@ -13,23 +13,20 @@ Value subclass: Adr0131DetectPlainValue
 
   topHit =>
     t := 0
-    #(1, 2)
-      detect: [:v |
-        t := t + v
-        true
-      ]
+    #(1, 2) detect: [:v |
+      t := t + v
+      true
+    ]
     t
 
   inArmHit: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
+    c ifTrue: [
+      #(1, 2) detect: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   inArmElseHit: c =>
@@ -37,24 +34,21 @@ Value subclass: Adr0131DetectPlainValue
     c
       ifTrue: [t := 100]
       ifFalse: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) detect: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   inDoHit =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
+    #(1, 2) do: [:z |
+      #(1, 2) detect: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   inToDoHit =>
@@ -62,59 +56,52 @@ Value subclass: Adr0131DetectPlainValue
     1
       to: 2
       do: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) detect: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   inTimesHit =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
+    2 timesRepeat: [
+      #(1, 2) detect: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   inWhileHit =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) detect: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   inOnDoHit =>
     t := 0
     [
-      #(1, 2)
-        detect: [:v |
-          t := t + v
-          true
-        ]
+      #(1, 2) detect: [:v |
+        t := t + v
+        true
+      ]
     ] on: Error do: [:e | 0]
     t
 
   inEnsureHit =>
     t := 0
     [
-      #(1, 2)
-        detect: [:v |
-          t := t + v
-          true
-        ]
+      #(1, 2) detect: [:v |
+        t := t + v
+        true
+      ]
     ] ensure: [nil]
     t
 
@@ -123,69 +110,59 @@ Value subclass: Adr0131DetectPlainValue
     [Error signal: "x"]
       on: Error
       do: [:e |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) detect: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   inArmInDoHit: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              detect: [:v |
-                t := t + v
-                true
-              ]
-          ]
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2) detect: [:v |
+          t := t + v
+          true
+        ]
       ]
+    ]
     t
 
   returnInArmHit: c =>
     t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
-          detect: [:v |
-            t := t + v
-            true
-          ]
+    c ifTrue: [
+      ^#(1, 2) detect: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   assignedHit =>
     t := 0
-    r := #(1, 2)
-      detect: [:v |
-        t := t + v
-        true
-      ]
+    r := #(1, 2) detect: [:v |
+      t := t + v
+      true
+    ]
     #[r, t]
 
   topLate =>
     t := 0
-    #(1, 2)
-      detect: [:v |
-        t := t + v
-        v > 1
-      ]
+    #(1, 2) detect: [:v |
+      t := t + v
+      v > 1
+    ]
     t
 
   inArmLate: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
+    c ifTrue: [
+      #(1, 2) detect: [:v |
+        t := t + v
+        v > 1
       ]
+    ]
     t
 
   inArmElseLate: c =>
@@ -193,24 +170,21 @@ Value subclass: Adr0131DetectPlainValue
     c
       ifTrue: [t := 100]
       ifFalse: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
+        #(1, 2) detect: [:v |
+          t := t + v
+          v > 1
+        ]
       ]
     t
 
   inDoLate =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
+    #(1, 2) do: [:z |
+      #(1, 2) detect: [:v |
+        t := t + v
+        v > 1
       ]
+    ]
     t
 
   inToDoLate =>
@@ -218,59 +192,52 @@ Value subclass: Adr0131DetectPlainValue
     1
       to: 2
       do: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
+        #(1, 2) detect: [:v |
+          t := t + v
+          v > 1
+        ]
       ]
     t
 
   inTimesLate =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
+    2 timesRepeat: [
+      #(1, 2) detect: [:v |
+        t := t + v
+        v > 1
       ]
+    ]
     t
 
   inWhileLate =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) detect: [:v |
+        t := t + v
+        v > 1
       ]
+    ]
     t
 
   inOnDoLate =>
     t := 0
     [
-      #(1, 2)
-        detect: [:v |
-          t := t + v
-          v > 1
-        ]
+      #(1, 2) detect: [:v |
+        t := t + v
+        v > 1
+      ]
     ] on: Error do: [:e | 0]
     t
 
   inEnsureLate =>
     t := 0
     [
-      #(1, 2)
-        detect: [:v |
-          t := t + v
-          v > 1
-        ]
+      #(1, 2) detect: [:v |
+        t := t + v
+        v > 1
+      ]
     ] ensure: [nil]
     t
 
@@ -279,103 +246,88 @@ Value subclass: Adr0131DetectPlainValue
     [Error signal: "x"]
       on: Error
       do: [:e |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
+        #(1, 2) detect: [:v |
+          t := t + v
+          v > 1
+        ]
       ]
     t
 
   inArmInDoLate: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              detect: [:v |
-                t := t + v
-                v > 1
-              ]
-          ]
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2) detect: [:v |
+          t := t + v
+          v > 1
+        ]
       ]
+    ]
     t
 
   returnInArmLate: c =>
     t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
-          detect: [:v |
-            t := t + v
-            v > 1
-          ]
+    c ifTrue: [
+      ^#(1, 2) detect: [:v |
+        t := t + v
+        v > 1
       ]
+    ]
     t
 
   assignedLate =>
     t := 0
-    r := #(1, 2)
-      detect: [:v |
-        t := t + v
-        v > 1
-      ]
+    r := #(1, 2) detect: [:v |
+      t := t + v
+      v > 1
+    ]
     #[r, t]
 
   missTop =>
     t := 0
-    #(1, 2)
-      detect: [:v |
-        t := t + v
-        false
-      ]
+    #(1, 2) detect: [:v |
+      t := t + v
+      false
+    ]
     t
 
   missInDo =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            false
-          ]
+    #(1, 2) do: [:z |
+      #(1, 2) detect: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   missInArm: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            false
-          ]
+    c ifTrue: [
+      #(1, 2) detect: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   missInCollect =>
     t := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:z |
-        #(1, 2)
-          detect: [:v |
-            t := t + v
-            false
-          ]
+    #(1, 2) collect: [:z |
+      #(1, 2) detect: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   missCaught =>
     t := 0
     r := [
-      #(1, 2)
-        detect: [:v |
-          t := t + v
-          false
-        ]
+      #(1, 2) detect: [:v |
+        t := t + v
+        false
+      ]
     ] on: Error do: [:e | -1]
     r

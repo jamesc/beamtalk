@@ -15,8 +15,5 @@ Server subclass: TelemetryEventCollector
   received => self.received
 
   returnFromSpan =>
-    Telemetry
-      span: #(#bt4025, #actornlr)
-      metadata: #{}
-      do: [^7]
+    Telemetry span: #(#bt4025, #actornlr) metadata: #{} do: [^7]
     0

@@ -13,5 +13,4 @@ TestCase subclass: ShowCrTest
 
   testShowReturnsReceiver => self assert: (42 show: "hello") equals: 42
 
-  testShowCrAcceptsNonStringValue =>
-    self assert: ("abc" showCr: 7) equals: "abc"
+  testShowCrAcceptsNonStringValue => self assert: ("abc" showCr: 7) equals: "abc"

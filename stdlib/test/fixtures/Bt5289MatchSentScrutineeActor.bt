@@ -16,13 +16,9 @@ Actor subclass: Bt5289MatchSentScrutineeActor
 
   // The issue's repro: the `match:` is the false arm's statement.
   classify: items =>
-    items isNil ifTrue: [
-      nil
-    ] ifFalse: [
-      items first match: [_ -> items first > 0 ifTrue: [
-        self.total := items first
-      ]]
-    ]
+    items isNil
+      ifTrue: [nil]
+      ifFalse: [items first match: [_ -> items first > 0 ifTrue: [self.total := items first]]]
     self.total
 
   // The same after two guard-style returns (BT-4415 nests the rest of the
@@ -30,9 +26,7 @@ Actor subclass: Bt5289MatchSentScrutineeActor
   guarded: items =>
     items isNil ifTrue: [^#none]
     items isEmpty ifTrue: [^#empty]
-    items first match: [_ -> items first > 0 ifTrue: [
-      self.total := self.total + items first
-    ]]
+    items first match: [_ -> items first > 0 ifTrue: [self.total := self.total + items first]]
     self.total
 
   bump =>

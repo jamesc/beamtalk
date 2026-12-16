@@ -8,7 +8,6 @@ TestCase subclass: ActorDelegateTest
 
   tearDown => self.counter isNil ifFalse: [self.counter stop]
 
-  testDelegateOnNonNativeActorRaisesError =>
-    self should: [self.counter delegate] raise: #signal
+  testDelegateOnNonNativeActorRaisesError => self should: [self.counter delegate] raise: #signal
 
   testDelegateRespondsTo => self assert: (self.counter respondsTo: #delegate)

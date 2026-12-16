@@ -59,9 +59,9 @@ TestCase subclass: SelfErrorInBlockTest
 
   testActorPerformErrorReachesCaller =>
     a := Bt4208Actor spawn
-    self assert: ([
-      a perform: #error: withArguments: #("x")
-    ] on: Error do: [:e | e message]) equals: "x"
+    self
+      assert: ([a perform: #error: withArguments: #("x")] on: Error do: [:e | e message])
+      equals: "x"
     a stop
 
   testActorCastOnDo =>
@@ -75,6 +75,4 @@ TestCase subclass: SelfErrorInBlockTest
   testValueDoInsideOnDo => self assert: Bt4208Value new caughtInDo equals: "x"
 
   testValueUncaughtDoReachesCaller =>
-    self assert: ([
-      Bt4208Value new uncaughtInDo
-    ] on: Error do: [:e | e message]) equals: "x"
+    self assert: ([Bt4208Value new uncaughtInDo] on: Error do: [:e | e message]) equals: "x"

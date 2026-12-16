@@ -22,13 +22,19 @@ TestCase subclass: FileBinaryIoTest
     self should: [File readBinary: 42] raise: #type_error
 
   testWriteBinarySuccess =>
-    self assert: (File writeBinary: "target/bt-test-tmp/binary_write.dat" contents: "binary data") isOk
-    self assert: ((File readBinary: "target/bt-test-tmp/binary_write.dat") unwrap asStringUnchecked) equals: "binary data"
+    self
+      assert: (File writeBinary: "target/bt-test-tmp/binary_write.dat" contents: "binary data") isOk
+    self
+      assert: ((File readBinary: "target/bt-test-tmp/binary_write.dat") unwrap asStringUnchecked)
+      equals: "binary data"
 
   testWriteBinaryOverwrites =>
     File writeBinary: "target/bt-test-tmp/binary_overwrite.dat" contents: "first"
     File writeBinary: "target/bt-test-tmp/binary_overwrite.dat" contents: "second"
-    self assert: ((File readBinary: "target/bt-test-tmp/binary_overwrite.dat") unwrap asStringUnchecked) equals: "second"
+    self
+      assert: ((File
+        readBinary: "target/bt-test-tmp/binary_overwrite.dat") unwrap asStringUnchecked)
+      equals: "second"
 
   testWriteBinaryTypeErrorPath =>
     @expect type
@@ -36,24 +42,32 @@ TestCase subclass: FileBinaryIoTest
 
   testWriteBinaryTypeErrorContents =>
     @expect type
-    self should: [
-      File writeBinary: "target/bt-test-tmp/test.dat" contents: 42
-    ] raise: #type_error
+    self should: [File writeBinary: "target/bt-test-tmp/test.dat" contents: 42] raise: #type_error
 
   testWriteBinaryCreatesSubdirectory =>
-    self assert: (File writeBinary: "target/bt-test-tmp/bin-subdir/nested.dat" contents: "nested") isOk
-    self assert: ((File readBinary: "target/bt-test-tmp/bin-subdir/nested.dat") unwrap asStringUnchecked) equals: "nested"
+    self
+      assert: (File writeBinary: "target/bt-test-tmp/bin-subdir/nested.dat" contents: "nested") isOk
+    self
+      assert: ((File
+        readBinary: "target/bt-test-tmp/bin-subdir/nested.dat") unwrap asStringUnchecked)
+      equals: "nested"
 
   testAppendBinaryCreatesFile =>
     // Ensure the file doesn't exist first
     File delete: "target/bt-test-tmp/binary_append_new.dat"
-    self assert: (File appendBinary: "target/bt-test-tmp/binary_append_new.dat" contents: "first") isOk
-    self assert: ((File readBinary: "target/bt-test-tmp/binary_append_new.dat") unwrap asStringUnchecked) equals: "first"
+    self
+      assert: (File appendBinary: "target/bt-test-tmp/binary_append_new.dat" contents: "first") isOk
+    self
+      assert: ((File
+        readBinary: "target/bt-test-tmp/binary_append_new.dat") unwrap asStringUnchecked)
+      equals: "first"
 
   testAppendBinaryAppendsToExisting =>
     File writeBinary: "target/bt-test-tmp/binary_append.dat" contents: "hello"
     File appendBinary: "target/bt-test-tmp/binary_append.dat" contents: " world"
-    self assert: ((File readBinary: "target/bt-test-tmp/binary_append.dat") unwrap asStringUnchecked) equals: "hello world"
+    self
+      assert: ((File readBinary: "target/bt-test-tmp/binary_append.dat") unwrap asStringUnchecked)
+      equals: "hello world"
 
   testAppendBinaryTypeErrorPath =>
     @expect type
@@ -61,6 +75,4 @@ TestCase subclass: FileBinaryIoTest
 
   testAppendBinaryTypeErrorContents =>
     @expect type
-    self should: [
-      File appendBinary: "target/bt-test-tmp/test.dat" contents: 42
-    ] raise: #type_error
+    self should: [File appendBinary: "target/bt-test-tmp/test.dat" contents: 42] raise: #type_error

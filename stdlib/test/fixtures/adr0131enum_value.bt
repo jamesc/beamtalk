@@ -42,11 +42,10 @@ Value subclass: Adr0131EnumValue
   inWhileEwi =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2) eachWithIndex: [:v :k | t := t + v]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) eachWithIndex: [:v :k | t := t + v]
+    ]
     t
 
   inOnDoEwi =>
@@ -61,9 +60,7 @@ Value subclass: Adr0131EnumValue
 
   inHandlerEwi =>
     t := 0
-    [
-      Error signal: "x"
-    ] on: Error do: [:e | #(1, 2) eachWithIndex: [:v :k | t := t + v]]
+    [Error signal: "x"] on: Error do: [:e | #(1, 2) eachWithIndex: [:v :k | t := t + v]]
     t
 
   inArmInDoEwi: c =>
@@ -93,9 +90,7 @@ Value subclass: Adr0131EnumValue
 
   inArmElseEwiIndex: c =>
     t := 0
-    c ifTrue: [
-      t := 100
-    ] ifFalse: [#(1, 2) eachWithIndex: [:v :k | t := t + (v * k)]]
+    c ifTrue: [t := 100] ifFalse: [#(1, 2) eachWithIndex: [:v :k | t := t + (v * k)]]
     t
 
   inDoEwiIndex =>
@@ -116,11 +111,10 @@ Value subclass: Adr0131EnumValue
   inWhileEwiIndex =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2) eachWithIndex: [:v :k | t := t + (v * k)]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) eachWithIndex: [:v :k | t := t + (v * k)]
+    ]
     t
 
   inOnDoEwiIndex =>
@@ -135,16 +129,12 @@ Value subclass: Adr0131EnumValue
 
   inHandlerEwiIndex =>
     t := 0
-    [
-      Error signal: "x"
-    ] on: Error do: [:e | #(1, 2) eachWithIndex: [:v :k | t := t + (v * k)]]
+    [Error signal: "x"] on: Error do: [:e | #(1, 2) eachWithIndex: [:v :k | t := t + (v * k)]]
     t
 
   inArmInDoEwiIndex: c =>
     t := 0
-    #(1, 2) do: [:z |
-      c ifTrue: [#(1, 2) eachWithIndex: [:v :k | t := t + (v * k)]]
-    ]
+    #(1, 2) do: [:z | c ifTrue: [#(1, 2) eachWithIndex: [:v :k | t := t + (v * k)]]]
     t
 
   returnInArmEwiIndex: c =>
@@ -169,9 +159,7 @@ Value subclass: Adr0131EnumValue
 
   inArmElseDsb: c =>
     t := 0
-    c ifTrue: [
-      t := 100
-    ] ifFalse: [#(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]]
+    c ifTrue: [t := 100] ifFalse: [#(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]]
     t
 
   inDoDsb =>
@@ -192,18 +180,15 @@ Value subclass: Adr0131EnumValue
   inWhileDsb =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]
+    ]
     t
 
   inOnDoDsb =>
     t := 0
-    [
-      #(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]
-    ] on: Error do: [:e | 0]
+    [#(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]] on: Error do: [:e | 0]
     t
 
   inEnsureDsb =>
@@ -213,18 +198,14 @@ Value subclass: Adr0131EnumValue
 
   inHandlerDsb =>
     t := 0
-    [
-      Error signal: "x"
-    ] on: Error do: [:e |
-      #(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]
-    ]
+    [Error signal: "x"]
+      on: Error
+      do: [:e | #(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]]
     t
 
   inArmInDoDsb: c =>
     t := 0
-    #(1, 2) do: [:z |
-      c ifTrue: [#(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]]
-    ]
+    #(1, 2) do: [:z | c ifTrue: [#(1, 2) do: [:v | t := t + v] separatedBy: [t := t + 10]]]
     t
 
   returnInArmDsb: c =>
@@ -249,9 +230,7 @@ Value subclass: Adr0131EnumValue
 
   inArmElseDsbSep: c =>
     t := 0
-    c ifTrue: [
-      t := 100
-    ] ifFalse: [#(1, 2, 3) do: [:v | v] separatedBy: [t := t + 10]]
+    c ifTrue: [t := 100] ifFalse: [#(1, 2, 3) do: [:v | v] separatedBy: [t := t + 10]]
     t
 
   inDoDsbSep =>
@@ -272,11 +251,10 @@ Value subclass: Adr0131EnumValue
   inWhileDsbSep =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2, 3) do: [:v | v] separatedBy: [t := t + 10]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2, 3) do: [:v | v] separatedBy: [t := t + 10]
+    ]
     t
 
   inOnDoDsbSep =>
@@ -291,16 +269,12 @@ Value subclass: Adr0131EnumValue
 
   inHandlerDsbSep =>
     t := 0
-    [
-      Error signal: "x"
-    ] on: Error do: [:e | #(1, 2, 3) do: [:v | v] separatedBy: [t := t + 10]]
+    [Error signal: "x"] on: Error do: [:e | #(1, 2, 3) do: [:v | v] separatedBy: [t := t + 10]]
     t
 
   inArmInDoDsbSep: c =>
     t := 0
-    #(1, 2) do: [:z |
-      c ifTrue: [#(1, 2, 3) do: [:v | v] separatedBy: [t := t + 10]]
-    ]
+    #(1, 2) do: [:z | c ifTrue: [#(1, 2, 3) do: [:v | v] separatedBy: [t := t + 10]]]
     t
 
   returnInArmDsbSep: c =>

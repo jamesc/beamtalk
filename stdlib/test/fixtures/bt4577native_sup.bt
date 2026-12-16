@@ -5,5 +5,4 @@
 
 Supervisor subclass: Bt4577NativeSup
 
-  childSpecs =>
-    #((Bt4577NativeCounter supervisionSpec withArgs: #{#initial => 5}))
+  childSpecs => #((Bt4577NativeCounter supervisionSpec withArgs: #{#initial => 5}))

@@ -25,15 +25,16 @@ TestCase subclass: UuidTest
   // only failed later, inside an unrelated method.
   // Rejected at compile time, an error `@expect` cannot suppress (BT-5725);
   // the runtime guard for dynamic sends is exercised through `perform:`.
-  testBareNewIsDisabled =>
-    self should: [Uuid perform: #new] raise: #instantiation_error
+  testBareNewIsDisabled => self should: [Uuid perform: #new] raise: #instantiation_error
 
   // ===== Format validity =====
   testAsStringFormat =>
     // Canonical 8-4-4-4-12 lowercase hex form
     s := (Uuid v4) asString
     self assert: s size equals: 36
-    self assert: (s matchesRegex: "^[0-9a-f]\{8}-[0-9a-f]\{4}-[0-9a-f]\{4}-[0-9a-f]\{4}-[0-9a-f]\{12}\\z")
+    self
+      assert: (s
+        matchesRegex: "^[0-9a-f]\{8}-[0-9a-f]\{4}-[0-9a-f]\{4}-[0-9a-f]\{4}-[0-9a-f]\{12}\\z")
 
   testPrintString =>
     s := (Uuid fromString: "550e8400-e29b-41d4-a716-446655440000") unwrap printString
@@ -118,17 +119,20 @@ TestCase subclass: UuidTest
   testIsValidAgreesWithFromString =>
     // isValid: must be true exactly when fromString: succeeds.
     validCases := #("550e8400-e29b-41d4-a716-446655440000", (Uuid v4) asString, (Uuid v7) asString)
-    invalidCases := #("not-a-uuid", "", "550e8400-e29b-41d4-a716-446655440000\n", "gggggggg-gggg-gggg-gggg-gggggggggggg")
-    validCases
-      do: [:s |
-        self assert: (Uuid isValid: s)
-        self assert: (Uuid fromString: s) isOk
-      ]
-    invalidCases
-      do: [:s |
-        self deny: (Uuid isValid: s)
-        self assert: (Uuid fromString: s) isError
-      ]
+    invalidCases := #(
+      "not-a-uuid",
+      "",
+      "550e8400-e29b-41d4-a716-446655440000\n",
+      "gggggggg-gggg-gggg-gggg-gggggggggggg"
+    )
+    validCases do: [:s |
+      self assert: (Uuid isValid: s)
+      self assert: (Uuid fromString: s) isOk
+    ]
+    invalidCases do: [:s |
+      self deny: (Uuid isValid: s)
+      self assert: (Uuid fromString: s) isError
+    ]
 
   // ===== RFC 9562 conformance of generated values =====
   testV4HasConformantVariantBits =>

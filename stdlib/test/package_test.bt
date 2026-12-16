@@ -26,9 +26,7 @@ TestCase subclass: PackageTest
 
   testNamedNotFound =>
     // Package named: with unknown name raises a package_not_found error
-    self should: [
-      Package named: "nonexistent_package_xyz_99"
-    ] raise: #package_not_found
+    self should: [Package named: "nonexistent_package_xyz_99"] raise: #package_not_found
 
   testClassesStdlib =>
     // Package classes: returns the class names in the package

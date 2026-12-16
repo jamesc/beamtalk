@@ -26,11 +26,10 @@ Actor subclass: ActorCollectCounter
 
   // collect: with field assignment in block — direct field mutation
   doubleAllWithFieldMutation: items =>
-    items
-      collect: [:item |
-        self.count := self.count + 1
-        item * 2
-      ]
+    items collect: [:item |
+      self.count := self.count + 1
+      item * 2
+    ]
 
   // collect: as last expression (no ^) — uses last-expression handler.
   // Self-sends in blocks are safe (BT-953 lint removed).
@@ -81,11 +80,10 @@ Actor subclass: ActorCollectCounter
     localCount := 0
     (flag
       ifTrue: [
-        result := items
-          collect: [:item |
-            localCount := localCount + 1
-            item * 2
-          ]
+        result := items collect: [:item |
+          localCount := localCount + 1
+          item * 2
+        ]
         result
       ]
       ifFalse: [nil])

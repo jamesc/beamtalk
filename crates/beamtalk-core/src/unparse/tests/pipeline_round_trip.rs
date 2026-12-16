@@ -207,28 +207,31 @@ fn a_stage_spanning_lines_breaks_the_pipeline() {
 
 #[test]
 fn a_broken_keyword_stage_keeps_its_first_keyword_after_the_pipe() {
-    // Three keywords always break; the first stays on the `|>` line and the
-    // rest align under it.
+    // A keyword stage that does not fit breaks one keyword per line; the
+    // first stays on the `|>` line and the rest align under it.
+    let source = "x |> at: aVeryLongIndexExpressionHere put: anotherVeryLongValueExpression ifAbsent: [aDefaultValueThatIsLong]\n";
     assert_eq!(
-        format_source("x |> at: 1 put: 2 ifAbsent: [0]\n")
-            .ok()
-            .as_deref(),
-        Some("x\n  |> at: 1\n     put: 2\n     ifAbsent: [0]\n")
+        format_source(source).ok().as_deref(),
+        Some(
+            "x\n  |> at: aVeryLongIndexExpressionHere\n     put: anotherVeryLongValueExpression\n     ifAbsent: [aDefaultValueThatIsLong]\n"
+        )
     );
+    // The same stage with short arguments stays on one line.
+    assert_identity("x |> at: 1 put: 2 ifAbsent: [0]\n");
 }
 
 #[test]
 fn the_break_decision_counts_the_column_the_pipeline_starts_at() {
-    // 78 columns at the top level fit; indented under a method they do not.
+    // 97 columns at the top level fit; indented under a method they do not.
     let stage = "|> inject: 0 into: [:sum :each | sum + each]";
-    let flat = format!("allOrders select: [:o | o isPaid] {stage}");
-    assert_eq!(flat.len(), 78);
+    let flat = format!("allOrdersFromTheLastQuarters select: [:o | o isPaid] {stage}");
+    assert_eq!(flat.len(), 97);
     assert_identity(&format!("{flat}\n"));
     let method = format!("Object subclass: A\n\n  m: allOrders => {flat}\n");
     assert_eq!(
         format_source(&method).ok(),
         Some(format!(
-            "Object subclass: A\n\n  m: allOrders =>\n    allOrders select: [:o | o isPaid]\n      {stage}\n"
+            "Object subclass: A\n\n  m: allOrders =>\n    allOrdersFromTheLastQuarters select: [:o | o isPaid]\n      {stage}\n"
         ))
     );
 }

@@ -45,17 +45,13 @@ TestCase subclass: ListPatternTest
       _ -> nil
     ]
 
-  testEmptyListMatchesEmptyPattern =>
-    self assert: (self shape: #()) equals: #empty
+  testEmptyListMatchesEmptyPattern => self assert: (self shape: #()) equals: #empty
 
-  testSingleElementMatchesExactlyOne =>
-    self assert: (self shape: #(7)) equals: {#one, 7}
+  testSingleElementMatchesExactlyOne => self assert: (self shape: #(7)) equals: {#one, 7}
 
-  testFixedLengthPatternIsExact =>
-    self assert: (self shape: #(1, 2)) equals: {#two, 1, 2}
+  testFixedLengthPatternIsExact => self assert: (self shape: #(1, 2)) equals: {#two, 1, 2}
 
-  testConsBindsHeadsAndTail =>
-    self assert: (self shape: #(1, 2, 3, 4)) equals: {#more, 3, #(3, 4)}
+  testConsBindsHeadsAndTail => self assert: (self shape: #(1, 2, 3, 4)) equals: {#more, 3, #(3, 4)}
 
   testConsTailMayBeEmpty =>
     f := [:xs |

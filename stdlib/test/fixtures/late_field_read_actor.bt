@@ -39,9 +39,8 @@ typed Actor subclass: LateFieldReadActor
   // iteration; the write now goes through the cell.
   pumpAndSetProc: limit :: Integer -> Integer =>
     i := 0
-    [i < limit]
-      whileTrue: [
-        self.proc := i
-        i := i + 1
-      ]
+    [i < limit] whileTrue: [
+      self.proc := i
+      i := i + 1
+    ]
     self.proc

@@ -34,12 +34,11 @@ Actor subclass: Adr0131LoopBodyProducerActor
   collectInWhile =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        @expect discarded_update
-        #(1, 2) collect: [:x | t := t + x]
-        i := i + 1
-      ]
+    [i < 2] whileTrue: [
+      @expect discarded_update
+      #(1, 2) collect: [:x | t := t + x]
+      i := i + 1
+    ]
     t
 
   timesInTimes =>
@@ -50,11 +49,10 @@ Actor subclass: Adr0131LoopBodyProducerActor
   toDoInCollect =>
     t := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:x |
-        1 to: 2 do: [:k | t := t + x]
-        x
-      ]
+    #(1, 2) collect: [:x |
+      1 to: 2 do: [:k | t := t + x]
+      x
+    ]
     t
 
   assignCollectInToDo =>
@@ -69,15 +67,14 @@ Actor subclass: Adr0131LoopBodyProducerActor
 
   injectInDo =>
     t := 0
-    #(1, 2)
-      do: [:i |
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-      ]
+    #(1, 2) do: [:i |
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+    ]
     t
 
   twoLocals =>
@@ -86,43 +83,38 @@ Actor subclass: Adr0131LoopBodyProducerActor
     1
       to: 2
       do: [:i |
-        #(1, 2)
-          do: [:j |
-            t := t + j
-            u := u + i
-          ]
+        #(1, 2) do: [:j |
+          t := t + j
+          u := u + i
+        ]
       ]
     #[t, u]
 
   localInOuterOnly =>
     t := 0
-    #(1, 2)
-      do: [:i |
-        w := 0
-        #(1, 2) do: [:j | w := w + j]
-        t := t + w
-      ]
+    #(1, 2) do: [:i |
+      w := 0
+      #(1, 2) do: [:j | w := w + j]
+      t := t + w
+    ]
     t
 
   readAfterInner =>
     t := 0
-    #(1, 2)
-      do: [:i |
-        #(1, 2) do: [:j | t := t + j]
-        t := t * 2
-      ]
+    #(1, 2) do: [:i |
+      #(1, 2) do: [:j | t := t + j]
+      t := t * 2
+    ]
     t
 
   selectInDo =>
     t := 0
-    #(1, 2)
-      do: [:i |
-        #(1, 2, 3)
-          select: [:x |
-            t := t + 1
-            x > 1
-          ]
+    #(1, 2) do: [:i |
+      #(1, 2, 3) select: [:x |
+        t := t + 1
+        x > 1
       ]
+    ]
     t
 
   threeDeep =>
@@ -133,16 +125,14 @@ Actor subclass: Adr0131LoopBodyProducerActor
   whileInWhile =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        j := 0
-        [j < 3]
-          whileTrue: [
-            t := t + 1
-            j := j + 1
-          ]
-        i := i + 1
+    [i < 2] whileTrue: [
+      j := 0
+      [j < 3] whileTrue: [
+        t := t + 1
+        j := j + 1
       ]
+      i := i + 1
+    ]
     t
 
   collectLastIsLoop =>
@@ -156,25 +146,22 @@ Actor subclass: Adr0131LoopBodyProducerActor
       inject: 0
       into: [:a :x |
         s := 0
-        [s < x]
-          whileTrue: [
-            s := s + 1
-            t := t + 1
-          ]
+        [s < x] whileTrue: [
+          s := s + 1
+          t := t + 1
+        ]
         a
       ]
     t
 
   selectLastInDo =>
     t := 0
-    #(1, 2)
-      do: [:i |
-        #(1, 2, 3)
-          select: [:x |
-            t := t + x
-            x > 1
-          ]
+    #(1, 2) do: [:i |
+      #(1, 2, 3) select: [:x |
+        t := t + x
+        x > 1
       ]
+    ]
     t
 
   threadedAndLocal =>
@@ -185,40 +172,36 @@ Actor subclass: Adr0131LoopBodyProducerActor
       do: [:i |
         w := 0
         @expect discarded_update
-        #(1, 2)
-          collect: [:x |
-            w := w + x
-            t := t + x
-          ]
+        #(1, 2) collect: [:x |
+          w := w + x
+          t := t + x
+        ]
         u := u + w
       ]
     #[t, u]
 
   nlrOutOfInner =>
     t := 0
-    #(1, 2)
-      do: [:i |
-        #(1, 2)
-          collect: [:x |
-            t := t + 1
-            i == 2 ifTrue: [^t]
-            x
-          ]
+    #(1, 2) do: [:i |
+      #(1, 2) collect: [:x |
+        t := t + 1
+        i == 2 ifTrue: [^t]
+        x
       ]
+    ]
     t
 
   assignInjectInTimes =>
     t := 0
-    2
-      timesRepeat: [
-        r := #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-        t := t + r
-      ]
+    2 timesRepeat: [
+      r := #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+      t := t + r
+    ]
     t
 
   assignInjectInToDo =>
@@ -239,11 +222,10 @@ Actor subclass: Adr0131LoopBodyProducerActor
   doInWhile =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        #(1, 2) do: [:j | t := t + j]
-        i := i + 1
-      ]
+    [i < 2] whileTrue: [
+      #(1, 2) do: [:j | t := t + j]
+      i := i + 1
+    ]
     t
 
   doInCollectLast =>
@@ -280,11 +262,10 @@ Actor subclass: Adr0131LoopBodyProducerActor
     1
       to: 2
       do: [:i |
-        #(1, 2)
-          do: [:j |
-            t := t + j
-            self plain
-          ]
+        #(1, 2) do: [:j |
+          t := t + j
+          self plain
+        ]
       ]
     t
 
@@ -307,39 +288,36 @@ Actor subclass: Adr0131LoopBodyProducerActor
   // (both answered 24 in a probe).
   foldInLetrecInFold =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:i |
-            r := #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                a + x
-              ]
-            t := t + r
-          ]
-      ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:i |
+          r := #(1, 2)
+            inject: 0
+            into: [:a :x |
+              t := t + x
+              a + x
+            ]
+          t := t + r
+        ]
+    ]
     t
 
   foldInLetrecInCollect =>
     t := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2
-          timesRepeat: [
-            r := #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                a + x
-              ]
-            t := t + r
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [
+        r := #(1, 2)
+          inject: 0
+          into: [:a :x |
+            t := t + x
+            a + x
           ]
-        k
+        t := t + r
       ]
+      k
+    ]
     t
 
   // BT-3796 review (the `state_chain` branch of the producer lowering): a
@@ -349,49 +327,46 @@ Actor subclass: Adr0131LoopBodyProducerActor
   stateChainFieldWrite =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + 1
-            self.n := self.n + 1
-            a
-          ]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + 1
+          self.n := self.n + 1
+          a
+        ]
+    ]
     #[t, self.n]
 
   stateChainSelfSend =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + 1
-            self plain
-            a
-          ]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + 1
+          self plain
+          a
+        ]
+    ]
     #[t, self.n]
 
   stateChainSelfSendWritesField =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + 1
-            self bump
-            a
-          ]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + 1
+          self bump
+          a
+        ]
+    ]
     #[t, self.n]
 
   stateChainToDoOperand =>
@@ -400,26 +375,27 @@ Actor subclass: Adr0131LoopBodyProducerActor
     1
       to: 2
       do: [:i |
-        r := #[#(1, 2)
-          do: [:x |
+        r := #[
+          #(1, 2) do: [:x |
             t := t + 1
             self.n := self.n + 1
-          ], t]
+          ],
+          t
+        ]
       ]
     #[t, self.n, r]
 
   stateChainTimesAssigned =>
     t := 0
     r := 0
-    2
-      timesRepeat: [
-        r := 1
-          to: 2
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
-      ]
+    2 timesRepeat: [
+      r := 1
+        to: 2
+        do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
+    ]
     #[t, self.n, r]
 
   // The test-package-compiler `letrec_stateacc_fallbacks` shape: a `do:` over
@@ -427,30 +403,26 @@ Actor subclass: Adr0131LoopBodyProducerActor
   stateChainDoOverParameter: coll =>
     x := 0
     count := 0
-    [x < 3]
-      whileTrue: [
-        coll
-          do: [:each |
-            self.n := self.n + each
-            count := count + 1
-          ]
-        x := x + 1
+    [x < 3] whileTrue: [
+      coll do: [:each |
+        self.n := self.n + each
+        count := count + 1
       ]
+      x := x + 1
+    ]
     #[count, self.n]
 
   stateChainDirect =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        t := t + 0
-        #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      t := t + 0
+      #(1, 2) do: [:x |
+        t := t + x
+        self.n := self.n + 1
       ]
+    ]
     #[t, self.n]
 
   plain => 0
@@ -469,22 +441,20 @@ Actor subclass: Adr0131LoopBodyProducerActor
   armLoopInFoldAssigned =>
     t := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        k > 0
-          ifTrue: [
-            1
-              to: 2
-              do: [:i |
-                r := #(1, 2)
-                  inject: 0
-                  into: [:a :x |
-                    t := t + x
-                    a + x
-                  ]
+    #(1, 2) do: [:k |
+      k > 0 ifTrue: [
+        1
+          to: 2
+          do: [:i |
+            r := #(1, 2)
+              inject: 0
+              into: [:a :x |
+                t := t + x
+                a + x
               ]
           ]
       ]
+    ]
     #[t, r]
 
   whileInArmInToDo =>

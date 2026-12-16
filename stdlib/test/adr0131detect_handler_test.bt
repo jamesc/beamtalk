@@ -11,7 +11,11 @@
 TestCase subclass: Adr0131DetectHandlerTest
 
   answersOf: selector =>
-    #[Adr0131DetectHandlerClass perform: selector, (Adr0131DetectHandlerValue new) perform: selector, (Adr0131DetectHandlerActor spawn) perform: selector]
+    #[
+      Adr0131DetectHandlerClass perform: selector,
+      (Adr0131DetectHandlerValue new) perform: selector,
+      (Adr0131DetectHandlerActor spawn) perform: selector
+    ]
 
   assertAll: selector equal: expected =>
     self assert: (self answersOf: selector) equals: #[expected, expected, expected]
@@ -26,8 +30,7 @@ TestCase subclass: Adr0131DetectHandlerTest
 
   testHandlerOtherLocal => self assertAll: #handlerOtherLocal equal: #[0, 2, 10]
 
-  testHandlerOtherLocalFound =>
-    self assertAll: #handlerOtherLocalFound equal: #[2, 2, 0]
+  testHandlerOtherLocalFound => self assertAll: #handlerOtherLocalFound equal: #[2, 2, 0]
 
   testHandlerTwoLocals => self assertAll: #handlerTwoLocals equal: #[0, 1, 2]
 

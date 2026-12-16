@@ -40,9 +40,7 @@ TestCase subclass: CountedLoopTimesRepeatReceiverTest
     self assertSameError: [self pureRepeat: 3.5] as: [self writingRepeat: 3.5]
 
   testWritingStringReceiverPathsAgree =>
-    self assertSameError: [
-      self pureRepeat: "abc"
-    ] as: [self writingRepeat: "abc"]
+    self assertSameError: [self pureRepeat: "abc"] as: [self writingRepeat: "abc"]
 
   testErrorNamesTheSelector =>
     e := self errorOf: [self writingRepeat: nil]
@@ -52,12 +50,8 @@ TestCase subclass: CountedLoopTimesRepeatReceiverTest
     self assert: (self pureRepeat: Bt5190CustomTimesRepeat new) equals: #custom
 
   testWritingOnUserMethodRefuses =>
-    self should: [
-      self writingRepeat: Bt5190CustomTimesRepeat new
-    ] raise: #stateful_block_dispatch
+    self should: [self writingRepeat: Bt5190CustomTimesRepeat new] raise: #stateful_block_dispatch
 
-  testWritingIntegerReceiverStillRuns =>
-    self assert: (self writingRepeat: 4) equals: 4
+  testWritingIntegerReceiverStillRuns => self assert: (self writingRepeat: 4) equals: 4
 
-  testWritingZeroReceiverRunsNever =>
-    self assert: (self writingRepeat: 0) equals: 0
+  testWritingZeroReceiverRunsNever => self assert: (self writingRepeat: 0) equals: 0

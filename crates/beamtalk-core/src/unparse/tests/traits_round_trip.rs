@@ -32,13 +32,12 @@ fn protocol_required_and_provided_mixed_round_trip() {
 }
 
 #[test]
-fn protocol_provided_method_keyword_selector_multiline_body_round_trip() {
+fn protocol_provided_method_keyword_selector_body_joins_the_header_when_it_fits_round_trip() {
     let source = concat!(
         "Protocol define: Comparable\n",
         "  < other :: Self -> Boolean\n",
         "\n",
-        "  between: min :: Self and: max :: Self -> Boolean =>\n",
-        "    (self >= min) and: [self <= max]\n",
+        "  between: min :: Self and: max :: Self -> Boolean => (self >= min) and: [self <= max]\n",
     );
     assert_identity(source);
 }

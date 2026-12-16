@@ -67,24 +67,19 @@ TestCase subclass: SupervisionNodeTest
       node: nil
 
   // === Accessors return the stored field values ===
-  testKindAccessor =>
-    self assert: self dbSupervisorNode kind equals: #beamtalkSupervisor
+  testKindAccessor => self assert: self dbSupervisorNode kind equals: #beamtalkSupervisor
 
-  testRegisteredNameAccessor =>
-    self assert: self dbSupervisorNode registeredName equals: #db
+  testRegisteredNameAccessor => self assert: self dbSupervisorNode registeredName equals: #db
 
-  testChildCountAccessor =>
-    self assert: self dbSupervisorNode childCount equals: 3
+  testChildCountAccessor => self assert: self dbSupervisorNode childCount equals: 3
 
   testBehaviourClassAccessor =>
     self assert: self beamtalkActorWithCounterNode behaviourClass equals: Counter
 
-  testPidAccessorNilForRestarting =>
-    self assert: self restartingNode pid equals: nil
+  testPidAccessorNilForRestarting => self assert: self restartingNode pid equals: nil
 
   // === Accessor values ===
-  testKindOtpProcess =>
-    self assert: self otpProcessNode kind equals: #otpProcess
+  testKindOtpProcess => self assert: self otpProcessNode kind equals: #otpProcess
 
   testChildCountZero => self assert: self otpProcessNode childCount equals: 0
 
@@ -102,25 +97,22 @@ TestCase subclass: SupervisionNodeTest
       node: nil
     self assert: node isSupervisor equals: true
 
-  testIsSupervisorFalseForActor =>
-    self assert: self beamtalkActorNode isSupervisor equals: false
+  testIsSupervisorFalseForActor => self assert: self beamtalkActorNode isSupervisor equals: false
 
   // === isBeamtalk: true only for the #beamtalk* kinds ===
-  testIsBeamtalkActor =>
-    self assert: self beamtalkActorNode isBeamtalk equals: true
+  testIsBeamtalkActor => self assert: self beamtalkActorNode isBeamtalk equals: true
 
-  testIsBeamtalkSupervisor =>
-    self assert: self beamtalkSupervisorNode isBeamtalk equals: true
+  testIsBeamtalkSupervisor => self assert: self beamtalkSupervisorNode isBeamtalk equals: true
 
-  testIsBeamtalkFalseForForeign =>
-    self assert: self otpProcessNode isBeamtalk equals: false
+  testIsBeamtalkFalseForForeign => self assert: self otpProcessNode isBeamtalk equals: false
 
-  testIsBeamtalkFalseForRestarting =>
-    self assert: self restartingNode isBeamtalk equals: false
+  testIsBeamtalkFalseForRestarting => self assert: self restartingNode isBeamtalk equals: false
 
   // === printString shape ===
   testPrintStringActorFormat =>
-    self assert: self beamtalkActorWithCounterNode printString equals: "#SupervisionNode<#beamtalkActor Counter restarting>"
+    self
+      assert: self beamtalkActorWithCounterNode printString
+      equals: "#SupervisionNode<#beamtalkActor Counter restarting>"
 
   testPrintStringSupervisorShowsChildCount =>
     node := SupervisionNode
@@ -130,7 +122,9 @@ TestCase subclass: SupervisionNodeTest
       behaviourClass: nil
       childCount: 3
       node: nil
-    self assert: node printString equals: "#SupervisionNode<#beamtalkSupervisor appSup restarting children: 3>"
+    self
+      assert: node printString
+      equals: "#SupervisionNode<#beamtalkSupervisor appSup restarting children: 3>"
 
   testPrintStringRestartingShowsRestarting =>
     self assert: self restartingNode printString equals: "#SupervisionNode<#restarting restarting>"
