@@ -245,8 +245,9 @@ fn comment_trivia(trivia: &Trivia) -> Option<(&'static str, &str)> {
 }
 
 /// Every comment in `source` in source order, as the 1-based line it starts
-/// on and its [`normalise_comment`] form (the same form
-/// [`comment_multiset`] counts).
+/// on and its [`normalise_comment`] form. [`comment_multiset_by_word`] counts
+/// a `///` line as its words, so a missing `///` word has no entry here and
+/// [`locate_missing`] reports no line for it.
 ///
 /// The lexer's trivia carry no spans, so each comment is found by its text in
 /// the layout around its token: leading trivia lie between the previous

@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Doc-comment reflow for the `next` layout (BT-6345).
+//! Doc-comment reflow (BT-6345).
 //!
 //! A `///` paragraph is re-filled only when one of its lines is over the
 //! limit (the clang-format `ReflowComments` model): a paragraph that fits
@@ -13,6 +13,9 @@
 //!   their contents, `// =>` example and expected-output lines, `@expect`
 //!   directives, `<!-- btskip: ... -->` markers (the doc-test runner reads
 //!   them), table rows (`|`) and headings (`#`).
+//! - A line that starts `unchecked(param):` begins a paragraph of its own: the
+//!   argument-guard lint (`lint-unchecked-params.py`) reads the reason from
+//!   the start of a line.
 //! - A **list item** (`-`, `*`, `1.`) is filled on its own, its continuation
 //!   lines hanging under the item text.
 //! - Lines break only at spaces, never inside a backtick span; a word or span
@@ -31,6 +34,19 @@ fn is_never_touched(line: &str, in_fence: bool) -> bool {
         || trimmed.starts_with("<!--")
         || trimmed.starts_with('|')
         || trimmed.starts_with('#')
+}
+
+/// Whether `text` starts with `unchecked(<param>):`, the line that gives the
+/// reason for an `@unchecked(param)` opt-out (ADR 0160 section 9).
+fn starts_unchecked_reason(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("unchecked(") else {
+        return false;
+    };
+    let name_len = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .count();
+    name_len > 0 && rest[name_len..].starts_with("):")
 }
 
 fn is_fence(trimmed: &str) -> bool {
@@ -97,7 +113,7 @@ fn would_start_syntax(word: &str) -> bool {
         || (word.len() > 1
             && word.ends_with('.')
             && word[..word.len() - 1].chars().all(|c| c.is_ascii_digit()));
-    list_marker || is_never_touched(word, false)
+    list_marker || starts_unchecked_reason(word) || is_never_touched(word, false)
 }
 
 /// Fills `words` greedily into lines of at most `width` columns, the first
@@ -166,6 +182,7 @@ pub(super) fn reflow(lines: &[&str], width: usize) -> Vec<String> {
             if next_trimmed.is_empty()
                 || is_never_touched(next, false)
                 || list_marker_width(next_trimmed).is_some()
+                || starts_unchecked_reason(next_trimmed)
             {
                 break;
             }
@@ -215,6 +232,23 @@ mod tests {
     fn run(text: &str, width: usize) -> String {
         let lines: Vec<&str> = text.lines().collect();
         reflow(&lines, width).join("\n")
+    }
+
+    #[test]
+    fn an_unchecked_reason_starts_its_own_paragraph() {
+        let text = "The start must be an Integer: only `Integer` defines `to:do:`, which is long.\nunchecked(end): the declared type is narrower than the contract.";
+        assert_eq!(
+            run(text, 40),
+            "The start must be an Integer: only\n`Integer` defines `to:do:`, which is\nlong.\nunchecked(end): the declared type is\nnarrower than the contract."
+        );
+        // A second pass changes nothing.
+        assert_eq!(run(&run(text, 40), 40), run(text, 40));
+    }
+
+    #[test]
+    fn a_wrap_never_starts_a_line_with_an_unchecked_reason() {
+        let text = "aaaa bbbb cccc unchecked(x): dddd";
+        assert_eq!(run(text, 16), "aaaa bbbb cccc unchecked(x):\ndddd");
     }
 
     #[test]
