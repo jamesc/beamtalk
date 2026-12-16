@@ -674,7 +674,17 @@ fn fits_deque(
                     in_continuation,
                 ));
             }
-            Document::Group(inner) => local.push((Mode::Flat, inner, in_continuation)),
+            // A group after the text being measured will take its own layout:
+            // flat if it fits, else broken at its first break. The measure
+            // ends at that first break, since the line can end there.
+            Document::Group(inner) => {
+                let group_mode = if in_continuation {
+                    Mode::Break
+                } else {
+                    Mode::Flat
+                };
+                local.push((group_mode, inner, in_continuation));
+            }
             // A choice by fit inside what is being measured is measured in its
             // `yes` form, flat. One that follows it decides for itself at print
             // time and may start a new line, so it ends the measure like a
@@ -1121,6 +1131,25 @@ mod fits_tests {
             ),
         ]);
         assert_eq!(doc.to_pretty_string_width(6), "ab cd\n  long");
+    }
+
+    #[test]
+    fn a_group_after_a_group_ends_the_first_groups_measure_at_its_first_break() {
+        // `ab cd` fits in 6 columns. The group after it is 30 wide flat, but
+        // it will break at its own break, so it does not push the first one
+        // onto separate lines.
+        let doc = concat([
+            group(concat([s("ab"), break_("", " "), s("cd")])),
+            group(concat([
+                s(" "),
+                break_("", ""),
+                s("123456789012345678901234567890"),
+            ])),
+        ]);
+        assert_eq!(
+            doc.to_pretty_string_width(6),
+            "ab cd\n123456789012345678901234567890"
+        );
     }
 
     #[test]
