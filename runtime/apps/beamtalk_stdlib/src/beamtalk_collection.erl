@@ -71,14 +71,17 @@ listWithAll(Elements) ->
 
 -doc """
 `List class>>new:`: always answers a List (BT-6382). A List is answered as is; an
-`Array`, `Interval`, `Set` or any other collection is converted with `to_list/1`
-(what `asList` answers). The error for a non-collection names `new:`, the selector
+`Array`, `Interval`, `Set` or any other collection is sent `asList`, so a class's
+own `asList` (`Interval`'s native expansion, `Set`'s stored list) decides the answer. The error for a non-collection names `new:`, the selector
 the user called. A separate function, not a forward to `withAll:`, so `new:`
 keeps the plain FFI-forward shape that lets it run in the caller.
 """.
 -spec listNew(term()) -> term().
 listNew(Elements) ->
-    to_list(require_collection('new:', elements, Elements)).
+    case require_collection('new:', elements, Elements) of
+        List when is_list(List) -> List;
+        Collection -> beamtalk_primitive:send(Collection, 'asList', [])
+    end.
 
 -doc """
 Fold a block over the collection with an accumulator.

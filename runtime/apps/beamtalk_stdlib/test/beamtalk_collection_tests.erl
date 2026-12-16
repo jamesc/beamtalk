@@ -408,8 +408,12 @@ list_with_all_answers_a_list_as_is_test() ->
 
 %% BT-6382: `new:` answers a List for every collection kind.
 list_new_converts_any_collection_to_a_list_test() ->
-    ?assertEqual([1, 2], beamtalk_collection:listNew([1, 2])),
-    ?assertEqual([1, 2, 3], beamtalk_collection:listNew(beamtalk_primitive:send(1, 'to:', [3]))).
+    Interval = beamtalk_primitive:send(1, 'to:', [3]),
+    ?assertEqual([1, 2, 3], beamtalk_collection:listNew(Interval)),
+    Array = beamtalk_array:from_list([4, 5]),
+    ?assertEqual([4, 5], beamtalk_collection:listNew(Array)),
+    Set = beamtalk_set:from_list([7]),
+    ?assertEqual([7], beamtalk_collection:listNew(Set)).
 
 list_factories_reject_a_non_collection_naming_the_selector_test_() ->
     [

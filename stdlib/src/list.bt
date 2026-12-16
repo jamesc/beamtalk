@@ -35,7 +35,7 @@ sealed typed Collection(E) subclass: List(E)
   class withAll: list :: List(E) -> List(E) @unchecked(list) => @primitive
 
   /// Create a List from a collection: always answers a List (BT-6382). A List is answered as
-  /// is; an Array, Set, Interval or any other collection is converted as `asList` does.
+  /// is; an Array, Set, Interval or any other collection is sent `asList`.
   ///
   /// ## Examples
   /// ```beamtalk

@@ -459,9 +459,7 @@ UTF-8 into the result. Use `asString` on such elements first.
 join(List) when is_list(List) ->
     %% One wording for both `withAll:` failures: a bad argument and a bad element
     %% both name `String class`, the receiver of the call (BT-6382).
-    beamtalk_primitive:string_from_binary(
-        iolist_to_binary([join_element('String class', E, 'withAll:') || E <- List])
-    );
+    join('String class', List, 'withAll:');
 join({beamtalk_string, _}) ->
     raise_withall_not_a_list();
 join(Bin) when is_binary(Bin) ->
@@ -489,12 +487,21 @@ strict-join implementation, precise attribution per caller.
 """.
 -spec join(term(), atom()) -> t().
 join(List, Selector) when is_list(List) ->
-    beamtalk_primitive:string_from_binary(
-        iolist_to_binary([join_element(E, Selector) || E <- List])
-    );
+    join('String', List, Selector);
 join(_, Selector) ->
     beamtalk_error:raise_type_error(
         'String', Selector, <<"Expected a List of Strings">>
+    ).
+
+-doc """
+The one strict join: every element must be a `String`, and an element error
+names `Class` (`'String class'` for `String class>>withAll:`, `'String'` for
+the `List join` callers) and `Selector` (BT-6382).
+""".
+-spec join(atom(), [term()], atom()) -> t().
+join(Class, List, Selector) ->
+    beamtalk_primitive:string_from_binary(
+        iolist_to_binary([join_element(Class, E, Selector) || E <- List])
     ).
 
 -doc "Iterate over graphemes, applying block to each. Returns nil.".
