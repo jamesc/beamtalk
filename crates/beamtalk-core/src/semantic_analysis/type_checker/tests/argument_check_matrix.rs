@@ -455,7 +455,7 @@ fn matrix_binary_builtin_receiver_known_incompatible_no_duplicate() {
 // `classify_union_members` (unlike `check_argument_types`'s Union arm, which
 // has no such shortcut), so an `Object`-typed param here would never
 // exercise the union-classification logic at all — every member is
-// trivially "compatible" with `Object` without a single `is_type_compatible`
+// trivially "compatible" with `Object` without a single `assignable`
 // call. A `Number`-typed param with an `Integer | Float` union routes
 // through the real classification path (both members share `Number` as a
 // direct superclass, per `generated_builtins.rs`), so this cell actually

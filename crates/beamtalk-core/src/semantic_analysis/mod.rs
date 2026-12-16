@@ -1037,7 +1037,7 @@ fn inject_cross_file_classes(
     // class entry (`register_protocol_classes`) and hands those along
     // with the real cross-file classes, so a protocol defined in another file
     // would reach the hierarchy as a plain class. `has_class` then defeats
-    // `is_type_compatible`'s "unknown type → compatible" escape hatch and the
+    // `assignable`'s "unknown type → compatible" escape hatch and the
     // nominal walk flags a false "declares return type P, but body returns C"
     // / "expects P, got C" for a class that structurally conforms. `beamtalk
     // build` never has such entries — protocols live only in the registry —

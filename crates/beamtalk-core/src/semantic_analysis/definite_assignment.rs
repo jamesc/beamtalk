@@ -45,7 +45,7 @@
 //! set-operator machinery ([`inferred_admits_nil`], shared with
 //! [`is_nilable_inferred`]), but answers the leaves differently: a `Known`
 //! class admits when it is the nil class, a superclass of it (`Object`,
-//! `ProtoObject` — the nominal chain `is_assignable_to` walks to accept
+//! `ProtoObject` — the nominal chain `assignable` walks to accept
 //! `nil` into an `:: Object` slot), or a protocol `nil` provably satisfies;
 //! `Dynamic` admits (it accepts every value unchecked); `Meta`/`Never`
 //! admit nothing. The two readings differ deliberately: Part A's narrow
@@ -269,7 +269,7 @@ fn admits_nil_known_class(
         return true;
     }
     // `nil`'s nominal supertypes (`Object`, `ProtoObject`): the same chain
-    // `is_assignable_to`/`is_type_compatible` walk to accept `nil` into an
+    // `assignable` walks to accept `nil` into an
     // `:: Object` slot.
     if hierarchy.is_subclass_of(WellKnownClass::UndefinedObject.as_str(), class_name) {
         return true;

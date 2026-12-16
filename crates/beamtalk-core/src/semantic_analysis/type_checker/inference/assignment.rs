@@ -99,7 +99,7 @@ impl TypeChecker {
     ///
     /// Class objects — the whole RHS or members of a union RHS — never take
     /// part in that name comparison (BT-4445): each is judged by
-    /// [`Self::metatype_assignable_to`] alone, since a protocol literal
+    /// `metatype_assignable` alone, since a protocol literal
     /// (`Meta{P}`) and a protocol metatype (`ProtocolMeta{P}`) share the
     /// spelling `P class`, and the name check accepts any `X class` it cannot
     /// find in the hierarchy.
@@ -108,7 +108,7 @@ impl TypeChecker {
     /// ([`InferredType::TypeVar`]: `E`, `T`). Inside a method body a
     /// method-local or class-level type variable is an opaque placeholder
     /// with no binding (BT-4210), so it is symbolic and compatible with
-    /// anything; `type_args_compatible` (validation/) treats generic type
+    /// anything; `assignable` (validation/) treats generic type
     /// args with the same predicate.
     pub(in crate::semantic_analysis::type_checker) fn detect_assignment_type_mismatch(
         inferred_ty: &InferredType,
@@ -481,11 +481,11 @@ impl TypeChecker {
     /// type) fits some member of `declared`, judging a protocol-typed part by
     /// structural conformance ([`ProtocolRegistry::check_conformance`], the
     /// rule protocol-typed method arguments use, open-world gate included)
-    /// rather than by the superclass chain [`Self::is_assignable_to`] walks.
+    /// rather than by the superclass chain `assignable` walks.
     /// A declared intersection (`P1 & P2`) needs every part; a value
     /// intersection fits when any of its parts does; a value typed as a
     /// protocol fits a declared protocol it subsumes. Every other part is
-    /// [`Self::is_assignable_to`], so this only ever accepts more than the
+    /// `assignable`, so this only ever accepts more than the
     /// nominal rule where a protocol is involved. `false` without a registry.
     fn members_conform_structurally(
         values: &[InferredType],
@@ -528,8 +528,8 @@ impl TypeChecker {
 
     /// One value member against one declared member of
     /// [`Self::members_conform_structurally`]. `union`: the declared member
-    /// is one of several, where [`Self::is_assignable_to`] judges a
-    /// non-protocol member by [`Self::is_type_compatible`] (unknown classes
+    /// is one of several, where the lenient rule judges a
+    /// non-protocol member (`assignable` in `Mode::Lenient`: unknown classes
     /// accepted) — kept so a protocol in the union changes nothing else.
     pub(in crate::semantic_analysis::type_checker) fn conforms_structurally(
         value: &InferredType,
@@ -559,7 +559,6 @@ impl TypeChecker {
                     ..
                 },
             ) if Self::is_protocol_type(protocol, hierarchy, registry) => {
-                let protocol = type_resolver::base_name_of_string(protocol);
                 if Self::is_protocol_type(value_class, hierarchy, registry) {
                     // A protocol-typed value is *some* conformer of its own
                     // protocol: it fits a protocol that one subsumes.
@@ -582,12 +581,9 @@ impl TypeChecker {
                     class_name: protocol,
                     ..
                 },
-            ) if Self::is_protocol_type(protocol, hierarchy, registry) => {
-                let protocol = type_resolver::base_name_of_string(protocol);
-                registry
-                    .check_conformance("Symbol", protocol, hierarchy)
-                    .is_ok()
-            }
+            ) if Self::is_protocol_type(protocol, hierarchy, registry) => registry
+                .check_conformance("Symbol", protocol, hierarchy)
+                .is_ok(),
             // A class object is judged by the slot rule, never here.
             _ if ClassObjectType::of(value).is_some()
                 || ClassObjectType::of(declared).is_some() =>

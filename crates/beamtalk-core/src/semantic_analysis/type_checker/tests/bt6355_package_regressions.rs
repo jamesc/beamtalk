@@ -201,3 +201,26 @@ fn a_tuple_with_a_shape_slot_still_judges_its_union_slot() {
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
     assert!(msgs[0].contains("take:"), "got: {msgs:#?}");
 }
+
+/// BT-6319 review: a parameter typed with a *generic* protocol (`Pair(Integer)`)
+/// is conformance-checked as the protocol `Pair`, as a plain protocol
+/// parameter is. The text-based path rendered it `Pair(Integer)`, which names
+/// no protocol, so it was never checked.
+#[test]
+fn a_generic_protocol_parameter_is_conformance_checked() {
+    let msgs = type_messages(
+        "Protocol define: Pair(T)\n  first -> T\n\n\
+         Object subclass: Good\n  first => 1\n\n\
+         Object subclass: Bad\n  other => 1\n\n\
+         Object subclass: Probe\n  \
+           take: p :: Pair(Integer) => p\n  \
+           ok => self take: Good new\n  \
+           bad => self take: Bad new\n",
+    );
+    let conformance: Vec<_> = msgs.iter().filter(|m| m.contains("conform")).collect();
+    assert_eq!(conformance.len(), 1, "got: {msgs:#?}");
+    assert!(
+        conformance[0].contains("Bad does not conform to protocol Pair"),
+        "got: {msgs:#?}"
+    );
+}

@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Type compatibility and generics: `is_type_compatible`, assignability, metatype assignability, alias resolution and generic type-string handling.
+//! Type compatibility and generics: return refinement, metatype assignability, set-operator and union acceptance, alias expansion and protocol-type queries (the structured rule itself is [`super::super::assignability`]).
 //!
 //! **DDD Context:** Semantic Analysis
 
@@ -10,62 +10,15 @@ use std::collections::HashMap;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
-#[cfg(test)]
-use crate::semantic_analysis::string_utils::intersection_parts;
-#[cfg(test)]
-use crate::semantic_analysis::string_utils::{is_symbol_singleton_name, union_members};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
-use ecow::{EcoString, eco_format};
+use ecow::EcoString;
 
-#[cfg(test)]
-use super::super::assignability::assignable;
 use super::super::assignability::{
     Judge, Mode, assignable_in, resolve_declared_boundary, return_refinement,
 };
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
 use super::super::type_resolver;
-#[cfg(test)]
-use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker};
-
-// BT-6064 cost measurement (test builds only): when set, `is_type_compatible`
-// answers through this function instead, so the corpus analysis can be timed
-// with parse-at-boundary + the structured reference in its place. `None` (the
-// default) leaves the rule untouched.
-#[cfg(test)]
-pub(in super::super) type CompatHook = fn(&EcoString, &EcoString, &ClassHierarchy) -> bool;
-
-#[cfg(test)]
-thread_local! {
-    pub(in super::super) static COMPAT_HOOK: std::cell::Cell<Option<CompatHook>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// Whether the bare *text* `name`, as the string rules below receive it, is a
-/// type variable. The string rules have no structured type to match, so they
-/// ask the resolver, the one place that decides (BT-6314). Deleted with the
-/// string rules (ADR 0161 step 5).
-#[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-fn text_names_type_var(name: &str, hierarchy: &ClassHierarchy) -> bool {
-    matches!(
-        type_resolver::resolve_bare_declared_name(name, hierarchy),
-        InferredType::TypeVar { .. }
-    )
-}
-
-/// The class name of `ty` as the string rules below take it: a `Known` class,
-/// a type variable's name, or a symbol singleton in its source spelling
-/// (`#ok`). `None` for every other
-/// variant. The one place a structured type is rendered for the string rules;
-/// deleted with them (ADR 0161 step 5).
-pub(in super::super) fn rule_class_name(ty: &InferredType) -> Option<EcoString> {
-    match ty {
-        InferredType::Known { class_name, .. } => Some(class_name.clone()),
-        InferredType::TypeVar { name, .. } => Some(name.clone()),
-        InferredType::Singleton { name, .. } => Some(eco_format!("#{name}")),
-        _ => None,
-    }
-}
 
 /// What a caller holds when it asks whether a type reference names an alias:
 /// the declared type as the class stored it, or the type it resolved to.
@@ -76,123 +29,6 @@ pub(super) enum AliasReference<'a> {
 }
 
 impl TypeChecker {
-    /// Check if `actual` type is compatible with `expected` type.
-    ///
-    /// Compatibility rules:
-    /// - Same type → compatible
-    /// - `expected` appears in `actual`'s superclass chain → compatible (e.g., Integer for Number)
-    /// - Either type is unknown to the hierarchy → compatible (conservative)
-    ///
-    /// No production code calls it any more (ADR 0161 step 4): every check asks
-    /// [`assignable`]. It stays `#[cfg(test)]` as the snapshot's reference side
-    /// until step 5 deletes it.
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    pub(crate) fn is_type_compatible(
-        actual: &EcoString,
-        expected: &EcoString,
-        hierarchy: &ClassHierarchy,
-    ) -> bool {
-        #[cfg(test)]
-        if let Some(hook) = COMPAT_HOOK.with(std::cell::Cell::get) {
-            // The hook may re-enter this rule (a shape pair does): run it unhooked.
-            COMPAT_HOOK.with(|c| c.set(None));
-            let answer = hook(actual, expected, hierarchy);
-            COMPAT_HOOK.with(|c| c.set(Some(hook)));
-            return answer;
-        }
-        // Resolve `Nil` to `UndefinedObject` so hierarchy lookups succeed.
-        let actual_resolved = Self::resolve_type_alias(actual);
-        let expected_resolved = Self::resolve_type_alias(expected);
-        let actual = actual_resolved.as_ref().unwrap_or(actual);
-        let expected = expected_resolved.as_ref().unwrap_or(expected);
-
-        if actual == expected {
-            return true;
-        }
-        // Never is the bottom type — compatible with everything as actual.
-        // As expected, only Never itself is compatible (a non-divergent method
-        // returning Integer does not satisfy -> Never).
-        if WellKnownClass::from_str(actual) == Some(WellKnownClass::Never) {
-            return true;
-        }
-        if WellKnownClass::from_str(expected) == Some(WellKnownClass::Never) {
-            return false;
-        }
-        // Union syntax in expected type (e.g., "Integer | Symbol" from builtins).
-        // If expected contains `|`, split into members and check if actual matches any.
-        // Split at the top level only, so a map shape's internal `|` is not a
-        // member separator; a single piece falls through to the arms below.
-        if expected.contains('|') {
-            let members = union_members(expected);
-            if members.len() > 1 {
-                return members.into_iter().any(|member| {
-                    let member_eco: EcoString = member.into();
-                    Self::is_type_compatible(actual, &member_eco, hierarchy)
-                });
-            }
-        }
-        // Singleton types: #foo is a subtype of Symbol, not the reverse.
-        // Symbol is NOT compatible with a singleton like #ok.
-        // Generic type params (K, V, T, etc.) are always compatible (conservative).
-        //
-        // `actual == "Dynamic"` is also always compatible here, same
-        // as it already is everywhere else `is_type_compatible` reasons about
-        // an unresolved argument — every other branch in this function falls
-        // through to the "unknown declared/actual class -> conservatively
-        // compatible" escape hatch below, since `Dynamic` is never a
-        // registered hierarchy class, but this singleton branch returns
-        // before ever reaching it. This matters for class-type-param
-        // substitution: a method-local type param the substitution can't
-        // resolve (e.g. `andThen:`'s `R` in `Block(T, Result(R, E))`, not
-        // bound by the receiver's own type args) becomes literal `Dynamic`,
-        // and comparing it against a substituted singleton E (e.g. `#x`)
-        // must not fail just because it's unresolved.
-        if is_symbol_singleton_name(expected) && !expected.contains('|') {
-            return actual == expected
-                || text_names_type_var(actual, hierarchy)
-                || WellKnownClass::from_str(actual) == Some(WellKnownClass::Dynamic);
-        }
-        if is_symbol_singleton_name(actual) && !actual.contains('|') {
-            // Singletons are subtypes of Symbol — check if expected is Symbol
-            // or an ancestor of Symbol in the class hierarchy.
-            if text_names_type_var(expected, hierarchy) {
-                return true;
-            }
-            let symbol: EcoString = "Symbol".into();
-            return Self::is_type_compatible(&symbol, expected, hierarchy);
-        }
-        // Strip type arguments before the hierarchy lookup so generic
-        // annotations like `Block(T, R)` or `Array(Integer)` resolve to their
-        // base class. Without stripping, `hierarchy.has_class("Block(T, R)")`
-        // is false and the conservative "unknown → compatible" escape hatch
-        // below suppresses warnings for non-Block arguments to `Block(T, R)`
-        // parameters. Both sides must be normalized so override checks
-        // (`check_override_param_compatibility`), which pass annotation
-        // strings as `actual`, also resolve to the base class.
-        let actual_base = actual
-            .split_once('(')
-            .map_or(actual.as_str(), |(base, _)| base);
-        let expected_base = expected
-            .split_once('(')
-            .map_or(expected.as_str(), |(base, _)| base);
-
-        if actual_base == expected_base {
-            // When *both* sides carry type arguments and the bases match
-            // (e.g. `Array(Integer)` vs `Array(String)`), don't blindly pass on
-            // the base alone — compare the type args invariantly so a union
-            // member like `Array(String)` is rejected against a declared
-            // `Array(Integer)`. If only one side is parameterized we stay
-            // conservative (bare `Array` may be any `Array(_)`).
-            return Self::type_args_match(actual, expected, hierarchy);
-        }
-        // If either type isn't known to the hierarchy, don't warn (conservative)
-        if !hierarchy.has_class(actual_base) || !hierarchy.has_class(expected_base) {
-            return true;
-        }
-        // Walk superclass chain: if expected is an ancestor of actual, it's compatible
-        hierarchy.is_subclass_of(actual_base, expected_base)
-    }
-
     /// Is a *declared* return type `actual` an acceptable refinement of a
     /// *declared* return type `expected` (BT-4175)?
     ///
@@ -206,7 +42,7 @@ impl TypeChecker {
     /// - a union `actual` is compatible iff *every* member is (so
     ///   `String | Result(String, Error)` does not refine `String`);
     /// - a union `expected` accepts `actual` iff *some* member does;
-    /// - everything else uses [`Self::is_type_compatible`]'s nominal-chain
+    /// - everything else uses [`assignable`](super::super::assignability::assignable)'s nominal-chain
     ///   rule (invariant type args, `Nil`/`Never` handling, unknown class ⇒
     ///   compatible).
     ///
@@ -230,147 +66,49 @@ impl TypeChecker {
         return_refinement(&read(actual), &read(expected), &Judge::new(hierarchy, None))
     }
 
-    /// `true` when two same-base, *both*-parameterized positional types
-    /// disagree on arity — `Tuple(A, B)` vs `Tuple(A, B, C)` (BT-4220).
-    ///
-    /// For a class with a fixed type-param list an arity difference is a
-    /// malformed annotation (reported elsewhere), so the arg comparisons stay
-    /// conservative about it. A positional tuple's arity *is* its shape, though:
-    /// a 2-tuple is never a 3-tuple, so the mismatch is a definite type error.
-    /// A bare (unparameterized) side has length 0 and never mismatches — it
-    /// flows either way per the gradual rules.
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    fn is_positional_arity_mismatch(base: &str, actual_len: usize, expected_len: usize) -> bool {
-        WellKnownClass::from_str(base) == Some(WellKnownClass::Tuple)
-            && actual_len != 0
-            && expected_len != 0
-            && actual_len != expected_len
-    }
-
-    /// Compare two same-base generic type strings (e.g. `"Array(Integer)"` vs
-    /// `"Array(String)"`): read once through [`DeclaredType::parse`] and the
-    /// boundary, then judged by [`assignable`] (ADR 0161 step 4g) — the same
-    /// argument rule every structured caller applies. A bare side, an arity
-    /// difference (a positional tuple excepted), a type variable and a
-    /// `Dynamic` slot stay compatible; a union argument needs every member to
-    /// fit (D6).
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    fn type_args_match(actual: &str, expected: &str, hierarchy: &ClassHierarchy) -> bool {
-        let resolve = |text: &str| {
-            resolve_declared_boundary(&DeclaredType::parse(text), hierarchy, None, None, None).0
-        };
-        assignable(
-            &resolve(actual),
-            &resolve(expected),
-            hierarchy,
-            Mode::Lenient,
-        )
-    }
-
-    /// Recursive structural compatibility for one type-arg slot.
-    ///
-    /// Used when comparing a declared generic return type's inner args against
-    /// the body's inferred inner args. Recurses into nested `Known` so that
-    /// shapes like `Result(Array(Integer), Error)` vs `Result(Array(String),
-    /// Error)` are detected as mismatches at the inner level.
-    ///
-    /// A nested `Union` on the `actual` (body-inferred) side is not an
-    /// automatic pass — every member must be compatible with
-    /// `expected`, recursing through this same function (mirroring the
-    /// `classify_union_members`-style check used at the top level).
-    /// So a declared `List(String)` against a body inferring `List(String |
-    /// Nil)` warns, since `Nil` isn't assignable to `String`. Like
-    /// `classify_union_members`, the whole union is skipped (permissive) if
-    /// any member is itself non-`Known` (nested `Dynamic`/`Union`/`Never`/
-    /// etc.) — we can't reason about those precisely enough to warn without
-    /// risking a false positive.
-    ///
-    /// Nested `Dynamic`/`Never` on either side (outside of a `Union`) still
-    /// short-circuit to `true` — that stays permissive by design:
-    /// `Dynamic` is the checker's universal escape hatch and
-    /// Beamtalk generics are erased at runtime, so there's no runtime-safety
-    /// payoff to warning on nested `Dynamic` the way there is for a concrete
-    /// incompatible `Union` member like `Nil`. Generic type-param
-    /// placeholders (T, E, K, V) are treated as compatible since they're
-    /// symbolic.
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    pub(in super::super) fn type_args_compatible(
+    /// Whether a class object of `class_name` may fit `expected` although the
+    /// hierarchy cannot show it: the class's superclass chain leaves the
+    /// hierarchy (a parent in a separately compiled file), and `expected` is a
+    /// type a class object can have, so the unknown parent might supply it. That is
+    /// a class-object type (`X class`, a protocol metatype), a class of the
+    /// metaclass tower (`Class`, `Behaviour`, `Object`, `ProtoObject`) or a
+    /// protocol (judged structurally), alone or as a union member. An instance
+    /// class such as `Integer` is never a class object's class, whoever the
+    /// parent is.
+    pub(in super::super) fn class_object_fits_through_unknown_parent(
+        class_name: &str,
         expected: &InferredType,
-        actual: &InferredType,
         hierarchy: &ClassHierarchy,
+        protocols: Option<&ProtocolRegistry>,
     ) -> bool {
-        if let InferredType::Union { members, .. } = actual {
-            // Conservative skip (classify_union_members-style): a non-Known
-            // member (nested Dynamic/Union/Never/etc.) means we can't reason
-            // about the union precisely, so stay permissive for the whole
-            // thing rather than risk a false positive.
-            if members.iter().any(|m| {
-                !matches!(
-                    m,
-                    InferredType::Known { .. }
-                        | InferredType::Singleton { .. }
-                        | InferredType::TypeVar { .. }
-                )
-            }) {
-                return true;
+        fn class_object_type(
+            expected: &InferredType,
+            hierarchy: &ClassHierarchy,
+            protocols: Option<&ProtocolRegistry>,
+        ) -> bool {
+            match expected {
+                InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => true,
+                // A protocol member is judged structurally, and an unknown parent
+                // may supply the class side that satisfies it.
+                InferredType::Known { class_name, .. } => {
+                    // The hierarchy knows a protocol only once its synthetic class entry is
+                    // registered; the registry knows every declared protocol.
+                    hierarchy.is_subclass_of("Class", class_name)
+                        || hierarchy.is_protocol_class(class_name)
+                        || protocols.is_some_and(|registry| {
+                            TypeChecker::is_protocol_type(class_name, hierarchy, registry)
+                        })
+                }
+                InferredType::Union { members, .. } => members
+                    .iter()
+                    .any(|m| class_object_type(m, hierarchy, protocols)),
+                _ => false,
             }
-            return members
-                .iter()
-                .all(|member| Self::type_args_compatible(expected, member, hierarchy));
         }
-        // A type variable is symbolic: compatible with anything.
-        if matches!(expected, InferredType::TypeVar { .. })
-            || matches!(actual, InferredType::TypeVar { .. })
-        {
-            return true;
-        }
-        let (Some(exp_name), Some(act_name)) = (rule_class_name(expected), rule_class_name(actual))
-        else {
-            return true; // Dynamic / Never on either side — skip
-        };
-        if !Self::is_type_compatible(&act_name, &exp_name, hierarchy) {
+        if !hierarchy.has_class(class_name) || !hierarchy.has_cross_file_parent(class_name) {
             return false;
         }
-        // Base classes match — recurse into inner type args (a symbol
-        // singleton has none).
-        let inner = |ty: &InferredType| match ty {
-            InferredType::Known { type_args, .. } => type_args.clone(),
-            _ => Vec::new(),
-        };
-        Self::same_base_type_args_compatible(&exp_name, &inner(expected), &inner(actual), hierarchy)
-    }
-
-    /// Compare the type-arg lists of two compatible-base `Known` types
-    /// (`expected_base` is the expected side's class name), slot by slot via
-    /// [`Self::type_args_compatible`].
-    ///
-    /// Conservative (`true`) when either side is unparameterized (bare `Array`
-    /// may stand for any `Array(_)`) or the arities differ — except for a
-    /// positional tuple, whose arity is its shape, so `Tuple(A, B)` vs
-    /// `Tuple(A, B, C)` is a mismatch ([`Self::is_positional_arity_mismatch`],
-    /// BT-4220). The single home of this rule for every `Known`-vs-`Known`
-    /// return/arg comparison in this file.
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    pub(super) fn same_base_type_args_compatible(
-        expected_base: &str,
-        expected_args: &[InferredType],
-        actual_args: &[InferredType],
-        hierarchy: &ClassHierarchy,
-    ) -> bool {
-        if Self::is_positional_arity_mismatch(expected_base, actual_args.len(), expected_args.len())
-        {
-            return false;
-        }
-        if expected_args.is_empty()
-            || actual_args.is_empty()
-            || expected_args.len() != actual_args.len()
-        {
-            return true;
-        }
-        expected_args
-            .iter()
-            .zip(actual_args.iter())
-            .all(|(e, a)| Self::type_args_compatible(e, a, hierarchy))
+        class_object_type(expected, hierarchy, protocols)
     }
 
     /// Whether a class object `value` — `C class` (`Meta{C}`) or a protocol
@@ -395,134 +133,8 @@ impl TypeChecker {
             )
     }
 
-    /// Whether a class object — `C class` (`Meta{C}`) or a protocol metatype
-    /// `P class` (`ProtocolMeta{P}`, ADR 0144) — may flow into a slot or
-    /// parameter declared `declared_type` (BT-4199).
-    ///
-    /// A union declared type accepts it iff some top-level member does
-    /// (BT-4206: `:: Integer | Foo class` does not accept `Integer class`);
-    /// an intersection member (`P class & Q class`, ADR 0102) iff every part
-    /// does. A declared `X class` part is covariant: for a class `X`,
-    /// `C class` is accepted iff `C` is `X` or a subclass of it; for a
-    /// protocol `X` (ADR 0144), `C class` is accepted iff
-    /// [`ProtocolRegistry::check_conformance`]`(C, X)` is `Ok` (the one
-    /// structural conformance rule, open-world gate included) and `C` is not
-    /// itself a protocol, and `P class` iff
-    /// [`ProtocolInfo::subsumes_conformance_to`](crate::semantic_analysis::protocol_registry::ProtocolInfo::subsumes_conformance_to)`(P, X)`. Any other part models the class object as
-    /// `Class` for the metaclass-tower walk (ADR 0083) — `Class` /
-    /// `Behaviour` / `Object` accept it, `Integer` does not; a protocol
-    /// literal (`Meta{P}` for a registered protocol) is modelled as
-    /// `Protocol` instead — judged by
-    /// `tower`: [`Self::is_assignable_to`] for a slot (a field or a state
-    /// default, which has no unknown-class escape), [`Self::is_type_compatible`]
-    /// for an argument, as for every other argument type. A type-parameter
-    /// part accepts it.
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    pub(in super::super) fn metatype_assignable_to(
-        value: ClassObjectType<'_>,
-        declared_type: &EcoString,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
-        tower: fn(&EcoString, &EcoString, &ClassHierarchy) -> bool,
-    ) -> bool {
-        let members = union_members(declared_type);
-        let union = members.len() > 1;
-        members.iter().any(|member| {
-            intersection_parts(member).iter().all(|part| {
-                Self::metatype_assignable_to_part(
-                    value,
-                    part.trim(),
-                    union,
-                    hierarchy,
-                    protocol_registry,
-                    tower,
-                )
-            })
-        })
-    }
-
-    /// One `|`/`&`-free part of [`Self::metatype_assignable_to`]'s declared
-    /// type.
-    #[cfg(test)]
-    fn metatype_assignable_to_part(
-        value: ClassObjectType<'_>,
-        part: &str,
-        union: bool,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
-        tower: fn(&EcoString, &EcoString, &ClassHierarchy) -> bool,
-    ) -> bool {
-        if let Some(declared_base) = part.strip_suffix(" class") {
-            let declared_base = declared_base.trim();
-            if text_names_type_var(declared_base, hierarchy) {
-                return true;
-            }
-            if let Some(registry) =
-                protocol_registry.filter(|r| Self::is_protocol_type(declared_base, hierarchy, r))
-            {
-                return match value {
-                    // A protocol literal is the protocol object, not the
-                    // class object of a conformer; `check_conformance` would
-                    // wave it through the open-world gate (no hierarchy entry).
-                    // Return types count too (BT-4490), as in
-                    // `subsumes_conformance_to` below: one conformance rule.
-                    ClassObjectType::Class(class_name) => {
-                        !registry.has_protocol(class_name)
-                            && registry
-                                .check_conformance(class_name, declared_base, hierarchy)
-                                .is_ok()
-                            && registry
-                                .conformance_return_type_mismatches(
-                                    class_name,
-                                    declared_base,
-                                    hierarchy,
-                                )
-                                .is_empty()
-                    }
-                    ClassObjectType::Protocol(protocol_name) => {
-                        match (registry.get(protocol_name), registry.get(declared_base)) {
-                            (Some(value_protocol), Some(declared_protocol)) => {
-                                value_protocol.subsumes_conformance_to(declared_protocol, hierarchy)
-                            }
-                            _ => false,
-                        }
-                    }
-                };
-            }
-            return match value {
-                ClassObjectType::Class(class_name) => {
-                    Self::is_assignable_to(class_name, &declared_base.into(), hierarchy)
-                }
-                // The class object of *some* conformer is not provably a
-                // subclass of any one named class.
-                ClassObjectType::Protocol(_) => false,
-            };
-        }
-        // A type-parameter part (`T | Nil`, `T class`) cannot be judged until the
-        // class is instantiated: accept, as `is_type_compatible` does.
-        if text_names_type_var(part, hierarchy) {
-            return true;
-        }
-        let part: EcoString = if union {
-            Self::resolve_type_keyword_static(part)
-        } else {
-            part.into()
-        };
-        // A protocol literal (`Meta{P}` for a registered protocol `P`) is a
-        // `Protocol` object, not a class (BT-4440): `:: Protocol` accepts it.
-        let runtime_class: EcoString = match value {
-            ClassObjectType::Class(name)
-                if protocol_registry.is_some_and(|r| r.has_protocol(name)) =>
-            {
-                "Protocol".into()
-            }
-            _ => "Class".into(),
-        };
-        tower(&runtime_class, &part, hierarchy)
-    }
-
     /// ADR 0144: when a class object `C class` fails
-    /// [`Self::metatype_assignable_to`] because of a declared protocol
+    /// `metatype_assignable` because of a declared protocol
     /// metatype part `P class`, the protocol, the selectors `C` is missing
     /// (as [`ProtocolRegistry::check_conformance`] reports them — class-side
     /// ones prefixed `class `) and the requirements it answers with an
@@ -652,190 +264,6 @@ impl TypeChecker {
         .with_hint(hint_parts.join("; "))
     }
 
-    /// Returns true if `value_type` is assignable to `declared_type`.
-    ///
-    /// A type is assignable if it is the same type or a subclass of the declared type.
-    /// For example, Integer is assignable to Number because Integer's superclass
-    /// chain includes Number.
-    ///
-    /// For union declared types (containing `|`), the value is assignable if it's
-    /// compatible with any member. For union *value* types, every member must
-    /// be assignable (`A | B <: T` iff `A <: T` and `B <: T`) — the direction
-    /// the local-annotation narrowing check needs. For generic types
-    /// (`Result(Integer, Error)`), compares the base type name. Singleton
-    /// (`#`) types require an exact match or `Symbol`.
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    pub(in super::super) fn is_assignable_to(
-        value_type: &EcoString,
-        declared_type: &EcoString,
-        hierarchy: &ClassHierarchy,
-    ) -> bool {
-        if value_type == declared_type {
-            return true;
-        }
-        // Union value types (BT-4042): a union is assignable to the declared
-        // type iff *every* member is — the mirror of the union-declared arm
-        // below, and the same all-members rule `classify_union_members`
-        // applies to structured unions. Split at the top level only (shared
-        // `split_top_level` scanner) so a union nested in a generic member's
-        // type args (`Array(Integer | String) | Nil`) is not mistaken for a
-        // member separator; a single piece means no top-level `|` and falls
-        // through to the arms below. Each member is strictly shorter than the
-        // whole, so the recursion terminates.
-        if value_type.contains('|') {
-            let members = union_members(value_type);
-            if members.len() > 1 {
-                return members.iter().all(|member| {
-                    let member_eco: EcoString = Self::resolve_type_keyword_static(member.trim());
-                    Self::is_assignable_to(&member_eco, declared_type, hierarchy)
-                });
-            }
-        }
-        // Singleton declared types: value must be the exact same singleton.
-        // Symbol is NOT assignable to a singleton like #ok (wrong subtyping direction).
-        if is_symbol_singleton_name(declared_type) && !declared_type.contains('|') {
-            return value_type == declared_type;
-        }
-        // Singleton value types: check union membership first, then fall back to
-        // Symbol hierarchy (e.g., #ok is assignable to Object, Symbol | nil, etc.)
-        if is_symbol_singleton_name(value_type) && !value_type.contains('|') {
-            // For union declared types, check if the singleton is a member
-            if declared_type.contains('|') {
-                return union_members(declared_type).into_iter().any(|member| {
-                    let member_eco: EcoString = Self::resolve_type_keyword_static(member);
-                    value_type.as_str() == member_eco.as_str()
-                        || Self::is_type_compatible(value_type, &member_eco, hierarchy)
-                });
-            }
-            let symbol: EcoString = "Symbol".into();
-            return Self::is_assignable_to(&symbol, declared_type, hierarchy);
-        }
-        // Union declared types: value must be compatible with at least one member
-        if declared_type.contains('|') {
-            return union_members(declared_type).into_iter().any(|member| {
-                let member_eco: EcoString = Self::resolve_type_keyword_static(member);
-                Self::is_type_compatible(value_type, &member_eco, hierarchy)
-            });
-        }
-        // For generic declared types like "Result(Integer, Error)", extract
-        // the base type name and compare structurally, going through
-        // the centralised `base_name_of_string` helper so the grep for
-        // ad-hoc `.find('(')` slicing stays clean.
-        let declared_base = type_resolver::base_name_of_string(declared_type);
-        let value_base = type_resolver::base_name_of_string(value_type);
-        if value_base == declared_base {
-            // Same base — compare type args so `Array(String)` is not
-            // silently assignable to a declared `Array(Integer)`. Conservative
-            // (returns true) when either side is unparameterized.
-            return Self::type_args_match(value_type, declared_type, hierarchy);
-        }
-        // Check if value_type's base is a subclass of declared_type's base
-        hierarchy.is_subclass_of(value_base, declared_base)
-    }
-
-    /// Returns true if `value_type` is assignable to `declared_type` with
-    /// variance-aware generic type argument checking (ADR 0068 Phase 2f).
-    ///
-    /// Extends [`is_assignable_to`] with covariance support for sealed Value classes:
-    /// when the declared type is generic (e.g., `Array(Printable)`) and the value type
-    /// is the same generic class with different type args (e.g., `Array(Integer)`),
-    /// checks each type argument covariantly — the value's type arg must be assignable
-    /// to the declared type arg. This is sound because sealed Value classes are immutable.
-    ///
-    /// Actor classes remain invariant: type args must match exactly.
-    ///
-    /// Falls back to [`is_assignable_to`] when no generic type args are present or
-    /// when the protocol registry is not needed.
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    pub(in super::super) fn is_assignable_to_with_variance(
-        value_type: &EcoString,
-        declared_type: &EcoString,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: &ProtocolRegistry,
-    ) -> bool {
-        // Delegate to the base check first for non-generic cases
-        if !declared_type.contains('(') || !value_type.contains('(') {
-            return Self::is_assignable_to(value_type, declared_type, hierarchy);
-        }
-
-        // Both are generic — extract base names and type arg strings
-        let (
-            DeclaredType::Generic {
-                base: declared_base,
-                parameters: declared_params,
-            },
-            DeclaredType::Generic {
-                base: value_base,
-                parameters: value_params,
-            },
-        ) = (
-            DeclaredType::parse(declared_type),
-            DeclaredType::parse(value_type),
-        )
-        else {
-            return Self::is_assignable_to(value_type, declared_type, hierarchy);
-        };
-        let render = |params: &[DeclaredType]| -> Vec<String> {
-            params.iter().map(ToString::to_string).collect()
-        };
-        let (declared_args, value_args) = (render(&declared_params), render(&value_params));
-
-        // Different base types — check normal assignability
-        if value_base != declared_base {
-            return Self::is_assignable_to(value_type, declared_type, hierarchy);
-        }
-
-        // Same base, same args — trivially compatible
-        if value_args == declared_args {
-            return true;
-        }
-
-        if Self::is_positional_arity_mismatch(&declared_base, value_args.len(), declared_args.len())
-        {
-            return false;
-        }
-
-        // Same base, different args — check variance
-        if hierarchy.is_covariant_class(&declared_base) {
-            // Covariant: each value type arg must be compatible with declared type arg.
-            // A type arg is compatible if:
-            // 1. It's the same type or a subclass, OR
-            // 2. The declared type arg is a protocol and the value type conforms to it
-            for (val_arg, decl_arg) in value_args.iter().zip(declared_args.iter()) {
-                let val_eco: EcoString = val_arg.as_str().into();
-                let decl_eco: EcoString = decl_arg.as_str().into();
-                if val_eco == decl_eco {
-                    continue;
-                }
-                // Check protocol conformance first — the declared type arg might be a protocol.
-                // Protocol types are NOT classes in the hierarchy, so is_type_compatible
-                // would return true (conservative unknown-type fallback), masking real errors.
-                if Self::is_protocol_type(decl_arg, hierarchy, protocol_registry) {
-                    let base_protocol = type_resolver::base_name_of_string(decl_arg);
-                    if protocol_registry
-                        .check_conformance(&val_eco, base_protocol, hierarchy)
-                        .is_ok()
-                    {
-                        continue;
-                    }
-                    // Value type does not conform to the protocol
-                    return false;
-                }
-                // Check class hierarchy compatibility (subclass check)
-                if Self::is_type_compatible(&val_eco, &decl_eco, hierarchy) {
-                    continue;
-                }
-                // Type arg is not compatible
-                return false;
-            }
-            true
-        } else {
-            // Invariant: type args must match exactly (already checked they differ above)
-            // Fall back to base-name-only compatibility (current behaviour)
-            Self::is_assignable_to(value_type, declared_type, hierarchy)
-        }
-    }
-
     /// Does `declared` reference one of `params`'s keys — a class's own
     /// generic type-param names — either bare (`V`) or nested inside a generic
     /// (`List(E)`, `Dictionary(K, V)`, recursing through deeper nesting like
@@ -873,7 +301,7 @@ impl TypeChecker {
     /// dict key, list element, or Result value — all extremely common,
     /// entirely correct code) would flag a type-arg mismatch that isn't
     /// one. Widening to `Symbol` matches this checker's own existing
-    /// singleton/`Symbol` subtyping rule (see [`Self::is_type_compatible`]'s
+    /// singleton/`Symbol` subtyping rule (see `assignable`'s
     /// singleton branch: singletons are subtypes of `Symbol`, so any other
     /// singleton — or any symbol at all — is compatible with a `Symbol`
     /// substitution target).
@@ -902,39 +330,10 @@ impl TypeChecker {
         }
     }
 
-    /// Resolves type-position keywords to their class names (static version).
-    ///
-    /// Same as `resolve_type_keyword` but takes `&str` for use in validation contexts.
-    #[cfg(test)] // used only by the string rules above
-    fn resolve_type_keyword_static(name: &str) -> EcoString {
-        match name {
-            // Match both `nil` and `Nil`, consistent with resolve_type_keyword.
-            "nil" | "Nil" => WellKnownClass::UndefinedObject.as_str().into(),
-            "false" => "False".into(),
-            "true" => "True".into(),
-            _ => EcoString::from(name),
-        }
-    }
-
-    /// Resolves type aliases that don't exist in the class hierarchy to their
-    /// canonical class names. Returns `Some` with the resolved name if an alias
-    /// was applied, `None` if the name is already canonical.
-    ///
-    /// `Nil` in type annotations maps to `UndefinedObject` in the
-    /// hierarchy. Without this resolution, `Nil` is treated as an unknown type
-    /// and the conservative fallback disables validation.
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    fn resolve_type_alias(name: &EcoString) -> Option<EcoString> {
-        match name.as_str() {
-            "Nil" => Some(WellKnownClass::UndefinedObject.as_str().into()),
-            _ => None,
-        }
-    }
-
     /// ADR 0108: resolve a declared type name that refers to a
     /// registered type alias (e.g. `"RestartStrategy"`) to its structural
     /// expansion (e.g. `"#temporary | #transient | #permanent"`), so
-    /// [`Self::is_assignable_to`]/[`Self::is_type_compatible`]'s nominal
+    /// `assignable`'s nominal
     /// class-hierarchy comparison sees the alias's union members instead of
     /// an opaque, never-registered class name.
     ///
@@ -945,9 +344,9 @@ impl TypeChecker {
     /// these same call sites (`declared_display`/`expected_display`) is not enough
     /// on its own — the string handed to the structural
     /// comparison functions must also be resolved, not left as the bare alias
-    /// name ("display-only" would leave a gap): `is_assignable_to` has no "unknown class" escape
+    /// name ("display-only" would leave a gap): `assignable` in `Mode::Strict` has no "unknown class" escape
     /// hatch, so an unresolved alias name would produce false-positive "Type
-    /// mismatch" warnings even for valid union members; `is_type_compatible`
+    /// mismatch" warnings even for valid union members; `Mode::Lenient`
     /// has one, so an unresolved alias name would make argument-type checking a
     /// silent no-op instead.
     ///
@@ -1033,8 +432,8 @@ impl TypeChecker {
     /// [`Intersection`](InferredType::Intersection) (`Integer & Comparable`),
     /// `None` for any other declared type (the caller's ordinary rules apply).
     ///
-    /// The name-based rules ([`Self::is_type_compatible`],
-    /// [`Self::is_assignable_to`]) know neither operator: a rendered
+    /// The name-based rules (`assignable`,
+    /// `assignable`) know neither operator: a rendered
     /// `Symbol \ #north` or `Integer & Comparable` is "an unknown class" to
     /// them, which they wave through (BT-5360).
     ///
@@ -1302,16 +701,13 @@ impl TypeChecker {
     /// Used to determine whether a type annotation should trigger structural
     /// conformance checking (protocol) or nominal subtyping (class).
     pub(in super::super) fn is_protocol_type(
-        type_name: &str,
+        class_name: &str,
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
     ) -> bool {
-        // Extract base name for generic types
-        let base_name = type_resolver::base_name_of_string(type_name);
-
         // A protocol type is one that's in the registry and either not a class name,
         // or only present as a synthetic protocol class entry (added by register_protocol_classes)
-        protocol_registry.has_protocol(base_name)
-            && (!hierarchy.has_class(base_name) || hierarchy.is_protocol_class(base_name))
+        protocol_registry.has_protocol(class_name)
+            && (!hierarchy.has_class(class_name) || hierarchy.is_protocol_class(class_name))
     }
 }

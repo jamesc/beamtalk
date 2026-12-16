@@ -11,7 +11,7 @@
 //! a matching `X class` value falsely warned. Locals never warned
 //! because both sides resolve to `Meta{X}` and compare equal there,
 //! and `| Nil` hid it because the union-declared arm uses
-//! `is_type_compatible` (which has an unknown-class escape hatch).
+//! `assignable` (which has an unknown-class escape hatch).
 //! The fix accepts a value whose own `M class` spelling exactly matches
 //! the declared slot type, keeping the tower walk for everything else.
 

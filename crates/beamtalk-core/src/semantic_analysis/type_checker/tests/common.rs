@@ -933,3 +933,66 @@ pub(super) fn find_send_inferred_ty<'a>(
     }
     finder.found
 }
+
+// ---- The structured rule on declared text (the string rules are gone) ----
+
+/// `actual` and `expected` read once through the boundary and judged by
+/// [`assignable`](super::super::assignability::assignable), strictly: the
+/// replacement for the deleted string rule `assignable`.
+pub(super) fn strict_text(actual: &str, expected: &str, hierarchy: &ClassHierarchy) -> bool {
+    assignable_text(
+        actual,
+        expected,
+        hierarchy,
+        super::super::assignability::Mode::Strict,
+    )
+}
+
+/// As [`strict_text`], leniently: the replacement for `assignable`.
+pub(super) fn lenient_text(actual: &str, expected: &str, hierarchy: &ClassHierarchy) -> bool {
+    assignable_text(
+        actual,
+        expected,
+        hierarchy,
+        super::super::assignability::Mode::Lenient,
+    )
+}
+
+fn assignable_text(
+    actual: &str,
+    expected: &str,
+    hierarchy: &ClassHierarchy,
+    mode: super::super::assignability::Mode,
+) -> bool {
+    use super::super::assignability::{assignable, resolve_declared_boundary};
+    let read = |text: &str| {
+        resolve_declared_boundary(&DeclaredType::parse(text), hierarchy, None, None, None).0
+    };
+    assignable(&read(actual), &read(expected), hierarchy, mode)
+}
+
+/// The replacement for `assignable_with_variance`: declared text judged
+/// with the class type parameters' variance and the protocol registry.
+pub(super) fn variance_text(
+    actual: &str,
+    expected: &str,
+    hierarchy: &ClassHierarchy,
+    protocols: &crate::semantic_analysis::protocol_registry::ProtocolRegistry,
+) -> bool {
+    use super::super::assignability::{Judge, assignable_with_variance, resolve_declared_boundary};
+    let read = |text: &str| {
+        resolve_declared_boundary(
+            &DeclaredType::parse(text),
+            hierarchy,
+            None,
+            Some(protocols),
+            None,
+        )
+        .0
+    };
+    assignable_with_variance(
+        &read(actual),
+        &read(expected),
+        &Judge::new(hierarchy, Some(protocols)),
+    )
+}

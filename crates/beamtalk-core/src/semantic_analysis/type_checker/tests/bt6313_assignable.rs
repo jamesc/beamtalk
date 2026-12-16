@@ -425,7 +425,7 @@ mod arms {
             Mode::Lenient
         ));
         // A singleton is never open-world: an unknown class does not fit `#ok`
-        // even leniently, though it fits `Symbol` (as `is_type_compatible` does).
+        // even leniently, though it fits `Symbol` (as `assignable` does).
         assert!(!accepts(&w, "NoSuchClass", "#ok"));
         assert!(accepts(&w, "NoSuchClass", "Symbol"));
     }

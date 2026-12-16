@@ -259,14 +259,14 @@ fn bt2829_untyped_class_dynamic_ambiguous_control_flow_no_diagnostic() {
 
 // ── Union arm generic type-arg comparison ───────────────────────
 //
-// `known_type_compatible_with_expected`'s (and `check_return_type`'s own
+// `assignable`'s (and `check_return_type`'s own
 // directly-declared-`Union`) `Union` arm used to only check base-class
 // compatibility of a body's `Known` type against each union member,
 // ignoring generic type arguments — so a body `Result(Integer, Error)` was
 // wrongly treated as compatible with a declared `Result(String, Error) |
 // Nil` merely because the `Result` base class matched. Both call sites now
-// delegate to `known_type_compatible_with_union_member`, which also compares
-// type args via `type_args_compatible` (mirroring the non-`Union` `Known`
+// delegate to `assignable`, which also compares
+// type args via `assignable` (mirroring the non-`Union` `Known`
 // arm).
 
 /// Declared `-> Result(String, Error) | Nil`, as built by `resolve_type_annotation`.
@@ -314,7 +314,7 @@ fn bt2840_known_body_mismatched_type_args_against_union_member_warns() {
 
 /// AC: same mismatched-type-args scenario, but reached via Part A's
 /// union-body path — `check_union_body_return_type` calls
-/// `known_type_compatible_with_expected`, whose `Union` arm must also catch
+/// `assignable`, whose `Union` arm must also catch
 /// the type-arg mismatch on `Result(Integer, Error)` (one member of a
 /// `Union` body) against the declared `Result(String, Error) | Nil`.
 #[test]

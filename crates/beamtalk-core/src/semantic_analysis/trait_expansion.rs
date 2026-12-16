@@ -1993,7 +1993,7 @@ fn check_dropped_provision_overrides(
 
 /// Compares `own_method` (the class body's method) against `dropped` (the
 /// substituted provision it replaced), warning on any parameter or return
-/// type that isn't compatible — [`TypeChecker::is_type_compatible`]'s
+/// type that isn't compatible — `assignable`'s
 /// nominal-chain rule for parameters, the same one
 /// `check_override_param_compatibility` uses for a method overriding an
 /// inherited one (ADR 0127 §8), and [`TypeChecker::is_return_type_refinement`]

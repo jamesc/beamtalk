@@ -268,7 +268,7 @@ fn class_literal_arg_rejected_for_unrelated_param() {
 #[test]
 fn instance_identifier_still_rejected_for_class_param() {
     // Regression guard: the `expected == "Class"` shortcut in
-    // `is_type_compatible` must stay scoped to class-literal arguments, not
+    // `assignable` must stay scoped to class-literal arguments, not
     // accept any known class name unconditionally — the metaclass-tower
     // check handles class literals separately, so a plain identifier typed
     // as `TestCase` is an instance, not a class, and should not satisfy a
@@ -1204,11 +1204,7 @@ fn union_param_type_nil_compatible_with_object_union() {
 #[test]
 fn is_assignable_to_same_type_args_ok() {
     let hierarchy = ClassHierarchy::with_builtins();
-    assert!(TypeChecker::is_assignable_to(
-        &"Array(Integer)".into(),
-        &"Array(Integer)".into(),
-        &hierarchy
-    ));
+    assert!(strict_text("Array(Integer)", "Array(Integer)", &hierarchy));
 }
 
 /// `Array(String)` must NOT be assignable to declared `Array(Integer)` —
@@ -1217,30 +1213,22 @@ fn is_assignable_to_same_type_args_ok() {
 fn is_assignable_to_mismatched_type_args_rejected() {
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        !TypeChecker::is_assignable_to(
-            &"Array(String)".into(),
-            &"Array(Integer)".into(),
-            &hierarchy
-        ),
+        !strict_text("Array(String)", "Array(Integer)", &hierarchy),
         "Array(String) should not be assignable to Array(Integer)"
     );
 }
 
-/// same precision for `is_type_compatible` (the argument-check path).
+/// same precision for `assignable` (the argument-check path).
 #[test]
 fn is_type_compatible_mismatched_type_args_rejected() {
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        !TypeChecker::is_type_compatible(
-            &"Array(String)".into(),
-            &"Array(Integer)".into(),
-            &hierarchy
-        ),
+        !lenient_text("Array(String)", "Array(Integer)", &hierarchy),
         "Array(String) should not be compatible with Array(Integer)"
     );
     // A bare `Array` stays conservatively compatible (may be any Array(_)).
     assert!(
-        TypeChecker::is_type_compatible(&"Array".into(), &"Array(Integer)".into(), &hierarchy),
+        lenient_text("Array", "Array(Integer)", &hierarchy),
         "Bare Array should remain conservatively compatible"
     );
 }

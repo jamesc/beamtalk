@@ -12,17 +12,17 @@
 //!
 //! The rule is the reference of the BT-6064 differential
 //! (`tests/bt6064_compat_differential.rs`) promoted, with the owner's
-//! decisions D1–D10 (ADR 0161 § Decision 5) applied. Every production check
-//! asks it (steps 4a–4h); the string rules (`is_type_compatible`,
-//! `is_assignable_to`, …) have no production caller and stay `#[cfg(test)]` as
-//! the reference side of the snapshot test `bt6313_assignable_snapshot`, which
-//! pins how the two still differ, until step 5 deletes them.
+//! decisions D1–D12 (ADR 0161 § Decision 5) applied. Every production check
+//! asks it (steps 4a–4h); the string rules it replaced (`is_type_compatible`,
+//! `is_assignable_to`, …) were deleted in step 5 (BT-6319), and
+//! `bt6313_assignable_snapshot` pins this rule against the independent
+//! reference oracle.
 //!
 //! # Modes
 //!
-//! [`Mode::Lenient`] is the argument / return rule (`is_type_compatible`): a
+//! [`Mode::Lenient`] is the argument / return rule (the old `is_type_compatible`): a
 //! class the hierarchy does not know is waved through. [`Mode::Strict`] is the
-//! slot rule (`is_assignable_to`): there is no unknown-class escape.
+//! slot rule (the old `is_assignable_to`): there is no unknown-class escape.
 //!
 //! # What is judged where
 //!
@@ -115,9 +115,9 @@ impl<'a> Judge<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     /// Argument and return rule: a class unknown to the hierarchy is
-    /// compatible (`is_type_compatible`).
+    /// compatible.
     Lenient,
-    /// Slot rule: no unknown-class escape (`is_assignable_to`).
+    /// Slot rule: no unknown-class escape.
     Strict,
 }
 
@@ -336,7 +336,7 @@ fn arguments_assignable(
         return true;
     }
     let last = actual_args.len() - 1;
-    // Arguments are always compared leniently, as `type_args_match` does.
+    // Arguments are always compared leniently, as `assignable` does.
     actual_args
         .iter()
         .zip(expected_args)
@@ -606,7 +606,7 @@ fn set_operator_arm(
 }
 
 /// A class object (`C class`, `P class`) flowing into `expected`
-/// (`metatype_assignable_to`, BT-4199). `expected` is neither a union (some
+/// (`metatype_assignable`, BT-4199). `expected` is neither a union (some
 /// member accepting it is the union arm) nor a set operator.
 ///
 /// - `X class` (class `X`): `C` is `X` or below it, judged strictly. A type
@@ -701,7 +701,7 @@ fn class_object_arm(
 }
 
 /// [`assignable`] in [`Mode::Strict`] with variance (ADR 0068 Phase 2f,
-/// `is_assignable_to_with_variance`): a covariant class (a sealed value
+/// `assignable_with_variance`): a covariant class (a sealed value
 /// class) compares its arguments covariantly, a protocol-typed argument by
 /// conformance; anything else is the strict rule.
 pub(super) fn assignable_with_variance(

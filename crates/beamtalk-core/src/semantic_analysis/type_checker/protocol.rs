@@ -165,7 +165,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
         path: &mut Vec<EcoString>,
-        out: &mut Vec<String>,
+        out: &mut Vec<EcoString>,
     ) {
         match declared {
             DeclaredType::Intersection { left, right } => {
@@ -183,11 +183,11 @@ impl TypeChecker {
                     path.pop();
                     return;
                 }
-                let name = other.to_string();
-                if Self::is_protocol_type(&name, hierarchy, protocol_registry)
-                    && !out.contains(&name)
+                if let Some(name) = other.base_name()
+                    && Self::is_protocol_type(name, hierarchy, protocol_registry)
+                    && !out.contains(name)
                 {
-                    out.push(name);
+                    out.push(name.clone());
                 }
             }
         }
@@ -566,7 +566,7 @@ impl TypeChecker {
         // alias in question is typically a type *argument* — e.g. `field:
         // items :: Array(RestartStrategy) = Array new` — and
         // `resolve_type_annotation_with_alias_deps` recurses into `Generic`
-        // parameters, expanding the alias before `is_assignable_to_with_variance`
+        // parameters, expanding the alias before `assignable_with_variance`
         // ever sees it, instead of comparing against its opaque unresolved name.
         let (resolved_declared, alias_deps) =
             super::type_resolver::resolve_type_annotation_with_alias_deps_in(
@@ -684,7 +684,7 @@ impl TypeChecker {
                 // Without this, a declared parameter type naming a
                 // class type param (`List(E)`, `Dictionary(K, V)`)
                 // never matched `class_subst`'s keys below and
-                // `is_assignable_to_with_variance` compared the
+                // `assignable_with_variance` compared the
                 // argument against the literal unresolved param
                 // name, which — like a bare `E`/`V`/`K` anywhere
                 // else in the checker — is treated as a wildcard
