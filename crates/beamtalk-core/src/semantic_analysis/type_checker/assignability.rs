@@ -888,8 +888,22 @@ pub(super) fn classify_union_arg_assignable(
     expected: &InferredType,
     cx: &Judge<'_>,
 ) -> UnionArgCompat {
+    classify_union_arg_assignable_each(members, |_| expected.clone(), cx)
+}
+
+/// [`classify_union_arg_assignable`] where the expected type is asked for per
+/// member: a call's D13 widening ([`widen_symbol_literal_slots`]) must see one
+/// member's slots at a time, or a `Symbol` slot in one member would excuse a
+/// wrong literal in another.
+pub(super) fn classify_union_arg_assignable_each(
+    members: &[InferredType],
+    expected_for: impl Fn(&InferredType) -> InferredType,
+    cx: &Judge<'_>,
+) -> UnionArgCompat {
     let Some((compat, total, incompatible)) =
-        classify_union_members_assignable(members, expected, cx, Mode::Lenient)
+        TypeChecker::classify_union_members_with(members, |member, _| {
+            assignable_in(member, &expected_for(member), cx, Mode::Lenient)
+        })
     else {
         return UnionArgCompat::Unclassifiable;
     };
