@@ -210,7 +210,7 @@ impl TypeChecker {
     ///
     /// Every parameter and return-type annotation is resolved unconditionally
     /// (not just `TypeAnnotation::Generic`, unlike
-    /// [`Self::check_type_arguments_in_annotation`]'s bounds-only walk) since an
+    /// [`Self::check_type_arguments_in_annotation`]'s `Generic`-only walk) since an
     /// alias dependency can appear on a plain `Simple` annotation too.
     pub(super) fn record_protocol_signature_referenced_aliases(
         &mut self,
@@ -409,6 +409,22 @@ impl TypeChecker {
                 parameters,
                 span,
             } => {
+                // ADR 0108 hot-reload re-check trigger: the aliases a generic's
+                // type arguments name are dependencies of this module (a
+                // default-less `state: xs :: List(Small)` and a superclass
+                // type argument have no other recorder).
+                for p in parameters {
+                    let (_, deps) =
+                        super::type_resolver::resolve_type_annotation_with_alias_deps_in(
+                            p,
+                            &super::type_resolver::SubstitutionMap::new(),
+                            None,
+                            self.alias_registry.as_deref(),
+                            Some(hierarchy),
+                        );
+                    self.referenced_aliases.extend(deps);
+                }
+
                 // Warn when type args are provided for a class with no type params.
                 // Classes with variadic positional type args are exempt:
                 // `Block(E, Boolean)` describes a closure signature, and

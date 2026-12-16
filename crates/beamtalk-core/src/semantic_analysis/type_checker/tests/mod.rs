@@ -108,6 +108,7 @@ mod bt6317_slot_union_type_args;
 mod bt6328_literal_arg_mismatch;
 mod bt6331_narrowed_block_param_annotations;
 mod bt6331_union_method_local_params;
+mod bt6351_alias_deps;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;
