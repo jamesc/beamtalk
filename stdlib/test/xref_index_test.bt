@@ -73,8 +73,9 @@ TestCase subclass: XrefIndexTest
     self
       assert: (XrefIndex ffiSites: "xref_index_test_no_module" function: "nope" arity: #any) isEmpty
 
-  // `(Erlang lists) reverse:` appears in stdlib methods, so the index holds
-  // `erlang_ffi` rows for it; the wrapper answers them for arity `#any`.
+  // `Array >> #reversed` calls `(Erlang beamtalk_array) reversed:` in stdlib
+  // source, so the index holds an `erlang_ffi` row for it whichever test classes
+  // are loaded; the wrapper answers it for arity `#any`.
   testFfiSitesFindsAKnownCall =>
-    rows := XrefIndex ffiSites: "lists" function: "reverse" arity: #any
+    rows := XrefIndex ffiSites: "beamtalk_array" function: "reversed" arity: #any
     self assert: rows isEmpty not
