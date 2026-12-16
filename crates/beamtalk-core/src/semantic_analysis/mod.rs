@@ -1811,8 +1811,8 @@ fn run_native_and_match_validators(
     );
     result.merge_referenced_aliases(late_slot_aliases);
 
-    // Codegen's init-time nil check (`requires_definite_assignment`,
-    // `is_nilable_type_name`) expands each default-less typed slot's alias to
+    // Codegen's init-time nil check (`typed_no_default_fields`, the walk
+    // codegen shares with this pass) expands each default-less typed slot's alias to
     // decide whether `init` checks it (BT-6370).
     let init_nil_check_aliases = definite_assignment::init_nil_check_alias_deps(
         module,
