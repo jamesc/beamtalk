@@ -53,7 +53,7 @@ with the previous night. Nothing else in this directory changes.
 |---|---|
 | Rows | 7a-7d (actor sync read, state update, cast, `self hasField:`) and 16a-16d (actor start-up: async start + `continueWith:` + stop, with args, plain `Actor` spawn + stop, 100 in flight) |
 | Rounds | 5 (`BENCH_ROUNDS` in the workflow); row 0 always runs |
-| Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control. The control is each row's Elixir equivalent; for 16a, 16b and 16d it was the bare `spawn_monitor` floor until `results/bench-equivalents.md`, so the first night after that change compares a lower BT/EX ratio with a baseline taken against the floor (it passes, and becomes the new baseline) |
+| Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control. ns/op is from the untraced timed pass (see Method); it was taken under the GC trace until `results/bench-untraced-time.md`, so the first night after that change compares untraced figures with a traced baseline (rows 16a-16d drop sharply and pass; 7a-7d move less), and the 45% threshold below was derived from traced runs. The control is each row's Elixir equivalent; for 16a, 16b and 16d it was the bare `spawn_monitor` floor until `results/bench-equivalents.md`, so the first night after that change compares a lower BT/EX ratio with a baseline taken against the floor (it passes, and becomes the new baseline) |
 | Gate | Time only: Beamtalk ns/op **relative to the Elixir ns/op of the same row** (BT/EX), timed in the same node and rounds. A row is *over the threshold* when that ratio is more than **45%** above the baseline's (`THRESHOLD_PCT`), or when a baseline row is missing tonight. Reductions and words are shown, never gated: BT-4842 showed reductions staying flat while latency rose 5x |
 | Confirmation | A row **fails the night only when it is over the threshold in two measurements on different runners** (BT-4853). When the first comparison finds a row over, job `vs-elixir-confirm` runs the same rows on a fresh runner in the same nightly and compares with the same baseline; the night fails only for rows over in both. A row over in the first measurement only is reported as "not confirmed" in the job summary and the night passes. A normal night does not start the second job. A retry inside one job would not count: runner speed is the noise, and the retry shares the runner |
 | Baseline | the `vs-elixir-nightly` artifact (`results.json`) of the latest earlier run on the same branch. It is uploaded only when the night passes, so a confirmed regression never becomes the baseline. A night that passes because a row was not confirmed stores that row at its **old baseline figures** (tonight's figures for the other rows), so a slow drift cannot ratchet the baseline up |
@@ -156,7 +156,9 @@ table.
   Not batch size: Benchee at N = 2000 gives 10.8 µs/op. The cause is the
   harness's GC trace of every process in the node around each timed call,
   which costs more the more processes a row starts. With
-  `VS_BENCH_NO_TRACE=1` (trace off, one scheduler, 3 runs, 7 rounds each) the
+  `VS_BENCH_NO_TRACE=1` (trace off, one scheduler, 3 runs, 7 rounds each; at
+  the time the harness timed the traced pass, so this switch was the only way
+  to get untraced time) the
   gap closes: 16a BT 11.1 µs / EX 0.96-0.99 µs (Benchee 10.1 / 0.94), 16c BT
   11.9-12.1 / EX 3.2 (Benchee 10.8 / 3.09). With the trace on: 16a 28.0-28.7
   / 1.32-1.39, 16c 26.6-27.1 / 4.06-4.08. So tracing inflates Beamtalk 2.2-2.6x
@@ -236,9 +238,10 @@ the Beamtalk side compiles to.
 `'class_<selector>'(VbBench, N, Ctx)`, with `VbBench`'s class reference as `ClassSelf`
 (BT-4301): `VbBench` is stateless, so its
 class methods run in the calling process. Each measurement runs in a fresh
-worker process. A controller process snapshots every process in the node,
-traces every process's garbage collections (an OTP 28 trace session) while
-the worker runs `Fun(N)`, then snapshots again. So:
+worker process, which after a warm-up runs `Fun(N)` twice: a *timed pass*
+with nothing traced, then a *counting pass*, around which a controller
+process snapshots every process in the node and traces every process's
+garbage collections (an OTP 28 trace session). So:
 
 - **reductions/op** is the sum over all processes of the `reductions` delta,
   divided by N. Work done for the operation in another process (an actor, a
@@ -249,7 +252,13 @@ the worker runs `Fun(N)`, then snapshots again. So:
   allocation in every process. Off-heap binaries and ETS are not included.
   Allocations of known size come out exact: `{:ok, x}` is 3 words,
   `Enum.map` over 100 elements is 200 (one cons cell each).
-- **ns/op** is the worker's wall time for `Fun(N)`, divided by N.
+- **ns/op** is the worker's wall time for the timed pass, divided by N.
+  The time comes from a separate, untraced pass because the GC trace slows
+  what it watches, and unevenly: every process started under it inherits the
+  trace and every GC sends a message, so on row 16a it slowed the Beamtalk
+  side about 3x and the Elixir side 1.3x. Before this split, ns/op was taken
+  under the trace; time ratios in older files under `results/` are traced
+  figures, and for process-start rows they overstate the gap.
 
 The controller, the GC tracer and `erts_trace_cleaner` are excluded.
 Reductions and words are deterministic: they are identical across rounds and
@@ -260,7 +269,8 @@ reductions count function calls, not BIF work: a `maps:put/3` or
 6b and 10e).
 
 **Rounds.** A warm-up of min(N, 2000) operations, then N (5,000 to 200,000 by
-row cost) per measurement, 9 rounds, interleaved, with the order of the two
+row cost) for the timed pass and N again for the counting pass, per
+measurement, 9 rounds, interleaved, with the order of the two
 sides alternating by round and by row.
 
 **Diagnosis.** `run.sh profile` counts calls to every function in every loaded

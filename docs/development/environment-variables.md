@@ -172,7 +172,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `VS_BENCH_BT_EBIN` | Benchmarks (vs-elixir): Beamtalk ebin directory. |
 | `VS_BENCH_BT_PROFILE` | Benchmarks (vs-elixir): BEAM profile label `run.sh` built with, printed in the run header (BT-6099). |
 | `VS_BENCH_DEBUG` | Benchmarks (vs-elixir): debug output. |
-| `VS_BENCH_NO_TRACE` | Benchmarks (vs-elixir): disable tracing. |
+| `VS_BENCH_NO_TRACE` | Benchmarks (vs-elixir): run the counting pass without the GC trace (heap words not meaningful). ns/op always comes from an untraced pass. |
 | `VD_BENCH_BT_EBIN` | Benchmarks (dispatch-overhead): Beamtalk ebin directory. |
 | `BENCHEE_SAVE` | Benchmarks (Elixir): Benchee save tag. |
 | `BENCHEE_LOAD` | Benchmarks (Elixir): Benchee load tag. |

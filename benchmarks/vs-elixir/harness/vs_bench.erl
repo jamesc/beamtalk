@@ -11,18 +11,27 @@
 %% The Elixir rows are `VeBench.<row>(N, Ctx)` (../elixir/lib/ve_bench.ex).
 %% Both sides run the operation N times in the same loop shape.
 %%
-%% Each measurement runs in a fresh worker process. Around the timed call the
-%% controller takes a snapshot of every process in the node and traces every
-%% process's garbage collections, so the counts include work done in other
-%% processes on the operation's behalf (an actor, a GenServer, a class
-%% process), not just the caller:
+%% Each measurement runs in a fresh worker process, which runs the operation
+%% N times twice after a warm-up:
 %%
+%%   1. the timed pass, with nothing traced: its wall time is ns/op;
+%%   2. the counting pass: around it the controller takes a snapshot of every
+%%      process in the node and traces every process's garbage collections,
+%%      so the counts include work done in other processes on the
+%%      operation's behalf (an actor, a GenServer, a class process), not just
+%%      the caller.
+%%
+%%   ns/op          wall time of the timed pass in the worker, / N
 %%   reductions/op  sum over processes of the `reductions` delta, / N
 %%   words/op       words allocated on process heaps (young heap and heap
 %%                  fragments), / N: for each process, the growth in
 %%                  heap_size + mbuf_size between consecutive GCs, summed
 %%                  over the GCs inside the window
-%%   ns/op          wall time of the timed call in the worker, / N
+%%
+%% The time is taken apart because the GC trace slows what it watches, and
+%% not evenly: every process started inside the window inherits it and every
+%% GC sends a message, so a row that starts processes slowed 2-3x on the
+%% Beamtalk side and 1.3x on the Elixir side (16a, results/bench-equivalents.md).
 %%
 %% Every figure in the report is net of the same side's `baseline` row (the
 %% loop with a constant body). Words count only process heaps: off-heap
@@ -468,21 +477,26 @@ measure(Fun, N) ->
     Worker = spawn(fun() ->
         _ = Fun(min(N, 2000)),
         erlang:garbage_collect(),
-        Controller ! {ready, self()},
-        receive
-            go -> ok
-        end,
+        %% The timed pass: nothing is traced yet.
         T0 = erlang:monotonic_time(nanosecond),
         _ = Fun(N),
         T1 = erlang:monotonic_time(nanosecond),
-        Controller ! {done, self(), T1 - T0},
+        erlang:garbage_collect(),
+        Controller ! {ready, self(), T1 - T0},
+        receive
+            go -> ok
+        end,
+        %% The counting pass, under the GC trace.
+        _ = Fun(N),
+        Controller ! {done, self()},
         receive
             stop -> ok
         end
     end),
-    receive
-        {ready, Worker} -> ok
-    end,
+    Ns =
+        receive
+            {ready, Worker, T} -> T
+        end,
     Tracer = spawn(fun() -> gc_tracer(#{}) end),
     %% erts_trace_cleaner sweeps the process table after each
     %% session_destroy/1: not part of any operation.
@@ -495,10 +509,9 @@ measure(Fun, N) ->
     Before = snapshot(Excluded),
     _ = trace:process(Session, all, true, trace_flags()),
     Worker ! go,
-    Ns =
-        receive
-            {done, Worker, T} -> T
-        end,
+    receive
+        {done, Worker} -> ok
+    end,
     _ = trace:process(Session, all, false, [garbage_collection]),
     After = snapshot(Excluded),
     Ref = erlang:trace_delivered(all),
@@ -519,9 +532,9 @@ measure(Fun, N) ->
     ),
     {Ns / N, Reds / N, Words / N, CallerReds / N, CallerWords / N}.
 
-%% VS_BENCH_NO_TRACE=1 switches the GC trace off for the timed call (BT-4935):
-%% the ns column is then free of the tracing cost, the reductions and heap
-%% words columns are not meaningful.
+%% VS_BENCH_NO_TRACE=1 switches the GC trace off for the counting pass
+%% (BT-4935): the heap words columns are then not meaningful. The ns column is
+%% taken from the untraced timed pass either way.
 trace_flags() ->
     case os:getenv("VS_BENCH_NO_TRACE") of
         "1" -> [];
