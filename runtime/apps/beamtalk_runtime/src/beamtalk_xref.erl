@@ -291,7 +291,7 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 
 %% The receiver tag the BT layer matches on (`#self` / `#super` / `#erlang_ffi`
 %% / `#other`). It is the FFI-facing spelling produced by
-%% `beamtalk_interface:allSendsIn:`, NOT the internal `recv_kind()`
+%% `beamtalk_method_source_scan:allSendsIn/1`, NOT the internal `recv_kind()`
 %% (`self_recv | ...`); `recv_kind_to_bt/1` maps between them so the index feeds
 %% `SystemNavigation` the same atoms the scanner produces.
 -type bt_recv_kind() :: self | super | erlang_ffi | other.
@@ -1547,8 +1547,8 @@ Map the internal `recv_kind()` back to the FFI-facing tag the BT layer matches
 on. The inverse of `recv_to_recv_kind/1`: the index stores `self_recv` /
 `super_recv` (to avoid clashing with the bare `self` atom), but
 `SystemNavigation` compares against `#self` / `#super` / `#erlang_ffi` —
-exactly what `beamtalk_interface:allSendsIn:` returns on the source-scan
-fallback path — so the two paths feed identical atoms.
+exactly what `beamtalk_method_source_scan:allSendsIn/1` returns — so the
+index and the scanner feed identical atoms.
 """.
 -spec recv_kind_to_bt(recv_kind()) -> bt_recv_kind().
 recv_kind_to_bt(self_recv) -> self;
