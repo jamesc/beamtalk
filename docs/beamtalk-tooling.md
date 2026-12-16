@@ -166,7 +166,7 @@ line is 104 columns, over the 100-column limit (goes over at column 101)
 - inside a `///` doc comment, a table row (`/// | ... |`) and every line inside a code fence;
 - a line that is a single unbreakable token (after the indent and any `//` or `///`, it has no blank).
 
-The rule is a warning: it is shown, and `beamtalk lint` still exits 0 (this repository holds the `.bt` sources of `stdlib/` and `examples/` at zero findings with `just lint-long-lines`). Columns are characters, not bytes. Turn it off with `long-line = "off"` in `[diagnostics]`, or make it fail the run with `long-line = "error"`. Like every lint it runs in `beamtalk lint` and the MCP `lint` tool, not in `build`.
+The rule is a warning: it is shown, and `beamtalk lint` still exits 0 (this repository holds the `.bt` sources of `stdlib/` and `examples/` at zero findings with `just lint-long-lines`; the `.btscript` files of `stdlib/bootstrap-test`, which `beamtalk lint` does not read, are held there by a test in `beamtalk-lint`). Columns are characters, not bytes. Turn it off with `long-line = "off"` in `[diagnostics]`, or make it fail the run with `long-line = "error"`. Like every lint it runs in `beamtalk lint` and the MCP `lint` tool, not in `build`.
 
 ### CLI/REPL Diagnostic Parity (BT-4334)
 
