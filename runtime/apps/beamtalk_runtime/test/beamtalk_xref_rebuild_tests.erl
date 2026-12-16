@@ -68,14 +68,15 @@ nothing_is_indexed_through_a_fallback() ->
         Selectors = [Sel || {Sel, _Site} <- ets:tab2list(beamtalk_xref_senders)],
         lists:foreach(
             fun(Sel) ->
-                ?assertMatch(#{fallback_classes := []}, beamtalk_xref:senders_of_bt(Sel))
+                ?assertMatch([_ | _], beamtalk_xref:sendersOf(Sel))
             end,
             lists:usort(Selectors)
         ),
-        %% allSends/0 has no fallback partition since 2c (BT-6296): it reads
-        %% the index only, so the rebuilt index must answer with real rows.
+        %% allSends/0 and referencesTo/1 have no fallback partition (BT-6296,
+        %% BT-6294): they read the index only, so the rebuilt index must answer
+        %% with real rows.
         ?assertMatch([_ | _], beamtalk_xref:allSends()),
-        ?assertMatch(#{fallback_classes := []}, beamtalk_xref:references_to_bt(?USER_CLASS)),
+        ?assertMatch([_ | _], beamtalk_xref:referencesTo(?USER_CLASS)),
         ?assertEqual([], beamtalk_xref:loaded_unindexed_classes()),
         ?assertEqual(
             [],
@@ -164,9 +165,9 @@ answers() ->
     #{
         defined => norm(Defined),
         senders => [{S, norm(beamtalk_xref:senders_of(S))} || S <- Sent],
-        senders_bt => [{S, norm(beamtalk_xref:senders_of_bt(S))} || S <- Sent],
+        senders_bt => [{S, norm(beamtalk_xref:sendersOf(S))} || S <- Sent],
         references => [{C, norm(beamtalk_xref:references_to(C))} || C <- Referenced],
-        references_bt => [{C, norm(beamtalk_xref:references_to_bt(C))} || C <- Referenced],
+        references_bt => [{C, norm(beamtalk_xref:referencesTo(C))} || C <- Referenced],
         implementors => [
             {S, norm(beamtalk_xref:implementorsOf(S))}
          || S <- lists:usort([maps:get(selector, R) || R <- Defined])

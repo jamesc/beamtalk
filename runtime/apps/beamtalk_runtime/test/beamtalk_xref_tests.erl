@@ -1115,8 +1115,8 @@ build_method_entry_sends_always_carry_dynamic_recv_type_test_() ->
 %% wrappers design)
 %%====================================================================
 
-%% The reader answers exactly the classes `miss_partition/1` hands the BT side
-%% as `fallback_classes`: loaded, method-bearing, absent from the index. A class
+%% The reader answers the classes the former `miss_partition/1` handed the BT side
+%% as `fallback_classes` (deleted, BT-6294): loaded, method-bearing, absent from the index. A class
 %% leaves the set when it is indexed and re-enters it when purged. The stdlib
 %% and example invariants (`[]`) are asserted on a booted workspace in
 %% `tests/repl-protocol/cases/system_navigation_characterisation.btscript`, not
@@ -1145,9 +1145,13 @@ loaded_unindexed_classes_test_() ->
             try
                 Unindexed = beamtalk_xref:loaded_unindexed_classes(),
                 ?assert(lists:member(Class, Unindexed)),
-                %% The same set `miss_partition/1` reports as fallback.
-                #{fallback_classes := Fallback} = beamtalk_xref:senders_of_bt('isMeta'),
-                ?assertEqual(lists:sort(Unindexed), lists:sort(Fallback))
+                %% A purged class answers no rows to a read.
+                ?assertNot(
+                    lists:any(
+                        fun(#{owner := O}) -> O =:= Class end,
+                        beamtalk_xref:sendersOf('isMeta')
+                    )
+                )
             after
                 ok = beamtalk_xref:register_class(Class, StubRows)
             end,
@@ -1202,78 +1206,22 @@ boot_logs_no_unindexed_warning_test_() ->
         end)}.
 
 %%====================================================================
-%% Miss-policy fallback (ADR 0087 Phase 3)
+%% Index reads for purged classes (ADR 0087 Phase 3; no fallback since BT-6294)
 %%====================================================================
 
-%% A registry-loaded class that is artificially purged from the index must
-%% (1) surface in the `fallback_classes` partition of `senders_of_bt/1` so the
-%% BT layer source-scans it, and (2) emit exactly one `xref_miss` warning for
-%% that class. Runs against the live runtime app so `beamtalk_class_registry`
-%% reports the bootstrap stub classes as loaded.
+%% A registry-loaded class that is artificially purged from the index answers
+%% no rows and logs no `xref_miss` (no fallback exists any more, BT-6294; a miss
+%% is `loaded_unindexed_classes/0`). Runs against the live runtime app so
+%% `beamtalk_class_registry` reports the bootstrap stub classes as loaded.
 miss_policy_fallback_test_() ->
     {foreach, fun setup_app/0, fun cleanup_app/1, [
-        {timeout, 30,
-            ?_test(begin
-                %% Pick a loaded class that actually defines methods — the miss
-                %% policy only flags such classes (empty base/protocol classes have
-                %% nothing to scan). At least one method-bearing class must be
-                %% loaded to exercise the policy.
-                Class = first_method_bearing_class(),
-                ?assertNotEqual(undefined, Class),
-
-                %% Ensure the chosen class is indexed (re-register a stub row so the
-                %% test does not depend on cross-fixture table state). While indexed
-                %% it must *not* appear as a fallback class.
-                StubRows = [
-                    #{
-                        class_side => false,
-                        selector => 'isMeta',
-                        line => 1,
-                        sends => [],
-                        references => [],
-                        source_status => unindexed_runtime_fun,
-                        provenance => class_body
-                    }
-                ],
-                ok = beamtalk_xref:register_class(Class, StubRows),
-                #{fallback_classes := Fallback0} = beamtalk_xref:senders_of_bt('isMeta'),
-                ?assertNot(lists:member(Class, Fallback0)),
-
-                %% Artificially purge the chosen class from the index — it is now
-                %% loaded but unindexed, the exact miss the policy must catch.
-                ok = beamtalk_xref:purge_class(Class),
-
-                HandlerId = beamtalk_test_log:start_capture(all),
-                try
-                    #{fallback_classes := Fallback1} = beamtalk_xref:senders_of_bt('isMeta'),
-                    %% (1) The purged-but-loaded class is reported for source-scan.
-                    ?assert(lists:member(Class, Fallback1)),
-
-                    %% (2) Exactly one matching xref_miss warning for that class.
-                    Misses = collect_xref_misses(Class),
-                    ?assertEqual(1, length(Misses)),
-                    [Meta] = Misses,
-                    ?assertEqual(xref_miss, maps:get(reason, Meta)),
-                    ?assertEqual(sendersOf, maps:get(query, Meta)),
-                    ?assertEqual([beamtalk, runtime], maps:get(domain, Meta))
-                after
-                    beamtalk_test_log:stop_capture(HandlerId),
-                    %% Restore the purged class so later tests sharing this VM do
-                    %% not inherit the artificially broken (loaded-but-unindexed)
-                    %% state and start seeing fallback scans / xref_miss warnings.
-                    ok = beamtalk_xref:register_class(Class, StubRows)
-                end
-            end)},
         %%====================================================================
-        %% Miss-policy fallback for referencesTo: / and index reads for
-        %% implementorsOf: / selectorsMatching: (ADR 0087 Phase 5)
+        %% Index reads for referencesTo: / implementorsOf: / selectorsMatching:
+        %% (ADR 0087 Phase 5)
         %%====================================================================
-        %% `referencesTo:` keeps the `references_to_bt/1` partition: while a
-        %% method-bearing class is indexed it never appears as a fallback class;
-        %% once artificially purged (loaded-but-unindexed) it falls back and emits
-        %% exactly one `xref_miss` warning. `implementorsOf/1` and
-        %% `definedSelectors/0` have no partition: they return rows while indexed,
-        %% none once purged, and log nothing.
+        %% `referencesTo/1`, `implementorsOf/1` and `definedSelectors/0` have no
+        %% partition: they return rows while indexed, none once purged, and log
+        %% nothing.
         {timeout, 30,
             ?_test(begin
                 Class = first_method_bearing_class(),
@@ -1307,9 +1255,7 @@ miss_policy_fallback_test_() ->
                 ok = beamtalk_xref:register_class(Class, StubRows),
 
                 %% --- While indexed: rows come from the index, no fallback. ---
-                #{indexed := RefIndexed, fallback_classes := RefFb0} =
-                    beamtalk_xref:references_to_bt('Integer'),
-                ?assertNot(lists:member(Class, RefFb0)),
+                RefIndexed = beamtalk_xref:referencesTo('Integer'),
                 ?assert(
                     lists:any(
                         fun(R) ->
@@ -1342,10 +1288,12 @@ miss_policy_fallback_test_() ->
 
                 HandlerId = beamtalk_test_log:start_capture(all),
                 try
-                    #{fallback_classes := RefFb1} =
-                        beamtalk_xref:references_to_bt('Integer'),
-                    ?assert(lists:member(Class, RefFb1)),
-                    assert_single_miss(Class, referencesTo),
+                    ?assertNot(
+                        lists:any(
+                            fun(#{owner := O}) -> O =:= Class end,
+                            beamtalk_xref:referencesTo('Integer')
+                        )
+                    ),
 
                     %% A purged class has no rows, so neither read answers for it
                     %% and neither logs a miss (no fallback exists any more).
@@ -1363,11 +1311,7 @@ miss_policy_fallback_test_() ->
                     ),
                     ?assertEqual(
                         [],
-                        [
-                            M
-                         || M <- collect_xref_misses(Class),
-                            maps:get(query, M) =/= referencesTo
-                        ]
+                        collect_xref_misses(Class)
                     )
                 after
                     beamtalk_test_log:stop_capture(HandlerId),
@@ -1376,7 +1320,7 @@ miss_policy_fallback_test_() ->
                 end
             end)},
         %% A prior review finding: the `indexed`
-        %% partition of senders_of_bt/1 must be filtered to the live generation so a
+        %% rows of sendersOf/1 must be filtered to the live generation so a
         %% re-register never exposes a stale sender row. Re-register a loaded class
         %% twice with a *different* send selector each generation and assert the
         %% partition only ever reflects the current generation.
@@ -1399,7 +1343,7 @@ miss_policy_fallback_test_() ->
                 ok = beamtalk_xref:register_class(Class, Gen1),
                 try
                     %% Gen 1 send is visible in the indexed partition.
-                    #{indexed := Idx1} = beamtalk_xref:senders_of_bt('genOneSend'),
+                    Idx1 = beamtalk_xref:sendersOf('genOneSend'),
                     ?assert(lists:any(fun(R) -> maps:get(owner, R) =:= Class end, Idx1)),
 
                     %% Re-register the class WITHOUT the gen-1 send (it now sends
@@ -1422,10 +1366,10 @@ miss_policy_fallback_test_() ->
                     ok = beamtalk_xref:register_class(Class, Gen2),
 
                     %% Stale gen-1 send no longer surfaces for this class...
-                    #{indexed := Idx2} = beamtalk_xref:senders_of_bt('genOneSend'),
+                    Idx2 = beamtalk_xref:sendersOf('genOneSend'),
                     ?assertNot(lists:any(fun(R) -> maps:get(owner, R) =:= Class end, Idx2)),
                     %% ...and the current gen-2 send does.
-                    #{indexed := Idx3} = beamtalk_xref:senders_of_bt('genTwoSend'),
+                    Idx3 = beamtalk_xref:sendersOf('genTwoSend'),
                     ?assert(lists:any(fun(R) -> maps:get(owner, R) =:= Class end, Idx3))
                 after
                     %% Drop the synthetic rows so sibling tests are unaffected.
@@ -1439,8 +1383,8 @@ miss_policy_fallback_test_() ->
         %% The two composite queries (`unimplementedSelectors` / `unusedSelectors`) read
         %% the whole-universe aggregate readers. While a class is indexed its sends come
         %% from the index (carrying the sent selector, the containing-method site, and
-        %% the FFI-facing recv tag); once artificially purged it falls back and emits one
-        %% `xref_miss` per reader tagged with the right query name. Erlang-FFI sends are
+        %% the FFI-facing recv tag); once artificially purged it answers no rows and logs
+        %% no `xref_miss`. Erlang-FFI sends are
         %% dropped from the sent-selector set but kept (tagged) in the send-row stream.
         {timeout, 30,
             ?_test(begin
@@ -1533,7 +1477,7 @@ miss_policy_fallback_test_() ->
             end)},
         %% The aggregate readers' indexed partitions must be gen-filtered: a re-register
         %% under a new generation must not leak a stale send row (mirrors the deferred
-        %% CodeRabbit finding for senders_of_bt/1).
+        %% CodeRabbit finding for sendersOf/1).
         {timeout, 30,
             ?_test(begin
                 Class = first_method_bearing_class(),
@@ -1610,16 +1554,6 @@ miss_policy_fallback_test_() ->
             end)}
     ]}.
 
-%% Assert exactly one xref_miss warning for `Class` tagged with `Query`. Drains
-%% the capture mailbox of misses for the class and checks the metadata. Each
-%% call drains independently, so the three queries above are checked in turn.
-assert_single_miss(Class, Query) ->
-    Misses = [M || M <- collect_xref_misses(Class), maps:get(query, M) =:= Query],
-    ?assertEqual(1, length(Misses)),
-    [Meta] = Misses,
-    ?assertEqual(xref_miss, maps:get(reason, Meta)),
-    ?assertEqual(Query, maps:get(query, Meta)),
-    ?assertEqual([beamtalk, runtime], maps:get(domain, Meta)).
 setup_app() ->
     %% The miss policy needs both a live class registry (to report a class as
     %% loaded) and a running xref server. Bring up the full runtime app; an

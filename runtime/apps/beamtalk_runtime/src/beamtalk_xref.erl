@@ -78,9 +78,9 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
     senders_of/1,
     senders_of/2,
     hierarchy_related_classes/1,
-    senders_of_bt/1,
+    sendersOf/1,
     references_to/1,
-    references_to_bt/1,
+    referencesTo/1,
     implementors_of/1,
     implementorsOf/1,
     defined_selectors/2,
@@ -292,8 +292,8 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 %% The receiver tag the BT layer matches on (`#self` / `#super` / `#erlang_ffi`
 %% / `#other`). It is the FFI-facing spelling produced by
 %% `beamtalk_interface:allSendsIn:`, NOT the internal `recv_kind()`
-%% (`self_recv | ...`); `recv_kind_to_bt/1` maps between them so the indexed and
-%% source-scan fallback paths feed `SystemNavigation` the same atoms.
+%% (`self_recv | ...`); `recv_kind_to_bt/1` maps between them so the index feeds
+%% `SystemNavigation` the same atoms the scanner produces.
 -type bt_recv_kind() :: self | super | erlang_ffi | other.
 
 %% A send site reduced to the fields `SelectorAudit unimplementedSelectors`
@@ -857,46 +857,15 @@ split_class_object_tag(Name) ->
     beamtalk_class_registry:class_side_key_parse(Name).
 
 -doc """
-Resolve the senders of `Selector` with the ADR 0087 miss-policy applied,
-returning the partition `SystemNavigation sendersOf:` needs to assemble a
-correct result without re-parsing every method (Phase 3).
-
-The return map has two keys:
-
-- `indexed` — the sender sites drawn from the ETS index, with **stale rows
-  dropped** on two axes: (1) `senders_of/1` already filters to each owner's
-  current generation (Phase 4), so a re-register can never surface a
-  site from a superseded generation here; and (2) this function additionally
-  discards any site whose `owner` class is no longer reported as loaded by
-  `beamtalk_class_registry`. Each surviving row is shaped `#{owner := atom(),
-  class_side := boolean(), method := atom(), line := pos_integer()}` for the BT
-  side to map onto `#{#class, #selector, #line}` records.
-
-- `fallback_classes` — the class names that the registry reports as loaded,
-  that have **no rows in the index at all** (an index miss, per ADR 0087
-  §Authoritativeness: "the class is not considered loaded until xref has the
-  rows"), *and that actually define methods*. The method gate matters: an empty
-  base/protocol class (e.g. `Error`, `Printable`'s sub-hierarchy) genuinely has
-  nothing to index and nothing to scan, so flagging it would be pure noise — a
-  real miss is a class with methods the index should have but does not. The BT
-  side source-scans exactly these classes. One miss-policy `?LOG_WARNING`
-  (`domain => [beamtalk, runtime]`, `reason => xref_miss`) is emitted here per
-  class so the gap surfaces from the runtime context rather than the stdlib
-  one. A loaded, *indexed* class that simply has zero senders of `Selector` is
-  correct and never appears here.
-
-The loaded set is read from the fast loaded-class ETS index
-(`beamtalk_class_registry:loaded_class_entries/0`) — a single ETS scan,
-not the O(loaded-classes) `gen_server:call` walk `live_class_entries/0` used to
-do. The indexed set is the distinct owners present in the methods table. The
-stale drop and miss partition are pure ETS / set work; only the (typically
-empty) miss candidate set incurs the per-class method-count `gen_server:call`,
-so the cost is bounded by the miss count rather than the workspace size.
+Return the sender sites of `Selector` as plain `bt_row()`s, in ETS bag order,
+for `XrefIndex sendersOf:`. A projection of `senders_of/1` (which already
+filters to each owner's current generation): no partition, no fallback list.
+A row whose owner class was removed after the read is dropped by the
+Beamtalk caller (BT-4111).
 """.
--spec senders_of_bt(selector()) ->
-    #{indexed := [bt_row()], fallback_classes := [class_name()]}.
-senders_of_bt(Selector) when is_atom(Selector) ->
-    bt_site_result(sendersOf, fun() -> senders_of(Selector) end).
+-spec sendersOf(selector()) -> [bt_row()].
+sendersOf(Selector) when is_atom(Selector) ->
+    [site_to_bt_row(Site) || Site <- senders_of(Selector)].
 
 -doc """
 Return all sites that reference `Class` (type annotations, class
@@ -916,27 +885,13 @@ references_to(Class) when is_atom(Class) ->
     end.
 
 -doc """
-Resolve the references to `Class` with the ADR 0087 miss-policy applied,
-returning the partition `SystemNavigation referencesTo:` needs.
-
-Identical in shape and semantics to `senders_of_bt/1` — the references channel
-is baked into the index by codegen alongside senders (one `references` row per
-class mention, including type annotations such as `List(Counter)`). The return
-map has the same two keys:
-
-- `indexed` — reference sites drawn straight from the ETS index, with **stale
-  rows dropped** (a site whose `owner` class is no longer loaded is silently
-  discarded). Each surviving row is a `bt_row()` the BT side maps onto the
-  `#{#class, #selector, #line}` record shape, byte-for-byte identical to the
-  legacy source-scan path.
-- `fallback_classes` — the loaded-but-unindexed, method-bearing classes the BT
-  side must source-scan. One `xref_miss` `?LOG_WARNING` is emitted here per
-  class. See `senders_of_bt/1` for the full miss-policy rationale.
+Return the reference sites of `Class` as plain `bt_row()`s, in ETS bag order,
+for `XrefIndex referencesTo:`. A projection of `references_to/1`; same shape
+and semantics as `sendersOf/1`.
 """.
--spec references_to_bt(class_name()) ->
-    #{indexed := [bt_row()], fallback_classes := [class_name()]}.
-references_to_bt(Class) when is_atom(Class) ->
-    bt_site_result(referencesTo, fun() -> references_to(Class) end).
+-spec referencesTo(class_name()) -> [bt_row()].
+referencesTo(Class) when is_atom(Class) ->
+    [site_to_bt_row(Site) || Site <- references_to(Class)].
 
 -doc """
 Return all `{Class, ClassSide}` pairs that implement `Selector`.
@@ -1348,42 +1303,8 @@ loaded_class_set() ->
     ).
 
 -doc """
-Compute the ADR 0087 miss partition shared by every `_bt` read API:
-the set of loaded class names (for stale-dropping indexed rows) and the list of
-loaded-but-unindexed, method-bearing classes the BT side must fall back to
-source-scanning.
-
-`Query` names the navigation query for the per-class `xref_miss` warning so the
-gap surfaces with the right context (`sendersOf` / `referencesTo` /
-`unimplementedSelectors` / `unusedSelectors`). One warning is emitted per fallback
-class. The method gate (a per-pid `gen_server:call`) runs only for the loaded
-set minus the indexed set, which is empty in steady state — so the cost is
-bounded by the miss count, not the workspace size, exactly as the original
-`senders_of_bt/1` partition was.
-""".
--spec miss_partition(atom()) -> {sets:set(class_name()), [class_name()]}.
-miss_partition(Query) ->
-    %% The loaded-class set comes from the fast ETS loaded-class index
-    %% (`beamtalk_class_registry:loaded_class_entries/0`) — a single ETS scan
-    %% plus cheap local `is_process_alive/1` filtering — NOT the old
-    %% `live_class_entries/0` walk that issued one `gen_server:call` per loaded
-    %% class to fetch its name + module. This keeps the shared miss partition
-    %% O(loaded-classes) *pure-ETS*, with no per-class messaging.
-    Entries = beamtalk_class_registry:loaded_class_entries(),
-    Loaded = sets:from_list([Name || {Name, _Pid} <- Entries], [{version, 2}]),
-    Indexed = indexed_class_set(),
-    %% Index miss: loaded, absent from the index, and actually defines methods.
-    %% The `class_defines_methods/1` gate is the only remaining `gen_server:call`,
-    %% and it runs ONLY for the loaded-minus-indexed set, which is empty in
-    %% steady state — so the cost is bounded by the miss count, not the
-    %% workspace size.
-    FallbackClasses = unindexed_method_bearing(Entries, Indexed),
-    lists:foreach(fun(Class) -> log_xref_miss(Class, Query) end, FallbackClasses),
-    {Loaded, FallbackClasses}.
-
--doc """
 The loaded, method-bearing classes that have no row in the index: the set
-`miss_partition/1` hands the BT side as `fallback_classes`, read without the
+the former `miss_partition/1` handed the BT side as `fallback_classes`, read without the
 per-class `xref_miss` warning. In steady state it is `[]`; a class listed here is
 one the writer did not index (BT-6289, step 0 of the SystemNavigation wrappers
 design), so a navigation query does not see its sends. A restart of this
@@ -1623,26 +1544,6 @@ site_to_bt_row(Site) ->
     }.
 
 -doc """
-Apply the ADR 0087 miss-partition and stale-drop to a lazily-fetched `Sites`
-list, returning the two-key result map `senders_of_bt/1` and
-`references_to_bt/1` both need.  Centralises the stale-drop list comprehension
-so the two call sites cannot drift from each other.
-
-`FetchSites` is a zero-arity thunk.  Calling it inside this function, *after*
-`miss_partition/1` takes the loaded-class snapshot, keeps the read order
-consistent with every other `*_bt` entry point (snapshot first, then sites).
-""".
--spec bt_site_result(atom(), fun(() -> [site()])) ->
-    #{indexed := [bt_row()], fallback_classes := [class_name()]}.
-bt_site_result(Op, FetchSites) ->
-    {Loaded, FallbackClasses} = miss_partition(Op),
-    IndexedRows = [
-        site_to_bt_row(Site)
-     || Site <- FetchSites(), sets:is_element(maps:get(owner, Site), Loaded)
-    ],
-    #{indexed => IndexedRows, fallback_classes => FallbackClasses}.
-
--doc """
 Project a sent-selector / `site()` pair onto the `send_row()` the BT
 `unimplementedSelectors` walk consumes: the `bt_row()` fields plus the `sent`
 selector (the senders-table key) and the FFI-facing `recv` tag.
@@ -1671,23 +1572,6 @@ recv_kind_to_bt(self_recv) -> self;
 recv_kind_to_bt(super_recv) -> super;
 recv_kind_to_bt(erlang_ffi) -> erlang_ffi;
 recv_kind_to_bt(_) -> other.
-
--doc """
-Emit the ADR 0087 miss-policy warning for an index miss on `Class` under the
-navigation query `Query`. A class loaded by the registry but absent from the
-index is a defect (the index should grow atomically with the class registry);
-the warning surfaces the gap so it self-heals at read time rather than hiding.
-""".
--spec log_xref_miss(class_name(), atom()) -> ok.
-log_xref_miss(Class, Query) ->
-    ?LOG_WARNING(#{
-        event => xref_miss,
-        class => Class,
-        query => Query,
-        reason => xref_miss,
-        domain => [beamtalk, runtime]
-    }),
-    ok.
 
 %%====================================================================
 %% gen_server callbacks

@@ -411,14 +411,8 @@ sealed typed Object subclass: SystemNavigation
   /// the former per-call walk over every method source — see
   /// `docs/development/benchmarks.md`.
   ///
-  /// **Miss policy.** The index is authoritative for loaded classes, but a miss
-  /// must never become a wrong answer:
-  /// - Rows whose owning class is no longer loaded are dropped silently (stale),
-  ///   including a class removed after the partition was read (BT-4111).
-  /// - A class the registry reports as loaded but that is absent from the index
-  ///   falls back to the legacy source-scan (`collectSendersFor:in:into:`) for
-  ///   that class only, and the runtime logs one `xref_miss` warning. The
-  ///   partition is computed runtime-side by `beamtalk_xref:senders_of_bt/1`.
+  /// Rows whose owning class is no longer loaded are dropped silently (stale),
+  /// including a class removed after the rows were read (BT-4111).
   ///
   /// Raises an error if the argument is not a Symbol. Returns an empty
   /// collection if no senders are found (not an error).
@@ -433,31 +427,9 @@ sealed typed Object subclass: SystemNavigation
     (aSelector isKindOf: Symbol) ifFalse: [
       self error: "SystemNavigation sendersOf: requires a Symbol argument"
     ]
-    // ADR 0087: the runtime applies the miss policy and hands back the indexed
-    // call sites (stale rows already dropped) plus the loaded-but-unindexed
-    // classes that still need a source scan.
-    partition := self xrefSendersOf: aSelector
-    indexedRows := partition at: #indexed
-    fallbackClasses := partition at: #fallback_classes
-    indexScan := self indexedSiteRecordsFrom: indexedRows into: List new
-    // Miss-policy fallback: source-scan only the loaded-but-unindexed classes,
-    // walking both instance and class side as the legacy scan did (BT-2195).
-    // `classesNamed:` resolves the fallback names from the registry snapshot;
-    // the tolerant walk skips a class removed mid-scan (BT-4095).
-    fallbackScan := self
-      liveClassesIn: (self classesNamed: fallbackClasses)
-      inject: indexScan
-      into: [:acc :cls |
-        withInstance := self
-          collectSendersFor: aSelector
-          in: cls
-          into: acc
-        self
-          collectSendersFor: aSelector
-          in: cls class
-          into: withInstance
-      ]
-    fallbackScan
+    // Plain index rows in ETS bag order; a row whose owner class was removed
+    // since the read is dropped by the mapper (BT-4111).
+    self indexedSiteRecordsFrom: (self xrefSendersOf: aSelector) into: List new
 
   /// Resolve an xref sender row's owning class (a class-name Symbol) and side
   /// flag to the class object the result record exposes as `#class`.
@@ -478,8 +450,8 @@ sealed typed Object subclass: SystemNavigation
     owner := Beamtalk classNamed: ownerTag
     (owner isNil or: [isClassSide not]) ifTrue: [owner] ifFalse: [owner class]
 
-  /// Map the xref index `bt_row()`s returned by `beamtalk_xref:senders_of_bt/1`
-  /// or `references_to_bt/1` onto `#{#class, #selector, #line}` result records,
+  /// Map the xref index `bt_row()`s returned by `beamtalk_xref:sendersOf/1`
+  /// or `referencesTo/1` onto `#{#class, #selector, #line}` result records,
   /// appending to `result`.
   ///
   /// Each `row` is a Dictionary with atom keys `#owner` (class-name Symbol),
@@ -543,42 +515,6 @@ sealed typed Object subclass: SystemNavigation
               value: method
               value: methodSel
           ]
-      ]
-
-  /// Append senders of `aSelector` found in any instance method of `aScope`
-  /// (a class) to `result`. Returns the (possibly extended) result list.
-  ///
-  /// Internal helper for `sendersOf:`. Iterates `aScope methods`, fetches
-  /// each method's source via `>>`, and asks the compiler to find matching
-  /// `MessageSend` line numbers.
-  ///
-  /// Guards the `>>` send with `respondsTo:` so a class for which `>>`
-  /// is not yet supported (e.g. metaclass-shaped registry entries) is
-  /// silently skipped rather than aborting the whole walk.
-  class collectSendersFor: aSelector :: Symbol in: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
-    self
-      walkMethodsOf: aScope
-      into: result
-      do: [:acc :method :methodSel |
-        self
-          appendSendersIn: method source
-          selector: aSelector
-          class: aScope
-          methodSelector: methodSel
-          into: acc
-      ]
-
-  /// Append one record per matching `MessageSend` found in `methodSource`.
-  ///
-  /// Internal helper for `collectSendersFor:in:into:`. Splits the per-method
-  /// FFI call out so the surrounding `inject:into:` body stays a single
-  /// expression, which keeps the type-inference behaviour predictable.
-  class appendSendersIn: methodSource :: String selector: aSelector :: Symbol class: aClass :: Behaviour methodSelector: methodSel :: Symbol into: result :: List(Dictionary) -> List(Dictionary) =>
-    lines := self sendersIn: methodSource selector: aSelector
-    lines
-      inject: result
-      into: [:acc :line |
-        acc add: #{#class => aClass, #selector => methodSel, #line => line}
       ]
 
   // ===== Announcement Emission Queries (ADR 0093 §7 / BT-2475) =====
@@ -673,7 +609,7 @@ sealed typed Object subclass: SystemNavigation
   /// Internal helper for `announcementSitesSentBy:`. Iterates `aScope methods`,
   /// fetches each method's source via `>>`, and asks the compiler for the
   /// `announce:` sites in it (with their resolved argument classes). Mirrors
-  /// `collectSendersFor:in:into:`; the `>>` send is guarded with `respondsTo:`
+  /// `walkMethodsOf:into:do:`; the `>>` send is guarded with `respondsTo:`
   /// so a scope for which `>>` is not yet supported (e.g. metaclass-shaped
   /// registry entries) is silently skipped, and a `nil` source (a primitive
   /// registered without source text) contributes nothing.
@@ -780,12 +716,7 @@ sealed typed Object subclass: SystemNavigation
   /// the former per-call walk over every method source — same envelope as
   /// `sendersOf:`, see `docs/development/benchmarks.md`.
   ///
-  /// **Miss policy.** Identical to `sendersOf:`:
-  /// - Rows whose owning class is no longer loaded are dropped silently (stale).
-  /// - A class the registry reports as loaded but that is absent from the index
-  ///   falls back to the legacy source-scan (`collectReferencesFor:in:into:`)
-  ///   for that class only, and the runtime logs one `xref_miss` warning. The
-  ///   partition is computed runtime-side by `beamtalk_xref:references_to_bt/1`.
+  /// Rows whose owning class is no longer loaded are dropped silently (stale).
   ///
   /// Argument must be a class object (a `Behaviour`). Passing a Symbol or
   /// String — the most common mistake, since `sendersOf:` takes a Symbol —
@@ -827,72 +758,9 @@ sealed typed Object subclass: SystemNavigation
         self error: "SystemNavigation referencesTo: requires a class/metaclass object."
       ]
     // `name` is a Symbol for both Class and Metaclass. The xref index is keyed
-    // by the class-name atom, so the Symbol drives the index read directly; the
-    // String form is still needed for the fallback source-scan FFI shape.
+    // by the class-name atom, so the Symbol drives the index read directly.
     targetSymbol := aClass name
-    targetName := targetSymbol asString
-    // ADR 0087: the runtime applies the miss policy and hands back the indexed
-    // reference sites (stale rows already dropped) plus the loaded-but-unindexed
-    // classes that still need a source scan.
-    partition := self xrefReferencesTo: targetSymbol
-    indexedRows := partition at: #indexed
-    fallbackClasses := partition at: #fallback_classes
-    indexScan := self indexedSiteRecordsFrom: indexedRows into: List new
-    // Miss-policy fallback: source-scan only the loaded-but-unindexed classes,
-    // walking both instance and class side as the legacy scan did (BT-2195).
-    self
-      liveClassesIn: (self classesNamed: fallbackClasses)
-      inject: indexScan
-      into: [:acc :cls |
-        // `collectReferencesFor:in:into:` skips scopes for which `>>` is not
-        // yet supported, so the metaclass walk is safe even on registry
-        // entries that don't carry source.
-        withInstance := self
-          collectReferencesFor: targetName
-          in: cls
-          into: acc
-        self
-          collectReferencesFor: targetName
-          in: cls class
-          into: withInstance
-      ]
-
-  /// Append references to a class (identified by `targetName`) found in any
-  /// instance method of `aScope` (a class) to `result`. Returns the (possibly
-  /// extended) result list.
-  ///
-  /// Internal helper for `referencesTo:`. Iterates `aScope methods`, fetches
-  /// each method's source via `>>`, and asks the compiler to find matching
-  /// `ClassReference` line numbers. Mirrors `collectSendersFor:in:into:`.
-  ///
-  /// Guards the `>>` send with `respondsTo:` so a class for which `>>`
-  /// is not yet supported (e.g. metaclass-shaped registry entries) is
-  /// silently skipped rather than aborting the whole walk.
-  class collectReferencesFor: targetName :: String in: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
-    self
-      walkMethodsOf: aScope
-      into: result
-      do: [:acc :method :methodSel |
-        self
-          appendReferencesIn: method source
-          targetName: targetName
-          owner: aScope
-          methodSelector: methodSel
-          into: acc
-      ]
-
-  /// Append one record per matching `ClassReference` found in `methodSource`.
-  ///
-  /// Internal helper for `collectReferencesFor:in:into:`. Splits the
-  /// per-method FFI call out so the surrounding `inject:into:` body stays a
-  /// single expression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.
-  class appendReferencesIn: methodSource :: String targetName: targetName :: String owner: ownerClass :: Behaviour methodSelector: methodSel :: Symbol into: result :: List(Dictionary) -> List(Dictionary) =>
-    lines := self referencesIn: methodSource class: targetName
-    lines
-      inject: result
-      into: [:acc :line |
-        acc add: #{#class => ownerClass, #selector => methodSel, #line => line}
-      ]
+    self indexedSiteRecordsFrom: (self xrefReferencesTo: targetSymbol) into: List new
 
   // ===== Field Reader/Writer Queries =====
 
@@ -1015,7 +883,7 @@ sealed typed Object subclass: SystemNavigation
   /// compiler to find matching read or write line numbers. Guards the `>>`
   /// send with `respondsTo:` so a scope for which `>>` is not yet supported
   /// (e.g. metaclass-shaped registry entries) is silently skipped rather than
-  /// aborting the whole walk — mirrors `collectSendersFor:in:into:`.
+  /// aborting the whole walk — mirrors `walkMethodsOf:into:do:`.
   class collectFieldAccessesFor: aSym :: Symbol in: aScope :: Behaviour readers: wantReaders :: Boolean into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
@@ -1361,13 +1229,14 @@ sealed typed Object subclass: SystemNavigation
   class internal xrefImplementorsOf: aSelector :: Symbol -> List(Dictionary) =>
     (Erlang beamtalk_xref) implementorsOf: aSelector
 
-  /// Indexed/fallback partition of sender call sites for `aSelector` (ADR 0087).
-  class internal xrefSendersOf: aSelector :: Symbol -> Dictionary =>
-    (Erlang beamtalk_xref) senders_of_bt: aSelector
+  /// Index rows (`#owner`, `#class_side`, `#method`, `#line`) of the call sites
+  /// that send `aSelector`, in index order.
+  class internal xrefSendersOf: aSelector :: Symbol -> List(Dictionary) =>
+    (Erlang beamtalk_xref) sendersOf: aSelector
 
-  /// Indexed/fallback partition of reference sites for `aSymbol` (ADR 0087).
-  class internal xrefReferencesTo: aSymbol :: Symbol -> Dictionary =>
-    (Erlang beamtalk_xref) references_to_bt: aSymbol
+  /// Index rows of the sites that reference class `aSymbol`, in index order.
+  class internal xrefReferencesTo: aSymbol :: Symbol -> List(Dictionary) =>
+    (Erlang beamtalk_xref) referencesTo: aSymbol
 
   /// FFI call-site rows of `aModule`:`aFunction` (`anArity` an Integer or `#any`)
   /// from the xref index (ADR 0087, BT-6297).
@@ -1389,14 +1258,6 @@ sealed typed Object subclass: SystemNavigation
   /// Every message send (with line + receiver tag) in `aSource`.
   class internal allSendsIn: aSource :: String -> List(Tuple) =>
     (Erlang beamtalk_interface) allSendsIn: aSource
-
-  /// Line numbers of `aSelector` sends within `aSource`.
-  class internal sendersIn: aSource :: String | Binary selector: aSelector :: Symbol -> List(Integer) =>
-    (Erlang beamtalk_interface) findSendersIn: aSource selector: aSelector
-
-  /// Line numbers of references to class `aName` within `aSource`.
-  class internal referencesIn: aSource :: String | Binary class: aName :: String -> List(Integer) =>
-    (Erlang beamtalk_interface) findReferencesToIn: aSource class: aName
 
   /// Announcement emission sites (line + resolved class name) in `aSource`.
   class internal announceSitesIn: aSource :: String -> List(Tuple) =>

@@ -199,8 +199,7 @@ backing_module_index_reflects_real_stdlib_native_classes_test() ->
     ?assertEqual([], beamtalk_class_metadata:classes_backing_module('Integer')).
 
 %% These method-bearing stdlib classes each need their own baked method_xref
-%% so they appear in `xref_class_gen` rather than falling to the miss-policy
-%% source-scan fallback (one `xref_miss` warning per query). Three distinct
+%% so they appear in `xref_class_gen` rather than being loaded-but-unindexed. Three distinct
 %% class shapes:
 %%   * `Printable` — a `Protocol define:`; its class object's two class-side
 %%     methods (`requiredMethods`/`conformingClasses`) are runtime funs created

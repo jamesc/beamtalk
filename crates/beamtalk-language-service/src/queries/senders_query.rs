@@ -192,8 +192,8 @@ mod tests {
     }
 
     // Scanning a bare method source (no class wrapper) should produce hits
-    // the same way class-body methods do. This is the shape passed by
-    // `SystemNavigation collectSendersFor:in:into:` for a fallback class.
+    // the same way class-body methods do. This is the shape a
+    // method-source scan passes.
     #[test]
     fn finds_send_in_bare_method_source() {
         let lines = find_senders_in_source("describe => self asString", "asString");
