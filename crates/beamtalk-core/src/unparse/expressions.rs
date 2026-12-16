@@ -11,9 +11,10 @@ use super::{
     GapComments, GapSlot, Identifier, KeywordPart, Literal, LiteralCommentSlots, LiteralComments,
     MapPair, MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern, PipelineSends,
     Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, fill, fits,
-    fits_after_break, group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil,
-    unparse_comment, unparse_comment_attachment_leading, unparse_expect_categories,
-    unparse_keyword_part, unparse_type_annotation,
+    fits_after_break, fits_first_line, fits_first_line_after_break, group, if_broken, join_docs,
+    leaf, line, nest, nest_if_broken, nil, shared, unparse_comment,
+    unparse_comment_attachment_leading, unparse_expect_categories, unparse_keyword_part,
+    unparse_type_annotation,
 };
 use crate::source_analysis::{TokenKind, is_binary_selector, lex_with_eof, parse_integer_literal};
 
@@ -398,6 +399,9 @@ fn before_comma(doc: Document<'static>) -> Document<'static> {
         Document::Nest(indent, inner) => Document::Nest(indent, Box::new(before_comma(*inner))),
         Document::Group(inner) => Document::Group(Box::new(before_comma(*inner))),
         Document::Fill(inner) => Document::Fill(Box::new(before_comma(*inner))),
+        // A shared document is copied once here: this runs only when the last
+        // token before a comma is checked.
+        Document::Shared(inner) => before_comma((*inner).clone()),
         // A choice by fit prints one of two documents, each ending in the
         // token. Its probes only measure, and may be a few columns wide of
         // the printed text.
@@ -405,12 +409,14 @@ fn before_comma(doc: Document<'static>) -> Document<'static> {
             probes,
             restart,
             cap,
+            first_line,
             yes,
             no,
         } => Document::Fits {
             probes,
             restart,
             cap,
+            first_line,
             yes: Box::new(before_comma(*yes)),
             no: Box::new(before_comma(*no)),
         },
@@ -913,10 +919,17 @@ fn single_keyword_send(
     if arg_doc.contains_hard_line() {
         return None;
     }
-    // The probes are the flat text, so the layouts below do not each carry a
-    // copy of the argument to measure.
+    // Each alternative below holds the same shared argument, so offering five
+    // layouts does not copy it five times (BT-4531).
+    let keyword_and_argument = shared(keyword_and_argument);
+    let beside = shared(docvec![" ", keyword_and_argument.clone()]);
+    let under = nest(2, docvec![line(), keyword_and_argument.clone()]);
     let flat = leaf::raw_text(render_flat(&keyword_and_argument));
-    let beside = docvec![" ", keyword_and_argument.clone()];
+    // In order: the send on one line; the keyword under the receiver when its
+    // line fits flat there; the keyword beside the receiver when the first
+    // line of that fits (the argument may break inside itself); the keyword
+    // under the receiver when the first line of that fits; else beside the
+    // receiver, since moving the keyword would not help.
     Some(docvec![
         recv_doc.clone(),
         fits(
@@ -925,8 +938,12 @@ fn single_keyword_send(
             fits_after_break(
                 2,
                 flat,
-                nest(2, docvec![line(), keyword_and_argument]),
-                beside
+                under.clone(),
+                fits_first_line(
+                    beside.clone(),
+                    beside.clone(),
+                    fits_first_line_after_break(1, beside.clone(), under, beside)
+                )
             )
         )
     ])
@@ -1125,6 +1142,7 @@ fn unparse_message_laid_out(
                     probes: Vec::new(),
                     restart: None,
                     cap: None,
+                    first_line: false,
                     yes: Box::new(together),
                     no: Box::new(forced_keyword_layout(
                         recv_doc,
