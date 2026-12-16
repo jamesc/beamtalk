@@ -93,7 +93,7 @@ TestCase subclass: StackFrameTest
   // shifts, update the expected line number below to match.
   testStackFrameLineMatchesSourcePosition =>
     frame := [1 / 0] on: Exception do: [:e | e stackTrace first]
-    self assert: frame line equals: 101
+    self assert: frame line equals: 95
 
   testStackFrameFileMatchesSourcePosition =>
     self assert: (self.frame file endsWith: "stack_frame_test.bt")
