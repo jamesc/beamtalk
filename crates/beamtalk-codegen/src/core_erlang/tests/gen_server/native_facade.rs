@@ -233,8 +233,8 @@ fn test_native_facade_register_class_includes_meta() {
 /// `native:` facade `register_class/0` bakes a `methodXref` list into
 /// its `BuilderState`, exactly like the standard `register_class/0` path. Before
 /// this fix native classes (e.g. `Subprocess`, `TranscriptStream`) loaded with no
-/// baked `method_xref`, so they were absent from `beamtalk_xref` and every
-/// navigation query source-scanned them via the miss-policy fallback.
+/// baked `method_xref`, so they were absent from `beamtalk_xref` and navigation
+/// queries did not see them.
 #[test]
 fn test_native_facade_register_class_bakes_method_xref() {
     let module = make_native_actor_module();

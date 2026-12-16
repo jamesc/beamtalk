@@ -563,8 +563,7 @@ impl CoreErlangGenerator {
             // class; native-facade classes (`native:` actors like Subprocess and
             // TranscriptStream) went down their own builder-state path that
             // omitted it, so their methods were absent from `beamtalk_xref` and
-            // every navigation query source-scanned them via the miss-policy
-            // fallback. Bake the same `methodXref` list here so native classes
+            // navigation queries did not see them. Bake the same `methodXref` list here so native classes
             // are indexed like the rest.
             let method_xref_doc =
                 self.build_method_xref_list(class, &instance_methods, &class_method_refs);
