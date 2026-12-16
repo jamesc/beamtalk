@@ -276,54 +276,38 @@ live_registry_test_() ->
             {"classNamed unknown metaclass tag returns nil", fun() ->
                 ?assertEqual(nil, beamtalk_interface:classNamed('ZzzNope class'))
             end},
-            %% BT-4095: the tolerant SystemNavigation walk's registry reads.
-            {"classesNamed drops unregistered names and keeps order", fun() ->
-                ?assertMatch(
-                    [
-                        {?BT_CLASS_OBJECT_TAG, 'Object', _},
-                        {?BT_CLASS_OBJECT_TAG, 'Integer', _}
-                    ],
-                    beamtalk_interface:classesNamed(['Object', 'ZzzNoSuchClass', 'Integer', 42])
-                )
-            end},
-            %% BT-6289 (step 0 of the SystemNavigation wrappers design): pin
-            %% today's answer for a class still inside `init/1`. The class
-            %% process holds its registered name but has no reverse-index row
-            %% yet, so `classesNamed/1` SKIPS it, as it skips an unknown name.
-            %% Step R4 (retire `classesNamed/1`) makes `SystemNavigation
-            %% classesNamed:` a loop over `Beamtalk classNamed:`, which answers
-            %% nil after a delay for such a class (owner-approved); this test
-            %% then moves with it.
-            {"classesNamed skips a class still inside init/1 (BT-6289 pin)", fun() ->
-                Name = 'BT6289MidInitProbe',
-                RegName = beamtalk_class_registry:registry_name(Name),
-                Holder = spawn(fun() ->
-                    receive
-                        stop -> ok
+            %% BT-6289 / BT-6299 (step 0 and step R4 of the SystemNavigation
+            %% wrappers design): a class still inside `init/1` holds its
+            %% registered name but has no reverse-index row yet. `SystemNavigation
+            %% classesNamed:` is a loop over `Beamtalk classNamed:`, so it answers
+            %% what `classNamed/1` answers for such a class: nil, after the call to
+            %% the class process times out (owner-approved; it used to be skipped
+            %% at once).
+            %% The wait is the 5 s `gen_server:call` default in `await_name/1`, the
+            %% same wait every `classNamed:` caller has; the raise covers it.
+            {"classNamed answers nil for a class still inside init/1 (BT-6289 pin)",
+                {timeout, 15, fun() ->
+                    Name = 'BT6289MidInitProbe',
+                    RegName = beamtalk_class_registry:registry_name(Name),
+                    Holder = spawn(fun() ->
+                        receive
+                            stop -> ok
+                        end
+                    end),
+                    true = register(RegName, Holder),
+                    try
+                        ?assertEqual(Holder, beamtalk_class_registry:whereis_class(Name)),
+                        ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Holder)),
+                        ?assertEqual(nil, beamtalk_interface:classNamed(Name))
+                    after
+                        Holder ! stop,
+                        ok = beamtalk_test_wait:until(fun() ->
+                            beamtalk_class_registry:whereis_class(Name) =:= undefined
+                        end)
                     end
-                end),
-                true = register(RegName, Holder),
-                try
-                    ?assertEqual(Holder, beamtalk_class_registry:whereis_class(Name)),
-                    ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Holder)),
-                    ?assertEqual([], beamtalk_interface:classesNamed([Name])),
-                    ?assertMatch(
-                        [{?BT_CLASS_OBJECT_TAG, 'Integer', _}],
-                        beamtalk_interface:classesNamed([Name, 'Integer'])
-                    )
-                after
-                    Holder ! stop,
-                    ok = beamtalk_test_wait:until(fun() ->
-                        beamtalk_class_registry:whereis_class(Name) =:= undefined
-                    end)
-                end
-            end},
+                end}},
             {"classNamed integer arg raises type_error", fun() ->
                 ?assertBtError(type_error, beamtalk_interface:classNamed(42))
-            end},
-            %% Review: a non-list argument is a type error, like classNamed/1.
-            {"classesNamed non-list arg raises type_error", fun() ->
-                ?assertBtError(type_error, beamtalk_interface:classesNamed(42))
             end},
             {"help: on a known class returns its formatted help", fun() ->
                 {beamtalk_string, H} = beamtalk_interface:help('Integer'),

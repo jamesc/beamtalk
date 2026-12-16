@@ -38,17 +38,23 @@ sealed typed Object subclass: SystemNavigation
   // the one place that decides "this class was removed mid-walk, skip it".
 
   /// Resolve class names to the classes still registered, dropping any name
-  /// that is no longer registered.
+  /// that is no longer registered. Order follows `names`.
   ///
-  /// Turns an xref miss partition's `#fallback_classes` into a walk scope from
-  /// the registry snapshot (no message to any class process), in place of
-  /// filtering `allClasses` by `cls name`, which sent `name` to every class.
+  /// A loop over `Beamtalk classNamed:`. A class still inside `init/1` answers
+  /// `nil` after a short delay (the call to its process times out) and is
+  /// dropped, like an unknown name.
   ///
   /// ## Examples
   /// ```beamtalk
   /// SystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)
   /// ```
-  class classesNamed: names :: List(Symbol) -> List(Behaviour) => self registeredClassesNamed: names
+  class classesNamed: names :: List(Symbol) -> List(Behaviour) =>
+    names
+      inject: List new
+      into: [:acc :sym |
+        cls := Beamtalk classNamed: sym
+        cls isNil ifTrue: [acc] ifFalse: [acc add: cls]
+      ]
 
   /// Fold `aBlock` over the classes of `aScope`, skipping any class that has
   /// been removed from the system.
@@ -1207,11 +1213,6 @@ sealed typed Object subclass: SystemNavigation
 
   /// Defined-selector rows (`#{#owner, #class_side, #selector}`).
   class internal xrefDefinedSelectors -> List(Dictionary) => (Erlang beamtalk_xref) definedSelectors
-
-  /// The still-registered classes among `names` (BT-4095), resolved from the
-  /// registry snapshot.
-  class internal registeredClassesNamed: names :: List(Symbol) -> List(Behaviour) =>
-    (Erlang beamtalk_interface) classesNamed: names
 
   /// Every message send (with line + receiver tag) in `aSource`.
   class internal allSendsIn: aSource :: String -> List(Tuple) =>

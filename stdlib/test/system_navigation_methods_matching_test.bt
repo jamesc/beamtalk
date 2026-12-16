@@ -113,10 +113,10 @@ TestCase subclass: SystemNavigationMethodsMatchingTest
   //
   // `methodsMatching:` matches in pure Beamtalk (via `String >>
   // #matchesRegex:`) — no compiler port required — so the metaclass scope
-  // walk is testable directly here. `SystemNavigation class >> #registeredClassesNamed:`
+  // walk is testable directly here. `SystemNavigation class >> #allSendsIn:`
   // is a class-side method whose body contains the literal `beamtalk_interface`, so
   // scoping to `SystemNavigation class` and matching `beamtalk_interface` must
-  // include `#registeredClassesNamed:`. Confirms class-side source is preserved end-to-end
+  // include `#allSendsIn:`. Confirms class-side source is preserved end-to-end
   // (codegen -> class_method_source -> {class_method, _} ->
   // CompiledMethod.source) and that `collectMethodsMatching:in:into:`
   // accepts a metaclass scope.
@@ -125,4 +125,4 @@ TestCase subclass: SystemNavigationMethodsMatchingTest
     pat := (Regex from: "beamtalk_interface") unwrap
     results := nav collectMethodsMatching: pat in: SystemNavigation class into: List new
     selectors := results collect: [:r | r at: #selector]
-    self assert: (selectors includes: #registeredClassesNamed:)
+    self assert: (selectors includes: #allSendsIn:)

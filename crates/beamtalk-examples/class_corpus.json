@@ -8745,7 +8745,7 @@
       {
         "selector": "classesNamed:",
         "signature": "classesNamed: names",
-        "doc": "Resolve class names to the classes still registered, dropping any name\nthat is no longer registered.\n\nTurns an xref miss partition's `#fallback_classes` into a walk scope from\nthe registry snapshot (no message to any class process), in place of\nfiltering `allClasses` by `cls name`, which sent `name` to every class.\n\n## Examples\n```beamtalk\nSystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)\n```",
+        "doc": "Resolve class names to the classes still registered, dropping any name\nthat is no longer registered. Order follows `names`.\n\nA loop over `Beamtalk classNamed:`. A class still inside `init/1` answers\n`nil` after a short delay (the call to its process times out) and is\ndropped, like an unknown name.\n\n## Examples\n```beamtalk\nSystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)\n```",
         "class_side": true
       },
       {

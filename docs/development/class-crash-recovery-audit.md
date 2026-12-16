@@ -124,7 +124,7 @@ The sections below list every site.
 | `beamtalk_runtime/src/beamtalk_primitive.erl:436` | `class_of_object_by_name/1` answers a bare atom (`nocache`) for a crashed class |
 | `beamtalk_runtime/src/beamtalk_actor_registry.erl:506` | Native class candidates drop a crashed class |
 | `beamtalk_stdlib/src/beamtalk_test_runner.erl:742` | Raises "Class not found in class registry" for a crashed test class |
-| `beamtalk_stdlib/src/beamtalk_interface.erl:142` | `classesNamed:` drops a crashed class |
+| `SystemNavigation classesNamed:` | Loops over `Beamtalk classNamed:` and drops a class that answers `nil` (BT-6299; the Erlang `classesNamed/1` is gone) |
 | `beamtalk_stdlib/src/beamtalk_interface.erl:759` | `Beamtalk classNamed:` through the interface falls to `resolve_metaclass_tag`, not to recovery |
 | `beamtalk_stdlib/src/beamtalk_interface.erl:835` | Metaclass lookup answers `nil` |
 | `beamtalk_stdlib/src/beamtalk_interface.erl:848` | `help:` answers `class_not_found` |
