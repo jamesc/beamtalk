@@ -839,31 +839,33 @@ impl AliasRegistry {
     /// service's map-literal key completion, ADR 0147): the checker's own
     /// resolver is crate-private, and this is the same call
     /// [`resolve_display_name`](Self::resolve_display_name) makes.
+    ///
+    /// Nothing rechecks from tooling, so the aliases the expansion touched are
+    /// dropped here; [`Self::resolve_recording`] is the form that reports them.
     #[must_use]
     pub fn resolve_declared(&self, declared: &DeclaredType) -> InferredType {
-        self.resolve_declared_with_deps(declared).0
+        self.resolve_recording(declared, &AliasDeps::default())
     }
 
-    /// [`resolve_declared`](Self::resolve_declared), also returning every alias
-    /// name the expansion touched (sorted, deduplicated; transitive, so
-    /// resolving `Outer` where `type Outer = Inner` yields both).
-    ///
-    /// The one resolution this registry offers, so a tooling caller that
-    /// caches a result can key it by the aliases it depends on (BT-6367);
-    /// `resolve_declared` drops them for callers, like the language service's
-    /// completion, that recompute on every request.
-    #[must_use]
-    pub fn resolve_declared_with_deps(
-        &self,
-        declared: &DeclaredType,
-    ) -> (InferredType, Vec<EcoString>) {
-        let deps = AliasDeps::default();
-        let resolved = ResolutionContext::new(Some(self), &deps, None).resolve_declared_type(
+    /// [`resolve_declared`](Self::resolve_declared), recording every alias
+    /// name the expansion touched (transitively) into `deps` (BT-6367).
+    fn resolve_recording(&self, declared: &DeclaredType, deps: &AliasDeps) -> InferredType {
+        ResolutionContext::new(Some(self), deps, None).resolve_declared_type(
             declared,
             &HashMap::new(),
             None,
             crate::semantic_analysis::type_checker::TypeStringContext::Declared,
-        );
+        )
+    }
+
+    /// The names [`Self::resolve_recording`] records for `declared`, sorted.
+    #[cfg(test)]
+    pub(crate) fn resolve_declared_with_deps(
+        &self,
+        declared: &DeclaredType,
+    ) -> (InferredType, Vec<EcoString>) {
+        let deps = AliasDeps::default();
+        let resolved = self.resolve_recording(declared, &deps);
         let mut names: Vec<EcoString> = deps.take().into_iter().collect();
         names.sort();
         (resolved, names)

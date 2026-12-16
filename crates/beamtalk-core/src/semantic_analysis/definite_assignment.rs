@@ -155,10 +155,10 @@ pub(in crate::semantic_analysis) fn requires_definite_assignment_for_declared_ty
 
 /// `true` if `annotation` admits `nil` once ADR 0108 aliases and ADR 0102
 /// intersection/negation operators are resolved — see the module doc.
-#[must_use]
 ///
 /// Discards the aliases it expanded (codegen's init-time nil check: no live
 /// alias redefinition has a result to recheck there).
+#[must_use]
 pub fn is_nilable_type_annotation(annotation: &TypeAnnotation, aliases: &AliasRegistry) -> bool {
     is_nilable_declared_type(
         &DeclaredType::from(annotation),
@@ -178,9 +178,9 @@ pub fn is_nilable_type_annotation(annotation: &TypeAnnotation, aliases: &AliasRe
 /// difference it spells, and only text no grammar reads (malformed, or a
 /// chain mixing `&` and `\` without parentheses) degrades to an opaque
 /// non-nilable class name.
-#[must_use]
 ///
 /// Discards the aliases it expanded, like [`is_nilable_type_annotation`].
+#[must_use]
 pub fn is_nilable_type_name(name: &str, aliases: &AliasRegistry) -> bool {
     is_nilable_declared_type(&DeclaredType::parse(name), aliases, &AliasDeps::default())
 }
