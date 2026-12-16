@@ -210,7 +210,7 @@ fn admits_nil_known_class(
         return true;
     }
     // `nil`'s nominal supertypes (`Object`, `ProtoObject`): the same chain
-    // `assignable`/`assignable` walk to accept `nil` into an
+    // `assignable` walks to accept `nil` into an
     // `:: Object` slot.
     if hierarchy.is_subclass_of(WellKnownClass::UndefinedObject.as_str(), class_name) {
         return true;

@@ -319,7 +319,7 @@ impl TypeChecker {
     /// ADR 0108: resolve a declared type name that refers to a
     /// registered type alias (e.g. `"RestartStrategy"`) to its structural
     /// expansion (e.g. `"#temporary | #transient | #permanent"`), so
-    /// `assignable`/`assignable`'s nominal
+    /// `assignable`'s nominal
     /// class-hierarchy comparison sees the alias's union members instead of
     /// an opaque, never-registered class name.
     ///

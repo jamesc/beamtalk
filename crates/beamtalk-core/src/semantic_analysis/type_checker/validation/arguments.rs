@@ -1515,8 +1515,11 @@ impl TypeChecker {
         let is_concat = operator == "++"
             && WellKnownClass::from_str(receiver_class) == Some(WellKnownClass::String);
         // Render `UndefinedObject` as `Nil` in user-facing messages.
-        let arg_display = arg.display_for_diagnostic().unwrap_or_default();
-        let receiver_display = receiver.display_for_diagnostic().unwrap_or_default();
+        let arg_display =
+            InferredType::class_name_for_diagnostic(arg.source_name().unwrap_or_default().as_str());
+        let receiver_display = InferredType::class_name_for_diagnostic(
+            receiver.source_name().unwrap_or_default().as_str(),
+        );
 
         // Comparison operators require an argument of the receiver's own kind:
         // numeric for Integer/Float, otherwise Character, String or Symbol.

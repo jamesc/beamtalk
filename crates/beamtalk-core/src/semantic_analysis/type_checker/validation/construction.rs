@@ -899,11 +899,11 @@ impl TypeChecker {
             self.referenced_aliases.extend(alias_deps);
             // BT-4032: an explicit `:: Dynamic` annotation opts the slot
             // out of checking (ADR 0077) — accept any default.
-            // `assignable` below has no unknown-class escape hatch
-            // (unlike `assignable`), so without this skip a
+            // `assignable` in `Mode::Strict` below has no unknown-class escape
+            // hatch (unlike `Mode::Lenient`), so without this skip a
             // declared `Dynamic` rejects every `Known` literal default.
             // Mirrors the `InferredType::Dynamic(_) => true`
-            // expected-type arm in `assignable`
+            // expected-type arm in `assignable`'s `Dynamic` rule
             // (return-type checking), which treats a declared `Dynamic`
             // the same way.
             if matches!(resolved_declared, InferredType::Dynamic(_)) {

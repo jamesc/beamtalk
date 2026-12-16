@@ -282,7 +282,7 @@ comparing the string rules with a test-local reference to comparing them with th
 | 4. Lenient callers (arguments, returns, overrides, trait signatures, FFI) ask `assignable` | 4a-1 to 4a-4, 4g | BT-6316 | #6592 | Done |
 | 5. Strict callers (slots, assignments, class objects, variance, set operators) ask `assignable`; bounded type parameters removed | 4b to 4f, 4h | BT-6317, BT-6351 | #6602, #6608 | Done |
 | 6. Generic and singleton sites read the structure; the `Class` shortcut goes once class literals and class-method `self` infer `Meta` | 4i, 4j | BT-6318 | #6610 | Done |
-| 7. The string rules, their helpers and `rule_class_name` are deleted; the lint keeps them out; the snapshot is re-baselined to the reference-versus-oracle form | 5, 6 | BT-6319 | this PR | Done |
+| 7. The string rules, their helpers and `rule_class_name` are deleted; the lint keeps them out; the snapshot is re-baselined to the reference-versus-oracle form. One behaviour change: a parameter typed with a *generic* protocol (`:: Pair(Integer)`) is now conformance-checked as its protocol, where the text path (`Pair(Integer)` names no protocol) never checked it; a test pins it and the ten-package build is unchanged | 5, 6 | BT-6319 | #6623 | Done |
 
 BT-6355 (#6613) was found after phase 4: four package repos stopped compiling, and the phase warning tables had not
 covered them. It added D11 (a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype

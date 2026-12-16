@@ -750,11 +750,7 @@ fn is_symbol_singleton_name(name: &str) -> bool {
 /// `("Array(Integer)extra", None)` — the caller should treat the string as an
 /// opaque class name.
 ///
-/// Shared by [`class_hierarchy::declared_type`](super::class_hierarchy::declared_type)
-/// and [`type_checker::type_resolver`](super::type_checker::type_resolver) —
-/// lives here, below both, rather than being duplicated upward into either
-/// (`class_hierarchy` sits below `type_checker` in the dependency
-/// graph and must not reach up into it).
+/// Private to [`DeclaredType::parse`], the one reader of type text (ADR 0161).
 #[must_use]
 fn split_generic_base(type_name: &str) -> (&str, Option<&str>) {
     match type_name.split_once('(') {
@@ -901,7 +897,7 @@ mod tests {
         assert_eq!(split_top_level("A), B", ','), vec!["A)", "B"]);
     }
 
-    // ---- split_top_level_maps ----
+    // ---- split_generic_base ----
 
     #[test]
     fn split_generic_base_plain_name() {
