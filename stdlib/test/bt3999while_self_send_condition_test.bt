@@ -46,9 +46,7 @@ TestCase subclass: Bt3999WhileSelfSendConditionTest
   testAndDeadline =>
     n := 0
     deadline := Time nowMs + 50
-    [
-      (self isAlive: n) and: [Time nowMs < deadline]
-    ] whileTrue: [Timer sleep: 10]
+    [(self isAlive: n) and: [Time nowMs < deadline]] whileTrue: [Timer sleep: 10]
     self assert: n equals: 0
 
   testPollsUntilDeadline =>
@@ -58,9 +56,7 @@ TestCase subclass: Bt3999WhileSelfSendConditionTest
 
   testWhileFalse =>
     deadline := Time nowMs + 30
-    [
-      (self isAlive: 0) or: [Time nowMs >= deadline]
-    ] whileFalse: [Timer sleep: 5]
+    [(self isAlive: 0) or: [Time nowMs >= deadline]] whileFalse: [Timer sleep: 5]
     self assert: Time nowMs >= deadline
 
   // A method that also writes a field threads `Self`, but this loop does not.

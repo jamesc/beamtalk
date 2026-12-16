@@ -67,10 +67,7 @@ TestCase subclass: SystemNavigationMethodsMatchingTest
   testStdlibMatchHasShape =>
     nav := SystemNavigation
     pat := (Regex from: "ifTrue:") unwrap
-    results := nav
-      collectMethodsMatching: pat
-      in: Integer
-      into: List new
+    results := nav collectMethodsMatching: pat in: Integer into: List new
     self deny: results isEmpty
     record := results first
     self assert: (record includesKey: #class)
@@ -84,10 +81,7 @@ TestCase subclass: SystemNavigationMethodsMatchingTest
   testRegexAnchorsAndCharClasses =>
     nav := SystemNavigation
     pat := (Regex from: "if(True|False):") unwrap
-    results := nav
-      collectMethodsMatching: pat
-      in: Integer
-      into: List new
+    results := nav collectMethodsMatching: pat in: Integer into: List new
     self deny: results isEmpty
 
   // --- no-match path (scoped) ---
@@ -100,10 +94,7 @@ TestCase subclass: SystemNavigationMethodsMatchingTest
   testNoMatchReturnsEmpty =>
     nav := SystemNavigation
     needle := "xyzzyA" ++ "bsentNeedleZZ" ++ "1n0Wh3re"
-    results := nav
-      collectMethodsMatching: (Regex from: needle) unwrap
-      in: Integer
-      into: List new
+    results := nav collectMethodsMatching: (Regex from: needle) unwrap in: Integer into: List new
     self assert: results isEmpty
 
   // --- selector identity in records (scoped) ---
@@ -114,10 +105,7 @@ TestCase subclass: SystemNavigationMethodsMatchingTest
   testKnownSelectorAppears =>
     nav := SystemNavigation
     pat := (Regex from: "self negated") unwrap
-    results := nav
-      collectMethodsMatching: pat
-      in: Integer
-      into: List new
+    results := nav collectMethodsMatching: pat in: Integer into: List new
     selectors := results collect: [:r | r at: #selector]
     self assert: (selectors includes: #abs)
 
@@ -135,9 +123,6 @@ TestCase subclass: SystemNavigationMethodsMatchingTest
   testMetaclassScopeMatch =>
     nav := SystemNavigation
     pat := (Regex from: "beamtalk_interface") unwrap
-    results := nav
-      collectMethodsMatching: pat
-      in: SystemNavigation class
-      into: List new
+    results := nav collectMethodsMatching: pat in: SystemNavigation class into: List new
     selectors := results collect: [:r | r at: #selector]
     self assert: (selectors includes: #registeredClassesNamed:)

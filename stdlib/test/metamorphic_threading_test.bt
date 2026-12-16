@@ -119,11 +119,10 @@ TestCase subclass: MetamorphicThreadingTest
   fragWhileTrueAccumulator =>
     sum := 0
     i := 1
-    [i <= 5]
-      whileTrue: [
-        sum := sum + i
-        i := i + 1
-      ]
+    [i <= 5] whileTrue: [
+      sum := sum + i
+      i := i + 1
+    ]
     sum
 
   // timesRepeat form that SUMS 1..5 (the corpus timesRepeat fragment only
@@ -132,11 +131,10 @@ TestCase subclass: MetamorphicThreadingTest
   fragTimesRepeatAccumulator =>
     sum := 0
     i := 1
-    5
-      timesRepeat: [
-        sum := sum + i
-        i := i + 1
-      ]
+    5 timesRepeat: [
+      sum := sum + i
+      i := i + 1
+    ]
     sum
 
   // BT-3176 axis 1 / axis 3 shared fragments (outer-local only, so they run
@@ -296,10 +294,9 @@ TestCase subclass: MetamorphicThreadingTest
   testContextInvarianceIfTrueIfFalseAssignRhsReadWrite =>
     ref := self valueCorpus ifTrueIfFalseAssignRhsReadWrite: true
     self assert: (self actorCorpus ifTrueIfFalseAssignRhsReadWrite: true) equals: ref
-    self bt2360ClassMethodCondAssignRhsPending
-      ifFalse: [
-        self assert: (MutationCorpusClassMethod ifTrueIfFalseAssignRhsReadWrite: true) equals: ref
-      ]
+    self bt2360ClassMethodCondAssignRhsPending ifFalse: [
+      self assert: (MutationCorpusClassMethod ifTrueIfFalseAssignRhsReadWrite: true) equals: ref
+    ]
 
   // ── nested loop-in-loop (BT-3176 axis 1) ─────────────────────────────────────
   testContextInvarianceNestedToDoNonLastReadWrite =>
@@ -314,12 +311,20 @@ TestCase subclass: MetamorphicThreadingTest
   // compile in Actor context for the same reason — see
   // mutation_corpus_actor.bt/mutation_corpus_value.bt/mutation_corpus_class_method.bt.
   testContextInvarianceEnsureNestedConditionalLastReadWriteTrue =>
-    self assert: (self actorCorpus ensureNestedConditionalLastReadWrite: true) equals: (self valueCorpus ensureNestedConditionalLastReadWrite: true)
-    self assert: (self valueCorpus ensureNestedConditionalLastReadWrite: true) equals: (MutationCorpusClassMethod ensureNestedConditionalLastReadWrite: true)
+    self
+      assert: (self actorCorpus ensureNestedConditionalLastReadWrite: true)
+      equals: (self valueCorpus ensureNestedConditionalLastReadWrite: true)
+    self
+      assert: (self valueCorpus ensureNestedConditionalLastReadWrite: true)
+      equals: (MutationCorpusClassMethod ensureNestedConditionalLastReadWrite: true)
 
   testContextInvarianceEnsureNestedConditionalLastReadWriteFalse =>
-    self assert: (self actorCorpus ensureNestedConditionalLastReadWrite: false) equals: (self valueCorpus ensureNestedConditionalLastReadWrite: false)
-    self assert: (self valueCorpus ensureNestedConditionalLastReadWrite: false) equals: (MutationCorpusClassMethod ensureNestedConditionalLastReadWrite: false)
+    self
+      assert: (self actorCorpus ensureNestedConditionalLastReadWrite: false)
+      equals: (self valueCorpus ensureNestedConditionalLastReadWrite: false)
+    self
+      assert: (self valueCorpus ensureNestedConditionalLastReadWrite: false)
+      equals: (MutationCorpusClassMethod ensureNestedConditionalLastReadWrite: false)
 
   // ════════════════════════════════════════════════════════════════════════
   //  RELATION 2 — Position invariance
@@ -332,31 +337,49 @@ TestCase subclass: MetamorphicThreadingTest
   //  Each pairing is checked in every context that exposes both positions.
   // ════════════════════════════════════════════════════════════════════════
   testPositionInvarianceToDoReadWriteValue =>
-    self assert: self valueCorpus toDoAssignRhsReadWrite equals: self valueCorpus toDoNonLastReadWrite
+    self
+      assert: self valueCorpus toDoAssignRhsReadWrite
+      equals: self valueCorpus toDoNonLastReadWrite
 
   testPositionInvarianceToDoReadWriteActor =>
-    self assert: self actorCorpus toDoAssignRhsReadWrite equals: self actorCorpus toDoNonLastReadWrite
+    self
+      assert: self actorCorpus toDoAssignRhsReadWrite
+      equals: self actorCorpus toDoNonLastReadWrite
 
   testPositionInvarianceToDoReadWriteClassMethod =>
-    self assert: MutationCorpusClassMethod toDoAssignRhsReadWrite equals: MutationCorpusClassMethod toDoNonLastReadWrite
+    self
+      assert: MutationCorpusClassMethod toDoAssignRhsReadWrite
+      equals: MutationCorpusClassMethod toDoNonLastReadWrite
 
   testPositionInvarianceCollectReadWriteValue =>
-    self assert: self valueCorpus collectAssignRhsReadWrite equals: self valueCorpus collectNonLastReadWrite
+    self
+      assert: self valueCorpus collectAssignRhsReadWrite
+      equals: self valueCorpus collectNonLastReadWrite
 
   testPositionInvarianceCollectReadWriteActor =>
-    self assert: self actorCorpus collectAssignRhsReadWrite equals: self actorCorpus collectNonLastReadWrite
+    self
+      assert: self actorCorpus collectAssignRhsReadWrite
+      equals: self actorCorpus collectNonLastReadWrite
 
   testPositionInvarianceCollectReadWriteClassMethod =>
-    self assert: MutationCorpusClassMethod collectAssignRhsReadWrite equals: MutationCorpusClassMethod collectNonLastReadWrite
+    self
+      assert: MutationCorpusClassMethod collectAssignRhsReadWrite
+      equals: MutationCorpusClassMethod collectNonLastReadWrite
 
   testPositionInvarianceInjectReadWriteValue =>
-    self assert: self valueCorpus injectAssignRhsReadWrite equals: self valueCorpus injectNonLastReadWrite
+    self
+      assert: self valueCorpus injectAssignRhsReadWrite
+      equals: self valueCorpus injectNonLastReadWrite
 
   testPositionInvarianceInjectReadWriteActor =>
-    self assert: self actorCorpus injectAssignRhsReadWrite equals: self actorCorpus injectNonLastReadWrite
+    self
+      assert: self actorCorpus injectAssignRhsReadWrite
+      equals: self actorCorpus injectNonLastReadWrite
 
   testPositionInvarianceInjectReadWriteClassMethod =>
-    self assert: MutationCorpusClassMethod injectAssignRhsReadWrite equals: MutationCorpusClassMethod injectNonLastReadWrite
+    self
+      assert: MutationCorpusClassMethod injectAssignRhsReadWrite
+      equals: MutationCorpusClassMethod injectNonLastReadWrite
 
   // ════════════════════════════════════════════════════════════════════════
   //  RELATION 3 — Construct equivalence
@@ -414,17 +437,29 @@ TestCase subclass: MetamorphicThreadingTest
   //  relation would need to compare raised-error kinds instead of values.
   // ════════════════════════════════════════════════════════════════════════
   testRepeatabilityBinaryOperandSelfSend =>
-    self assert: self actorCorpus binaryOperandSelfSendReadWrite equals: self actorCorpus binaryOperandSelfSendReadWrite
+    self
+      assert: self actorCorpus binaryOperandSelfSendReadWrite
+      equals: self actorCorpus binaryOperandSelfSendReadWrite
 
   testRepeatabilityKeywordArgumentSelfSend =>
-    self assert: self actorCorpus keywordArgumentSelfSendReadWrite equals: self actorCorpus keywordArgumentSelfSendReadWrite
+    self
+      assert: self actorCorpus keywordArgumentSelfSendReadWrite
+      equals: self actorCorpus keywordArgumentSelfSendReadWrite
 
   testRepeatabilityAssignRhsSubExprSelfSend =>
-    self assert: self actorCorpus assignRhsSubExprSelfSendReadWrite equals: self actorCorpus assignRhsSubExprSelfSendReadWrite
+    self
+      assert: self actorCorpus assignRhsSubExprSelfSendReadWrite
+      equals: self actorCorpus assignRhsSubExprSelfSendReadWrite
 
   testRepeatabilityCascadeOnSelf =>
-    self assert: self actorCorpus cascadeOnSelfReadWrite equals: self actorCorpus cascadeOnSelfReadWrite
+    self
+      assert: self actorCorpus cascadeOnSelfReadWrite
+      equals: self actorCorpus cascadeOnSelfReadWrite
 
   testRepeatabilityMatchArmSelfSend =>
-    self assert: (self actorCorpus matchArmSelfSendReadWrite: 1) equals: (self actorCorpus matchArmSelfSendReadWrite: 1)
-    self assert: (self actorCorpus matchArmSelfSendReadWrite: 2) equals: (self actorCorpus matchArmSelfSendReadWrite: 2)
+    self
+      assert: (self actorCorpus matchArmSelfSendReadWrite: 1)
+      equals: (self actorCorpus matchArmSelfSendReadWrite: 1)
+    self
+      assert: (self actorCorpus matchArmSelfSendReadWrite: 2)
+      equals: (self actorCorpus matchArmSelfSendReadWrite: 2)

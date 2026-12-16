@@ -15,104 +15,92 @@ Object subclass: Adr0131CondMatrixClass
 
   class armDirectAnd: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        c
-          and: [
-            t := t + 1
-            true
-          ]
+    c ifTrue: [
+      t := t + 0
+      c and: [
+        t := t + 1
+        true
       ]
+    ]
     t
 
   class armDirectCollect: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        #(1, 2) collect: [:x | t := t + x]
-      ]
+    c ifTrue: [
+      t := t + 0
+      #(1, 2) collect: [:x | t := t + x]
+    ]
     t
 
   class armDirectDo: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        #(1, 2) do: [:e | t := t + e]
-      ]
+    c ifTrue: [
+      t := t + 0
+      #(1, 2) do: [:e | t := t + e]
+    ]
     t
 
   class armDirectIfNil: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        nil ifNil: [t := t + 1]
-      ]
+    c ifTrue: [
+      t := t + 0
+      nil ifNil: [t := t + 1]
+    ]
     t
 
   class armDirectIfTrue: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        c ifTrue: [t := t + 1]
-      ]
+    c ifTrue: [
+      t := t + 0
+      c ifTrue: [t := t + 1]
+    ]
     t
 
   class armDirectInject: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-      ]
+    c ifTrue: [
+      t := t + 0
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+    ]
     t
 
   class armDirectTimes: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        2 timesRepeat: [t := t + 1]
-      ]
+    c ifTrue: [
+      t := t + 0
+      2 timesRepeat: [t := t + 1]
+    ]
     t
 
   class armDirectToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        1 to: 2 do: [:i | t := t + i]
-      ]
+    c ifTrue: [
+      t := t + 0
+      1 to: 2 do: [:i | t := t + i]
+    ]
     t
 
   class armDirectWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        [t < 2] whileTrue: [t := t + 1]
-      ]
+    c ifTrue: [
+      t := t + 0
+      [t < 2] whileTrue: [t := t + 1]
+    ]
     t
 
   class armOuterAnd: c =>
     t := 0
-    c
-      ifTrue: [
-        c
-          and: [
-            t := t + 1
-            true
-          ]
+    c ifTrue: [
+      c and: [
+        t := t + 1
+        true
       ]
+    ]
     t
 
   class armOuterCollect: c =>
@@ -137,15 +125,14 @@ Object subclass: Adr0131CondMatrixClass
 
   class armOuterInject: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-      ]
+    c ifTrue: [
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+    ]
     t
 
   class armOuterTimes: c =>
@@ -165,359 +152,319 @@ Object subclass: Adr0131CondMatrixClass
 
   class armSelfsendDo: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            t := t + e
-            self plain
-          ]
+    c ifTrue: [
+      #(1, 2) do: [:e |
+        t := t + e
+        self plain
       ]
+    ]
     t
 
   class armSelfsendIfTrue: c =>
     t := 0
-    c
-      ifTrue: [
-        c
-          ifTrue: [
-            t := t + 1
-            self plain
-          ]
+    c ifTrue: [
+      c ifTrue: [
+        t := t + 1
+        self plain
       ]
+    ]
     t
 
   class armSelfsendInject: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            self plain
-            a + x
-          ]
-      ]
+    c ifTrue: [
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          self plain
+          a + x
+        ]
+    ]
     t
 
   class armSelfsendToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        1
-          to: 2
-          do: [:i |
-            t := t + i
-            self plain
-          ]
-      ]
+    c ifTrue: [
+      1
+        to: 2
+        do: [:i |
+          t := t + i
+          self plain
+        ]
+    ]
     t
 
   class armSelfsendWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        [t < 2]
-          whileTrue: [
-            t := t + 1
-            self plain
-          ]
+    c ifTrue: [
+      [t < 2] whileTrue: [
+        t := t + 1
+        self plain
       ]
+    ]
     t
 
   class armAndOuterAnd: c =>
     t := 0
-    c
-      and: [
-        c
-          and: [
-            t := t + 1
-            true
-          ]
+    c and: [
+      c and: [
+        t := t + 1
         true
       ]
+      true
+    ]
     t
 
   class armAndOuterCollect: c =>
     t := 0
-    c
-      and: [
-        @expect discarded_update
-        #(1, 2) collect: [:x | t := t + x]
-        true
-      ]
+    c and: [
+      @expect discarded_update
+      #(1, 2) collect: [:x | t := t + x]
+      true
+    ]
     t
 
   class armAndOuterDo: c =>
     t := 0
-    c
-      and: [
-        #(1, 2) do: [:e | t := t + e]
-        true
-      ]
+    c and: [
+      #(1, 2) do: [:e | t := t + e]
+      true
+    ]
     t
 
   class armAndOuterIfNil: c =>
     t := 0
-    c
-      and: [
-        nil ifNil: [t := t + 1]
-        true
-      ]
+    c and: [
+      nil ifNil: [t := t + 1]
+      true
+    ]
     t
 
   class armAndOuterIfTrue: c =>
     t := 0
-    c
-      and: [
-        c ifTrue: [t := t + 1]
-        true
-      ]
+    c and: [
+      c ifTrue: [t := t + 1]
+      true
+    ]
     t
 
   class armAndOuterInject: c =>
     t := 0
-    c
-      and: [
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-        true
-      ]
+    c and: [
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+      true
+    ]
     t
 
   class armAndOuterTimes: c =>
     t := 0
-    c
-      and: [
-        2 timesRepeat: [t := t + 1]
-        true
-      ]
+    c and: [
+      2 timesRepeat: [t := t + 1]
+      true
+    ]
     t
 
   class armAndOuterToDo: c =>
     t := 0
-    c
-      and: [
-        1 to: 2 do: [:i | t := t + i]
-        true
-      ]
+    c and: [
+      1 to: 2 do: [:i | t := t + i]
+      true
+    ]
     t
 
   class armAndOuterWhile: c =>
     t := 0
-    c
-      and: [
-        [t < 2] whileTrue: [t := t + 1]
-        true
-      ]
+    c and: [
+      [t < 2] whileTrue: [t := t + 1]
+      true
+    ]
     t
 
   class armNLDirectAnd: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        c
-          and: [
-            t := t + 1
-            true
-          ]
-        5
+    c ifTrue: [
+      t := t + 0
+      c and: [
+        t := t + 1
+        true
       ]
+      5
+    ]
     t
 
   class armNLDirectCollect: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        @expect discarded_update
-        #(1, 2) collect: [:x | t := t + x]
-        5
-      ]
+    c ifTrue: [
+      t := t + 0
+      @expect discarded_update
+      #(1, 2) collect: [:x | t := t + x]
+      5
+    ]
     t
 
   class armNLDirectDo: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        #(1, 2) do: [:e | t := t + e]
-        5
-      ]
+    c ifTrue: [
+      t := t + 0
+      #(1, 2) do: [:e | t := t + e]
+      5
+    ]
     t
 
   class armNLDirectIfNil: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        nil ifNil: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      t := t + 0
+      nil ifNil: [t := t + 1]
+      5
+    ]
     t
 
   class armNLDirectIfTrue: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        c ifTrue: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      t := t + 0
+      c ifTrue: [t := t + 1]
+      5
+    ]
     t
 
   class armNLDirectInject: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-        5
-      ]
+    c ifTrue: [
+      t := t + 0
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+      5
+    ]
     t
 
   class armNLDirectTimes: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        2 timesRepeat: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      t := t + 0
+      2 timesRepeat: [t := t + 1]
+      5
+    ]
     t
 
   class armNLDirectToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        1 to: 2 do: [:i | t := t + i]
-        5
-      ]
+    c ifTrue: [
+      t := t + 0
+      1 to: 2 do: [:i | t := t + i]
+      5
+    ]
     t
 
   class armNLDirectWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 0
-        [t < 2] whileTrue: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      t := t + 0
+      [t < 2] whileTrue: [t := t + 1]
+      5
+    ]
     t
 
   class armNLOuterAnd: c =>
     t := 0
-    c
-      ifTrue: [
-        c
-          and: [
-            t := t + 1
-            true
-          ]
-        5
+    c ifTrue: [
+      c and: [
+        t := t + 1
+        true
       ]
+      5
+    ]
     t
 
   class armNLOuterCollect: c =>
     t := 0
-    c
-      ifTrue: [
-        @expect discarded_update
-        #(1, 2) collect: [:x | t := t + x]
-        5
-      ]
+    c ifTrue: [
+      @expect discarded_update
+      #(1, 2) collect: [:x | t := t + x]
+      5
+    ]
     t
 
   class armNLOuterDo: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2) do: [:e | t := t + e]
-        5
-      ]
+    c ifTrue: [
+      #(1, 2) do: [:e | t := t + e]
+      5
+    ]
     t
 
   class armNLOuterIfNil: c =>
     t := 0
-    c
-      ifTrue: [
-        nil ifNil: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      nil ifNil: [t := t + 1]
+      5
+    ]
     t
 
   class armNLOuterIfTrue: c =>
     t := 0
-    c
-      ifTrue: [
-        c ifTrue: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      c ifTrue: [t := t + 1]
+      5
+    ]
     t
 
   class armNLOuterInject: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-        5
-      ]
+    c ifTrue: [
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+      5
+    ]
     t
 
   class armNLOuterTimes: c =>
     t := 0
-    c
-      ifTrue: [
-        2 timesRepeat: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      2 timesRepeat: [t := t + 1]
+      5
+    ]
     t
 
   class armNLOuterToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        1 to: 2 do: [:i | t := t + i]
-        5
-      ]
+    c ifTrue: [
+      1 to: 2 do: [:i | t := t + i]
+      5
+    ]
     t
 
   class armNLOuterWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        [t < 2] whileTrue: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      [t < 2] whileTrue: [t := t + 1]
+      5
+    ]
     t
 
   class armNilOuterAnd: c =>
     t := 0
-    nil
-      ifNil: [
-        c
-          and: [
-            t := t + 1
-            true
-          ]
+    nil ifNil: [
+      c and: [
+        t := t + 1
+        true
       ]
+    ]
     t
 
   class armNilOuterCollect: _c =>
@@ -542,15 +489,14 @@ Object subclass: Adr0131CondMatrixClass
 
   class armNilOuterInject: _c =>
     t := 0
-    nil
-      ifNil: [
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-      ]
+    nil ifNil: [
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+    ]
     t
 
   class armNilOuterTimes: _c =>
@@ -572,11 +518,10 @@ Object subclass: Adr0131CondMatrixClass
     t := 0
     c
       ifTrue: [
-        c
-          and: [
-            t := t + 1
-            true
-          ]
+        c and: [
+          t := t + 1
+          true
+        ]
       ]
       ifFalse: [nil]
     t
@@ -632,79 +577,67 @@ Object subclass: Adr0131CondMatrixClass
 
   class iterArmDirectCollect: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            #(1, 2) collect: [:x | t := t + x]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        #(1, 2) collect: [:x | t := t + x]
       ]
+    ]
     t
 
   class iterArmDirectDo: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            #(1, 2) do: [:e | t := t + e]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        #(1, 2) do: [:e | t := t + e]
       ]
+    ]
     t
 
   class iterArmDirectInject: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                a + x
-              ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        #(1, 2)
+          inject: 0
+          into: [:a :x |
+            t := t + x
+            a + x
           ]
       ]
+    ]
     t
 
   class iterArmDirectTimes: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            2 timesRepeat: [t := t + 1]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        2 timesRepeat: [t := t + 1]
       ]
+    ]
     t
 
   class iterArmDirectToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            1 to: 2 do: [:i | t := t + i]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        1 to: 2 do: [:i | t := t + i]
       ]
+    ]
     t
 
   class iterArmDirectWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            [t < 2] whileTrue: [t := t + 1]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        [t < 2] whileTrue: [t := t + 1]
       ]
+    ]
     t
 
   class iterArmOuterCollect: c =>
@@ -719,18 +652,16 @@ Object subclass: Adr0131CondMatrixClass
 
   class iterArmOuterInject: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                a + x
-              ]
+    c ifTrue: [
+      #(1) do: [:z |
+        #(1, 2)
+          inject: 0
+          into: [:a :x |
+            t := t + x
+            a + x
           ]
       ]
+    ]
     t
 
   class iterArmOuterTimes: c =>
@@ -750,11 +681,10 @@ Object subclass: Adr0131CondMatrixClass
 
   class topOuterAnd: c =>
     t := 0
-    c
-      and: [
-        t := t + 1
-        true
-      ]
+    c and: [
+      t := t + 1
+      true
+    ]
     t
 
   class topOuterIfNil: _c =>

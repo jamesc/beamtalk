@@ -18,7 +18,11 @@
 TestCase subclass: Adr0131LookupTest
 
   answersOf: selector =>
-    #[Adr0131LookupClass perform: selector, (Adr0131LookupValue new) perform: selector, (Adr0131LookupActor spawn) perform: selector]
+    #[
+      Adr0131LookupClass perform: selector,
+      (Adr0131LookupValue new) perform: selector,
+      (Adr0131LookupActor spawn) perform: selector
+    ]
 
   assertAll: selector equal: expected =>
     self assert: (self answersOf: selector) equals: #[expected, expected, expected]
@@ -89,8 +93,7 @@ TestCase subclass: Adr0131LookupTest
 
   // Actor only: a receiver or key that is a self-send mutating a field threads
   // `State` ahead of the lookup, and a handler may read a field.
-  testKeyBumpsStateActor =>
-    self assert: (Adr0131LookupActor spawn) keyBumpsState equals: #[0, 1, 1]
+  testKeyBumpsStateActor => self assert: (Adr0131LookupActor spawn) keyBumpsState equals: #[0, 1, 1]
 
   testReceiverBumpsStateActor =>
     self assert: (Adr0131LookupActor spawn) receiverBumpsState equals: #[0, 1, 11]
@@ -102,38 +105,26 @@ TestCase subclass: Adr0131LookupTest
   testDictionaryReceiver =>
     self assert: (Adr0131LookupClass lookupIn: #{#a => 1}) equals: #[0, 1]
     self assert: ((Adr0131LookupValue new) lookupIn: #{#a => 1}) equals: #[0, 1]
-    self assert: ((Adr0131LookupActor spawn) lookupIn: #{
-      #a => 1
-    }) equals: #[0, 1]
+    self assert: ((Adr0131LookupActor spawn) lookupIn: #{#a => 1}) equals: #[0, 1]
 
   testDictionaryReceiverFound =>
     self assert: (Adr0131LookupClass lookupIn: #{#k => 4}) equals: #[4, 0]
     self assert: ((Adr0131LookupValue new) lookupIn: #{#k => 4}) equals: #[4, 0]
-    self assert: ((Adr0131LookupActor spawn) lookupIn: #{
-      #k => 4
-    }) equals: #[4, 0]
+    self assert: ((Adr0131LookupActor spawn) lookupIn: #{#k => 4}) equals: #[4, 0]
 
   // A receiver that is a map but not a Dictionary (a value-type instance
   // with its own `at:ifAbsent:`), and any other receiver, cannot run the
   // handler inline: the guard raises a structured `type_error` before the
   // write could be dropped.
   testValueTypeReceiverRaises =>
-    self should: [
-      Adr0131LookupClass lookupIn: (Adr0131LookupBag new)
-    ] raise: #type_error
-    self should: [
-      (Adr0131LookupValue new) lookupIn: (Adr0131LookupBag new)
-    ] raise: #type_error
-    self should: [
-      (Adr0131LookupActor spawn) lookupIn: (Adr0131LookupBag new)
-    ] raise: #type_error
+    self should: [Adr0131LookupClass lookupIn: (Adr0131LookupBag new)] raise: #type_error
+    self should: [(Adr0131LookupValue new) lookupIn: (Adr0131LookupBag new)] raise: #type_error
+    self should: [(Adr0131LookupActor spawn) lookupIn: (Adr0131LookupBag new)] raise: #type_error
 
   testListReceiverRaises =>
     self should: [Adr0131LookupClass lookupIn: #(1, 2)] raise: #type_error
     self should: [(Adr0131LookupValue new) lookupIn: #(1, 2)] raise: #type_error
-    self should: [
-      (Adr0131LookupActor spawn) lookupIn: #(1, 2)
-    ] raise: #type_error
+    self should: [(Adr0131LookupActor spawn) lookupIn: #(1, 2)] raise: #type_error
 
   testIntegerReceiverRaises =>
     self should: [Adr0131LookupClass lookupIn: 3] raise: #type_error
@@ -153,11 +144,9 @@ TestCase subclass: Adr0131LookupTest
 
   testIfPresentOperand => self assertAll: #ifPresentOperand equal: #[5, 1]
 
-  testIfPresentIfAbsentFound =>
-    self assertAll: #ifPresentIfAbsentFound equal: #[1, 1, 0]
+  testIfPresentIfAbsentFound => self assertAll: #ifPresentIfAbsentFound equal: #[1, 1, 0]
 
-  testIfPresentIfAbsentMissing =>
-    self assertAll: #ifPresentIfAbsentMissing equal: #[0, 0, 1]
+  testIfPresentIfAbsentMissing => self assertAll: #ifPresentIfAbsentMissing equal: #[0, 0, 1]
 
   testIfPresentNested => self assertAll: #ifPresentNested equal: #[4, 1]
 
@@ -179,26 +168,16 @@ TestCase subclass: Adr0131LookupTest
 
   testIfPresentDictionaryReceiver =>
     self assert: (Adr0131LookupClass ifPresentIn: #{#k => 4}) equals: #[4, 4]
-    self assert: ((Adr0131LookupValue new) ifPresentIn: #{
-      #k => 4
-    }) equals: #[4, 4]
-    self assert: ((Adr0131LookupActor spawn) ifPresentIn: #{
-      #k => 4
-    }) equals: #[4, 4]
+    self assert: ((Adr0131LookupValue new) ifPresentIn: #{#k => 4}) equals: #[4, 4]
+    self assert: ((Adr0131LookupActor spawn) ifPresentIn: #{#k => 4}) equals: #[4, 4]
     self assert: (Adr0131LookupClass ifPresentIn: #{}) equals: #[0, -1]
     self assert: ((Adr0131LookupValue new) ifPresentIn: #{}) equals: #[0, -1]
     self assert: ((Adr0131LookupActor spawn) ifPresentIn: #{}) equals: #[0, -1]
 
   testIfPresentNonDictionaryReceiverRaises =>
-    self should: [
-      Adr0131LookupClass ifPresentIn: (Adr0131LookupBag new)
-    ] raise: #type_error
-    self should: [
-      (Adr0131LookupValue new) ifPresentIn: (Adr0131LookupBag new)
-    ] raise: #type_error
-    self should: [
-      (Adr0131LookupActor spawn) ifPresentIn: (Adr0131LookupBag new)
-    ] raise: #type_error
+    self should: [Adr0131LookupClass ifPresentIn: (Adr0131LookupBag new)] raise: #type_error
+    self should: [(Adr0131LookupValue new) ifPresentIn: (Adr0131LookupBag new)] raise: #type_error
+    self should: [(Adr0131LookupActor spawn) ifPresentIn: (Adr0131LookupBag new)] raise: #type_error
     self should: [Adr0131LookupClass ifPresentIn: 3] raise: #type_error
     self should: [(Adr0131LookupValue new) ifPresentIn: 3] raise: #type_error
     self should: [(Adr0131LookupActor spawn) ifPresentIn: 3] raise: #type_error

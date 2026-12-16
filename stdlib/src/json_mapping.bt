@@ -82,13 +82,11 @@ Value subclass: JsonMapping
   /// Raise a `user_error` if `aClass` inherits `class jsonMapping` and
   /// declares fields its defining ancestor does not have.
   class internal checkInheritedMappingOf: aClass -> Nil =>
-    definer := (aClass allSuperclasses addFirst: aClass) detect: [:c |
-      c class includesSelector: #jsonMapping
-    ] ifNone: [aClass]
+    definer := (aClass allSuperclasses addFirst: aClass)
+      detect: [:c | c class includesSelector: #jsonMapping]
+      ifNone: [aClass]
     (definer =:= aClass) ifTrue: [^nil]
-    extra := aClass allFieldNames reject: [:f |
-      definer allFieldNames includes: f
-    ]
+    extra := aClass allFieldNames reject: [:f | definer allFieldNames includes: f]
     extra isEmpty ifTrue: [^nil]
     self
       error: "JsonMapping: "
@@ -127,13 +125,12 @@ Value subclass: JsonMapping
     self.entries
       inject: Set new
       into: [:seen :entry |
-        (self isWellFormedEntry: entry)
-          ifFalse: [
-            self
-              error: "JsonMapping: malformed entry "
-                ++ entry printString
-                ++ " (expected #field Symbol, #key String or Symbol, #using Block or nil)"
-          ]
+        (self isWellFormedEntry: entry) ifFalse: [
+          self
+            error: "JsonMapping: malformed entry "
+              ++ entry printString
+              ++ " (expected #field Symbol, #key String or Symbol, #using Block or nil)"
+        ]
         // Compare by wire name: #id and "id" are written as the same key.
         key := (entry at: #key) asString
         (seen includes: key) ifTrue: [
@@ -145,20 +142,18 @@ Value subclass: JsonMapping
 
   /// Whether `key` can be a wire key: a String, or a Symbol (which
   /// `Json generate:` writes as its name).
-  internal isWireKey: key :: Object -> Boolean =>
-    (key isKindOf: String) or: [key isKindOf: Symbol]
+  internal isWireKey: key :: Object -> Boolean => (key isKindOf: String) or: [key isKindOf: Symbol]
 
   /// Whether `entry` is a Dictionary with a Symbol `#field`, a String (or
   /// Symbol) `#key` and a Block or nil `#using`.
   internal isWellFormedEntry: entry :: Object -> Boolean =>
     (entry isKindOf: Dictionary) ifFalse: [^false]
     using := entry at: #using ifAbsent: [nil]
-    ((entry at: #field ifAbsent: [nil]) isKindOf: Symbol)
-      and: [
-        (self isWireKey: (entry at: #key ifAbsent: [
-          nil
-        ])) and: [using isNil or: [using isKindOf: Block]]
+    ((entry at: #field ifAbsent: [nil]) isKindOf: Symbol) and: [
+      (self isWireKey: (entry at: #key ifAbsent: [nil])) and: [
+        using isNil or: [using isKindOf: Block]
       ]
+    ]
 
   /// Map `fieldName` to a wire key of the same name.
   ///
@@ -167,10 +162,7 @@ Value subclass: JsonMapping
   /// (JsonMapping new mapField: #title) entries size   // => 1
   /// ```
   mapField: fieldName :: Symbol -> JsonMapping =>
-    self
-      mapField: fieldName
-      to: fieldName asString
-      using: nil
+    self mapField: fieldName to: fieldName asString using: nil
 
   /// Map `fieldName` to the wire key `key`.
   ///
@@ -179,10 +171,7 @@ Value subclass: JsonMapping
   /// (JsonMapping new mapField: #issueId to: "issue_id") entries size   // => 1
   /// ```
   mapField: fieldName :: Symbol to: key :: String -> JsonMapping =>
-    self
-      mapField: fieldName
-      to: key
-      using: nil
+    self mapField: fieldName to: key using: nil
 
   /// Map `fieldName` to the wire key `key`, passing the field's value through
   /// `converter` (a one-argument block) first. A nil converter means no
@@ -215,21 +204,20 @@ Value subclass: JsonMapping
       into: [:acc :entry |
         name := entry at: #field
         key := entry at: #key
-        (anObject perform: #hasField: withArguments: (#() add: name))
-          ifFalse: [
-            self
-              error: "JsonMapping: "
-                ++ anObject class name asString
-                ++ " has no assigned field "
-                ++ name printString
-          ]
+        (anObject perform: #hasField: withArguments: (#() add: name)) ifFalse: [
+          self
+            error: "JsonMapping: "
+              ++ anObject class name asString
+              ++ " has no assigned field "
+              ++ name printString
+        ]
         raw := anObject perform: #fieldAt: withArguments: (#() add: name)
         converter := entry at: #using ifAbsent: [nil]
         value := converter isNil
           ifTrue: [
-            (secrets includes: name) ifTrue: [
-              (Erlang beamtalk_json_mapping) redacted
-            ] ifFalse: [raw]
+            (secrets includes: name)
+              ifTrue: [(Erlang beamtalk_json_mapping) redacted]
+              ifFalse: [raw]
           ]
           ifFalse: [
             [converter value: raw]
@@ -247,7 +235,5 @@ Value subclass: JsonMapping
                     ++ (cause isNil ifTrue: [e printString] ifFalse: [cause])
               ]
           ]
-        (value isNil and: [
-          self.omitNil
-        ]) ifTrue: [acc] ifFalse: [acc at: key put: value]
+        (value isNil and: [self.omitNil]) ifTrue: [acc] ifFalse: [acc at: key put: value]
       ]

@@ -14,22 +14,19 @@ TestCase subclass: StringOperationsTest
     self assert: "hello" first equals: "h"
     self assert: "café" first equals: "c"
 
-  testFirstOnEmptyStringRaisesEmptyCollection =>
-    self should: ["" first] raise: #empty_collection
+  testFirstOnEmptyStringRaisesEmptyCollection => self should: ["" first] raise: #empty_collection
 
   testLast =>
     self assert: "hello" last equals: "o"
     self assert: "café" last equals: "é"
 
-  testLastOnEmptyStringRaisesEmptyCollection =>
-    self should: ["" last] raise: #empty_collection
+  testLastOnEmptyStringRaisesEmptyCollection => self should: ["" last] raise: #empty_collection
 
   testCapitalize =>
     self assert: "hello" capitalize equals: "Hello"
     self assert: "HELLO" capitalize equals: "HELLO"
 
-  testCapitalizeOnEmptyStringReturnsEmpty =>
-    self assert: "" capitalize equals: ""
+  testCapitalizeOnEmptyStringReturnsEmpty => self assert: "" capitalize equals: ""
 
   testReverse => self assert: "hello" reverse equals: "olleh"
 
@@ -98,7 +95,10 @@ TestCase subclass: StringOperationsTest
     statefulBlock := [:ch :acc | ch uppercase]
     self
       should: [
-        "hi" perform: #collect: withArguments: (Erlang erlang tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock))
+        "hi"
+          perform: #collect:
+          withArguments: (Erlang erlang
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock))
       ]
       raise: #stateful_block_dispatch
 

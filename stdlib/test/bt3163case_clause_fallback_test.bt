@@ -30,19 +30,9 @@ TestCase subclass: BT3163CaseClauseFallbackTest
   // is ever reached still passes through the ensure: correctly.
   testComparisonGuardAsLastEnsureStatementPreservesNlr =>
     a := BT3163ComparisonGuardActor spawn
-    self
-      assert: (a
-        compareUnsafeNlr: true
-        with: 3
-        with: 5)
-      equals: "early"
+    self assert: (a compareUnsafeNlr: true with: 3 with: 5) equals: "early"
     self assert: a getCount equals: 0
-    self
-      assert: (a
-        compareUnsafeNlr: false
-        with: 3
-        with: 5)
-      equals: "not early"
+    self assert: (a compareUnsafeNlr: false with: 3 with: 5) equals: "not early"
     self assert: a getCount equals: 1
 
   // Regression pin: a whileTrue: loop as an ensure: try body's last

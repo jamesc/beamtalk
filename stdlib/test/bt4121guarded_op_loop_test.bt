@@ -18,8 +18,7 @@ TestCase subclass: Bt4121GuardedOpLoopTest
     self assert: (self.a sum: self.a items) equals: 600
     self assert: self.a count equals: 3
 
-  testDoLoopSeesPreLoopWrite =>
-    self assert: (self.a sumSeeded: self.a items) equals: 103
+  testDoLoopSeesPreLoopWrite => self assert: (self.a sumSeeded: self.a items) equals: 103
 
   testDoLoopFromNumberCoercion =>
     self assert: (self.a sumFromNumber: self.a items) equals: 3

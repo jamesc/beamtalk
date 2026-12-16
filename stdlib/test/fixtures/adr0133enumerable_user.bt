@@ -30,20 +30,18 @@ Object subclass: Adr0133EnumerableUser
 
   class collectWrite: bag =>
     n := 0
-    r := bag
-      collect: [:x |
-        n := n + 1
-        x * 10
-      ]
+    r := bag collect: [:x |
+      n := n + 1
+      x * 10
+    ]
     #[r, n]
 
   class selectWrite: bag =>
     n := 0
-    r := bag
-      select: [:x |
-        n := n + 1
-        x > 1
-      ]
+    r := bag select: [:x |
+      n := n + 1
+      x > 1
+    ]
     #[r, n]
 
   class detectWrite: bag =>
@@ -68,11 +66,10 @@ Object subclass: Adr0133EnumerableUser
 
   class anySatisfyWrite: bag =>
     n := 0
-    r := bag
-      anySatisfy: [:x |
-        n := n + 1
-        x > 2
-      ]
+    r := bag anySatisfy: [:x |
+      n := n + 1
+      x > 2
+    ]
     #[r, n]
 
   class injectPure: bag => bag inject: 0 into: [:acc :x | acc + x]
@@ -99,18 +96,16 @@ Object subclass: Adr0133EnumerableUser
 
   class countWrite: bag =>
     n := 0
-    r := bag
-      count: [:x |
-        n := n + 1
-        x > 1
-      ]
+    r := bag count: [:x |
+      n := n + 1
+      x > 1
+    ]
     #[r, n]
 
   class rejectWrite: bag =>
     n := 0
-    r := bag
-      reject: [:x |
-        n := n + 1
-        x > 1
-      ]
+    r := bag reject: [:x |
+      n := n + 1
+      x > 1
+    ]
     #[r, n]

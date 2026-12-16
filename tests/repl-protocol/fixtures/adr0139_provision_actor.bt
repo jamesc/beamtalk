@@ -9,5 +9,4 @@ Actor subclass: Adr0139ProvisionActor
 
   label -> String => "p"
 
-  traceP =>
-    [self boomP] on: Error do: [:e | e stackTrace collect: [:f | f printString]]
+  traceP => [self boomP] on: Error do: [:e | e stackTrace collect: [:f | f printString]]

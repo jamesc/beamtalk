@@ -81,9 +81,7 @@ TestCase subclass: AnnouncementsTest
 
   testSystemAnnouncerAnnounceAndWaitRaises =>
     sys := SystemAnnouncer current
-    self should: [
-      sys announceAndWait: (TestEvent payload: 1)
-    ] raise: #unsupported_operation
+    self should: [sys announceAndWait: (TestEvent payload: 1)] raise: #unsupported_operation
 
   // --- announceAndWait (sync) ---
   testAnnounceAndWaitSynchronous =>

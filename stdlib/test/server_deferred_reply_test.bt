@@ -91,9 +91,7 @@ TestCase subclass: ServerDeferredReplyTest
   testReplyErrorRaisesInTheParkedCaller =>
     results := Ets new: #deferredReplyError type: #set
     server := DeferredReplyServer spawn
-    [
-      results at: #r put: ([server wait: #k] on: Error do: [:e | e message])
-    ] fork
+    [results at: #r put: ([server wait: #k] on: Error do: [:e | e message])] fork
     100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
     server releaseError: #k
     100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
@@ -115,14 +113,7 @@ TestCase subclass: ServerDeferredReplyTest
   // === Silent no-ops ===
   testReplyAfterCallerTimedOutIsSilent =>
     server := DeferredReplyServer spawn
-    self
-      should: [
-        server
-          perform: #wait:
-          withArguments: #(#k)
-          timeout: 100
-      ]
-      raise: #timeout
+    self should: [server perform: #wait: withArguments: #(#k) timeout: 100] raise: #timeout
     self assert: server waitingCount equals: 1
     self assert: (server release: #k with: #tooLate) equals: #ok
     self assert: server isAlive
@@ -145,12 +136,7 @@ TestCase subclass: ServerDeferredReplyTest
     server := DeferredReplyServer spawn
     [results at: #r put: (server wait: #k)] fork
     100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
-    self
-      assert: (server
-        releaseTwice: #k
-        first: 1
-        second: 2)
-      equals: #ok
+    self assert: (server releaseTwice: #k first: 1 second: 2) equals: #ok
     100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
     self assert: (results at: #r) equals: 1
     self assert: server isAlive
@@ -196,20 +182,13 @@ TestCase subclass: ServerDeferredReplyTest
     server := DeferredReplyServer spawn
     self should: [server deferReply] raise: #invalid_defer
     self should: [server perform: #deferReply] raise: #invalid_defer
-    self should: [
-      server perform: #deferReply withArguments: #()
-    ] raise: #invalid_defer
+    self should: [server perform: #deferReply withArguments: #()] raise: #invalid_defer
     self
-      should: [
-        server
-          perform: #deferReply
-          withArguments: #()
-          timeout: 1000
-      ]
+      should: [server perform: #deferReply withArguments: #() timeout: 1000]
       raise: #invalid_defer
-    self should: [
-      server perform: #perform:withArguments: withArguments: #(#deferReply, #())
-    ] raise: #invalid_defer
+    self
+      should: [server perform: #perform:withArguments: withArguments: #(#deferReply, #())]
+      raise: #invalid_defer
     self assert: server waitingCount equals: 0
     self assert: server isAlive
     server stop

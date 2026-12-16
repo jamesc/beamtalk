@@ -36,10 +36,7 @@ TestCase subclass: ClassBuilderClassMethodTest
   testSelfClassMethodSend =>
     Object classBuilder name: #BT2267BSelf;
       superclass: Object;
-      classMethods: #{
-        #base => [:self | 10],
-        #doubled => [:self | self base * 2]
-      };
+      classMethods: #{#base => [:self | 10], #doubled => [:self | self base * 2]};
       register
     self.cls := Beamtalk classNamed: #BT2267BSelf
     self assert: self.cls doubled equals: 20
@@ -72,9 +69,7 @@ TestCase subclass: ClassBuilderClassMethodTest
       classMethods: #{#who => [:self | super who]};
       register
     self.midCls := Beamtalk classNamed: #BT3709SuperVarMid
-    Object classBuilder name: #BT3709SuperVarLeaf;
-      superclass: #BT3709SuperVarMid;
-      register
+    Object classBuilder name: #BT3709SuperVarLeaf; superclass: #BT3709SuperVarMid; register
     self.cls := Beamtalk classNamed: #BT3709SuperVarLeaf
     self assert: self.cls who equals: #BT3709SuperVarLeaf
     self assert: self.midCls who equals: #BT3709SuperVarMid

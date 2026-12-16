@@ -78,15 +78,12 @@ TestCase subclass: SetTest
     self assert: (small isSubsetOf: big)
     self deny: (big isSubsetOf: small)
 
-  testAslist =>
-    self assert: ((Set new) fromList: #(3, 1, 2)) asList equals: #(1, 2, 3)
+  testAslist => self assert: ((Set new) fromList: #(3, 1, 2)) asList equals: #(1, 2, 3)
 
   testIteration =>
     self assert: (((Set new) fromList: #(1, 2, 3)) do: [:x | nil]) equals: nil
     // Block receives each element — inject:into: verifies correct values are passed
-    self assert: (((Set new) fromList: #(1, 2, 3)) inject: 0 into: [:sum :x |
-      sum + x
-    ]) equals: 6
+    self assert: (((Set new) fromList: #(1, 2, 3)) inject: 0 into: [:sum :x | sum + x]) equals: 6
 
   testPerformOnStatefulDoBlockRaisesClearErrorInsteadOfCrashing =>
     // BT-2888: the do: stateful_block_dispatch guard also applies
@@ -98,7 +95,10 @@ TestCase subclass: SetTest
     statefulBlock := [:x :acc | nil]
     self
       should: [
-        ((Set new) fromList: #(1, 2, 3)) perform: #do: withArguments: (Erlang erlang tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock))
+        ((Set new) fromList: #(1, 2, 3))
+          perform: #do:
+          withArguments: (Erlang erlang
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock))
       ]
       raise: #stateful_block_dispatch
 

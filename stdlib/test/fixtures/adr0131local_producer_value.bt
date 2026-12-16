@@ -32,31 +32,31 @@ Value subclass: Adr0131LocalProducerValue
   // A fold as a binary operand of a `^` value, read again after it.
   returnFoldPlusLocal =>
     t := 0
-    ^(#(1, 2)
-      detect: [:x |
-        t := t + 1
-        x > 1
-      ]) + t
+    ^(#(1, 2) detect: [:x |
+      t := t + 1
+      x > 1
+    ]) + t
 
   // A `whileTrue:` threading two locals, as an element of a `^` literal.
   whileInReturnedLiteral =>
     t := 0
     s := 0
-    ^#[[s < 3]
-      whileTrue: [
+    ^#[
+      [s < 3] whileTrue: [
         s := s + 1
         t := t + s
-      ], t]
+      ],
+      t
+    ]
 
   // A fold as a keyword argument.
   foldAsArgument =>
     t := 0
     r := 0
-      max: (#(1, 2)
-        count: [:x |
-          t := t + 1
-          true
-        ])
+      max: (#(1, 2) count: [:x |
+        t := t + 1
+        true
+      ])
     #[r, t]
 
   // A fold in a plain statement's argument.
@@ -75,9 +75,7 @@ Value subclass: Adr0131LocalProducerValue
   // Two producers in one expression, in source order.
   twoFolds =>
     t := 0
-    r := (#(1, 2) collect: [:x |
-      t := t + x
-    ]) size + (#(3) collect: [:x | t := t + x]) size
+    r := (#(1, 2) collect: [:x | t := t + x]) size + (#(3) collect: [:x | t := t + x]) size
     #[r, t]
 
   // A fold as the receiver of the method's last expression.

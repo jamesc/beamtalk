@@ -29,7 +29,9 @@ TestCase subclass: SystemNavigationReferencesTest
 
   // The per-method appender helper exists too.
   testHelperAppendReferencesIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #appendReferencesIn:targetName:owner:methodSelector:into:)
+    self
+      assert: (SystemNavigation class
+        includesSelector: #appendReferencesIn:targetName:owner:methodSelector:into:)
 
   // --- BT-2195: class-side scanning ---
   //

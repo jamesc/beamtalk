@@ -18,7 +18,9 @@ Object subclass: CascadeNestedKeywordArg
 
   class run -> CascadeNestedKeywordArgWorker =>
     w := CascadeNestedKeywordArgWorker spawn
-    w add: "one" value: (CascadeNestedKeywordArg noop: 1); sub: "two" value: (CascadeNestedKeywordArg noop: 2)
+    w
+      add: "one"
+      value: (CascadeNestedKeywordArg noop: 1); sub: "two" value: (CascadeNestedKeywordArg noop: 2)
     w
 
   class noop: n :: Integer -> Integer => n

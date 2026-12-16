@@ -10,8 +10,7 @@ Object subclass: ClassMethodInlineResult
 
   class format: x :: Integer -> String => x printString
 
-  class defaultFor: flag :: Boolean -> String =>
-    flag ifTrue: [""] ifFalse: ["default"]
+  class defaultFor: flag :: Boolean -> String => flag ifTrue: [""] ifFalse: ["default"]
 
   // Class method result as receiver of another message send
   class helperAsString: x :: Integer -> String => (self helper: x) printString
@@ -20,8 +19,7 @@ Object subclass: ClassMethodInlineResult
   class doubleFormat: x :: Integer -> String => self format: (self helper: x)
 
   // Empty string in ifTrue:ifFalse: inside class method
-  class emptyOrValue: flag :: Boolean -> String =>
-    flag ifTrue: [""] ifFalse: ["hello"]
+  class emptyOrValue: flag :: Boolean -> String => flag ifTrue: [""] ifFalse: ["hello"]
 
   // Combined: class method result inside conditional block
   class conditionalHelper: x flag: flag :: Boolean -> String =>

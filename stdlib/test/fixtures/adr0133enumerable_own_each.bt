@@ -21,5 +21,4 @@ Collection subclass: Adr0133EnumerableOwnEach
 
   eachWithIndex: _block :: Block(Object, Integer, Object) -> Nil => nil
 
-  do: _block :: Block(Object, Object) separatedBy: _separatorBlock :: Block(Object) -> Nil =>
-    nil
+  do: _block :: Block(Object, Object) separatedBy: _separatorBlock :: Block(Object) -> Nil => nil

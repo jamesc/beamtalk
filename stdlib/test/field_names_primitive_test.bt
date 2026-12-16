@@ -12,8 +12,7 @@
 TestCase subclass: FieldNamesPrimitiveTest
 
   // 234 = 0b11101010: dropping 3 bits leaves a 5-bit unaligned Bitstring.
-  bitstring =>
-    (Binary fromBytes: #(234)) match: [<<_:3, rest/bitstring>> -> rest]
+  bitstring => (Binary fromBytes: #(234)) match: [<<_:3, rest/bitstring>> -> rest]
 
   testIntegerFieldNames =>
     self assert: 42 fieldNames equals: #()

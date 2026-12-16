@@ -41,7 +41,9 @@ TestCase subclass: SystemTest
 
   testNonAsciiEnvValueWithDefault =>
     System setEnv: "BT_TEST_NON_ASCII_VALUE" value: "日本語-é-€"
-    self assert: (System getEnv: "BT_TEST_NON_ASCII_VALUE" default: "fallback") equals: "日本語-é-€"
+    self
+      assert: (System getEnv: "BT_TEST_NON_ASCII_VALUE" default: "fallback")
+      equals: "日本語-é-€"
 
   testNonAsciiEnvNameRoundTrip =>
     self assert: (System setEnv: "BT_TEST_NON_ASCII_日本" value: "ünï-€") equals: true
@@ -54,7 +56,9 @@ TestCase subclass: SystemTest
     // Reading a non-existent env var returns nil
     self assert: (System getEnv: "BEAMTALK_TEST_NONEXISTENT_VAR_XYZ") equals: nil
     // Non-existent var returns the default
-    self assert: (System getEnv: "BEAMTALK_TEST_NONEXISTENT_VAR_XYZ" default: "fallback") equals: "fallback"
+    self
+      assert: (System getEnv: "BEAMTALK_TEST_NONEXISTENT_VAR_XYZ" default: "fallback")
+      equals: "fallback"
     // Existing var returns the actual value (not the default)
     self deny: ((System getEnv: "PATH" default: "nope") =:= "nope")
     // osPlatform returns a string
@@ -116,5 +120,4 @@ TestCase subclass: SystemTest
     // Not node-owning → refused (directs the caller to Program exit:), never halts.
     self should: [System halt: 0] raise: #unsupported
 
-  testHaltUnaryInSharedWorkspaceRefuses =>
-    self should: [System halt] raise: #unsupported
+  testHaltUnaryInSharedWorkspaceRefuses => self should: [System halt] raise: #unsupported

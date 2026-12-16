@@ -40,7 +40,9 @@ TestCase subclass: UninitializedStateTest
   testUninitializedErrorHintContainsFieldName =>
     @expect all
     result := [UninitializedStateActor spawn] on: Exception do: [:e | e hint]
-    self assert: result equals: "UninitializedStateError in UninitializedStateActor\nHint: UninitializedStateActor field 'connection' (:: String) was not initialized"
+    self
+      assert: result
+      equals: "UninitializedStateError in UninitializedStateActor\nHint: UninitializedStateActor field 'connection' (:: String) was not initialized"
 
   // === Nilable typed-no-default field: nil is valid, no error ===
   testNilAllowedFieldLeftNilSpawnsSuccessfully =>

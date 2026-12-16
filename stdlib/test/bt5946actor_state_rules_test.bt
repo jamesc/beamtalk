@@ -15,8 +15,7 @@
 TestCase subclass: Bt5946ActorStateRulesTest
 
   // --- on:do: rollback (KEPT) ---
-  testOnDoLexicalHandlerSeesPreBlockState =>
-    self assert: Bt5946Pin spawn onDoLexical equals: 0
+  testOnDoLexicalHandlerSeesPreBlockState => self assert: Bt5946Pin spawn onDoLexical equals: 0
 
   testOnDoViaSelfSendHandlerSeesPreBlockState =>
     self assert: Bt5946Pin spawn onDoViaSelfSend equals: 0
@@ -27,8 +26,7 @@ TestCase subclass: Bt5946ActorStateRulesTest
   testOnDoHandlerWriteCommitsOverRolledBackState =>
     self assert: Bt5946Pin spawn onDoHandlerWrites equals: 1
 
-  testOnDoWithoutErrorKeepsBodyWrites =>
-    self assert: Bt5946Pin spawn onDoNoError equals: 5
+  testOnDoWithoutErrorKeepsBodyWrites => self assert: Bt5946Pin spawn onDoNoError equals: 5
 
   testOnDoRollbackKeepsEarlierCommittedState =>
     a := Bt5946Pin spawn

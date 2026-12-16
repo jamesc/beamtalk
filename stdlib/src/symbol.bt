@@ -47,9 +47,7 @@ sealed typed Object subclass: Symbol
   /// ```
   asBlock -> Block =>
     name := self asString
-    ((name includesSubstring: ":") or: [
-      (name first isAlpha or: [name first =:= "_"]) not
-    ])
+    ((name includesSubstring: ":") or: [(name first isAlpha or: [name first =:= "_"]) not])
       ifTrue: [
         ^TypeError
           signal: "Argument 1 of 'asBlock' on Symbol expects a unary selector, got "
@@ -76,7 +74,8 @@ sealed typed Object subclass: Symbol
   /// #hello =:= #hello        // => true
   /// #hello =:= #world        // => false
   /// ```
-  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B).
+  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
+  /// Rule B).
   =:= other :: Symbol -> Boolean @unchecked(other) => @primitive
 
   /// Test strict inequality with another symbol.
@@ -86,7 +85,8 @@ sealed typed Object subclass: Symbol
   /// #hello =/= #world        // => true
   /// #hello =/= #hello        // => false
   /// ```
-  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B).
+  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
+  /// Rule B).
   =/= other :: Symbol -> Boolean @unchecked(other) => @primitive
 
   /// Test inequality with another symbol.
@@ -96,7 +96,8 @@ sealed typed Object subclass: Symbol
   /// #hello /= #world       // => true
   /// #hello /= #hello       // => false
   /// ```
-  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B).
+  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
+  /// Rule B).
   /= other :: Symbol -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver sorts before another symbol (alphabetically by
@@ -110,7 +111,8 @@ sealed typed Object subclass: Symbol
   /// ```beamtalk
   /// #apple < #banana         // => true
   /// ```
-  /// unchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector.
+  /// unchecked(other): ordering has its own right-operand error (BT-5213,
+  /// `cannot order a Symbol against X`) naming the user's selector.
   < other :: Symbol -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver sorts after another symbol.
@@ -119,7 +121,8 @@ sealed typed Object subclass: Symbol
   /// ```beamtalk
   /// #banana > #apple         // => true
   /// ```
-  /// unchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector.
+  /// unchecked(other): ordering has its own right-operand error (BT-5213,
+  /// `cannot order a Symbol against X`) naming the user's selector.
   > other :: Symbol -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver sorts before or equal to another symbol.
@@ -128,7 +131,8 @@ sealed typed Object subclass: Symbol
   /// ```beamtalk
   /// #apple <= #apple         // => true
   /// ```
-  /// unchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector.
+  /// unchecked(other): ordering has its own right-operand error (BT-5213,
+  /// `cannot order a Symbol against X`) naming the user's selector.
   <= other :: Symbol -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver sorts after or equal to another symbol.
@@ -137,7 +141,8 @@ sealed typed Object subclass: Symbol
   /// ```beamtalk
   /// #apple >= #banana        // => false
   /// ```
-  /// unchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector.
+  /// unchecked(other): ordering has its own right-operand error (BT-5213,
+  /// `cannot order a Symbol against X`) naming the user's selector.
   >= other :: Symbol -> Boolean @unchecked(other) => @primitive
 
   // === Display & Hashing ===

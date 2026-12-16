@@ -34,9 +34,7 @@ TestCase subclass: Adr0127StdlibTraitTest
   // `max` raises even when the receiver is already below `min`.
   testComparableBetweenChecksBothBounds =>
     @expect type
-    self should: [
-      (self rank: 1) between: (self rank: 3) and: nil
-    ] raise: #does_not_understand
+    self should: [(self rank: 1) between: (self rank: 3) and: nil] raise: #does_not_understand
 
   // --- `uses: Enumerable(Integer)` on a Value ---
   testEnumerableQueries =>
@@ -57,9 +55,7 @@ TestCase subclass: Adr0127StdlibTraitTest
   testWorkerPoolEnumerable =>
     idle := Adr0127StdlibWorker new
     busy := Adr0127StdlibWorker new: #{#idle => false}
-    pool := Adr0127StdlibWorkerPool spawnWith: #{
-      #workers => #(idle, busy, idle)
-    }
+    pool := Adr0127StdlibWorkerPool spawnWith: #{#workers => #(idle, busy, idle)}
     [
       self assert: pool size equals: 3
       self assert: (pool count: [:w | w isIdle]) equals: 2

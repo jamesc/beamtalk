@@ -12,27 +12,25 @@ Object subclass: Bt3949LiteralArmClass
   class wrap: x => x * 10
 
   class mapIf: flag =>
-    data := flag ifTrue: [
-      #{"xs" => (#(1, 2) asList collect: [:s | self wrap: s])}
-    ] ifFalse: [#{"xs" => #()}]
+    data := flag
+      ifTrue: [#{"xs" => (#(1, 2) asList collect: [:s | self wrap: s])}]
+      ifFalse: [#{"xs" => #()}]
     data at: "xs"
 
   class arrayIf: flag =>
-    data := flag ifTrue: [
-      #[0, (#(1, 2) asList collect: [:s | self wrap: s])]
-    ] ifFalse: [#[0, #()]]
+    data := flag ifTrue: [#[0, (#(1, 2) asList collect: [:s | self wrap: s])]] ifFalse: [#[0, #()]]
     data at: 2
 
   class keywordIf: flag =>
-    data := flag ifTrue: [
-      #{} at: "xs" put: (#(1, 2) asList collect: [:s | self wrap: s])
-    ] ifFalse: [#{"xs" => #()}]
+    data := flag
+      ifTrue: [#{} at: "xs" put: (#(1, 2) asList collect: [:s | self wrap: s])]
+      ifFalse: [#{"xs" => #()}]
     data at: "xs"
 
   class mapIfFalse: flag =>
-    data := flag ifTrue: [
-      #{"xs" => #()}
-    ] ifFalse: [#{"xs" => (#(1, 2) asList collect: [:s | self wrap: s])}]
+    data := flag
+      ifTrue: [#{"xs" => #()}]
+      ifFalse: [#{"xs" => (#(1, 2) asList collect: [:s | self wrap: s])}]
     data at: "xs"
 
   class mapMatch: x =>

@@ -187,32 +187,29 @@ TestCase subclass: DestructuringTest
   testArrayDestructuringNonLastInCollect =>
     // Destructuring as non-last expression in a collect: block;
     // the block binds pattern variables then returns a computed value.
-    result := #[#[1, 10], #[2, 20]]
-      collect: [:pair |
-        #[a, b] := pair
-        a + b
-      ]
+    result := #[#[1, 10], #[2, 20]] collect: [:pair |
+      #[a, b] := pair
+      a + b
+    ]
     self assert: result equals: #[11, 22]
 
   testTupleDestructuringNonLastInCollect =>
     // Tuple destructuring as non-last expression in a collect: block.
     pair1 := Erlang erlang list_to_tuple: #(1, 10)
     pair2 := Erlang erlang list_to_tuple: #(2, 20)
-    result := #[pair1, pair2]
-      collect: [:pair |
-        {a, b} := pair
-        a + b
-      ]
+    result := #[pair1, pair2] collect: [:pair |
+      {a, b} := pair
+      a + b
+    ]
     self assert: result equals: #[11, 22]
 
   testArrayDestructuringNonLastInSelect =>
     // Destructuring as non-last expression in a select: block;
     // the last expression is the predicate that determines inclusion.
-    result := #[#[1, 10], #[15, 5], #[2, 20]]
-      select: [:pair |
-        #[a, b] := pair
-        a < b
-      ]
+    result := #[#[1, 10], #[15, 5], #[2, 20]] select: [:pair |
+      #[a, b] := pair
+      a < b
+    ]
     self assert: result equals: #[#[1, 10], #[2, 20]]
 
   testTupleDestructuringNonLastInSelect =>
@@ -220,11 +217,10 @@ TestCase subclass: DestructuringTest
     pair1 := Erlang erlang list_to_tuple: #(1, 10)
     pair2 := Erlang erlang list_to_tuple: #(15, 5)
     pair3 := Erlang erlang list_to_tuple: #(2, 20)
-    result := #[pair1, pair2, pair3]
-      select: [:pair |
-        {a, b} := pair
-        a < b
-      ]
+    result := #[pair1, pair2, pair3] select: [:pair |
+      {a, b} := pair
+      a < b
+    ]
     self assert: result equals: #[pair1, pair3]
 
   testArrayDestructuringNonLastInInject =>
@@ -259,11 +255,10 @@ TestCase subclass: DestructuringTest
   testNestedArrayDestructuringInCollect =>
     // Destructuring that unpacks a pair and uses both parts in the result.
     pairs := #[#[3, 4], #[5, 12], #[8, 15]]
-    sums := pairs
-      collect: [:pair |
-        #[a, b] := pair
-        a + b
-      ]
+    sums := pairs collect: [:pair |
+      #[a, b] := pair
+      a + b
+    ]
     self assert: sums equals: #[7, 17, 23]
 
   // === List destructuring (#(...) syntax, BT-1279) ===
@@ -289,11 +284,10 @@ TestCase subclass: DestructuringTest
     self assert: b equals: 20
 
   testListDestructuringInBlock =>
-    result := #(#(1, 10), #(2, 20))
-      collect: [:pair |
-        #(a, b) := pair
-        a + b
-      ]
+    result := #(#(1, 10), #(2, 20)) collect: [:pair |
+      #(a, b) := pair
+      a + b
+    ]
     self assert: result equals: #(11, 22)
 
   // === Map destructuring ===
@@ -360,11 +354,10 @@ TestCase subclass: DestructuringTest
   testMapDestructuringInCollectBlock =>
     // Map destructuring inside a collect: block.
     dicts := #[#{#x => 1, #y => 10}, #{#x => 2, #y => 20}]
-    sums := dicts
-      collect: [:d |
-        #{#x => x, #y => y} := d
-        x + y
-      ]
+    sums := dicts collect: [:d |
+      #{#x => x, #y => y} := d
+      x + y
+    ]
     self assert: sums equals: #[11, 22]
 
   // === Array rest pattern (#[a, ...rest] := expr) ===
@@ -408,11 +401,10 @@ TestCase subclass: DestructuringTest
 
   testArrayRestPatternInBlock =>
     // Rest pattern inside a collect: block
-    result := #[#[1, 2, 3], #[10, 20, 30]]
-      collect: [:arr |
-        #[_, ...rest] := arr
-        rest
-      ]
+    result := #[#[1, 2, 3], #[10, 20, 30]] collect: [:arr |
+      #[_, ...rest] := arr
+      rest
+    ]
     self assert: result equals: #[#[2, 3], #[20, 30]]
 
   testArrayRestPatternSingleElement =>
@@ -482,29 +474,26 @@ TestCase subclass: DestructuringTest
 
   testDestructuringWritesOuterLocalAfterRebindInDo =>
     w := 5
-    #(1, 2, 3)
-      do: [:x |
-        w := w + 1
-        #(w, _) := #(w + x, 0)
-      ]
+    #(1, 2, 3) do: [:x |
+      w := w + 1
+      #(w, _) := #(w + x, 0)
+    ]
     self assert: w equals: 14
 
   testDestructuringWritesOuterLocalBeforeRebindInDo =>
     w := 5
-    #(1, 2, 3)
-      do: [:x |
-        #(w, _) := #(w + x, 0)
-        w := w + 1
-      ]
+    #(1, 2, 3) do: [:x |
+      #(w, _) := #(w + x, 0)
+      w := w + 1
+    ]
     self assert: w equals: 14
 
   testDestructuringWritesOuterLocalInCollect =>
     w := 5
-    r := #(1, 2, 3)
-      collect: [:x |
-        #(w, _) := #(w + x, 0)
-        x
-      ]
+    r := #(1, 2, 3) collect: [:x |
+      #(w, _) := #(w + x, 0)
+      x
+    ]
     self assert: r equals: #(1, 2, 3)
     self assert: w equals: 11
 
@@ -528,11 +517,10 @@ TestCase subclass: DestructuringTest
   testDestructuringWritesOuterLocalInWhileTrue =>
     w := 5
     x := 0
-    [x < 3]
-      whileTrue: [
-        x := x + 1
-        #(w, _) := #(w + x, 0)
-      ]
+    [x < 3] whileTrue: [
+      x := x + 1
+      #(w, _) := #(w + x, 0)
+    ]
     self assert: w equals: 11
 
   testDestructuringWritesOuterLocalInToDo =>
@@ -562,11 +550,10 @@ TestCase subclass: DestructuringTest
 
   testDestructuringWritesOuterLocalBeforeEnsureInLoop =>
     w := 5
-    #(1, 2, 3)
-      do: [:x |
-        #(w, _) := #(w + x, 0)
-        [nil] ensure: [w := w + 100]
-      ]
+    #(1, 2, 3) do: [:x |
+      #(w, _) := #(w + x, 0)
+      [nil] ensure: [w := w + 100]
+    ]
     self assert: w equals: 311
 
   testDestructuringWritesOuterLocalInEvaluatedBlock =>
@@ -578,11 +565,10 @@ TestCase subclass: DestructuringTest
     // The next iteration reads the destructured write.
     t := 0
     n := 0
-    3
-      timesRepeat: [
-        n := n + 1
-        {_, t} := {#ok, t + n}
-      ]
+    3 timesRepeat: [
+      n := n + 1
+      {_, t} := {#ok, t + n}
+    ]
     self assert: t equals: 6
 
   testDestructuringWritesTwoOuterLocalsInDo =>

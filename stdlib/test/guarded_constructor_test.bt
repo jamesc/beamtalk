@@ -59,11 +59,8 @@ TestCase subclass: GuardedConstructorTest
   testAncestorNewInitAfterWarmUpWins =>
     leaf := self lookUp: #GcLeaf
     self assert: (leaf new: #{#x => 1}) x equals: 1
-    RuntimeFunShadow
-      install: #GcBase
-      selector: #new:
-      fun: [:classSelf :init | #fromAncestorNewInit]
-    [
-      self assert: (leaf new: #{#x => 1}) equals: #fromAncestorNewInit
-    ] ensure: [GcBase class removeSelector: #new:]
+    RuntimeFunShadow install: #GcBase selector: #new: fun: [:classSelf :init | #fromAncestorNewInit]
+    [self assert: (leaf new: #{#x => 1}) equals: #fromAncestorNewInit] ensure: [
+      GcBase class removeSelector: #new:
+    ]
     self assert: (leaf new: #{#x => 1}) x equals: 1

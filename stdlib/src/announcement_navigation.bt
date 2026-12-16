@@ -95,5 +95,4 @@ sealed typed Object subclass: AnnouncementNavigation
   /// ```beamtalk
   /// AnnouncementNavigation default announcedClasses   // => #(ActorSpawned, ActorStopped, BindingChanged, ClassLoaded, ClassRemoved, FlushCompleted)
   /// ```
-  announcedClasses -> List(Class) =>
-    (Erlang beamtalk_announcements) navAnnouncedClasses: self
+  announcedClasses -> List(Class) => (Erlang beamtalk_announcements) navAnnouncedClasses: self

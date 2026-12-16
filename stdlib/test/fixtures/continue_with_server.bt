@@ -60,10 +60,7 @@ Server subclass: ContinueWithServer
   // The actor's own perform: of continueWith: is an in-process send.
   performContinueLater =>
     self perform: #continueWith: withArguments: #(#afterOne)
-    self
-      perform: #continueWith:
-      withArguments: #(#afterOne)
-      timeout: 1000
+    self perform: #continueWith: withArguments: #(#afterOne) timeout: 1000
     #requested
 
   // === Sync reply comes first ===
@@ -84,8 +81,7 @@ Server subclass: ContinueWithServer
 
   continueWithSelector: selector => self continueWith: selector
 
-  continueWithSelector: selector args: args =>
-    self continueWith: selector withArguments: args
+  continueWithSelector: selector args: args => self continueWith: selector withArguments: args
 
   // === Errors ===
   continueThenFail =>
@@ -130,8 +126,6 @@ Server subclass: ContinueWithServer
   markX => self tableAt: #xRan put: true
 
   tableAt: key put: value =>
-    self.tableName isNil ifFalse: [
-      (Ets named: self.tableName) at: key put: value
-    ]
+    self.tableName isNil ifFalse: [(Ets named: self.tableName) at: key put: value]
 
   terminate: reason => self tableAt: #reason put: reason

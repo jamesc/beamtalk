@@ -25,22 +25,16 @@ TestCase subclass: TypePatternNonLeafTest
   caught: aBlock => aBlock on: Exception do: [:e | self classify: e]
 
   testSubclassInstanceTakesBaseClassArm =>
-    self assert: (self caught: [
-      Bt4319HttpError414 signal: "uri too long"
-    ]) equals: #http
+    self assert: (self caught: [Bt4319HttpError414 signal: "uri too long"]) equals: #http
 
   testBaseClassInstanceTakesBaseClassArm =>
     self assert: (self caught: [Bt4319HttpError signal: "bad"]) equals: #http
 
   testUnrelatedSiblingTakesItsOwnArm =>
-    self assert: (self caught: [
-      Bt4319TransportError signal: "closed"
-    ]) equals: #transport
+    self assert: (self caught: [Bt4319TransportError signal: "closed"]) equals: #transport
 
   testUnrelatedErrorFallsThroughToWildcard =>
-    self assert: (self caught: [
-      Bt4319OtherError signal: "boom"
-    ]) equals: #internal
+    self assert: (self caught: [Bt4319OtherError signal: "boom"]) equals: #internal
 
   testStdlibErrorFallsThroughToWildcard =>
     self assert: (self caught: [(Erlang erlang) error: #boom]) equals: #internal

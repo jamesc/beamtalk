@@ -47,8 +47,7 @@ typed Value subclass: ProcessNavigation
   /// ```beamtalk
   /// ProcessNavigation default tree root
   /// ```
-  class default -> ProcessNavigation =>
-    ProcessNavigation nodes: self defaultSnapshot
+  class default -> ProcessNavigation => ProcessNavigation nodes: self defaultSnapshot
 
   /// Internal FFI seam (ADR 0101 Part 4): the default-scope snapshot. Keeps
   /// `default` pure Beamtalk.
@@ -62,8 +61,7 @@ typed Value subclass: ProcessNavigation
   /// ```beamtalk
   /// ProcessNavigation system tree size
   /// ```
-  class system -> ProcessNavigation =>
-    ProcessNavigation nodes: self systemSnapshot
+  class system -> ProcessNavigation => ProcessNavigation nodes: self systemSnapshot
 
   /// Internal FFI seam (ADR 0101 Part 4): the privileged system-scope
   /// snapshot. Keeps `system` pure Beamtalk.
@@ -90,9 +88,7 @@ typed Value subclass: ProcessNavigation
   /// (ProcessNavigation from: aSup) ifOk: [:nav | nav tree] ifError: [:e | nil]
   /// ```
   class from: aRoot :: Supervisor | Pid -> Result(ProcessNavigation, Error) =>
-    (self snapshotFrom: aRoot) map: [:snapshot |
-      ProcessNavigation nodes: snapshot
-    ]
+    (self snapshotFrom: aRoot) map: [:snapshot | ProcessNavigation nodes: snapshot]
 
   /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped subtree
   /// snapshot rooted at `aRoot`. Keeps `from:` pure Beamtalk.
@@ -119,9 +115,7 @@ typed Value subclass: ProcessNavigation
   /// (ProcessNavigation on: peer) ifOk: [:nav | nav tree] ifError: [:e | nil]
   /// ```
   class on: aNode :: Node -> Result(ProcessNavigation, Error) =>
-    (self snapshotOn: aNode) map: [:snapshot |
-      ProcessNavigation nodes: snapshot
-    ]
+    (self snapshotOn: aNode) map: [:snapshot | ProcessNavigation nodes: snapshot]
 
   /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped remote
   /// snapshot on `aNode`. Keeps `on:` pure Beamtalk.

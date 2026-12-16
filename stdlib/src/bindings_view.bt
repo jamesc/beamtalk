@@ -137,7 +137,5 @@ sealed typed Object subclass: BindingsView native: beamtalk_session_primitives
   /// Session current bindings printString         // => "#{#x => 42}"
   /// ```
   printString -> String =>
-    snapshot := self keys inject: #{} into: [:acc :k |
-      acc at: k put: (self at: k)
-    ]
+    snapshot := self keys inject: #{} into: [:acc :k | acc at: k put: (self at: k)]
     snapshot printString

@@ -10,8 +10,7 @@ TestCase subclass: ClassMethodProtectedLocalsTest
   testEnsureCleanupSeesTheBodysWrite =>
     self assert: ClassMethodProtectedLocals ensureCleanupSeesTheBodysWrite equals: 11
 
-  testOnDoNestedInATryBody =>
-    self assert: ClassMethodProtectedLocals onDoNestedInATryBody equals: 2
+  testOnDoNestedInATryBody => self assert: ClassMethodProtectedLocals onDoNestedInATryBody equals: 2
 
   testPureOnDoNestedInAPureOnDo =>
     self assert: ClassMethodProtectedLocals pureOnDoNestedInAPureOnDo equals: 2

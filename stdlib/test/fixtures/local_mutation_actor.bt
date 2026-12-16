@@ -43,11 +43,10 @@ Actor subclass: LocalMutationActor
   countDownFrom: n =>
     counter := n
     steps := 0
-    [counter > 0]
-      whileTrue: [
-        counter := counter - 1
-        steps := steps + 1
-      ]
+    [counter > 0] whileTrue: [
+      counter := counter - 1
+      steps := steps + 1
+    ]
     steps
 
   // Local mutation in whileFalse:
@@ -59,20 +58,16 @@ Actor subclass: LocalMutationActor
   // Local mutation in to:by:do:
   sumEvens: n =>
     total := 0
-    2
-      to: n
-      by: 2
-      do: [:i | total := total + i]
+    2 to: n by: 2 do: [:i | total := total + i]
     total
 
   // Mixed local + field mutation
   processWithTracking: items =>
     localCount := 0
-    items
-      do: [:item |
-        localCount := localCount + 1
-        self.log := self.log + item
-      ]
+    items do: [:item |
+      localCount := localCount + 1
+      self.log := self.log + item
+    ]
     #{#localCount => localCount, #log => self.log}
 
   // BT-1224: Block-local variable (not captured from outer scope) assigned and read
@@ -81,31 +76,28 @@ Actor subclass: LocalMutationActor
   // incorrectly packing block-local vars into the pre-loop StateAcc map.
   doubleAndSum: items =>
     total := 0
-    items
-      do: [:item |
-        doubled := item * 2
-        total := total + doubled
-      ]
+    items do: [:item |
+      doubled := item * 2
+      total := total + doubled
+    ]
     total
 
   // BT-1276: select: with local mutation (tuple-acc path)
   selectPositiveWithCount: items =>
     count := 0
-    result := items
-      select: [:item |
-        count := count + 1
-        item > 0
-      ]
+    result := items select: [:item |
+      count := count + 1
+      item > 0
+    ]
     #{#result => result, #count => count}
 
   // BT-1276: reject: with local mutation (tuple-acc path)
   rejectNegativeWithCount: items =>
     count := 0
-    result := items
-      reject: [:item |
-        count := count + 1
-        item < 0
-      ]
+    result := items reject: [:item |
+      count := count + 1
+      item < 0
+    ]
     #{#result => result, #count => count}
 
   // BT-1326: hybrid direct-params + State threading
@@ -122,11 +114,10 @@ Actor subclass: LocalMutationActor
 
   sumAndCountTimesRepeat: n =>
     sum := 0
-    n
-      timesRepeat: [
-        sum := sum + 1
-        self.log := self.log + 1
-      ]
+    n timesRepeat: [
+      sum := sum + 1
+      self.log := self.log + 1
+    ]
     #{#sum => sum, #log => self.log}
 
   // BT-1326: Read-only field optimization — self.step is read but never written
@@ -146,12 +137,11 @@ Actor subclass: LocalMutationActor
   sumAndCountWhileTrue: n =>
     sum := 0
     i := 1
-    [i <= n]
-      whileTrue: [
-        sum := sum + i
-        self.log := self.log + 1
-        i := i + 1
-      ]
+    [i <= n] whileTrue: [
+      sum := sum + i
+      self.log := self.log + 1
+      i := i + 1
+    ]
     #{#sum => sum, #log => self.log}
 
   // BT-1342: Multiple field mutations in a counted loop.
@@ -187,10 +177,9 @@ Actor subclass: LocalMutationActor
     1
       to: n
       do: [:i |
-        result := items
-          collect: [:x |
-            count := count + 1
-            x * i
-          ]
+        result := items collect: [:x |
+          count := count + 1
+          x * i
+        ]
       ]
     #{#result => result, #count => count}

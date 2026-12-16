@@ -256,8 +256,7 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   /// // Tracing tracesFor: myCounter selector: #increment
   /// // => _
   /// ```
-  class tracesFor: actor :: Actor selector: sel :: Symbol -> List(Dictionary) =>
-    self delegate
+  class tracesFor: actor :: Actor selector: sel :: Symbol -> List(Dictionary) => self delegate
 
   // === Aggregate stats ===
 

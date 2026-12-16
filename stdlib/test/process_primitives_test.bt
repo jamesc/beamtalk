@@ -53,8 +53,7 @@ TestCase subclass: ProcessPrimitivesTest
     cls := Reference
     self assert: (cls perform: #new) class equals: Reference
 
-  testReferenceNewAnswersAReference =>
-    self assert: Reference new class equals: Reference
+  testReferenceNewAnswersAReference => self assert: Reference new class equals: Reference
 
   testReferenceNewIsUnique =>
     a := Reference new
@@ -183,5 +182,4 @@ TestCase subclass: ProcessPrimitivesTest
     table delete
     watcher stop
 
-  testForkNonZeroArgBlockRaisesTypeError =>
-    self should: [[:x | x] fork] raise: #type_error
+  testForkNonZeroArgBlockRaisesTypeError => self should: [[:x | x] fork] raise: #type_error

@@ -41,18 +41,12 @@ Actor subclass: MutationCorpusActor
   // ── to:by:do: ───────────────────────────────────────────────────────────────
   toByDoNonLastWriteOnly =>
     last := 0
-    1
-      to: 10
-      by: 2
-      do: [:i | last := i]
+    1 to: 10 by: 2 do: [:i | last := i]
     last
 
   toByDoNonLastReadWrite =>
     sum := 0
-    1
-      to: 10
-      by: 2
-      do: [:i | sum := sum + i]
+    1 to: 10 by: 2 do: [:i | sum := sum + i]
     sum
 
   // ── timesRepeat: ────────────────────────────────────────────────────────────
@@ -104,13 +98,12 @@ Actor subclass: MutationCorpusActor
   // (BT-3776).
   nestedWhileTrueOuterOnlyStateReadWrite =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        j := 0
-        [j < 3] whileTrue: [j := j + 1]
-        self.total := self.total + j
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      j := 0
+      [j < 3] whileTrue: [j := j + 1]
+      self.total := self.total + j
+      i := i + 1
+    ]
     self.total
 
   // ── construct-equivalence summing accumulators (BT-2345) ────────────────────
@@ -122,21 +115,19 @@ Actor subclass: MutationCorpusActor
   timesRepeatAccumulatorReadWrite =>
     sum := 0
     i := 1
-    5
-      timesRepeat: [
-        sum := sum + i
-        i := i + 1
-      ]
+    5 timesRepeat: [
+      sum := sum + i
+      i := i + 1
+    ]
     sum
 
   whileTrueAccumulatorReadWrite =>
     sum := 0
     i := 1
-    [i <= 5]
-      whileTrue: [
-        sum := sum + i
-        i := i + 1
-      ]
+    [i <= 5] whileTrue: [
+      sum := sum + i
+      i := i + 1
+    ]
     sum
 
   // ── collect: ────────────────────────────────────────────────────────────────
@@ -144,43 +135,39 @@ Actor subclass: MutationCorpusActor
   collectNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:i |
-        n := n + 1
-        i * 2
-      ]
+    #(1, 2, 3) collect: [:i |
+      n := n + 1
+      i * 2
+    ]
     n
 
   // AssignRhs: collect result is bound to a local (different codegen path).
   collectAssignRhsReadWrite =>
     n := 0
-    _r := #(1, 2, 3)
-      collect: [:i |
-        n := n + 1
-        i * 2
-      ]
+    _r := #(1, 2, 3) collect: [:i |
+      n := n + 1
+      i * 2
+    ]
     n
 
   // ── select: ─────────────────────────────────────────────────────────────────
   selectNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3, 4)
-      select: [:i |
-        n := n + 1
-        i > 2
-      ]
+    #(1, 2, 3, 4) select: [:i |
+      n := n + 1
+      i > 2
+    ]
     n
 
   // ── reject: ─────────────────────────────────────────────────────────────────
   rejectNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3, 4)
-      reject: [:i |
-        n := n + 1
-        i > 2
-      ]
+    #(1, 2, 3, 4) reject: [:i |
+      n := n + 1
+      i > 2
+    ]
     n
 
   // ── inject:into: ─────────────────────────────────────────────────────────────
@@ -235,11 +222,10 @@ Actor subclass: MutationCorpusActor
   // ── count: ──────────────────────────────────────────────────────────────────
   countNonLastReadWrite =>
     n := 0
-    #(1, 2, 3)
-      count: [:i |
-        n := n + 1
-        i > 0
-      ]
+    #(1, 2, 3) count: [:i |
+      n := n + 1
+      i > 0
+    ]
     n
 
   // ── ifTrue: ─────────────────────────────────────────────────────────────────
@@ -301,11 +287,10 @@ Actor subclass: MutationCorpusActor
 
   selfSendWhileTrueNonLastReadWrite =>
     i := 0
-    [i < 5]
-      whileTrue: [
-        self bump
-        i := i + 1
-      ]
+    [i < 5] whileTrue: [
+      self bump
+      i := i + 1
+    ]
     self.total
 
   // `needs_mutation_threading` requires a co-occurring outer-local read+write
@@ -314,11 +299,10 @@ Actor subclass: MutationCorpusActor
   // mutation_corpus_class_method.bt's comment on the opaque helpers).
   selfSendIfTrueNonLastReadWrite: flag =>
     seen := 0
-    flag
-      ifTrue: [
-        self bump
-        seen := seen + 1
-      ]
+    flag ifTrue: [
+      self bump
+      seen := seen + 1
+    ]
     self.total
 
   // ── on:do: + self-send (BT-3176 axis 3) ──────────────────────────────────────
@@ -352,11 +336,10 @@ Actor subclass: MutationCorpusActor
 
   stateFieldIfTrueNonLastReadWrite: flag =>
     seen := 0
-    flag
-      ifTrue: [
-        self.total := self.total + 7
-        seen := seen + 1
-      ]
+    flag ifTrue: [
+      self.total := self.total + 7
+      seen := seen + 1
+    ]
     self.total
 
   // BT-3521: the same axis-4 shape, but as a bare (result-discarded,
@@ -370,11 +353,10 @@ Actor subclass: MutationCorpusActor
   stateFieldCollectNonLastReadWrite =>
     seen := 0
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:i |
-        self.total := self.total + i
-        seen := seen + 1
-      ]
+    #(1, 2, 3) collect: [:i |
+      self.total := self.total + i
+      seen := seen + 1
+    ]
     self.total
 
   // BT-3521 (density): the OTHER statement ordering — the field write
@@ -385,11 +367,10 @@ Actor subclass: MutationCorpusActor
   stateFieldCollectFieldWriteLastReadWrite =>
     seen := 0
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:i |
-        seen := seen + 1
-        self.total := self.total + i
-      ]
+    #(1, 2, 3) collect: [:i |
+      seen := seen + 1
+      self.total := self.total + i
+    ]
     self.total
 
   // BT-3521 (density): the identical bug reproduces in every OTHER Foldl
@@ -404,11 +385,10 @@ Actor subclass: MutationCorpusActor
   stateFieldSelectNonLastReadWrite =>
     _keep := true
     @expect discarded_update
-    #(1, 2, 3)
-      select: [:i |
-        self.total := self.total + i
-        _keep := i > 1
-      ]
+    #(1, 2, 3) select: [:i |
+      self.total := self.total + i
+      _keep := i > 1
+    ]
     self.total
 
   stateFieldInjectNonLastReadWrite =>
@@ -552,13 +532,11 @@ Actor subclass: MutationCorpusActor
 
   sealed opaqueSelect: block => #(1, 2, 3) select: block
 
-  sealed opaqueInject: initial into: block =>
-    #(1, 2, 3) inject: initial into: block
+  sealed opaqueInject: initial into: block => #(1, 2, 3) inject: initial into: block
 
   sealed opaqueDetect: block => #(1, 2, 3) detect: block
 
-  sealed opaqueDetect: block ifNone: noneBlock =>
-    #(1, 2, 3) detect: block ifNone: noneBlock
+  sealed opaqueDetect: block ifNone: noneBlock => #(1, 2, 3) detect: block ifNone: noneBlock
 
   sealed opaqueCount: block => #(1, 2, 3) count: block
 

@@ -11,14 +11,11 @@ TestCase subclass: DurationTest
     self assert: d class equals: Duration
     self assert: d asMilliseconds equals: 1500
 
-  testConstructionSeconds =>
-    self assert: (Duration seconds: 90) asMilliseconds equals: 90000
+  testConstructionSeconds => self assert: (Duration seconds: 90) asMilliseconds equals: 90000
 
-  testConstructionMinutes =>
-    self assert: (Duration minutes: 2) asSeconds equals: 120
+  testConstructionMinutes => self assert: (Duration minutes: 2) asSeconds equals: 120
 
-  testConstructionHours =>
-    self assert: (Duration hours: 2) asMinutes equals: 120
+  testConstructionHours => self assert: (Duration hours: 2) asMinutes equals: 120
 
   testConstructionDays => self assert: (Duration days: 1) asHours equals: 24
 
@@ -27,8 +24,7 @@ TestCase subclass: DurationTest
     self assert: (Duration seconds: 1.5) asMilliseconds equals: 1500
     self assert: (Duration minutes: 1.5) asSeconds equals: 90
 
-  testConstructionNegative =>
-    self assert: (Duration seconds: -1) asMilliseconds equals: -1000
+  testConstructionNegative => self assert: (Duration seconds: -1) asMilliseconds equals: -1000
 
   // ===== Conversions =====
   testConversionsTruncateTowardZero =>
@@ -155,9 +151,7 @@ TestCase subclass: DurationTest
     self should: [(Duration seconds: 1) + 5] raise: #type_error
     // Scaling by a Duration raises error
     @expect type
-    self should: [
-      (Duration seconds: 1) * (Duration seconds: 2)
-    ] raise: #type_error
+    self should: [(Duration seconds: 1) * (Duration seconds: 2)] raise: #type_error
     // Comparison with non-Duration raises error
     @expect type
     self should: [(Duration seconds: 1) < 5] raise: #type_error
@@ -191,24 +185,15 @@ TestCase subclass: DurationTest
 
   // ===== Integration — DateTime =====
   testDateTimeAddDuration =>
-    dt := DateTime
-      year: 2026
-      month: 1
-      day: 1
+    dt := DateTime year: 2026 month: 1 day: 1
     self assert: (dt addDuration: (Duration hours: 1)) hour equals: 1
     self assert: (dt addDuration: (Duration days: 7)) day equals: 8
     // Sub-second milliseconds are truncated toward zero (second resolution)
     self assert: (dt addDuration: (Duration milliseconds: 1999)) second equals: 1
 
   testDateTimeSubtractionReturnsDuration =>
-    a := DateTime
-      year: 2026
-      month: 1
-      day: 2
-    b := DateTime
-      year: 2026
-      month: 1
-      day: 1
+    a := DateTime year: 2026 month: 1 day: 2
+    b := DateTime year: 2026 month: 1 day: 1
     self assert: (a - b) class equals: Duration
     self assert: (a - b) asHours equals: 24
     self assert: (b - a) isNegative

@@ -5,8 +5,7 @@
 
 TestCase subclass: StringInterpolationTest
 
-  testBasicStringTestsNoInterpolationZeroOverhead =>
-    self assert: "Hello" equals: "Hello"
+  testBasicStringTestsNoInterpolationZeroOverhead => self assert: "Hello" equals: "Hello"
 
   testVariableInterpolation =>
     // Simple variable interpolation

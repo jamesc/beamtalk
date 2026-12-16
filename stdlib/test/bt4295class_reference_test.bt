@@ -31,12 +31,12 @@ TestCase subclass: Bt4295ClassReferenceTest
 
   testLiteralFilterLetsAnUnrelatedClassPass =>
     cls := TypeError
-    static := [
-      [MyCustomError signal: "pass"] on: TypeError do: [:e | #wrong]
-    ] on: Error do: [:e | #outer]
-    dynamic := [
-      [MyCustomError signal: "pass"] on: cls do: [:e | #wrong]
-    ] on: Error do: [:e | #outer]
+    static := [[MyCustomError signal: "pass"] on: TypeError do: [:e | #wrong]]
+      on: Error
+      do: [:e | #outer]
+    dynamic := [[MyCustomError signal: "pass"] on: cls do: [:e | #wrong]]
+      on: Error
+      do: [:e | #outer]
     self assert: static equals: dynamic
     self assert: static equals: #outer
 
@@ -47,9 +47,7 @@ TestCase subclass: Bt4295ClassReferenceTest
 
   testMissingFilterClassRaisesClassNotFound =>
     @expect unresolved_class
-    self should: [
-      [1] on: BT4295NoSuchClass do: [:e | 0]
-    ] raise: #class_not_found
+    self should: [[1] on: BT4295NoSuchClass do: [:e | 0]] raise: #class_not_found
 
   testMissingClassLiteralRaisesClassNotFound =>
     @expect unresolved_class

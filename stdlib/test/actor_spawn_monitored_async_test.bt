@@ -56,9 +56,7 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
     downs := obs downs
     self assert: downs size equals: 50
     self assert: (downs collect: [:d | d at: 5]) asSet asList equals: #(#normal)
-    self assert: (refs allSatisfy: [:r |
-      downs anySatisfy: [:d | (d at: 2) =:= r]
-    ])
+    self assert: (refs allSatisfy: [:r | downs anySatisfy: [:d | (d at: 2) =:= r]])
     self assert: obs others isEmpty
     obs stop
 
@@ -107,6 +105,4 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
     self should: [cls spawnMonitoredAsyncWith: #{}] raise: #instantiation_error
 
   testNonDictionaryInitArgsRaiseTypeError =>
-    self should: [
-      AsyncOrderActor spawnMonitoredAsyncWith: 42
-    ] raise: #type_error
+    self should: [AsyncOrderActor spawnMonitoredAsyncWith: 42] raise: #type_error

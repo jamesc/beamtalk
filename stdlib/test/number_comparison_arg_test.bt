@@ -91,25 +91,12 @@ TestCase subclass: NumberComparisonArgTest
   /// Every wrong right operand, through the four one-argument helpers
   /// `lt`/`le`/`gt`/`ge`.
   assertWrongsRaise: lt le: le gt: gt ge: ge =>
-    self wrongs
-      do: [:w |
-        self
-          assertBlock: [lt value: w]
-          raisesHook: #lessThanFromNumber:
-          for: "<"
-        self
-          assertBlock: [le value: w]
-          raisesHook: #lessOrEqualFromNumber:
-          for: "<="
-        self
-          assertBlock: [gt value: w]
-          raisesHook: #greaterThanFromNumber:
-          for: ">"
-        self
-          assertBlock: [ge value: w]
-          raisesHook: #greaterOrEqualFromNumber:
-          for: ">="
-      ]
+    self wrongs do: [:w |
+      self assertBlock: [lt value: w] raisesHook: #lessThanFromNumber: for: "<"
+      self assertBlock: [le value: w] raisesHook: #lessOrEqualFromNumber: for: "<="
+      self assertBlock: [gt value: w] raisesHook: #greaterThanFromNumber: for: ">"
+      self assertBlock: [ge value: w] raisesHook: #greaterOrEqualFromNumber: for: ">="
+    ]
 
   // ── A missing hook raises, for every inlined receiver ────────────────────
   testLiteralReceiver =>
@@ -144,10 +131,7 @@ TestCase subclass: NumberComparisonArgTest
       le: [:w | self le: 1.5 with: w]
       gt: [:w | self gt: 1.5 with: w]
       ge: [:w | self typedFloatGe: 1.5 with: w]
-    self
-      assertBlock: [self typedFloatLt: 1.5 with: nil]
-      raisesHook: #lessThanFromNumber:
-      for: "<"
+    self assertBlock: [self typedFloatLt: 1.5 with: nil] raisesHook: #lessThanFromNumber: for: "<"
 
   testCharacterReceiver =>
     self
@@ -155,10 +139,7 @@ TestCase subclass: NumberComparisonArgTest
       le: [:w | self charLe: w]
       gt: [:w | self charGt: w]
       ge: [:w | self charGe: w]
-    self
-      assertBlock: [self typedCharGt: $a with: nil]
-      raisesHook: #greaterThanFromNumber:
-      for: ">"
+    self assertBlock: [self typedCharGt: $a with: nil] raisesHook: #greaterThanFromNumber: for: ">"
     self
       assertBlock: [self typedCharLe: $a with: #sym]
       raisesHook: #lessOrEqualFromNumber:
@@ -168,29 +149,16 @@ TestCase subclass: NumberComparisonArgTest
   /// `self` is a number at run time) and `Integer>>to:do:`'s comparisons all
   /// take the rule.
   testNumberMethodsRaise =>
-    self wrongs
-      do: [:w |
-        @expect type
-        self
-          assertBlock: [3 max: w]
-          raisesHook: #greaterThanFromNumber:
-          for: ">"
-        @expect type
-        self
-          assertBlock: [3 min: w]
-          raisesHook: #lessThanFromNumber:
-          for: "<"
-        @expect type
-        self
-          assertBlock: [3 between: w and: 5]
-          raisesHook: #greaterOrEqualFromNumber:
-          for: ">="
-        @expect type
-        self
-          assertBlock: [3 between: 1 and: w]
-          raisesHook: #lessOrEqualFromNumber:
-          for: "<="
-      ]
+    self wrongs do: [:w |
+      @expect type
+      self assertBlock: [3 max: w] raisesHook: #greaterThanFromNumber: for: ">"
+      @expect type
+      self assertBlock: [3 min: w] raisesHook: #lessThanFromNumber: for: "<"
+      @expect type
+      self assertBlock: [3 between: w and: 5] raisesHook: #greaterOrEqualFromNumber: for: ">="
+      @expect type
+      self assertBlock: [3 between: 1 and: w] raisesHook: #lessOrEqualFromNumber: for: "<="
+    ]
 
   /// BT-5732: both bounds are compared. A receiver below `min` used to
   /// short-circuit past a bad `max` and answer `false`.
@@ -321,31 +289,29 @@ TestCase subclass: NumberComparisonArgTest
   testCharacterPerformAgreesWithTheInlinedSend =>
     m := self money: 500
     rights := #[nil, #sym, "str", true, m, 3, 2.5, $a, $z, 500]
-    rights
-      do: [:x |
-        self assert: (self outcomeOf: [
-          self charPerformLt: x
-        ]) equals: (self outcomeOf: [self charLt: x])
-        self assert: (self outcomeOf: [
-          self charPerformLe: x
-        ]) equals: (self outcomeOf: [self charLe: x])
-        self assert: (self outcomeOf: [
-          self charPerformGt: x
-        ]) equals: (self outcomeOf: [self charGt: x])
-        self assert: (self outcomeOf: [
-          self charPerformGe: x
-        ]) equals: (self outcomeOf: [self charGe: x])
-      ]
+    rights do: [:x |
+      self
+        assert: (self outcomeOf: [self charPerformLt: x])
+        equals: (self outcomeOf: [self charLt: x])
+      self
+        assert: (self outcomeOf: [self charPerformLe: x])
+        equals: (self outcomeOf: [self charLe: x])
+      self
+        assert: (self outcomeOf: [self charPerformGt: x])
+        equals: (self outcomeOf: [self charGt: x])
+      self
+        assert: (self outcomeOf: [self charPerformGe: x])
+        equals: (self outcomeOf: [self charGe: x])
+    ]
 
   testPerformWithAWrongRightOperandRaises =>
-    self numericReceivers
-      do: [:r |
-        self
-          assertWrongsRaise: [:w | self performLt: r with: w]
-          le: [:w | self performLe: r with: w]
-          gt: [:w | self performGt: r with: w]
-          ge: [:w | self performGe: r with: w]
-      ]
+    self numericReceivers do: [:r |
+      self
+        assertWrongsRaise: [:w | self performLt: r with: w]
+        le: [:w | self performLe: r with: w]
+        gt: [:w | self performGt: r with: w]
+        ge: [:w | self performGe: r with: w]
+    ]
 
   testPerformLessOrEqualNilRaises =>
     self should: [self performLe: 3 with: nil] raise: #does_not_understand
@@ -372,32 +338,21 @@ TestCase subclass: NumberComparisonArgTest
   testPerformAgreesWithTheInlinedSend =>
     m := self money: 500
     rights := #[nil, #sym, "str", #(1, 2), true, (Widget new) withSize: 1, m, 3, 2.5, $a, 500]
-    pairs := #[#[[:a :x |
-      self performLt: a with: x
-    ], [:a :x |
-      self lt: a with: x
-    ]], #[[:a :x |
-      self performLe: a with: x
-    ], [:a :x |
-      self le: a with: x
-    ]], #[[:a :x |
-      self performGt: a with: x
-    ], [:a :x |
-      self gt: a with: x
-    ]], #[[:a :x | self performGe: a with: x], [:a :x | self ge: a with: x]]]
-    self numericReceivers
-      do: [:r |
-        pairs
-          do: [:pair |
-            rights
-              do: [:x |
-                self assert: (self outcomeOf: [
-                  (pair at: 1) value: r value: x
-                ]) equals: (self outcomeOf: [(pair at: 2) value: r value: x])
-              ]
-          ]
+    pairs := #[
+      #[[:a :x | self performLt: a with: x], [:a :x | self lt: a with: x]],
+      #[[:a :x | self performLe: a with: x], [:a :x | self le: a with: x]],
+      #[[:a :x | self performGt: a with: x], [:a :x | self gt: a with: x]],
+      #[[:a :x | self performGe: a with: x], [:a :x | self ge: a with: x]]
+    ]
+    self numericReceivers do: [:r |
+      pairs do: [:pair |
+        rights do: [:x |
+          self
+            assert: (self outcomeOf: [(pair at: 1) value: r value: x])
+            equals: (self outcomeOf: [(pair at: 2) value: r value: x])
+        ]
       ]
+    ]
 
   /// A send's result, or its error's kind and selector.
-  outcomeOf: aBlock =>
-    [aBlock value] on: Exception do: [:e | #[e kind, e selector]]
+  outcomeOf: aBlock => [aBlock value] on: Exception do: [:e | #[e kind, e selector]]

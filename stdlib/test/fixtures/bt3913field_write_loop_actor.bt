@@ -27,22 +27,20 @@ Actor subclass: Bt3913FieldWriteLoopActor
   run: m times: k =>
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
     j := 0
-    [j < k]
-      whileTrue: [
-        j := j + 1
-        self.n := self.n + 1
-        #(1, 2) do: [:z | acc := acc + m]
-      ]
+    [j < k] whileTrue: [
+      j := j + 1
+      self.n := self.n + 1
+      #(1, 2) do: [:z | acc := acc + m]
+    ]
     acc cents
 
   /// The same nest with the field write after the nested loop.
   runWriteAfter: m times: k =>
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
     j := 0
-    [j < k]
-      whileTrue: [
-        j := j + 1
-        #(1, 2) do: [:z | acc := acc + m]
-        self.n := self.n + 1
-      ]
+    [j < k] whileTrue: [
+      j := j + 1
+      #(1, 2) do: [:z | acc := acc + m]
+      self.n := self.n + 1
+    ]
     acc cents

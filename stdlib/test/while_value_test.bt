@@ -11,11 +11,10 @@ TestCase subclass: WhileValueTest
   testWhileTrueBodyMutationVisibleToCondition =>
     counter := 3
     steps := 0
-    [counter > 0]
-      whileTrue: [
-        counter := counter - 1
-        steps := steps + 1
-      ]
+    [counter > 0] whileTrue: [
+      counter := counter - 1
+      steps := steps + 1
+    ]
     self assert: steps equals: 3
     self assert: counter equals: 0
 
@@ -23,11 +22,10 @@ TestCase subclass: WhileValueTest
   testWhileTrueAccumulation =>
     i := 1
     sum := 0
-    [i <= 5]
-      whileTrue: [
-        sum := sum + i
-        i := i + 1
-      ]
+    [i <= 5] whileTrue: [
+      sum := sum + i
+      i := i + 1
+    ]
     self assert: sum equals: 15
     self assert: i equals: 6
 

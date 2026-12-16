@@ -40,27 +40,22 @@ TestCase subclass: ResultTest
     r := Result ok: 42
     self assert: r value equals: 42
 
-  testValueOnErrorResultRaises =>
-    self should: [(Result error: #x) value] raise: #signal
+  testValueOnErrorResultRaises => self should: [(Result error: #x) value] raise: #signal
 
   testErrorOnErrorResult =>
     r := Result error: #not_found
     self assert: r error equals: #not_found
 
-  testErrorOnOkResultRaises =>
-    self should: [(Result ok: 42) error] raise: #signal
+  testErrorOnOkResultRaises => self should: [(Result ok: 42) error] raise: #signal
 
   // =========================================================================
   // SAFE EXTRACTORS
   // =========================================================================
-  testValueOrOnOkReturnsValue =>
-    self assert: ((Result ok: 42) valueOr: 0) equals: 42
+  testValueOrOnOkReturnsValue => self assert: ((Result ok: 42) valueOr: 0) equals: 42
 
-  testValueOrOnErrorReturnsDefault =>
-    self assert: ((Result error: #x) valueOr: 0) equals: 0
+  testValueOrOnErrorReturnsDefault => self assert: ((Result error: #x) valueOr: 0) equals: 0
 
-  testValueOrDoOnOkReturnsValue =>
-    self assert: ((Result ok: 42) valueOrDo: [:e | -1]) equals: 42
+  testValueOrDoOnOkReturnsValue => self assert: ((Result ok: 42) valueOrDo: [:e | -1]) equals: 42
 
   testValueOrDoOnErrorEvaluatesBlock =>
     self assert: ((Result error: #x) valueOrDo: [:e | -1]) equals: -1
@@ -74,8 +69,7 @@ TestCase subclass: ResultTest
   // =========================================================================
   testUnwrapOnOkReturnsValue => self assert: (Result ok: 99) unwrap equals: 99
 
-  testUnwrapOnErrorWithRawSymbolRaises =>
-    self should: [(Result error: #oops) unwrap] raise: #signal
+  testUnwrapOnErrorWithRawSymbolRaises => self should: [(Result error: #oops) unwrap] raise: #signal
 
   testUnwrapOnErrorWithExceptionReRaises =>
     // Result tryDo: captures an exception — unwrap re-raises it
@@ -182,9 +176,7 @@ TestCase subclass: ResultTest
     self assert: result equals: "hello!"
 
   testIfOkIfErrorPassesReasonToErrorBlock =>
-    result := (Result error: #my_err) ifOk: [:v |
-      "ok"
-    ] ifError: [:e | e printString]
+    result := (Result error: #my_err) ifOk: [:v | "ok"] ifError: [:e | e printString]
     self assert: result equals: "#my_err"
 
   // =========================================================================
@@ -232,20 +224,16 @@ TestCase subclass: ResultTest
     r := Result fromTuple: {#ok, "hello"}
     self assert: r value equals: "hello"
 
-  testFromTupleInvalidTupleRaises =>
-    self should: [Result fromTuple: {1, 2, 3}] raise: #type_error
+  testFromTupleInvalidTupleRaises => self should: [Result fromTuple: {1, 2, 3}] raise: #type_error
 
   // =========================================================================
   // printString
   // =========================================================================
   testUnwrapOfPlainErrorRecordsReason =>
     // BT-3970: unwrap of a non-exception error records that value as reason
-    self assert: ([
-      (Result error: #closed) unwrap
-    ] on: Error do: [:e | e reason]) equals: #closed
+    self assert: ([(Result error: #closed) unwrap] on: Error do: [:e | e reason]) equals: #closed
 
-  testPrintStringOk =>
-    self assert: (Result ok: 42) printString equals: "Result ok: 42"
+  testPrintStringOk => self assert: (Result ok: 42) printString equals: "Result ok: 42"
 
   testPrintStringError =>
     self assert: (Result error: #not_found) printString equals: "Result error: #not_found"

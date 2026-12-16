@@ -11,9 +11,9 @@ Server subclass: StopWithServer
   state: handled = 0
 
   handleInfo: msg =>
-    msg == #close ifTrue: [
-      self stopWith: {#shutdown, #peer_closed}
-    ] ifFalse: [self.handled := self.handled + 1]
+    msg == #close
+      ifTrue: [self stopWith: {#shutdown, #peer_closed}]
+      ifFalse: [self.handled := self.handled + 1]
 
   stopSelfWith: reason =>
     self stopWith: reason
@@ -39,8 +39,7 @@ Server subclass: StopWithServer
   handled => self.handled
 
   terminate: reason =>
-    self.tableName isNil
-      ifFalse: [
-        table := Ets named: self.tableName
-        table at: #called put: true; at: #reason put: reason
-      ]
+    self.tableName isNil ifFalse: [
+      table := Ets named: self.tableName
+      table at: #called put: true; at: #reason put: reason
+    ]

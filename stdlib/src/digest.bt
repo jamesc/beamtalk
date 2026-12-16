@@ -61,8 +61,7 @@ sealed typed Object subclass: Digest native: beamtalk_digest
   /// ```beamtalk
   /// (Digest hmacSha256: "message" key: "secret") size   // => 32
   /// ```
-  class hmacSha256: input :: Binary key: key :: Binary -> Binary =>
-    self delegate
+  class hmacSha256: input :: Binary key: key :: Binary -> Binary => self delegate
 
   /// HMAC-SHA512 message authentication code of `input` using `key`.
   ///
@@ -70,5 +69,4 @@ sealed typed Object subclass: Digest native: beamtalk_digest
   /// ```beamtalk
   /// (Digest hmacSha512: "message" key: "secret") size   // => 64
   /// ```
-  class hmacSha512: input :: Binary key: key :: Binary -> Binary =>
-    self delegate
+  class hmacSha512: input :: Binary key: key :: Binary -> Binary => self delegate

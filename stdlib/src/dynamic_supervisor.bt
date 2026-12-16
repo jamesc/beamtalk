@@ -57,7 +57,8 @@ abstract Object subclass: DynamicSupervisor(C)
   /// (ADR 0161 D2), so the FFI's `Object` is suppressed here.
   @expect type
   class supervisionSpec -> SupervisionSpec =>
-    (SupervisionSpec new withActorClass: ((Erlang beamtalk_supervisor) classObject: self)) withRestart: self supervisionPolicy
+    (SupervisionSpec new withActorClass: ((Erlang beamtalk_supervisor) classObject: self))
+      withRestart: self supervisionPolicy
 
   // === Class-side lifecycle ===
   //
@@ -72,8 +73,7 @@ abstract Object subclass: DynamicSupervisor(C)
   /// `unwrap` for boot-style "crash on failure" call sites, or
   /// `ifOk:ifError:` / `andThen:` for recoverable starts. Failures surface
   /// as `Result error: #beamtalk_error{kind = supervisor_start_failed}`.
-  class sealed supervise -> Result(Self, Error) =>
-    (Erlang beamtalk_supervisor) startLink: self
+  class sealed supervise -> Result(Self, Error) => (Erlang beamtalk_supervisor) startLink: self
 
   /// Start a new, anonymous pool with `nil` args. Raises
   /// `#supervisor_start_failed` when the start fails.
@@ -99,10 +99,7 @@ abstract Object subclass: DynamicSupervisor(C)
 
   /// Start a new pool with start args, registered under `name`.
   class sealed spawnWith: args :: Object as: name :: Symbol -> Result(Self, Error) =>
-    (Erlang beamtalk_supervisor)
-      doSpawnWith: self
-      args: args
-      withName: name
+    (Erlang beamtalk_supervisor) doSpawnWith: self args: args withName: name
 
   /// Look up a running pool registered under `name`: `#name_not_registered`,
   /// `#wrong_class` or `#type_error` on failure, as `Actor named:`.
@@ -255,8 +252,7 @@ abstract Object subclass: DynamicSupervisor(C)
   /// `Result error: #beamtalk_error{kind = child_start_failed}`, or
   /// `#beamtalk_error{kind = max_children}` when the pool is at its
   /// `maxChildren` limit.
-  startChild -> Result(C, Error) =>
-    (Erlang beamtalk_supervisor) startChild: self
+  startChild -> Result(C, Error) => (Erlang beamtalk_supervisor) startChild: self
 
   /// Start a new child with the given initialization args.
   ///
@@ -331,10 +327,7 @@ abstract Object subclass: DynamicSupervisor(C)
   /// (Monitor named: #dbCheck) unwrap == m   // => true
   /// ```
   startChild: args :: Object name: aName :: Symbol -> Result(C, Error) =>
-    (Erlang beamtalk_supervisor)
-      startChild: self
-      with: args
-      name: aName
+    (Erlang beamtalk_supervisor) startChild: self with: args name: aName
 
   /// Terminate the given child process.
   ///
@@ -407,8 +400,7 @@ abstract Object subclass: DynamicSupervisor(C)
 
   /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped `stop/1`
   /// call. Keeps `stop` pure Beamtalk.
-  internal stopResult -> Result(Nil, Error) =>
-    (Erlang beamtalk_supervisor) stop: self
+  internal stopResult -> Result(Nil, Error) => (Erlang beamtalk_supervisor) stop: self
 
   /// Stop this pool and all its children, waiting up to `ms` milliseconds
   /// (or `#infinity`) for the shutdown to finish (`gen_server:stop/3`).

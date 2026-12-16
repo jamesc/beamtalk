@@ -17,11 +17,10 @@ TestCase subclass: NativeActorSupervisedTest
   // `supervise` starts a class-named singleton: stop it even when a test
   // failed before its own `stop`.
   tearDown =>
-    #(Bt4577NativeSup, Bt4577NativeNamedSup, Bt4577NativePool)
-      do: [:cls |
-        sup := cls current
-        sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
-      ]
+    #(Bt4577NativeSup, Bt4577NativeNamedSup, Bt4577NativePool) do: [:cls |
+      sup := cls current
+      sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
+    ]
 
   testAnonymousNativeChildStartsAndAnswers =>
     sup := Bt4577NativeSup supervise unwrap
@@ -63,16 +62,14 @@ TestCase subclass: NativeActorSupervisedTest
   // Poll until `sup` runs a live Bt4577NativeCounter other than `before`.
   restartedChildOf: sup replacing: before =>
     found := nil
-    50
-      timesRepeat: [
-        found isNil
-          ifTrue: [
-            c := (sup which: Bt4577NativeCounter) unwrap
-            (c notNil and: [
-              c =/= before and: [c isAlive]
-            ]) ifTrue: [found := c] ifFalse: [Timer sleep: 20]
-          ]
+    50 timesRepeat: [
+      found isNil ifTrue: [
+        c := (sup which: Bt4577NativeCounter) unwrap
+        (c notNil and: [c =/= before and: [c isAlive]])
+          ifTrue: [found := c]
+          ifFalse: [Timer sleep: 20]
       ]
+    ]
     self deny: found isNil
     found
 
@@ -85,9 +82,7 @@ TestCase subclass: NativeActorSupervisedTest
     pool stop
 
   testNativeSpawnAsRegistersName =>
-    c := (Bt4577NativeCounter spawnWith: #{
-      #initial => 3
-    } as: #bt4577_spawn_as) unwrap
+    c := (Bt4577NativeCounter spawnWith: #{#initial => 3} as: #bt4577_spawn_as) unwrap
     [
       self assert: c getValue equals: 3
       again := Bt4577NativeCounter spawnAs: #bt4577_spawn_as

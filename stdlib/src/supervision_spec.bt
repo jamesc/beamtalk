@@ -25,7 +25,8 @@ type ShutdownTimeout = Integer | #infinity | #brutalKill
 ///
 /// The auto-generated API (from `field:` declarations) includes:
 /// - Getters: `id`, `actorClass`, `restart`, `args`, `shutdown`, `classMethod`, `name`, `scope`
-/// - Single-field fluent: `withId:`, `withActorClass:`, `withRestart:`, `withArgs:`, `withShutdown:`, `withClassMethod:`, `withName:`, `withScope:`
+/// - Single-field fluent: `withId:`, `withActorClass:`, `withRestart:`, `withArgs:`,
+///   `withShutdown:`, `withClassMethod:`, `withName:`, `withScope:`
 /// - Keyword constructor: `id:actorClass:restart:args:shutdown:classMethod:name:scope:`
 ///
 /// See ADR 0059 for the full design.
@@ -144,7 +145,9 @@ typed Value subclass: SupervisionSpec
     (self withId: anId) withArgs: someArgs
 
   /// Return a new spec with id, restart, and args all overridden.
-  withId: anId :: Symbol | Integer withRestart: policy :: RestartStrategy withArgs: someArgs :: Object -> SupervisionSpec =>
+  withId: anId :: Symbol | Integer
+    withRestart: policy :: RestartStrategy
+    withArgs: someArgs :: Object -> SupervisionSpec =>
     ((self withId: anId) withRestart: policy) withArgs: someArgs
 
   /// Return a new spec with name and restart overridden.
@@ -156,7 +159,9 @@ typed Value subclass: SupervisionSpec
     (self withName: aName) withArgs: someArgs
 
   /// Return a new spec with name, restart, and args all overridden.
-  withName: aName :: Symbol withRestart: policy :: RestartStrategy withArgs: someArgs :: Object -> SupervisionSpec =>
+  withName: aName :: Symbol
+    withRestart: policy :: RestartStrategy
+    withArgs: someArgs :: Object -> SupervisionSpec =>
     ((self withName: aName) withRestart: policy) withArgs: someArgs
 
   /// Return a new spec with name and cluster scope overridden (ADR 0126 §4,
@@ -179,15 +184,9 @@ typed Value subclass: SupervisionSpec
   ///   // => "SupervisionSpec(Counter, id: primary, restart: permanent)"
   /// ```
   printString -> String =>
-    cls := self actorClass isNil ifTrue: [
-      "nil"
-    ] ifFalse: [self actorClass name asString]
-    idPart := self id isNil ifTrue: [
-      ""
-    ] ifFalse: [", id: " ++ self id displayString]
-    namePart := self name isNil ifTrue: [
-      ""
-    ] ifFalse: [", name: " ++ self name displayString]
+    cls := self actorClass isNil ifTrue: ["nil"] ifFalse: [self actorClass name asString]
+    idPart := self id isNil ifTrue: [""] ifFalse: [", id: " ++ self id displayString]
+    namePart := self name isNil ifTrue: [""] ifFalse: [", name: " ++ self name displayString]
     "SupervisionSpec("
       ++ cls
       ++ idPart
@@ -218,62 +217,49 @@ typed Value subclass: SupervisionSpec
     childId := self id isNil ifTrue: [self actorClass name] ifFalse: [self id]
     // Validate: name and classMethod cannot both be set — the two startFn modes are
     // mutually exclusive for now. Named classMethod starts are a future extension.
-    (self name isNil not and: [self classMethod isNil not])
-      ifTrue: [
-        self error: "SupervisionSpec>>childSpec: name and classMethod cannot both be set"
-      ]
+    (self name isNil not and: [self classMethod isNil not]) ifTrue: [
+      self error: "SupervisionSpec>>childSpec: name and classMethod cannot both be set"
+    ]
     // Validate: scope must be #local or #global (ADR 0126 §4, Phase 5).
-    (self scope =:= #local or: [self scope =:= #global])
-      ifFalse: [
-        Exception
-          signalKind: #type_error
-          class: #SupervisionSpec
-          selector: #childSpec
-          hint: "scope must be #local or #global"
-      ]
+    (self scope =:= #local or: [self scope =:= #global]) ifFalse: [
+      Exception
+        signalKind: #type_error
+        class: #SupervisionSpec
+        selector: #childSpec
+        hint: "scope must be #local or #global"
+    ]
     isGlobalScope := self scope =:= #global
     startFn := self classMethod isNil
       ifTrue: [
         self name isNil
           ifTrue: [self args isNil ifTrue: [#spawn] ifFalse: [#spawnWith:]]
           ifFalse: [
-            isGlobalScope ifTrue: [
-              self args isNil ifTrue: [
-                #spawnAs:scope:
-              ] ifFalse: [#spawnWith:as:scope:]
-            ] ifFalse: [
-              self args isNil ifTrue: [#spawnAs:] ifFalse: [#spawnWith:as:]
-            ]
+            isGlobalScope
+              ifTrue: [self args isNil ifTrue: [#spawnAs:scope:] ifFalse: [#spawnWith:as:scope:]]
+              ifFalse: [self args isNil ifTrue: [#spawnAs:] ifFalse: [#spawnWith:as:]]
           ]
       ]
       ifFalse: [#classMethod]
     // Validate: when classMethod is set, args must be nil or a List — not a Dictionary
-    (self classMethod isNil not and: [
-      self args isNil not and: [self args isKindOf: Dictionary]
-    ])
+    (self classMethod isNil not and: [self args isNil not and: [self args isKindOf: Dictionary]])
       ifTrue: [
-        self error: "SupervisionSpec>>childSpec: when classMethod is set, args must be a List #(...), not a Dictionary"
+        self
+          error: "SupervisionSpec>>childSpec: when classMethod is set, args must be a List #(...), not a Dictionary"
       ]
     startArgs := self classMethod isNil
       ifTrue: [
-        self name isNil ifTrue: [
-          self args isNil ifTrue: [#()] ifFalse: [#(self args)]
-        ] ifFalse: [
-          self args isNil ifTrue: [
-            #(self name)
-          ] ifFalse: [#(self args, self name)]
-        ]
+        self name isNil
+          ifTrue: [self args isNil ifTrue: [#()] ifFalse: [#(self args)]]
+          ifFalse: [self args isNil ifTrue: [#(self name)] ifFalse: [#(self args, self name)]]
       ]
       ifFalse: [
         effectiveArgs := self args isNil ifTrue: [#()] ifFalse: [self args]
         #(self classMethod, effectiveArgs)
       ]
-    shutdown := self shutdown isNil ifTrue: [
-      self actorClass isSupervisor ifTrue: [#infinity] ifFalse: [5000]
-    ] ifFalse: [self shutdown]
-    childType := self actorClass isSupervisor ifTrue: [
-      #supervisor
-    ] ifFalse: [#worker]
+    shutdown := self shutdown isNil
+      ifTrue: [self actorClass isSupervisor ifTrue: [#infinity] ifFalse: [5000]]
+      ifFalse: [self shutdown]
+    childType := self actorClass isSupervisor ifTrue: [#supervisor] ifFalse: [#worker]
     #{
       #id => childId,
       #start => #[self actorClass, startFn, startArgs],

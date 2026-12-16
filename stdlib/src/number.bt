@@ -55,10 +55,7 @@ abstract typed Value subclass: Number
     cond
       ifTrue: [
         block value: self
-        (self + step)
-          runToBy: end
-          step: step
-          do: block
+        (self + step) runToBy: end step: step do: block
       ]
       ifFalse: [nil]
 
@@ -137,8 +134,7 @@ abstract typed Value subclass: Number
   /// ```
   /// Return type is `Number` because `other` may be any numeric type;
   /// if `other` is the smaller value, the result carries its runtime type.
-  min: other :: Number -> Number =>
-    (self < other) ifTrue: [self] ifFalse: [other]
+  min: other :: Number -> Number => (self < other) ifTrue: [self] ifFalse: [other]
 
   /// Return the larger of the receiver and `other`.
   ///
@@ -150,8 +146,7 @@ abstract typed Value subclass: Number
   /// ```
   /// Return type is `Number` because `other` may be any numeric type;
   /// if `other` is the larger value, the result carries its runtime type.
-  max: other :: Number -> Number =>
-    (self > other) ifTrue: [self] ifFalse: [other]
+  max: other :: Number -> Number => (self > other) ifTrue: [self] ifFalse: [other]
 
   // === Convenience ===
 

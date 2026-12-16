@@ -20,20 +20,18 @@ Object subclass: ResultTryDoTier2Fixture
 
   class tier2Ok =>
     t := 0
-    r := Result
-      tryDo: [
-        t := t + 1
-        7
-      ]
+    r := Result tryDo: [
+      t := t + 1
+      7
+    ]
     #[r isOk, r value]
 
   class tier2OkLocal =>
     t := 0
-    Result
-      tryDo: [
-        t := t + 1
-        7
-      ]
+    Result tryDo: [
+      t := t + 1
+      7
+    ]
     t
 
   // --- raising path --------------------------------------------------------
@@ -43,50 +41,45 @@ Object subclass: ResultTryDoTier2Fixture
 
   class tier2Raise =>
     t := 0
-    r := Result
-      tryDo: [
-        t := t + 1
-        Error signal: "boom"
-      ]
+    r := Result tryDo: [
+      t := t + 1
+      Error signal: "boom"
+    ]
     #[r isError, r error class, r error message]
 
   class tier2RaiseLocal =>
     t := 0
-    Result
-      tryDo: [
-        t := t + 1
-        Error signal: "boom"
-      ]
+    Result tryDo: [
+      t := t + 1
+      Error signal: "boom"
+    ]
     t
 
   // --- local write kept across a prior success, discarded by a later raise ---
   class tier2Sequence =>
     t := 0
     Result tryDo: [t := t + 1]
-    Result
-      tryDo: [
-        t := t + 100
-        Error signal: "boom"
-      ]
+    Result tryDo: [
+      t := t + 100
+      Error signal: "boom"
+    ]
     Result tryDo: [t := t + 10]
     t
 
   // --- `^` is control flow, not an error: it leaves tryDo: untouched ---------
   class tier2NonLocalReturn =>
     t := 0
-    Result
-      tryDo: [
-        t := t + 1
-        ^t + 41
-      ]
+    Result tryDo: [
+      t := t + 1
+      ^t + 41
+    ]
     -1
 
   // --- a Dictionary lookup producer nested in the block (BT-3798) -------------
   class tier2Lookup =>
     t := 0
-    Result
-      tryDo: [
-        (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := t + 1]
-        7
-      ]
+    Result tryDo: [
+      (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := t + 1]
+      7
+    ]
     t

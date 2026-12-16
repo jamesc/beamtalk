@@ -26,10 +26,7 @@ TestCase subclass: WritingFoldDnuOverrideTest
 
   writingToByDo: r =>
     n := 0
-    r
-      to: 3
-      by: 1
-      do: [:i | n := n + i]
+    r to: 3 by: 1 do: [:i | n := n + i]
     n
 
   testPureSendReachesOverride =>
@@ -37,29 +34,19 @@ TestCase subclass: WritingFoldDnuOverrideTest
     self assert: (Bt5236DnuProxy spawn to: 3 do: [:i | i]) equals: #forwarded
 
   testWritingCollectRefuses =>
-    self should: [
-      self writingCollect: Bt5236DnuProxy spawn
-    ] raise: #stateful_block_dispatch
+    self should: [self writingCollect: Bt5236DnuProxy spawn] raise: #stateful_block_dispatch
 
   testWritingInjectRefuses =>
-    self should: [
-      self writingInject: Bt5236DnuProxy spawn
-    ] raise: #stateful_block_dispatch
+    self should: [self writingInject: Bt5236DnuProxy spawn] raise: #stateful_block_dispatch
 
   testWritingToDoRefuses =>
-    self should: [
-      self writingToDo: Bt5236DnuProxy spawn
-    ] raise: #stateful_block_dispatch
+    self should: [self writingToDo: Bt5236DnuProxy spawn] raise: #stateful_block_dispatch
 
   testWritingToByDoRefuses =>
-    self should: [
-      self writingToByDo: Bt5236DnuProxy spawn
-    ] raise: #stateful_block_dispatch
+    self should: [self writingToByDo: Bt5236DnuProxy spawn] raise: #stateful_block_dispatch
 
   testSubclassOfProxyInheritsOverride =>
-    self should: [
-      self writingCollect: Bt5236DnuProxySub spawn
-    ] raise: #stateful_block_dispatch
+    self should: [self writingCollect: Bt5236DnuProxySub spawn] raise: #stateful_block_dispatch
 
   testNoOverrideStillDoesNotUnderstand =>
     self should: [self writingCollect: #sym] raise: #does_not_understand
@@ -73,12 +60,7 @@ TestCase subclass: WritingFoldDnuOverrideTest
     // the class's source path against the filesystem, so asking it of every
     // loaded class (hundreds in a full BUnit run) blew the 30 s test timeout on
     // a loaded macOS runner. Only the few definers need the `sourceFile` check.
-    definers := Object allSubclasses
-      select: [:c |
-        ((c includesSelector: #to:do:) or: [
-          c includesSelector: #to:by:do:
-        ]) and: [c sourceFile isNil]
-      ]
-    self assert: (definers reject: [:c |
-      c == Integer or: [c inheritsFrom: Integer]
-    ]) isEmpty
+    definers := Object allSubclasses select: [:c |
+      ((c includesSelector: #to:do:) or: [c includesSelector: #to:by:do:]) and: [c sourceFile isNil]
+    ]
+    self assert: (definers reject: [:c | c == Integer or: [c inheritsFrom: Integer]]) isEmpty

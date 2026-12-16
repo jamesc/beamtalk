@@ -69,10 +69,7 @@ TestCase subclass: SupervisionSpecValueTest
 
   testWithIdWithRestartWithArgs =>
     args := #{#role => #replica}
-    spec := SupervisionSpec new
-      withId: #replica
-      withRestart: #transient
-      withArgs: args
+    spec := SupervisionSpec new withId: #replica withRestart: #transient withArgs: args
     self assert: spec id equals: #replica
     self assert: spec restart equals: #transient
     self assert: spec args equals: args
@@ -122,17 +119,13 @@ TestCase subclass: SupervisionSpecValueTest
     self should: [spec childSpec] raise: #user_error
 
   // === Actor supervision defaults ===
-  testActorSupervisionPolicyDefault =>
-    self assert: Counter supervisionPolicy equals: #temporary
+  testActorSupervisionPolicyDefault => self assert: Counter supervisionPolicy equals: #temporary
 
-  testActorIsSupervisorDefault =>
-    self assert: Counter isSupervisor equals: false
+  testActorIsSupervisorDefault => self assert: Counter isSupervisor equals: false
 
-  testSupervisorIsSupervisor =>
-    self assert: Supervisor isSupervisor equals: true
+  testSupervisorIsSupervisor => self assert: Supervisor isSupervisor equals: true
 
-  testDynamicSupervisorIsSupervisor =>
-    self assert: DynamicSupervisor isSupervisor equals: true
+  testDynamicSupervisorIsSupervisor => self assert: DynamicSupervisor isSupervisor equals: true
 
   testActorSupervisionSpec =>
     spec := Counter supervisionSpec
@@ -192,10 +185,7 @@ TestCase subclass: SupervisionSpecValueTest
 
   testWithNameWithRestartWithArgs =>
     args := #{#role => #replica}
-    spec := SupervisionSpec new
-      withName: #replica
-      withRestart: #transient
-      withArgs: args
+    spec := SupervisionSpec new withName: #replica withRestart: #transient withArgs: args
     self assert: spec name equals: #replica
     self assert: spec restart equals: #transient
     self assert: spec args equals: args

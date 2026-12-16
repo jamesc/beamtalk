@@ -19,8 +19,7 @@ TestCase subclass: BeamtalkFacadeTest
     self assert: (Beamtalk classNamed: name) equals: Integer
     self assert: (Beamtalk classNamed: "NoSuchClassAnywhere") isNil
 
-  testClassNamedUnknownIsNil =>
-    self assert: (Beamtalk classNamed: #NoSuchClassAnywhere) isNil
+  testClassNamedUnknownIsNil => self assert: (Beamtalk classNamed: #NoSuchClassAnywhere) isNil
 
   testAllClassesIncludesIntegerAndBeamtalk =>
     classes := Beamtalk allClasses
@@ -31,14 +30,12 @@ TestCase subclass: BeamtalkFacadeTest
     self assert: (Beamtalk version isKindOf: String)
     self assert: Beamtalk version isEmpty not
 
-  testHelpMentionsClassName =>
-    self assert: ((Beamtalk help: Integer) includesSubstring: "Integer")
+  testHelpMentionsClassName => self assert: ((Beamtalk help: Integer) includesSubstring: "Integer")
 
   testHelpSelectorReturnsString =>
     self assert: ((Beamtalk help: Integer selector: #'+') isKindOf: String)
 
-  testErlangHelpReturnsString =>
-    self assert: ((Beamtalk erlangHelp: "lists") isKindOf: String)
+  testErlangHelpReturnsString => self assert: ((Beamtalk erlangHelp: "lists") isKindOf: String)
 
   testInheritsFromObject => self assert: (Beamtalk inheritsFrom: Object)
 

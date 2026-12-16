@@ -8,6 +8,8 @@ Actor subclass: Bt5729GlobalNamedPoolCounter
   state: value = 0
 
   class supervisionSpec -> SupervisionSpec =>
-    ((SupervisionSpec new withActorClass: self) withRestart: self supervisionPolicy) withName: #bt5729GlobalPoolChild scope: #global
+    ((SupervisionSpec new withActorClass: self) withRestart: self supervisionPolicy)
+      withName: #bt5729GlobalPoolChild
+      scope: #global
 
   getValue => self.value

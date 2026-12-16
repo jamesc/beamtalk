@@ -15,8 +15,7 @@ Value subclass: HtmlElement
   class tag: t => self new: #{#tag => t}
 
   /// Return a new element with the given attribute added.
-  attribute: key value: val =>
-    self withAttributes: (self.attributes at: key put: val)
+  attribute: key value: val => self withAttributes: (self.attributes at: key put: val)
 
   /// Return a new element with the text content replaced.
   text: t => self withContent: t
@@ -24,7 +23,5 @@ Value subclass: HtmlElement
   /// Render to an HTML string.
   render =>
     attrs := self.attributes
-    attrStr := attrs keys inject: "" into: [:acc :k |
-      acc ++ " {k}=""{attrs at: k}"""
-    ]
+    attrStr := attrs keys inject: "" into: [:acc :k | acc ++ " {k}=""{attrs at: k}"""]
     "<{self.tag}{attrStr}>{self.content}</{self.tag}>"

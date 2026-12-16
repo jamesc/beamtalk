@@ -15,388 +15,337 @@ Object subclass: MutationMatrixClass
 
   class takeWhileLocalMutation: items tally: tally =>
     n := 0
-    items
-      takeWhile: [:x |
-        n := n + 1
-        tally bump
-        x < 10
-      ]
+    items takeWhile: [:x |
+      n := n + 1
+      tally bump
+      x < 10
+    ]
     n
 
   class takeWhileLocalMutationResult: items tally: tally =>
     n := 0
-    items
-      takeWhile: [:x |
-        n := n + 1
-        tally bump
-        x < 10
-      ]
+    items takeWhile: [:x |
+      n := n + 1
+      tally bump
+      x < 10
+    ]
 
   class dropWhileLocalMutation: items tally: tally =>
     n := 0
-    items
-      dropWhile: [:x |
-        n := n + 1
-        tally bump
-        x < 10
-      ]
+    items dropWhile: [:x |
+      n := n + 1
+      tally bump
+      x < 10
+    ]
     n
 
   class dropWhileLocalMutationResult: items tally: tally =>
     n := 0
-    items
-      dropWhile: [:x |
-        n := n + 1
-        tally bump
-        x < 10
-      ]
+    items dropWhile: [:x |
+      n := n + 1
+      tally bump
+      x < 10
+    ]
 
   class partitionLocalMutation: items tally: tally =>
     n := 0
-    items
-      partition: [:x |
-        n := n + 1
-        tally bump
-        x > 0
-      ]
+    items partition: [:x |
+      n := n + 1
+      tally bump
+      x > 0
+    ]
     n
 
   class partitionLocalMutationResult: items tally: tally =>
     n := 0
-    items
-      partition: [:x |
-        n := n + 1
-        tally bump
-        x > 0
-      ]
+    items partition: [:x |
+      n := n + 1
+      tally bump
+      x > 0
+    ]
 
   class flatMapLocalMutation: items tally: tally =>
     n := 0
-    items
-      flatMap: [:x |
-        n := n + 1
-        tally bump
-        #(x, x)
-      ]
+    items flatMap: [:x |
+      n := n + 1
+      tally bump
+      #(x, x)
+    ]
     n
 
   class flatMapLocalMutationResult: items tally: tally =>
     n := 0
-    items
-      flatMap: [:x |
-        n := n + 1
-        tally bump
-        #(x, x)
-      ]
+    items flatMap: [:x |
+      n := n + 1
+      tally bump
+      #(x, x)
+    ]
 
   // BT-6020: the same ops inside a conditional arm (ifTrue:, ifFalse:,
   // ifTrue:ifFalse:, ifNil:, ifNotNil:). `<op>In<Arm>:flag:tally:` answers the outer local's final value.
   class takeWhileInIfTrue: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifTrue: [
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class takeWhileInIfFalse: items flag: f tally: tally =>
     n := 0
-    f
-      ifFalse: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifFalse: [
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class takeWhileInIfElse: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
       ifFalse: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
     n
 
   class takeWhileInIfNil: items flag: f tally: tally =>
     n := 0
-    f
-      ifNil: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifNil: [
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class takeWhileInIfNotNil: items flag: f tally: tally =>
     n := 0
-    f
-      ifNotNil: [:v |
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifNotNil: [:v |
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class dropWhileInIfTrue: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifTrue: [
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class dropWhileInIfFalse: items flag: f tally: tally =>
     n := 0
-    f
-      ifFalse: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifFalse: [
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class dropWhileInIfElse: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+        items dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
       ifFalse: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+        items dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
     n
 
   class dropWhileInIfNil: items flag: f tally: tally =>
     n := 0
-    f
-      ifNil: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifNil: [
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class dropWhileInIfNotNil: items flag: f tally: tally =>
     n := 0
-    f
-      ifNotNil: [:v |
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifNotNil: [:v |
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class partitionInIfTrue: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+    f ifTrue: [
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
       ]
+    ]
     n
 
   class partitionInIfFalse: items flag: f tally: tally =>
     n := 0
-    f
-      ifFalse: [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+    f ifFalse: [
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
       ]
+    ]
     n
 
   class partitionInIfElse: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+        items partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
       ]
       ifFalse: [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+        items partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
       ]
     n
 
   class partitionInIfNil: items flag: f tally: tally =>
     n := 0
-    f
-      ifNil: [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+    f ifNil: [
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
       ]
+    ]
     n
 
   class partitionInIfNotNil: items flag: f tally: tally =>
     n := 0
-    f
-      ifNotNil: [:v |
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+    f ifNotNil: [:v |
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
       ]
+    ]
     n
 
   class flatMapInIfTrue: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+    f ifTrue: [
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
       ]
+    ]
     n
 
   class flatMapInIfFalse: items flag: f tally: tally =>
     n := 0
-    f
-      ifFalse: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+    f ifFalse: [
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
       ]
+    ]
     n
 
   class flatMapInIfElse: items flag: f tally: tally =>
     n := 0
     f
       ifTrue: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+        items flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
       ]
       ifFalse: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+        items flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
       ]
     n
 
   class flatMapInIfNil: items flag: f tally: tally =>
     n := 0
-    f
-      ifNil: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+    f ifNil: [
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
       ]
+    ]
     n
 
   class flatMapInIfNotNil: items flag: f tally: tally =>
     n := 0
-    f
-      ifNotNil: [:v |
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+    f ifNotNil: [:v |
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
       ]
+    ]
     n
 
   class takeWhileInNestedIfs: items flag: f inner: g tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        g
-          ifTrue: [
-            items
-              takeWhile: [:x |
-                n := n + 1
-                tally bump
-                x < 10
-              ]
-          ]
+    f ifTrue: [
+      g ifTrue: [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
+    ]
     n
 
   // BT-6020: the list op is the arm's last statement and the conditional is the
@@ -404,276 +353,236 @@ Object subclass: MutationMatrixClass
   // is not taken), never the fold's internal tuple.
   class takeWhileResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifTrue: [
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
 
   class dropWhileResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    f ifTrue: [
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
 
   class flatMapResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+    f ifTrue: [
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
       ]
+    ]
 
   class partitionResultInIfTrue: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+    f ifTrue: [
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
       ]
+    ]
 
   // BT-6022: the same ops inside `on:do:` (statement, and in an `ifTrue:` arm) and
   // `Result tryDo:`. Each answers the outer local's final value.
   class takeWhileInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        takeWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
     ] on: Error do: [:e | nil]
     n
 
   class takeWhileInIfTrueOnDo: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        [
-          items
-            takeWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
-        ] on: Error do: [:e | nil]
-      ]
+    f ifTrue: [
+      [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+      ] on: Error do: [:e | nil]
+    ]
     n
 
   class takeWhileInTryDo: items tally: tally =>
     n := 0
-    Result
-      tryDo: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    Result tryDo: [
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class takeWhileInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        Result
-          tryDo: [
-            items
-              takeWhile: [:x |
-                n := n + 1
-                tally bump
-                x < 10
-              ]
-          ]
+    f ifTrue: [
+      Result tryDo: [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
+    ]
     n
 
   class dropWhileInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        dropWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
     ] on: Error do: [:e | nil]
     n
 
   class dropWhileInIfTrueOnDo: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        [
-          items
-            dropWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
-        ] on: Error do: [:e | nil]
-      ]
+    f ifTrue: [
+      [
+        items dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+      ] on: Error do: [:e | nil]
+    ]
     n
 
   class dropWhileInTryDo: items tally: tally =>
     n := 0
-    Result
-      tryDo: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    Result tryDo: [
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
     n
 
   class dropWhileInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        Result
-          tryDo: [
-            items
-              dropWhile: [:x |
-                n := n + 1
-                tally bump
-                x < 10
-              ]
-          ]
+    f ifTrue: [
+      Result tryDo: [
+        items dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
+    ]
     n
 
   class partitionInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        partition: [:x |
-          n := n + 1
-          tally bump
-          x > 0
-        ]
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
+      ]
     ] on: Error do: [:e | nil]
     n
 
   class partitionInIfTrueOnDo: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        [
-          items
-            partition: [:x |
-              n := n + 1
-              tally bump
-              x > 0
-            ]
-        ] on: Error do: [:e | nil]
-      ]
+    f ifTrue: [
+      [
+        items partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
+      ] on: Error do: [:e | nil]
+    ]
     n
 
   class partitionInTryDo: items tally: tally =>
     n := 0
-    Result
-      tryDo: [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+    Result tryDo: [
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
       ]
+    ]
     n
 
   class partitionInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        Result
-          tryDo: [
-            items
-              partition: [:x |
-                n := n + 1
-                tally bump
-                x > 0
-              ]
-          ]
+    f ifTrue: [
+      Result tryDo: [
+        items partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
       ]
+    ]
     n
 
   class flatMapInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        flatMap: [:x |
-          n := n + 1
-          tally bump
-          #(x, x)
-        ]
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
+      ]
     ] on: Error do: [:e | nil]
     n
 
   class flatMapInIfTrueOnDo: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        [
-          items
-            flatMap: [:x |
-              n := n + 1
-              tally bump
-              #(x, x)
-            ]
-        ] on: Error do: [:e | nil]
-      ]
+    f ifTrue: [
+      [
+        items flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
+      ] on: Error do: [:e | nil]
+    ]
     n
 
   class flatMapInTryDo: items tally: tally =>
     n := 0
-    Result
-      tryDo: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+    Result tryDo: [
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
       ]
+    ]
     n
 
   class flatMapInIfTrueTryDo: items flag: f tally: tally =>
     n := 0
-    f
-      ifTrue: [
-        Result
-          tryDo: [
-            items
-              flatMap: [:x |
-                n := n + 1
-                tally bump
-                #(x, x)
-              ]
-          ]
+    f ifTrue: [
+      Result tryDo: [
+        items flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
       ]
+    ]
     n
 
   // BT-6022: the list op inside `on:do:` / `Result tryDo:` as the method's LAST
@@ -682,71 +591,62 @@ Object subclass: MutationMatrixClass
   class takeWhileResultInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        takeWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
     ] on: Error do: [:e | nil]
 
   class takeWhileResultInTryDo: items tally: tally =>
     n := 0
-    Result
-      tryDo: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    Result tryDo: [
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
 
   class dropWhileResultInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        dropWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
     ] on: Error do: [:e | nil]
 
   class dropWhileResultInTryDo: items tally: tally =>
     n := 0
-    Result
-      tryDo: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+    Result tryDo: [
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
       ]
+    ]
 
   class flatMapResultInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        flatMap: [:x |
-          n := n + 1
-          tally bump
-          #(x, x)
-        ]
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
+      ]
     ] on: Error do: [:e | nil]
 
   class flatMapResultInTryDo: items tally: tally =>
     n := 0
-    Result
-      tryDo: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+    Result tryDo: [
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
       ]
+    ]
 
   // BT-6022: a list op in the handler, as a non-last statement of the protected
   // body, and in a nested `on:do:` statement.
@@ -755,24 +655,22 @@ Object subclass: MutationMatrixClass
     [Error signal: "boom"]
       on: Error
       do: [:e |
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
     n
 
   class takeWhileNonLastInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        takeWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
+      items takeWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
       42
     ] on: Error do: [:e | nil]
     n
@@ -781,12 +679,11 @@ Object subclass: MutationMatrixClass
     n := 0
     [
       [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ] on: Error do: [:e | nil]
     ] on: Error do: [:e | nil]
     n
@@ -796,24 +693,22 @@ Object subclass: MutationMatrixClass
     [Error signal: "boom"]
       on: Error
       do: [:e |
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+        items dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
     n
 
   class dropWhileNonLastInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        dropWhile: [:x |
-          n := n + 1
-          tally bump
-          x < 10
-        ]
+      items dropWhile: [:x |
+        n := n + 1
+        tally bump
+        x < 10
+      ]
       42
     ] on: Error do: [:e | nil]
     n
@@ -822,12 +717,11 @@ Object subclass: MutationMatrixClass
     n := 0
     [
       [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            tally bump
-            x < 10
-          ]
+        items dropWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ] on: Error do: [:e | nil]
     ] on: Error do: [:e | nil]
     n
@@ -837,24 +731,22 @@ Object subclass: MutationMatrixClass
     [Error signal: "boom"]
       on: Error
       do: [:e |
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+        items partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
       ]
     n
 
   class partitionNonLastInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        partition: [:x |
-          n := n + 1
-          tally bump
-          x > 0
-        ]
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
+      ]
       42
     ] on: Error do: [:e | nil]
     n
@@ -863,12 +755,11 @@ Object subclass: MutationMatrixClass
     n := 0
     [
       [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+        items partition: [:x |
+          n := n + 1
+          tally bump
+          x > 0
+        ]
       ] on: Error do: [:e | nil]
     ] on: Error do: [:e | nil]
     n
@@ -878,24 +769,22 @@ Object subclass: MutationMatrixClass
     [Error signal: "boom"]
       on: Error
       do: [:e |
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+        items flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
       ]
     n
 
   class flatMapNonLastInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        flatMap: [:x |
-          n := n + 1
-          tally bump
-          #(x, x)
-        ]
+      items flatMap: [:x |
+        n := n + 1
+        tally bump
+        #(x, x)
+      ]
       42
     ] on: Error do: [:e | nil]
     n
@@ -904,12 +793,11 @@ Object subclass: MutationMatrixClass
     n := 0
     [
       [
-        items
-          flatMap: [:x |
-            n := n + 1
-            tally bump
-            #(x, x)
-          ]
+        items flatMap: [:x |
+          n := n + 1
+          tally bump
+          #(x, x)
+        ]
       ] on: Error do: [:e | nil]
     ] on: Error do: [:e | nil]
     n
@@ -917,56 +805,48 @@ Object subclass: MutationMatrixClass
   class partitionResultInOnDo: items tally: tally =>
     n := 0
     [
-      items
-        partition: [:x |
-          n := n + 1
-          tally bump
-          x > 0
-        ]
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
+      ]
     ] on: Error do: [:e | nil]
 
   class partitionResultInTryDo: items tally: tally =>
     n := 0
-    Result
-      tryDo: [
-        items
-          partition: [:x |
-            n := n + 1
-            tally bump
-            x > 0
-          ]
+    Result tryDo: [
+      items partition: [:x |
+        n := n + 1
+        tally bump
+        x > 0
       ]
+    ]
 
   // BT-6022: the construct inside a loop or fold body.
   class takeWhileOnDoInDo: items tally: tally =>
     n := 0
-    #(1, 2)
-      do: [:i |
-        [
-          items
-            takeWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
-        ] on: Error do: [:e | nil]
-      ]
+    #(1, 2) do: [:i |
+      [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+      ] on: Error do: [:e | nil]
+    ]
     n
 
   class takeWhileTryDoInDo: items tally: tally =>
     n := 0
-    #(1, 2)
-      do: [:i |
-        Result
-          tryDo: [
-            items
-              takeWhile: [:x |
-                n := n + 1
-                tally bump
-                x < 10
-              ]
-          ]
+    #(1, 2) do: [:i |
+      Result tryDo: [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
+    ]
     n
 
   class takeWhileOnDoInToDo: items tally: tally =>
@@ -975,12 +855,11 @@ Object subclass: MutationMatrixClass
       to: 2
       do: [:i |
         [
-          items
-            takeWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
+          items takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
         ] on: Error do: [:e | nil]
       ]
     n
@@ -990,47 +869,40 @@ Object subclass: MutationMatrixClass
     1
       to: 2
       do: [:i |
-        Result
-          tryDo: [
-            items
-              takeWhile: [:x |
-                n := n + 1
-                tally bump
-                x < 10
-              ]
+        Result tryDo: [
+          items takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
           ]
+        ]
       ]
     n
 
   class takeWhileOnDoInTimes: items tally: tally =>
     n := 0
-    2
-      timesRepeat: [
-        [
-          items
-            takeWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
-        ] on: Error do: [:e | nil]
-      ]
+    2 timesRepeat: [
+      [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+      ] on: Error do: [:e | nil]
+    ]
     n
 
   class takeWhileTryDoInTimes: items tally: tally =>
     n := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
-            items
-              takeWhile: [:x |
-                n := n + 1
-                tally bump
-                x < 10
-              ]
-          ]
+    2 timesRepeat: [
+      Result tryDo: [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
+    ]
     n
 
   class takeWhileOnDoInInject: items tally: tally =>
@@ -1039,12 +911,11 @@ Object subclass: MutationMatrixClass
       inject: 0
       into: [:acc :i |
         [
-          items
-            takeWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
+          items takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
+          ]
         ] on: Error do: [:e | nil]
         acc + i
       ]
@@ -1055,15 +926,13 @@ Object subclass: MutationMatrixClass
     #(1, 2)
       inject: 0
       into: [:acc :i |
-        Result
-          tryDo: [
-            items
-              takeWhile: [:x |
-                n := n + 1
-                tally bump
-                x < 10
-              ]
+        Result tryDo: [
+          items takeWhile: [:x |
+            n := n + 1
+            tally bump
+            x < 10
           ]
+        ]
         acc + i
       ]
     n
@@ -1071,34 +940,29 @@ Object subclass: MutationMatrixClass
   class takeWhileOnDoInWhile: items tally: tally =>
     n := 0
     k := 0
-    [k < 2]
-      whileTrue: [
-        k := k + 1
-        [
-          items
-            takeWhile: [:x |
-              n := n + 1
-              tally bump
-              x < 10
-            ]
-        ] on: Error do: [:e | nil]
-      ]
+    [k < 2] whileTrue: [
+      k := k + 1
+      [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
+      ] on: Error do: [:e | nil]
+    ]
     n
 
   class takeWhileTryDoInWhile: items tally: tally =>
     n := 0
     k := 0
-    [k < 2]
-      whileTrue: [
-        k := k + 1
-        Result
-          tryDo: [
-            items
-              takeWhile: [:x |
-                n := n + 1
-                tally bump
-                x < 10
-              ]
-          ]
+    [k < 2] whileTrue: [
+      k := k + 1
+      Result tryDo: [
+        items takeWhile: [:x |
+          n := n + 1
+          tally bump
+          x < 10
+        ]
       ]
+    ]
     n

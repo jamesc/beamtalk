@@ -71,11 +71,10 @@ Actor subclass: ClosureMatrixSubject
 
   whileLoopRStmt =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self.n
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectRStmt =>
@@ -181,11 +180,10 @@ Actor subclass: ClosureMatrixSubject
     (self.n * 100)
 
   nlrDoREarly =>
-    #(1, 2, 3)
-      do: [:e |
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoREarly =>
@@ -204,12 +202,11 @@ Actor subclass: ClosureMatrixSubject
 
   nlrWhileREarly =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseRStmt =>
@@ -317,27 +314,24 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   twiceRWStmt =>
-    self
-      twice: [
-        self.n := self.n + 1
-        self.n
-      ]
+    self twice: [
+      self.n := self.n + 1
+      self.n
+    ]
     (self.n * 100)
 
   doListRWStmt =>
-    #(1, 2, 3)
-      do: [:e |
-        self.n := self.n + 1
-        self.n
-      ]
+    #(1, 2, 3) do: [:e |
+      self.n := self.n + 1
+      self.n
+    ]
     (self.n * 100)
 
   timesRepeatRWStmt =>
-    3
-      timesRepeat: [
-        self.n := self.n + 1
-        self.n
-      ]
+    3 timesRepeat: [
+      self.n := self.n + 1
+      self.n
+    ]
     (self.n * 100)
 
   toDoRWStmt =>
@@ -351,37 +345,33 @@ Actor subclass: ClosureMatrixSubject
 
   whileLoopRWStmt =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n := self.n + 1
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self.n := self.n + 1
+      self.n
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectRWStmt =>
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + 1
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self.n := self.n + 1
+      self.n
+    ]
     (self.n * 100)
 
   collectRWAssign =>
-    r := #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + 1
-        self.n
-      ]
+    r := #(1, 2, 3) collect: [:e |
+      self.n := self.n + 1
+      self.n
+    ]
     (r inject: 0 into: [:s :x | s + x]) * 10000 + (self.n * 100)
 
   collectRWReturn =>
-    #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + 1
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self.n := self.n + 1
+      self.n
+    ]
 
   injectRWStmt =>
     #(1, 2, 3)
@@ -539,52 +529,45 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   nestedRWStmt =>
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            self.n := self.n + 1
-            self.n
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        self.n := self.n + 1
+        self.n
       ]
+    ]
     (self.n * 100)
 
   inCondRWStmt =>
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            self.n := self.n + 1
-            self.n
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        self.n := self.n + 1
+        self.n
       ]
+    ]
     (self.n * 100)
 
   onDoInDoRWStmt =>
-    #(1, 2)
-      do: [:e |
-        [
-          self.n := self.n + 1
-          self.n
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        self.n := self.n + 1
+        self.n
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   passDoRWStmt =>
-    self
-      runAll: [:e |
-        self.n := self.n + 1
-        self.n
-      ]
+    self runAll: [:e |
+      self.n := self.n + 1
+      self.n
+    ]
     (self.n * 100)
 
   nlrDoRWEarly =>
-    #(1, 2, 3)
-      do: [:e |
-        self.n := self.n + 1
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      self.n := self.n + 1
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoRWEarly =>
@@ -605,13 +588,12 @@ Actor subclass: ClosureMatrixSubject
 
   nlrWhileRWEarly =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n := self.n + 1
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      self.n := self.n + 1
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseRWStmt =>
@@ -724,27 +706,24 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   twiceSStmt =>
-    self
-      twice: [
-        self bump
-        self.n
-      ]
+    self twice: [
+      self bump
+      self.n
+    ]
     (self.n * 100)
 
   doListSStmt =>
-    #(1, 2, 3)
-      do: [:e |
-        self bump
-        self.n
-      ]
+    #(1, 2, 3) do: [:e |
+      self bump
+      self.n
+    ]
     (self.n * 100)
 
   timesRepeatSStmt =>
-    3
-      timesRepeat: [
-        self bump
-        self.n
-      ]
+    3 timesRepeat: [
+      self bump
+      self.n
+    ]
     (self.n * 100)
 
   toDoSStmt =>
@@ -758,37 +737,33 @@ Actor subclass: ClosureMatrixSubject
 
   whileLoopSStmt =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self bump
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self bump
+      self.n
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectSStmt =>
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:e |
-        self bump
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self bump
+      self.n
+    ]
     (self.n * 100)
 
   collectSAssign =>
-    r := #(1, 2, 3)
-      collect: [:e |
-        self bump
-        self.n
-      ]
+    r := #(1, 2, 3) collect: [:e |
+      self bump
+      self.n
+    ]
     (r inject: 0 into: [:s :x | s + x]) * 10000 + (self.n * 100)
 
   collectSReturn =>
-    #(1, 2, 3)
-      collect: [:e |
-        self bump
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self bump
+      self.n
+    ]
 
   injectSStmt =>
     #(1, 2, 3)
@@ -946,52 +921,45 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   nestedSStmt =>
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            self bump
-            self.n
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        self bump
+        self.n
       ]
+    ]
     (self.n * 100)
 
   inCondSStmt =>
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            self bump
-            self.n
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        self bump
+        self.n
       ]
+    ]
     (self.n * 100)
 
   onDoInDoSStmt =>
-    #(1, 2)
-      do: [:e |
-        [
-          self bump
-          self.n
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        self bump
+        self.n
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   passDoSStmt =>
-    self
-      runAll: [:e |
-        self bump
-        self.n
-      ]
+    self runAll: [:e |
+      self bump
+      self.n
+    ]
     (self.n * 100)
 
   nlrDoSEarly =>
-    #(1, 2, 3)
-      do: [:e |
-        self bump
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      self bump
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoSEarly =>
@@ -1012,13 +980,12 @@ Actor subclass: ClosureMatrixSubject
 
   nlrWhileSEarly =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self bump
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      self bump
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseSStmt =>
@@ -1139,29 +1106,26 @@ Actor subclass: ClosureMatrixSubject
 
   twiceRWBStmt =>
     base := 10
-    self
-      twice: [
-        self.n := self.n + base
-        self.n
-      ]
+    self twice: [
+      self.n := self.n + base
+      self.n
+    ]
     (self.n * 100)
 
   doListRWBStmt =>
     base := 10
-    #(1, 2, 3)
-      do: [:e |
-        self.n := self.n + base
-        self.n
-      ]
+    #(1, 2, 3) do: [:e |
+      self.n := self.n + base
+      self.n
+    ]
     (self.n * 100)
 
   timesRepeatRWBStmt =>
     base := 10
-    3
-      timesRepeat: [
-        self.n := self.n + base
-        self.n
-      ]
+    3 timesRepeat: [
+      self.n := self.n + base
+      self.n
+    ]
     (self.n * 100)
 
   toDoRWBStmt =>
@@ -1177,40 +1141,36 @@ Actor subclass: ClosureMatrixSubject
   whileLoopRWBStmt =>
     base := 10
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n := self.n + base
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self.n := self.n + base
+      self.n
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectRWBStmt =>
     base := 10
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + base
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self.n := self.n + base
+      self.n
+    ]
     (self.n * 100)
 
   collectRWBAssign =>
     base := 10
-    r := #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + base
-        self.n
-      ]
+    r := #(1, 2, 3) collect: [:e |
+      self.n := self.n + base
+      self.n
+    ]
     (r inject: 0 into: [:s :x | s + x]) * 10000 + (self.n * 100)
 
   collectRWBReturn =>
     base := 10
-    #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + base
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self.n := self.n + base
+      self.n
+    ]
 
   injectRWBStmt =>
     base := 10
@@ -1389,56 +1349,49 @@ Actor subclass: ClosureMatrixSubject
 
   nestedRWBStmt =>
     base := 10
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            self.n := self.n + base
-            self.n
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        self.n := self.n + base
+        self.n
       ]
+    ]
     (self.n * 100)
 
   inCondRWBStmt =>
     base := 10
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            self.n := self.n + base
-            self.n
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        self.n := self.n + base
+        self.n
       ]
+    ]
     (self.n * 100)
 
   onDoInDoRWBStmt =>
     base := 10
-    #(1, 2)
-      do: [:e |
-        [
-          self.n := self.n + base
-          self.n
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        self.n := self.n + base
+        self.n
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   passDoRWBStmt =>
     base := 10
-    self
-      runAll: [:e |
-        self.n := self.n + base
-        self.n
-      ]
+    self runAll: [:e |
+      self.n := self.n + base
+      self.n
+    ]
     (self.n * 100)
 
   nlrDoRWBEarly =>
     base := 10
-    #(1, 2, 3)
-      do: [:e |
-        self.n := self.n + base
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      self.n := self.n + base
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoRWBEarly =>
@@ -1462,13 +1415,12 @@ Actor subclass: ClosureMatrixSubject
   nlrWhileRWBEarly =>
     base := 10
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n := self.n + base
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      self.n := self.n + base
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseRWBStmt =>
@@ -1599,11 +1551,10 @@ Actor subclass: ClosureMatrixSubject
   whileLoopRBStmt =>
     base := 10
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n + base
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self.n + base
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectRBStmt =>
@@ -1742,11 +1693,10 @@ Actor subclass: ClosureMatrixSubject
 
   nlrDoRBEarly =>
     base := 10
-    #(1, 2, 3)
-      do: [:e |
-        self.n + base
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      self.n + base
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoRBEarly =>
@@ -1768,12 +1718,11 @@ Actor subclass: ClosureMatrixSubject
   nlrWhileRBEarly =>
     base := 10
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n + base
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      self.n + base
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseRBStmt =>
@@ -1886,27 +1835,24 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   twiceSSStmt =>
-    self
-      twice: [
-        self.n := self.n + self peek
-        self.n
-      ]
+    self twice: [
+      self.n := self.n + self peek
+      self.n
+    ]
     (self.n * 100)
 
   doListSSStmt =>
-    #(1, 2, 3)
-      do: [:e |
-        self.n := self.n + self peek
-        self.n
-      ]
+    #(1, 2, 3) do: [:e |
+      self.n := self.n + self peek
+      self.n
+    ]
     (self.n * 100)
 
   timesRepeatSSStmt =>
-    3
-      timesRepeat: [
-        self.n := self.n + self peek
-        self.n
-      ]
+    3 timesRepeat: [
+      self.n := self.n + self peek
+      self.n
+    ]
     (self.n * 100)
 
   toDoSSStmt =>
@@ -1920,37 +1866,33 @@ Actor subclass: ClosureMatrixSubject
 
   whileLoopSSStmt =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n := self.n + self peek
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self.n := self.n + self peek
+      self.n
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectSSStmt =>
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + self peek
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self.n := self.n + self peek
+      self.n
+    ]
     (self.n * 100)
 
   collectSSAssign =>
-    r := #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + self peek
-        self.n
-      ]
+    r := #(1, 2, 3) collect: [:e |
+      self.n := self.n + self peek
+      self.n
+    ]
     (r inject: 0 into: [:s :x | s + x]) * 10000 + (self.n * 100)
 
   collectSSReturn =>
-    #(1, 2, 3)
-      collect: [:e |
-        self.n := self.n + self peek
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self.n := self.n + self peek
+      self.n
+    ]
 
   injectSSStmt =>
     #(1, 2, 3)
@@ -2108,52 +2050,45 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   nestedSSStmt =>
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            self.n := self.n + self peek
-            self.n
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        self.n := self.n + self peek
+        self.n
       ]
+    ]
     (self.n * 100)
 
   inCondSSStmt =>
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            self.n := self.n + self peek
-            self.n
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        self.n := self.n + self peek
+        self.n
       ]
+    ]
     (self.n * 100)
 
   onDoInDoSSStmt =>
-    #(1, 2)
-      do: [:e |
-        [
-          self.n := self.n + self peek
-          self.n
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        self.n := self.n + self peek
+        self.n
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   passDoSSStmt =>
-    self
-      runAll: [:e |
-        self.n := self.n + self peek
-        self.n
-      ]
+    self runAll: [:e |
+      self.n := self.n + self peek
+      self.n
+    ]
     (self.n * 100)
 
   nlrDoSSEarly =>
-    #(1, 2, 3)
-      do: [:e |
-        self.n := self.n + self peek
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      self.n := self.n + self peek
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoSSEarly =>
@@ -2174,13 +2109,12 @@ Actor subclass: ClosureMatrixSubject
 
   nlrWhileSSEarly =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.n := self.n + self peek
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      self.n := self.n + self peek
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseSSStmt =>
@@ -2269,22 +2203,20 @@ Actor subclass: ClosureMatrixSubject
 
   doListWLStmt =>
     c := 0
-    #(1, 2, 3)
-      do: [:e |
-        c := c + 1
-        self.n := self.n + 10
-        c
-      ]
+    #(1, 2, 3) do: [:e |
+      c := c + 1
+      self.n := self.n + 10
+      c
+    ]
     (self.n * 100)
 
   timesRepeatWLStmt =>
     c := 0
-    3
-      timesRepeat: [
-        c := c + 1
-        self.n := self.n + 10
-        c
-      ]
+    3 timesRepeat: [
+      c := c + 1
+      self.n := self.n + 10
+      c
+    ]
     (self.n * 100)
 
   toDoWLStmt =>
@@ -2301,44 +2233,40 @@ Actor subclass: ClosureMatrixSubject
   whileLoopWLStmt =>
     c := 0
     i := 0
-    [i < 3]
-      whileTrue: [
-        c := c + 1
-        self.n := self.n + 10
-        c
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      c := c + 1
+      self.n := self.n + 10
+      c
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectWLStmt =>
     c := 0
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:e |
-        c := c + 1
-        self.n := self.n + 10
-        c
-      ]
+    #(1, 2, 3) collect: [:e |
+      c := c + 1
+      self.n := self.n + 10
+      c
+    ]
     (self.n * 100)
 
   collectWLAssign =>
     c := 0
-    r := #(1, 2, 3)
-      collect: [:e |
-        c := c + 1
-        self.n := self.n + 10
-        c
-      ]
+    r := #(1, 2, 3) collect: [:e |
+      c := c + 1
+      self.n := self.n + 10
+      c
+    ]
     (r inject: 0 into: [:s :x | s + x]) * 10000 + (self.n * 100)
 
   collectWLReturn =>
     c := 0
-    #(1, 2, 3)
-      collect: [:e |
-        c := c + 1
-        self.n := self.n + 10
-        c
-      ]
+    #(1, 2, 3) collect: [:e |
+      c := c + 1
+      self.n := self.n + 10
+      c
+    ]
 
   injectWLStmt =>
     c := 0
@@ -2498,51 +2426,45 @@ Actor subclass: ClosureMatrixSubject
 
   nestedWLStmt =>
     c := 0
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            c := c + 1
-            self.n := self.n + 10
-            c
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        c := c + 1
+        self.n := self.n + 10
+        c
       ]
+    ]
     (self.n * 100)
 
   inCondWLStmt =>
     c := 0
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            c := c + 1
-            self.n := self.n + 10
-            c
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        c := c + 1
+        self.n := self.n + 10
+        c
       ]
+    ]
     (self.n * 100)
 
   onDoInDoWLStmt =>
     c := 0
-    #(1, 2)
-      do: [:e |
-        [
-          c := c + 1
-          self.n := self.n + 10
-          c
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        c := c + 1
+        self.n := self.n + 10
+        c
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   nlrDoWLEarly =>
     c := 0
-    #(1, 2, 3)
-      do: [:e |
-        c := c + 1
-        self.n := self.n + 10
-        c
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      c := c + 1
+      self.n := self.n + 10
+      c
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoWLEarly =>
@@ -2568,14 +2490,13 @@ Actor subclass: ClosureMatrixSubject
   nlrWhileWLEarly =>
     c := 0
     i := 0
-    [i < 3]
-      whileTrue: [
-        c := c + 1
-        self.n := self.n + 10
-        c
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      c := c + 1
+      self.n := self.n + 10
+      c
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseWLStmt =>
@@ -2705,30 +2626,27 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   twiceALStmt =>
-    self
-      twice: [
-        s := self
-        s bump
-        self.n
-      ]
+    self twice: [
+      s := self
+      s bump
+      self.n
+    ]
     (self.n * 100)
 
   doListALStmt =>
-    #(1, 2, 3)
-      do: [:e |
-        s := self
-        s bump
-        self.n
-      ]
+    #(1, 2, 3) do: [:e |
+      s := self
+      s bump
+      self.n
+    ]
     (self.n * 100)
 
   timesRepeatALStmt =>
-    3
-      timesRepeat: [
-        s := self
-        s bump
-        self.n
-      ]
+    3 timesRepeat: [
+      s := self
+      s bump
+      self.n
+    ]
     (self.n * 100)
 
   toDoALStmt =>
@@ -2743,41 +2661,37 @@ Actor subclass: ClosureMatrixSubject
 
   whileLoopALStmt =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        s := self
-        s bump
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      s := self
+      s bump
+      self.n
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectALStmt =>
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:e |
-        s := self
-        s bump
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      s := self
+      s bump
+      self.n
+    ]
     (self.n * 100)
 
   collectALAssign =>
-    r := #(1, 2, 3)
-      collect: [:e |
-        s := self
-        s bump
-        self.n
-      ]
+    r := #(1, 2, 3) collect: [:e |
+      s := self
+      s bump
+      self.n
+    ]
     (r inject: 0 into: [:s :x | s + x]) * 10000 + (self.n * 100)
 
   collectALReturn =>
-    #(1, 2, 3)
-      collect: [:e |
-        s := self
-        s bump
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      s := self
+      s bump
+      self.n
+    ]
 
   injectALStmt =>
     #(1, 2, 3)
@@ -2955,57 +2869,50 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   nestedALStmt =>
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            s := self
-            s bump
-            self.n
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        s := self
+        s bump
+        self.n
       ]
+    ]
     (self.n * 100)
 
   inCondALStmt =>
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            s := self
-            s bump
-            self.n
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        s := self
+        s bump
+        self.n
       ]
+    ]
     (self.n * 100)
 
   onDoInDoALStmt =>
-    #(1, 2)
-      do: [:e |
-        [
-          s := self
-          s bump
-          self.n
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        s := self
+        s bump
+        self.n
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   passDoALStmt =>
-    self
-      runAll: [:e |
-        s := self
-        s bump
-        self.n
-      ]
+    self runAll: [:e |
+      s := self
+      s bump
+      self.n
+    ]
     (self.n * 100)
 
   nlrDoALEarly =>
-    #(1, 2, 3)
-      do: [:e |
-        s := self
-        s bump
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      s := self
+      s bump
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoALEarly =>
@@ -3028,14 +2935,13 @@ Actor subclass: ClosureMatrixSubject
 
   nlrWhileALEarly =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        s := self
-        s bump
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      s := self
+      s bump
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseALStmt =>
@@ -3153,27 +3059,24 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   twiceINHStmt =>
-    self
-      twice: [
-        self yourself
-        self.n
-      ]
+    self twice: [
+      self yourself
+      self.n
+    ]
     (self.n * 100)
 
   doListINHStmt =>
-    #(1, 2, 3)
-      do: [:e |
-        self yourself
-        self.n
-      ]
+    #(1, 2, 3) do: [:e |
+      self yourself
+      self.n
+    ]
     (self.n * 100)
 
   timesRepeatINHStmt =>
-    3
-      timesRepeat: [
-        self yourself
-        self.n
-      ]
+    3 timesRepeat: [
+      self yourself
+      self.n
+    ]
     (self.n * 100)
 
   toDoINHStmt =>
@@ -3187,37 +3090,33 @@ Actor subclass: ClosureMatrixSubject
 
   whileLoopINHStmt =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self yourself
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self yourself
+      self.n
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectINHStmt =>
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:e |
-        self yourself
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self yourself
+      self.n
+    ]
     (self.n * 100)
 
   collectINHAssign =>
-    r := #(1, 2, 3)
-      collect: [:e |
-        self yourself
-        self.n
-      ]
+    r := #(1, 2, 3) collect: [:e |
+      self yourself
+      self.n
+    ]
     (r inject: 0 into: [:s :x | s + x]) * 10000 + (self.n * 100)
 
   collectINHReturn =>
-    #(1, 2, 3)
-      collect: [:e |
-        self yourself
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self yourself
+      self.n
+    ]
 
   injectINHStmt =>
     #(1, 2, 3)
@@ -3375,52 +3274,45 @@ Actor subclass: ClosureMatrixSubject
     r * 10000 + (self.n * 100)
 
   nestedINHStmt =>
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            self yourself
-            self.n
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        self yourself
+        self.n
       ]
+    ]
     (self.n * 100)
 
   inCondINHStmt =>
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            self yourself
-            self.n
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        self yourself
+        self.n
       ]
+    ]
     (self.n * 100)
 
   onDoInDoINHStmt =>
-    #(1, 2)
-      do: [:e |
-        [
-          self yourself
-          self.n
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        self yourself
+        self.n
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   passDoINHStmt =>
-    self
-      runAll: [:e |
-        self yourself
-        self.n
-      ]
+    self runAll: [:e |
+      self yourself
+      self.n
+    ]
     (self.n * 100)
 
   nlrDoINHEarly =>
-    #(1, 2, 3)
-      do: [:e |
-        self yourself
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      self yourself
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoINHEarly =>
@@ -3441,13 +3333,12 @@ Actor subclass: ClosureMatrixSubject
 
   nlrWhileINHEarly =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self yourself
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      self yourself
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseINHStmt =>
@@ -3525,27 +3416,24 @@ Actor subclass: ClosureMatrixSubject
 
   twiceDARaise =>
     @expect dnu
-    self
-      twice: [
-        self noSuchZZZ
-        self.n
-      ]
+    self twice: [
+      self noSuchZZZ
+      self.n
+    ]
 
   doListDARaise =>
     @expect dnu
-    #(1, 2, 3)
-      do: [:e |
-        self noSuchZZZ
-        self.n
-      ]
+    #(1, 2, 3) do: [:e |
+      self noSuchZZZ
+      self.n
+    ]
 
   timesRepeatDARaise =>
     @expect dnu
-    3
-      timesRepeat: [
-        self noSuchZZZ
-        self.n
-      ]
+    3 timesRepeat: [
+      self noSuchZZZ
+      self.n
+    ]
 
   toDoDARaise =>
     @expect dnu
@@ -3559,20 +3447,18 @@ Actor subclass: ClosureMatrixSubject
   whileLoopDARaise =>
     i := 0
     @expect dnu
-    [i < 3]
-      whileTrue: [
-        self noSuchZZZ
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self noSuchZZZ
+      self.n
+      i := i + 1
+    ]
 
   collectDARaise =>
     @expect dnu
-    #(1, 2, 3)
-      collect: [:e |
-        self noSuchZZZ
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      self noSuchZZZ
+      self.n
+    ]
 
   injectDARaise =>
     @expect dnu
@@ -3640,53 +3526,46 @@ Actor subclass: ClosureMatrixSubject
 
   nestedDARaise =>
     @expect dnu
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            self noSuchZZZ
-            self.n
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        self noSuchZZZ
+        self.n
       ]
+    ]
 
   inCondDARaise =>
     @expect dnu
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            self noSuchZZZ
-            self.n
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        self noSuchZZZ
+        self.n
       ]
+    ]
 
   onDoInDoDAStmt =>
     @expect dnu
-    #(1, 2)
-      do: [:e |
-        [
-          self noSuchZZZ
-          self.n
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        self noSuchZZZ
+        self.n
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   passDoDARaise =>
     @expect dnu
-    self
-      runAll: [:e |
-        self noSuchZZZ
-        self.n
-      ]
+    self runAll: [:e |
+      self noSuchZZZ
+      self.n
+    ]
 
   nlrDoDARaise =>
     @expect dnu
-    #(1, 2, 3)
-      do: [:e |
-        self noSuchZZZ
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      self noSuchZZZ
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
 
   nlrOnDoDAStmt =>
     @expect dnu
@@ -3734,13 +3613,12 @@ Actor subclass: ClosureMatrixSubject
   nlrWhileDARaise =>
     i := 0
     @expect dnu
-    [i < 3]
-      whileTrue: [
-        self noSuchZZZ
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      self noSuchZZZ
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
 
   onDoRaiseDAStmt =>
     @expect dnu

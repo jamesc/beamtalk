@@ -39,11 +39,10 @@ TestCase subclass: StringIsEmptyTest
     self assert: s isNotEmpty
 
   testIsEmptyAgreesWithLengthZero =>
-    #("", "a", "é", "hello world")
-      do: [:s |
-        self assert: s isEmpty equals: s length =:= 0
-        self assert: s isNotEmpty equals: s length > 0
-      ]
+    #("", "a", "é", "hello world") do: [:s |
+      self assert: s isEmpty equals: s length =:= 0
+      self assert: s isNotEmpty equals: s length > 0
+    ]
 
   testBitSizeIsEightTimesByteCount =>
     // The byte count behind isEmpty: bitSize is 8 * bytes (isEmpty itself is

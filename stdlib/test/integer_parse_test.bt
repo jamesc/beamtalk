@@ -25,8 +25,7 @@ TestCase subclass: IntegerParseTest
     self assert: ("z" asIntegerRadix: 36) equals: 35
     self assert: ("10" asIntegerRadix: 36) equals: 36
 
-  testAsIntegerRadixRaisesOnEmpty =>
-    self should: ["" asIntegerRadix: 10] raise: #badarg
+  testAsIntegerRadixRaisesOnEmpty => self should: ["" asIntegerRadix: 10] raise: #badarg
 
   testAsIntegerRadixRaisesOnBadDigits =>
     self should: ["zz" asIntegerRadix: 16] raise: #badarg

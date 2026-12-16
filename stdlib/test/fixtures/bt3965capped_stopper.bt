@@ -9,4 +9,5 @@
 Bt3965SlowStopper subclass: Bt3965CappedStopper
 
   class supervisionSpec -> SupervisionSpec =>
-    ((SupervisionSpec new withActorClass: self) withRestart: self supervisionPolicy) withShutdown: 50
+    ((SupervisionSpec new withActorClass: self) withRestart: self supervisionPolicy)
+      withShutdown: 50

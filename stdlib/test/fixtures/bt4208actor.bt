@@ -11,8 +11,7 @@ Actor subclass: Bt4208Actor
 
   caught => [self error: "x"] on: Error do: [:e | e message]
 
-  caughtInDo =>
-    [#(1, 2) do: [:_ | self error: "x"]] on: Error do: [:e | e message]
+  caughtInDo => [#(1, 2) do: [:_ | self error: "x"]] on: Error do: [:e | e message]
 
   uncaughtInDo => #(1, 2) do: [:_ | self error: "x"]
 

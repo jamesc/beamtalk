@@ -12,22 +12,20 @@ Object subclass: Bt3911ArmFramesClass
   class condAnd: m :: Integer =>
     i := 0
     [
-      i < m
-        and: [
-          x := i
-          x < 5
-        ]
+      i < m and: [
+        x := i
+        x < 5
+      ]
     ] whileTrue: [i := i + 1]
     i
 
   class condIfTrue: m :: Integer =>
     i := 0
     [
-      i < m
-        ifTrue: [
-          x := i
-          x
-        ]
+      i < m ifTrue: [
+        x := i
+        x
+      ]
       i < 4
     ] whileTrue: [i := i + 1]
     i
@@ -35,11 +33,10 @@ Object subclass: Bt3911ArmFramesClass
   class condIfNil: m :: Integer =>
     i := 0
     [
-      nil
-        ifNil: [
-          x := i
-          x + 1
-        ]
+      nil ifNil: [
+        x := i
+        x + 1
+      ]
       i < m
     ] whileTrue: [i := i + 1]
     i
@@ -47,26 +44,23 @@ Object subclass: Bt3911ArmFramesClass
   class condOrWhileFalse: m :: Integer =>
     i := 0
     [
-      i >= m
-        or: [
-          x := i
-          x < 0
-        ]
+      i >= m or: [
+        x := i
+        x < 0
+      ]
     ] whileFalse: [i := i + 1]
     i
 
   class condNested: m :: Integer =>
     i := 0
     [
-      i < m
-        and: [
-          x := i
-          x < 5
-            and: [
-              y := x + 1
-              y < 4
-            ]
+      i < m and: [
+        x := i
+        x < 5 and: [
+          y := x + 1
+          y < 4
         ]
+      ]
     ] whileTrue: [i := i + 1]
     i
 
@@ -75,14 +69,12 @@ Object subclass: Bt3911ArmFramesClass
   class condDoBody: m :: Integer =>
     i := 0
     [
-      #(1)
-        do: [:e |
-          e > 0
-            ifTrue: [
-              x := e
-              x
-            ]
+      #(1) do: [:e |
+        e > 0 ifTrue: [
+          x := e
+          x
         ]
+      ]
       i < m
     ] whileTrue: [i := i + 1]
     i
@@ -91,11 +83,10 @@ Object subclass: Bt3911ArmFramesClass
     i := 0
     [
       [:z |
-        z > 0
-          ifTrue: [
-            x := z
-            x
-          ]
+        z > 0 ifTrue: [
+          x := z
+          x
+        ]
       ] value: 1
       i < m
     ] whileTrue: [i := i + 1]

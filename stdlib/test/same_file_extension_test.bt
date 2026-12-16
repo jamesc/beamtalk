@@ -14,8 +14,7 @@
 
 TestCase subclass: SameFileExtensionTest
 
-  testValueInstanceExtension =>
-    self assert: ((SameFileExtPt x: 3) extra: 4) equals: 7
+  testValueInstanceExtension => self assert: ((SameFileExtPt x: 3) extra: 4) equals: 7
 
   testValueClassSideExtension => self assert: SameFileExtPt make getX equals: 9
 
@@ -38,5 +37,4 @@ TestCase subclass: SameFileExtensionTest
     self assert: (SameFileExtObj respondsTo: #extra) equals: true
     self assert: SameFileExtObj base equals: 1
 
-  testNativeClassSideExtension =>
-    self assert: SameFileExtNative cextra equals: 42
+  testNativeClassSideExtension => self assert: SameFileExtNative cextra equals: 42

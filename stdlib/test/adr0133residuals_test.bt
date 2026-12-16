@@ -13,43 +13,32 @@ TestCase subclass: Adr0133ResidualsTest
 
   testAssigned => self assert: Adr0133ResidualsActor spawn assigned equals: #(3)
 
-  testReturned =>
-    self assert: (Adr0133ResidualsActor spawn returned at: false) equals: #(1)
+  testReturned => self assert: (Adr0133ResidualsActor spawn returned at: false) equals: #(1)
 
   testLastStatement =>
     self assert: (Adr0133ResidualsActor spawn lastStatement at: true) equals: #(3)
 
   testStored => self assert: Adr0133ResidualsActor spawn stored equals: #(3)
 
-  testAssignedInDo =>
-    self assert: Adr0133ResidualsActor spawn assignedInDo equals: #(3)
+  testAssignedInDo => self assert: Adr0133ResidualsActor spawn assignedInDo equals: #(3)
 
-  testAssignedInArm =>
-    self assert: (Adr0133ResidualsActor spawn assignedInArm: true) equals: #(3)
+  testAssignedInArm => self assert: (Adr0133ResidualsActor spawn assignedInArm: true) equals: #(3)
 
-  testAssignedInOnDo =>
-    self assert: Adr0133ResidualsActor spawn assignedInOnDo equals: #(3)
+  testAssignedInOnDo => self assert: Adr0133ResidualsActor spawn assignedInOnDo equals: #(3)
 
-  testAssignedInEnsure =>
-    self assert: Adr0133ResidualsActor spawn assignedInEnsure equals: #(3)
+  testAssignedInEnsure => self assert: Adr0133ResidualsActor spawn assignedInEnsure equals: #(3)
 
-  testAssignedInCollect =>
-    self assert: Adr0133ResidualsActor spawn assignedInCollect equals: #(3)
+  testAssignedInCollect => self assert: Adr0133ResidualsActor spawn assignedInCollect equals: #(3)
 
-  testAssignedInInject =>
-    self assert: Adr0133ResidualsActor spawn assignedInInject equals: #(3)
+  testAssignedInInject => self assert: Adr0133ResidualsActor spawn assignedInInject equals: #(3)
 
-  testAssignedInIfNone =>
-    self assert: Adr0133ResidualsActor spawn assignedInIfNone equals: #(3)
+  testAssignedInIfNone => self assert: Adr0133ResidualsActor spawn assignedInIfNone equals: #(3)
 
-  testFieldWriting =>
-    self assert: Adr0133ResidualsActor spawn fieldWriting equals: #(#(3), 3)
+  testFieldWriting => self assert: Adr0133ResidualsActor spawn fieldWriting equals: #(#(3), 3)
 
-  testAssignedLocalInDo =>
-    self assert: Adr0133ResidualsActor spawn assignedLocalInDo equals: #(3)
+  testAssignedLocalInDo => self assert: Adr0133ResidualsActor spawn assignedLocalInDo equals: #(3)
 
-  testAssignedReadInDo =>
-    self assert: Adr0133ResidualsActor spawn assignedReadInDo equals: #(3)
+  testAssignedReadInDo => self assert: Adr0133ResidualsActor spawn assignedReadInDo equals: #(3)
 
   testAssignedLocalInArm =>
     self assert: (Adr0133ResidualsActor spawn assignedLocalInArm: true) equals: #(3)
@@ -60,8 +49,7 @@ TestCase subclass: Adr0133ResidualsTest
   testAssignedLocalInOnDo =>
     self assert: Adr0133ResidualsActor spawn assignedLocalInOnDo equals: #(3)
 
-  testAssignedReadInOnDo =>
-    self assert: Adr0133ResidualsActor spawn assignedReadInOnDo equals: #(3)
+  testAssignedReadInOnDo => self assert: Adr0133ResidualsActor spawn assignedReadInOnDo equals: #(3)
 
   testAssignedLocalInEnsure =>
     self assert: Adr0133ResidualsActor spawn assignedLocalInEnsure equals: #(3)
@@ -87,8 +75,7 @@ TestCase subclass: Adr0133ResidualsTest
   testAssignedReadInIfNone =>
     self assert: Adr0133ResidualsActor spawn assignedReadInIfNone equals: #(3)
 
-  testStatementInDo =>
-    self assert: Adr0133ResidualsActor spawn statementInDo equals: 1
+  testStatementInDo => self assert: Adr0133ResidualsActor spawn statementInDo equals: 1
 
   testStatementInTimesRepeat =>
     self assert: Adr0133ResidualsActor spawn statementInTimesRepeat equals: 7

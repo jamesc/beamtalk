@@ -139,8 +139,7 @@ TestCase subclass: TupleTest
     m := #{{1, 2} => #pair}
     self assert: (m at: {1, 2}) equals: #pair
 
-  testTupleLiteralFfiRoundTrip =>
-    self assert: (Erlang erlang tuple_to_list: {1, 2}) equals: #(1, 2)
+  testTupleLiteralFfiRoundTrip => self assert: (Erlang erlang tuple_to_list: {1, 2}) equals: #(1, 2)
 
   testTupleLiteralIsNotResult =>
     // {#ok, x} is a plain Tuple, not a Result
@@ -193,12 +192,10 @@ TestCase subclass: TupleTest
   testAtMatchesRuntimeHelper =>
     viaMethod := [:tup :i | tup at: i]
     viaHelper := [:tup :i | Erlang beamtalk_tuple at: tup idx: i]
-    #({#a, #b, #c}, {})
-      do: [:t |
-        #(-1, 0, 1, 2, 3, 4, 1.0, #a, nil)
-          do: [:i |
-            self assert: (self outcomeOf: [
-              viaMethod value: t value: i
-            ]) equals: (self outcomeOf: [viaHelper value: t value: i])
-          ]
+    #({#a, #b, #c}, {}) do: [:t |
+      #(-1, 0, 1, 2, 3, 4, 1.0, #a, nil) do: [:i |
+        self
+          assert: (self outcomeOf: [viaMethod value: t value: i])
+          equals: (self outcomeOf: [viaHelper value: t value: i])
       ]
+    ]

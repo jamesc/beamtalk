@@ -11,18 +11,16 @@ Actor subclass: BT1226ExcDoActor
 
   // Exception handler before state mutation in do: block body
   process: list =>
-    list
-      do: [:x |
-        [x / 0] on: Exception do: [:e | self.errors := self.errors + 1]
-        self.results := self.results add: x
-      ]
+    list do: [:x |
+      [x / 0] on: Exception do: [:e | self.errors := self.errors + 1]
+      self.results := self.results add: x
+    ]
     #{#results => self.results, #errors => self.errors}
 
   // Exception handler that does not fire, then state mutation
   processNoError: list =>
-    list
-      do: [:x |
-        [x + 1] on: Exception do: [:e | self.errors := self.errors + 1]
-        self.results := self.results add: x
-      ]
+    list do: [:x |
+      [x + 1] on: Exception do: [:e | self.errors := self.errors + 1]
+      self.results := self.results add: x
+    ]
     #{#results => self.results, #errors => self.errors}

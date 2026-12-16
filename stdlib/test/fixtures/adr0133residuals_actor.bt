@@ -12,73 +12,64 @@ Actor subclass: Adr0133ResidualsActor
 
   // A method-body assignment, then a receiver.
   assigned =>
-    r := #(1, 3)
-      groupBy: [:x |
-        k := x > 2
-        k
-      ]
+    r := #(1, 3) groupBy: [:x |
+      k := x > 2
+      k
+    ]
     r at: true
 
   // The method's last statement: its implicit reply.
   lastStatement =>
-    #(1, 3)
-      groupBy: [:x |
-        k := x > 2
-        k
-      ]
+    #(1, 3) groupBy: [:x |
+      k := x > 2
+      k
+    ]
 
   // `^` at the method body.
   returned =>
-    ^#(1, 3)
-      groupBy: [:x |
-        k := x > 2
-        k
-      ]
+    ^#(1, 3) groupBy: [:x |
+      k := x > 2
+      k
+    ]
 
   // A method-body field assignment.
   stored =>
-    self.groups := #(1, 3)
-      groupBy: [:x |
-        k := x > 2
-        k
-      ]
+    self.groups := #(1, 3) groupBy: [:x |
+      k := x > 2
+      k
+    ]
     self.groups at: true
 
   // An assignment inside a `do:` body.
   assignedInDo =>
     r := Dictionary new
-    #(1)
-      do: [:z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+    #(1) do: [:z |
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+    ]
     r at: true
 
   // An assignment inside a conditional arm.
   assignedInArm: c =>
     r := Dictionary new
-    c
-      ifTrue: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+    c ifTrue: [
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+    ]
     r at: true
 
   // An assignment inside an `on:do:` protected body.
   assignedInOnDo =>
     r := Dictionary new
     [
-      r := #(1, 3)
-        groupBy: [:x |
-          k := x > 2
-          k
-        ]
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
+      ]
       0
     ] on: Error do: [:e | 0]
     r at: true
@@ -86,29 +77,25 @@ Actor subclass: Adr0133ResidualsActor
   // An assignment inside an `ensure:` cleanup.
   assignedInEnsure =>
     r := Dictionary new
-    [nil]
-      ensure: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+    [nil] ensure: [
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+    ]
     r at: true
 
   // An assignment inside a `collect:` body.
   assignedInCollect =>
     r := Dictionary new
     @expect discarded_update
-    #(1)
-      collect: [:z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        z
+    #(1) collect: [:z |
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      z
+    ]
     r at: true
 
   // An assignment inside an `inject:into:` body.
@@ -117,11 +104,10 @@ Actor subclass: Adr0133ResidualsActor
     #(1)
       inject: 0
       into: [:a :z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+        r := #(1, 3) groupBy: [:x |
+          k := x > 2
+          k
+        ]
         a
       ]
     r at: true
@@ -132,91 +118,80 @@ Actor subclass: Adr0133ResidualsActor
     #(1)
       detect: [:z | false]
       ifNone: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+        r := #(1, 3) groupBy: [:x |
+          k := x > 2
+          k
+        ]
         0
       ]
     r at: true
 
   // A block that writes a field: the threaded fold, assigned.
   fieldWriting =>
-    r := #(1, 3)
-      groupBy: [:x |
-        self.groups := x
-        x > 2
-      ]
+    r := #(1, 3) groupBy: [:x |
+      self.groups := x
+      x > 2
+    ]
     #(r at: true, self.groups)
 
   // Do: a block-local `r`, read in the same block after the assignment.
   assignedLocalInDo =>
     self.groups := nil
-    #(1)
-      do: [:z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := r at: true
+    #(1) do: [:z |
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := r at: true
+    ]
     self.groups
 
   // Do: an outer-bound `r`, read in the same block after the assignment.
   assignedReadInDo =>
     r := Dictionary new
     self.groups := nil
-    #(1)
-      do: [:z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := r at: true
+    #(1) do: [:z |
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := r at: true
+    ]
     self.groups
 
   // Arm: a block-local `r`, read in the same block after the assignment.
   assignedLocalInArm: c =>
     self.groups := nil
-    c
-      ifTrue: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := r at: true
+    c ifTrue: [
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := r at: true
+    ]
     self.groups
 
   // Arm: an outer-bound `r`, read in the same block after the assignment.
   assignedReadInArm: c =>
     r := Dictionary new
     self.groups := nil
-    c
-      ifTrue: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := r at: true
+    c ifTrue: [
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := r at: true
+    ]
     self.groups
 
   // OnDo: a block-local `r`, read in the same block after the assignment.
   assignedLocalInOnDo =>
     self.groups := nil
     [
-      r := #(1, 3)
-        groupBy: [:x |
-          k := x > 2
-          k
-        ]
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
+      ]
       self.groups := r at: true
       0
     ] on: Error do: [:e | 0]
@@ -227,11 +202,10 @@ Actor subclass: Adr0133ResidualsActor
     r := Dictionary new
     self.groups := nil
     [
-      r := #(1, 3)
-        groupBy: [:x |
-          k := x > 2
-          k
-        ]
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
+      ]
       self.groups := r at: true
       0
     ] on: Error do: [:e | 0]
@@ -240,46 +214,40 @@ Actor subclass: Adr0133ResidualsActor
   // Ensure: a block-local `r`, read in the same block after the assignment.
   assignedLocalInEnsure =>
     self.groups := nil
-    [nil]
-      ensure: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := r at: true
+    [nil] ensure: [
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := r at: true
+    ]
     self.groups
 
   // Ensure: an outer-bound `r`, read in the same block after the assignment.
   assignedReadInEnsure =>
     r := Dictionary new
     self.groups := nil
-    [nil]
-      ensure: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := r at: true
+    [nil] ensure: [
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := r at: true
+    ]
     self.groups
 
   // Collect: a block-local `r`, read in the same block after the assignment.
   assignedLocalInCollect =>
     self.groups := nil
     @expect discarded_update
-    #(1)
-      collect: [:z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := r at: true
-        z
+    #(1) collect: [:z |
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := r at: true
+      z
+    ]
     self.groups
 
   // Collect: an outer-bound `r`, read in the same block after the assignment.
@@ -287,16 +255,14 @@ Actor subclass: Adr0133ResidualsActor
     r := Dictionary new
     self.groups := nil
     @expect discarded_update
-    #(1)
-      collect: [:z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := r at: true
-        z
+    #(1) collect: [:z |
+      r := #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := r at: true
+      z
+    ]
     self.groups
 
   // Inject: a block-local `r`, read in the same block after the assignment.
@@ -305,11 +271,10 @@ Actor subclass: Adr0133ResidualsActor
     #(1)
       inject: 0
       into: [:a :z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+        r := #(1, 3) groupBy: [:x |
+          k := x > 2
+          k
+        ]
         self.groups := r at: true
         a
       ]
@@ -322,11 +287,10 @@ Actor subclass: Adr0133ResidualsActor
     #(1)
       inject: 0
       into: [:a :z |
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+        r := #(1, 3) groupBy: [:x |
+          k := x > 2
+          k
+        ]
         self.groups := r at: true
         a
       ]
@@ -338,11 +302,10 @@ Actor subclass: Adr0133ResidualsActor
     #(1)
       detect: [:z | false]
       ifNone: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+        r := #(1, 3) groupBy: [:x |
+          k := x > 2
+          k
+        ]
         self.groups := r at: true
         0
       ]
@@ -355,11 +318,10 @@ Actor subclass: Adr0133ResidualsActor
     #(1)
       detect: [:z | false]
       ifNone: [
-        r := #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
+        r := #(1, 3) groupBy: [:x |
+          k := x > 2
+          k
+        ]
         self.groups := r at: true
         0
       ]
@@ -367,26 +329,22 @@ Actor subclass: Adr0133ResidualsActor
 
   // A non-final `groupBy:` statement in a `do:` body.
   statementInDo =>
-    #(1)
-      do: [:z |
-        #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := z
+    #(1) do: [:z |
+      #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := z
+    ]
     self.groups
 
   // A non-final `groupBy:` statement in a `timesRepeat:` body.
   statementInTimesRepeat =>
-    1
-      timesRepeat: [
-        #(1, 3)
-          groupBy: [:x |
-            k := x > 2
-            k
-          ]
-        self.groups := 7
+    1 timesRepeat: [
+      #(1, 3) groupBy: [:x |
+        k := x > 2
+        k
       ]
+      self.groups := 7
+    ]
     self.groups

@@ -15,8 +15,7 @@ TestCase subclass: SubprocessTest
   // --- Platform command helpers ---
   echoExe => self.isUnix ifTrue: ["/bin/echo"] ifFalse: ["cmd"]
 
-  echoArgs: text =>
-    self.isUnix ifTrue: [#(text)] ifFalse: [#("/c", "echo " ++ text)]
+  echoArgs: text => self.isUnix ifTrue: [#(text)] ifFalse: [#("/c", "echo " ++ text)]
 
   shellExe => self.isUnix ifTrue: ["/bin/sh"] ifFalse: ["cmd"]
 
@@ -24,10 +23,7 @@ TestCase subclass: SubprocessTest
 
   sleepExe => self.isUnix ifTrue: ["/bin/sleep"] ifFalse: ["cmd"]
 
-  sleepArgs =>
-    self.isUnix ifTrue: [
-      #("60")
-    ] ifFalse: [#("/c", "ping -n 60 127.0.0.1 >nul")]
+  sleepArgs => self.isUnix ifTrue: [#("60")] ifFalse: [#("/c", "ping -n 60 127.0.0.1 >nul")]
 
   trueExe => self.isUnix ifTrue: ["/usr/bin/env"] ifFalse: ["cmd"]
 
@@ -36,29 +32,24 @@ TestCase subclass: SubprocessTest
   stderrScript => self.isUnix ifTrue: ["echo err >&2"] ifFalse: ["echo err>&2"]
 
   stdoutStderrScript =>
-    self.isUnix ifTrue: [
-      "echo out; echo err >&2"
-    ] ifFalse: ["echo out& echo err>&2"]
+    self.isUnix ifTrue: ["echo out; echo err >&2"] ifFalse: ["echo out& echo err>&2"]
 
   multilineScript =>
-    self.isUnix ifTrue: [
-      "printf 'alpha\nbeta\ngamma\n'"
-    ] ifFalse: ["(echo alpha& echo beta& echo gamma)"]
+    self.isUnix
+      ifTrue: ["printf 'alpha\nbeta\ngamma\n'"]
+      ifFalse: ["(echo alpha& echo beta& echo gamma)"]
 
   stderrMultilineScript =>
-    self.isUnix ifTrue: [
-      "echo x >&2; echo y >&2; echo z >&2"
-    ] ifFalse: ["(echo x& echo y& echo z)>&2"]
+    self.isUnix
+      ifTrue: ["echo x >&2; echo y >&2; echo z >&2"]
+      ifFalse: ["(echo x& echo y& echo z)>&2"]
 
-  partialLineScript =>
-    self.isUnix ifTrue: ["printf hello"] ifFalse: ["<nul set /p =hello"]
+  partialLineScript => self.isUnix ifTrue: ["printf hello"] ifFalse: ["<nul set /p =hello"]
 
   pwdScript => self.isUnix ifTrue: ["pwd"] ifFalse: ["cd"]
 
   envAndPwdScript =>
-    self.isUnix ifTrue: [
-      "echo $BT_TEST_SEED; pwd"
-    ] ifFalse: ["echo %BT_TEST_SEED%& cd"]
+    self.isUnix ifTrue: ["echo $BT_TEST_SEED; pwd"] ifFalse: ["echo %BT_TEST_SEED%& cd"]
 
   envDir => File tempDirectory
 
@@ -159,7 +150,9 @@ TestCase subclass: SubprocessTest
 
   testStderrLinesStream =>
     // echo writes three lines to stderr; stderrLines asList materializes them
-    agent := (Subprocess open: self shellExe args: (self shellArgs: self stderrMultilineScript)) unwrap
+    agent := (Subprocess
+      open: self shellExe
+      args: (self shellArgs: self stderrMultilineScript)) unwrap
     self assert: agent stderrLines asList equals: #("x", "y", "z")
     self assert: agent stop equals: #ok
 

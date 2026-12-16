@@ -30,8 +30,7 @@ sealed Announcer subclass: SystemAnnouncer
   /// ```beamtalk
   /// SystemAnnouncer current class   // => SystemAnnouncer
   /// ```
-  class current -> SystemAnnouncer =>
-    (Erlang beamtalk_announcements) systemAnnouncer
+  class current -> SystemAnnouncer => (Erlang beamtalk_announcements) systemAnnouncer
 
   /// PROHIBITED on SystemAnnouncer — it is a singleton reached only through
   /// `current`. It would otherwise inherit `Announcer class >> new` (BT-4479)

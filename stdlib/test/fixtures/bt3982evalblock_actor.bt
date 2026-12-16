@@ -26,8 +26,7 @@ Actor subclass: Bt3982EvalblockActor
 
   arrayElement => #([:y | self.count := y] value: 5, self.count)
 
-  keywordArguments =>
-    self pair: ([:y | self.count := y] value: 5) with: self.count
+  keywordArguments => self pair: ([:y | self.count := y] value: 5) with: self.count
 
   keywordArgument => self take: ([:y | self.count := y] value: 5)
 
@@ -35,11 +34,7 @@ Actor subclass: Bt3982EvalblockActor
 
   twoArguments => {[:y :z | self.count := y + z] value: 2 value: 3, self.count}
 
-  threeArguments =>
-    {[:a :b :c | self.count := a + b + c]
-      value: 1
-      value: 2
-      value: 2, self.count}
+  threeArguments => {[:a :b :c | self.count := a + b + c] value: 1 value: 2 value: 2, self.count}
 
   statementThenRead =>
     [:y | self.count := y] value: 5
@@ -53,13 +48,13 @@ Actor subclass: Bt3982EvalblockActor
 
   lastExpression => [:y | self.count := y] value: 5
 
-  argumentWritesField =>
-    {[:y | self.m := y] value: (self.count := 5), self.count, self.m}
+  argumentWritesField => {[:y | self.m := y] value: (self.count := 5), self.count, self.m}
 
   argumentsInOrder =>
-    {[:a :b |
-      self.m := a * 10 + b
-    ] value: (self.count := 1) value: (self.count := self.count + 1), self.m}
+    {
+      [:a :b | self.m := a * 10 + b] value: (self.count := 1) value: (self.count := self.count + 1),
+      self.m
+    }
 
   parenthesized =>
     ([
@@ -87,14 +82,13 @@ Actor subclass: Bt3982EvalblockActor
 
   nonLastInDo =>
     r := 0
-    #(1, 2)
-      do: [:z |
-        [
-          n := 3
-          n
-        ] value
-        r := r + z
-      ]
+    #(1, 2) do: [:z |
+      [
+        n := 3
+        n
+      ] value
+      r := r + z
+    ]
     r
 
   nestedFive =>
@@ -123,86 +117,79 @@ Actor subclass: Bt3982EvalblockActor
       ]
 
   inReject =>
-    (#(1, 2)
-      reject: [:z |
-        [
-          n := z > 1
-          n
-        ] value
-      ]) size
+    (#(1, 2) reject: [:z |
+      [
+        n := z > 1
+        n
+      ] value
+    ]) size
 
   inOr =>
     flag := false
-    flag
-      or: [
-        [
-          n := true
-          n
-        ] value
-      ]
+    flag or: [
+      [
+        n := true
+        n
+      ] value
+    ]
 
   foldWritesOuter =>
     r := 0
-    #(1, 2)
-      do: [:z |
-        r := r + z
-        [
-          n := 3
-          n
-        ] value
-      ]
+    #(1, 2) do: [:z |
+      r := r + z
+      [
+        n := 3
+        n
+      ] value
+    ]
     r
 
   foldWritesOuterNonLast =>
     r := 0
-    #(1, 2)
-      do: [:z |
-        r := r + z
-        [
-          n := 3
-          n
-        ] value
-        4
-      ]
+    #(1, 2) do: [:z |
+      r := r + z
+      [
+        n := 3
+        n
+      ] value
+      4
+    ]
     r
 
   foldNestedEvaluated =>
     r := 0
-    #(1, 2)
-      do: [:z |
-        r := r + z
+    #(1, 2) do: [:z |
+      r := r + z
+      [
         [
-          [
-            n := 3
-            n
-          ] value
+          n := 3
+          n
         ] value
-      ]
+      ] value
+    ]
     r
 
   foldOtherAssign =>
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:z |
-        q := [
-          n := 3
-          n
-        ] value
-        r := r + q
-      ]
+    #(1, 2) collect: [:z |
+      q := [
+        n := 3
+        n
+      ] value
+      r := r + q
+    ]
     r
 
   collectWritesOuter =>
     r := 0
-    xs := #(1, 2)
-      collect: [:z |
-        r := r + z
-        [
-          n := z * 3
-          n
-        ] value
-      ]
+    xs := #(1, 2) collect: [:z |
+      r := r + z
+      [
+        n := z * 3
+        n
+      ] value
+    ]
     {xs, r}
 
   injectWritesOuter =>
@@ -223,9 +210,7 @@ Actor subclass: Bt3982EvalblockActor
     b value: 5
 
   ffiFieldWrite =>
-    (Erlang lists) map: [:z |
-      {[:y | self.count := y] value: z, self.count}
-    ] with: #(5)
+    (Erlang lists) map: [:z | {[:y | self.count := y] value: z, self.count}] with: #(5)
 
   userFieldWrite => self ap: [{[:y | self.count := y] value: 5, self.count}]
 
@@ -233,11 +218,9 @@ Actor subclass: Bt3982EvalblockActor
     flag := true
     flag ifTrue: [{[:y | self.count := y] value: 5, self.count}] ifFalse: [0]
 
-  collectTuple =>
-    #(5) collect: [:z | {[:y | self.count := y] value: z, self.count}]
+  collectTuple => #(5) collect: [:z | {[:y | self.count := y] value: z, self.count}]
 
-  protectedTuple =>
-    [{[:y | self.count := y] value: 5, self.count}] on: Error do: [:e | 0]
+  protectedTuple => [{[:y | self.count := y] value: 5, self.count}] on: Error do: [:e | 0]
 
   protectedLastField => [[:y | self.count := y] value: 5] on: Error do: [:e | 0]
 
@@ -251,24 +234,22 @@ Actor subclass: Bt3982EvalblockActor
 
   doBodyOperand =>
     t := 0
-    #(1, 2, 3)
-      do: [:i |
-        t := t + ([:z |
-          w := z
-          w
-        ] value: i)
-      ]
+    #(1, 2, 3) do: [:i |
+      t := t + ([:z |
+        w := z
+        w
+      ] value: i)
+    ]
     t
 
   collectBodyOperand =>
     t := 0
-    xs := #(1, 2)
-      collect: [:i |
-        t := t + ([:z |
-          w := z
-          w
-        ] value: i)
-      ]
+    xs := #(1, 2) collect: [:i |
+      t := t + ([:z |
+        w := z
+        w
+      ] value: i)
+    ]
     {xs, t}
 
   methodOperand =>
@@ -300,13 +281,12 @@ Actor subclass: Bt3982EvalblockActor
       do: [:i |
         self.m := self.m + 1
         t := t + 1
-        c
-          ifTrue: [
-            [:z |
-              w := z
-              w
-            ] value: i
-          ]
+        c ifTrue: [
+          [:z |
+            w := z
+            w
+          ] value: i
+        ]
       ]
     {t, self.m}
 
@@ -337,119 +317,112 @@ Actor subclass: Bt3982EvalblockActor
 
   fieldSendInDo =>
     t := 0
-    #(1, 2)
-      do: [:i |
-        t := t + ([:z |
-          self.m := self.m + 1
-          z
-        ] value: i)
-      ]
+    #(1, 2) do: [:i |
+      t := t + ([:z |
+        self.m := self.m + 1
+        z
+      ] value: i)
+    ]
     {t, self.m}
 
-  selfSendInCollect =>
-    #(1, 2) collect: [:i | ([:z | self peek: z] value: i) + 1]
+  selfSendInCollect => #(1, 2) collect: [:i | ([:z | self peek: z] value: i) + 1]
 
   nestedArgumentFieldWrite =>
-    {[:y | self.count := y]
-      value: ([:k |
-        self.m := 2
-        k + 5
-      ] value: 2), self.count, self.m}
+    {
+      [:y | self.count := y]
+        value: ([:k |
+          self.m := 2
+          k + 5
+        ] value: 2),
+      self.count,
+      self.m
+    }
 
   innerFoldUnderWritingFold =>
     r := 0
-    #(1)
-      do: [:y |
-        r := 1
-        #(1)
-          do: [:z |
-            [
-              n := 3
-              n
-            ] value
-            4
-          ]
+    #(1) do: [:y |
+      r := 1
+      #(1) do: [:z |
+        [
+          n := 3
+          n
+        ] value
+        4
       ]
+    ]
     r
 
   innerCollectAssignUnderWritingFold =>
     r := 0
-    #(1)
-      do: [:y |
-        r := 1
-        #(1)
-          collect: [:z |
-            q := [
-              n := 3
-              n
-            ] value
-            q
-          ]
+    #(1) do: [:y |
+      r := 1
+      #(1) collect: [:z |
+        q := [
+          n := 3
+          n
+        ] value
+        q
       ]
+    ]
     r
 
   protectedUnderWritingFold =>
     r := 0
-    #(1)
-      do: [:y |
-        r := 1
+    #(1) do: [:y |
+      r := 1
+      [
+        [
+          n := 3
+          n
+        ] value
+        4
+      ] on: Error do: [:e | 0]
+    ]
+    r
+
+  evaluatedUnderWritingFold =>
+    r := 0
+    #(1) do: [:y |
+      r := 1
+      [
         [
           [
             n := 3
             n
           ] value
           4
-        ] on: Error do: [:e | 0]
-      ]
-    r
-
-  evaluatedUnderWritingFold =>
-    r := 0
-    #(1)
-      do: [:y |
-        r := 1
-        [
-          [
-            [
-              n := 3
-              n
-            ] value
-            4
-          ] value
-          5
         ] value
-      ]
+        5
+      ] value
+    ]
     r
 
   ensureUnderWritingCollect =>
     r := 0
     @expect discarded_update
-    #(1)
-      collect: [:y |
-        r := 1
+    #(1) collect: [:y |
+      r := 1
+      [
         [
-          [
-            n := 3
-            n
-          ] value
-        ] ensure: [nil]
-      ]
+          n := 3
+          n
+        ] value
+      ] ensure: [nil]
+    ]
     r
 
   twoFoldsDifferentLocals =>
     r := 0
     s := 0
-    #(1)
-      do: [:y |
-        r := 1
-        #(1)
-          do: [:z |
-            s := [
-              n := 3
-              n
-            ] value
-          ]
+    #(1) do: [:y |
+      r := 1
+      #(1) do: [:z |
+        s := [
+          n := 3
+          n
+        ] value
       ]
+    ]
     {r, s}
 
   ffiAssignedRepro =>
@@ -496,48 +469,44 @@ Actor subclass: Bt3982EvalblockActor
   unmeasuredArmUnderFold =>
     r := 0
     flag := false
-    #(1)
-      do: [:y |
-        r := 1
-        flag
-          or: [
-            [
-              n := true
-              n
-            ] value
-            true
-          ]
+    #(1) do: [:y |
+      r := 1
+      flag or: [
+        [
+          n := true
+          n
+        ] value
+        true
       ]
+    ]
     r
 
   nilArmUnderFold =>
     r := 0
-    #(1)
-      do: [:y |
-        r := 1
-        nil
-          ifNil: [3]
-          ifNotNil: [:v |
-            [
-              n := 3
-              n
-            ] value
-            4
-          ]
-      ]
+    #(1) do: [:y |
+      r := 1
+      nil
+        ifNil: [3]
+        ifNotNil: [:v |
+          [
+            n := 3
+            n
+          ] value
+          4
+        ]
+    ]
     r
 
   rejectAssignsOuter =>
     r := 0
     @expect discarded_update
-    #(1)
-      reject: [:z |
-        r := [
-          n := 3
-          n
-        ] value
-        true
-      ]
+    #(1) reject: [:z |
+      r := [
+        n := 3
+        n
+      ] value
+      true
+    ]
     r
 
   measuredInUnmeasured =>
@@ -545,44 +514,44 @@ Actor subclass: Bt3982EvalblockActor
     flag := false
     c := true
     @expect discarded_update
-    flag
-      or: [
-        c
-          ifTrue: [
-            r := [
-              n := 3
-              n
-            ] value
-          ]
-          ifFalse: [0]
-        true
-      ]
+    flag or: [
+      c
+        ifTrue: [
+          r := [
+            n := 3
+            n
+          ] value
+        ]
+        ifFalse: [0]
+      true
+    ]
     r
 
   anySatisfyBlock =>
-    #(1)
-      anySatisfy: [:z |
-        [
-          n := true
-          n
-        ] value
-      ]
+    #(1) anySatisfy: [:z |
+      [
+        n := true
+        n
+      ] value
+    ]
 
   keysAndValuesBlock =>
-    #{1 => 2}
-      keysAndValuesDo: [:k :v |
-        [
-          n := 3
-          n
-        ] value
-      ]
+    #{1 => 2} keysAndValuesDo: [:k :v |
+      [
+        n := 3
+        n
+      ] value
+    ]
     nil
 
   fieldAssignInOperand =>
-    {([
-      n := 3
-      n
-    ] value) + 1, [self.m := 3] value}
+    {
+      ([
+        n := 3
+        n
+      ] value) + 1,
+      [self.m := 3] value
+    }
 
   whileConditionOperand =>
     [([:y | self.count := y + self.count] value: 1) < 3] whileTrue: [nil]
@@ -599,11 +568,10 @@ Actor subclass: Bt3982EvalblockActor
   hybridWhileOperand =>
     i := 0
     x := 0
-    [i < 3]
-      whileTrue: [
-        x := ([:y | self.count := y] value: i) + x
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      x := ([:y | self.count := y] value: i) + x
+      i := i + 1
+    ]
     {self.count, x}
 
   hybridToDoNested =>
@@ -612,11 +580,10 @@ Actor subclass: Bt3982EvalblockActor
 
   hybridWhileUnary =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self.m := [self.count := i] value
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self.m := [self.count := i] value
+      i := i + 1
+    ]
     {self.count, self.m}
 
   hybridDoNested =>
@@ -717,96 +684,88 @@ Actor subclass: Bt3982EvalblockActor
 
   timesBodyA =>
     r := 0
-    1
-      timesRepeat: [
-        r := 3
-        [
-          n := 3
-          n
-        ] value
-      ]
+    1 timesRepeat: [
+      r := 3
+      [
+        n := 3
+        n
+      ] value
+    ]
     r
 
   timesBodyB =>
     r := 0
-    1
-      timesRepeat: [
-        r := 3
-        [
-          n := 3
-          n
-        ] value
-        4
-      ]
+    1 timesRepeat: [
+      r := 3
+      [
+        n := 3
+        n
+      ] value
+      4
+    ]
     r
 
   timesBodyC =>
     r := 0
-    1
-      timesRepeat: [
-        [
-          n := 3
-          n
-        ] value
-        r := 3
-      ]
+    1 timesRepeat: [
+      [
+        n := 3
+        n
+      ] value
+      r := 3
+    ]
     r
 
   timesBodyD =>
     r := 0
-    1
-      timesRepeat: [
-        r := 3
-        [:k |
-          n := k
-          n
-        ] value: 3
-      ]
+    1 timesRepeat: [
+      r := 3
+      [:k |
+        n := k
+        n
+      ] value: 3
+    ]
     r
 
   timesBodyE =>
     r := 0
-    1
-      timesRepeat: [
-        q := [
-          n := 3
-          n
-        ] value
-        r := q
-      ]
+    1 timesRepeat: [
+      q := [
+        n := 3
+        n
+      ] value
+      r := q
+    ]
     r
 
   timesBodyF =>
     r := 0
-    1
-      timesRepeat: [
-        r := 3
-        q := [
-          n := 3
-          n
-        ] value
-        q
-      ]
+    1 timesRepeat: [
+      r := 3
+      q := [
+        n := 3
+        n
+      ] value
+      q
+    ]
     r
 
   timesBodyG =>
     r := 0
-    1
-      timesRepeat: [
-        r := [
-          n := 3
-          n
-        ] value
-      ]
+    1 timesRepeat: [
+      r := [
+        n := 3
+        n
+      ] value
+    ]
     r
 
   whileFalseAssign =>
     r := 0
-    [r > 1]
-      whileFalse: [
-        r := [
-          n := 3
-          n
-        ] value
-      ]
+    [r > 1] whileFalse: [
+      r := [
+        n := 3
+        n
+      ] value
+    ]
     r

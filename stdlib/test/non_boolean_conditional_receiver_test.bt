@@ -43,7 +43,11 @@ TestCase subclass: NonBooleanConditionalReceiverTest
 
   // The columns every method name below exists in: [name, receiver].
   columns =>
-    #[#[#classMethod, NonBooleanCondClass], #[#valueType, NonBooleanCondValue new], #[#actor, NonBooleanCondActor spawn]]
+    #[
+      #[#classMethod, NonBooleanCondClass],
+      #[#valueType, NonBooleanCondValue new],
+      #[#actor, NonBooleanCondActor spawn]
+    ]
 
   pureSelectors => #(#pureIfTrue:, #pureIfFalse:, #pureIfTrueIfFalse:)
 
@@ -51,24 +55,30 @@ TestCase subclass: NonBooleanConditionalReceiverTest
     #(#localIfTrue:, #localIfFalse:, #localIfTrueIfFalse:, #localTailIfTrue:, #localCollectIfTrue:)
 
   fieldSelectors =>
-    #(#fieldIfTrue:, #fieldIfFalse:, #fieldIfTrueIfFalse:, #fieldTailIfTrue:, #fieldDoIfTrue:, #loopReturnIfTrue:, #returnIfTrue:)
+    #(
+      #fieldIfTrue:,
+      #fieldIfFalse:,
+      #fieldIfTrueIfFalse:,
+      #fieldTailIfTrue:,
+      #fieldDoIfTrue:,
+      #loopReturnIfTrue:,
+      #returnIfTrue:
+    )
 
   vtFieldSelectors =>
     #(#vtFieldIfTrue:, #vtFieldIfFalse:, #vtFieldIfTrueIfFalse:, #vtFieldTailIfTrue:)
 
   // Runs `aBlock` on the [target, selector] pair of every cell of the matrix.
   eachCellDo: aBlock =>
-    self columns
-      do: [:col |
-        self pureSelectors do: [:sel | aBlock value: #[col at: 2, sel]]
-        self localSelectors do: [:sel | aBlock value: #[col at: 2, sel]]
-      ]
+    self columns do: [:col |
+      self pureSelectors do: [:sel | aBlock value: #[col at: 2, sel]]
+      self localSelectors do: [:sel | aBlock value: #[col at: 2, sel]]
+    ]
     actor := NonBooleanCondActor spawn
     self fieldSelectors do: [:sel | aBlock value: #[actor, sel]]
     self vtFieldSelectors do: [:sel | aBlock value: #[self, sel]]
 
-  run: cell with: receiver =>
-    (cell at: 1) perform: (cell at: 2) withArguments: #(receiver)
+  run: cell with: receiver => (cell at: 1) perform: (cell at: 2) withArguments: #(receiver)
 
   // Asserts `target sel: receiver` answers `expected`; the selector is in the
   // compared arrays so a failure names the cell.
@@ -77,181 +87,63 @@ TestCase subclass: NonBooleanConditionalReceiverTest
     self assert: #[sel, got] equals: #[sel, expected]
 
   testNilRaisesDoesNotUnderstand =>
-    self eachCellDo: [:cell |
-      self should: [self run: cell with: nil] raise: #does_not_understand
-    ]
+    self eachCellDo: [:cell | self should: [self run: cell with: nil] raise: #does_not_understand]
 
   testIntegerRaisesDoesNotUnderstand =>
-    self eachCellDo: [:cell |
-      self should: [self run: cell with: 3] raise: #does_not_understand
-    ]
+    self eachCellDo: [:cell | self should: [self run: cell with: 3] raise: #does_not_understand]
 
   testIgnoringReceiverAnswersItsMethod =>
     r := NonBooleanCondIgnoring new
-    self columns
-      do: [:col |
-        t := col at: 2
-        self
-          check: t
-          sel: #pureIfTrue:
-          with: r
-          expect: #ignoredIfTrue
-        self
-          check: t
-          sel: #pureIfFalse:
-          with: r
-          expect: #ignoredIfFalse
-        self
-          check: t
-          sel: #pureIfTrueIfFalse:
-          with: r
-          expect: #ignoredIfTrueIfFalse
-        self
-          check: t
-          sel: #localIfTrue:
-          with: r
-          expect: #[#ignoredIfTrue, 0]
-        self
-          check: t
-          sel: #localIfFalse:
-          with: r
-          expect: #[#ignoredIfFalse, 0]
-        self
-          check: t
-          sel: #localIfTrueIfFalse:
-          with: r
-          expect: #[#ignoredIfTrueIfFalse, 0]
-        self
-          check: t
-          sel: #localTailIfTrue:
-          with: r
-          expect: #ignoredIfTrue
-        self
-          check: t
-          sel: #localCollectIfTrue:
-          with: r
-          expect: #[#ignoredIfTrue, 0]
-      ]
+    self columns do: [:col |
+      t := col at: 2
+      self check: t sel: #pureIfTrue: with: r expect: #ignoredIfTrue
+      self check: t sel: #pureIfFalse: with: r expect: #ignoredIfFalse
+      self check: t sel: #pureIfTrueIfFalse: with: r expect: #ignoredIfTrueIfFalse
+      self check: t sel: #localIfTrue: with: r expect: #[#ignoredIfTrue, 0]
+      self check: t sel: #localIfFalse: with: r expect: #[#ignoredIfFalse, 0]
+      self check: t sel: #localIfTrueIfFalse: with: r expect: #[#ignoredIfTrueIfFalse, 0]
+      self check: t sel: #localTailIfTrue: with: r expect: #ignoredIfTrue
+      self check: t sel: #localCollectIfTrue: with: r expect: #[#ignoredIfTrue, 0]
+    ]
 
   testIgnoringReceiverLeavesFieldsUnwritten =>
     r := NonBooleanCondIgnoring new
     a := NonBooleanCondActor spawn
-    self
-      check: a
-      sel: #fieldIfTrue:
-      with: r
-      expect: #[#ignoredIfTrue, 0]
-    self
-      check: a
-      sel: #fieldIfFalse:
-      with: r
-      expect: #[#ignoredIfFalse, 0]
-    self
-      check: a
-      sel: #fieldIfTrueIfFalse:
-      with: r
-      expect: #[#ignoredIfTrueIfFalse, 0]
-    self
-      check: a
-      sel: #fieldTailIfTrue:
-      with: r
-      expect: #ignoredIfTrue
+    self check: a sel: #fieldIfTrue: with: r expect: #[#ignoredIfTrue, 0]
+    self check: a sel: #fieldIfFalse: with: r expect: #[#ignoredIfFalse, 0]
+    self check: a sel: #fieldIfTrueIfFalse: with: r expect: #[#ignoredIfTrueIfFalse, 0]
+    self check: a sel: #fieldTailIfTrue: with: r expect: #ignoredIfTrue
     self assert: a n equals: 0
-    self
-      check: a
-      sel: #fieldDoIfTrue:
-      with: r
-      expect: 0
-    self
-      check: a
-      sel: #loopReturnIfTrue:
-      with: r
-      expect: #none
-    self
-      check: a
-      sel: #returnIfTrue:
-      with: r
-      expect: #late
+    self check: a sel: #fieldDoIfTrue: with: r expect: 0
+    self check: a sel: #loopReturnIfTrue: with: r expect: #none
+    self check: a sel: #returnIfTrue: with: r expect: #late
     self assert: a n equals: 0
-    self
-      check: self
-      sel: #vtFieldIfTrue:
-      with: r
-      expect: #[#ignoredIfTrue, 0]
-    self
-      check: self
-      sel: #vtFieldIfFalse:
-      with: r
-      expect: #[#ignoredIfFalse, 0]
-    self
-      check: self
-      sel: #vtFieldIfTrueIfFalse:
-      with: r
-      expect: #[#ignoredIfTrueIfFalse, 0]
-    self
-      check: self
-      sel: #vtFieldTailIfTrue:
-      with: r
-      expect: #ignoredIfTrue
+    self check: self sel: #vtFieldIfTrue: with: r expect: #[#ignoredIfTrue, 0]
+    self check: self sel: #vtFieldIfFalse: with: r expect: #[#ignoredIfFalse, 0]
+    self check: self sel: #vtFieldIfTrueIfFalse: with: r expect: #[#ignoredIfTrueIfFalse, 0]
+    self check: self sel: #vtFieldTailIfTrue: with: r expect: #ignoredIfTrue
 
   testCallingReceiverRunsPureArm =>
     r := NonBooleanCondCalling new
-    self columns
-      do: [:col |
-        t := col at: 2
-        self
-          check: t
-          sel: #pureIfTrue:
-          with: r
-          expect: #[#ifTrue, 1]
-        self
-          check: t
-          sel: #pureIfFalse:
-          with: r
-          expect: #[#ifFalse, 1]
-        self
-          check: t
-          sel: #pureIfTrueIfFalse:
-          with: r
-          expect: #[#ifTrueIfFalse, 2]
-      ]
+    self columns do: [:col |
+      t := col at: 2
+      self check: t sel: #pureIfTrue: with: r expect: #[#ifTrue, 1]
+      self check: t sel: #pureIfFalse: with: r expect: #[#ifFalse, 1]
+      self check: t sel: #pureIfTrueIfFalse: with: r expect: #[#ifTrueIfFalse, 2]
+    ]
 
   testCallingReceiverRunsActorFieldWrite =>
     r := NonBooleanCondCalling new
     a := NonBooleanCondActor spawn
-    self
-      check: a
-      sel: #fieldIfTrue:
-      with: r
-      expect: #[#[#ifTrue, 1], 1]
-    self
-      check: a
-      sel: #fieldIfFalse:
-      with: r
-      expect: #[#[#ifFalse, 1], 1]
-    self
-      check: a
-      sel: #fieldIfTrueIfFalse:
-      with: r
-      expect: #[#[#ifTrueIfFalse, 2], 2]
+    self check: a sel: #fieldIfTrue: with: r expect: #[#[#ifTrue, 1], 1]
+    self check: a sel: #fieldIfFalse: with: r expect: #[#[#ifFalse, 1], 1]
+    self check: a sel: #fieldIfTrueIfFalse: with: r expect: #[#[#ifTrueIfFalse, 2], 2]
     a reset
-    self
-      check: a
-      sel: #fieldTailIfTrue:
-      with: r
-      expect: #[#ifTrue, 1]
+    self check: a sel: #fieldTailIfTrue: with: r expect: #[#ifTrue, 1]
     self assert: a n equals: 1
-    self
-      check: a
-      sel: #fieldDoIfTrue:
-      with: r
-      expect: 1
+    self check: a sel: #fieldDoIfTrue: with: r expect: 1
     // A `^` out of the arm returns from the method, keeping the write.
-    self
-      check: a
-      sel: #returnIfTrue:
-      with: r
-      expect: #early
+    self check: a sel: #returnIfTrue: with: r expect: #early
     self assert: a n equals: 7
 
   // BT-5981, owner decision 2026-12-10 (ADR 0156 decision 5; CHANGELOG): a
@@ -271,21 +163,14 @@ TestCase subclass: NonBooleanConditionalReceiverTest
 
   testCallingReceiverCannotRunCapturedLocalWrite =>
     r := NonBooleanCondCalling new
-    self columns
-      do: [:col |
-        self localSelectors
-          do: [:sel |
-            self should: [
-              (col at: 2) perform: sel withArguments: #(r)
-            ] raise: #stateful_block_dispatch
-          ]
+    self columns do: [:col |
+      self localSelectors do: [:sel |
+        self should: [(col at: 2) perform: sel withArguments: #(r)] raise: #stateful_block_dispatch
       ]
+    ]
 
   testCallingReceiverCannotRunValueTypeFieldWrite =>
     r := NonBooleanCondCalling new
-    self vtFieldSelectors
-      do: [:sel |
-        self should: [
-          self perform: sel withArguments: #(r)
-        ] raise: #stateful_block_dispatch
-      ]
+    self vtFieldSelectors do: [:sel |
+      self should: [self perform: sel withArguments: #(r)] raise: #stateful_block_dispatch
+    ]

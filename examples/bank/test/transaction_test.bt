@@ -18,8 +18,7 @@ TestCase subclass: TransactionTest
 
   testDefaultStatus => self assert: Transaction new status equals: "pending"
 
-  testDefaultTimestampIsNil =>
-    self assert: Transaction new timestamp equals: nil
+  testDefaultTimestampIsNil => self assert: Transaction new timestamp equals: nil
 
   testNewWithAmount =>
     txn := Transaction new: #{#amount => 250}
@@ -35,12 +34,8 @@ TestCase subclass: TransactionTest
     self assert: txn status equals: "completed"
 
   testNewWithAllFields =>
-    txn := Transaction new: #{
-      #amount => 500,
-      #from => "Alice",
-      #to => "Bob",
-      #status => "completed"
-    }
+    txn := Transaction
+      new: #{#amount => 500, #from => "Alice", #to => "Bob", #status => "completed"}
     self assert: txn amount equals: 500;
       assert: txn from equals: "Alice";
       assert: txn to equals: "Bob";

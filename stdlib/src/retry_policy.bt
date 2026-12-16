@@ -45,8 +45,7 @@ typed Value subclass: RetryPolicy
   /// large `attempt` without implying any real-world retry actually waits
   /// this long (~34 years in milliseconds; `do:` only ever sleeps one
   /// computed delay before checking `retriesExhausted:`/`isNonRetryable:`).
-  class internal unlimitedIntervalCap -> Integer =>
-    1000 * 60 * 60 * 24 * 365 * 34
+  class internal unlimitedIntervalCap -> Integer => 1000 * 60 * 60 * 24 * 365 * 34
 
   // ===== Interval Math (pure, no sleeping) =====
 
@@ -104,19 +103,10 @@ typed Value subclass: RetryPolicy
   /// and letting it flow through to `Timer sleep:` in `do:`'s executor
   /// would raise there, breaking `do:`'s `Result(R, Exception)` contract.
   internal cappedRawIntervalForAttempt: attempt :: Integer -> Integer =>
-    effectiveCap := self.maximumInterval ifNil: [
-      self class unlimitedIntervalCap
-    ] ifNotNil: [:m | m]
-    effectiveInitialInterval := self.initialInterval < 0 ifTrue: [
-      0
-    ] ifFalse: [self.initialInterval]
+    effectiveCap := self.maximumInterval ifNil: [self class unlimitedIntervalCap] ifNotNil: [:m | m]
+    effectiveInitialInterval := self.initialInterval < 0 ifTrue: [0] ifFalse: [self.initialInterval]
     (self.backoffCoefficient > 1.0 or: [self.backoffCoefficient < 0])
-      ifTrue: [
-        self
-          growInterval: effectiveInitialInterval
-          remaining: attempt - 1
-          cap: effectiveCap
-      ]
+      ifTrue: [self growInterval: effectiveInitialInterval remaining: attempt - 1 cap: effectiveCap]
       ifFalse: [
         raw := (effectiveInitialInterval * (self.backoffCoefficient raisedTo: attempt - 1)) ceiling
         raw < effectiveCap ifTrue: [raw] ifFalse: [effectiveCap]
@@ -140,7 +130,9 @@ typed Value subclass: RetryPolicy
   /// reaching `Timer sleep:` would raise there instead), so
   /// `intervalForAttempt:` stays a non-negative Integer for every
   /// `backoffCoefficient`.
-  internal growInterval: current :: Integer remaining: remaining :: Integer cap: cap :: Integer -> Integer =>
+  internal growInterval: current :: Integer
+    remaining: remaining :: Integer
+    cap: cap :: Integer -> Integer =>
     (remaining <= 0 or: [current >= cap])
       ifTrue: [current > cap ifTrue: [cap] ifFalse: [current]]
       ifFalse: [
@@ -148,29 +140,21 @@ typed Value subclass: RetryPolicy
           ifTrue: [
             raw := (current * self.backoffCoefficient) ceiling
             next := raw < 0 ifTrue: [0] ifFalse: [raw]
-            self
-              growInterval: next
-              remaining: remaining - 1
-              cap: cap
+            self growInterval: next remaining: remaining - 1 cap: cap
           ]
           ifFalse: [
             (current > (cap / self.backoffCoefficient))
               ifTrue: [cap]
               ifFalse: [
                 next := (current * self.backoffCoefficient) ceiling
-                self
-                  growInterval: next
-                  remaining: remaining - 1
-                  cap: cap
+                self growInterval: next remaining: remaining - 1 cap: cap
               ]
           ]
       ]
 
   /// Full-jitter randomization: a random integer in `[0, cappedDelay]`.
   internal jitteredDelay: cappedDelay :: Integer -> Integer =>
-    cappedDelay <= 0 ifTrue: [
-      0
-    ] ifFalse: [(Random nextInteger: cappedDelay + 1) - 1]
+    cappedDelay <= 0 ifTrue: [0] ifFalse: [(Random nextInteger: cappedDelay + 1) - 1]
 
   /// True once `attempt` has reached `maximumAttempts`. Always false when
   /// `maximumAttempts` is `nil` or `0` (unlimited).
@@ -216,8 +200,7 @@ typed Value subclass: RetryPolicy
   /// (rp do: [:attempt | 1 + 1]) value        // => 2
   /// (rp do: [:attempt | 1 / 0]) isError      // => true
   /// ```
-  do: aBlock :: Block(Integer, R) -> Result(R, Exception) =>
-    self attempt: 1 do: aBlock
+  do: aBlock :: Block(Integer, R) -> Result(R, Exception) => self attempt: 1 do: aBlock
 
   /// Internal recursive step of `do:` — tries `aBlock`, then decides whether
   /// to return the outcome or sleep and retry.

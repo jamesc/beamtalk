@@ -43,7 +43,9 @@ TestCase subclass: SystemNavigationAnnouncementsSentByTest
     self assert: (SystemNavigation class includesSelector: #collectAnnounceSitesIn:into:)
 
   testHelperAppendAnnounceSitesIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #appendAnnounceSitesIn:class:methodSelector:into:)
+    self
+      assert: (SystemNavigation class
+        includesSelector: #appendAnnounceSitesIn:class:methodSelector:into:)
 
   // The Announcement-subclass gate is present.
   testHelperIsAnnouncementClassIsDefined =>
@@ -60,8 +62,7 @@ TestCase subclass: SystemNavigationAnnouncementsSentByTest
   testIsAnnouncementClassRejectsNonAnnouncement =>
     self deny: (self.nav isAnnouncementClass: Integer)
 
-  testIsAnnouncementClassRejectsNil =>
-    self deny: (self.nav isAnnouncementClass: nil)
+  testIsAnnouncementClassRejectsNil => self deny: (self.nav isAnnouncementClass: nil)
 
   // --- argument type guard (parity with sendersOf: / referencesTo:) ---
   //
@@ -75,9 +76,7 @@ TestCase subclass: SystemNavigationAnnouncementsSentByTest
 
   // The site-level form applies the same guard.
   testSitesRequiresClassArgument =>
-    self should: [
-      self.nav announcementSitesSentBy: #NotAClass
-    ] raise: #user_error
+    self should: [self.nav announcementSitesSentBy: #NotAClass] raise: #user_error
 
   // --- happy-path shape (compiler port absent) ---
   //

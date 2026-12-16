@@ -34,7 +34,7 @@ FsEntry subclass: FsDir
   /// Return a multi-line tree string; each child is indented two spaces beyond indent.
   describe: indent =>
     total := self size
-    childLines := self.children inject: "" into: [:acc :child |
-      acc ++ "\n" ++ (child describe: indent ++ "  ")
-    ]
+    childLines := self.children
+      inject: ""
+      into: [:acc :child | acc ++ "\n" ++ (child describe: indent ++ "  ")]
     "{indent}{self.name}/ ({total} bytes){childLines}"

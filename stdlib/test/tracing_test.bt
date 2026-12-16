@@ -47,8 +47,7 @@ TestCase subclass: TracingTest
     self assert: Tracing isEnabled
 
   // === Trace context (BT-1639) ===
-  testContextReturnsEmptyDictionaryByDefault =>
-    self assert: Tracing context equals: #{}
+  testContextReturnsEmptyDictionaryByDefault => self assert: Tracing context equals: #{}
 
   testSetContextReturnsNil =>
     self assert: (Tracing setContext: #{#workflowId => "wf-123"}) equals: nil
@@ -226,14 +225,11 @@ TestCase subclass: TracingTest
     c stop
 
   // === Analysis (empty results) ===
-  testSlowMethodsReturnsEmptyList =>
-    self assert: (Tracing slowMethods: 10) equals: #()
+  testSlowMethodsReturnsEmptyList => self assert: (Tracing slowMethods: 10) equals: #()
 
-  testHotMethodsReturnsEmptyList =>
-    self assert: (Tracing hotMethods: 10) equals: #()
+  testHotMethodsReturnsEmptyList => self assert: (Tracing hotMethods: 10) equals: #()
 
-  testErrorMethodsReturnsEmptyList =>
-    self assert: (Tracing errorMethods: 5) equals: #()
+  testErrorMethodsReturnsEmptyList => self assert: (Tracing errorMethods: 5) equals: #()
 
   testBottlenecksListsLiveActors =>
     // BT-4103: bottlenecks scans the instance registry, so it lists live
@@ -291,20 +287,16 @@ TestCase subclass: TracingTest
   // ADR 0101: these shims raise a #beamtalk_error{kind = type_error}; the unified
   // FFI proxy now preserves that classification (idempotent pass-through) instead
   // of the former clobbering to runtime_error.
-  testSlowMethodsRequiresPositiveInteger =>
-    self should: [Tracing slowMethods: 0] raise: #type_error
+  testSlowMethodsRequiresPositiveInteger => self should: [Tracing slowMethods: 0] raise: #type_error
 
-  testHotMethodsRequiresPositiveInteger =>
-    self should: [Tracing hotMethods: -1] raise: #type_error
+  testHotMethodsRequiresPositiveInteger => self should: [Tracing hotMethods: -1] raise: #type_error
 
   testErrorMethodsRequiresPositiveInteger =>
     self should: [Tracing errorMethods: 0] raise: #type_error
 
-  testBottlenecksRequiresPositiveInteger =>
-    self should: [Tracing bottlenecks: 0] raise: #type_error
+  testBottlenecksRequiresPositiveInteger => self should: [Tracing bottlenecks: 0] raise: #type_error
 
-  testMaxEventsRequiresPositiveInteger =>
-    self should: [Tracing maxEvents: 0] raise: #type_error
+  testMaxEventsRequiresPositiveInteger => self should: [Tracing maxEvents: 0] raise: #type_error
 
   // === Profile (BT-6061) ===
   profiledRow: profile selector: sel :: Symbol =>
@@ -318,12 +310,11 @@ TestCase subclass: TracingTest
 
   testProfileReportsTheMethodsTheBlockRan =>
     c := Counter spawn
-    profile := Tracing
-      profile: [
-        c increment
-        c increment
-        c increment
-      ]
+    profile := Tracing profile: [
+      c increment
+      c increment
+      c increment
+    ]
     row := self profiledRow: profile selector: #increment
     self deny: row isNil
     self assert: (row at: #calls) equals: 3
@@ -366,9 +357,7 @@ TestCase subclass: TracingTest
 
   testProfileRestoresStatsAfterNestedProfiles =>
     // The inner profile ends first: stats stay on for the outer block.
-    outer := Tracing profile: [
-      #((Tracing profile: [1 + 1]) value, Tracing isStatsEnabled)
-    ]
+    outer := Tracing profile: [#((Tracing profile: [1 + 1]) value, Tracing isStatsEnabled)]
     self assert: outer value equals: #(2, true)
     self deny: Tracing isStatsEnabled
 
@@ -384,9 +373,7 @@ TestCase subclass: TracingTest
 
   testProfileCountsRaisingCalls =>
     a := ErrorSendActor spawn
-    profile := Tracing profile: [
-      [a raise: "bad" via: 42] on: Exception do: [:e | nil]
-    ]
+    profile := Tracing profile: [[a raise: "bad" via: 42] on: Exception do: [:e | nil]]
     row := self profiledRow: profile selector: #raise:via:
     self deny: row isNil
     self assert: (row at: #calls) equals: 1
@@ -407,12 +394,11 @@ TestCase subclass: TracingTest
 
   testProfileRowsAreOrderedByTotalTime =>
     c := Counter spawn
-    profile := Tracing
-      profile: [
-        c increment
-        c increment
-        c getValue
-      ]
+    profile := Tracing profile: [
+      c increment
+      c increment
+      c getValue
+    ]
     totals := profile methods collect: [:m | m at: #total_us]
     self assert: totals equals: (totals sort: [:a :b | a >= b])
     c stop

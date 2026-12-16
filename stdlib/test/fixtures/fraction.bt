@@ -28,5 +28,4 @@ Value subclass: Fraction
   /// Value equality by cross-multiplication, independent of representation.
   ///
   /// Overrides `Object>>equals:`, which defaults to `=:=`.
-  equals: other :: Fraction -> Boolean =>
-    (self.numer * other denom) =:= (other numer * self.denom)
+  equals: other :: Fraction -> Boolean => (self.numer * other denom) =:= (other numer * self.denom)

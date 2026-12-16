@@ -46,10 +46,7 @@ TestCase subclass: ActorContinueWithTest
     self assert: elapsed < 2000000000
     self assert: actor isAlive
     actor mark!
-    log := actor
-      perform: #log
-      withArguments: #()
-      timeout: 15000
+    log := actor perform: #log withArguments: #() timeout: 15000
     self assert: log equals: #(#initialize, #slowStep, #mark)
     actor stop
 
@@ -68,10 +65,7 @@ TestCase subclass: ActorContinueWithTest
     // has returned, so its error is not a spawn failure — it crashes the
     // running actor, and the step queued behind it never runs.
     table := Ets new: #continueInitRaising type: #set
-    actor := SlowContinueActor spawnWith: #{
-      #failFirst => true,
-      #stepDelay => 300
-    }
+    actor := SlowContinueActor spawnWith: #{#failFirst => true, #stepDelay => 300}
     self assert: actor isAlive
     actor onExit: [:reason | table at: #exitReason put: reason]
     100 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
@@ -82,9 +76,7 @@ TestCase subclass: ActorContinueWithTest
   testStopInInitializeStillFailsSpawn =>
     // The ack is sent only for a successful initialize step: a stop
     // requested there wins over its continuations and fails the spawn.
-    self should: [
-      SlowContinueActor spawnWith: #{#stopInInit => true}
-    ] raise: #instantiation_error
+    self should: [SlowContinueActor spawnWith: #{#stopInInit => true}] raise: #instantiation_error
 
   testNamedSupervisorChildContinuationMayCallParent =>
     start := DateTime monotonicNow
@@ -141,12 +133,8 @@ TestCase subclass: ActorContinueWithTest
   testWrongArityRaisesAtCallSite =>
     server := ContinueWithServer spawn
     self should: [server continueWithSelector: #add:and:] raise: #arity_mismatch
-    self should: [
-      server continueWithSelector: #add:and: args: #(1)
-    ] raise: #arity_mismatch
-    self should: [
-      server continueWithSelector: #two args: #(1)
-    ] raise: #arity_mismatch
+    self should: [server continueWithSelector: #add:and: args: #(1)] raise: #arity_mismatch
+    self should: [server continueWithSelector: #two args: #(1)] raise: #arity_mismatch
     self assert: server log equals: #()
     server stop
 
@@ -159,9 +147,7 @@ TestCase subclass: ActorContinueWithTest
   testContinueWithFromAnotherProcessRaises =>
     server := ContinueWithServer spawn
     self should: [server continueWith: #afterOne] raise: #invalid_continuation
-    self should: [
-      server continueWith: #two withArguments: #()
-    ] raise: #invalid_continuation
+    self should: [server continueWith: #two withArguments: #()] raise: #invalid_continuation
     self should: [server continueWith: #afterOne!] raise: #invalid_continuation
     self assert: server log equals: #()
     server stop
@@ -170,19 +156,14 @@ TestCase subclass: ActorContinueWithTest
     // perform: re-dispatches inside the actor, so it must not become a
     // back door for another process to schedule a continuation.
     server := ContinueWithServer spawn
-    self should: [
-      server perform: #continueWith: withArguments: #(#afterOne)
-    ] raise: #invalid_continuation
-    self should: [
-      server perform: #continueWith:withArguments: withArguments: #(#afterOne, #())
-    ] raise: #invalid_continuation
     self
-      should: [
-        server
-          perform: #continueWith:
-          withArguments: #(#afterOne)
-          timeout: 1000
-      ]
+      should: [server perform: #continueWith: withArguments: #(#afterOne)]
+      raise: #invalid_continuation
+    self
+      should: [server perform: #continueWith:withArguments: withArguments: #(#afterOne, #())]
+      raise: #invalid_continuation
+    self
+      should: [server perform: #continueWith: withArguments: #(#afterOne) timeout: 1000]
       raise: #invalid_continuation
     self assert: server log equals: #()
     server stop
@@ -196,16 +177,20 @@ TestCase subclass: ActorContinueWithTest
     r1 := Tuple withAll: #(#continueWith:, #(#afterOne))
     r2 := Tuple withAll: #(#continueWith:withArguments:, #(#afterOne, #()))
     r3 := Tuple withAll: #(#perform:withArguments:, #(#continueWith:, #(#afterOne)))
-    r4 := Tuple withAll: #(#perform:withArguments:, #(#continueWith:withArguments:, #(#afterOne, #())))
+    r4 := Tuple
+      withAll: #(#perform:withArguments:, #(#continueWith:withArguments:, #(#afterOne, #())))
     r5 := Tuple withAll: #(#perform:withArguments:timeout:, #(#continueWith:, #(#afterOne), 1000))
     // A doubly nested perform: is unwrapped too.
-    r6 := Tuple withAll: #(#perform:withArguments:, #(#perform:withArguments:, #(#continueWith:, #(#afterOne))))
-    #(r1, r2, r3, r4, r5, r6)
-      do: [:request |
-        reply := Erlang gen_server call: server pid request: request
-        self assert: reply isError
-        self assert: (reply printString includesSubstring: "can only be sent to self")
-      ]
+    r6 := Tuple
+      withAll: #(
+        #perform:withArguments:,
+        #(#perform:withArguments:, #(#continueWith:, #(#afterOne)))
+      )
+    #(r1, r2, r3, r4, r5, r6) do: [:request |
+      reply := Erlang gen_server call: server pid request: request
+      self assert: reply isError
+      self assert: (reply printString includesSubstring: "can only be sent to self")
+    ]
     // A raw cast is dropped the same way.
     cast := Tuple withAll: #(#cast, #continueWith:, #(#afterOne))
     Erlang gen_server cast: server pid request: cast

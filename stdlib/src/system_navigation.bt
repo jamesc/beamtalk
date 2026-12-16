@@ -48,8 +48,7 @@ sealed typed Object subclass: SystemNavigation
   /// ```beamtalk
   /// SystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)
   /// ```
-  class classesNamed: names :: List(Symbol) -> List(Behaviour) =>
-    self registeredClassesNamed: names
+  class classesNamed: names :: List(Symbol) -> List(Behaviour) => self registeredClassesNamed: names
 
   /// Fold `aBlock` over the classes of `aScope`, skipping any class that has
   /// been removed from the system.
@@ -66,18 +65,18 @@ sealed typed Object subclass: SystemNavigation
   /// ```beamtalk
   /// SystemNavigation liveClassesIn: #(Integer) inject: 0 into: [:n :c | n + 1]  // => 1
   /// ```
-  class liveClassesIn: aScope :: List(Behaviour) inject: initial :: A into: aBlock :: Block(A, Behaviour, A) -> A =>
+  class liveClassesIn: aScope :: List(Behaviour)
+    inject: initial :: A
+    into: aBlock :: Block(A, Behaviour, A) -> A =>
     aScope
       inject: initial
       into: [:acc :cls |
         (self isRemoved: cls)
           ifTrue: [acc]
           ifFalse: [
-            [
-              aBlock value: acc value: cls
-            ] on: Error do: [:e |
-              (self isRemoved: cls) ifTrue: [acc] ifFalse: [e signal]
-            ]
+            [aBlock value: acc value: cls]
+              on: Error
+              do: [:e | (self isRemoved: cls) ifTrue: [acc] ifFalse: [e signal]]
           ]
       ]
 
@@ -88,13 +87,12 @@ sealed typed Object subclass: SystemNavigation
   /// ```beamtalk
   /// SystemNavigation liveClassesIn: #(Integer) select: [:c | true]  // => #(Integer)
   /// ```
-  class liveClassesIn: aScope :: List(Behaviour) select: aBlock :: Block(Behaviour, Boolean) -> List(Behaviour) =>
+  class liveClassesIn: aScope :: List(Behaviour)
+    select: aBlock :: Block(Behaviour, Boolean) -> List(Behaviour) =>
     self
       liveClassesIn: aScope
       inject: List new
-      into: [:acc :cls |
-        (aBlock value: cls) ifTrue: [acc add: cls] ifFalse: [acc]
-      ]
+      into: [:acc :cls | (aBlock value: cls) ifTrue: [acc add: cls] ifFalse: [acc]]
 
   /// Whether `aClass` (a class or metaclass) has been removed from the system.
   /// Reads the registry's metadata; sends nothing to the class.
@@ -139,9 +137,9 @@ sealed typed Object subclass: SystemNavigation
   class actorClasses -> List(Behaviour) =>
     actorClass := Beamtalk classNamed: #Actor
     actorClass isNil ifTrue: [^List new]
-    actors := self liveClassesIn: self allClasses select: [:c |
-      c superclassChain includes: actorClass
-    ]
+    actors := self
+      liveClassesIn: self allClasses
+      select: [:c | c superclassChain includes: actorClass]
     self sortedByName: actors
 
   /// Return every class that overrides the does-not-understand handler — i.e.
@@ -168,9 +166,9 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation dnuHandlers  // => #(Erlang, ErlangModule, ProtoObject, TimeoutProxy)
   /// ```
   class dnuHandlers -> List(Behaviour) =>
-    handlers := self liveClassesIn: self allClasses select: [:c |
-      c includesSelector: #doesNotUnderstand:args:
-    ]
+    handlers := self
+      liveClassesIn: self allClasses
+      select: [:c | c includesSelector: #doesNotUnderstand:args:]
     self sortedByName: handlers
 
   // ===== Trait Users (ADR 0127 §12) =====
@@ -188,8 +186,7 @@ sealed typed Object subclass: SystemNavigation
   /// ```beamtalk
   /// SystemNavigation usersOf: #Comparable   // => #(DateTime, Money, ...)
   /// ```
-  class usersOf: aProtocolName :: Symbol -> List(Behaviour) =>
-    Protocol usersOf: aProtocolName
+  class usersOf: aProtocolName :: Symbol -> List(Behaviour) => Protocol usersOf: aProtocolName
 
   /// Validate that `aClass` is a class/metaclass object and return its name
   /// Symbol, raising a typed error otherwise. `aSelector` names the calling
@@ -197,28 +194,24 @@ sealed typed Object subclass: SystemNavigation
   /// `respondsTo: #subclasses` is the reliable "is a class" test (see that
   /// method for why `isKindOf: Behaviour` is not).
   class requireClassName: aClass :: Behaviour selector: aSelector :: String -> Symbol =>
-    (aClass isKindOf: Symbol)
-      ifTrue: [
-        self
-          error: "SystemNavigation "
-            ++ aSelector
-            ++ " requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
-      ]
-    (aClass isKindOf: String)
-      ifTrue: [
-        self
-          error: "SystemNavigation "
-            ++ aSelector
-            ++ " requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
-      ]
-    (aClass respondsTo: #subclasses)
-      ifFalse: [
-        self error: "SystemNavigation " ++ aSelector ++ " requires a class/metaclass object."
-      ]
-    (aClass respondsTo: #name)
-      ifFalse: [
-        self error: "SystemNavigation " ++ aSelector ++ " requires a class/metaclass object."
-      ]
+    (aClass isKindOf: Symbol) ifTrue: [
+      self
+        error: "SystemNavigation "
+          ++ aSelector
+          ++ " requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
+    ]
+    (aClass isKindOf: String) ifTrue: [
+      self
+        error: "SystemNavigation "
+          ++ aSelector
+          ++ " requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
+    ]
+    (aClass respondsTo: #subclasses) ifFalse: [
+      self error: "SystemNavigation " ++ aSelector ++ " requires a class/metaclass object."
+    ]
+    (aClass respondsTo: #name) ifFalse: [
+      self error: "SystemNavigation " ++ aSelector ++ " requires a class/metaclass object."
+    ]
     aClass name
 
   /// Return the class objects belonging to package `aPackageName` (ADR 0070).
@@ -259,9 +252,7 @@ sealed typed Object subclass: SystemNavigation
   class subclassesOf: aClass :: Behaviour in: aPackageName :: Symbol | String -> List(Behaviour) =>
     self requireClassName: aClass selector: "subclassesOf:in:"
     pkgName := self requirePackage: aPackageName
-    aClass allSubclasses select: [:c |
-      (Package packageNameFor: c name) == pkgName
-    ]
+    aClass allSubclasses select: [:c | (Package packageNameFor: c name) == pkgName]
 
   /// Normalise `aPackageName` (Symbol or String) to a package-name String,
   /// raising the dedicated `#package_not_found` error (via `Package named:`) if
@@ -369,10 +360,10 @@ sealed typed Object subclass: SystemNavigation
   /// // => #(#{#selector => #+, #line => 2}, ...)
   /// ```
   class messagesSentBy: aMethod :: CompiledMethod -> List(Dictionary) =>
-    (aMethod isKindOf: CompiledMethod)
-      ifFalse: [
-        self error: "SystemNavigation messagesSentBy: requires a CompiledMethod argument (the value of `aClass >> #selector`)."
-      ]
+    (aMethod isKindOf: CompiledMethod) ifFalse: [
+      self
+        error: "SystemNavigation messagesSentBy: requires a CompiledMethod argument (the value of `aClass >> #selector`)."
+    ]
     src := aMethod source
     src isNil ifTrue: [^List new]
     sends := self allSendsIn: src
@@ -384,9 +375,7 @@ sealed typed Object subclass: SystemNavigation
         // `Erlang foo` chain is an Erlang call routed through the DNU bridge,
         // not a Beamtalk message send, so its "selectors" (module + function
         // names) must not appear in the outgoing-call list.
-        recv == #erlang_ffi ifTrue: [
-          acc
-        ] ifFalse: [acc add: #{#selector => sentSel, #line => line}]
+        recv == #erlang_ffi ifTrue: [acc] ifFalse: [acc add: #{#selector => sentSel, #line => line}]
       ]
 
   // ===== Senders Of (ADR 0087) & Site-Record Helpers =====
@@ -448,14 +437,8 @@ sealed typed Object subclass: SystemNavigation
       liveClassesIn: (self classesNamed: fallbackClasses)
       inject: indexScan
       into: [:acc :cls |
-        withInstance := self
-          collectSendersFor: aSelector
-          in: cls
-          into: acc
-        self
-          collectSendersFor: aSelector
-          in: cls class
-          into: withInstance
+        withInstance := self collectSendersFor: aSelector in: cls into: acc
+        self collectSendersFor: aSelector in: cls class into: withInstance
       ]
     fallbackScan
 
@@ -493,7 +476,8 @@ sealed typed Object subclass: SystemNavigation
   /// `sendersOf:` and `referencesTo:` (BT-2302). The explicit
   /// `-> List(Dictionary)` return anchors element-type inference for the
   /// accumulator.
-  class indexedSiteRecordsFrom: indexedRows :: List(Dictionary) into: result :: List(Dictionary) -> List(Dictionary) =>
+  class indexedSiteRecordsFrom: indexedRows :: List(Dictionary)
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     indexedRows
       inject: result
       into: [:acc :row |
@@ -501,11 +485,7 @@ sealed typed Object subclass: SystemNavigation
         cls isNil
           ifTrue: [acc]
           ifFalse: [
-            acc add: #{
-              #class => cls,
-              #selector => (row at: #method),
-              #line => (row at: #line)
-            }
+            acc add: #{#class => cls, #selector => (row at: #method), #line => (row at: #line)}
           ]
       ]
 
@@ -515,7 +495,8 @@ sealed typed Object subclass: SystemNavigation
   /// the `selectorsMatching:` fallback accumulator (mirrors
   /// `indexedSiteRecordsFrom:into:`), keeping `acc` strongly typed rather than
   /// `Dynamic` (BT-2302).
-  class indexedSelectorsFrom: indexedRows :: List(Dictionary) into: result :: List(Symbol) -> List(Symbol) =>
+  class indexedSelectorsFrom: indexedRows :: List(Dictionary)
+    into: result :: List(Symbol) -> List(Symbol) =>
     indexedRows inject: result into: [:acc :row | acc add: (row at: #selector)]
 
   /// The one per-class method walk shared by every `collect*For:in:into:` scan.
@@ -528,21 +509,14 @@ sealed typed Object subclass: SystemNavigation
   /// is silently skipped rather than aborting the whole walk. A selector with
   /// no method object contributes nothing; `aBlock` only sees real methods and
   /// decides itself what a `nil` `source` means.
-  class internal walkMethodsOf: aScope :: Behaviour into: result :: List(Dictionary) do: aBlock :: Block(List(Dictionary), CompiledMethod, Symbol, List(Dictionary)) -> List(Dictionary) =>
+  class internal walkMethodsOf: aScope :: Behaviour
+    into: result :: List(Dictionary)
+    do: aBlock :: Block(List(Dictionary), CompiledMethod, Symbol, List(Dictionary)) -> List(Dictionary) =>
     aScope methods
       inject: result
       into: [:acc :methodSel |
-        method := (aScope respondsTo: #'>>') ifTrue: [
-          aScope >> methodSel
-        ] ifFalse: [nil]
-        method isNil
-          ifTrue: [acc]
-          ifFalse: [
-            aBlock
-              value: acc
-              value: method
-              value: methodSel
-          ]
+        method := (aScope respondsTo: #'>>') ifTrue: [aScope >> methodSel] ifFalse: [nil]
+        method isNil ifTrue: [acc] ifFalse: [aBlock value: acc value: method value: methodSel]
       ]
 
   /// Append senders of `aSelector` found in any instance method of `aScope`
@@ -555,7 +529,9 @@ sealed typed Object subclass: SystemNavigation
   /// Guards the `>>` send with `respondsTo:` so a class for which `>>`
   /// is not yet supported (e.g. metaclass-shaped registry entries) is
   /// silently skipped rather than aborting the whole walk.
-  class collectSendersFor: aSelector :: Symbol in: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
+  class collectSendersFor: aSelector :: Symbol
+    in: aScope :: Behaviour
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
       into: result
@@ -573,13 +549,15 @@ sealed typed Object subclass: SystemNavigation
   /// Internal helper for `collectSendersFor:in:into:`. Splits the per-method
   /// FFI call out so the surrounding `inject:into:` body stays a single
   /// expression, which keeps the type-inference behaviour predictable.
-  class appendSendersIn: methodSource :: String selector: aSelector :: Symbol class: aClass :: Behaviour methodSelector: methodSel :: Symbol into: result :: List(Dictionary) -> List(Dictionary) =>
+  class appendSendersIn: methodSource :: String
+    selector: aSelector :: Symbol
+    class: aClass :: Behaviour
+    methodSelector: methodSel :: Symbol
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     lines := self sendersIn: methodSource selector: aSelector
     lines
       inject: result
-      into: [:acc :line |
-        acc add: #{#class => aClass, #selector => methodSel, #line => line}
-      ]
+      into: [:acc :line | acc add: #{#class => aClass, #selector => methodSel, #line => line}]
 
   // ===== Announcement Emission Queries (ADR 0093 §7 / BT-2475) =====
 
@@ -587,13 +565,12 @@ sealed typed Object subclass: SystemNavigation
   /// emits — the publisher-side dual of `AnnouncementNavigation` (ADR 0093 §7,
   /// BT-2475).
   ///
-  /// Where `AnnouncementNavigation` answers "who *listens* for which events"
-  /// from the live runtime ETS subscription table, this answers "which event
-  /// classes does `aClass` *publish*" by mining the `announce:` /
-  /// `announceAndWait:` / `announceAndWait:timeout:` call sites out of
-  /// `aClass`'s own method bodies (instance side + class side). The result is the distinct set of resolved
-  /// announcement classes, sorted by name for a stable snapshot; `#()` when
-  /// `aClass` emits nothing statically resolvable.
+  /// Where `AnnouncementNavigation` answers "who *listens* for which events" from the live runtime
+  /// ETS subscription table, this answers "which event classes does `aClass` *publish*" by mining
+  /// the `announce:` / `announceAndWait:` / `announceAndWait:timeout:` call sites out of `aClass`'s
+  /// own method bodies (instance side + class side). The result is the distinct set of resolved
+  /// announcement classes, sorted by name for a stable snapshot; `#()` when `aClass` emits nothing
+  /// statically resolvable.
   ///
   /// ## Advisory, not a complete contract
   ///
@@ -677,7 +654,8 @@ sealed typed Object subclass: SystemNavigation
   /// so a scope for which `>>` is not yet supported (e.g. metaclass-shaped
   /// registry entries) is silently skipped, and a `nil` source (a primitive
   /// registered without source text) contributes nothing.
-  class collectAnnounceSitesIn: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
+  class collectAnnounceSitesIn: aScope :: Behaviour
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
       into: result
@@ -686,11 +664,7 @@ sealed typed Object subclass: SystemNavigation
         src isNil
           ifTrue: [acc]
           ifFalse: [
-            self
-              appendAnnounceSitesIn: src
-              class: aScope
-              methodSelector: methodSel
-              into: acc
+            self appendAnnounceSitesIn: src class: aScope methodSelector: methodSel into: acc
           ]
       ]
 
@@ -707,7 +681,10 @@ sealed typed Object subclass: SystemNavigation
   /// recorded only when its argument resolves to a class that *is* an
   /// `Announcement` subclass — unresolvable arguments and non-announcement
   /// receivers (a misclassified constructor send) are both skipped.
-  class appendAnnounceSitesIn: methodSource :: String class: aClass :: Object methodSelector: methodSel :: Symbol into: result :: List(Dictionary) -> List(Dictionary) =>
+  class appendAnnounceSitesIn: methodSource :: String
+    class: aClass :: Object
+    methodSelector: methodSel :: Symbol
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     sites := self announceSitesIn: methodSource
     sites
       inject: result
@@ -748,9 +725,7 @@ sealed typed Object subclass: SystemNavigation
     hits := self
       liveClassesIn: #(aClass)
       select: [:c |
-        (c respondsTo: #superclassChain) and: [
-          c superclassChain includes: announcementClass
-        ]
+        (c respondsTo: #superclassChain) and: [c superclassChain includes: announcementClass]
       ]
     hits isEmpty not
 
@@ -799,33 +774,31 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation referencesTo: NeverUsedClass  // => #()
   /// ```
   class referencesTo: aClass :: Behaviour -> List(Dictionary) =>
-    (aClass isKindOf: Symbol)
-      ifTrue: [
-        self error: "SystemNavigation referencesTo: requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
-      ]
-    (aClass isKindOf: String)
-      ifTrue: [
-        self error: "SystemNavigation referencesTo: requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
-      ]
+    (aClass isKindOf: Symbol) ifTrue: [
+      self
+        error: "SystemNavigation referencesTo: requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
+    ]
+    (aClass isKindOf: String) ifTrue: [
+      self
+        error: "SystemNavigation referencesTo: requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
+    ]
     // Duck-type check: a class object responds to `subclasses` (declared on
     // Behaviour). `isKindOf: Behaviour` is not the right gate because the
     // metaclass parallel-hierarchy bottoms out at `Object class`, not at
     // Behaviour, so `Integer isKindOf: Behaviour` is false at runtime.
     // `respondsTo:` is the reliable test that admits Class and Metaclass
     // (and any other Behaviour subclass) while rejecting ordinary values.
-    (aClass respondsTo: #subclasses)
-      ifFalse: [
-        self error: "SystemNavigation referencesTo: requires a class/metaclass object."
-      ]
+    (aClass respondsTo: #subclasses) ifFalse: [
+      self error: "SystemNavigation referencesTo: requires a class/metaclass object."
+    ]
     // Resolve the class name once, up front, rather than on every method.
     // Defensive runtime guard: a registry-shaped value that responds to
     // `subclasses` but not `name` (no known case today — every real
     // `Behaviour` answers `name`) is rejected with the same error path rather
     // than crashing on the downstream `aClass name` send.
-    (aClass respondsTo: #name)
-      ifFalse: [
-        self error: "SystemNavigation referencesTo: requires a class/metaclass object."
-      ]
+    (aClass respondsTo: #name) ifFalse: [
+      self error: "SystemNavigation referencesTo: requires a class/metaclass object."
+    ]
     // `name` is a Symbol for both Class and Metaclass. The xref index is keyed
     // by the class-name atom, so the Symbol drives the index read directly; the
     // String form is still needed for the fallback source-scan FFI shape.
@@ -847,14 +820,8 @@ sealed typed Object subclass: SystemNavigation
         // `collectReferencesFor:in:into:` skips scopes for which `>>` is not
         // yet supported, so the metaclass walk is safe even on registry
         // entries that don't carry source.
-        withInstance := self
-          collectReferencesFor: targetName
-          in: cls
-          into: acc
-        self
-          collectReferencesFor: targetName
-          in: cls class
-          into: withInstance
+        withInstance := self collectReferencesFor: targetName in: cls into: acc
+        self collectReferencesFor: targetName in: cls class into: withInstance
       ]
 
   /// Append references to a class (identified by `targetName`) found in any
@@ -868,7 +835,9 @@ sealed typed Object subclass: SystemNavigation
   /// Guards the `>>` send with `respondsTo:` so a class for which `>>`
   /// is not yet supported (e.g. metaclass-shaped registry entries) is
   /// silently skipped rather than aborting the whole walk.
-  class collectReferencesFor: targetName :: String in: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
+  class collectReferencesFor: targetName :: String
+    in: aScope :: Behaviour
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
       into: result
@@ -886,13 +855,15 @@ sealed typed Object subclass: SystemNavigation
   /// Internal helper for `collectReferencesFor:in:into:`. Splits the
   /// per-method FFI call out so the surrounding `inject:into:` body stays a
   /// single expression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.
-  class appendReferencesIn: methodSource :: String targetName: targetName :: String owner: ownerClass :: Behaviour methodSelector: methodSel :: Symbol into: result :: List(Dictionary) -> List(Dictionary) =>
+  class appendReferencesIn: methodSource :: String
+    targetName: targetName :: String
+    owner: ownerClass :: Behaviour
+    methodSelector: methodSel :: Symbol
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     lines := self referencesIn: methodSource class: targetName
     lines
       inject: result
-      into: [:acc :line |
-        acc add: #{#class => ownerClass, #selector => methodSel, #line => line}
-      ]
+      into: [:acc :line | acc add: #{#class => ownerClass, #selector => methodSel, #line => line}]
 
   // ===== Field Reader/Writer Queries =====
 
@@ -930,10 +901,7 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation fieldReadersOf: #neverReadSlot in: Counter  // => #()
   /// ```
   class fieldReadersOf: aSym :: Symbol in: aClass :: Behaviour -> List(Dictionary) =>
-    self
-      collectFieldAccessesOf: aSym
-      in: aClass
-      readers: true
+    self collectFieldAccessesOf: aSym in: aClass readers: true
 
   /// Return a collection of methods that WRITE (assign) the named instance
   /// variable.
@@ -962,10 +930,7 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation fieldWritersOf: #neverWrittenSlot in: Counter  // => #()
   /// ```
   class fieldWritersOf: aSym :: Symbol in: aClass :: Behaviour -> List(Dictionary) =>
-    self
-      collectFieldAccessesOf: aSym
-      in: aClass
-      readers: false
+    self collectFieldAccessesOf: aSym in: aClass readers: false
 
   /// Shared driver for `fieldReadersOf:in:` and `fieldWritersOf:in:`.
   ///
@@ -975,37 +940,29 @@ sealed typed Object subclass: SystemNavigation
   /// applies slot validation: `aSym` must be a declared field of `aClass`
   /// (`allFieldNames`, inherited included). An undeclared name raises a typed
   /// error (typo guard); a real-but-untouched slot returns `#()`.
-  class collectFieldAccessesOf: aSym :: Symbol in: aClass :: Behaviour readers: wantReaders :: Boolean -> List(Dictionary) =>
-    selector := wantReaders ifTrue: [
-      "fieldReadersOf:in:"
-    ] ifFalse: ["fieldWritersOf:in:"]
-    (aSym isKindOf: Symbol)
-      ifFalse: [
-        self error: "SystemNavigation " ++ selector ++ " requires a Symbol naming the field."
-      ]
+  class collectFieldAccessesOf: aSym :: Symbol
+    in: aClass :: Behaviour
+    readers: wantReaders :: Boolean -> List(Dictionary) =>
+    selector := wantReaders ifTrue: ["fieldReadersOf:in:"] ifFalse: ["fieldWritersOf:in:"]
+    (aSym isKindOf: Symbol) ifFalse: [
+      self error: "SystemNavigation " ++ selector ++ " requires a Symbol naming the field."
+    ]
     self requireClassName: aClass selector: selector
     scopes := aClass allSubclasses addFirst: aClass
     // Validation is declaration-based against `aClass` itself: a slot
     // declared only on a *subclass* must NOT satisfy a query against `aClass`.
-    (aClass allFieldNames includes: aSym)
-      ifFalse: [
-        self
-          error: "SystemNavigation "
-            ++ selector
-            ++ " "
-            ++ aSym asString
-            ++ " is not a field declared on "
-            ++ aClass name asString
-      ]
+    (aClass allFieldNames includes: aSym) ifFalse: [
+      self
+        error: "SystemNavigation "
+          ++ selector
+          ++ " "
+          ++ aSym asString
+          ++ " is not a field declared on "
+          ++ aClass name asString
+    ]
     scopes
       inject: List new
-      into: [:acc :cls |
-        self
-          collectFieldAccessesFor: aSym
-          in: cls
-          readers: wantReaders
-          into: acc
-      ]
+      into: [:acc :cls | self collectFieldAccessesFor: aSym in: cls readers: wantReaders into: acc]
 
   /// Append field access records found in any method of `aScope`
   /// (a class or metaclass) to `result`. Returns the (possibly extended) list.
@@ -1016,7 +973,10 @@ sealed typed Object subclass: SystemNavigation
   /// send with `respondsTo:` so a scope for which `>>` is not yet supported
   /// (e.g. metaclass-shaped registry entries) is silently skipped rather than
   /// aborting the whole walk — mirrors `collectSendersFor:in:into:`.
-  class collectFieldAccessesFor: aSym :: Symbol in: aScope :: Behaviour readers: wantReaders :: Boolean into: result :: List(Dictionary) -> List(Dictionary) =>
+  class collectFieldAccessesFor: aSym :: Symbol
+    in: aScope :: Behaviour
+    readers: wantReaders :: Boolean
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
       into: result
@@ -1037,15 +997,18 @@ sealed typed Object subclass: SystemNavigation
   /// the per-method FFI call out so the surrounding `inject:into:` body stays a
   /// single expression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.
   /// `wantReaders` picks the reader vs writer FFI entry point.
-  class appendFieldAccessesIn: methodSource :: String field: aSym :: Symbol owner: ownerClass :: Behaviour methodSelector: methodSel :: Symbol readers: wantReaders :: Boolean into: result :: List(Dictionary) -> List(Dictionary) =>
-    lines := wantReaders ifTrue: [
-      self fieldReadersIn: methodSource field: aSym
-    ] ifFalse: [self fieldWritersIn: methodSource field: aSym]
+  class appendFieldAccessesIn: methodSource :: String
+    field: aSym :: Symbol
+    owner: ownerClass :: Behaviour
+    methodSelector: methodSel :: Symbol
+    readers: wantReaders :: Boolean
+    into: result :: List(Dictionary) -> List(Dictionary) =>
+    lines := wantReaders
+      ifTrue: [self fieldReadersIn: methodSource field: aSym]
+      ifFalse: [self fieldWritersIn: methodSource field: aSym]
     lines
       inject: result
-      into: [:acc :line |
-        acc add: #{#class => ownerClass, #selector => methodSel, #line => line}
-      ]
+      into: [:acc :line | acc add: #{#class => ownerClass, #selector => methodSel, #line => line}]
 
   // ===== Erlang FFI Call-Site Queries =====
 
@@ -1072,12 +1035,11 @@ sealed typed Object subclass: SystemNavigation
   /// - `#line` — the 1-based line number within the method source where the
   ///   call appears
   ///
-  /// A method that calls the function multiple times produces one record per
-  /// occurrence, except that identical calls on the *same line* collapse into one
-  /// (the index stores a site once, as `sendersOf:` does). Iterates the navigation scope (`allClasses`) and walks both
-  /// instance-side and class-side method dictionaries (BT-2195), so stdlib and
-  /// user classes are covered on both. Returns an empty collection if no call
-  /// sites are found (not an error).
+  /// A method that calls the function multiple times produces one record per occurrence, except
+  /// that identical calls on the *same line* collapse into one (the index stores a site once, as
+  /// `sendersOf:` does). Iterates the navigation scope (`allClasses`) and walks both instance-side
+  /// and class-side method dictionaries (BT-2195), so stdlib and user classes are covered on both.
+  /// Returns an empty collection if no call sites are found (not an error).
   ///
   /// ## Examples
   /// ```beamtalk
@@ -1087,10 +1049,10 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation ffiSitesFor: "lists:noSuchFunctionXyzzy"  // => #()
   /// ```
   class ffiSitesFor: aSpec :: String -> List(Dictionary) =>
-    (aSpec isKindOf: String)
-      ifFalse: [
-        self error: "SystemNavigation ffiSitesFor: requires a String argument of the form ""module:function"" or ""module:function/arity"""
-      ]
+    (aSpec isKindOf: String) ifFalse: [
+      self
+        error: "SystemNavigation ffiSitesFor: requires a String argument of the form ""module:function"" or ""module:function/arity"""
+    ]
     parsed := self parseFfiSpec: aSpec
     // ADR 0087 / BT-6297: FFI call sites are `erlang_ffi` send rows in the xref
     // index; the runtime matches the function name and arity. The rows are
@@ -1148,9 +1110,7 @@ sealed typed Object subclass: SystemNavigation
     colonParts size == 2 ifFalse: [^self raiseFfiSpecError: aSpec]
     moduleName := colonParts first
     functionName := colonParts last
-    (moduleName isEmpty or: [
-      functionName isEmpty
-    ]) ifTrue: [^self raiseFfiSpecError: aSpec]
+    (moduleName isEmpty or: [functionName isEmpty]) ifTrue: [^self raiseFfiSpecError: aSpec]
     #{#module => moduleName, #function => functionName, #arity => arityValue}
 
   /// Raise the shared malformed-spec error for `ffiSitesFor:` / `parseFfiSpec:`.
@@ -1183,24 +1143,22 @@ sealed typed Object subclass: SystemNavigation
   /// class (instance side) or metaclass (class side) the rows belong to. Rows
   /// whose method is not in `aScope methods` are dropped. Internal helper for
   /// `ffiSitesFor:`.
-  class ffiRecordsFrom: rows :: List(Dictionary) in: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
+  class ffiRecordsFrom: rows :: List(Dictionary)
+    in: aScope :: Behaviour
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     rows isEmpty
       ifTrue: [result]
       ifFalse: [
         aScope methods
           inject: result
           into: [:acc :methodSel |
-            mine := (rows select: [:r |
-              (r at: #method) == methodSel
-            ]) sort: [:x :y | (x at: #line) <= (y at: #line)]
+            mine := (rows select: [:r | (r at: #method) == methodSel]) sort: [:x :y |
+              (x at: #line) <= (y at: #line)
+            ]
             mine
               inject: acc
               into: [:inner :row |
-                inner add: #{
-                  #class => aScope,
-                  #selector => methodSel,
-                  #line => (row at: #line)
-                }
+                inner add: #{#class => aScope, #selector => methodSel, #line => (row at: #line)}
               ]
           ]
       ]
@@ -1259,14 +1217,8 @@ sealed typed Object subclass: SystemNavigation
         // (`cls class`, the metaclass). `collectMethodsMatching:in:into:`
         // already skips classes for which `>>` is not yet supported and
         // methods with no source, so the metaclass walk is safe.
-        withInstance := self
-          collectMethodsMatching: aRegex
-          in: cls
-          into: acc
-        self
-          collectMethodsMatching: aRegex
-          in: cls class
-          into: withInstance
+        withInstance := self collectMethodsMatching: aRegex in: cls into: acc
+        self collectMethodsMatching: aRegex in: cls class into: withInstance
       ]
 
   /// Append `{class, selector}` records for methods of `aScope` whose source
@@ -1277,7 +1229,9 @@ sealed typed Object subclass: SystemNavigation
   /// with no source (nil) — or classes whose method lookup is unsupported
   /// (e.g. metaclass-shaped registry entries; see `sendersOf:`) — are
   /// skipped silently.
-  class collectMethodsMatching: aRegex :: Regex in: aScope :: Behaviour into: result :: List(Dictionary) -> List(Dictionary) =>
+  class collectMethodsMatching: aRegex :: Regex
+    in: aScope :: Behaviour
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
       into: result
@@ -1286,9 +1240,9 @@ sealed typed Object subclass: SystemNavigation
         src isNil
           ifTrue: [acc]
           ifFalse: [
-            (src matchesRegex: aRegex) ifTrue: [
-              acc add: #{#class => aScope, #selector => methodSel}
-            ] ifFalse: [acc]
+            (src matchesRegex: aRegex)
+              ifTrue: [acc add: #{#class => aScope, #selector => methodSel}]
+              ifFalse: [acc]
           ]
       ]
 
@@ -1336,15 +1290,13 @@ sealed typed Object subclass: SystemNavigation
     (aPattern isKindOf: String) ifFalse: [
       self error: "SystemNavigation selectorsMatching: requires a String argument"
     ]
-    aPattern isEmpty
-      ifTrue: [
-        self error: "SystemNavigation selectorsMatching: requires a non-empty pattern (empty would match every selector)"
-      ]
+    aPattern isEmpty ifTrue: [
+      self
+        error: "SystemNavigation selectorsMatching: requires a non-empty pattern (empty would match every selector)"
+    ]
     needle := aPattern lowercase
     allSels := self indexedSelectorsFrom: self xrefDefinedSelectors into: List new
-    matches := allSels select: [:sel |
-      sel asString lowercase includesSubstring: needle
-    ]
+    matches := allSels select: [:sel | sel asString lowercase includesSubstring: needle]
     matches unique sort
 
   // ===== Internal FFI seams (ADR 0101 Part 4) =====
@@ -1371,15 +1323,13 @@ sealed typed Object subclass: SystemNavigation
 
   /// FFI call-site rows of `aModule`:`aFunction` (`anArity` an Integer or `#any`)
   /// from the xref index (ADR 0087, BT-6297).
-  class internal xrefFfiSitesModule: aModule :: String function: aFunction :: String arity: anArity :: Object -> List(Dictionary) =>
-    (Erlang beamtalk_xref)
-      ffiSites: aModule
-      function: aFunction
-      arity: anArity
+  class internal xrefFfiSitesModule: aModule :: String
+    function: aFunction :: String
+    arity: anArity :: Object -> List(Dictionary) =>
+    (Erlang beamtalk_xref) ffiSites: aModule function: aFunction arity: anArity
 
   /// Defined-selector rows (`#{#owner, #class_side, #selector}`).
-  class internal xrefDefinedSelectors -> List(Dictionary) =>
-    (Erlang beamtalk_xref) definedSelectors
+  class internal xrefDefinedSelectors -> List(Dictionary) => (Erlang beamtalk_xref) definedSelectors
 
   /// The still-registered classes among `names` (BT-4095), resolved from the
   /// registry snapshot.
@@ -1391,7 +1341,8 @@ sealed typed Object subclass: SystemNavigation
     (Erlang beamtalk_interface) allSendsIn: aSource
 
   /// Line numbers of `aSelector` sends within `aSource`.
-  class internal sendersIn: aSource :: String | Binary selector: aSelector :: Symbol -> List(Integer) =>
+  class internal sendersIn: aSource :: String | Binary
+    selector: aSelector :: Symbol -> List(Integer) =>
     (Erlang beamtalk_interface) findSendersIn: aSource selector: aSelector
 
   /// Line numbers of references to class `aName` within `aSource`.

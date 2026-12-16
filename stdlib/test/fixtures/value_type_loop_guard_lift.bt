@@ -31,20 +31,18 @@ Value subclass: ValueTypeLoopGuardLift
   sendWhile =>
     acc := 0
     i := 0
-    [i < 3]
-      whileTrue: [
-        acc := acc + (self weigh: i)
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      acc := acc + (self weigh: i)
+      i := i + 1
+    ]
     acc
 
   sendCollect =>
     acc := 0
-    ys := #(1, 2, 3)
-      collect: [:x |
-        acc := acc + (self weigh: x)
-        x
-      ]
+    ys := #(1, 2, 3) collect: [:x |
+      acc := acc + (self weigh: x)
+      x
+    ]
     #[acc, ys]
 
   sendInject =>
@@ -64,9 +62,7 @@ Value subclass: ValueTypeLoopGuardLift
 
   condWriteTwoArms =>
     acc := 0
-    #(1, 2, 3) do: [:x |
-      x > 1 ifTrue: [acc := acc + x] ifFalse: [acc := acc - 1]
-    ]
+    #(1, 2, 3) do: [:x | x > 1 ifTrue: [acc := acc + x] ifFalse: [acc := acc - 1]]
     acc
 
   condWriteInject =>
@@ -86,14 +82,14 @@ Value subclass: ValueTypeLoopGuardLift
 
   sendEarlyReturn =>
     acc := 0
-    #(1, 2, 3)
-      do: [:x |
-        acc := acc + (self weigh: x)
-        acc > 4 ifTrue: [^acc]
-      ]
+    #(1, 2, 3) do: [:x |
+      acc := acc + (self weigh: x)
+      acc > 4 ifTrue: [^acc]
+    ]
     -1
 
-  /// A nested counted loop writing an outer local is `DirectParams` (BT-6095, was bt2363); it must still answer.
+  /// A nested counted loop writing an outer local is `DirectParams` (BT-6095, was bt2363); it must
+  /// still answer.
   nestedCounted =>
     total := 0
     3 timesRepeat: [2 timesRepeat: [total := total + (self weigh: 0)]]

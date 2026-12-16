@@ -27,7 +27,12 @@ TestCase subclass: FieldOperandDispatchTest
 
   /// `(3,4) op (1,2)` for `+ -`, `(3,4) op 2` for `* /`.
   expectedArith -> Array =>
-    #[FieldOperandPoint x: 4 y: 6, FieldOperandPoint x: 2 y: 2, FieldOperandPoint x: 6 y: 8, FieldOperandPoint x: 1 y: 2]
+    #[
+      FieldOperandPoint x: 4 y: 6,
+      FieldOperandPoint x: 2 y: 2,
+      FieldOperandPoint x: 6 y: 8,
+      FieldOperandPoint x: 1 y: 2
+    ]
 
   /// `(3,4) op (4,0)` by magnitude (7 vs 4) for `< > <= >=`.
   expectedCompare -> Array => #[false, true, false, true]
@@ -41,11 +46,7 @@ TestCase subclass: FieldOperandDispatchTest
 
   holder -> FieldOperandValueHolder =>
     pt := FieldOperandPoint x: 3 y: 4
-    FieldOperandValueHolder
-      p: pt
-      tp: pt
-      ok: pt
-      count: 0
+    FieldOperandValueHolder p: pt tp: pt ok: pt count: 0
 
   // ── Value ───────────────────────────────────────────────────────────────
   testValueUntypedFieldArithmeticDispatches =>
@@ -103,10 +104,10 @@ TestCase subclass: FieldOperandDispatchTest
   /// BT-3925: `spawnWith:` initialises the untyped numeric-default counter to
   /// a point, a write the class's own (numeric) methods never show.
   testActorSpawnWithObjectInNumericDefaultFieldDispatches =>
-    a := FieldOperandSpawnCounter spawnWith: #{
-      #count => (FieldOperandPoint x: 3 y: 4)
-    }
-    self assert: (a arith: self q) equals: #[FieldOperandPoint x: 4 y: 6, FieldOperandPoint x: 6 y: 8]
+    a := FieldOperandSpawnCounter spawnWith: #{#count => (FieldOperandPoint x: 3 y: 4)}
+    self
+      assert: (a arith: self q)
+      equals: #[FieldOperandPoint x: 4 y: 6, FieldOperandPoint x: 6 y: 8]
     self deny: (a countBelow: self cq)
     a stop
 
@@ -119,16 +120,53 @@ TestCase subclass: FieldOperandDispatchTest
 
   // ── TestCase (this class's own fields, set in setUp) ───────────────────
   testTestCaseUntypedFieldDispatches =>
-    self assert: #[self.origin + self q, self.origin - self q, self.origin * 2, self.origin / 2] equals: self expectedArith
-    self assert: #[self.origin < self cq, self.origin > self cq, self.origin <= self cq, self.origin >= self cq] equals: self expectedCompare
+    self
+      assert: #[self.origin + self q, self.origin - self q, self.origin * 2, self.origin / 2]
+      equals: self expectedArith
+    self
+      assert: #[
+        self.origin < self cq,
+        self.origin > self cq,
+        self.origin <= self cq,
+        self.origin >= self cq
+      ]
+      equals: self expectedCompare
 
   testTestCaseUnionFieldDispatches =>
-    self assert: #[self.unionOrigin + self q, self.unionOrigin - self q, self.unionOrigin * 2, self.unionOrigin / 2] equals: self expectedArith
-    self assert: #[self.unionOrigin < self cq, self.unionOrigin > self cq, self.unionOrigin <= self cq, self.unionOrigin >= self cq] equals: self expectedCompare
+    self
+      assert: #[
+        self.unionOrigin + self q,
+        self.unionOrigin - self q,
+        self.unionOrigin * 2,
+        self.unionOrigin / 2
+      ]
+      equals: self expectedArith
+    self
+      assert: #[
+        self.unionOrigin < self cq,
+        self.unionOrigin > self cq,
+        self.unionOrigin <= self cq,
+        self.unionOrigin >= self cq
+      ]
+      equals: self expectedCompare
 
   testTestCaseTypedFieldDispatches =>
-    self assert: #[self.typedOrigin + self q, self.typedOrigin - self q, self.typedOrigin * 2, self.typedOrigin / 2] equals: self expectedArith
-    self assert: #[self.typedOrigin < self cq, self.typedOrigin > self cq, self.typedOrigin <= self cq, self.typedOrigin >= self cq] equals: self expectedCompare
+    self
+      assert: #[
+        self.typedOrigin + self q,
+        self.typedOrigin - self q,
+        self.typedOrigin * 2,
+        self.typedOrigin / 2
+      ]
+      equals: self expectedArith
+    self
+      assert: #[
+        self.typedOrigin < self cq,
+        self.typedOrigin > self cq,
+        self.typedOrigin <= self cq,
+        self.typedOrigin >= self cq
+      ]
+      equals: self expectedCompare
 
   testTestCaseNumericCounter =>
     self assert: self.count + 1 equals: 1
