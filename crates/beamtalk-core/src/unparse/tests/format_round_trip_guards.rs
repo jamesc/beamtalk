@@ -405,20 +405,30 @@ fn the_doc_reflow_never_touches_fences_examples_expects_tables_headings_or_marke
 }
 
 #[test]
-fn the_doc_word_sequence_keeps_word_order_and_blank_lines() {
-    use super::super::round_trip::doc_word_sequence;
+fn doc_word_blocks_keep_word_order_and_blank_lines_within_a_block() {
+    use super::super::round_trip::doc_word_blocks;
     let source = "/// one two\n///\n/// three\nx := 1\n";
     assert_eq!(
-        doc_word_sequence(source),
-        ["///one", "///two", "///", "///three"]
+        doc_word_blocks(source),
+        vec![vec!["///one", "///two", "///", "///three"]]
     );
     // Re-filled paragraphs are equal; reordered words are not.
     assert_eq!(
-        doc_word_sequence("/// one\n/// two\n///\n/// three\nx := 1\n"),
-        doc_word_sequence(source)
+        doc_word_blocks("/// one\n/// two\n///\n/// three\nx := 1\n"),
+        doc_word_blocks(source)
     );
     assert_ne!(
-        doc_word_sequence("/// two one\n///\n/// three\nx := 1\n"),
-        doc_word_sequence(source)
+        doc_word_blocks("/// two one\n///\n/// three\nx := 1\n"),
+        doc_word_blocks(source)
+    );
+    // A word moved into another block is not equal either, but moving a whole
+    // block (a statement printed after the classes) is.
+    assert_ne!(
+        doc_word_blocks("/// one\nx := 1\n/// two\ny := 2\n"),
+        doc_word_blocks("/// one two\nx := 1\ny := 2\n")
+    );
+    assert_eq!(
+        doc_word_blocks("/// one\nx := 1\n/// two\ny := 2\n"),
+        doc_word_blocks("/// two\nx := 1\n/// one\ny := 2\n")
     );
 }

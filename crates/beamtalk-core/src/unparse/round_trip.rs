@@ -149,21 +149,24 @@ pub(super) fn verify_round_trip(
         });
     }
 
-    // Re-filling only moves line breaks, so the doc-comment words must also
-    // keep their order: a reflow that reordered words, or moved one into
-    // another comment, would pass the multiset check above.
-    let before = doc_word_sequence(source);
-    let after = doc_word_sequence(formatted);
+    // Re-filling only moves line breaks, so each doc-comment block must keep
+    // its words in order: a reflow that reordered words, or moved one into
+    // another block, would pass the multiset check above.
+    let before = doc_word_blocks(source);
+    let after = doc_word_blocks(formatted);
     if before != after {
-        let at = before
-            .iter()
-            .zip(&after)
-            .position(|(b, a)| b != a)
-            .unwrap_or_else(|| before.len().min(after.len()));
+        let render = |blocks: &[Vec<String>], other: &[Vec<String>]| -> Vec<String> {
+            blocks
+                .iter()
+                .find(|b| !other.contains(b))
+                .map(|b| b.join(" ").replace("///", ""))
+                .into_iter()
+                .collect()
+        };
         return Err(FormatError::CommentsChanged {
-            missing: before.get(at).cloned().into_iter().collect(),
+            missing: render(&before, &after),
             lines: Vec::new(),
-            added: after.get(at).cloned().into_iter().collect(),
+            added: render(&after, &before),
         });
     }
 
@@ -253,24 +256,38 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
     out
 }
 
-/// Every `///` comment of `source` in source order, as its words (`///word`)
-/// with one `///` entry for each blank doc line. A reflow keeps this exactly.
-pub(crate) fn doc_word_sequence(source: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+/// The doc-comment blocks of `source`: each run of `///` lines that sits
+/// together in one trivia list, as its words (`///word`) in order with one
+/// `///` entry per blank doc line, the blocks sorted. A reflow keeps every
+/// block's word sequence exactly; the printer may legitimately move a whole
+/// block (a top-level statement is printed after the classes), so the blocks
+/// are compared as a set.
+pub(crate) fn doc_word_blocks(source: &str) -> Vec<Vec<String>> {
+    let mut blocks: Vec<Vec<String>> = Vec::new();
     for token in lex_with_eof(source) {
-        for trivia in token.leading_trivia().iter().chain(token.trailing_trivia()) {
-            let Some(("///", text)) = comment_trivia(trivia) else {
-                continue;
-            };
-            let body = text.strip_prefix("///").unwrap_or(text);
-            if body.trim().is_empty() {
-                out.push("///".to_string());
-            } else {
-                out.extend(body.split_whitespace().map(|word| format!("///{word}")));
+        for trivia_list in [token.leading_trivia(), token.trailing_trivia()] {
+            let mut block: Vec<String> = Vec::new();
+            for trivia in trivia_list {
+                match comment_trivia(trivia) {
+                    Some(("///", text)) => {
+                        let body = text.strip_prefix("///").unwrap_or(text);
+                        if body.trim().is_empty() {
+                            block.push("///".to_string());
+                        } else {
+                            block.extend(body.split_whitespace().map(|w| format!("///{w}")));
+                        }
+                    }
+                    Some(_) if !block.is_empty() => blocks.push(std::mem::take(&mut block)),
+                    Some(_) | None => {}
+                }
+            }
+            if !block.is_empty() {
+                blocks.push(block);
             }
         }
     }
-    out
+    blocks.sort();
+    blocks
 }
 
 /// A comment trivia's marker and raw text; `None` for whitespace.
