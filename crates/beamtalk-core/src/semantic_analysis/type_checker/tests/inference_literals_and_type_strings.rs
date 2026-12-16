@@ -402,11 +402,12 @@ fn resolve_narrowing_variable_type_expands_alias_for_self_field() {
     env.set_local("self", InferredType::known("Supervisor"));
     let var_key = EnvKey::self_field("strategy");
 
+    let deps = type_resolver::AliasDeps::default();
     let result = TypeChecker::resolve_narrowing_variable_type(
         &var_key,
         &env,
         &hierarchy,
-        Some(&registry),
+        &type_resolver::ResolutionContext::new(Some(&registry), &deps, Some(&hierarchy)),
         None,
     );
     match result {
@@ -417,10 +418,21 @@ fn resolve_narrowing_variable_type_expands_alias_for_self_field() {
         }
         other => panic!("Expected Union (alias expansion), got {other:?}"),
     }
+    // BT-6330: the expansion records its alias dependency.
+    assert!(deps.snapshot().contains("RestartStrategy"));
 
     // Without the registry, the field's raw type name stays opaque — the
     // fallback this test guards against regressing back to.
-    let unresolved =
-        TypeChecker::resolve_narrowing_variable_type(&var_key, &env, &hierarchy, None, None);
+    let unresolved = TypeChecker::resolve_narrowing_variable_type(
+        &var_key,
+        &env,
+        &hierarchy,
+        &type_resolver::ResolutionContext::new(
+            None,
+            &type_resolver::AliasDeps::default(),
+            Some(&hierarchy),
+        ),
+        None,
+    );
     assert_eq!(unresolved, InferredType::known("RestartStrategy"));
 }

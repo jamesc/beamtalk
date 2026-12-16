@@ -100,7 +100,7 @@ pub use native_types::{
 };
 pub use shape_keyed::is_shape_keyed_selector;
 pub(in crate::semantic_analysis) use type_resolver::{
-    resolve_bare_declared_name, resolve_declared_type, resolve_type_annotation,
+    resolve_bare_declared_name, resolve_declared_type_untracked, resolve_type_annotation,
 };
 pub(in crate::semantic_analysis) use types::is_generic_type_param;
 pub use types::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance};
@@ -634,7 +634,7 @@ pub struct TypeChecker {
     /// every other ADR 0105 trigger's "re-check unit is the caller's whole
     /// class" — `beamtalk_recheck.erl`'s moduledoc), so a per-site index adds
     /// no value the flat set doesn't already provide for that purpose.
-    pub(super) referenced_aliases: std::collections::HashSet<EcoString>,
+    pub(super) referenced_aliases: type_resolver::AliasDeps,
     /// Native type registry for FFI call inference (ADR 0075).
     ///
     /// When set, enables return type inference and keyword mismatch warnings
@@ -730,7 +730,7 @@ impl TypeChecker {
             current_package: None,
             protocol_registry: None,
             alias_registry: None,
-            referenced_aliases: std::collections::HashSet::new(),
+            referenced_aliases: type_resolver::AliasDeps::default(),
             native_type_registry: None,
             typed_class_context: None,
             skip_module_expression_lint: false,
@@ -765,7 +765,7 @@ impl TypeChecker {
             current_package: Some(EcoString::from(package)),
             protocol_registry: None,
             alias_registry: None,
-            referenced_aliases: std::collections::HashSet::new(),
+            referenced_aliases: type_resolver::AliasDeps::default(),
             native_type_registry: None,
             typed_class_context: None,
             skip_module_expression_lint: false,
@@ -798,12 +798,12 @@ impl TypeChecker {
     /// another `&mut self`/`&self` reach (e.g. `self.diagnostics.push(...)`
     /// alongside it) — sequence them as separate statements instead.
     pub(in crate::semantic_analysis) fn resolution_context<'a>(
-        &'a mut self,
+        &'a self,
         hierarchy: &'a ClassHierarchy,
     ) -> type_resolver::ResolutionContext<'a> {
         type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
-            &mut self.referenced_aliases,
+            &self.referenced_aliases,
             Some(hierarchy),
         )
     }
@@ -902,7 +902,7 @@ impl TypeChecker {
     /// here (the full transitive expansion walk, not just outermost written
     /// names).
     pub fn take_referenced_aliases(&mut self) -> std::collections::HashSet<EcoString> {
-        std::mem::take(&mut self.referenced_aliases)
+        self.referenced_aliases.take()
     }
 
     /// Checks types in a module using both the class hierarchy and protocol registry.

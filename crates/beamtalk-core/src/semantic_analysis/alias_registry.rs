@@ -65,7 +65,8 @@ use crate::semantic_analysis::namespace_collision::{
 };
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::{
-    InferredType, resolve_bare_declared_name, resolve_declared_type, resolve_type_annotation,
+    InferredType, resolve_bare_declared_name, resolve_declared_type_untracked,
+    resolve_type_annotation,
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
@@ -841,12 +842,13 @@ impl AliasRegistry {
     /// [`resolve_display_name`](Self::resolve_display_name) makes.
     #[must_use]
     pub fn resolve_declared(&self, declared: &DeclaredType) -> InferredType {
-        resolve_declared_type(
+        resolve_declared_type_untracked(
             declared,
             &HashMap::new(),
             None,
             Some(self),
             crate::semantic_analysis::type_checker::TypeStringContext::Declared,
+            None,
         )
     }
 

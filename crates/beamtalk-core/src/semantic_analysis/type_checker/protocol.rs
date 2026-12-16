@@ -281,6 +281,14 @@ impl TypeChecker {
 
             // Check superclass type args (e.g., `Logger(Integer) subclass: SpecialLogger`)
             for arg in &class.superclass_type_args {
+                // BT-6330: a bare alias argument (`Box(Small) subclass: B`) is
+                // not a `Generic` node, so the walk below never resolves it;
+                // resolve it here so the dependency is recorded.
+                self.resolution_context(hierarchy).resolve_type_annotation(
+                    arg,
+                    &super::type_resolver::SubstitutionMap::new(),
+                    None,
+                );
                 self.check_type_arguments_in_annotation(arg, hierarchy, protocol_registry);
             }
         }

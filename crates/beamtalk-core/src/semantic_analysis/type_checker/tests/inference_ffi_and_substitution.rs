@@ -304,7 +304,7 @@ fn set_param_types_untyped() {
         None,
         &mut type_resolver::ResolutionContext::new(
             None,
-            &mut std::collections::HashSet::new(),
+            &type_resolver::AliasDeps::default(),
             None,
         ),
     );
@@ -328,7 +328,7 @@ fn set_param_types_typed() {
         None,
         &mut type_resolver::ResolutionContext::new(
             None,
-            &mut std::collections::HashSet::new(),
+            &type_resolver::AliasDeps::default(),
             None,
         ),
     );
@@ -352,7 +352,7 @@ fn set_param_types_mixed() {
         None,
         &mut type_resolver::ResolutionContext::new(
             None,
-            &mut std::collections::HashSet::new(),
+            &type_resolver::AliasDeps::default(),
             None,
         ),
     );

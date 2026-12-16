@@ -72,7 +72,7 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
-    InferredType, TypeStringContext, resolve_declared_type,
+    InferredType, TypeStringContext, resolve_declared_type_untracked,
 };
 use std::collections::HashMap;
 
@@ -158,12 +158,13 @@ fn resolve_for_nil_admission(
     aliases: &AliasRegistry,
     protocols: Option<&ProtocolRegistry>,
 ) -> InferredType {
-    resolve_declared_type(
+    resolve_declared_type_untracked(
         dt,
         &HashMap::new(),
         protocols,
         Some(aliases),
         TypeStringContext::Declared,
+        None,
     )
 }
 

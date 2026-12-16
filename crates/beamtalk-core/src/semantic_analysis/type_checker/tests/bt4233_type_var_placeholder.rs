@@ -99,16 +99,15 @@ fn substitution_resolver_keeps_real_single_letter_class() {
     use crate::semantic_analysis::class_hierarchy::DeclaredType;
     use crate::semantic_analysis::type_checker::TypeStringContext;
     use crate::semantic_analysis::type_checker::type_resolver::{
-        SubstitutionMap, resolve_declared_type_in,
+        SubstitutionMap, resolve_declared_type_without_aliases,
     };
     let module = parse_source("Object subclass: E\n");
     let hierarchy = ClassHierarchy::build(&module).0;
     let subst = SubstitutionMap::new();
     let resolve = |name: &str| {
-        resolve_declared_type_in(
+        resolve_declared_type_without_aliases(
             &DeclaredType::Simple(name.into()),
             &subst,
-            None,
             None,
             TypeStringContext::Substitution,
             Some(&hierarchy),

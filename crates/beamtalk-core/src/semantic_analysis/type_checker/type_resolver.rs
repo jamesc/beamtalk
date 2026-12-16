@@ -300,20 +300,53 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
 /// and keep passing `Option<&AliasRegistry>` directly.
 pub(in crate::semantic_analysis) struct ResolutionContext<'a> {
     alias_registry: Option<&'a AliasRegistry>,
-    referenced_aliases: &'a mut std::collections::HashSet<EcoString>,
+    referenced_aliases: &'a AliasDeps,
     /// The class hierarchy, so a bare single-capital name is a type variable
     /// only when no class has that name (BT-6314). `None` decides by shape.
     hierarchy: Option<&'a ClassHierarchy>,
 }
 
+/// The accumulating `referenced_aliases` set (ADR 0108 hot-reload re-check
+/// trigger): every alias a module's checking touched.
+///
+/// Interior-mutable so that a resolution which only holds `&self` (a
+/// narrowing query, a return-type lookup) records its dependencies like any
+/// other, instead of resolving through a path that cannot record (BT-6330).
+#[derive(Debug, Default)]
+pub(in crate::semantic_analysis) struct AliasDeps(
+    std::cell::RefCell<std::collections::HashSet<EcoString>>,
+);
+
+impl AliasDeps {
+    /// Records `names` as referenced.
+    pub(in crate::semantic_analysis) fn extend(&self, names: impl IntoIterator<Item = EcoString>) {
+        self.0.borrow_mut().extend(names);
+    }
+
+    /// Records one name as referenced.
+    pub(in crate::semantic_analysis) fn insert(&self, name: EcoString) {
+        self.0.borrow_mut().insert(name);
+    }
+
+    /// Takes the recorded set, leaving the accumulator empty.
+    pub(in crate::semantic_analysis) fn take(&self) -> std::collections::HashSet<EcoString> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+
+    /// A copy of the recorded set.
+    #[cfg(test)]
+    pub(in crate::semantic_analysis) fn snapshot(&self) -> std::collections::HashSet<EcoString> {
+        self.0.borrow().clone()
+    }
+}
+
 impl<'a> ResolutionContext<'a> {
-    /// Constructs a context from disjoint borrows of the two fields it
-    /// bundles. Callers reach this through
-    /// `TypeChecker::resolution_context`, not directly — see that method's
-    /// doc for why the two borrows stay disjoint from the rest of `self`.
+    /// Constructs a context from disjoint borrows of the fields it bundles.
+    /// Callers reach this through `TypeChecker::resolution_context`, not
+    /// directly.
     pub(in crate::semantic_analysis) fn new(
         alias_registry: Option<&'a AliasRegistry>,
-        referenced_aliases: &'a mut std::collections::HashSet<EcoString>,
+        referenced_aliases: &'a AliasDeps,
         hierarchy: Option<&'a ClassHierarchy>,
     ) -> Self {
         Self {
@@ -328,7 +361,7 @@ impl<'a> ResolutionContext<'a> {
     /// calling [`resolve_type_annotation_with_alias_deps`] and then manually
     /// extending `self.referenced_aliases` with its returned `Vec`.
     pub(in crate::semantic_analysis) fn resolve_type_annotation(
-        &mut self,
+        &self,
         ann: &TypeAnnotation,
         subst: &SubstitutionMap,
         protocol_registry: Option<&ProtocolRegistry>,
@@ -338,6 +371,31 @@ impl<'a> ResolutionContext<'a> {
             subst,
             protocol_registry,
             self.alias_registry,
+            self.hierarchy,
+        );
+        self.referenced_aliases.extend(deps);
+        ty
+    }
+
+    /// Resolves a [`DeclaredType`] (a field's, a method's return type, a
+    /// superclass type argument), recording every alias name touched.
+    ///
+    /// The one resolving entry point for declared types inside the checker
+    /// (BT-6330): there is no variant that expands an alias and forgets to
+    /// record it.
+    pub(in crate::semantic_analysis) fn resolve_declared_type(
+        &self,
+        dt: &DeclaredType,
+        subst: &SubstitutionMap,
+        protocol_registry: Option<&ProtocolRegistry>,
+        ctx: TypeStringContext,
+    ) -> InferredType {
+        let (ty, deps) = resolve_declared_type_in_with_alias_deps(
+            dt,
+            subst,
+            protocol_registry,
+            self.alias_registry,
+            ctx,
             self.hierarchy,
         );
         self.referenced_aliases.extend(deps);
@@ -376,6 +434,15 @@ impl<'a> ResolutionContext<'a> {
 /// `Inferred`-only gate) matches on the *variant*, never the span value.
 ///
 /// [`resolve_type_annotation`]: self::resolve_type_annotation
+///
+/// **Test-only (BT-6330).** This form takes an alias registry but records
+/// nothing, so a production call site that used it could expand an alias
+/// without the dependency reaching `referenced_aliases` (ADR 0108's
+/// hot-reload re-check trigger). Production code resolves through
+/// [`resolve_declared_type_in_with_alias_deps`] (via
+/// `TypeChecker::resolve_declared_recording` inside the checker) or, where no
+/// alias registry can exist, [`resolve_declared_type_without_aliases`].
+#[cfg(test)]
 pub(in crate::semantic_analysis) fn resolve_declared_type(
     dt: &DeclaredType,
     subst: &SubstitutionMap,
@@ -395,7 +462,14 @@ pub(in crate::semantic_analysis) fn resolve_declared_type(
 /// degrading to `Dynamic`. Every substituting production call site must use
 /// this entry point; plain [`resolve_declared_type`] (no hierarchy) falls
 /// back to the shape-only check.
-pub(in crate::semantic_analysis) fn resolve_declared_type_in(
+///
+/// **Private (BT-6330).** It takes an alias registry and records nothing, so
+/// it stays inside this module: the plain `resolve_type_annotation*` entry
+/// points (for passes with no `referenced_aliases` accumulator) and the
+/// tracking resolvers below build on it. Every other caller goes through
+/// [`resolve_declared_type_in_with_alias_deps`] or
+/// [`resolve_declared_type_without_aliases`].
+fn resolve_declared_type_in(
     dt: &DeclaredType,
     subst: &SubstitutionMap,
     protocol_registry: Option<&ProtocolRegistry>,
@@ -415,6 +489,44 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in(
         &mut expanding,
         &mut memo,
     )
+}
+
+/// [`resolve_declared_type_in`] for a pass that is **not** part of the type
+/// checker and has no `referenced_aliases` accumulator to record into: the
+/// definite-assignment nil-admission check, the sendability validator's field
+/// tiering and `AliasRegistry`'s own tooling entry points.
+///
+/// It expands aliases and records nothing, so its name says so. A call site
+/// inside the checker must use `TypeChecker::resolution_context` /
+/// [`ResolutionContext::resolve_declared_type`] instead, which cannot forget
+/// the recording (BT-6330). Recording for the passes above is tracked
+/// separately: each would need its dependencies carried out through its own
+/// result.
+pub(in crate::semantic_analysis) fn resolve_declared_type_untracked(
+    dt: &DeclaredType,
+    subst: &SubstitutionMap,
+    protocol_registry: Option<&ProtocolRegistry>,
+    alias_registry: Option<&AliasRegistry>,
+    ctx: TypeStringContext,
+    hierarchy: Option<&ClassHierarchy>,
+) -> InferredType {
+    resolve_declared_type_in(dt, subst, protocol_registry, alias_registry, ctx, hierarchy)
+}
+
+/// [`resolve_declared_type_in`] for a call site that has no alias registry
+/// at all, so there is no alias to expand and no dependency to record.
+///
+/// The signature has no alias parameter on purpose: a site that can see an
+/// alias registry cannot reach for this by mistake and skip the recording
+/// (BT-6330).
+pub(in crate::semantic_analysis) fn resolve_declared_type_without_aliases(
+    dt: &DeclaredType,
+    subst: &SubstitutionMap,
+    protocol_registry: Option<&ProtocolRegistry>,
+    ctx: TypeStringContext,
+    hierarchy: Option<&ClassHierarchy>,
+) -> InferredType {
+    resolve_declared_type_in(dt, subst, protocol_registry, None, ctx, hierarchy)
 }
 
 /// The actual resolution recursion, guarded by `expanding` — the stack of
@@ -893,18 +1005,17 @@ pub(in crate::semantic_analysis) fn receiver_type_for_class(
 /// [`SuperclassTypeArg::ParamRef`]: crate::semantic_analysis::class_hierarchy::SuperclassTypeArg::ParamRef
 /// [`SuperclassTypeArg::Concrete`]: crate::semantic_analysis::class_hierarchy::SuperclassTypeArg::Concrete
 ///
-/// `alias_registry` (ADR 0108 follow-up) is threaded
-/// through to the `Concrete` arm below so an alias-typed `extends
-/// Base(SomeAlias)` type argument expands to its declared type instead of
-/// staying an opaque nominal class. Pass `None` when no registry is
-/// available, in which case such a type argument stays an opaque nominal
-/// class.
+/// `aliases` (ADR 0108 follow-up) is threaded through to the `Concrete` arm
+/// below so an alias-typed `extends Base(SomeAlias)` type argument expands to
+/// its declared type instead of staying an opaque nominal class, and the alias
+/// is recorded in `referenced_aliases` (BT-6330). A context with no registry
+/// leaves such a type argument an opaque nominal class.
 pub(in crate::semantic_analysis) fn super_receiver_type(
     child_class: &EcoString,
     child_type_args: &[InferredType],
     parent_class: &EcoString,
     hierarchy: &ClassHierarchy,
-    alias_registry: Option<&AliasRegistry>,
+    aliases: &ResolutionContext<'_>,
 ) -> InferredType {
     use crate::semantic_analysis::class_hierarchy::SuperclassTypeArg;
 
@@ -928,13 +1039,11 @@ pub(in crate::semantic_analysis) fn super_receiver_type(
             // concrete generics (`List(Integer)`), unions (`Integer | Nil`),
             // and `Nil` keyword aliases canonicalise correctly instead of
             // becoming an opaque `Known("List(Integer)")`.
-            SuperclassTypeArg::Concrete { declared } => resolve_declared_type_in(
+            SuperclassTypeArg::Concrete { declared } => aliases.resolve_declared_type(
                 declared,
                 &SubstitutionMap::new(),
                 None,
-                alias_registry,
                 TypeStringContext::Declared,
-                Some(hierarchy),
             ),
         })
         .collect();
@@ -955,10 +1064,9 @@ pub(in crate::semantic_analysis) fn resolve_bare_declared_name(
     name: &str,
     hierarchy: &ClassHierarchy,
 ) -> InferredType {
-    resolve_declared_type_in(
+    resolve_declared_type_without_aliases(
         &DeclaredType::Simple(name.into()),
         &SubstitutionMap::new(),
-        None,
         None,
         TypeStringContext::Declared,
         Some(hierarchy),
@@ -2063,7 +2171,7 @@ mod tests {
             &child_type_args,
             &"Base".into(),
             &hierarchy,
-            None,
+            &ResolutionContext::new(None, &AliasDeps::default(), Some(&hierarchy)),
         );
         let InferredType::Known {
             class_name,
@@ -2084,7 +2192,13 @@ mod tests {
         let (_, hierarchy) = parse_and_build(
             "Object subclass: Base(E)\n  state: x :: E = nil\n\nBase(Integer) subclass: IntBase\n",
         );
-        let result = super_receiver_type(&"IntBase".into(), &[], &"Base".into(), &hierarchy, None);
+        let result = super_receiver_type(
+            &"IntBase".into(),
+            &[],
+            &"Base".into(),
+            &hierarchy,
+            &ResolutionContext::new(None, &AliasDeps::default(), Some(&hierarchy)),
+        );
         let InferredType::Known {
             class_name,
             type_args,
@@ -2107,12 +2221,13 @@ mod tests {
             "Object subclass: Base(E)\n  state: x :: E = nil\n\nBase(SomeAlias) subclass: IntBase\n",
         );
         let registry = alias_registry_with("SomeAlias", TypeAnnotation::Simple(ident("Integer")));
+        let deps = AliasDeps::default();
         let result = super_receiver_type(
             &"IntBase".into(),
             &[],
             &"Base".into(),
             &hierarchy,
-            Some(&registry),
+            &ResolutionContext::new(Some(&registry), &deps, Some(&hierarchy)),
         );
         let InferredType::Known {
             class_name,
@@ -2124,11 +2239,18 @@ mod tests {
         };
         assert_eq!(class_name.as_str(), "Base");
         assert_eq!(type_args, vec![InferredType::known("Integer")]);
+        // BT-6330: expanding the alias also records the dependency.
+        assert!(deps.snapshot().contains("SomeAlias"));
 
         // Without the registry, the alias name stays opaque — the
         // fallback this test guards against regressing back to.
-        let unresolved =
-            super_receiver_type(&"IntBase".into(), &[], &"Base".into(), &hierarchy, None);
+        let unresolved = super_receiver_type(
+            &"IntBase".into(),
+            &[],
+            &"Base".into(),
+            &hierarchy,
+            &ResolutionContext::new(None, &AliasDeps::default(), Some(&hierarchy)),
+        );
         let InferredType::Known { type_args, .. } = unresolved else {
             panic!("expected Known");
         };
@@ -2140,7 +2262,13 @@ mod tests {
         // Non-generic child of non-generic parent — no superclass_type_args.
         // super's receiver should match `receiver_type_for_class(parent)`.
         let (_, hierarchy) = parse_and_build("Object subclass: Parent\n\nParent subclass: Child\n");
-        let result = super_receiver_type(&"Child".into(), &[], &"Parent".into(), &hierarchy, None);
+        let result = super_receiver_type(
+            &"Child".into(),
+            &[],
+            &"Parent".into(),
+            &hierarchy,
+            &ResolutionContext::new(None, &AliasDeps::default(), Some(&hierarchy)),
+        );
         let expected = receiver_type_for_class(&"Parent".into(), &hierarchy);
         assert_eq!(result, expected);
     }
@@ -2155,7 +2283,7 @@ mod tests {
             &[InferredType::known("R")],
             &"Base".into(),
             &hierarchy,
-            None,
+            &ResolutionContext::new(None, &AliasDeps::default(), Some(&hierarchy)),
         );
         let expected = receiver_type_for_class(&"Base".into(), &hierarchy);
         assert_eq!(result, expected);

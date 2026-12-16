@@ -144,7 +144,7 @@ fn set_param_types_resolves_generic_annotation() {
         None,
         &mut type_resolver::ResolutionContext::new(
             None,
-            &mut std::collections::HashSet::new(),
+            &type_resolver::AliasDeps::default(),
             None,
         ),
     );
