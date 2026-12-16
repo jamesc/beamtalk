@@ -181,3 +181,35 @@ fn next_output_is_stable_and_keeps_the_program() {
         assert_eq!(next(&pass1), pass1, "not idempotent:\n{src}\n{pass1}");
     }
 }
+
+/// BT-6364: an expression inside a string interpolation `{...}` is laid out
+/// flat and never broken, even when the line is too long; the string stays
+/// on one line.
+#[test]
+fn an_interpolated_expression_that_would_break_stays_on_one_line() {
+    let src = concat!(
+        "Object subclass: Foo\n\n",
+        "  describe: tokens =>\n",
+        "    \"TokenSet(access: {tokens redact: tokens accessToken keepingLast: 4 withMask: \"****\" andMore: tokens refreshToken})\"\n",
+    );
+    let out = next(src);
+    assert_eq!(out, src, "interpolation must not break:\n{out}");
+    assert_eq!(next(&out), out, "not idempotent");
+}
+
+/// The same holds when the interpolation is an argument of a longer send.
+#[test]
+fn an_interpolated_send_argument_never_splits_the_string() {
+    let src = concat!(
+        "Object subclass: Foo\n\n",
+        "  describe: tokens =>\n",
+        "    self log: \"value: {tokens redact: tokens accessToken keepingLast: 4 withMask: \"****\" andMore: tokens refreshToken}\" level: #info\n",
+    );
+    let out = next(src);
+    for line in out.lines() {
+        let quotes = line.matches('"').count();
+        assert!(quotes % 2 == 0, "string split across lines:\n{out}");
+    }
+    assert!(out.contains("{tokens redact: tokens accessToken keepingLast: 4 withMask: \"****\" andMore: tokens refreshToken}"), "{out}");
+    assert_eq!(next(&out), out, "not idempotent");
+}
