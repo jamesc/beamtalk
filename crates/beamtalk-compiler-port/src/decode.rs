@@ -118,6 +118,32 @@ pub(crate) fn term_to_declared_type(
     }
 }
 
+/// Deserializes `superclass_type_args`: a `{'type_param', Name, Index}` naming
+/// one of the class's own parameters becomes `ParamRef`, anything else
+/// `Concrete` (BT-6368). Malformed elements are dropped.
+fn term_to_superclass_type_args(
+    term: &Term,
+    own_params: &[ecow::EcoString],
+) -> Vec<beamtalk_core::semantic_analysis::class_hierarchy::SuperclassTypeArg> {
+    use beamtalk_core::semantic_analysis::class_hierarchy::{DeclaredType, SuperclassTypeArg};
+
+    let Term::List(list) = term else {
+        return vec![];
+    };
+    list.elements
+        .iter()
+        .filter_map(term_to_declared_type)
+        .map(|declared| {
+            if let DeclaredType::Simple(name) = &declared
+                && let Some(param_index) = own_params.iter().position(|p| p == name)
+            {
+                return SuperclassTypeArg::ParamRef { param_index };
+            }
+            SuperclassTypeArg::Concrete { declared }
+        })
+        .collect()
+}
+
 /// Deserializes a `[MetaTypeRepr, ...]` ETF list — each element via
 /// [`term_to_declared_type`] — for `Generic`/`Union`'s nested parameters.
 /// Malformed elements are silently dropped (matches this file's existing
@@ -425,6 +451,16 @@ pub(crate) fn parse_class_info_from_meta_term(
 
     let is_module_less = meta_is_module_less(m, class_name);
 
+    // BT-6368: a user generic class's parameters and the type arguments it
+    // applies to its superclass. Missing keys (older BEAM artifacts) decode
+    // as non-generic, as before.
+    let type_params: Vec<ecow::EcoString> = map_get(m, "type_params")
+        .map(term_to_atom_list)
+        .unwrap_or_default();
+    let superclass_type_args = map_get(m, "superclass_type_args")
+        .map(|t| term_to_superclass_type_args(t, &type_params))
+        .unwrap_or_default();
+
     Some(ClassInfo {
         name: ecow::EcoString::from(class_name),
         superclass,
@@ -468,8 +504,8 @@ pub(crate) fn parse_class_info_from_meta_term(
         has_dynamic_field_writer: false,
         methods,
         class_methods,
-        type_params: Vec::new(),
-        superclass_type_args: Vec::new(),
+        type_params,
+        superclass_type_args,
     })
 }
 

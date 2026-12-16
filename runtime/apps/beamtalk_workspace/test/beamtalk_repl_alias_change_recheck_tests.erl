@@ -968,15 +968,33 @@ bt6330_scenarios() ->
         },
         {
             %% `Bag(E)` is a stdlib generic class, so its type parameters are
-            %% in the compiler's own hierarchy; a user generic class loaded
-            %% earlier would not be (the live hierarchy decoded from BEAM
-            %% metadata carries no `type_params`, `decode.rs`).
+            %% in the compiler's own hierarchy. The next scenario covers a
+            %% user generic class, which is only in the live hierarchy
+            %% decoded from BEAM metadata (BT-6368).
             generic_superclass_argument_only,
             <<"Bt6330SuperUser">>,
             [
                 {<<"Bt6330SuperUser">>, <<
                     "Bag(Bt6330Num) subclass: Bt6330SuperUser\n"
                     "  total -> Object => super anyOne abs\n"
+                >>}
+            ]
+        },
+        {
+            %% BT-6368: the same, with a *user* generic class loaded earlier.
+            %% Its `type_params` and the subclass's superclass type argument
+            %% must survive the BEAM-metadata round trip, or the live recheck
+            %% cannot see `first` returns `Bt6330Num` and reports nothing.
+            user_generic_superclass_argument_only,
+            <<"Bt6368BoxUser">>,
+            [
+                {<<"Bt6368Box">>, <<
+                    "Value subclass: Bt6368Box(T)\n"
+                    "  first -> T => self subclassResponsibility\n"
+                >>},
+                {<<"Bt6368BoxUser">>, <<
+                    "Bt6368Box(Bt6330Num) subclass: Bt6368BoxUser\n"
+                    "  total -> Object => super first abs\n"
                 >>}
             ]
         }

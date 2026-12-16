@@ -70,6 +70,37 @@ fn test_meta_type_params_in_meta_map() {
     );
 }
 
+/// BT-6368: `Box(T) subclass: Fwd(T)` and `Box(Integer) subclass: Small`
+/// bake the superclass type arguments into the meta map.
+#[test]
+fn test_meta_superclass_type_args_in_meta_map() {
+    use beamtalk_core::ast::TypeAnnotation;
+    let mut class = make_actor_class("Fwd");
+    class.type_params = vec![TypeParamDecl::new(Identifier::new("T", s()))];
+    class.superclass_type_args = vec![
+        TypeAnnotation::simple("T", s()),
+        TypeAnnotation::simple("Integer", s()),
+    ];
+    let module = Module {
+        classes: vec![class],
+        span: s(),
+        ..empty_module()
+    };
+    let output = CoreErlangGenerator::build_meta_map_doc(
+        module.classes.first().unwrap(),
+        &module,
+        false,
+        false,
+        None,
+        MetaProvenance::default(),
+    )
+    .to_pretty_string();
+    assert!(
+        output.contains("'superclass_type_args' => [{'type_param', 'T', 0}, 'Integer']"),
+        "meta map should include superclass_type_args. Got: {output}"
+    );
+}
+
 /// Helper: build a single-class module from an actor class (ADR 0098 tests).
 fn module_with(class: ClassDefinition) -> Module {
     Module {
