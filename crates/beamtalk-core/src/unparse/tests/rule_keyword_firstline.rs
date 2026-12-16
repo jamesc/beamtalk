@@ -25,7 +25,10 @@ fn assert_round_trips(source: &str) {
 
 fn assert_fits(out: &str) {
     for line in out.lines() {
-        assert!(line.chars().count() <= 100, "over 100 columns: {line}\n{out}");
+        assert!(
+            line.chars().count() <= 100,
+            "over 100 columns: {line}\n{out}"
+        );
     }
 }
 
@@ -39,7 +42,10 @@ const SEND_RECEIVER: &str = "Object subclass: Foo\n\n  m =>\n    bytes := (H2Fra
 fn a_paren_receiver_gives_its_keyword_a_line_when_the_first_line_overflows() {
     let out = formatted(PAREN_RECEIVER);
     assert_fits(&out);
-    assert!(out.contains("\n      withStreamRecvWindows: (self streamRecvWindows"), "{out}");
+    assert!(
+        out.contains("\n      withStreamRecvWindows: (self streamRecvWindows"),
+        "{out}"
+    );
     assert_round_trips(PAREN_RECEIVER);
 }
 
@@ -57,7 +63,10 @@ fn an_argument_that_cannot_break_still_stays_beside_the_receiver() {
     let long = "x".repeat(110);
     let src = format!("Object subclass: Foo\n\n  m =>\n    self error: \"{long}\"\n");
     let out = formatted(&src);
-    assert!(out.contains(&format!("\n    self error: \"{long}\"\n")), "{out}");
+    assert!(
+        out.contains(&format!("\n    self error: \"{long}\"\n")),
+        "{out}"
+    );
 }
 
 #[test]
@@ -66,4 +75,19 @@ fn a_keyword_whose_first_line_fits_beside_the_receiver_stays_there() {
     let src = "Object subclass: Foo\n\n  m =>\n    acc add: #{#class => aClass, #selector => methodSel, #line => line, #announcementClass => cls, #more => stuff}\n";
     let out = formatted(src);
     assert!(out.contains("\n    acc add: #{\n"), "{out}");
+}
+
+/// BT-4531: a one-keyword send offers five layouts of its argument; sharing
+/// the argument keeps nested sends linear instead of 5^depth.
+#[test]
+fn nested_one_keyword_sends_format_in_linear_time() {
+    let mut body = String::from("x foo: \"a long enough string to need wrapping here at depth\"");
+    for _ in 0..16 {
+        body = format!("(self wrap: {body})");
+    }
+    let src = format!("Object subclass: Foo\n\n  m =>\n    {body}\n");
+    let start = std::time::Instant::now();
+    let out = formatted(&src);
+    assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+    assert_eq!(formatted(&out), out, "second pass changed it");
 }

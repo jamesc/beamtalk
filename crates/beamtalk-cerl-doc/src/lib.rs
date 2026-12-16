@@ -113,11 +113,21 @@ pub enum Document<'a> {
         /// `Some(n)`: the line is `n` columns wide at most, when that is
         /// less than the printer's width.
         cap: Option<isize>,
+        /// Measure each probe as it would print: up to the first break its
+        /// own groups would take, instead of flat to the end. "Does the first
+        /// line of this fit?" for text that can break inside itself.
+        first_line: bool,
         /// Printed when every probe fits.
         yes: Box<Document<'a>>,
         /// Printed when one does not.
         no: Box<Document<'a>>,
     },
+    /// A document shared by reference: printed as the inner document, but
+    /// cloning it is O(1). A layout that offers the same text in several
+    /// alternatives (and measures it) holds one `Shared` instead of a copy per
+    /// alternative, so nesting such layouts stays linear (BT-4531). Build with
+    /// [`shared`].
+    Shared(std::sync::Arc<Document<'a>>),
     /// A break point — rendered as given string when flat, newline when broken.
     Break {
         /// Text emitted when the group is rendered in broken (multi-line) mode.
@@ -269,6 +279,7 @@ pub fn fits_all<'a>(
         probes,
         restart: None,
         cap: None,
+        first_line: false,
         yes: Box::new(yes),
         no: Box::new(no),
     }
@@ -288,6 +299,43 @@ pub fn fits_after_break<'a>(
         probes: vec![probe],
         restart: Some(indent),
         cap: None,
+        first_line: false,
+        yes: Box::new(yes),
+        no: Box::new(no),
+    }
+}
+
+/// Like [`fits`], measuring the probe's first line (see
+/// [`Document::Fits::first_line`]) instead of its flat width.
+#[must_use]
+pub fn fits_first_line<'a>(
+    probe: Document<'a>,
+    yes: Document<'a>,
+    no: Document<'a>,
+) -> Document<'a> {
+    Document::Fits {
+        probes: vec![probe],
+        restart: None,
+        cap: None,
+        first_line: true,
+        yes: Box::new(yes),
+        no: Box::new(no),
+    }
+}
+
+/// Like [`fits_after_break`], measuring the probe's first line.
+#[must_use]
+pub fn fits_first_line_after_break<'a>(
+    indent: isize,
+    probe: Document<'a>,
+    yes: Document<'a>,
+    no: Document<'a>,
+) -> Document<'a> {
+    Document::Fits {
+        probes: vec![probe],
+        restart: Some(indent),
+        cap: None,
+        first_line: true,
         yes: Box::new(yes),
         no: Box::new(no),
     }
@@ -306,9 +354,17 @@ pub fn fits_within<'a>(
         probes: vec![probe],
         restart: None,
         cap: Some(cap),
+        first_line: false,
         yes: Box::new(yes),
         no: Box::new(no),
     }
+}
+
+/// `doc`, shared: cloning the result does not copy `doc` (see
+/// [`Document::Shared`]).
+#[must_use]
+pub fn shared(doc: Document<'_>) -> Document<'_> {
+    Document::Shared(std::sync::Arc::new(doc))
 }
 
 /// Creates a `Break` document — renders `broken` string followed by a newline
@@ -432,6 +488,7 @@ impl Document<'_> {
                 Document::Vec(parts) => parts.iter().all(|part| walk(part, out, want)),
                 Document::Nil => true,
                 Document::Fits { yes, .. } => walk(yes, out, want),
+                Document::Shared(inner) => walk(inner, out, want),
                 Document::Line
                 | Document::Break { .. }
                 | Document::IfBroken(..)
@@ -467,6 +524,7 @@ impl Document<'_> {
                 broken.contains_hard_line() && flat.contains_hard_line()
             }
             Document::Fits { yes, no, .. } => yes.contains_hard_line() && no.contains_hard_line(),
+            Document::Shared(inner) => inner.contains_hard_line(),
             Document::Break { .. } | Document::Nil => false,
         }
     }
@@ -543,6 +601,7 @@ impl Document<'_> {
                 Document::Annotated(inner) => {
                     work.push_front((indent, mode, inner));
                 }
+                Document::Shared(inner) => work.push_front((indent, mode, inner)),
                 Document::NestIfBroken(extra, inner) => {
                     let extra = if mode == Mode::Break { *extra } else { 0 };
                     work.push_front((indent + extra, mode, inner));
@@ -555,6 +614,7 @@ impl Document<'_> {
                     probes,
                     restart,
                     cap,
+                    first_line,
                     yes,
                     no,
                 } => {
@@ -568,7 +628,7 @@ impl Document<'_> {
                         } else {
                             &empty
                         };
-                        fits_deque(remaining, probe, Mode::Flat, after)
+                        fits_deque(remaining, probe, Mode::Flat, *first_line, after)
                     });
                     work.push_front((indent, mode, if all_fit { yes } else { no }));
                 }
@@ -577,7 +637,7 @@ impl Document<'_> {
                     // their current modes, to correctly account for trailing
                     // siblings that share the same line.
                     let remaining = width - col;
-                    let fits_flat = fits_deque(remaining, inner.as_ref(), Mode::Flat, &work);
+                    let fits_flat = fits_deque(remaining, inner.as_ref(), Mode::Flat, false, &work);
                     let child_mode = if fits_flat { Mode::Flat } else { Mode::Break };
                     work.push_front((indent, child_mode, inner));
                 }
@@ -622,11 +682,14 @@ fn fits_deque(
     remaining: isize,
     doc: &Document<'_>,
     doc_mode: Mode,
+    first_line: bool,
     continuation: &std::collections::VecDeque<(isize, Mode, &Document<'_>)>,
 ) -> bool {
     // Small local stack for expanding documents without cloning the deque.
+    // With `first_line` the document is measured as text that follows (its
+    // groups take their own layout and the measure ends at their first break).
     let mut local: Vec<(Mode, &Document<'_>, bool)> = Vec::new();
-    local.push((doc_mode, doc, false));
+    local.push((doc_mode, doc, first_line));
 
     // Index into continuation (front-to-back iteration order).
     let mut cont_idx = 0;
@@ -662,6 +725,7 @@ fn fits_deque(
             Document::Nest(_, inner)
             | Document::NestIfBroken(_, inner)
             | Document::Annotated(inner) => local.push((mode, inner, in_continuation)),
+            Document::Shared(inner) => local.push((mode, inner, in_continuation)),
             Document::Vec(docs) => {
                 for d in docs.iter().rev() {
                     local.push((mode, d, in_continuation));
@@ -1176,6 +1240,30 @@ mod fits_tests {
         // A cap above the width does not widen the line.
         let doc = concat([s("ab"), fits_within(100, s("cdef"), s("YES"), s("NO"))]);
         assert_eq!(doc.to_pretty_string_width(5), "abNO");
+    }
+
+    #[test]
+    fn first_line_measures_up_to_the_probes_first_break_not_its_flat_width() {
+        // `(ab` + break + `cdef` is 8 wide flat but its first line is 3.
+        let probe = group(concat([s("(ab"), break_("", " "), s("cdef)")]));
+        let flat = fits(probe.clone(), s("YES"), s("NO"));
+        assert_eq!(flat.to_pretty_string_width(5), "NO");
+        let first = fits_first_line(probe, s("YES"), s("NO"));
+        assert_eq!(first.to_pretty_string_width(5), "YES");
+        let too_narrow = fits_first_line(
+            group(concat([s("(abcdef"), break_("", " "), s("x)")])),
+            s("YES"),
+            s("NO"),
+        );
+        assert_eq!(too_narrow.to_pretty_string_width(5), "NO");
+    }
+
+    #[test]
+    fn shared_prints_like_its_inner_document_and_clones_cheaply() {
+        let inner = shared(group(concat([s("a"), break_("", " "), s("b")])));
+        let doc = concat([inner.clone(), s(" "), inner]);
+        assert_eq!(doc.to_pretty_string_width(80), "a b a b");
+        assert_eq!(doc.to_pretty_string_width(2), "a\nb a\nb");
     }
 
     #[test]
