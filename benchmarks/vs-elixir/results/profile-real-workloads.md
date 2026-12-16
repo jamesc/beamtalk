@@ -87,7 +87,10 @@ calls per connection.
 **Buccaneer h2 by module:** `beamtalk_actor_send` 6.0%, `beamtalk_actor_state`
 4.7%, `beamtalk_class_shadow_flags` 4.4%, `beamtalk_erlang_proxy` 3.8%,
 `beamtalk_primitive` 3.0%; the send-inside-an-actor chain together is about
-13%.
+13%. That is traced own time, which inflates a chain of many cheap calls:
+untraced, a self-send costs about 100 ns over a plain actor call (row 7f
+against 7a) and an inherited one about 57 ns more (7e against 7f,
+`results/bench-untraced-time.md`).
 
 Each send inside an actor runs, besides the state cell's `take`, `store` and
 `adapt`: `self_dispatch_cell/3`, `invoke_unrouted_or_routed/8`,
