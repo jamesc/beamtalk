@@ -499,28 +499,27 @@ over Elixir from the table.
   151 on main before it (`results/bench-bt4270.md`; the words fell because
   stripping `' class'` from a class tag no longer builds lists).
 
-### The five largest costs for a Catalina-like workload
+### What real traffic pays for (Catalina and Buccaneer profiles)
 
-Catalina handles each message in an actor, through handler code built from
-Value objects, `Result`s, class references and conditionals. In a recent
-Catalina build, the compiled
-`handler`, `socket`, `connection` and `listener` modules contain 190
-`beamtalk_message_dispatch:send` sites, 8 `class_send`s and 11
-`ifTrue:ifFalse:` sends between them. Ranked by excess per handled message,
-weighted by how often each appears on the path:
+A row's ratio says what one operation costs; it does not say how often a
+program does it. `results/profile-real-workloads.md` counts each mechanism per
+operation in real traffic (Catalina echo and connection churn, Buccaneer
+HTTP/1.1 GET and h2 streams, main at `ff4e28688`). Ranked by what they cost
+there:
 
-| # | Cost | Excess per occurrence | Rows | Kind | Fixable? |
-|---|---|---|---|---|---|
-| 1 | Actor dispatch hooks (trace-store aggregates, send wrapper chain, actor-state/`From`/pending-action cells; telemetry spans opt-in since BT-4113) | +52 red, +86 words per sync send; +50 red, +61 words per cast (BT-4265; was +103 / +89 and +91 / +68 after BT-4113, +174 / +256 and +175 / +230 before it) | 7a-7c | machinery | Partly: the aggregates are a product decision (BT-4103); the rest is not needed for the send itself. The gen_server round trip (37 red, 56 words) is the structural floor. |
-| 2 | Class-side sends through the class process (non-`class sealed` class methods, Value keyword constructors, `Result ok:`, class objects in `on:do:` and `isKindOf:`) | +143 to +415 red, +444 to +1,358 words, 1-7 µs, and a node-wide serialization point | 3b, 3c, 2b, 9a, 8a, 12b | dispatch + machinery | Yes for sealed stateless classes and constructors (direct call); BT-4065 covers class objects, `isKindOf:` and `Result`. (Rows 3f-3h, which measured a class with class variables, were removed with `classState:`, ADR 0153.) |
-| 3 | Dynamic sends to Value instances, regardless of static type | +27 to +29 red, +28 words, about 160 ns per send; a self-send is a second one | 1a-1c, 4a-4c, 5a, 5b, 9b, 10a, 10b | dispatch + allocation | Yes for sealed receivers (BT-4069). For open classes, late binding is structural, but its cost is not: a guarded direct call costs a map-key match. |
-| 4 | Non-inlined conditionals and loops | +14 red, +4 words per conditional; +26 red, +10 words per loop step | 11d, 0b | dispatch + allocation | Yes: compile to `case` and `letrec` with a fallback send for non-Booleans. |
-| 5 | Map-threaded locals in iteration blocks | +4 words per element, 8x time | 6b | allocation | Done (BT-4116): a bare fold accumulator. |
+| # | Mechanism | Per operation | Rows | Status |
+|---|---|---|---|---|
+| 1 | A send inside an actor goes through runtime dispatch: `self_dispatch_cell`, `invoke_resolved`, `inherited_target` (a `function_exported` probe), a derived-cache fetch, a supervisor check and a print-override check, besides the state cell | 6 (echo), 7 (HTTP/1), 20 (h2 stream), 27 (churn); about 13% of own time on h2, the largest runtime cost in every row | 7e, 7f | open |
+| 2 | FFI calls through the coercion proxy, with string unwrapping on the way in and out | 27 calls and 102 unwraps per HTTP/1 request; `beamtalk_erlang_proxy` is the largest runtime module there (9.8% of own time) | 13a-13e | BT-4986 canceled (needs a language decision on which untyped arguments may skip the proxy) |
+| 3 | Class-side guard checks (`body_route`, `direct_call_ok`, `shadow_free`, `class_self_direct_ok`) and the `persistent_term` reads behind them | about 110 checks and 132 reads per HTTP/1 request, 344 and 279 per h2 stream; 4-6% of own time | 3a-3c | BT-5268 parked until a real profile shows the cost |
+| 4 | Every committed actor state map is walked for `__local__` temporaries, converting each key atom to a binary | once per message, 12-76 keys; the top runtime function by own time in Catalina churn (3.8%) and third in echo (4.7%) | 7a-7g | open |
+| 5 | Primitive sends through generated stdlib dispatch (`Tuple at:`, `Dictionary`, `Integer`) on untyped receivers | 39 tuple sends per HTTP/1 request; about 180 per h2 stream | 14a, 10a, 10b | |
+| 6 | Actor start and stop (lifecycle announcements, trace store, state setup) | once per connection in Catalina churn; not on Buccaneer's path, whose h2 streams are bare processes | 16a-16d | parked (BT-4932) |
 
-Rarer on a message path but very expensive when hit: a raise (+2,645 red,
-+22,347 words before BT-4115, about +110 red and +135 words after),
-`self hasField:` in an actor (+812 red, +3,209 words), and
-`isKindOf:` (+415 red, +1,358 words).
+Lower than the rows suggest: Value construction (1-15 constructor calls per
+operation, against 11-44x per call in 2b and 2e) and `isKindOf:` (0-6 per
+operation). Functional copies (`with<Field>:`, row 2a) are frequent (30 per
+HTTP/1 request, 85 per h2 stream) but already cheaper than Elixir's map update.
 
 **Structural vs fixable.** Structural: a sync actor send cannot be cheaper
 than a `gen_server:call` (37 reductions, 56 words); a send to an open class
