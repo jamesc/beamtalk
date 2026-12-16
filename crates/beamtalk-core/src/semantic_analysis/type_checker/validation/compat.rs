@@ -79,9 +79,6 @@ impl TypeChecker {
         expected: &InferredType,
         hierarchy: &ClassHierarchy,
     ) -> bool {
-        if !hierarchy.has_class(class_name) || !hierarchy.has_cross_file_parent(class_name) {
-            return false;
-        }
         fn class_object_type(expected: &InferredType, hierarchy: &ClassHierarchy) -> bool {
             match expected {
                 InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => true,
@@ -93,6 +90,9 @@ impl TypeChecker {
                 }
                 _ => false,
             }
+        }
+        if !hierarchy.has_class(class_name) || !hierarchy.has_cross_file_parent(class_name) {
+            return false;
         }
         class_object_type(expected, hierarchy)
     }
