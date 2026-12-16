@@ -133,13 +133,13 @@ pub struct TypedNoDefaultField {
 /// (ADR 0078, ADR 0124 §6): every typed, default-less, non-nilable, non-`late`
 /// state slot of `leaf_class` and its ancestors, parent-first. Own-file
 /// classes are read from `module`'s AST ([`requires_definite_assignment`]);
-/// cross-file ancestors from `ClassInfo` metadata, as
-/// [`requires_definite_assignment_for_declared_type_recording`] reads them. With no
+/// cross-file ancestors from the structured `DeclaredType`s in `ClassInfo`
+/// metadata (never re-parsed from text). With no
 /// `hierarchy`, only the leaf's own AST slots are considered.
 ///
 /// Every alias the nil check expanded is appended to `alias_deps`. Codegen
 /// calls this for the fields; semantic analysis calls it for the dependencies
-/// ([`init_nil_check_alias_deps`]), so the two cannot drift (BT-6370).
+/// (`init_nil_check_alias_deps`), so the two cannot drift (BT-6370).
 pub fn typed_no_default_fields(
     module: &Module,
     hierarchy: Option<&ClassHierarchy>,
@@ -200,12 +200,11 @@ pub fn typed_no_default_fields(
             // "has default" and a missing `state_kinds` entry as eager: see
             // `state_field_has_default` / `state_field_kind`.
             for field_name in &info.state {
-                let Some(type_name) = info.state_types.get(field_name) else {
+                let Some(declared) = info.state_types.get(field_name) else {
                     continue; // untyped field — not a typed-no-default
                 };
-                let type_name = type_name.to_string();
                 if requires_definite_assignment_for_declared_type_recording(
-                    &DeclaredType::parse(&type_name),
+                    declared,
                     hierarchy.state_field_has_default(&name, field_name),
                     hierarchy.state_field_kind(&name, field_name),
                     aliases,
@@ -214,7 +213,9 @@ pub fn typed_no_default_fields(
                     out.push(TypedNoDefaultField {
                         owning_class: info.name.to_string(),
                         field_name: field_name.to_string(),
-                        type_name,
+                        // Rendered for the diagnostic only; the check above
+                        // reads the structured type.
+                        type_name: declared.to_string(),
                     });
                 }
             }
