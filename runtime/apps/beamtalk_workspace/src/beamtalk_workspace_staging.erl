@@ -38,6 +38,10 @@ Only a workspace with no project stages beside the target. A commit that meets
 project on another one) stages again next to the target and renames that at
 once; that is the one window where a file is in the target's directory, and it
 is as long as one `write` and one `rename`.
+A file a killed writer still left in `src/` or `test/` (that `exdev` window, or
+a build from before BT-6348) is reclaimed at the next start (BT-6379,
+`reclaim_source_trees/1`). That is a backstop only: it cannot make a check right
+after a kill true, which is why the staging directory is never `src/`.
 A `beamtalk clean` that deletes `_build` between the staging write and the
 rename makes that flush fail with `rename_failed`; its entries stay pending
 and the next flush writes them.
@@ -92,6 +96,10 @@ With no server running (a unit test calling the flush modules directly),
 %% `{?ROOT_KEY, StagingDir, root}`: where files of the project are staged. Not a
 %% 2-tuple, so the `{Tmp, Tag}` scans of recorded files skip it.
 -define(ROOT_KEY, '$staging_root').
+%% A file in `src/` must be this old at start to be reclaimed: a live writer of
+%% another process, or one that outlives a restart of this server, renames its
+%% file within moments (BT-6379).
+-define(RECLAIM_MIN_AGE_SECONDS, 120).
 
 %%% Public API
 
@@ -189,7 +197,7 @@ renamed from there, so the commit is still atomic.
 -spec commit(string(), string()) -> ok | {error, term()}.
 commit(Tmp, Path) ->
     Result =
-        case file:rename(Tmp, Path) of
+        case beamtalk_workspace_file:replace_file(Tmp, Path) of
             {error, exdev} -> commit_via_sibling(Tmp, Path);
             Other -> Other
         end,
@@ -317,7 +325,8 @@ set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root 
     Dir = staging_dir(unicode:characters_to_list(Root)),
     case filelib:ensure_path(Dir) of
         ok ->
-            _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir);
+            _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir),
+            _ = reclaim_source_trees(unicode:characters_to_list(Root));
         {error, Reason} ->
             ?LOG_WARNING("Flush staging directory cannot be created; flushes will fail", #{
                 staging_dir => Dir, reason => Reason
@@ -327,6 +336,31 @@ set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root 
     ok;
 set_staging_root(_None) ->
     ok.
+
+%% A killed writer can leave a staging file in the project's source trees: the
+%% `exdev` window of `commit_via_sibling/2`, or a build that predates BT-6348
+%% (BT-6379), or OTP's own `erl-<hex>-<hex>.tmp` rename scratch file (see
+%% `beamtalk_workspace_file:replace_file/2`). A hard kill runs no cleanup, so the
+%% next start reclaims it once it is `?RECLAIM_MIN_AGE_SECONDS` old, which keeps
+%% a live writer's file safe. This cannot satisfy a check made right after the kill; that
+%% holds only because nothing is staged in `src/` (see `staging_name/1`).
+-spec reclaim_source_trees(string()) -> [string()].
+reclaim_source_trees(Root) ->
+    Deleted = lists:append([
+        beamtalk_workspace_file:sweep_stale_temps_tree(
+            filename:join(Root, Sub), ?RECLAIM_MIN_AGE_SECONDS
+        )
+     || Sub <- ["src", "test"]
+    ]),
+    case Deleted of
+        [] ->
+            ok;
+        _ ->
+            ?LOG_INFO("Removed flush staging files a killed writer left in the source tree", #{
+                files => Deleted
+            })
+    end,
+    Deleted.
 
 %% After a commit through the project's staging directory, sweep it of
 %% leftovers old enough that no live flush can own them.
@@ -365,7 +399,7 @@ commit_via_sibling(Tmp, Path) ->
             Result =
                 case beamtalk_workspace_file:write_temp_to(Sibling, Path, Data, #{}) of
                     {ok, Sibling} ->
-                        case file:rename(Sibling, Path) of
+                        case beamtalk_workspace_file:replace_file(Sibling, Path) of
                             ok ->
                                 ok;
                             {error, _} = RenameErr ->

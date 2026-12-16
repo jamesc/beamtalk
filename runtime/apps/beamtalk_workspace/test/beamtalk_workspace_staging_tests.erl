@@ -288,6 +288,90 @@ start_sweeps_stale_leftovers_of_the_staging_dir_test() ->
         end
     end).
 
+%% BT-6379: a writer killed while its staging file sat in the source tree (the
+%% `exdev` window, or a build from before BT-6348) left it there for good. The
+%% next start reclaims it, in nested directories too, and leaves a user's own
+%% `.tmp` and a source file alone.
+start_reclaims_killed_writers_files_in_the_source_trees_test() ->
+    with_dir(fun(Root) ->
+        Nested = filename:join([Root, "src", "deep"]),
+        ok = filelib:ensure_path(Nested),
+        ok = filelib:ensure_path(filename:join(Root, "test")),
+        Dead = [
+            beamtalk_workspace_file:temp_path(filename:join([Root, "src", "big.bt"])),
+            beamtalk_workspace_file:temp_path(filename:join(Nested, "n.bt")),
+            beamtalk_workspace_file:temp_path(filename:join([Root, "test", "t.bt"])),
+            %% OTP's Windows rename scratch file (BT-6379).
+            filename:join([Root, "src", "erl-1ab0-1.tmp"])
+        ],
+        Keep = [
+            filename:join([Root, "src", "big.bt"]),
+            filename:join([Root, "src", "notes.123.tmp"]),
+            filename:join([Root, "src", "erl-notes.tmp"])
+        ],
+        Fresh = filename:join([Root, "src", "erl-1ab0-2.tmp"]),
+        ok = file:write_file(Fresh, <<"live">>),
+        lists:foreach(fun(F) -> ok = file:write_file(F, <<"x">>) end, Dead ++ Keep),
+        Past = calendar:system_time_to_universal_time(erlang:system_time(second) - 600, second),
+        lists:foreach(fun(F) -> ok = file:change_time(F, Past, Past) end, Dead),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Root)}),
+        unlink(Pid),
+        try
+            ?assertEqual([], [F || F <- Dead, filelib:is_regular(F)]),
+            ?assertEqual([], [F || F <- Keep, not filelib:is_regular(F)]),
+            %% Too young to be a dead writer's.
+            ?assert(filelib:is_regular(Fresh))
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
+
+%% BT-6379: a commit over an existing file leaves the directory holding the one
+%% new file, on every platform (on Windows it goes through `move /Y`, not OTP's
+%% scratch-file swap), and the command line it builds is refused for a path
+%% `cmd.exe` would expand.
+commit_over_existing_file_leaves_nothing_beside_test() ->
+    with_dir(fun(Dir) ->
+        Path = filename:join(Dir, "a.bt"),
+        ok = file:write_file(Path, <<"old">>),
+        {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"new">>),
+        ?assertEqual(ok, beamtalk_workspace_staging:commit(Tmp, Path)),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Path)),
+        ?assertEqual(["a.bt"], file_names(Dir))
+    end).
+
+windows_replace_command_line_test() ->
+    ?assertEqual(
+        {ok, ["/D", "/C", "move", "/Y", "C:\\p\\a b\\t.tmp", "C:\\p\\a b\\x.bt"]},
+        beamtalk_workspace_file:windows_move_args("C:\\p\\a b\\t.tmp", "C:\\p\\a b\\x.bt")
+    ),
+    lists:foreach(
+        fun(Bad) ->
+            ?assertEqual(unsafe, beamtalk_workspace_file:windows_move_args("t" ++ Bad, "x.bt")),
+            ?assertEqual(
+                unsafe, beamtalk_workspace_file:windows_move_args("t", "x" ++ Bad ++ ".bt")
+            )
+        end,
+        ["%PATH%", "a&b", "a^b", "a|b", "a<b", "a>b", "a!b", "a\"b", [16#E9]]
+    ).
+
+is_otp_swap_name_test() ->
+    ?assert(beamtalk_workspace_file:is_otp_swap_name("erl-1ab0-1.tmp")),
+    ?assert(beamtalk_workspace_file:is_otp_swap_name("erl-12-ff.tmp")),
+    lists:foreach(
+        fun(N) -> ?assertNot(beamtalk_workspace_file:is_otp_swap_name(N)) end,
+        [
+            "erl-1ab0.tmp",
+            "erl--1.tmp",
+            "erl-1ab0-.tmp",
+            "erl-xyz-1.tmp",
+            "erl-1-2-3.tmp",
+            "erl-1-2.tmp.bak",
+            "big.bt",
+            "xerl-1-2.tmp"
+        ]
+    ).
+
 %% The handler sits in front of OTP's own SIGTERM handler, so it runs first.
 sigterm_handler_runs_before_otp_handler_test() ->
     with_server(fun(_Dir) ->
