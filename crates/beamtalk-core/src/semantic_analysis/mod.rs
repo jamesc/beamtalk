@@ -239,6 +239,14 @@ pub struct AnalysisResult {
 }
 
 impl AnalysisResult {
+    /// Adds alias names a later pass expanded to [`Self::referenced_aliases`],
+    /// keeping it sorted and deduplicated (BT-6367).
+    fn merge_referenced_aliases(&mut self, names: impl IntoIterator<Item = EcoString>) {
+        self.referenced_aliases.extend(names);
+        self.referenced_aliases.sort();
+        self.referenced_aliases.dedup();
+    }
+
     /// Create a new empty analysis result.
     #[must_use]
     pub fn new() -> Self {
@@ -1574,7 +1582,7 @@ fn analyse_block_contexts(
     // ADR 0103 Phase 2: block-capture sendability. Runs here where
     // both the type_map (owned by the analyser) and the computed block captures
     // are live.
-    validators::check_block_capture_sendability(
+    let sendability_aliases = validators::check_block_capture_sendability(
         module,
         &result.class_hierarchy,
         analyser.type_map(),
@@ -1583,6 +1591,7 @@ fn analyse_block_contexts(
         known_remote_spans,
         &mut result.diagnostics,
     );
+    result.merge_referenced_aliases(sendability_aliases);
     // ADR 0115 Phase 2: recover the `TypeMap` by destructuring
     // `analyser` here — a consuming accessor mid-pass isn't viable since
     // `analyser.result` is still read/moved-from below (`diagnostics`, then
@@ -1793,13 +1802,14 @@ fn run_native_and_match_validators(
     // Error on malformed `late` slot declarations (ADR 0124 §1, §5, B1):
     // `late field:` on a Value, no type annotation, a nil-admitting type
     // (BT-4061), or a default value.
-    validators::check_late_slot_declarations(
+    let late_slot_aliases = validators::check_late_slot_declarations(
         module,
         &result.class_hierarchy,
         &result.protocol_registry,
         &result.alias_registry,
         &mut result.diagnostics,
     );
+    result.merge_referenced_aliases(late_slot_aliases);
 
     // Warn on an unguarded `late`-slot read reachable from
     // `terminate:`/`handleInfo:` (ADR 0124 §4d, B6): both lifecycle hooks

@@ -65,8 +65,7 @@ use crate::semantic_analysis::namespace_collision::{
 };
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::{
-    InferredType, resolve_bare_declared_name, resolve_declared_type_untracked,
-    resolve_type_annotation,
+    AliasDeps, InferredType, ResolutionContext, resolve_bare_declared_name, resolve_type_annotation,
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
@@ -840,16 +839,36 @@ impl AliasRegistry {
     /// service's map-literal key completion, ADR 0147): the checker's own
     /// resolver is crate-private, and this is the same call
     /// [`resolve_display_name`](Self::resolve_display_name) makes.
+    ///
+    /// Nothing rechecks from tooling, so the aliases the expansion touched are
+    /// dropped here; [`Self::resolve_recording`] is the form that reports them.
     #[must_use]
     pub fn resolve_declared(&self, declared: &DeclaredType) -> InferredType {
-        resolve_declared_type_untracked(
+        self.resolve_recording(declared, &AliasDeps::default())
+    }
+
+    /// [`resolve_declared`](Self::resolve_declared), recording every alias
+    /// name the expansion touched (transitively) into `deps` (BT-6367).
+    fn resolve_recording(&self, declared: &DeclaredType, deps: &AliasDeps) -> InferredType {
+        ResolutionContext::new(Some(self), deps, None).resolve_declared_type(
             declared,
             &HashMap::new(),
             None,
-            Some(self),
             crate::semantic_analysis::type_checker::TypeStringContext::Declared,
-            None,
         )
+    }
+
+    /// The names [`Self::resolve_recording`] records for `declared`, sorted.
+    #[cfg(test)]
+    pub(crate) fn resolve_declared_with_deps(
+        &self,
+        declared: &DeclaredType,
+    ) -> (InferredType, Vec<EcoString>) {
+        let deps = AliasDeps::default();
+        let resolved = self.resolve_recording(declared, &deps);
+        let mut names: Vec<EcoString> = deps.take().into_iter().collect();
+        names.sort();
+        (resolved, names)
     }
 
     /// Checks if an alias exists in the registry.

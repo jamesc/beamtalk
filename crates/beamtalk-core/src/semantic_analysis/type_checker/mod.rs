@@ -100,7 +100,7 @@ pub use native_types::{
 };
 pub use shape_keyed::is_shape_keyed_selector;
 pub(in crate::semantic_analysis) use type_resolver::{
-    resolve_bare_declared_name, resolve_declared_type_untracked, resolve_type_annotation,
+    AliasDeps, ResolutionContext, resolve_bare_declared_name, resolve_type_annotation,
 };
 pub(in crate::semantic_analysis) use types::is_generic_type_param;
 pub use types::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance};
@@ -786,17 +786,15 @@ impl TypeChecker {
         }
     }
 
-    /// Borrows `alias_registry` and `referenced_aliases` together as one
-    /// [`type_resolver::ResolutionContext`], so a call site that needs both
-    /// no longer reaches `self.alias_registry.as_deref()` and `&mut
-    /// self.referenced_aliases` (or `self.referenced_aliases.extend`) as two
-    /// separate field accesses.
+    /// Bundles `alias_registry`, `referenced_aliases` and `hierarchy` as one
+    /// [`type_resolver::ResolutionContext`], so a call site that needs them
+    /// resolves a declared type without reaching the fields one by one.
     ///
-    /// The two borrows stay disjoint from each other (same trick documented
-    /// on [`Self::set_param_types`]) but this method still takes `&mut
-    /// self` as a whole, so it cannot be called in the same expression as
-    /// another `&mut self`/`&self` reach (e.g. `self.diagnostics.push(...)`
-    /// alongside it) — sequence them as separate statements instead.
+    /// Takes `&self`: `referenced_aliases` is interior-mutable
+    /// ([`type_resolver::AliasDeps`]), so the context records through a shared
+    /// borrow and can be built in the same expression as any other `&self` or
+    /// `&mut self` reach (e.g. `self.diagnostics.push(...)`) — no sequencing
+    /// of separate statements is needed.
     pub(in crate::semantic_analysis) fn resolution_context<'a>(
         &'a self,
         hierarchy: &'a ClassHierarchy,

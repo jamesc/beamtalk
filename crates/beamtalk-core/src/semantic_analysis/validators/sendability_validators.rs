@@ -25,9 +25,9 @@ use ecow::EcoString;
 use crate::ast::{Block, ClassKind, Expression, Module};
 use crate::ast_walker::walk_expression;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
-use crate::semantic_analysis::type_checker::TypeMap;
 use crate::semantic_analysis::type_checker::known_remote::{self, KnownRemote};
 use crate::semantic_analysis::type_checker::sendability::{self, HandleScope, Tier};
+use crate::semantic_analysis::type_checker::{AliasDeps, TypeMap};
 use crate::semantic_analysis::{BlockInfo, ClassHierarchy};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use crate::state_threading_selectors::is_state_threading_keyword_selector;
@@ -44,7 +44,9 @@ use crate::state_threading_selectors::is_state_threading_keyword_selector;
 ///
 /// `alias_registry` (ADR 0108 follow-up) lets a captured
 /// alias-typed field's tier compose through the alias's expansion instead of
-/// falling back to `Tier::Unknown` for the opaque alias name.
+/// falling back to `Tier::Unknown` for the opaque alias name. Returns the alias
+/// names that tiering expanded, for the caller to merge into
+/// `referenced_aliases` (ADR 0108's hot-reload re-check trigger, BT-6367).
 ///
 /// ADR 0126 §6: also emits a **Hint** — independent of what the block
 /// captures — for every block argument whose SEND crosses a process
@@ -63,7 +65,8 @@ pub(crate) fn check_block_capture_sendability(
     alias_registry: Option<&AliasRegistry>,
     known_remote_spans: &HashMap<Span, KnownRemote>,
     diagnostics: &mut Vec<Diagnostic>,
-) {
+) -> Vec<EcoString> {
+    let alias_deps = AliasDeps::default();
     let mut visit = |expr: &Expression| {
         let Expression::MessageSend {
             receiver,
@@ -91,6 +94,7 @@ pub(crate) fn check_block_capture_sendability(
                     type_map,
                     block_info,
                     alias_registry,
+                    &alias_deps,
                     diagnostics,
                 );
                 if let Some(remote) = &receiver_known_remote {
@@ -108,6 +112,7 @@ pub(crate) fn check_block_capture_sendability(
     for stmt in &module.expressions {
         walk_expression(&stmt.expression, &mut visit);
     }
+    alias_deps.take().into_iter().collect()
 }
 
 /// Whether a message send hands its block argument(s) to another process.
@@ -163,6 +168,7 @@ fn check_block_captures(
     type_map: &TypeMap,
     block_info: &HashMap<Span, BlockInfo>,
     alias_registry: Option<&AliasRegistry>,
+    alias_deps: &AliasDeps,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let Some(info) = block_info.get(&block.span) else {
@@ -176,7 +182,7 @@ fn check_block_captures(
             continue;
         };
         let Tier::HandleScoped(HandleScope::Process) =
-            sendability::tier_of(ty, hierarchy, alias_registry)
+            sendability::tier_of_recording(ty, hierarchy, alias_registry, alias_deps)
         else {
             continue;
         };
