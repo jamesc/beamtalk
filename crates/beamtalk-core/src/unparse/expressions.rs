@@ -10,8 +10,8 @@ use super::{
     CascadeMessage, CommentAttachment, CommentKind, Document, Expression, ExpressionStatement,
     GapComments, GapSlot, Identifier, KeywordPart, Literal, LiteralCommentSlots, LiteralComments,
     MapPair, MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern, PipelineSends,
-    Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, fill, group,
-    if_broken, join_docs, leaf, line, nest, nest_if_broken, nil, unparse_comment,
+    Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, fill, fits,
+    group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil, unparse_comment,
     unparse_comment_attachment_leading, unparse_expect_categories, unparse_keyword_part,
     unparse_type_annotation,
 };
@@ -1756,7 +1756,23 @@ fn unparse_match_arm(arm: &MatchArm) -> Document<'static> {
         nil()
     };
     let body = unparse_expression(&arm.body);
-    docs.push(docvec![pat, guard, " -> ", body]);
+    // BT-6375 rule 2: an arm that does not fit moves its body under the
+    // pattern, after the `->`; the pattern and guard stay whole when they fit
+    // a line of their own. When they cannot, they break themselves and the
+    // body follows the `->` as before. A body with a newline of its own (a
+    // multi-line block) hugs the arrow.
+    let head = docvec![pat, guard, " ->"];
+    let hugged = docvec![head.clone(), " ", body.clone()];
+    if body.contains_hard_line() {
+        docs.push(hugged);
+    } else {
+        let body_below = docvec![group(head.clone()), nest(2, docvec![line(), body])];
+        docs.push(fits(
+            hugged.clone(),
+            hugged.clone(),
+            fits(head, body_below, hugged),
+        ));
+    }
     concat(docs)
 }
 
