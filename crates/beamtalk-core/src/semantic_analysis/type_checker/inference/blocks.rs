@@ -21,7 +21,6 @@ use crate::semantic_analysis::type_checker::narrowing::visitors::{
     block_has_any_return, block_has_return,
 };
 use crate::semantic_analysis::type_checker::type_resolver;
-use crate::semantic_analysis::type_checker::types::is_generic_type_param;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
     DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv,
@@ -869,7 +868,7 @@ impl TypeChecker {
         }
         match dt {
             DeclaredType::Simple(name) => {
-                if is_generic_type_param(name) && !hierarchy.has_class(name) {
+                if type_resolver::names_type_var(name, Some(hierarchy)) {
                     return dt.clone();
                 }
                 match self.alias_expansion(name) {

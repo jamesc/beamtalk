@@ -1058,9 +1058,15 @@ pub(in crate::semantic_analysis) fn resolve_bare_declared_name(
 /// `true` when the bare name `name` denotes a type variable (`E`, `T`, `V`):
 /// shaped like a class type parameter ([`is_generic_type_param`]) and, when a
 /// hierarchy is in scope, not a real class — a user `Object subclass: E` is a
-/// class, judged nominally. Called only by the resolver, once per name; no
-/// rule asks it again (ADR 0161, BT-6314).
-fn names_type_var(name: &str, hierarchy: Option<&ClassHierarchy>) -> bool {
+/// class, judged nominally. Called by the resolver, once per name, and by the
+/// block-parameter alias expansion (`TypeChecker::expand_declared_aliases`,
+/// BT-6371), which must agree with the resolver on what a type variable is:
+/// substitution outranks the alias table. No other rule asks it again
+/// (ADR 0161, BT-6314).
+pub(in crate::semantic_analysis::type_checker) fn names_type_var(
+    name: &str,
+    hierarchy: Option<&ClassHierarchy>,
+) -> bool {
     is_generic_type_param(name) && hierarchy.is_none_or(|h| !h.has_class(name))
 }
 
