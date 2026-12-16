@@ -1330,7 +1330,13 @@ impl TypeChecker {
         if let Some(elem_ty) =
             Self::infer_literal_index_tuple_at(class_name, selector_name, type_args, arguments)
         {
-            self.check_instance_selector(class_name, selector_name, span, hierarchy);
+            self.check_instance_selector(
+                ctx.receiver_ty,
+                class_name,
+                selector_name,
+                span,
+                hierarchy,
+            );
             return ControlFlow::Break(elem_ty);
         }
 
@@ -1415,8 +1421,8 @@ impl TypeChecker {
         // no spurious DNU, and the impossible-comparison hint fires
         // via the Dynamic fall-through below, not via validation. Only the
         // *inference* redirect (`resolve_class`) excludes binary sends.
-        self.check_instance_selector(class_name, selector_name, span, hierarchy);
-        // A non-union singleton receiver (`#text`) is a subtype of
+        self.check_instance_selector(ctx.receiver_ty, class_name, selector_name, span, hierarchy);
+        // A singleton receiver (`#text`) is a subtype of
         // `Symbol` but not itself in the hierarchy, so method lookup and
         // argument/return-type inference would otherwise fall through to
         // Dynamic — losing the inference it had when typed `Symbol`. Resolve
@@ -1424,9 +1430,6 @@ impl TypeChecker {
         // handling. `class_name` (`#text`) is still used for
         // `Self` returns and user-facing messages.
         //
-        // `!contains('|')` keeps this symmetric with `check_instance_selector`
-        // (a `Known` is never a union today, but a future `Known { "#a | #b" }`
-        // must not silently route here while validation leaves it untouched).
         // Binary sends are excluded: an equality op on a singleton receiver
         // (`#west =:= unionVar`) must fall through to the
         // statically-decidable-comparison hint below rather than
@@ -1442,8 +1445,10 @@ impl TypeChecker {
             == Some(ProtocolSendResolution::Object);
         let resolve_class: EcoString = if via_object {
             EcoString::from(WellKnownClass::Object.as_str())
-        } else if !class_name.contains('|') && !matches!(selector, MessageSelector::Binary(_)) {
-            EcoString::from(super::super::method_resolution_class(class_name))
+        } else if !matches!(selector, MessageSelector::Binary(_))
+            && matches!(ctx.receiver_ty, InferredType::Singleton { .. })
+        {
+            EcoString::from("Symbol")
         } else {
             class_name.clone()
         };
@@ -1625,7 +1630,7 @@ impl TypeChecker {
         // `Self` resolves to the static receiver class (with type args).
         // A symbol singleton is not a class, so its `Self` is the receiver
         // type itself (`InferredType::known` refuses a `#name`).
-        let self_ty = if class_name.starts_with('#') {
+        let self_ty = if matches!(receiver_ty, InferredType::Singleton { .. }) {
             receiver_ty.clone()
         } else if type_args.is_empty() {
             InferredType::known(class_name.clone())
