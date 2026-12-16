@@ -457,13 +457,14 @@ join(Bin) when is_binary(Bin) ->
 join(Other) ->
     %% BT-6377: `String class>>withAll:` declares `List | Binary` (as
     %% `Binary class>>withAll:` does), which draws no generated entry check, so
-    %% the argument error is raised here in the shape that check would use.
-    beamtalk_error:raise_arg_type('String', 'withAll:', 1, list, 'List | Binary', Other).
+    %% the argument error is raised here in the shape that check would use: the
+    %% class-side receiver is `'String class'`.
+    beamtalk_error:raise_arg_type('String class', 'withAll:', 1, list, 'List | Binary', Other).
 
 -spec raise_withall_not_a_list() -> no_return().
 raise_withall_not_a_list() ->
     beamtalk_error:raise_type_error(
-        'String',
+        'String class',
         'withAll:',
         <<"Expected a List of Strings; a Binary is bytes, not text (use asString)">>
     ).

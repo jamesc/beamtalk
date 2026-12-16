@@ -22,3 +22,14 @@ TestCase subclass: StringWithAllArgumentTest
     kindOf := [:build :arg | [build value: arg] on: Error do: [:e | e kind]]
     self assert: (kindOf value: [:x | String withAll: x] value: 5) equals: #type_error
     self assert: (kindOf value: [:x | String withAll: x] value: nil) equals: #type_error
+
+  /// The wording is the generated class-side check's (`on String class`), pinned so it cannot
+  /// drift.
+  testTheArgumentErrorNamesTheClassSide =>
+    messageOf := [:build :arg | [build value: arg] on: Error do: [:e | e message]]
+    self
+      assert: (messageOf value: [:x | String withAll: x] value: 42)
+      equals: "Argument 1 of 'withAll:' on String class expects List | Binary, got Integer"
+    self
+      assert: (messageOf value: [:x | String withAll: x] value: (Binary withAll: #(104)))
+      equals: "Type error in 'withAll:' on String class"

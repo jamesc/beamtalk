@@ -20,3 +20,34 @@ TestCase subclass: CollectionNewArgumentTest
     self assert: (kindOf value: [:x | Array new: x]) equals: #type_error
     self assert: (kindOf value: [:x | Set new: x]) equals: #type_error
     self assert: (kindOf value: [:x | Tuple new: x]) equals: #type_error
+
+  /// Array, Set and Tuple forward to `withAll:`, so its entry check names `withAll:`; List's
+  /// `listNew` check names `new:` (BT-4640). Pinned so the attribution cannot drift unnoticed.
+  testTheErrorsNameTheSelectorThatChecks =>
+    messageOf := [:build :arg | [build value: arg] on: Error do: [:e | e message]]
+    self
+      assert: (messageOf value: [:x | List new: x] value: 42)
+      equals: "Argument 1 of 'new:' on List class expects Collection, got Integer"
+    self
+      assert: (messageOf value: [:x | Array new: x] value: 42)
+      equals: "Argument 1 of 'withAll:' on Array class expects List, got Integer"
+    self
+      assert: (messageOf value: [:x | Set new: x] value: 42)
+      equals: "Argument 1 of 'withAll:' on Set class expects List, got Integer"
+    self
+      assert: (messageOf value: [:x | Tuple new: x] value: 42)
+      equals: "Argument 1 of 'withAll:' on Tuple class expects List, got Integer"
+
+  /// Carried over from the arg-ratchet's valid-value rows, which no longer probe these now
+  /// that the parameter is `Dynamic`: List's `new:` takes any collection and answers it
+  /// unchanged; Array, Set and Tuple take only a List.
+  testListNewTakesAnyCollectionAndTheOthersOnlyAList =>
+    kindOf := [:build :arg | [build value: arg] on: Error do: [:e | e kind]]
+    self assert: (List new: #[1, 2]) equals: #[1, 2]
+    self assert: (List new: (1 to: 3)) class equals: Interval
+    self assert: (List new: (Set withAll: #(1, 2))) class equals: Set
+    #(#[1, 2], (1 to: 3), (Set withAll: #(1, 2))) do: [:coll |
+      self assert: (kindOf value: [:x | Array new: x] value: coll) equals: #type_error
+      self assert: (kindOf value: [:x | Set new: x] value: coll) equals: #type_error
+      self assert: (kindOf value: [:x | Tuple new: x] value: coll) equals: #type_error
+    ]
