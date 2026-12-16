@@ -3,7 +3,8 @@
 #
 # Benchee port of rows 16a-16d (BT-4935). Run through benchee.sh, which sets up
 # the same node as run.sh. Calls the same Beamtalk class methods and Elixir
-# floor functions the harness calls, with N = 1 (one operation per call).
+# equivalent functions the harness compares with, with N = 1 (one operation
+# per call).
 #
 # Env: BENCHEE_PARALLEL (default 1), BENCHEE_TIME (s, default 5),
 #      BENCHEE_WARMUP (s, default 2), BENCHEE_ROWS (default 16a,16b,16c,16d),
@@ -29,10 +30,10 @@ bt_self =
 ex = VeBench
 
 jobs = %{
-  "16a" => {"16a async start+run+stop", :"class_asyncStartRun:", :spawn_monitor_exit, 1},
-  "16b" => {"16b as 16a, init args", :"class_asyncStartRunWith:", :spawn_monitor_exit, 1},
+  "16a" => {"16a async start+run+stop", :"class_asyncStartRun:", :gen_async_run, 1},
+  "16b" => {"16b as 16a, init args", :"class_asyncStartRunWith:", :gen_async_run, 1},
   "16c" => {"16c Actor spawn + stop", :"class_spawnStop:", :gen_start_stop, 1},
-  "16d" => {"16d 100 in flight (1 op = 100 starts)", :"class_asyncStartBatch:", :spawn_monitor_batch, 1}
+  "16d" => {"16d 100 in flight (1 op = 100 starts)", :"class_asyncStartBatch:", :gen_async_run_batch, 1}
 }
 
 common = [

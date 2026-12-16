@@ -30,7 +30,7 @@ defmodule VeBench do
   """
   import VeBench.Loop
 
-  alias VeBench.{Area, Counter, Helpers, Math, Point, Sub}
+  alias VeBench.{Area, Counter, Helpers, Math, Point, Runner, Sub}
 
   # Named constants as module attributes (rows 3k-3m).
   @protocol_error 1
@@ -148,8 +148,60 @@ defmodule VeBench do
 
   # === 16. Actor start-up (BT-4845) ===
 
+  # The equivalent of 16a and 16b, which the ratio is taken against: start the
+  # Runner GenServer the way `spawnMonitoredAsync` starts an actor, without
+  # waiting for init (a proc_lib spawn with a monitor, init/1, then
+  # gen_server:enter_loop). init asks for the continue step, the step stops
+  # the server, and the caller waits for the DOWN.
+  def gen_async_run(n, _ctx), do: gen_async_run_loop(1, n, 0)
+
+  defp gen_async_run_loop(i, n, _last) when i <= n do
+    {_pid, ref} = start_runner_async()
+    gen_async_run_loop(i + 1, n, await_down(ref))
+  end
+
+  defp gen_async_run_loop(_i, _n, last), do: last
+
+  # As gen_async_run, through the usual synchronous start:
+  # :gen_server.start_monitor/3 returns once init/1 has returned.
+  def gen_start_monitor_run(n, _ctx), do: gen_start_monitor_run_loop(1, n, 0)
+
+  defp gen_start_monitor_run_loop(i, n, _last) when i <= n do
+    {:ok, {_pid, ref}} = :gen_server.start_monitor(Runner, nil, [])
+    gen_start_monitor_run_loop(i + 1, n, await_down(ref))
+  end
+
+  defp gen_start_monitor_run_loop(_i, _n, last), do: last
+
+  # The equivalent of 16d: 100 gen_async_run starts back to back, then all
+  # DOWNs.
+  def gen_async_run_batch(n, _ctx), do: gen_async_batch_loop(1, n, 0)
+
+  defp gen_async_batch_loop(i, n, _last) when i <= n do
+    refs = for _ <- 1..100, do: elem(start_runner_async(), 1)
+    gen_async_batch_loop(i + 1, n, Enum.reduce(refs, 0, &(&2 + await_down(&1))))
+  end
+
+  defp gen_async_batch_loop(_i, _n, last), do: last
+
+  defp start_runner_async do
+    :proc_lib.spawn_opt(
+      fn ->
+        {:ok, s, cont} = Runner.init(nil)
+        :gen_server.enter_loop(Runner, [], s, cont)
+      end,
+      [:monitor]
+    )
+  end
+
+  defp await_down(ref) do
+    receive do
+      {:DOWN, ^ref, :process, _, reason} -> if(reason == :normal, do: 1, else: 0)
+    end
+  end
+
   # spawn_monitor of a process that returns at once, then wait for its DOWN:
-  # the floor under 16a and 16b.
+  # the floor under 16a and 16b (no GenServer at all).
   def spawn_monitor_exit(n, _ctx), do: spawn_monitor_loop(1, n, 0)
 
   defp spawn_monitor_loop(i, n, _last) when i <= n do
@@ -165,7 +217,8 @@ defmodule VeBench do
 
   defp spawn_monitor_loop(_i, _n, last), do: last
 
-  # 100 spawn_monitors back to back, then all DOWNs: the floor under 16d.
+  # 100 spawn_monitors back to back, then all DOWNs: the floor under 16d (no
+  # GenServer at all).
   def spawn_monitor_batch(n, _ctx), do: spawn_batch_loop(1, n, 0)
 
   defp spawn_batch_loop(i, n, _last) when i <= n do
@@ -183,7 +236,7 @@ defmodule VeBench do
 
   defp spawn_batch_loop(_i, _n, last), do: last
 
-  # GenServer.start + GenServer.stop of the Counter: the floor under 16c.
+  # GenServer.start + GenServer.stop of the Counter: the equivalent of 16c.
   def gen_start_stop(n, _ctx), do: gen_start_stop_loop(1, n)
 
   defp gen_start_stop_loop(i, n) when i <= n do

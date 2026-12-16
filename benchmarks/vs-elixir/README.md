@@ -53,7 +53,7 @@ with the previous night. Nothing else in this directory changes.
 |---|---|
 | Rows | 7a-7d (actor sync read, state update, cast, `self hasField:`) and 16a-16d (actor start-up: async start + `continueWith:` + stop, with args, plain `Actor` spawn + stop, 100 in flight) |
 | Rounds | 5 (`BENCH_ROUNDS` in the workflow); row 0 always runs |
-| Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control |
+| Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control. ns/op is from the untraced timed pass (see Method); it was taken under the GC trace until `results/bench-untraced-time.md`, so the first night after that change compares untraced figures with a traced baseline (rows 16a-16d drop sharply and pass; 7a-7d move less), and the 45% threshold below was derived from traced runs. The control is each row's Elixir equivalent; for 16a, 16b and 16d it was the bare `spawn_monitor` floor until `results/bench-equivalents.md`, so the first night after that change compares a lower BT/EX ratio with a baseline taken against the floor (it passes, and becomes the new baseline) |
 | Gate | Time only: Beamtalk ns/op **relative to the Elixir ns/op of the same row** (BT/EX), timed in the same node and rounds. A row is *over the threshold* when that ratio is more than **45%** above the baseline's (`THRESHOLD_PCT`), or when a baseline row is missing tonight. Reductions and words are shown, never gated: BT-4842 showed reductions staying flat while latency rose 5x |
 | Confirmation | A row **fails the night only when it is over the threshold in two measurements on different runners** (BT-4853). When the first comparison finds a row over, job `vs-elixir-confirm` runs the same rows on a fresh runner in the same nightly and compares with the same baseline; the night fails only for rows over in both. A row over in the first measurement only is reported as "not confirmed" in the job summary and the night passes. A normal night does not start the second job. A retry inside one job would not count: runner speed is the noise, and the retry shares the runner |
 | Baseline | the `vs-elixir-nightly` artifact (`results.json`) of the latest earlier run on the same branch. It is uploaded only when the night passes, so a confirmed regression never becomes the baseline. A night that passes because a row was not confirmed stores that row at its **old baseline figures** (tonight's figures for the other rows), so a slow drift cannot ratchet the baseline up |
@@ -120,7 +120,9 @@ The comparison and the gate are `scripts/ci/vs_elixir_nightly.py` (tests:
 [Benchee](https://github.com/bencheeorg/benchee) in a node set up as `run.sh`
 sets it up (same build, same code path, `vs_bench:boot/0`). Each row is one
 Benchee job whose scenarios call the same `VbBench` class method and the same
-`VeBench` floor function the harness calls, with N = 1. Benchee is a `:bench`-env
+`VeBench` equivalent function the harness calls (the table below was measured
+against the bare `spawn_monitor` floor for 16a, 16b and 16d, before
+`results/bench-equivalents.md`), with N = 1. Benchee is a `:bench`-env
 dependency of the Mix project only (`MIX_ENV=bench`); `run.sh`, the nightly
 workflow and the harness rows are unchanged. Knobs (env): `BENCHEE_PARALLEL`,
 `BENCHEE_TIME`, `BENCHEE_WARMUP`, `BENCHEE_ROWS`, `BENCHEE_N`,
@@ -154,7 +156,9 @@ table.
   Not batch size: Benchee at N = 2000 gives 10.8 µs/op. The cause is the
   harness's GC trace of every process in the node around each timed call,
   which costs more the more processes a row starts. With
-  `VS_BENCH_NO_TRACE=1` (trace off, one scheduler, 3 runs, 7 rounds each) the
+  `VS_BENCH_NO_TRACE=1` (trace off, one scheduler, 3 runs, 7 rounds each; at
+  the time the harness timed the traced pass, so this switch was the only way
+  to get untraced time) the
   gap closes: 16a BT 11.1 µs / EX 0.96-0.99 µs (Benchee 10.1 / 0.94), 16c BT
   11.9-12.1 / EX 3.2 (Benchee 10.8 / 3.09). With the trace on: 16a 28.0-28.7
   / 1.32-1.39, 16c 26.6-27.1 / 4.06-4.08. So tracing inflates Beamtalk 2.2-2.6x
@@ -214,13 +218,30 @@ operation as dead code. Row `0` runs the loop with a constant body; every
 figure below is net of its own side's row `0`. Both sides cost 1 reduction and
 0 words per iteration for the bare loop.
 
+**Equivalent, not floor.** The ratio columns compare each Beamtalk row with
+the *same program written in ordinary Elixir* (the equivalent): an actor start
+against a GenServer start, an FFI call against a direct remote call. Some rows
+also list a *floor*, the cheapest thing the BEAM can do for the operation (a
+bare `spawn_monitor` for an actor start), which shows how much of the gap is
+left to remove but is not the same program. The harness marks every Elixir
+function `equivalent` or `floor` (`ex_kind/1`), prints the kind of the one the
+ratio is taken against in the Results table's "Elixir side" column and the
+kind of every alternate, and refuses to run a row whose first Elixir entry is
+a floor. The loop rows (`0`, `0b`) are the exception: their Elixir side is the
+loop itself. Rows 16a, 16b and 16d compared with the floor until
+`results/bench-equivalents.md`, which shows the effect (16a: 11.5x against
+the floor, 8.2x against the equivalent, 3.7x with the GC trace off); rows 13a,
+13b, 13c and 13e compared with `apply/3` and now compare with the direct call
+the Beamtalk side compiles to.
+
 **One harness, one node.** The Beamtalk rows are called as
 `'class_<selector>'(VbBench, N, Ctx)`, with `VbBench`'s class reference as `ClassSelf`
 (BT-4301): `VbBench` is stateless, so its
 class methods run in the calling process. Each measurement runs in a fresh
-worker process. A controller process snapshots every process in the node,
-traces every process's garbage collections (an OTP 28 trace session) while
-the worker runs `Fun(N)`, then snapshots again. So:
+worker process, which after a warm-up runs `Fun(N)` twice: a *timed pass*
+with nothing traced, then a *counting pass*, around which a controller
+process snapshots every process in the node and traces every process's
+garbage collections (an OTP 28 trace session). So:
 
 - **reductions/op** is the sum over all processes of the `reductions` delta,
   divided by N. Work done for the operation in another process (an actor, a
@@ -231,7 +252,13 @@ the worker runs `Fun(N)`, then snapshots again. So:
   allocation in every process. Off-heap binaries and ETS are not included.
   Allocations of known size come out exact: `{:ok, x}` is 3 words,
   `Enum.map` over 100 elements is 200 (one cons cell each).
-- **ns/op** is the worker's wall time for `Fun(N)`, divided by N.
+- **ns/op** is the worker's wall time for the timed pass, divided by N.
+  The time comes from a separate, untraced pass because the GC trace slows
+  what it watches, and unevenly: every process started under it inherits the
+  trace and every GC sends a message, so on row 16a it slowed the Beamtalk
+  side about 3x and the Elixir side 1.3x. Before this split, ns/op was taken
+  under the trace; time ratios in older files under `results/` are traced
+  figures, and for process-start rows they overstate the gap.
 
 The controller, the GC tracer and `erts_trace_cleaner` are excluded.
 Reductions and words are deterministic: they are identical across rounds and
@@ -242,7 +269,8 @@ reductions count function calls, not BIF work: a `maps:put/3` or
 6b and 10e).
 
 **Rounds.** A warm-up of min(N, 2000) operations, then N (5,000 to 200,000 by
-row cost) per measurement, 9 rounds, interleaved, with the order of the two
+row cost) for the timed pass and N again for the counting pass, per
+measurement, 9 rounds, interleaved, with the order of the two
 sides alternating by round and by row.
 
 **Diagnosis.** `run.sh profile` counts calls to every function in every loaded
@@ -260,7 +288,9 @@ not affected.
 
 ## Results
 
-Main at `dc216bf52`, 9 rounds (`results/bench.md`). BT = Beamtalk, EX =
+Main at `dc216bf52`, 9 rounds (`results/bench.md`). This table predates
+the "Elixir side" column: every row in it compares with the Elixir
+equivalent except `0b`, whose Elixir side is the bare loop. BT = Beamtalk, EX =
 Elixir; `+red` and `+words` are Beamtalk minus Elixir, per operation; `x`
 columns are ratios, `-` where the Elixir figure is under 0.5. For the
 collection rows (6b-6e, 11a) one operation is a whole pass over 100 elements.
@@ -469,28 +499,27 @@ over Elixir from the table.
   151 on main before it (`results/bench-bt4270.md`; the words fell because
   stripping `' class'` from a class tag no longer builds lists).
 
-### The five largest costs for a Catalina-like workload
+### What real traffic pays for (Catalina and Buccaneer profiles)
 
-Catalina handles each message in an actor, through handler code built from
-Value objects, `Result`s, class references and conditionals. In a recent
-Catalina build, the compiled
-`handler`, `socket`, `connection` and `listener` modules contain 190
-`beamtalk_message_dispatch:send` sites, 8 `class_send`s and 11
-`ifTrue:ifFalse:` sends between them. Ranked by excess per handled message,
-weighted by how often each appears on the path:
+A row's ratio says what one operation costs; it does not say how often a
+program does it. `results/profile-real-workloads.md` counts each mechanism per
+operation in real traffic (Catalina echo and connection churn, Buccaneer
+HTTP/1.1 GET and h2 streams, main at `ff4e28688`). Ranked by what they cost
+there:
 
-| # | Cost | Excess per occurrence | Rows | Kind | Fixable? |
-|---|---|---|---|---|---|
-| 1 | Actor dispatch hooks (trace-store aggregates, send wrapper chain, actor-state/`From`/pending-action cells; telemetry spans opt-in since BT-4113) | +52 red, +86 words per sync send; +50 red, +61 words per cast (BT-4265; was +103 / +89 and +91 / +68 after BT-4113, +174 / +256 and +175 / +230 before it) | 7a-7c | machinery | Partly: the aggregates are a product decision (BT-4103); the rest is not needed for the send itself. The gen_server round trip (37 red, 56 words) is the structural floor. |
-| 2 | Class-side sends through the class process (non-`class sealed` class methods, Value keyword constructors, `Result ok:`, class objects in `on:do:` and `isKindOf:`) | +143 to +415 red, +444 to +1,358 words, 1-7 µs, and a node-wide serialization point | 3b, 3c, 2b, 9a, 8a, 12b | dispatch + machinery | Yes for sealed stateless classes and constructors (direct call); BT-4065 covers class objects, `isKindOf:` and `Result`. (Rows 3f-3h, which measured a class with class variables, were removed with `classState:`, ADR 0153.) |
-| 3 | Dynamic sends to Value instances, regardless of static type | +27 to +29 red, +28 words, about 160 ns per send; a self-send is a second one | 1a-1c, 4a-4c, 5a, 5b, 9b, 10a, 10b | dispatch + allocation | Yes for sealed receivers (BT-4069). For open classes, late binding is structural, but its cost is not: a guarded direct call costs a map-key match. |
-| 4 | Non-inlined conditionals and loops | +14 red, +4 words per conditional; +26 red, +10 words per loop step | 11d, 0b | dispatch + allocation | Yes: compile to `case` and `letrec` with a fallback send for non-Booleans. |
-| 5 | Map-threaded locals in iteration blocks | +4 words per element, 8x time | 6b | allocation | Done (BT-4116): a bare fold accumulator. |
+| # | Mechanism | Per operation | Rows | Status |
+|---|---|---|---|---|
+| 1 | A send inside an actor goes through `self_dispatch_cell` and the state cell (about 100 ns, row 7f against 7a); when the method is inherited, the subclass's default arm adds about 11 calls and 57 ns more (row 7e against 7f): a cached verdict, an export probe, and supervisor and print-override checks | 6 (echo), 7 (HTTP/1), 20 (h2 stream), 27 (churn) self-sends, of which 6, 6, 8.8 and 29 inherited; the whole chain is the largest runtime cost by traced own time in every row (about 13% on h2) | 7e, 7f | the cell: BT-5983 (closed, ADR 0156 keeps it); the inherited checks: BT-6385 (closed: about 0.15 µs per operation to gain) |
+| 2 | FFI calls through the coercion proxy, with string unwrapping on the way in and out | 27 calls and 102 unwraps per HTTP/1 request; `beamtalk_erlang_proxy` is the largest runtime module there (9.8% of own time) | 13a-13e | BT-4986: a spike to measure the per-request gain, then a language decision on which untyped arguments may skip the proxy |
+| 3 | Class-side guard checks (`body_route`, `direct_call_ok`, `shadow_free`, `class_self_direct_ok`) and the `persistent_term` reads behind them | about 110 checks and 132 reads per HTTP/1 request, 344 and 279 per h2 stream; 4-6% of own time | 3a-3c | BT-5268, deferred (about 10-20 ns per send against an XL design) |
+| 4 | Every committed actor state map is walked for `__local__` temporaries, converting each key atom to a binary | once per message, 12-76 keys; the top runtime function by own time in Catalina churn (3.8%) and third in echo (4.7%) | 7a-7g | BT-6386 (about 0.4 µs per message at 13 keys) |
+| 5 | Primitive sends through generated stdlib dispatch (`Tuple at:`, `Dictionary`, `Integer`) on untyped receivers | 39 tuple sends per HTTP/1 request; about 180 per h2 stream | 14a, 10a, 10b | |
+| 6 | Actor start and stop (lifecycle announcements, trace store, state setup) | once per connection in Catalina churn; not on Buccaneer's path, whose h2 streams are bare processes | 16a-16d | BT-4932, deferred |
 
-Rarer on a message path but very expensive when hit: a raise (+2,645 red,
-+22,347 words before BT-4115, about +110 red and +135 words after),
-`self hasField:` in an actor (+812 red, +3,209 words), and
-`isKindOf:` (+415 red, +1,358 words).
+Lower than the rows suggest: Value construction (1-15 constructor calls per
+operation, against 11-44x per call in 2b and 2e) and `isKindOf:` (0-6 per
+operation). Functional copies (`with<Field>:`, row 2a) are frequent (30 per
+HTTP/1 request, 85 per h2 stream) but already cheaper than Elixir's map update.
 
 **Structural vs fixable.** Structural: a sync actor send cannot be cheaper
 than a `gen_server:call` (37 reductions, 56 words); a send to an open class
