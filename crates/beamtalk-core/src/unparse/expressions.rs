@@ -707,9 +707,10 @@ fn unparse_run_member(expr: &Expression) -> Document<'static> {
 fn run_choice<'a>(doc: &'a mut Document<'static>) -> Option<&'a mut Document<'static>> {
     match doc {
         Document::Fits { .. } => Some(doc),
+        // The send's own choice comes after its receiver, so it is the last.
         Document::Vec(parts) => parts
             .iter_mut()
-            .find(|part| matches!(part, Document::Fits { .. })),
+            .rfind(|part| matches!(part, Document::Fits { .. })),
         _ => None,
     }
 }
@@ -765,13 +766,18 @@ pub(super) fn statement_expression_docs(stmts: &[ExpressionStatement]) -> Vec<Do
                     }
                 }
             } else {
-                let probes: Vec<Document<'static>> = members
+                // Every member is measured from the same column, so the
+                // widest flat form decides for all of them: one probe each,
+                // not a copy of every member's.
+                let widest = members
                     .iter_mut()
                     .filter_map(|doc| match run_choice(doc) {
-                        Some(Document::Fits { yes, .. }) => Some(leaf::raw_text(render_flat(yes))),
+                        Some(Document::Fits { yes, .. }) => Some(render_flat(yes)),
                         _ => None,
                     })
-                    .collect();
+                    .max_by_key(|text| text.chars().count());
+                let probes: Vec<Document<'static>> =
+                    widest.into_iter().map(leaf::raw_text).collect();
                 for doc in &mut members {
                     if let Some(Document::Fits { probes: slot, .. }) = run_choice(doc) {
                         slot.clone_from(&probes);

@@ -886,7 +886,7 @@ fn is_atomic_body(expr: &crate::ast::Expression) -> bool {
             selector: MessageSelector::Unary(_),
             is_cast: false,
             ..
-        } => matches!(&**receiver, Expression::Identifier(id) if id.name == "self"),
+        } => receiver.is_self(),
         _ => false,
     }
 }
