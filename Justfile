@@ -1394,7 +1394,9 @@ lint-beamtalk-stdlib:
 # `long-line` (BT-6344) on the repository's own `.bt` sources: stdlib/ and examples/ stay at
 # zero findings (`beamtalk lint` exits 0 on a warning, so scripts/ci/check_long_lines.py reads its
 # JSON). Fix a finding by hand: rewrap the comment, reword the doc paragraph, restructure the line;
-# never exempt it. The self-test first proves a finding is caught.
+# never exempt it. The self-test first proves a finding is caught. The `.btscript` files of
+# stdlib/bootstrap-test are not read by `beamtalk lint`; the Rust test
+# crates/beamtalk-lint/tests/bootstrap_btscript_long_lines.rs holds them at zero (test-rust).
 lint-long-lines:
     @{{py}} -I scripts/ci/check_long_lines.py --self-test
     @{{py}} -I scripts/ci/check_long_lines.py

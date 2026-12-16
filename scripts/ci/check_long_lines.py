@@ -2,7 +2,9 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 """Guard (BT-6344): `beamtalk lint` reports no `long-line` finding in the repository's own
-Beamtalk sources (`.bt` under stdlib/ and examples/).
+Beamtalk sources (`.bt` under stdlib/ and examples/). The `.btscript` files of
+stdlib/bootstrap-test are outside `beamtalk lint`; the test
+`crates/beamtalk-lint/tests/bootstrap_btscript_long_lines.rs` holds them at zero with the same rule.
 
 `beamtalk fmt` lays everything out to the line length except what it cannot split: a `//`
 comment, a `///` paragraph it is not allowed to reflow, a header's type annotation. The lint
@@ -39,8 +41,15 @@ def long_line_findings(jsonl):
 
 
 def ran(returncode, stdout):
-    """Whether `beamtalk lint` ran to the end: exit 0 or 1 and the summary object printed."""
-    return returncode in (0, 1) and '"files_checked"' in stdout
+    """Whether `beamtalk lint` ran to the end and linted at least one file: exit 0 or 1, and the
+    summary object it prints last says `files_checked` > 0."""
+    if returncode not in (0, 1):
+        return False
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            return json.loads(line).get("files_checked", 0) > 0
+    return False
 
 
 def self_test():
@@ -55,7 +64,8 @@ def self_test():
             failed = True
     summary = '{"files_checked":2,"total":0,"type":"summary"}'
     for label, rc, out, want in [("clean run", 0, summary, True), ("findings", 1, ok + "\n" + summary, True),
-                                 ("exit 1, no output", 1, "", False), ("crash", 101, summary, False)]:
+                                 ("exit 1, no output", 1, "", False), ("crash", 101, summary, False),
+                                 ("nothing linted", 0, '{"files_checked":0,"total":0,"type":"summary"}', False)]:
         if ran(rc, out) != want:
             print(f"self-test FAILED: {label}")
             failed = True
