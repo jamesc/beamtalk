@@ -72,8 +72,9 @@ listWithAll(Elements) ->
 -doc """
 `List class>>new:`: always answers a List (BT-6382). A List is answered as is; an
 `Array`, `Interval`, `Set` or any other collection is sent `asList`, so a class's
-own `asList` (`Interval`'s native expansion, `Set`'s stored list) decides the answer. The error for a non-collection names `new:`, the selector
-the user called. A separate function, not a forward to `withAll:`, so `new:`
+own `asList` (`Interval`'s native expansion, `Set`'s stored list) decides the
+answer. The error for a non-collection names `new:`, the selector the user called.
+A separate function, not a forward to `withAll:`, so `new:`
 keeps the plain FFI-forward shape that lets it run in the caller.
 """.
 -spec listNew(term()) -> term().
