@@ -811,7 +811,7 @@ fn test_erlang_code_expression_pattern_skips_comments() {
     assert!(!has_erlang_code_expression("  /// Erlang FFI receivers"));
 }
 
-/// ADR 0101 Part 4, step 4 of the SystemNavigation design (BT-6300): every
+/// ADR 0101 Part 4, step 4 of the `SystemNavigation` design (BT-6300): every
 /// backing-module call goes through `XrefIndex` or `MethodSourceScan`, so
 /// `SystemNavigation` and `SelectorAudit` hold no `(Erlang …)` code expression.
 #[test]
