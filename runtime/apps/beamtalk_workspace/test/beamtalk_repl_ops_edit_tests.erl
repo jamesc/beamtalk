@@ -87,7 +87,11 @@ edit_ops_test_() ->
 
 setup() ->
     beamtalk_test_boot:compiler(),
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    %% Boot the runtime and the real stdlib: the session tests eval `Session info`
+    %% and the actor tests spawn stdlib-backed classes, so none of them can run
+    %% unless the stdlib is loaded. Must not depend on an earlier suite having
+    %% loaded it (BT-6369, as BT-6347).
+    ok = beamtalk_test_boot:boot_real_stdlib('Session'),
     ok = beamtalk_test_wait:class('Object'),
     {WorkspaceId, Tmp, OldHome} = beamtalk_test_fs:changelog_workspace(),
     {ok, ClogPid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
