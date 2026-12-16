@@ -487,6 +487,9 @@ fn a_tab_in_an_over_wide_doc_paragraph_formats() {
         format_source(&source).is_ok(),
         "the reflow turns the tab into a space; the round-trip check must agree"
     );
+    // Non-ASCII whitespace (NBSP, ideographic space) is whitespace to the reflow too.
+    let source = format!("/// {long}10\u{a0}ms and\u{3000}more\nObject subclass: A\n  b => 1\n");
+    assert!(format_source(&source).is_ok());
     let source = format!("/// {long}joined by \\n\n/// next\nObject subclass: A\n  b => 1\n");
     assert!(format_source(&source).is_ok());
 }

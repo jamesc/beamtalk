@@ -586,13 +586,26 @@ pub(crate) fn doc_comments_by_declaration(module: &Module) -> Vec<String> {
         while let Some(c) = chars.next() {
             if c == '\\' {
                 // A Debug escape is a pair: `\n` a line break, `\t` and `\r`
-                // whitespace, anything else (`\\`, `\"`, `\u{..}`) text.
+                // whitespace, `\u{..}` its character, anything else (`\\`, `\"`) text.
                 match chars.next() {
                     Some('n') => {
                         breaks += 1;
                         pending_space = true;
                     }
                     Some('t' | 'r') => pending_space = true,
+                    // `\u{a0}`: Debug escapes Unicode whitespace this way; the
+                    // reflow splits on it like any other whitespace.
+                    Some('u') if chars.peek() == Some(&'{') => {
+                        let hex: String =
+                            chars.by_ref().skip(1).take_while(|&h| h != '}').collect();
+                        match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                            Some(decoded) if decoded.is_whitespace() => pending_space = true,
+                            Some(decoded) => {
+                                push(decoded, &mut normalised, &mut breaks, &mut pending_space);
+                            }
+                            None => push('u', &mut normalised, &mut breaks, &mut pending_space),
+                        }
+                    }
                     Some(other) => {
                         push('\\', &mut normalised, &mut breaks, &mut pending_space);
                         push(other, &mut normalised, &mut breaks, &mut pending_space);
