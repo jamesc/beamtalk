@@ -46,7 +46,7 @@
 //! | D6 | a union inside a type argument: every member must fit |
 //! | D7 | a union actual: every member must fit, in both modes |
 //! | D8 | a union expected is judged in the caller's mode, member by member |
-//! | D9 | the `Class` shortcut is kept (lenient only) until class literals infer `Meta` (step 4j) |
+//! | D9 | the `Class` shortcut is gone (step 4j): a class literal infers `Meta`, an instance is not a `Class` |
 //! | D10 | `Never` as actual is assignable in both modes; `Dynamic` is assignable to and from everything, `Never` included |
 //! | D11 | lenient only: a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype parameter asks for (BT-6355) |
 //! | D12 | a union in an expected type-argument slot is gradual for an extracted FFI spec ([`erase_union_type_args`]) and wherever a shape is compared with a typed `Dictionary` (exactly `Dictionary`, not a subclass); only top-level slots, the other slots and nested unions are still judged (BT-6355) |
@@ -284,12 +284,7 @@ fn known_in(
     if actual == expected {
         return arguments_assignable(actual, actual_args, expected_args, cx);
     }
-    // D9: any known class is an instance of `Class` while class literals still
-    // infer as their class name; goes with step 4j.
     let (actual, expected_class) = (Instance::Class(actual), Instance::Class(expected));
-    if expected == "Class" && instance_class_known(actual, hierarchy) && mode.is_lenient() {
-        return true;
-    }
     if !instance_class_known(actual, hierarchy) || !instance_class_known(expected_class, hierarchy)
     {
         return mode.is_lenient();

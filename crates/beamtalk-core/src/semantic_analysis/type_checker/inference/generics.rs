@@ -301,14 +301,6 @@ impl TypeChecker {
             let Some(param_type) = param_type_opt else {
                 continue;
             };
-            // This function's generic-param matching below is a
-            // string-level split (`is_generic_type_param` / `split_generic_base`
-            // over `&str`), not a `resolve_type_string` recursion — render the
-            // structured `DeclaredType` once at the boundary (byte-identical to
-            // the old stored string, see `DeclaredType`'s `Display`) and keep
-            // the existing string-based matching logic unchanged below.
-            let param_type: EcoString = param_type.to_string().into();
-            let param_type = &param_type;
             let Some(arg_ty) = arg_types.get(i) else {
                 continue;
             };
@@ -322,23 +314,30 @@ impl TypeChecker {
             // and lose the nullability in the inferred return. Nil-stripping is
             // only safe for the outer-generic path below (`List(T)` etc.) where
             // the union shape doesn't match the param shape anyway.
-            if matches!(
-                type_resolver::resolve_bare_declared_name(param_type, hierarchy),
-                InferredType::TypeVar { .. }
-            ) {
-                let param_eco: EcoString = param_type.clone();
+            if let DeclaredType::Simple(param_eco) = param_type
+                && matches!(
+                    type_resolver::resolve_bare_declared_name(param_eco, hierarchy),
+                    InferredType::TypeVar { .. }
+                )
+            {
+                let param_eco = param_eco.clone();
                 if !class_type_params.contains(&param_eco) && Self::is_concrete_binding(arg_ty) {
                     Self::merge_method_local_binding(&mut method_subst, param_eco, arg_ty.clone());
                 }
             }
 
             // Handle any parametric type: TypeName(A, B, ...) parameter types.
-            // Parenthesis-aware split via the centralised helper.
-            let (declared_base, declared_args_slice) =
-                type_resolver::split_generic_base(param_type);
-            if let Some(inner) = declared_args_slice {
-                let declared_params =
-                    crate::semantic_analysis::string_utils::split_top_level(inner, ',');
+            if let DeclaredType::Generic {
+                base: declared_base,
+                parameters: declared_params,
+            } = param_type
+            {
+                // A declared slot names a type parameter only when it is a bare
+                // name; a nested generic or a union is not one.
+                let slot_name = |slot: &DeclaredType| match slot {
+                    DeclaredType::Simple(name) => Some(name.clone()),
+                    _ => None,
+                };
 
                 // Normalise the arg type — if it's a nullable union
                 // (e.g. `List(String) | Nil`), strip nil and try to unify with
@@ -359,7 +358,7 @@ impl TypeChecker {
                     ) && !class_type_params.contains(name)
                 };
 
-                if WellKnownClass::Block.is(declared_base) {
+                if WellKnownClass::Block.is(declared_base.as_str()) {
                     // A `Block(P1, ..., Pn, R)` param: the last declared slot
                     // is the block's *result*, aligned with the argument
                     // block's last type arg (its arity may differ from the
@@ -373,8 +372,9 @@ impl TypeChecker {
                     };
                     let (actual_params, actual_result) = Self::split_block_arg(effective_arg);
                     for (declared, actual) in param_decls.iter().zip(actual_params.iter()) {
-                        let decl_eco: EcoString = (*declared).into();
-                        if is_method_local(&decl_eco) {
+                        if let Some(decl_eco) = slot_name(declared)
+                            && is_method_local(&decl_eco)
+                        {
                             Self::merge_method_local_binding(
                                 &mut method_subst,
                                 decl_eco,
@@ -382,8 +382,8 @@ impl TypeChecker {
                             );
                         }
                     }
-                    let result_eco: EcoString = (*result_decl).into();
                     if let Some(actual) = actual_result
+                        && let Some(result_eco) = slot_name(result_decl)
                         && is_method_local(&result_eco)
                     {
                         match branch_arms.iter_mut().find(|(k, _)| *k == result_eco) {
@@ -398,13 +398,14 @@ impl TypeChecker {
                 } = effective_arg
                 {
                     // Verify the base class matches (e.g., Result == Result)
-                    if arg_class.as_str() == declared_base && !type_args.is_empty() {
+                    if arg_class == declared_base && !type_args.is_empty() {
                         // Zip declared params with actual type args positionally
                         for (declared, actual) in declared_params.iter().zip(type_args.iter()) {
-                            let decl_eco: EcoString = (*declared).into();
                             // Only infer if this is a method-local type param
                             // (single uppercase letter, not a class-level param, not a known class)
-                            if is_method_local(&decl_eco) {
+                            if let Some(decl_eco) = slot_name(declared)
+                                && is_method_local(&decl_eco)
+                            {
                                 Self::merge_method_local_binding(
                                     &mut method_subst,
                                     decl_eco,

@@ -105,6 +105,7 @@ mod bt6313_assignable_snapshot;
 mod bt6314_variant_flows;
 mod bt6316_argument_rule;
 mod bt6317_slot_union_type_args;
+mod bt6318_class_reference_meta;
 mod bt6328_literal_arg_mismatch;
 mod bt6330_alias_deps_all_sites;
 mod bt6331_narrowed_block_param_annotations;

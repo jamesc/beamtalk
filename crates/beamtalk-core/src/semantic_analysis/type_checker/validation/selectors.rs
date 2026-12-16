@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use crate::ast::{ConstructorSelectors, Expression, WellKnownSelector};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::receiver_knowledge;
-use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Severity, Span};
 use ecow::EcoString;
 
@@ -341,11 +340,7 @@ impl TypeChecker {
             // matching-base `Known` argument (e.g. `List(Integer)` ⇒
             // `E -> Integer`). Only fills params not already bound by an exact
             // match, so a direct `T` parameter still wins.
-            //
-            // `unify_nested_class_params` is a string-level helper — render
-            // once at this boundary.
-            let param_ty_str = param_ty.to_string();
-            Self::unify_nested_class_params(&param_ty_str, arg_ty, class_info, &mut subst);
+            Self::unify_nested_class_params(param_ty, arg_ty, class_info, &mut subst);
         }
         subst
     }
@@ -361,13 +356,16 @@ impl TypeChecker {
     /// is kept and never overwritten; a key that is absent or only bound to
     /// `Dynamic` is filled in with this candidate.
     fn unify_nested_class_params(
-        declared: &str,
+        declared: &DeclaredType,
         arg_ty: &InferredType,
         class_info: &crate::semantic_analysis::class_hierarchy::ClassInfo,
         subst: &mut HashMap<EcoString, InferredType>,
     ) {
-        let (declared_base, declared_args) = type_resolver::split_generic_base(declared);
-        let Some(inner) = declared_args else {
+        let DeclaredType::Generic {
+            base: declared_base,
+            parameters: declared_params,
+        } = declared
+        else {
             return;
         };
         // Strip a nilable union (`List(String) | Nil`) to its non-nil member so
@@ -387,13 +385,15 @@ impl TypeChecker {
         else {
             return;
         };
-        if arg_class.as_str() != declared_base || type_args.is_empty() {
+        if arg_class != declared_base || type_args.is_empty() {
             return;
         }
-        let declared_params = crate::semantic_analysis::string_utils::split_top_level(inner, ',');
         for (declared_param, actual) in declared_params.iter().zip(type_args.iter()) {
-            let decl_eco: EcoString = (*declared_param).into();
-            if class_info.type_params.contains(&decl_eco) {
+            // A slot is a class type parameter only when it is a bare name.
+            if let DeclaredType::Simple(decl_eco) = declared_param
+                && class_info.type_params.contains(decl_eco)
+            {
+                let decl_eco = decl_eco.clone();
                 // Don't clobber an existing binding; don't downgrade to Dynamic.
                 match subst.get(&decl_eco) {
                     Some(
@@ -518,6 +518,7 @@ impl TypeChecker {
     /// Check if an instance-side selector is valid for a known class.
     pub(in super::super) fn check_instance_selector(
         &mut self,
+        receiver_ty: &InferredType,
         class_name: &EcoString,
         selector: &str,
         span: Span,
@@ -535,13 +536,12 @@ impl TypeChecker {
         // wrote so DNU messages name the singleton (e.g. `#infinity`) rather than
         // `Symbol`.
         let symbol: EcoString;
-        let effective_class: &EcoString =
-            if is_symbol_singleton_name(class_name) && !class_name.contains('|') {
-                symbol = EcoString::from("Symbol");
-                &symbol
-            } else {
-                class_name
-            };
+        let effective_class: &EcoString = if matches!(receiver_ty, InferredType::Singleton { .. }) {
+            symbol = EcoString::from("Symbol");
+            &symbol
+        } else {
+            class_name
+        };
         if !hierarchy.has_class(effective_class) {
             // A protocol-typed receiver (a `:: P` annotation, or
             // `respondsTo:` narrowing) answers its protocol's selectors and
