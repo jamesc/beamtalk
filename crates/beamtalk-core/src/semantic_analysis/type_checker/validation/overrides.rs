@@ -114,7 +114,7 @@ impl TypeChecker {
             // Both declared types read once through the boundary (aliases
             // expanded, `Self` opaque, a shape a shape), then the lenient
             // rule: the child's parameter type fits the parent's.
-            let mut read = |declared: &DeclaredType| {
+            let read = |declared: &DeclaredType| {
                 let (resolved, alias_deps) = resolve_declared_boundary(
                     declared,
                     hierarchy,

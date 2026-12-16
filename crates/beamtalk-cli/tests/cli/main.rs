@@ -24,6 +24,7 @@ mod cli_adr0131_statement_measure;
 mod cli_attach;
 mod cli_build;
 mod cli_build_lock;
+mod cli_check_alias_deps;
 mod cli_contract;
 mod cli_deps_outdated;
 mod cli_doc;

@@ -418,7 +418,7 @@ impl TypeChecker {
         // the borrow checker) would not — see `resolution_context`'s doc.
         let mut ctx = type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
-            &mut self.referenced_aliases,
+            &self.referenced_aliases,
             Some(hierarchy),
         );
         Self::set_param_types(
@@ -781,13 +781,11 @@ impl TypeChecker {
                                 } else if let Some(field_type) =
                                     hierarchy.state_field_type(&class_name, name)
                                 {
-                                    type_resolver::resolve_declared_type_in(
+                                    self.resolution_context(hierarchy).resolve_declared_type(
                                         &field_type,
                                         &type_resolver::SubstitutionMap::new(),
                                         self.protocol_registry.as_deref(),
-                                        self.alias_registry.as_deref(),
                                         TypeStringContext::Declared,
-                                        Some(hierarchy),
                                     )
                                 } else {
                                     InferredType::Dynamic(DynamicReason::Unknown)
@@ -846,13 +844,11 @@ impl TypeChecker {
                         && let Some(field_type) =
                             hierarchy.state_field_type(&class_name, &field.name)
                     {
-                        result = type_resolver::resolve_declared_type_in(
+                        result = self.resolution_context(hierarchy).resolve_declared_type(
                             &field_type,
                             &type_resolver::SubstitutionMap::new(),
                             self.protocol_registry.as_deref(),
-                            self.alias_registry.as_deref(),
                             TypeStringContext::Declared,
-                            Some(hierarchy),
                         );
                     }
                 }
@@ -1027,7 +1023,7 @@ impl TypeChecker {
                                 &type_args,
                                 parent,
                                 hierarchy,
-                                self.alias_registry.as_deref(),
+                                &self.resolution_context(hierarchy),
                             )
                         } else {
                             InferredType::Dynamic(DynamicReason::Unknown)

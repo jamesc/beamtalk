@@ -708,7 +708,7 @@ impl TypeChecker {
             // — see `TypeChecker::resolution_context`'s doc.
             type_resolver::ResolutionContext::new(
                 self.alias_registry.as_deref(),
-                &mut self.referenced_aliases,
+                &self.referenced_aliases,
                 Some(hierarchy),
             )
             .resolve_type_annotation(

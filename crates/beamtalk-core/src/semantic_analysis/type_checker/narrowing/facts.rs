@@ -306,7 +306,7 @@ impl TypeChecker {
                 &info,
                 env,
                 hierarchy,
-                self.alias_registry.as_deref(),
+                &self.resolution_context(hierarchy),
                 self.protocol_registry.as_deref(),
             )
             .map(|ty| Facts(vec![(info.variable.clone(), ty)]))

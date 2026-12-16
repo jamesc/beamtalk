@@ -332,7 +332,7 @@ fn tier_of_known(
                 // to its declared type before tiering, instead of treating
                 // the alias name as an unresolved nominal class.
                 Some(field_ty) => {
-                    let field_type = type_resolver::resolve_declared_type_in(
+                    let field_type = type_resolver::resolve_declared_type_untracked(
                         &field_ty,
                         &type_resolver::SubstitutionMap::new(),
                         None,

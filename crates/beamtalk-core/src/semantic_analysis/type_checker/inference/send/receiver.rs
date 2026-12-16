@@ -1724,13 +1724,11 @@ impl TypeChecker {
             || !method_subst.is_empty()
             || Self::declared_type_contains_self(ret_ty)
         {
-            return type_resolver::resolve_declared_type_in(
+            return self.resolution_context(hierarchy).resolve_declared_type(
                 ret_ty,
                 &type_resolver::merge_substitutions(&subst, &method_subst, Some(site.nested_self)),
                 self.protocol_registry.as_deref(),
-                self.alias_registry.as_deref(),
                 TypeStringContext::Substitution,
-                Some(hierarchy),
             );
         }
 
@@ -1748,13 +1746,11 @@ impl TypeChecker {
         // The centralised structured resolver preserves parameterised types
         // (`List(String)` keeps its element type), unions, nested generics
         // and cross-file aliases.
-        type_resolver::resolve_declared_type_in(
+        self.resolution_context(hierarchy).resolve_declared_type(
             ret_ty,
             &type_resolver::SubstitutionMap::new(),
             self.protocol_registry.as_deref(),
-            self.alias_registry.as_deref(),
             TypeStringContext::Declared,
-            Some(hierarchy),
         )
     }
 
@@ -1869,7 +1865,7 @@ impl TypeChecker {
             return match ret_ty {
                 DeclaredType::SelfType => instance_ty,
                 DeclaredType::SelfClass => InferredType::protocol_meta(protocol_name.clone()),
-                _ => type_resolver::resolve_declared_type_in(
+                _ => self.resolution_context(hierarchy).resolve_declared_type(
                     &ret_ty,
                     &type_resolver::merge_substitutions(
                         &type_resolver::SubstitutionMap::new(),
@@ -1877,9 +1873,7 @@ impl TypeChecker {
                         Some(&instance_ty),
                     ),
                     self.protocol_registry.as_deref(),
-                    self.alias_registry.as_deref(),
                     TypeStringContext::Declared,
-                    Some(hierarchy),
                 ),
             };
         }
@@ -1976,10 +1970,9 @@ impl TypeChecker {
         // out of scope: the tower's method table is fixed, built-in, and
         // has no alias-typed entries to expand, so there is nothing for a
         // registry to do here.
-        Some(type_resolver::resolve_declared_type_in(
+        Some(type_resolver::resolve_declared_type_without_aliases(
             ret_ty,
             &type_resolver::SubstitutionMap::new(),
-            None,
             None,
             TypeStringContext::Declared,
             Some(hierarchy),
