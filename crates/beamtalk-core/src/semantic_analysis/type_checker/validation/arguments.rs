@@ -1067,6 +1067,11 @@ impl TypeChecker {
             arg_ty.clone()
         };
         let instance_compat = assignable(&judged, expected, hierarchy, Mode::Lenient);
+        if !site.elementwise
+            && let Some(arg) = site.arg_exprs.and_then(|exprs| exprs.get(i))
+        {
+            self.judged_type_arg_spans.insert(arg.span());
+        }
         // A class whose superclass chain leaves the hierarchy (a parent in a
         // separately compiled file) cannot be shown to miss the metatype.
         let class_literal_compat = !instance_compat

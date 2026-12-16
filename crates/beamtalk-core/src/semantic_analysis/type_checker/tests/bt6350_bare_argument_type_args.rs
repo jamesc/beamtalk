@@ -100,3 +100,16 @@ fn a_class_literal_receiver_compares_the_type_argument_too() {
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
     assert!(msgs[0].contains("takeStrings:"), "got: {msgs:#?}");
 }
+
+/// The argument check and the variance pass spell the expected type differently
+/// (`nil` stays `nil` in the declared spelling, `Nil` once resolved), so the pass
+/// must skip an argument by span, not by message text: one warning, not two.
+#[test]
+fn nil_in_a_type_argument_warns_once_on_an_instance_side_call() {
+    let msgs = type_messages(
+        "Value subclass: Probe\n  \
+           takeMaybe: l :: List(String | nil) -> Integer => 1\n  \
+           run: l :: List(Integer) -> Integer => self takeMaybe: l\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+}

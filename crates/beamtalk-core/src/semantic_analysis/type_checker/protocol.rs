@@ -774,14 +774,9 @@ impl TypeChecker {
                                         "Type arguments are not compatible: expected {expected_display}, got {arg_display}"
                                     );
                                     // The argument check (`check_known_arg`) compares
-                                    // a bare argument's type arguments too (BT-6350)
-                                    // and has already reported this one.
-                                    let arg_span = arg.span();
-                                    if self.diagnostics.iter().any(|d| {
-                                        d.message == message
-                                            && d.span.start() <= arg_span.start()
-                                            && d.span.end() >= arg_span.end()
-                                    }) {
+                                    // a bare argument's type arguments too (BT-6350):
+                                    // it judged this argument, whatever it reported.
+                                    if self.judged_type_arg_spans.contains(&arg.span()) {
                                         continue;
                                     }
                                     self.diagnostics.push(
