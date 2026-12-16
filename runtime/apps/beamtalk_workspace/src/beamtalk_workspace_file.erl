@@ -53,6 +53,7 @@ A leaf module: it calls only OTP.
     atomic_write/3, atomic_write/4,
     sweep_stale_temps/1, sweep_stale_temps/2,
     sweep_stale_temps_in/1, sweep_stale_temps_in/2,
+    sweep_stale_temps_tree/2,
     sweep_stale_staging_dirs/1
 ]).
 
@@ -563,6 +564,29 @@ are staging files in `Dir`.
 -spec sweep_stale_temps_in(file:filename(), non_neg_integer()) -> [string()].
 sweep_stale_temps_in(Dir, MaxAgeSeconds) ->
     sweep(Dir, fun is_any_temp_name/1, MaxAgeSeconds).
+
+-doc """
+`sweep_stale_temps_in/2` over `Dir` and every directory beneath it (symlinked
+directories are not followed). For a workspace that has just started: no flush
+of this node can own a file older than `MaxAgeSeconds`, so what is left is a
+killed writer's (BT-6379).
+""".
+-spec sweep_stale_temps_tree(file:filename(), non_neg_integer()) -> [string()].
+sweep_stale_temps_tree(Dir, MaxAgeSeconds) ->
+    Deleted = sweep_stale_temps_in(Dir, MaxAgeSeconds),
+    Subs =
+        case file:list_dir(Dir) of
+            {ok, Names} ->
+                [
+                    Sub
+                 || Name <- Names,
+                    Sub <- [filename:join(Dir, Name)],
+                    {ok, #file_info{type = directory}} <- [file:read_link_info(Sub)]
+                ];
+            {error, _} ->
+                []
+        end,
+    lists:append([Deleted | [sweep_stale_temps_tree(Sub, MaxAgeSeconds) || Sub <- Subs]]).
 
 -spec sweep(file:filename(), fun((string()) -> boolean()), non_neg_integer()) -> [string()].
 sweep(Dir, IsTemp, MaxAgeSeconds) ->

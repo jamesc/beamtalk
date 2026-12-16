@@ -38,6 +38,10 @@ Only a workspace with no project stages beside the target. A commit that meets
 project on another one) stages again next to the target and renames that at
 once; that is the one window where a file is in the target's directory, and it
 is as long as one `write` and one `rename`.
+A file a killed writer still left in `src/` or `test/` (that `exdev` window, or
+a build from before BT-6348) is reclaimed at the next start (BT-6379,
+`reclaim_source_trees/1`). That is a backstop only: it cannot make a check right
+after a kill true, which is why the staging directory is never `src/`.
 A `beamtalk clean` that deletes `_build` between the staging write and the
 rename makes that flush fail with `rename_failed`; its entries stay pending
 and the next flush writes them.
@@ -317,7 +321,8 @@ set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root 
     Dir = staging_dir(unicode:characters_to_list(Root)),
     case filelib:ensure_path(Dir) of
         ok ->
-            _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir);
+            _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir),
+            _ = reclaim_source_trees(unicode:characters_to_list(Root));
         {error, Reason} ->
             ?LOG_WARNING("Flush staging directory cannot be created; flushes will fail", #{
                 staging_dir => Dir, reason => Reason
@@ -327,6 +332,28 @@ set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root 
     ok;
 set_staging_root(_None) ->
     ok.
+
+%% A killed writer can leave a staging file in the project's source trees: the
+%% `exdev` window of `commit_via_sibling/2`, or a build that predates BT-6348
+%% (BT-6379). A hard kill runs no cleanup, so the next start reclaims it. At
+%% start no flush of this node is staging, so any file at least a second old is
+%% a dead writer's. This cannot satisfy a check made right after the kill; that
+%% holds only because nothing is staged in `src/` (see `staging_name/1`).
+-spec reclaim_source_trees(string()) -> [string()].
+reclaim_source_trees(Root) ->
+    Deleted = lists:append([
+        beamtalk_workspace_file:sweep_stale_temps_tree(filename:join(Root, Sub), 0)
+     || Sub <- ["src", "test"]
+    ]),
+    case Deleted of
+        [] ->
+            ok;
+        _ ->
+            ?LOG_INFO("Removed flush staging files a killed writer left in the source tree", #{
+                files => Deleted
+            })
+    end,
+    Deleted.
 
 %% After a commit through the project's staging directory, sweep it of
 %% leftovers old enough that no live flush can own them.

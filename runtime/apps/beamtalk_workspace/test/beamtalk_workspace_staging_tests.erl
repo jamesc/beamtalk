@@ -288,6 +288,37 @@ start_sweeps_stale_leftovers_of_the_staging_dir_test() ->
         end
     end).
 
+%% BT-6379: a writer killed while its staging file sat in the source tree (the
+%% `exdev` window, or a build from before BT-6348) left it there for good. The
+%% next start reclaims it, in nested directories too, and leaves a user's own
+%% `.tmp` and a source file alone.
+start_reclaims_killed_writers_files_in_the_source_trees_test() ->
+    with_dir(fun(Root) ->
+        Nested = filename:join([Root, "src", "deep"]),
+        ok = filelib:ensure_path(Nested),
+        ok = filelib:ensure_path(filename:join(Root, "test")),
+        Dead = [
+            beamtalk_workspace_file:temp_path(filename:join([Root, "src", "big.bt"])),
+            beamtalk_workspace_file:temp_path(filename:join(Nested, "n.bt")),
+            beamtalk_workspace_file:temp_path(filename:join([Root, "test", "t.bt"]))
+        ],
+        Keep = [
+            filename:join([Root, "src", "big.bt"]),
+            filename:join([Root, "src", "notes.123.tmp"])
+        ],
+        lists:foreach(fun(F) -> ok = file:write_file(F, <<"x">>) end, Dead ++ Keep),
+        Past = calendar:system_time_to_universal_time(erlang:system_time(second) - 10, second),
+        lists:foreach(fun(F) -> ok = file:change_time(F, Past, Past) end, Dead),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Root)}),
+        unlink(Pid),
+        try
+            ?assertEqual([], [F || F <- Dead, filelib:is_regular(F)]),
+            ?assertEqual([], [F || F <- Keep, not filelib:is_regular(F)])
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
+
 %% The handler sits in front of OTP's own SIGTERM handler, so it runs first.
 sigterm_handler_runs_before_otp_handler_test() ->
     with_server(fun(_Dir) ->
