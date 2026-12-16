@@ -71,6 +71,14 @@ pub fn run_lint(
         return Err(e);
     }
 
+    // BT-6344: an invalid `[format] line-length` stops the run, as it does
+    // `build` and `fmt`; the shared pipeline would otherwise fall back to the
+    // default width and check lines against a limit the project did not set.
+    if let Some(root) = sources.package_root.as_deref() {
+        beamtalk_core::compilation::format_settings::read_line_length_for_root(root.as_std_path())
+            .map_err(|e| miette::miette!("{e}"))?;
+    }
+
     // Merge dependency class/protocol/alias metadata so lint sees the same
     // cross-package picture as build. The resolved deps are also needed
     // below for their `stubs_dir`s (ADR 0075 layer 2).

@@ -1145,3 +1145,87 @@ fn lint_exempt_file_silences_listed_directory_only() {
         .failure()
         .stderr(contains("redundant"));
 }
+
+// --- `[format] line-length` and the `long-line` lint (BT-6344) ---
+
+/// A fixture project whose manifest is the stock one plus `extra`, and whose
+/// `src/Probe.bt` has an 86-column comment line (over 80, under the default 100).
+fn long_line_project(extra: &str) -> tempfile::TempDir {
+    let project = cli_common::fixture_project();
+    let manifest = project.path().join("beamtalk.toml");
+    let mut text = std::fs::read_to_string(&manifest).expect("read manifest");
+    text.push_str(extra);
+    std::fs::write(&manifest, text).expect("write manifest");
+    let comment = format!("// {} x", "word ".repeat(16).trim_end());
+    assert_eq!(comment.chars().count() + 2, 86, "fixture line width");
+    std::fs::write(
+        project.path().join("src/Probe.bt"),
+        format!(
+            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n\
+             Object subclass: Probe\n  {comment}\n  run => 1\n"
+        ),
+    )
+    .expect("write src/Probe.bt");
+    project
+}
+
+#[test]
+fn lint_reports_a_long_line_as_a_warning_and_still_exits_zero() {
+    let project = long_line_project("\n[format]\nline-length = 80\n");
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("lint")
+        .assert()
+        .success()
+        .stderr(contains(
+            "over the 80-column limit (goes over at column 81)",
+        ));
+}
+
+#[test]
+fn lint_is_silent_about_a_line_under_the_default_limit() {
+    let project = long_line_project("");
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("lint")
+        .assert()
+        .success()
+        .stderr(contains("-column limit").not());
+}
+
+#[test]
+fn lint_long_line_can_be_switched_off_in_diagnostics() {
+    let project =
+        long_line_project("\n[format]\nline-length = 80\n\n[diagnostics]\nlong-line = \"off\"\n");
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("lint")
+        .assert()
+        .success()
+        .stderr(contains("-column limit").not());
+}
+
+#[test]
+fn lint_long_line_can_be_made_to_fail_in_diagnostics() {
+    let project =
+        long_line_project("\n[format]\nline-length = 80\n\n[diagnostics]\nlong-line = \"error\"\n");
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("lint")
+        .assert()
+        .failure()
+        .stderr(contains("over the 80-column limit"));
+}
+
+#[test]
+fn lint_and_fmt_stop_on_an_invalid_line_length() {
+    let project = long_line_project("\n[format]\nline-length = 5\n");
+    for args in [vec!["lint"], vec!["fmt", "src"]] {
+        cli_common::beamtalk()
+            .current_dir(project.path())
+            .args(&args)
+            .assert()
+            .failure()
+            .stderr(contains("line-length 5 is out of range"));
+    }
+}

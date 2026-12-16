@@ -38,7 +38,6 @@ dictionary or ETS state is required.
 %% Direct exports for Erlang FFI calls from sealed Object Beamtalk
 -export([
     allClasses/0,
-    classesNamed/1,
     classNamed/1,
     help/1, help/2,
     erlangHelp/1, erlangHelp/2,
@@ -114,54 +113,6 @@ allClasses() ->
         beamtalk_class_object:new(Name, Pid)
      || {Name, _Mod, Pid} <- beamtalk_class_registry:live_class_entries()
     ].
-
--doc """
-Resolve class names to class objects from the registry snapshot, dropping
-any name that is no longer registered (BT-4095).
-
-Called via `(Erlang beamtalk_interface) classesNamed: names` by
-`SystemNavigation`'s tolerant class walk to turn an xref miss partition's
-`fallback_classes` into a scope. Each name is resolved with
-`whereis_class/1` plus `class_object_for_pid/2` (the ETS-backed
-`module_name_safe/1`, which only calls the class process on a metadata miss),
-so a fully registered class is resolved without a message and a class removed
-since the partition was taken is skipped instead of raising. Order follows
-`Names`.
-""".
-%% The argument is specced `term()`, not `[atom()]`: the FFI type checker's
-%% unary `[T] -> [T]` heuristic would otherwise copy the caller's
-%% `List(Symbol)` onto this function's result type.
--spec classesNamed(term()) -> [beamtalk_class_object:class_object()].
-classesNamed(Names) when is_list(Names) ->
-    lists:filtermap(
-        fun
-            (Name) when is_atom(Name) ->
-                case beamtalk_class_registry:ensure_class(Name) of
-                    Pid when is_pid(Pid) ->
-                        %% Skip a class still inside `init/1` (no reverse-index
-                        %% row yet), as `allClasses/0` does, so resolving it
-                        %% never blocks on its `module_name` call.
-                        case beamtalk_class_registry:class_name_for_pid(Pid) of
-                            {ok, _} ->
-                                case class_object_for_pid(Name, Pid) of
-                                    nil -> false;
-                                    ClassObj -> {true, ClassObj}
-                                end;
-                            not_found ->
-                                false
-                        end;
-                    undefined ->
-                        false
-                end;
-            (_) ->
-                false
-        end,
-        Names
-    );
-classesNamed(_) ->
-    beamtalk_error:raise_type_error(
-        'Beamtalk', 'classesNamed:', <<"classesNamed: expects a list of class-name atoms">>
-    ).
 
 -doc """
 Look up a class by name (atom or binary).
@@ -693,7 +644,7 @@ noproc/timeout guard already in `handle_help/1`, and in particular keeps batch
 callers such as `SystemNavigation classesInPackage:` — which resolves *every*
 class in a package via `Beamtalk classNamed:` — from crashing the whole query on a
 single transiently-unavailable class (nil results are filtered out by the
-caller, consistent with the "stale entries dropped silently" miss policy).
+caller, stale entries are dropped silently).
 
 Caveat: this is reachable from inside an ADR 0109 foreign-process block
 (directly, or via the unrestricted `Erlang <module>` FFI gateway), so it

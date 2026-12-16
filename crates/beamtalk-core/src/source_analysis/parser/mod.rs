@@ -675,6 +675,12 @@ diagnostic_categories! {
     /// other than `"off"`. `beamtalk type-coverage` reports these regardless.
     /// No `@expect` category suppresses it (`@expect all` still does).
     NarrowingCast, config: Some("narrowing-cast"), expect: None;
+    /// A line longer than the project's `[format] line-length` that the
+    /// formatter cannot shorten (BT-6344): a comment, a string literal or an
+    /// unbreakable token. On by default; `long-line = "off"` in
+    /// `[diagnostics]` switches it off. No `@expect` category suppresses it
+    /// (`@expect all` still does).
+    LongLine, config: Some("long-line"), expect: None;
     /// A `match:` arm whose body is a bare block literal (BT-4028): the arm
     /// answers the Block as a value and never runs its statements. Skipped
     /// when every arm of the match is a block literal (an intentional

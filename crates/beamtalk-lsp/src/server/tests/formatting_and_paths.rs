@@ -535,3 +535,61 @@ fn range_format_type_alias_leaves_sibling_untouched() {
         "B formatted: {out}"
     );
 }
+
+/// BT-6344: the editor formats to the `[format] line-length` of the file's
+/// package — the width `beamtalk fmt` writes — for a whole document and for a range.
+#[tokio::test]
+async fn formatting_uses_the_packages_line_length() {
+    use tower_lsp::lsp_types::{
+        DocumentFormattingParams, FormattingOptions, TextDocumentIdentifier,
+    };
+    const BODY: &str = concat!(
+        "Object subclass: Greeter\n\n",
+        "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n",
+    );
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let dir = Utf8PathBuf::from_path_buf(unique_temp_dir("bt-6344-fmt")).expect("utf8");
+    std::fs::create_dir_all(dir.join("src").as_std_path()).expect("src dir");
+    std::fs::write(
+        dir.join("beamtalk.toml").as_std_path(),
+        "[package]\nname = \"w\"\nversion = \"0.1.0\"\n\n[format]\nline-length = 80\n",
+    )
+    .expect("manifest");
+    let path = dir.join("src").join("greeter.bt");
+    let uri = open_test_file(backend, &path, BODY);
+    let edits = backend
+        .formatting(DocumentFormattingParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            options: FormattingOptions::default(),
+            work_done_progress_params: tower_lsp::lsp_types::WorkDoneProgressParams::default(),
+        })
+        .await
+        .expect("formatting")
+        .expect("edits");
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert!(
+        edits[0]
+            .new_text
+            .contains("  short =>\n    self\n      say: \"hello\"\n"),
+        "an 80-column package breaks the 86-column body: {}",
+        edits[0].new_text
+    );
+
+    // Outside any package the default width holds the body on one line.
+    let loose = Utf8PathBuf::from_path_buf(unique_temp_dir("bt-6344-loose")).expect("utf8");
+    let loose_uri = open_test_file(backend, &loose.join("greeter.bt"), BODY);
+    let edits = backend
+        .formatting(DocumentFormattingParams {
+            text_document: TextDocumentIdentifier { uri: loose_uri },
+            options: FormattingOptions::default(),
+            work_done_progress_params: tower_lsp::lsp_types::WorkDoneProgressParams::default(),
+        })
+        .await
+        .expect("formatting");
+    assert_eq!(
+        edits,
+        Some(vec![]),
+        "already canonical at the default width"
+    );
+}

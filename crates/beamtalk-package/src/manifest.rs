@@ -28,11 +28,13 @@ pub use native::{
 };
 use native::{NativeSection, parse_native_dependencies, parse_native_overrides};
 
+use beamtalk_core::compilation::format_settings::parse_line_length;
 use beamtalk_core::compilation::{DependencyMap, parse_diagnostics_table};
 #[cfg(test)]
 use beamtalk_core::compilation::{DependencySource, DependencySpec};
 #[cfg(test)]
 use beamtalk_core::source_analysis::DiagnosticCategory;
+use beamtalk_core::unparse::LineLength;
 #[cfg(test)]
 use std::path::PathBuf;
 // `[dependencies]` parsing and package-name validation live in
@@ -83,6 +85,11 @@ pub struct Manifest {
     /// Use [`parse_manifest_full`] to get a validated [`DiagnosticsTable`].
     #[serde(default)]
     diagnostics: Option<toml::Value>,
+    /// The optional `[format]` section — `line-length` (BT-6344). Stored as
+    /// raw TOML and parsed by `beamtalk_core::compilation::format_settings`,
+    /// the one parser every surface shares.
+    #[serde(default)]
+    format: Option<toml::Value>,
     /// The optional `[release]` section — `beamtalk release` configuration
     /// (ADR 0125 §1.2). Stored as raw TOML for lazy parsing so an invalid
     /// key (e.g. `version`) gets [`ReleaseConfigError`]'s structured
@@ -559,6 +566,8 @@ pub struct ParsedManifest {
     pub stubs: Option<StubsConfig>,
     /// The `[release]` section (ADR 0125 §1.2), defaulted when absent.
     pub release: ReleaseConfig,
+    /// The `[format] line-length` (BT-6344), the default (100) when absent.
+    pub line_length: LineLength,
 }
 
 impl ParsedManifest {
@@ -820,6 +829,13 @@ fn parsed_from_raw(
         .wrap_err_with(|| format!("Failed to parse [diagnostics] in '{path}'"));
     let diagnostics = lenient_section(diagnostics, dependency, path, "[diagnostics]")?;
 
+    // `[format]` shapes how this package is formatted and linted, never how a
+    // dependent is: a dependency's invalid value is dropped with a warning.
+    let line_length = parse_line_length(manifest.format.as_ref())
+        .map_err(|e| miette::miette!("{e}"))
+        .wrap_err_with(|| format!("Failed to parse [format] in '{path}'"));
+    let line_length = lenient_section(line_length, dependency, path, "[format]")?;
+
     let release = parse_release_config(manifest.release.as_ref())
         .wrap_err_with(|| format!("Failed to parse [release] in '{path}'"));
     let release = lenient_section(release, dependency, path, "[release]")?;
@@ -834,6 +850,7 @@ fn parsed_from_raw(
         registry: manifest.registry,
         stubs: manifest.stubs,
         release,
+        line_length,
     })
 }
 
