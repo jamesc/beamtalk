@@ -675,8 +675,16 @@ fn fits_deque(
                 ));
             }
             Document::Group(inner) => local.push((Mode::Flat, inner, in_continuation)),
-            // A choice by fit measures its flat form.
-            Document::Fits { yes, .. } => local.push((mode, yes, in_continuation)),
+            // A choice by fit inside what is being measured is measured in its
+            // `yes` form, flat. One that follows it decides for itself at print
+            // time and may start a new line, so it ends the measure like a
+            // break does.
+            Document::Fits { yes, .. } => {
+                if in_continuation {
+                    return remaining >= 0;
+                }
+                local.push((mode, yes, in_continuation));
+            }
             // A fill that follows the group being checked decides for itself
             // (the printer measures it on its own), so its first break is
             // where the line can end, whatever mode its parent is in. One
@@ -1098,6 +1106,21 @@ mod fits_tests {
         ]);
         assert_eq!(doc.to_pretty_string_width(8), "YEStail\nlater");
         assert_eq!(doc.to_pretty_string_width(7), "NOtail\nlater");
+    }
+
+    #[test]
+    fn a_fits_after_a_group_ends_the_groups_measure() {
+        // The group is 4 wide and the choice after it is 20 wide flat, but it
+        // may break, so the group fits in 6 columns.
+        let doc = concat([
+            group(concat([s("ab"), break_("", " "), s("cd")])),
+            fits(
+                s("12345678901234567890"),
+                s(" long"),
+                nest(2, concat([line(), s("long")])),
+            ),
+        ]);
+        assert_eq!(doc.to_pretty_string_width(6), "ab cd\n  long");
     }
 
     #[test]
