@@ -890,12 +890,6 @@ impl TypeChecker {
         std::mem::take(&mut self.known_remote_spans)
     }
 
-    /// Returns a reference to the method return types collected during checking.
-    #[must_use]
-    pub fn method_return_types(&self) -> &HashMap<MethodReturnKey, InferredType> {
-        &self.method_return_types
-    }
-
     /// Takes ownership of the method return types map, leaving an empty map.
     pub fn take_method_return_types(&mut self) -> HashMap<MethodReturnKey, InferredType> {
         std::mem::take(&mut self.method_return_types)
@@ -921,6 +915,7 @@ impl TypeChecker {
     /// need) alias resolution keep working unchanged.
     ///
     /// **References:** ADR 0068 Phase 2b
+    #[cfg(test)]
     pub fn check_module_with_protocols(
         &mut self,
         module: &Module,
@@ -935,7 +930,8 @@ impl TypeChecker {
         );
     }
 
-    /// [`Self::check_module_with_protocols`], additionally threading a type
+    /// `check_module_with_protocols` (the test-only wrapper with an empty
+    /// registry), additionally threading a type
     /// alias registry (ADR 0108 Phase 2) so annotations referencing
     /// a `type Name = ...` declaration resolve to their structural expansion
     /// everywhere `resolve_type_annotation` is consulted during the main
