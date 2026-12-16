@@ -152,14 +152,42 @@ pub(super) fn verify_round_trip(
     // Re-filling only moves line breaks, so each doc-comment block must keep
     // its words in order: a reflow that reordered words, or moved one into
     // another block, would pass the multiset check above.
+    let doc_before = doc_comments_by_declaration(module);
+    let doc_after = doc_comments_by_declaration(&reparsed);
+    if doc_before != doc_after {
+        let at = doc_before
+            .iter()
+            .zip(&doc_after)
+            .position(|(b, a)| b != a)
+            .unwrap_or_else(|| doc_before.len().min(doc_after.len()));
+        return Err(FormatError::CommentsChanged {
+            missing: doc_before.get(at).cloned().into_iter().collect(),
+            lines: Vec::new(),
+            added: doc_after.get(at).cloned().into_iter().collect(),
+        });
+    }
+
     let before = doc_word_blocks(source);
     let after = doc_word_blocks(formatted);
     if before != after {
         let render = |blocks: &[Vec<String>], other: &[Vec<String>]| -> Vec<String> {
-            blocks
-                .iter()
-                .find(|b| !other.contains(b))
-                .map(|b| b.join(" ").replace("///", ""))
+            // The first block the other side lacks; failing that (the same
+            // blocks in different counts), the first block that differs.
+            let block = blocks.iter().find(|b| !other.contains(b)).or_else(|| {
+                blocks
+                    .iter()
+                    .zip(other)
+                    .find(|(b, o)| b != o)
+                    .map(|(b, _)| b)
+            });
+            block
+                .map(|b| {
+                    let words: Vec<&str> = b
+                        .iter()
+                        .filter_map(|w| w.strip_prefix("///").filter(|w| !w.is_empty()))
+                        .collect();
+                    words.join(" ")
+                })
                 .into_iter()
                 .collect()
         };
@@ -524,6 +552,49 @@ fn quoted_len(s: &str, quote: char) -> usize {
         }
     }
     s.len()
+}
+
+/// The `doc_comment` of every declaration of `module`, in tree order, with
+/// each run of whitespace collapsed to one space (two or more line breaks, a
+/// paragraph break, to a `\u{b6}`). Reflow only moves line breaks, so this is equal
+/// before and after formatting exactly when each doc comment stayed on its
+/// declaration with its words in order; [`COMMENT_FIELDS`] drops the field
+/// from [`ast_fingerprint`], so this is the check that ties a doc to its
+/// declaration.
+pub(crate) fn doc_comments_by_declaration(module: &Module) -> Vec<String> {
+    const FIELD: &str = "doc_comment: Some(";
+    let debug = format!("{module:?}");
+    let mut out = Vec::new();
+    let mut rest = debug.as_str();
+    while let Some(at) = rest.find(FIELD) {
+        rest = &rest[at + FIELD.len()..];
+        let len = quoted_len(rest, '"');
+        // The Debug form escapes line breaks as `\n`: tokenise on it.
+        let body = rest[..len].trim_matches('"');
+        let mut normalised = String::new();
+        let mut breaks = 0usize;
+        let mut pending_space = false;
+        let mut chars = body.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\\' && chars.peek() == Some(&'n') {
+                chars.next();
+                breaks += 1;
+                pending_space = true;
+            } else if c.is_whitespace() {
+                pending_space = true;
+            } else {
+                if pending_space && !normalised.is_empty() {
+                    normalised.push(if breaks >= 2 { '\u{b6}' } else { ' ' });
+                }
+                pending_space = false;
+                breaks = 0;
+                normalised.push(c);
+            }
+        }
+        out.push(normalised);
+        rest = &rest[len.min(rest.len())..];
+    }
+    out
 }
 
 /// The byte length of the `Debug` value at the start of `s`: up to the first

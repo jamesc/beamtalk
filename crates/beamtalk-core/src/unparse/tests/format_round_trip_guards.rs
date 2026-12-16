@@ -432,3 +432,28 @@ fn doc_word_blocks_keep_word_order_and_blank_lines_within_a_block() {
         doc_word_blocks("/// two\nx := 1\n/// one\ny := 2\n")
     );
 }
+
+#[test]
+fn doc_comments_stay_tied_to_their_declaration() {
+    use super::super::round_trip::doc_comments_by_declaration;
+    use crate::source_analysis::{lex_with_eof, parse};
+    let docs = |src: &str| doc_comments_by_declaration(&parse(lex_with_eof(src)).0);
+    let source =
+        "/// First one.\n///\n/// Second para.\nObject subclass: A\n\n  /// Doc of b.\n  b => 1\n";
+    // Tree order: a class's methods come before its own doc comment field.
+    assert_eq!(docs(source), ["Doc of b.", "First one.\u{b6}Second para."]);
+    // A re-filled paragraph is equal.
+    assert_eq!(
+        docs(
+            "/// First\n/// one.\n///\n/// Second\n/// para.\nObject subclass: A\n\n  /// Doc\n  /// of b.\n  b => 1\n"
+        ),
+        docs(source)
+    );
+    // The same docs on swapped declarations are not.
+    assert_ne!(
+        docs(
+            "/// Doc of b.\nObject subclass: A\n\n  /// First one.\n  ///\n  /// Second para.\n  b => 1\n"
+        ),
+        docs(source)
+    );
+}
