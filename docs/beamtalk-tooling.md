@@ -74,6 +74,8 @@ Every generated project includes a `Justfile` with these targets:
 
 **`beamtalk fmt` never loses source (BT-5183).** Before writing a file, the formatter re-parses its own output and checks that every comment is still there, every number keeps its spelling (`16rFF`, `1e10`) and the program is unchanged. A binary-selector symbol in an expression or a match pattern keeps its spelling too: `#+` stays `#+` and `#'+'` stays `#'+'` (BT-5781). A bare one that would land directly before a `,` (written `#+ ,`) prints quoted, since `#+,` reads as the one symbol `+,`; so does one used as a map-pattern key or in a `uses:` selector list, and `#\` (in an interpolation, `#\}` would read as the escape `\}`). If any check fails — a formatter bug — the file is left untouched, `fmt` prints what would have been lost and exits non-zero (`fmt-check` too). A file with parse errors is skipped with a warning, as before. A CRLF file keeps CRLF line endings, and a file that starts with a UTF-8 byte order mark keeps it (BT-5788). A line comment keeps its exact prefix when the text after `//` starts with a symbol (`//// banner`, `//! note`, `//-----`); `//note` becomes `// note` (BT-5726). The LSP's document formatting applies the same check and returns no edits when it fails.
 
+**`beamtalk fmt` lays out to one line length (BT-6344).** The default is 100 columns; a package sets its own with `[format] line-length` in `beamtalk.toml` (see [`[format]` Section](beamtalk-packages.md#format-section)). `fmt`, `fmt-check`, the language server and the `long-line` lint all use that value. `fmt` re-fills a `///` doc comment paragraph to it but never splits a string literal or a `//` comment, so a line can still run over; the `long-line` lint reports those. A method header or a protocol method signature that does not fit wraps one keyword part per line, the return type after the last part (BT-6372), the later parts indented two levels under the method so the header reads apart from the body (BT-6374); in a protocol, a keyword on a later line that is indented deeper than the signature's first line belongs to that signature, and one at the same indent starts the next signature.
+
 **Comment positions `fmt` supports (BT-5788).** A comment in one of these places is kept (it may move to its own line or to the end of the line before):
 
 - before or after a statement (a `!` cast included), at the end of a file, after a method's `=>`, and on the first line of a method or block body;
@@ -147,6 +149,24 @@ When walking a directory, `beamtalk lint` — like `fmt` and MCP lint — skips 
 A `.beamtalk-lint-exempt` file in the linted directory lists subdirectory names (one per line, `#` comments) whose diagnostics are suppressed: they are not printed, not counted, and do not affect the exit code. The exempted directories still feed cross-file context — resolution and type information — so they do not create false positives in the files that are reported. This is CLI-only; MCP `lint` does not read the file.
 
 `beamtalk lint` also loads FFI type signatures from the build cache (`_build/type_cache/`) so that lint and build agree on Erlang FFI return types. Cache entries are validated against live `.beam` file mtimes and against the producing compiler's Erlang→Beamtalk type-mapping stamp (BT-2852) — if the underlying module has been recompiled since the cache was written, or the entry was written by a `beamtalk` build with different type-mapping logic, the stale entry is skipped and lint falls back to untyped-FFI inference. If the project has never been built, lint proceeds without a cache (matching its pre-cache behaviour).
+
+### `long-line` lint (BT-6344)
+
+`beamtalk lint` warns about a line longer than the package's `[format] line-length` (default 100) and gives the column where it goes over:
+
+```text
+line is 104 columns, over the 100-column limit (goes over at column 101)
+```
+
+`beamtalk fmt` already breaks every line it can, so a line this rule reports is one the formatter cannot shorten: a `//` or `///` comment, a string literal, or a single token. Shorten or split it by hand, or raise `line-length`. A line is reported once. These lines are never reported:
+
+- an expected-output line (`// => value`), or a line whose overflow is inside a trailing `// =>` annotation;
+- a line whose overflow is inside one string literal (an interpolated string counts as one literal, interpolations included), when only closing punctuation follows the literal;
+- a line that contains a URL (`scheme://`);
+- inside a `///` doc comment, a table row (`/// | ... |`) and every line inside a code fence;
+- a line that is a single unbreakable token (after the indent and any `//` or `///`, it has no blank).
+
+The rule is a warning: it is shown, and `beamtalk lint` still exits 0 (this repository holds the `.bt` sources of `stdlib/` and `examples/` at zero findings with `just lint-long-lines`; the `.btscript` files of `stdlib/bootstrap-test`, which `beamtalk lint` does not read, are held there by a test in `beamtalk-lint`). Columns are characters, not bytes. Turn it off with `long-line = "off"` in `[diagnostics]`, or make it fail the run with `long-line = "error"`. Like every lint it runs in `beamtalk lint` and the MCP `lint` tool, not in `build`.
 
 ### CLI/REPL Diagnostic Parity (BT-4334)
 
@@ -275,6 +295,7 @@ Module:'__beamtalk_meta'() ->
         is_typed              => false,
         is_internal           => false,
         type_params           => [],
+        superclass_type_args  => [],
         uses                  => [],
         fields                => [value],
         field_types           => #{value => 'Integer'},

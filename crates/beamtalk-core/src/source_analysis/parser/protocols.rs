@@ -495,6 +495,7 @@ impl Parser {
             // comments *before* checking for `class` prefix, because both are
             // leading trivia on the `class` token and would be lost when we
             // advance past it.
+            let signature_line_indent = self.current_token().indentation_after_newline();
             let doc_comment = self.collect_doc_comment();
             let comments = self.collect_comment_attachment();
 
@@ -510,8 +511,13 @@ impl Parser {
                 self.advance(); // consume `class`
             }
 
-            if let Some(sig) = self.parse_protocol_method_signature_with_doc(doc_comment, comments)
-            {
+            // The line the signature starts on: the `class` modifier's (or the
+            // selector's), so a deeper-indented keyword on a later line is read
+            // as the signature's next part (BT-6372).
+            self.protocol_signature_indent = signature_line_indent;
+            let parsed = self.parse_protocol_method_signature_with_doc(doc_comment, comments);
+            self.protocol_signature_indent = None;
+            if let Some(sig) = parsed {
                 if is_class_method {
                     class_signatures.push(sig);
                 } else {

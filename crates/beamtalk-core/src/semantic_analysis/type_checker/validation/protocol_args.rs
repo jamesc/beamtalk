@@ -12,13 +12,11 @@ use ecow::EcoString;
 
 use super::super::assignability::Mode;
 use super::super::diagnostic_facts::ClassObjectType;
-use super::super::type_resolver;
 use super::super::{InferredType, TypeChecker};
-use super::compat::rule_class_name;
 
 /// Outcome of walking a `Union`-typed argument's members against one
 /// expected simple type, via [`TypeChecker::classify_union_members`] +
-/// [`TypeChecker::is_type_compatible`].
+/// `assignable`.
 ///
 /// Shared by [`TypeChecker::check_argument_types`] and
 /// [`TypeChecker::check_ffi_argument_types`] (`inference.rs`), which both
@@ -47,30 +45,6 @@ pub(in super::super) enum UnionArgCompat {
 }
 
 impl TypeChecker {
-    /// Classify how well a union's known members match a predicate.
-    ///
-    /// Returns `None` if any member is Dynamic (conservative skip).
-    /// Otherwise returns the count of members that satisfy `pred` and the total,
-    /// plus the rendered names of the members that did *not* satisfy it.
-    ///
-    /// The predicate receives each member's *full* type string
-    /// (via [`InferredType::display_annotation`], e.g. `"Array(Integer)"`), not the bare
-    /// `as_known()` class name: collection literals carry element types, so a
-    /// union like `Array(Integer) | Array(String)` can arise, and dropping the type
-    /// args would let `Array(String)` silently pass a check against a declared
-    /// `Array(Integer)`. The `as_known()` guard is still used solely to skip the
-    /// whole union when any member is `Dynamic`/`Union`/`Meta`/`Never`.
-    #[cfg(test)] // the string rule's text predicate, kept for the BT-6313 snapshot
-    pub(in super::super) fn classify_union_members<F>(
-        members: &[InferredType],
-        pred: F,
-    ) -> Option<(usize, usize, Vec<EcoString>)>
-    where
-        F: Fn(&EcoString) -> bool,
-    {
-        Self::classify_union_members_with(members, |_, name| pred(name))
-    }
-
     /// [`Self::classify_union_members`] with a predicate that also receives
     /// each member's own type (BT-4607: a protocol-typed state slot judges a
     /// member by structural conformance, which needs the type, not its name).
@@ -119,31 +93,8 @@ impl TypeChecker {
         }
     }
 
-    /// Classifies a `Union` argument's members against `expected`, per
-    /// [`UnionArgCompat`].
-    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
-    pub(in super::super) fn classify_union_arg_compat(
-        members: &[InferredType],
-        expected: &EcoString,
-        hierarchy: &ClassHierarchy,
-    ) -> UnionArgCompat {
-        let Some((compat, total, incompatible)) = Self::classify_union_members(members, |m| {
-            Self::is_type_compatible(m, expected, hierarchy)
-        }) else {
-            return UnionArgCompat::Unclassifiable;
-        };
-        if compat == total {
-            UnionArgCompat::AllCompatible
-        } else {
-            UnionArgCompat::SomeIncompatible {
-                compat,
-                incompatible,
-            }
-        }
-    }
-
     /// BT-4454: the first class-object member (`C class` / `P class`) of a
-    /// union value that [`Self::metatype_assignable_to`] refuses for
+    /// union value that `metatype_assignable` refuses for
     /// `declared_type`. The one rule for judging class objects inside a
     /// union, shared by [`Self::detect_assignment_type_mismatch`] (annotated
     /// locals) and [`Self::union_class_object_diagnostic`] (arguments, fields,
@@ -221,7 +172,7 @@ impl TypeChecker {
     ) -> String {
         let mut all_missing: Vec<EcoString> = Vec::new();
         for member in members {
-            if let Some(name) = rule_class_name(member)
+            if let Some(name) = member.source_name()
                 && let Err(missing) =
                     protocol_registry.check_conformance(&name, protocol, hierarchy)
             {
@@ -263,8 +214,9 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
     ) {
-        // Extract base protocol name for generic protocols (e.g., "Enumerable(T)" → "Enumerable")
-        let base_protocol = type_resolver::base_name_of_string(expected_protocol);
+        // `expected_protocol` is the protocol's class name (a generic protocol's
+        // base: `Enumerable`, not `Enumerable(T)`).
+        let base_protocol = expected_protocol;
 
         match arg_type {
             InferredType::Known { class_name, .. } => {

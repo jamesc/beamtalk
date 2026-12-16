@@ -11,12 +11,12 @@ use crate::announce_selectors::is_announce_selector;
 use crate::ast::{Expression, Literal, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::number_coercion::reflected_operator;
-use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_operator_is_negated};
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Judge, Mode, assignable, class_only, classify_union_arg_assignable, resolve_declared_boundary,
+    Judge, Mode, assignable, assignable_in, class_only, classify_union_arg_assignable,
+    resolve_declared_boundary, widen_symbol_literal_slots,
 };
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
@@ -25,7 +25,7 @@ use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{DynamicReason, InferredType, TypeChecker};
 use super::UnionArgCompat;
-use super::compat::{AliasReference, rule_class_name};
+use super::compat::AliasReference;
 
 /// What identifies one argument of a call being checked against its
 /// parameter type: shared by the per-argument-kind helpers of
@@ -40,6 +40,10 @@ struct ArgSite<'a> {
     span: Span,
     arg_exprs: Option<&'a [Expression]>,
     env: Option<&'a super::super::TypeEnv>,
+    /// A list literal judged element by element (BT-4385): the whole-argument
+    /// check then compares its class only, since each element was compared
+    /// on its own.
+    elementwise: bool,
 }
 
 /// The one compile-time wording of a wrong-typed argument (ADR 0160 decision
@@ -84,7 +88,12 @@ impl TypeChecker {
                 continue;
             };
             let sendability::Tier::HandleScoped(sendability::HandleScope::Process) =
-                sendability::tier_of(value_ty, hierarchy, self.alias_registry.as_deref())
+                sendability::tier_of_recording(
+                    value_ty,
+                    hierarchy,
+                    self.alias_registry.as_deref(),
+                    &self.referenced_aliases,
+                )
             else {
                 continue;
             };
@@ -159,7 +168,12 @@ impl TypeChecker {
         // payload (there is no "receiver" in the remote sense there).
         let node_upgrade_applies = is_actor_message && receiver_known_remote.is_some();
         for (i, arg_ty) in arg_types.iter().enumerate() {
-            let tier = sendability::tier_of(arg_ty, hierarchy, self.alias_registry.as_deref());
+            let tier = sendability::tier_of_recording(
+                arg_ty,
+                hierarchy,
+                self.alias_registry.as_deref(),
+                &self.referenced_aliases,
+            );
             let scope = match tier {
                 sendability::Tier::HandleScoped(sendability::HandleScope::Process) => {
                     sendability::HandleScope::Process
@@ -415,15 +429,7 @@ impl TypeChecker {
             let Some(expected_declared) = expected else {
                 continue;
             };
-            let site = ArgSite {
-                class_name,
-                selector,
-                index: i,
-                span,
-                arg_exprs,
-                env,
-            };
-            if let Some(arg) = arg_exprs.and_then(|exprs| exprs.get(i)) {
+            let elementwise = arg_exprs.and_then(|exprs| exprs.get(i)).is_some_and(|arg| {
                 self.check_list_literal_elements(
                     class_name,
                     selector,
@@ -431,17 +437,26 @@ impl TypeChecker {
                     arg,
                     expected_declared,
                     hierarchy,
-                );
-            }
+                )
+            });
+            let site = ArgSite {
+                class_name,
+                selector,
+                index: i,
+                span,
+                arg_exprs,
+                env,
+                elementwise,
+            };
             // Resolve a declared parameter type that names one of
             // the receiver's own generic type params — bare (`V`) or nested
             // (`List(E)`, `Dictionary(K, V)`) — to its concrete substituted
             // type before any of the compatibility checks below. Without
             // this, `at:put:`/`++`/etc. on a `Dictionary(K, V)`/`List(E)`
             // instance always passed any element argument: `V`/`E`/`K` are
-            // never registered hierarchy classes, so `is_type_compatible`'s
+            // never registered hierarchy classes, so `assignable`'s
             // "unknown declared class -> conservatively compatible" escape
-            // hatch (and `type_args_match`'s generic-placeholder shortcut)
+            // hatch (and `assignable`'s generic-placeholder shortcut)
             // fired unconditionally.
             //
             // Only substitutes when `expected_ty` actually references one
@@ -463,7 +478,7 @@ impl TypeChecker {
             if self.check_structural_arg(&site, arg_ty, expected_declared, class_subst, hierarchy) {
                 continue;
             }
-            let expected_declared_str: EcoString = expected_declared.to_string().into();
+            let expected_declared_str = eco_format!("{expected_declared}");
             // `alias_reference` is what the parameter type names, for the alias
             // lookup below: the substituted type when a class type parameter
             // was bound, else the declared type itself.
@@ -503,7 +518,15 @@ impl TypeChecker {
             // mismatch here for an argument that structurally conforms.
             // Applies to both class-side and instance-side params — the
             // nominal walk has no protocol awareness on either path.
-            if hierarchy.is_protocol_class(type_resolver::base_name_of_string(expected_ty)) {
+            let names_protocol = match &alias_reference {
+                AliasReference::Declared(declared) => declared
+                    .base_name()
+                    .is_some_and(|base| hierarchy.is_protocol_class(base)),
+                AliasReference::Resolved(resolved) => resolved
+                    .as_known()
+                    .is_some_and(|base| hierarchy.is_protocol_class(base)),
+            };
+            if names_protocol {
                 continue;
             }
             // `method.param_types` predates ADR 0108 and stores a
@@ -524,7 +547,7 @@ impl TypeChecker {
                 .and_then(|registry| registry.resolve_display_name(expected_ty))
                 .unwrap_or_else(|| InferredType::class_name_for_diagnostic(expected_ty.as_str()));
             // `expected_display` above only fixes the diagnostic
-            // text (display-only scope). `is_type_compatible`
+            // text (display-only scope). `assignable`
             // below still has an "unknown declared class → conservatively
             // compatible" escape hatch that fires on the unresolved bare
             // alias name, making argument-type checking against an
@@ -551,13 +574,13 @@ impl TypeChecker {
                     ),
                 });
             self.referenced_aliases.extend(alias_deps);
-            // A class literal, or `self` in a class method, is a class object
-            // that inference types as its instance (BT-6316: until class
-            // references infer `Meta`, ADR 0161 step 4j).
-            let is_class_ref_arg = arg_exprs.and_then(|exprs| exprs.get(i)).is_some_and(|e| {
-                matches!(e, Expression::ClassReference { .. })
-                    || (e.is_self() && env.is_some_and(|env| env.in_class_method))
-            });
+            // A class literal and a class-method `self` infer `Meta` and take
+            // the metatype path; this flag is the fallback for a class-literal
+            // expression whose inferred type is still an instance (a caller
+            // that hands in `Known` for it).
+            let is_class_ref_arg = arg_exprs
+                .and_then(|exprs| exprs.get(i))
+                .is_some_and(|e| matches!(e, Expression::ClassReference { .. }));
             // Complementary to the `expected_structural` resolution
             // above (which only resolves the *declared/expected*
             // side) — `arg_ty` itself can be a bare `InferredType::Known`
@@ -567,7 +590,7 @@ impl TypeChecker {
             // only when a registry is threaded through — several
             // `resolve_declared_type` call sites, e.g. the class-object tower,
             // pass `None`).
-            // Structural compatibility below (`is_type_compatible` and the
+            // Structural compatibility below (`assignable` and the
             // `InferredType::Union` arm's `classify_union_members`) only
             // understands the *expansion*, not the alias name, so re-resolve
             // `arg_ty` through the same `resolve_type_annotation` entry point
@@ -774,8 +797,8 @@ impl TypeChecker {
                 (DeclaredType::Simple(name), Some(op)) => format!("{name} ({op})").into(),
                 (DeclaredType::Simple(_), None) => expected_resolved
                     .display_for_diagnostic()
-                    .unwrap_or_else(|| expected_declared.to_string().into()),
-                _ => expected_declared.to_string().into(),
+                    .unwrap_or_else(|| eco_format!("{expected_declared}")),
+                _ => eco_format!("{expected_declared}"),
             };
             self.push_set_operator_arg_mismatch(site, arg_ty, &expected_display);
         }
@@ -1027,64 +1050,82 @@ impl TypeChecker {
         // instance-side chain fails, re-check via `Metaclass` so parameters
         // declared `:: Behaviour` / `:: Class` / `:: Object` / `:: ProtoObject`
         // accept any class literal.
-        // Short-circuit: only consult the metaclass chain when the
-        // instance-side check fails. Keeps the hot path at one
-        // `is_type_compatible` call per argument.
-        //
-        // `is_type_compatible` has a shortcut where
-        // `expected == "Class"` accepts any known class name
-        // unconditionally. With the metaclass-tower check
-        // handling class literals properly, that shortcut must be
-        // scoped to class-literal arguments here so a plain
-        // `TestCase` instance does not satisfy a `:: Class`
-        // parameter.
-        //
-        // This guard must
-        // check `expected_structural`, not the bare `expected_ty`
-        // — otherwise `type MyAlias = Class` would resolve to
-        // `expected_structural == "Class"` while `expected_ty`
-        // still names the alias, silently skipping the guard and
-        // letting `is_type_compatible`'s shortcut accept
-        // any known class instance against a `:: MyAlias` param.
-        //
-        // With the shortcut suppressed, a value whose own type is
-        // `Class` or a subclass of it (e.g. a forwarded `:: Class`
-        // parameter, BT-4599) is still compatible: check that by
-        // the nominal chain directly, bypassing the shortcut.
-        let Some(actual_ty) = rule_class_name(arg_ty) else {
+        // A plain instance does not satisfy a `:: Class` parameter (ADR 0161
+        // step 4j: class literals infer `Meta`, so the old "any known class is
+        // a `Class`" shortcut is gone); a value whose own type is `Class` or a
+        // subclass of it (a forwarded `:: Class` parameter, BT-4599) is
+        // compatible nominally.
+        let Some(actual_ty) = arg_ty.source_name() else {
             return;
         };
         let actual_ty = &actual_ty;
-        // A bare argument is judged by its class alone (`class_only`).
-        let bare_arg = class_only(arg_ty);
-        let arg_ty = &bare_arg;
-        let class_shortcut_applies = matches!(
-            expected,
-            InferredType::Known { class_name, type_args, .. }
-                if class_name.as_str() == "Class" && type_args.is_empty()
-        ) && !is_class_ref_arg;
-        let instance_compat = if class_shortcut_applies {
-            hierarchy.is_subclass_of(actual_ty, "Class")
+        // The argument's type arguments count (BT-6350): a bare `List(Integer)`
+        // is not a `List(String)`. A bare side (`List`) stays gradual.
+        // A list literal was judged element by element: its class alone here.
+        let judged = if site.elementwise {
+            class_only(arg_ty)
         } else {
-            assignable(arg_ty, expected, hierarchy, Mode::Lenient)
+            arg_ty.clone()
         };
+        // A protocol in a type argument is judged structurally, with the registry.
+        // A bare argument against a protocol parameter is judged by
+        // `check_protocol_argument_conformance`, so the registry only joins in
+        // when the argument carries type arguments.
+        let has_type_args = matches!(
+            arg_ty,
+            InferredType::Known { type_args, .. } if !type_args.is_empty()
+        );
+        let judge = Judge::new(
+            hierarchy,
+            self.protocol_registry.as_deref().filter(|_| has_type_args),
+        );
+        // D13: a `Symbol` type argument fits a symbol-literal one at a call.
+        let expected_args_widened = widen_symbol_literal_slots(expected, &[arg_ty]);
+        let instance_compat = assignable_in(&judged, &expected_args_widened, &judge, Mode::Lenient);
+        // Spans judged while a loop head speculates are discarded with its
+        // diagnostics; the real pass records them again.
+        if !self.speculating
+            && !site.elementwise
+            && let Some(arg) = site.arg_exprs.and_then(|exprs| exprs.get(i))
+        {
+            self.judged_type_arg_spans.insert(arg.span());
+        }
         // A class whose superclass chain leaves the hierarchy (a parent in a
         // separately compiled file) cannot be shown to miss the metatype.
         let class_literal_compat = !instance_compat
             && is_class_ref_arg
             && hierarchy.has_class(actual_ty)
-            && (hierarchy.has_cross_file_parent(actual_ty)
-                || assignable(
-                    &InferredType::meta(actual_ty.clone()),
-                    expected,
-                    hierarchy,
-                    Mode::Lenient,
-                ));
+            && (Self::class_object_fits_through_unknown_parent(
+                actual_ty,
+                expected,
+                hierarchy,
+                self.protocol_registry.as_deref(),
+            ) || assignable(
+                &InferredType::meta(actual_ty.clone()),
+                expected,
+                hierarchy,
+                Mode::Lenient,
+            ));
         if !instance_compat && !class_literal_compat {
             let param_pos = i + 1;
             // Render `UndefinedObject` as `Nil` in user-facing messages.
-            let actual_display = InferredType::class_name_for_diagnostic(actual_ty.as_str());
+            let actual_display =
+                InferredType::class_name_for_diagnostic(arg_ty.display_annotation().as_str());
             let expected_display = expected_display.clone();
+            // A mismatch only in the type arguments points at the argument
+            // itself, where the receiver-side variance pass puts it.
+            let span = if assignable_in(
+                &class_only(arg_ty),
+                &expected_args_widened,
+                &judge,
+                Mode::Lenient,
+            ) {
+                site.arg_exprs
+                    .and_then(|exprs| exprs.get(i))
+                    .map_or(span, Expression::span)
+            } else {
+                span
+            };
             let mut diag = Diagnostic::warning(
                 argument_type_message(
                     param_pos,
@@ -1141,6 +1182,19 @@ impl TypeChecker {
             self.protocol_registry.as_deref(),
             Mode::Lenient,
         );
+        // A class whose superclass chain leaves the hierarchy cannot be shown to
+        // miss a class-object type (`class_object_fits_through_unknown_parent`).
+        let compat = compat
+            || matches!(
+                arg_ty,
+                InferredType::Meta { class_name, .. }
+                    if Self::class_object_fits_through_unknown_parent(
+                        class_name,
+                        expected,
+                        hierarchy,
+                        self.protocol_registry.as_deref(),
+                    )
+            );
         if !compat {
             let param_pos = i + 1;
             let expected_display = expected_display.clone();
@@ -1210,9 +1264,12 @@ impl TypeChecker {
         // Check every other union member against the
         // expected type via the shared classification.
         let instance_members = Self::non_class_object_members(members);
+        // D13 applies to a union argument's members too.
+        let union_members: Vec<&InferredType> = instance_members.iter().collect();
+        let expected_args_widened = widen_symbol_literal_slots(expected, &union_members);
         let (compat, incompatible) = match classify_union_arg_assignable(
             &instance_members,
-            expected,
+            &expected_args_widened,
             &Judge::new(hierarchy, None),
         ) {
             UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => return,
@@ -1400,14 +1457,14 @@ impl TypeChecker {
         arg: &Expression,
         expected_declared: &DeclaredType,
         hierarchy: &ClassHierarchy,
-    ) {
+    ) -> bool {
         let Some(ListLiteralElements {
             elements,
             tail,
             element: element_declared,
         }) = self.list_literal_element_expectation(arg, expected_declared, class_name, hierarchy)
         else {
-            return;
+            return false;
         };
         let element_declared = &element_declared;
         // Each head, then the tail's element type (`E'` of its `List(E')`).
@@ -1463,6 +1520,7 @@ impl TypeChecker {
             };
             self.diagnostics.push(diag);
         }
+        true
     }
 
     /// BT-4090: whether `expr` contains a `self deferReply` send (descending
@@ -1500,34 +1558,39 @@ impl TypeChecker {
     /// receiver" as "checked".
     pub(in super::super) fn check_binary_operand_types(
         &mut self,
-        receiver_ty: &EcoString,
+        receiver: &InferredType,
         operator: &str,
         arg: &InferredType,
         span: Span,
         hierarchy: &ClassHierarchy,
         arg_origin: Option<&(EcoString, Option<Span>)>,
     ) -> bool {
-        // A `Known` class, or an unbound type variable (hint severity: the
-        // variable may be the right type at runtime). Anything else has no
-        // bespoke operand check.
-        let singleton_text;
-        let (arg_ty, is_generic) = match arg {
-            InferredType::Known { class_name, .. } => (class_name, false),
-            InferredType::TypeVar { name, .. } => (name, true),
-            InferredType::Singleton { name, .. } => {
-                singleton_text = eco_format!("#{name}");
-                (&singleton_text, false)
-            }
-            _ => return false,
+        // A `Known` class, an unbound type variable (hint severity: the
+        // variable may be the right type at runtime) or a symbol singleton
+        // (a `Symbol`). Anything else has no bespoke operand check.
+        let (InferredType::Known { .. }
+        | InferredType::TypeVar { .. }
+        | InferredType::Singleton { .. }) = arg
+        else {
+            return false;
         };
+        let (Some(receiver_class), Some(arg_class)) =
+            (receiver.selector_class(), arg.selector_class())
+        else {
+            return false;
+        };
+        let is_generic = matches!(arg, InferredType::TypeVar { .. });
         let is_numeric = |ty: &str| hierarchy.is_numeric_type(ty);
         let is_arithmetic = matches!(operator, "+" | "-" | "*" | "/");
         let is_comparison = matches!(operator, "<" | ">" | "<=" | ">=");
         let is_concat = operator == "++"
-            && WellKnownClass::from_str(receiver_ty) == Some(WellKnownClass::String);
+            && WellKnownClass::from_str(receiver_class) == Some(WellKnownClass::String);
         // Render `UndefinedObject` as `Nil` in user-facing messages.
-        let arg_display = InferredType::class_name_for_diagnostic(arg_ty.as_str());
-        let receiver_display = InferredType::class_name_for_diagnostic(receiver_ty.as_str());
+        let arg_display =
+            InferredType::class_name_for_diagnostic(arg.source_name().unwrap_or_default().as_str());
+        let receiver_display = InferredType::class_name_for_diagnostic(
+            receiver.source_name().unwrap_or_default().as_str(),
+        );
 
         // Comparison operators require an argument of the receiver's own kind:
         // numeric for Integer/Float, otherwise Character, String or Symbol.
@@ -1536,21 +1599,22 @@ impl TypeChecker {
         // (ADR 0116 § Addendum, BT-5176); a String or Symbol receiver still
         // falls back to Erlang term order (BT-5213). Reporting the mismatch
         // here catches both before they run.
-        let comparison_expectation = Self::comparison_arg_expectation(receiver_ty, hierarchy);
+        let comparison_expectation = Self::comparison_arg_expectation(receiver_class, hierarchy);
 
         // Whether this call has bespoke logic for `operator` on
-        // `receiver_ty` — computed from the same guards each branch below
+        // `receiver_class` — computed from the same guards each branch below
         // uses, so it stays in lockstep with what's actually checked. If a
         // new operator/receiver shape gets a branch below, its guard must be
         // added here too, or the caller will wrongly treat it as `handled`
         // and skip the generic `check_argument_types` fallback.
-        let handled = (is_arithmetic && is_numeric(receiver_ty))
+        let handled = (is_arithmetic && is_numeric(receiver_class))
             || is_concat
             || (is_comparison && comparison_expectation.is_some());
 
         // ADR 0116: an argument class that implements the reflected hook is
         // valid; the hook's parameter is checked against the receiver.
-        if !is_generic && self.check_reflected_hook(receiver_ty, operator, arg_ty, span, hierarchy)
+        if !is_generic
+            && self.check_reflected_hook(receiver_class, operator, arg_class, span, hierarchy)
         {
             return handled;
         }
@@ -1558,7 +1622,7 @@ impl TypeChecker {
             |kind: &str| Self::missing_hook_hint(kind, operator, arg_display.as_str());
 
         // Arithmetic operators on numeric types require numeric arguments
-        if is_arithmetic && is_numeric(receiver_ty) && !is_numeric(arg_ty) {
+        if is_arithmetic && is_numeric(receiver_class) && !is_numeric(arg_class) {
             // Use hint severity for generic type params (likely false positive)
             let mut diag = if is_generic {
                 Diagnostic::hint(
@@ -1587,9 +1651,8 @@ impl TypeChecker {
 
         // String concatenation with ++ expects a String argument
         if is_concat
-            && WellKnownClass::from_str(arg_ty) != Some(WellKnownClass::String)
-            && arg_ty.as_str() != "Symbol"
-            && !matches!(arg, InferredType::Singleton { .. })
+            && WellKnownClass::from_str(arg_class) != Some(WellKnownClass::String)
+            && arg_class != "Symbol"
         {
             let diag = Self::concat_mismatch_diag(&arg_display, is_generic, span, arg_origin);
             self.diagnostics.push(diag);
@@ -1598,7 +1661,7 @@ impl TypeChecker {
 
         // Comparison operators require an argument of the receiver's kind
         if let Some(expected) =
-            comparison_expectation.filter(|e| is_comparison && !e.accepts(arg_ty, hierarchy))
+            comparison_expectation.filter(|e| is_comparison && !e.accepts(arg_class, hierarchy))
         {
             let expected_label = expected.label();
             let mut diag = if is_generic {
@@ -1617,7 +1680,7 @@ impl TypeChecker {
                 )
             };
             diag = diag.with_category(DiagnosticCategory::Type).with_hint(
-                if is_numeric(receiver_ty) {
+                if is_numeric(receiver_class) {
                     missing_hook_hint("Comparison")
                 } else {
                     "Comparison operators require compatible types".to_string()
@@ -1665,24 +1728,25 @@ impl TypeChecker {
         )
     }
 
-    /// Checks the hook parameter against the receiver when `arg_ty` declares
+    /// Checks the hook parameter against the receiver when `arg_class` declares
     /// the reflected hook for `operator`. `false` when there is no hook.
     fn check_reflected_hook(
         &mut self,
-        receiver_ty: &EcoString,
+        receiver_class: &str,
         operator: &str,
-        arg_ty: &EcoString,
+        arg_class: &str,
         span: Span,
         hierarchy: &ClassHierarchy,
     ) -> bool {
-        let Some(hook) = Self::reflected_hook(hierarchy, receiver_ty, operator, arg_ty) else {
+        let Some(hook) = Self::reflected_hook(hierarchy, receiver_class, operator, arg_class)
+        else {
             return false;
         };
         let selector = hook.selector.clone();
         self.check_argument_types(
-            arg_ty,
+            &EcoString::from(arg_class),
             &selector,
-            &[InferredType::known(receiver_ty.clone())],
+            &[InferredType::known(receiver_class)],
             span,
             hierarchy,
             false,
@@ -1695,19 +1759,19 @@ impl TypeChecker {
 
     /// The reflected hook (ADR 0116) a number-on-the-left binary send falls
     /// back to: the `<name>FromNumber:` method declared on the argument's
-    /// class when `receiver_ty` is numeric, `arg_ty` is a known non-numeric
+    /// class when `receiver_class` is numeric, `arg_class` is a known non-numeric
     /// class and `operator` is one of the eight reflected operators.
     pub(in super::super) fn reflected_hook<'h>(
         hierarchy: &'h ClassHierarchy,
-        receiver_ty: &str,
+        receiver_class: &str,
         operator: &str,
-        arg_ty: &str,
+        arg_class: &str,
     ) -> Option<&'h crate::semantic_analysis::class_hierarchy::MethodInfo> {
         let reflected = reflected_operator(operator)?;
-        if !hierarchy.is_numeric_type(receiver_ty) || hierarchy.is_numeric_type(arg_ty) {
+        if !hierarchy.is_numeric_type(receiver_class) || hierarchy.is_numeric_type(arg_class) {
             return None;
         }
-        hierarchy.find_method(arg_ty, reflected.selector)
+        hierarchy.find_method(arg_class, reflected.selector)
     }
 
     /// Warn when an `Exception`-typed expression is compared for equality
@@ -1807,16 +1871,16 @@ impl TypeChecker {
     /// (the generic argument check applies instead). `Character` is checked
     /// before the numeric case because it inherits from `Integer`.
     fn comparison_arg_expectation(
-        receiver_ty: &str,
+        receiver_class: &str,
         hierarchy: &ClassHierarchy,
     ) -> Option<ComparisonArgKind> {
-        if receiver_ty == "Character" {
+        if receiver_class == "Character" {
             Some(ComparisonArgKind::Character)
-        } else if hierarchy.is_numeric_type(receiver_ty) {
+        } else if hierarchy.is_numeric_type(receiver_class) {
             Some(ComparisonArgKind::Numeric)
-        } else if WellKnownClass::from_str(receiver_ty) == Some(WellKnownClass::String) {
+        } else if WellKnownClass::from_str(receiver_class) == Some(WellKnownClass::String) {
             Some(ComparisonArgKind::String)
-        } else if receiver_ty == "Symbol" || is_symbol_singleton_name(receiver_ty) {
+        } else if receiver_class == "Symbol" {
             Some(ComparisonArgKind::Symbol)
         } else {
             None
@@ -1842,12 +1906,12 @@ impl ComparisonArgKind {
         }
     }
 
-    fn accepts(self, arg_ty: &str, hierarchy: &ClassHierarchy) -> bool {
+    fn accepts(self, arg_class: &str, hierarchy: &ClassHierarchy) -> bool {
         match self {
-            Self::Numeric => hierarchy.is_numeric_type(arg_ty),
-            Self::Character => arg_ty == "Character",
-            Self::String => WellKnownClass::from_str(arg_ty) == Some(WellKnownClass::String),
-            Self::Symbol => arg_ty == "Symbol" || is_symbol_singleton_name(arg_ty),
+            Self::Numeric => hierarchy.is_numeric_type(arg_class),
+            Self::Character => arg_class == "Character",
+            Self::String => WellKnownClass::from_str(arg_class) == Some(WellKnownClass::String),
+            Self::Symbol => arg_class == "Symbol",
         }
     }
 }

@@ -9,10 +9,7 @@ TestCase subclass: JobTest
   testJobSquares => self assert: (Job id: 1 n: 7) square equals: 49
 
   testJobResultKeepsFields =>
-    r := JobResult
-      jobId: 3
-      value: 9
-      node: #'w@localhost'
+    r := JobResult jobId: 3 value: 9 node: #'w@localhost'
     self assert: r jobId equals: 3
     self assert: r value equals: 9
     self assert: r node equals: #'w@localhost'
@@ -32,11 +29,7 @@ TestCase subclass: JobTest
 
   testLedgerCollects =>
     l := Ledger spawn
-    l
-      add: (JobResult
-        jobId: 1
-        value: 1
-        node: #n)
+    l add: (JobResult jobId: 1 value: 1 node: #n)
     self assert: l size equals: 1
 
   testFarmRetriesNothingWhenAllWorkersAreLocalAndHealthy =>

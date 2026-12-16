@@ -9,11 +9,10 @@ ClosureCellSuperBase subclass: ClosureCellSuperChild
 
   whileLoop =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        super bump
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      super bump
+      i := i + 1
+    ]
     self.n
 
   toDoLoop =>

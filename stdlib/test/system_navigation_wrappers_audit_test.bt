@@ -1,0 +1,26 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6300: the `XrefIndex` and `MethodSourceScan` wrappers are classes like any
+// other, so `SelectorAudit unusedSelectors` walks them. Every one of their
+// class-side methods is sent from `SystemNavigation` or `SelectorAudit`, so none
+// may be reported as an unused candidate. The sent set comes from the xref index
+// (`beamtalk_xref:allSentSelectors/0`), which does not depend on the compiler port.
+
+TestCase subclass: SystemNavigationWrappersAuditTest
+
+  testWrappersAreLoadedClasses =>
+    self assert: (Beamtalk classNamed: #XrefIndex) notNil
+    self assert: (Beamtalk classNamed: #MethodSourceScan) notNil
+    self assert: (SystemNavigation allClasses includes: XrefIndex)
+    self assert: (SystemNavigation allClasses includes: MethodSourceScan)
+
+  testUnusedSelectorsDoesNotReportWrapperMethods =>
+    unused := SelectorAudit unusedSelectors
+    reported := unused select: [:r |
+      cls := r at: #class
+      (cls == XrefIndex) or: [
+        (cls == XrefIndex class) or: [(cls == MethodSourceScan) or: [cls == MethodSourceScan class]]
+      ]
+    ]
+    self assert: reported isEmpty

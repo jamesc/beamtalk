@@ -33,10 +33,7 @@ TestCase subclass: DeadAssignmentReceiverThreadingTest
 
   testValueValueValueReceiverThreads =>
     total := 0
-    [:a :b :c | total := total + a + b + c]
-      value: 1
-      value: 2
-      value: 3
+    [:a :b :c | total := total + a + b + c] value: 1 value: 2 value: 3
     self assert: total equals: 6
 
   // ── ensure: / on:do: try bodies ─────────────────────────────────────────

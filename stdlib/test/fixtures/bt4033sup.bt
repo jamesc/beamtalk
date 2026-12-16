@@ -7,7 +7,4 @@
 Supervisor subclass: Bt4033Sup
 
   childSpecs =>
-    #((Bt4033Opener supervisionSpec
-      withId: #o
-      withRestart: #transient
-      withArgs: #{#port => 1}))
+    #((Bt4033Opener supervisionSpec withId: #o withRestart: #transient withArgs: #{#port => 1}))

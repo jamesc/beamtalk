@@ -57,8 +57,7 @@ TestCase subclass: RuntimeDocTest
     DocTestHelper setDocForMethod: #greet to: "Say hello"
     self assert: (DocTestHelper docForMethod: #greet) equals: "Say hello"
 
-  testDocForMethodNilWhenNoDoc =>
-    self assert: (DocTestHelper docForMethod: #add:to:) equals: nil
+  testDocForMethodNilWhenNoDoc => self assert: (DocTestHelper docForMethod: #add:to:) equals: nil
 
   testDocForMethodNilForNonExistent =>
     self assert: (DocTestHelper docForMethod: #nonExistent) equals: nil

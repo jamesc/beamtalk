@@ -6,11 +6,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 /// A class with `doc` (each line prefixed `/// `) on the class and on a
@@ -68,8 +64,6 @@ Object subclass: Foo
   run => 1
 "
     );
-    // `current` never reflows.
-    assert_eq!(current(&src), src);
 }
 
 #[test]

@@ -23,8 +23,7 @@ ProtoObject subclass: Object
   /// Object's class-side constructors (e.g. `Stream class from:`) use
   /// `self delegate`, where `self` is the class object; this sentinel makes
   /// those bodies typecheck and is the runtime safety net on a non-native class.
-  class sealed delegate -> Never =>
-    self error: "delegate called on a non-native Object"
+  class sealed delegate -> Never => self error: "delegate called on a non-native Object"
 
   /// Return the class of the receiver.
   ///
@@ -103,8 +102,7 @@ ProtoObject subclass: Object
   /// 42 ifNil: [0] ifNotNil: [:v | v + 1]    // => 43
   /// nil ifNil: [0] ifNotNil: [:v | v + 1]   // => 0
   /// ```
-  ifNil: _nilBlock :: Block ifNotNil: notNilBlock :: Block =>
-    notNilBlock value: self
+  ifNil: _nilBlock :: Block ifNotNil: notNilBlock :: Block => notNilBlock value: self
 
   /// If not nil, evaluate `notNilBlock` with self; otherwise evaluate `nilBlock`.
   ///
@@ -115,8 +113,7 @@ ProtoObject subclass: Object
   /// 42 ifNotNil: [:v | v + 1] ifNil: [0]    // => 43
   /// nil ifNotNil: [:v | v + 1] ifNil: [0]   // => 0
   /// ```
-  ifNotNil: notNilBlock :: Block ifNil: _nilBlock :: Block =>
-    notNilBlock value: self
+  ifNotNil: notNilBlock :: Block ifNil: _nilBlock :: Block => notNilBlock value: self
 
   // === Pipelines ===
 
@@ -175,14 +172,13 @@ ProtoObject subclass: Object
   /// #(3, 4) collect: #squared asBlock   // => #(9, 16)
   /// ```
   asBlock -> Block =>
-    (self respondsTo: #value:)
-      ifFalse: [
-        ^TypeError
-          signal: "Argument 1 of 'asBlock' on "
-            ++ self class printString
-            ++ " expects an object that understands 'value:', got "
-            ++ self class printString
-      ]
+    (self respondsTo: #value:) ifFalse: [
+      ^TypeError
+        signal: "Argument 1 of 'asBlock' on "
+          ++ self class printString
+          ++ " expects an object that understands 'value:', got "
+          ++ self class printString
+    ]
     [:x | self value: x]
 
   /// Raise the ADR 0160 `type_error` for `arg` as the `position`-th argument (named
@@ -198,7 +194,11 @@ ProtoObject subclass: Object
   /// argument on to another method's guarded parameter instead would name that
   /// method's selector. The collection factories (`withAll:`) declare `List(E)`,
   /// narrower than the contract, and do the same for `Collection`.
-  internal rejectArgument: arg selector: selector :: Symbol position: position :: Integer parameter: parameter :: Symbol expected: expected :: Symbol -> Never =>
+  internal rejectArgument: arg
+      selector: selector :: Symbol
+      position: position :: Integer
+      parameter: parameter :: Symbol
+      expected: expected :: Symbol -> Never =>
     (Erlang beamtalk_error)
       raise_arg_type: ((Erlang beamtalk_primitive) class_of: self)
       selector: selector
@@ -342,9 +342,10 @@ ProtoObject subclass: Object
   /// ```beamtalk
   /// 42 respondsTo: #abs    // => true
   /// ```
-  /// unchecked(selector): a predicate answers `false` for anything that is not a selector (`42 respondsTo: 42` is `false`), on the lowered call and on `perform:` alike (ADR 0160 decision 9).
-  sealed respondsTo: selector :: Symbol -> Boolean @unchecked(selector) =>
-    @intrinsic respondsTo
+  /// unchecked(selector): a predicate answers `false` for anything that is not a selector
+  /// (`42 respondsTo: 42` is `false`), on the lowered call and on `perform:` alike (ADR 0160
+  /// decision 9).
+  sealed respondsTo: selector :: Symbol -> Boolean @unchecked(selector) => @intrinsic respondsTo
 
   /// Return the names of fields.
   ///
@@ -373,8 +374,7 @@ ProtoObject subclass: Object
   /// ```beamtalk
   /// object fieldAt: #name put: "Alice"
   /// ```
-  sealed fieldAt: name :: Symbol put: value :: Object -> Object =>
-    @intrinsic fieldAtPut
+  sealed fieldAt: name :: Symbol put: value :: Object -> Object => @intrinsic fieldAtPut
 
   /// Test whether the receiver has the named field. Never raises — the
   /// non-raising counterpart to `fieldAt:`, in particular for a `late`
@@ -390,9 +390,9 @@ ProtoObject subclass: Object
   /// c hasField: #proc      // => true
   /// 42 hasField: #anything // => false — primitives have no fields
   /// ```
-  /// unchecked(name): a presence test that never raises, so a name that is not a Symbol is a field that is not there and answers `false` (ADR 0160 decision 9).
-  sealed hasField: name :: Symbol -> Boolean @unchecked(name) =>
-    @intrinsic hasField
+  /// unchecked(name): a presence test that never raises, so a name that is not a Symbol is a field
+  /// that is not there and answers `false` (ADR 0160 decision 9).
+  sealed hasField: name :: Symbol -> Boolean @unchecked(name) => @intrinsic hasField
 
   /// Return a `late` field to the unassigned state (ADR 0124), so it can be
   /// assigned again (e.g. re-acquiring a resource). Joins `fieldAt:`/
@@ -503,7 +503,9 @@ ProtoObject subclass: Object
   /// Integer isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower
   /// Integer isKindOf: Class     // => true  // Integer class inherits from Class
   /// ```
-  /// unchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR 0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false` (decision 9).
+  /// unchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR
+  /// 0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false`
+  /// (decision 9).
   isKindOf: aClass :: Behaviour -> Boolean @unchecked(aClass) =>
     // `self class includesBehaviour: aClass`, answered from the class table
     // in the caller rather than by messaging class processes (BT-4065).
@@ -539,5 +541,4 @@ ProtoObject subclass: Object
   /// ```beamtalk
   /// 42 delegate   // => ERROR: delegate called on a non-native Object
   /// ```
-  sealed delegate -> Never =>
-    self error: "delegate called on a non-native Object"
+  sealed delegate -> Never => self error: "delegate called on a non-native Object"

@@ -18,9 +18,7 @@ TestCase subclass: CustomExceptionsTest
     self assert: result equals: "MyCustomError"
 
   testSignalPreservesMessage =>
-    result := [
-      MyCustomError signal: "custom message"
-    ] on: Exception do: [:e | e message]
+    result := [MyCustomError signal: "custom message"] on: Exception do: [:e | e message]
     self assert: result equals: "custom message"
 
   testSignalPreservesKind =>
@@ -29,37 +27,31 @@ TestCase subclass: CustomExceptionsTest
 
   testCatchByExactClass =>
     // on: MyCustomError do: catches MyCustomError
-    result := [
-      MyCustomError signal: "caught"
-    ] on: MyCustomError do: [:e | e message]
+    result := [MyCustomError signal: "caught"] on: MyCustomError do: [:e | e message]
     self assert: result equals: "caught"
 
   testCatchByParentClass =>
     // on: Error do: catches MyCustomError (Error is superclass)
-    result := [
-      MyCustomError signal: "err"
-    ] on: Error do: [:e | "caught by Error"]
+    result := [MyCustomError signal: "err"] on: Error do: [:e | "caught by Error"]
     self assert: result equals: "caught by Error"
 
   testCatchByRootException =>
     // on: Exception do: catches MyCustomError (Exception is root)
-    result := [
-      MyCustomError signal: "exc"
-    ] on: Exception do: [:e | "caught by Exception"]
+    result := [MyCustomError signal: "exc"] on: Exception do: [:e | "caught by Exception"]
     self assert: result equals: "caught by Exception"
 
   testNonMatchingClassTypeError =>
     // on: TypeError do: does NOT catch MyCustomError
-    result := [
-      [MyCustomError signal: "no"] on: TypeError do: [:e | "wrong"]
-    ] on: Exception do: [:e | "correct"]
+    result := [[MyCustomError signal: "no"] on: TypeError do: [:e | "wrong"]]
+      on: Exception
+      do: [:e | "correct"]
     self assert: result equals: "correct"
 
   testNonMatchingClassRuntimeError =>
     // on: RuntimeError do: does NOT catch MyCustomError
-    result := [
-      [MyCustomError signal: "no"] on: RuntimeError do: [:e | "wrong"]
-    ] on: Exception do: [:e | "correct"]
+    result := [[MyCustomError signal: "no"] on: RuntimeError do: [:e | "wrong"]]
+      on: Exception
+      do: [:e | "correct"]
     self assert: result equals: "correct"
 
   testBuiltInDoesNotUnderstandStillWorks =>
@@ -75,9 +67,7 @@ TestCase subclass: CustomExceptionsTest
 
   testReSignalingCaughtCustomException =>
     // Re-signaling a caught custom exception preserves its class
-    result := [
-      [
-        MyCustomError signal: "re-test"
-      ] on: MyCustomError do: [:e | e signal: "forwarded"]
-    ] on: MyCustomError do: [:e | e message]
+    result := [[MyCustomError signal: "re-test"] on: MyCustomError do: [:e | e signal: "forwarded"]]
+      on: MyCustomError
+      do: [:e | e message]
     self assert: result equals: "forwarded"

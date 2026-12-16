@@ -12,17 +12,17 @@
 //!
 //! The rule is the reference of the BT-6064 differential
 //! (`tests/bt6064_compat_differential.rs`) promoted, with the owner's
-//! decisions D1–D10 (ADR 0161 § Decision 5) applied. Every production check
-//! asks it (steps 4a–4h); the string rules (`is_type_compatible`,
-//! `is_assignable_to`, …) have no production caller and stay `#[cfg(test)]` as
-//! the reference side of the snapshot test `bt6313_assignable_snapshot`, which
-//! pins how the two still differ, until step 5 deletes them.
+//! decisions D1–D12 (ADR 0161 § Decision 5) applied. Every production check
+//! asks it (steps 4a–4h); the string rules it replaced (`is_type_compatible`,
+//! `is_assignable_to`, …) were deleted in step 5 (BT-6319), and
+//! `bt6313_assignable_snapshot` pins this rule against the independent
+//! reference oracle.
 //!
 //! # Modes
 //!
-//! [`Mode::Lenient`] is the argument / return rule (`is_type_compatible`): a
+//! [`Mode::Lenient`] is the argument / return rule (the old `is_type_compatible`): a
 //! class the hierarchy does not know is waved through. [`Mode::Strict`] is the
-//! slot rule (`is_assignable_to`): there is no unknown-class escape.
+//! slot rule (the old `is_assignable_to`): there is no unknown-class escape.
 //!
 //! # What is judged where
 //!
@@ -46,8 +46,11 @@
 //! | D6 | a union inside a type argument: every member must fit |
 //! | D7 | a union actual: every member must fit, in both modes |
 //! | D8 | a union expected is judged in the caller's mode, member by member |
-//! | D9 | the `Class` shortcut is kept (lenient only) until class literals infer `Meta` (step 4j) |
+//! | D9 | the `Class` shortcut is gone (step 4j): a class literal infers `Meta`, an instance is not a `Class` |
 //! | D10 | `Never` as actual is assignable in both modes; `Dynamic` is assignable to and from everything, `Never` included |
+//! | D11 | lenient only: a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype parameter asks for (BT-6355) |
+//! | D12 | a union in an expected type-argument slot is gradual for an extracted FFI spec ([`erase_union_type_args`]) and wherever a shape is compared with a typed `Dictionary` (exactly `Dictionary`, not a subclass); only top-level slots, the other slots and nested unions are still judged (BT-6355) |
+//! | D13 | at a call's argument check only, a `Symbol` type-argument slot is accepted where the expected slot is a symbol literal or a union of them (`List(Symbol)` for `List(#a \| #b)`), as a bare `Symbol` is for such a parameter; a declared return, a local and a shape slot judge the slots as written ([`widen_symbol_literal_slots`], BT-6350, scoped BT-6320) |
 //!
 //! **DDD Context:** Semantic Analysis
 
@@ -113,9 +116,9 @@ impl<'a> Judge<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     /// Argument and return rule: a class unknown to the hierarchy is
-    /// compatible (`is_type_compatible`).
+    /// compatible.
     Lenient,
-    /// Slot rule: no unknown-class escape (`is_assignable_to`).
+    /// Slot rule: no unknown-class escape.
     Strict,
 }
 
@@ -202,9 +205,14 @@ pub(super) fn assignable_in(
         (TypeVar { .. }, _) | (_, TypeVar { .. }) => true,
         // An instance is never a class object (every other expected type is
         // settled above), unless it is gradual: in the lenient mode a class the
-        // hierarchy does not know.
+        // hierarchy does not know, or a class a class object may itself be an
+        // instance of (`Object`, `Behaviour`, `Class`: a value typed so can
+        // hold the `Transport class` a parameter asks for, BT-6355). `Integer`
+        // or any other class that is not above `Class` still cannot.
         (Known { class_name, .. }, Meta { .. } | ProtocolMeta { .. }) => {
-            mode.is_lenient() && !instance_class_known(Instance::Class(class_name), cx.hierarchy)
+            mode.is_lenient()
+                && (!instance_class_known(Instance::Class(class_name), cx.hierarchy)
+                    || cx.hierarchy.is_subclass_of("Class", class_name))
         }
         // A symbol singleton is a `Symbol`: below itself and `Symbol`'s
         // ancestors, below no other singleton, and nothing but it is below it.
@@ -277,12 +285,7 @@ fn known_in(
     if actual == expected {
         return arguments_assignable(actual, actual_args, expected_args, cx);
     }
-    // D9: any known class is an instance of `Class` while class literals still
-    // infer as their class name; goes with step 4j.
     let (actual, expected_class) = (Instance::Class(actual), Instance::Class(expected));
-    if expected == "Class" && instance_class_known(actual, hierarchy) && mode.is_lenient() {
-        return true;
-    }
     if !instance_class_known(actual, hierarchy) || !instance_class_known(expected_class, hierarchy)
     {
         return mode.is_lenient();
@@ -334,7 +337,7 @@ fn arguments_assignable(
         return true;
     }
     let last = actual_args.len() - 1;
-    // Arguments are always compared leniently, as `type_args_match` does.
+    // Arguments are always compared leniently, as `assignable` does.
     actual_args
         .iter()
         .zip(expected_args)
@@ -349,9 +352,9 @@ fn arguments_assignable(
 }
 
 /// `ty` judged by its class alone: a `Known` without its type arguments, any
-/// other type as it is. Argument and slot checks compare a bare value this way
-/// until BT-6349 decides whether its type arguments count (no D-row of ADR 0161
-/// approves comparing them), as the name-taking string rules did.
+/// other type as it is. A list literal argument (BT-4385, judged element by
+/// element) and the slot sites of `construction.rs` compare this way; a bare
+/// argument's type arguments are compared (BT-6350).
 pub(super) fn class_only(ty: &InferredType) -> InferredType {
     match ty {
         InferredType::Known { class_name, .. } => InferredType::known(class_name.clone()),
@@ -400,6 +403,121 @@ pub(super) fn argument_slot_assignable(
     assignable_in(actual, expected, cx, Mode::Lenient)
 }
 
+/// `expected` with each symbol-literal type argument (`#a`, `#a | #b`, a
+/// symbol-union alias) widened to `Symbol` where the matching type argument of
+/// an `actuals` member is exactly `Symbol` (D13). Only a call's argument check
+/// asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
+/// declared, as a bare `Symbol` is for a symbol-union parameter, while a
+/// declared return, a local or a shape slot judge the slots as written, and a
+/// slot that is itself a wrong literal (`List(#c)`) is still judged.
+pub(super) fn widen_symbol_literal_slots(
+    expected: &InferredType,
+    actuals: &[&InferredType],
+) -> InferredType {
+    fn is_symbol_literal_type(ty: &InferredType) -> bool {
+        match ty {
+            InferredType::Singleton { .. } => true,
+            InferredType::Union { members, .. } => members.iter().all(is_symbol_literal_type),
+            _ => false,
+        }
+    }
+    fn is_bare_symbol(ty: &InferredType) -> bool {
+        matches!(ty, InferredType::Known { class_name, type_args, .. }
+            if class_name == "Symbol" && type_args.is_empty())
+    }
+    fn widen(ty: &InferredType, actuals: &[&InferredType]) -> InferredType {
+        match ty {
+            InferredType::Known {
+                class_name,
+                type_args,
+                provenance,
+            } if !type_args.is_empty() => {
+                // The actuals of this class whose slots line up with ours.
+                let aligned: Vec<&[InferredType]> = actuals
+                    .iter()
+                    .filter_map(|actual| match actual {
+                        InferredType::Known {
+                            class_name: a,
+                            type_args: a_args,
+                            ..
+                        } if a == class_name && a_args.len() == type_args.len() => {
+                            Some(a_args.as_slice())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let args = type_args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, arg)| {
+                        let slot_actuals: Vec<&InferredType> =
+                            aligned.iter().map(|a| &a[i]).collect();
+                        if is_symbol_literal_type(arg) {
+                            if slot_actuals.iter().any(|a| is_bare_symbol(a)) {
+                                InferredType::known("Symbol")
+                            } else {
+                                arg.clone()
+                            }
+                        } else {
+                            widen(arg, &slot_actuals)
+                        }
+                    })
+                    .collect();
+                InferredType::Known {
+                    class_name: class_name.clone(),
+                    type_args: args,
+                    provenance: provenance.clone(),
+                }
+            }
+            InferredType::Union {
+                members,
+                provenance,
+            } => InferredType::Union {
+                members: members.iter().map(|m| widen(m, actuals)).collect(),
+                provenance: provenance.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    widen(expected, actuals)
+}
+
+/// `ty` with each union type argument replaced by `Dynamic`.
+///
+/// A union in an *expected* type-argument slot is not judged where the expected
+/// type is an extracted approximation (an FFI `-spec`'s `connect_option()`):
+/// that slot is gradual, as it was before ADR 0161. Every other slot
+/// (`List(Integer)`, the key of `Dictionary(Integer, A | B)`) is still
+/// compared. [`shape_assignability`](super::shape_assignability) leaves the same
+/// slot unjudged where a shape meets a typed `Dictionary`. BT-6355.
+pub(super) fn erase_union_type_args(ty: &InferredType) -> InferredType {
+    match ty {
+        InferredType::Known {
+            class_name,
+            type_args,
+            provenance,
+        } if type_args
+            .iter()
+            .any(|arg| matches!(arg, InferredType::Union { .. })) =>
+        {
+            InferredType::Known {
+                class_name: class_name.clone(),
+                type_args: type_args
+                    .iter()
+                    .map(|arg| match arg {
+                        InferredType::Union { .. } => {
+                            InferredType::Dynamic(super::DynamicReason::Unknown)
+                        }
+                        other => other.clone(),
+                    })
+                    .collect(),
+                provenance: provenance.clone(),
+            }
+        }
+        other => other.clone(),
+    }
+}
+
 /// A map shape (`#{#a => Integer}`, ADR 0147) on either side. `shape_assignable`'s
 /// rules, with the class-vs-class slot judged by [`known_in`] rather than by a
 /// string rule: shape to shape by key (`shape_to_shape_by`), shape to class by
@@ -440,9 +558,9 @@ fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &Judge<'_>) -> 
         (Shape { .. }, Known { class_name, .. }) => {
             // A protocol is judged by the conformance checks, not here.
             hierarchy.is_protocol_class(class_name)
-                || actual
-                    .dictionary_view()
-                    .is_some_and(|view| assignable_in(&view, expected, cx, Mode::Lenient))
+                || actual.dictionary_view().is_some_and(|view| {
+                    assignable_in(&view, &erase_union_type_args(expected), cx, Mode::Lenient)
+                })
         }
         (
             Known {
@@ -568,7 +686,7 @@ fn set_operator_arm(
 }
 
 /// A class object (`C class`, `P class`) flowing into `expected`
-/// (`metatype_assignable_to`, BT-4199). `expected` is neither a union (some
+/// (`metatype_assignable`, BT-4199). `expected` is neither a union (some
 /// member accepting it is the union arm) nor a set operator.
 ///
 /// - `X class` (class `X`): `C` is `X` or below it, judged strictly. A type
@@ -663,7 +781,7 @@ fn class_object_arm(
 }
 
 /// [`assignable`] in [`Mode::Strict`] with variance (ADR 0068 Phase 2f,
-/// `is_assignable_to_with_variance`): a covariant class (a sealed value
+/// `assignable_with_variance`): a covariant class (a sealed value
 /// class) compares its arguments covariantly, a protocol-typed argument by
 /// conformance; anything else is the strict rule.
 pub(super) fn assignable_with_variance(

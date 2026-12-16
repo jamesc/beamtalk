@@ -5,7 +5,4 @@
 
 Supervisor subclass: Bt4033NamedSup
 
-  childSpecs =>
-    #((Bt4033Opener supervisionSpec withName: #bt4033_opener withArgs: #{
-      #port => 1
-    }))
+  childSpecs => #((Bt4033Opener supervisionSpec withName: #bt4033_opener withArgs: #{#port => 1}))

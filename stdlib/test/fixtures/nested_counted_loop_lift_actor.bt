@@ -27,15 +27,7 @@ Actor subclass: NestedCountedLoopLiftActor
 
   byInBy =>
     t := 0
-    1
-      to: 4
-      by: 2
-      do: [:k |
-        1
-          to: 4
-          by: 2
-          do: [:x | t := t + x]
-      ]
+    1 to: 4 by: 2 do: [:k | 1 to: 4 by: 2 do: [:x | t := t + x]]
     t
 
   assignedInner =>
@@ -45,11 +37,10 @@ Actor subclass: NestedCountedLoopLiftActor
 
   outerAlsoWrites =>
     t := 0
-    2
-      timesRepeat: [
-        1 to: 2 do: [:x | t := t + x]
-        t := t + 10
-      ]
+    2 timesRepeat: [
+      1 to: 2 do: [:x | t := t + x]
+      t := t + 10
+    ]
     t
 
   threeLevels =>
@@ -60,20 +51,18 @@ Actor subclass: NestedCountedLoopLiftActor
   whileOuter =>
     t := 0
     j := 0
-    [j < 2]
-      whileTrue: [
-        j := j + 1
-        1 to: 2 do: [:x | t := t + x]
-      ]
+    [j < 2] whileTrue: [
+      j := j + 1
+      1 to: 2 do: [:x | t := t + x]
+    ]
     t
 
   withSelfSend =>
     t := 0
-    2
-      timesRepeat: [
-        self bump
-        1 to: 2 do: [:x | t := t + (self weigh: x)]
-      ]
+    2 timesRepeat: [
+      self bump
+      1 to: 2 do: [:x | t := t + (self weigh: x)]
+    ]
     #[t, self.total]
 
   withFieldWrite =>
@@ -107,22 +96,19 @@ Actor subclass: NestedCountedLoopLiftActor
 
   innerBlockWritesOuter =>
     t := 0
-    2
-      timesRepeat: [
-        1
-          to: 2
-          do: [:x |
-            t := [
-              t := t + x
-              t
-            ] value
-          ]
-      ]
+    2 timesRepeat: [
+      1
+        to: 2
+        do: [:x |
+          t := [
+            t := t + x
+            t
+          ] value
+        ]
+    ]
     t
 
   innerListOpConditionalWrite =>
     t := 0
-    2 timesRepeat: [
-      1 to: 2 do: [:x | #(1, 2) do: [:y | y > 1 ifTrue: [t := t + y]]]
-    ]
+    2 timesRepeat: [1 to: 2 do: [:x | #(1, 2) do: [:y | y > 1 ifTrue: [t := t + y]]]]
     t

@@ -115,10 +115,6 @@ pub struct ProtocolInfo {
     ///
     /// Empty for non-generic protocols.
     pub type_params: Vec<EcoString>,
-    /// Protocol bounds for each type parameter (ADR 0068 Phase 2d).
-    ///
-    /// Parallel to `type_params`. `None` = unbounded, `Some("Printable")` = bounded.
-    pub type_param_bounds: Vec<Option<EcoString>>,
     /// Required instance method signatures.
     pub methods: Vec<ProtocolMethodRequirement>,
     /// Required class method signatures.
@@ -178,11 +174,6 @@ impl ProtocolInfo {
                 .type_params
                 .iter()
                 .map(|tp| tp.name.name.clone())
-                .collect(),
-            type_param_bounds: def
-                .type_params
-                .iter()
-                .map(|tp| tp.bound.as_ref().map(|b| b.name.clone()))
                 .collect(),
             methods,
             class_methods,
@@ -1020,7 +1011,7 @@ impl ProtocolRegistry {
     ) -> Result<(), Vec<EcoString>> {
         // Generic conformance currently checks selector presence only.
         // Type-level signature matching (e.g., `do:` block param type) is
-        // deferred to Phase 2d (type parameter bounds).
+        // not done: conformance is by selector, not by signature.
         self.check_conformance(class_name, protocol_name, hierarchy)
     }
 
@@ -1121,7 +1112,7 @@ mod tests {
         let mut proto = make_protocol(name, methods);
         proto.type_params = type_params
             .into_iter()
-            .map(|tp| TypeParamDecl::unbounded(ident(tp)))
+            .map(|tp| TypeParamDecl::new(ident(tp)))
             .collect();
         proto
     }
@@ -1747,7 +1738,6 @@ Value subclass: Version
         let protocol = ProtocolInfo {
             name: "Tickable".into(),
             type_params: vec![],
-            type_param_bounds: vec![],
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -1774,7 +1764,6 @@ Value subclass: Version
         let stale = |name: &str| ProtocolInfo {
             name: name.into(),
             type_params: vec![],
-            type_param_bounds: vec![],
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -1805,7 +1794,6 @@ Value subclass: Version
         let protocol = ProtocolInfo {
             name: "Integer".into(),
             type_params: vec![],
-            type_param_bounds: vec![],
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -1895,7 +1883,6 @@ Value subclass: Version
         let protocol = ProtocolInfo {
             name: "Tickable".into(),
             type_params: vec![],
-            type_param_bounds: vec![],
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -1925,7 +1912,6 @@ Value subclass: Version
         let dep_printable = ProtocolInfo {
             name: "Printable".into(),
             type_params: vec![],
-            type_param_bounds: vec![],
             methods: vec![],
             class_methods: vec![],
             package: Some("dep".into()),

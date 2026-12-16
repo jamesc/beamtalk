@@ -24,14 +24,15 @@
 //! modified.
 
 use beamtalk_cli::env::Env;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::commands::build::collect_formattable_files_from_dir;
 use crate::commands::erlfmt;
 use crate::commands::util::write_atomic;
+use beamtalk_core::compilation::format_settings::read_line_length_for_root;
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
-use beamtalk_core::unparse::{FormatError, Layout, format_source_with_layout};
+use beamtalk_core::unparse::{FormatError, LineLength, format_source, with_line_length};
 use beamtalk_package::lint_pipeline::find_package_root;
 use camino::Utf8PathBuf;
 use miette::{IntoDiagnostic, Result};
@@ -114,6 +115,32 @@ fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
     })
 }
 
+/// The `[format] line-length` of the package `file` belongs to, the default
+/// outside any package (BT-6344). `cache` holds one answer per package root, so
+/// a directory of files reads its manifest once.
+///
+/// # Errors
+///
+/// An invalid `[format]` section stops the run: formatting to a width the
+/// project did not ask for would rewrite files wrongly.
+fn line_length_for(
+    file: &Utf8PathBuf,
+    cache: &mut HashMap<Option<Utf8PathBuf>, LineLength>,
+) -> Result<LineLength> {
+    let root = find_package_root(file);
+    if let Some(length) = cache.get(&root) {
+        return Ok(*length);
+    }
+    let length = match &root {
+        Some(root) => {
+            read_line_length_for_root(root.as_std_path()).map_err(|e| miette::miette!("{e}"))?
+        }
+        None => LineLength::default(),
+    };
+    cache.insert(root, length);
+    Ok(length)
+}
+
 /// Format (or check formatting of) the given paths.
 ///
 /// When `check_only` is `true` the command prints a unified diff for every
@@ -121,17 +148,8 @@ fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
 /// change or could not be verified (e.g. due to parse errors). When
 /// `check_only` is `false` the command writes formatted output back to each
 /// file that has changed; files with parse errors are skipped with a warning.
-#[cfg(test)]
 pub fn run_fmt(env: &Env, paths: &[String], check_only: bool) -> Result<()> {
-    run_fmt_layout(env, paths, check_only, Layout::Current)
-}
-
-/// [`run_fmt`] under an explicit formatter [`Layout`] (hidden `--layout`
-/// option; BT-6304, epic BT-6303).
-pub fn run_fmt_layout(env: &Env, paths: &[String], check_only: bool, layout: Layout) -> Result<()> {
-    run_fmt_with(env, paths, check_only, |source| {
-        format_source_with_layout(source, layout)
-    })
+    run_fmt_with(env, paths, check_only, format_source)
 }
 
 /// [`run_fmt`] with the `.bt` formatter supplied by the caller, so tests can
@@ -150,6 +168,7 @@ fn run_fmt_with(
     // comments, respelled literals or changed the program (BT-5183).
     let mut refused_files: Vec<Utf8PathBuf> = Vec::new();
     let mut erlfmt_error_files: Vec<Utf8PathBuf> = Vec::new();
+    let mut line_lengths: HashMap<Option<Utf8PathBuf>, LineLength> = HashMap::new();
 
     for file in &collected.bt_files {
         let original = std::fs::read_to_string(file.as_std_path())
@@ -176,7 +195,8 @@ fn run_fmt_with(
         // it (the unparser converts Error nodes to comments) — and any result
         // that fails its round-trip check (a formatter bug), so a lossy
         // rewrite never reaches the disk.
-        let formatted = match format(&original) {
+        let line_length = line_length_for(file, &mut line_lengths)?;
+        let formatted = match with_line_length(line_length, || format(&original)) {
             Ok(formatted) => formatted,
             Err(FormatError::ParseErrors) => {
                 eprintln!("warning: skipping '{file}' (has parse errors)");
@@ -612,6 +632,117 @@ mod tests {
         assert!(
             err_msg.contains("could not be checked"),
             "fmt-check must report parse error from .btscript file; got: {err_msg:?}"
+        );
+    }
+
+    // --- `[format] line-length` (BT-6344) ---
+
+    const WIDTH_CLASS: &str = concat!(
+        "Object subclass: Greeter\n\n",
+        "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n",
+    );
+
+    /// A package at `line_length` (none: no `[format]` section) holding
+    /// `WIDTH_CLASS`; returns the temp dir and the source file.
+    fn width_package(line_length: Option<&str>) -> (tempfile::TempDir, Utf8PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut manifest = String::from("[package]\nname = \"w\"\nversion = \"0.1.0\"\n");
+        if let Some(n) = line_length {
+            manifest = format!("{manifest}\n[format]\nline-length = {n}\n");
+        }
+        std::fs::write(dir.path().join("beamtalk.toml"), manifest).expect("manifest");
+        std::fs::create_dir(dir.path().join("src")).expect("src");
+        let file = dir.path().join("src").join("greeter.bt");
+        std::fs::write(&file, WIDTH_CLASS).expect("source");
+        (dir, Utf8PathBuf::from_path_buf(file).expect("utf8"))
+    }
+
+    fn fmt_package_file(line_length: Option<&str>) -> (String, Result<()>) {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let (_dir, file) = width_package(line_length);
+        let result = run_fmt(env, &[file.to_string()], false);
+        (
+            std::fs::read_to_string(file.as_std_path()).expect("read"),
+            result,
+        )
+    }
+
+    #[test]
+    fn fmt_uses_the_manifests_line_length_80() {
+        let (out, result) = fmt_package_file(Some("80"));
+        result.expect("fmt");
+        assert!(
+            out.contains("  short =>\n    self\n      say: \"hello\"\n"),
+            "{out}"
+        );
+        assert!(out.lines().all(|l| l.chars().count() <= 80), "{out}");
+    }
+
+    #[test]
+    fn fmt_uses_the_manifests_line_length_120() {
+        let (out, result) = fmt_package_file(Some("120"));
+        result.expect("fmt");
+        assert_eq!(
+            out, WIDTH_CLASS,
+            "an 86-column body fits at 120 and at the default"
+        );
+        let (wide, result) = {
+            let env = &beamtalk_cli::env::Env::from_process();
+            let (_dir, file) = width_package(Some("120"));
+            let long = WIDTH_CLASS.replace(
+                "andSuffix: \"x\"",
+                "andSuffix: \"x\" andMore: \"yy\" andEven: \"zz\"",
+            );
+            std::fs::write(file.as_std_path(), &long).expect("write");
+            let result = run_fmt(env, &[file.to_string()], false);
+            (
+                std::fs::read_to_string(file.as_std_path()).expect("read"),
+                result,
+            )
+        };
+        result.expect("fmt");
+        // 112+ columns: one line at 120, which the default width would break.
+        assert!(wide.contains("andMore: \"yy\" andEven: \"zz\"\n"), "{wide}");
+        assert!(!wide.contains("\n      andMore:"), "{wide}");
+    }
+
+    #[test]
+    fn fmt_without_a_format_section_uses_the_default() {
+        let (out, result) = fmt_package_file(None);
+        result.expect("fmt");
+        assert_eq!(out, WIDTH_CLASS);
+    }
+
+    #[test]
+    fn fmt_check_agrees_with_the_manifests_line_length() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        // Formatted for 80, the file is clean at 80 and dirty at the default.
+        let (dir, file) = width_package(Some("80"));
+        run_fmt(env, &[file.to_string()], false).expect("fmt");
+        run_fmt(env, &[file.to_string()], true).expect("clean at 80");
+        std::fs::write(
+            dir.path().join("beamtalk.toml"),
+            "[package]\nname = \"w\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("manifest");
+        let err = run_fmt(env, &[file.to_string()], true).expect_err("dirty at the default");
+        assert!(err.to_string().contains("would be reformatted"), "{err}");
+    }
+
+    #[test]
+    fn fmt_stops_on_an_invalid_line_length_and_leaves_the_file() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let (_dir, file) = width_package(Some("5"));
+        let err = run_fmt(env, &[file.to_string()], false).expect_err("must fail");
+        let text = err
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(text.contains("line-length 5 is out of range"), "{text}");
+        assert_eq!(
+            std::fs::read_to_string(file.as_std_path()).expect("read"),
+            WIDTH_CLASS
         );
     }
 }

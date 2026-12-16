@@ -13,8 +13,7 @@ Actor subclass: Bt3882LastAssignmentActor
 
   n => self.n
 
-  sealed opaqueInject: initial into: block =>
-    #(1, 2, 3) inject: initial into: block
+  sealed opaqueInject: initial into: block => #(1, 2, 3) inject: initial into: block
 
   // LocalAssignPure
   pure => _r := 5

@@ -246,6 +246,22 @@ pub enum SuperclassTypeArg {
     },
 }
 
+impl SuperclassTypeArg {
+    /// Classify a declared superclass type argument against the class's own
+    /// type parameters: a bare name of one of them forwards it (`ParamRef`),
+    /// anything else is fixed (`Concrete`). The one rule shared by the AST
+    /// builder and the BEAM-metadata decoder (BT-6368).
+    #[must_use]
+    pub fn from_declared(declared: DeclaredType, own_params: &[EcoString]) -> Self {
+        if let DeclaredType::Simple(name) = &declared
+            && let Some(param_index) = own_params.iter().position(|p| p == name)
+        {
+            return Self::ParamRef { param_index };
+        }
+        Self::Concrete { declared }
+    }
+}
+
 /// Information about a class in the hierarchy.
 ///
 /// **DDD Context:** Semantic Analysis — Value Object
@@ -442,12 +458,6 @@ pub struct ClassInfo {
     ///
     /// Empty for non-generic classes.
     pub type_params: Vec<EcoString>,
-    /// Protocol bounds for each type parameter (ADR 0068 Phase 2d).
-    ///
-    /// Parallel to `type_params`: `type_param_bounds[i]` is the bound for `type_params[i]`.
-    /// `None` means the parameter is unbounded (accepts any type).
-    /// `Some("Printable")` means the concrete type arg must conform to that protocol.
-    pub type_param_bounds: Vec<Option<EcoString>>,
     /// How this class's type params (or concrete types) map to the superclass's type params.
     ///
     /// Empty when the superclass is not generic or no type args are applied.
@@ -562,7 +572,6 @@ impl ClassInfo {
             methods: Vec::new(),
             class_methods: Vec::new(),
             type_params: Vec::new(),
-            type_param_bounds: Vec::new(),
             superclass_type_args: Vec::new(),
         }
     }
@@ -681,11 +690,6 @@ impl ClassInfo {
                 .iter()
                 .map(|tp| tp.name.name.clone())
                 .collect(),
-            type_param_bounds: class
-                .type_params
-                .iter()
-                .map(|tp| tp.bound.as_ref().map(|b| b.name.clone()))
-                .collect(),
             superclass_type_args: {
                 let own_params: Vec<EcoString> = class
                     .type_params
@@ -695,15 +699,7 @@ impl ClassInfo {
                 class
                     .superclass_type_args
                     .iter()
-                    .map(|ta| {
-                        let declared = DeclaredType::from(ta);
-                        if let DeclaredType::Simple(name) = &declared
-                            && let Some(idx) = own_params.iter().position(|p| p == name)
-                        {
-                            return SuperclassTypeArg::ParamRef { param_index: idx };
-                        }
-                        SuperclassTypeArg::Concrete { declared }
-                    })
+                    .map(|ta| SuperclassTypeArg::from_declared(DeclaredType::from(ta), &own_params))
                     .collect()
             },
         };

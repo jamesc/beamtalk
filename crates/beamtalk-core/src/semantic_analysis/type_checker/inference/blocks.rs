@@ -837,6 +837,68 @@ impl TypeChecker {
         }
     }
 
+    /// BT-6371: `dt` with every alias reachable through its `Simple` /
+    /// `Union` / `Generic` structure replaced by the alias's declared
+    /// right-hand side (following alias chains), so [`Self::find_block_arm`]
+    /// and the block-parameter push-down see the structured `Block(...)`
+    /// type. Records each alias it expands into `referenced_aliases`.
+    ///
+    /// A callee's type variable (`E`, `T`, `A`: a single capital that names no
+    /// class) is never looked up as an alias: the resolver substitutes type
+    /// parameters before it consults the alias table, so `type E = String` in
+    /// the caller must not retype `List(E)`'s block parameter. A union an
+    /// alias expands to inside a union is flattened, so `find_block_arm` sees
+    /// every member at the top level.
+    pub(in crate::semantic_analysis::type_checker) fn expand_declared_aliases(
+        &mut self,
+        dt: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+    ) -> DeclaredType {
+        self.expand_declared_aliases_bounded(dt, hierarchy, 16)
+    }
+
+    fn expand_declared_aliases_bounded(
+        &mut self,
+        dt: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        depth: u8,
+    ) -> DeclaredType {
+        if depth == 0 || self.alias_registry.is_none() {
+            return dt.clone();
+        }
+        match dt {
+            DeclaredType::Simple(name) => {
+                if type_resolver::names_type_var(name, Some(hierarchy)) {
+                    return dt.clone();
+                }
+                match self.alias_expansion(name) {
+                    Some(expanded) => {
+                        self.expand_declared_aliases_bounded(&expanded, hierarchy, depth - 1)
+                    }
+                    None => dt.clone(),
+                }
+            }
+            DeclaredType::Union(members) => {
+                let mut flat = Vec::with_capacity(members.len());
+                for member in members {
+                    match self.expand_declared_aliases_bounded(member, hierarchy, depth - 1) {
+                        DeclaredType::Union(inner) => flat.extend(inner),
+                        other => flat.push(other),
+                    }
+                }
+                DeclaredType::Union(flat)
+            }
+            DeclaredType::Generic { base, parameters } => DeclaredType::Generic {
+                base: base.clone(),
+                parameters: parameters
+                    .iter()
+                    .map(|p| self.expand_declared_aliases_bounded(p, hierarchy, depth - 1))
+                    .collect(),
+            },
+            _ => dt.clone(),
+        }
+    }
+
     /// Infer argument types, propagating block parameter types from the callee
     /// method's signature when the receiver type is known.
     ///
@@ -992,7 +1054,17 @@ impl TypeChecker {
 
         // Check if any param type is a Block(...) type, or a Union containing
         // one (e.g. `Block(A, B) | Handler | Router`).
-        let has_block_param = method.param_types.iter().any(|pt| {
+        // BT-6371: expand aliases first, so an aliased `Block(...)` (or one
+        // with aliased type arguments) pushes its parameter types down.
+        let param_types: Vec<Option<DeclaredType>> = method
+            .param_types
+            .iter()
+            .map(|pt| {
+                pt.as_ref()
+                    .map(|t| self.expand_declared_aliases(t, hierarchy))
+            })
+            .collect();
+        let has_block_param = param_types.iter().any(|pt| {
             pt.as_ref()
                 .is_some_and(|t| Self::find_block_arm(t).is_some())
         });
@@ -1032,8 +1104,7 @@ impl TypeChecker {
         // Phase 2: Re-infer block arguments with typed params
         for (i, arg) in arguments.iter().enumerate() {
             if let Expression::Block(block) = arg {
-                let block_arm = method
-                    .param_types
+                let block_arm = param_types
                     .get(i)
                     .and_then(|pt| pt.as_ref())
                     .and_then(Self::find_block_arm);
@@ -1253,12 +1324,15 @@ impl TypeChecker {
                 if !matches!(arg, Expression::Block(_)) {
                     continue;
                 }
-                let Some(type_params) = method
+                let Some(expanded) = method
                     .param_types
                     .get(i)
                     .and_then(|pt| pt.as_ref())
-                    .and_then(Self::find_block_arm)
+                    .map(|pt| self.expand_declared_aliases(pt, hierarchy))
                 else {
+                    continue;
+                };
+                let Some(type_params) = Self::find_block_arm(&expanded) else {
                     continue;
                 };
                 let block_param_types: Vec<InferredType> = if type_params.len() >= 2 {
@@ -1573,7 +1647,7 @@ impl TypeChecker {
         }
         let expected = type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
-            &mut self.referenced_aliases,
+            &self.referenced_aliases,
             Some(hierarchy),
         )
         .resolve_type_annotation(

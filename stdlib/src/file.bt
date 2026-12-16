@@ -42,7 +42,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Returns `Result ok: contents` on success, or `Result error: err` on failure.
   ///
   /// ## Examples
-  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
+  /// <!-- btskip: needs an existing file (`test.txt`, `image.png`); the value is illustrative -->
   /// ```beamtalk
   /// File readAll: "test.txt"  // => Result ok: "file contents..."
   /// ```
@@ -56,8 +56,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ```beamtalk
   /// File writeAll: "output.txt" contents: "hello"
   /// ```
-  class writeAll: path :: String contents: text :: String -> Result(Nil, Error) =>
-    self delegate
+  class writeAll: path :: String contents: text :: String -> Result(Nil, Error) => self delegate
 
   /// Read the entire contents of a file as raw binary (class method).
   ///
@@ -65,7 +64,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Unlike `readAll:`, this does not assume the contents are a UTF-8 string.
   ///
   /// ## Examples
-  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
+  /// <!-- btskip: needs an existing file (`test.txt`, `image.png`); the value is illustrative -->
   /// ```beamtalk
   /// File readBinary: "image.png"  // => Result ok: <<...>>
   /// ```
@@ -139,8 +138,7 @@ sealed typed Object subclass: File native: beamtalk_file
   ///   handle lines take: 10
   /// ]) unwrap
   /// ```
-  class open: path :: String do: block :: Block(FileHandle, R) -> Result(R, Error) =>
-    self delegate
+  class open: path :: String do: block :: Block(FileHandle, R) -> Result(R, Error) => self delegate
 
   /// Open a file in the given mode and return a FileHandle (class method).
   ///
@@ -173,8 +171,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// handle sync.
   /// handle close.
   /// ```
-  class open: path :: String mode: mode :: FileMode -> Result(FileHandle, Error) =>
-    self delegate
+  class open: path :: String mode: mode :: FileMode -> Result(FileHandle, Error) => self delegate
 
   /// Block-scoped handle in the given mode, closed however the block exits
   /// (class method).
@@ -197,7 +194,9 @@ sealed typed Object subclass: File native: beamtalk_file
   ///   handle sync
   /// ]) unwrap
   /// ```
-  class open: path :: String mode: mode :: FileMode do: block :: Block(FileHandle, R) -> Result(R, Error) =>
+  class open: path :: String
+      mode: mode :: FileMode
+      do: block :: Block(FileHandle, R) -> Result(R, Error) =>
     self delegate
 
   // === Metadata ===
@@ -208,7 +207,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// file does not exist.
   ///
   /// ## Examples
-  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
+  /// <!-- btskip: needs an existing file (`test.txt`, `image.png`); the value is illustrative -->
   /// ```beamtalk
   /// File lastModified: "test.txt"  // => Result ok: DateTime(2026-12-14T08:58:50Z)
   /// ```
@@ -262,8 +261,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ```beamtalk
   /// File listDirectory: "target"
   /// ```
-  class listDirectory: path :: String -> Result(List(String), Error) =>
-    self delegate
+  class listDirectory: path :: String -> Result(List(String), Error) => self delegate
 
   // === Deleting and renaming ===
 
@@ -295,8 +293,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ```beamtalk
   /// File rename: "old.txt" to: "new.txt"
   /// ```
-  class rename: from :: String to: to :: String -> Result(Nil, Error) =>
-    self delegate
+  class rename: from :: String to: to :: String -> Result(Nil, Error) => self delegate
 
   // === Paths and diagnostics ===
 

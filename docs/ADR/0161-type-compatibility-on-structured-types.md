@@ -1,7 +1,7 @@
 # ADR 0161: Decide Type Compatibility on a Structured Type, Not on Type-Name Strings
 
 ## Status
-Accepted (2026-12-15)
+Implemented (2026-12-16)
 
 ## Context
 
@@ -112,8 +112,9 @@ The inventory, the differential measurement and the migration plan are in
    | D9 `Class` shortcut | deleted once class literals infer `Meta` (own step, verified first) |
    | D10 `Dynamic`/`Never` | `Never` actual true in both modes; `Dynamic` → `Never` true (gradual) |
 
-   Override-parameter contravariance (both override checks use the covariant rule with (child, parent)) is a
-   separate issue and not changed here.
+   Override-parameter contravariance (both override checks used the covariant rule with (child, parent)) was a
+   separate issue, not changed here; BT-6320 made both override checks ask `assignable(parent, child)` for a
+   parameter (an override may widen a parameter, not narrow it; return types stay covariant).
 6. **The differential stays as the guard** until step 5: a non-ignored test snapshots its group counts over a fixed
    in-repo universe at step 2, re-baselined deliberately in each caller-migration PR, and becomes a
    reference-versus-oracle-table test once the string rules are gone.
@@ -271,18 +272,23 @@ comparing the string rules with a test-local reference to comparing them with th
 
 **Epic:** BT-6312
 **Issues:** BT-6313 (phase 1), BT-6314 (phase 2), BT-6315 (phase 3), BT-6316 (phase 4), BT-6317 (phase 5), BT-6318 (phase 6), BT-6319 (phase 7)
-**Related:** BT-6320 (override-parameter contravariance, not changed by this ADR)
-**Status:** In progress
+**Related:** BT-6320 (override-parameter contravariance, follow-up to this ADR)
+**Status:** Implemented (2026-12-16)
 
-| Phase | Spec steps | Issue | Status |
-|---|---|---|---|
-| 1. The rule, the boundary function, the shared class-order leaf, real arms for set operators, metatypes, protocols and shapes, and the non-ignored snapshot test | 2a, 2b | BT-6313 | In review |
-| 2. `InferredType::TypeVar` and `Singleton` variants; `Self` at the boundary (`SelfUnresolved`); structural alias expansion | 3a, 3b, 3c, 3f | BT-6314 | In review |
-| 3. `ProtocolMethodRequirement` stores `DeclaredType`; `DeclaredType::parse` reads `&` and `\` | 3d, 3e | BT-6315 | In progress |
-| 4 | | BT-6316 | Not started |
-| 5 | | BT-6317 | Not started |
-| 6 | | BT-6318 | Not started |
-| 7 | | BT-6319 | Not started |
+| Phase | Spec steps | Issue | PR | Status |
+|---|---|---|---|---|
+| 1. The rule, the boundary function, the shared class-order leaf, real arms for set operators, metatypes, protocols and shapes, and the non-ignored snapshot test | 2a, 2b | BT-6313 | #6555 | Done |
+| 2. `InferredType::TypeVar` and `Singleton` variants; `Self` at the boundary (`SelfUnresolved`); structural alias expansion | 3a, 3b, 3c, 3f | BT-6314 | #6579 | Done |
+| 3. `ProtocolMethodRequirement` stores `DeclaredType`; `DeclaredType::parse` reads `&` and `\` | 3d, 3e | BT-6315 | #6552 | Done |
+| 4. Lenient callers (arguments, returns, overrides, trait signatures, FFI) ask `assignable` | 4a-1 to 4a-4, 4g | BT-6316 | #6592 | Done |
+| 5. Strict callers (slots, assignments, class objects, variance, set operators) ask `assignable`; bounded type parameters removed | 4b to 4f, 4h | BT-6317, BT-6351 | #6602, #6608 | Done |
+| 6. Generic and singleton sites read the structure; the `Class` shortcut goes once class literals and class-method `self` infer `Meta` | 4i, 4j | BT-6318 | #6610 | Done |
+| 7. The string rules, their helpers and `rule_class_name` are deleted; the lint keeps them out; the snapshot is re-baselined to the reference-versus-oracle form. One behaviour change: a parameter typed with a *generic* protocol (`:: Pair(Integer)`) is now conformance-checked as its protocol (its selectors; the type argument has no effect on the check, as for any gradual protocol parameter), where the text path (`Pair(Integer)` names no protocol) never checked it; a test pins it and the ten-package build is unchanged | 5, 6 | BT-6319 | #6623 | Done |
+
+BT-6355 (#6613) was found after phase 4: four package repos stopped compiling, and the phase warning tables had not
+covered them. It added D11 (a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype
+parameter asks for, leniently) and D12 (a union in an expected type-argument slot is gradual for an extracted FFI
+spec, and where a shape meets a typed `Dictionary`), and `scripts/check-package-repos.sh`, which every later step ran.
 
 ## Migration Path
 

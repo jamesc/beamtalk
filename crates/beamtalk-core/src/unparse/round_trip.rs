@@ -21,7 +21,6 @@
 
 use std::fmt::Write as _;
 
-use super::layout::Layout;
 use crate::ast::Module;
 use crate::source_analysis::{Severity, TokenKind, Trivia, lex_with_eof, parse};
 
@@ -127,43 +126,75 @@ impl std::error::Error for FormatError {}
 
 /// Checks that `formatted` is a faithful rewrite of `source`, whose parse is
 /// `module`. See the module docs for what "faithful" means.
-#[cfg(test)]
 pub(super) fn verify_round_trip(
     source: &str,
     module: &Module,
     formatted: &str,
-) -> Result<(), FormatError> {
-    verify_round_trip_with(source, module, formatted, Layout::Current)
-}
-
-/// [`verify_round_trip`] for text printed under `layout`: the `next` layout
-/// may move the line breaks of a `///` paragraph (BT-6345), so its doc
-/// comments are compared word by word.
-pub(super) fn verify_round_trip_with(
-    source: &str,
-    module: &Module,
-    formatted: &str,
-    layout: Layout,
 ) -> Result<(), FormatError> {
     let (reparsed, diags) = parse(lex_with_eof(formatted));
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(FormatError::OutputDoesNotParse);
     }
 
-    // The `next` layout re-fills long `///` paragraphs (BT-6345), which moves
-    // line breaks: its doc comments are compared word by word.
-    let multiset = match layout {
-        Layout::Current => comment_multiset,
-        Layout::Next => comment_multiset_by_word,
-    };
-    let before = multiset(source);
-    let after = multiset(formatted);
+    // The formatter re-fills long `///` paragraphs (BT-6345), which moves
+    // line breaks: doc comments are compared word by word.
+    let before = comment_multiset_by_word(source);
+    let after = comment_multiset_by_word(formatted);
     if before != after {
         let (missing, lines) = locate_missing(source, multiset_difference(&before, &after));
         return Err(FormatError::CommentsChanged {
             missing,
             lines,
             added: multiset_difference(&after, &before),
+        });
+    }
+
+    // Re-filling only moves line breaks, so each doc-comment block must keep
+    // its words in order: a reflow that reordered words, or moved one into
+    // another block, would pass the multiset check above.
+    let doc_before = doc_comments_by_declaration(module);
+    let doc_after = doc_comments_by_declaration(&reparsed);
+    if doc_before != doc_after {
+        let at = doc_before
+            .iter()
+            .zip(&doc_after)
+            .position(|(b, a)| b != a)
+            .unwrap_or_else(|| doc_before.len().min(doc_after.len()));
+        return Err(FormatError::CommentsChanged {
+            missing: doc_before.get(at).cloned().into_iter().collect(),
+            lines: Vec::new(),
+            added: doc_after.get(at).cloned().into_iter().collect(),
+        });
+    }
+
+    let before = doc_word_blocks(source);
+    let after = doc_word_blocks(formatted);
+    if before != after {
+        let render = |blocks: &[Vec<String>], other: &[Vec<String>]| -> Vec<String> {
+            // The first block the other side lacks; failing that (the same
+            // blocks in different counts), the first block that differs.
+            let block = blocks.iter().find(|b| !other.contains(b)).or_else(|| {
+                blocks
+                    .iter()
+                    .zip(other)
+                    .find(|(b, o)| b != o)
+                    .map(|(b, _)| b)
+            });
+            block
+                .map(|b| {
+                    let words: Vec<&str> = b
+                        .iter()
+                        .filter_map(|w| w.strip_prefix("///").filter(|w| !w.is_empty()))
+                        .collect();
+                    words.join(" ")
+                })
+                .into_iter()
+                .collect()
+        };
+        return Err(FormatError::CommentsChanged {
+            missing: render(&before, &after),
+            lines: Vec::new(),
+            added: render(&after, &before),
         });
     }
 
@@ -216,6 +247,7 @@ fn first_difference(before: &str, after: &str) -> String {
 /// after `//`; the words themselves must
 /// survive. Line endings are stripped for the same reason (a CRLF file's
 /// comments carry a trailing `\r` in the trivia).
+#[cfg(test)]
 pub(crate) fn comment_multiset(source: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for token in lex_with_eof(source) {
@@ -252,6 +284,40 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
     out
 }
 
+/// The doc-comment blocks of `source`: each run of `///` lines that sits
+/// together in one trivia list, as its words (`///word`) in order with one
+/// `///` entry per blank doc line, the blocks sorted. A reflow keeps every
+/// block's word sequence exactly; the printer may legitimately move a whole
+/// block (a top-level statement is printed after the classes), so the blocks
+/// are compared as a set.
+pub(crate) fn doc_word_blocks(source: &str) -> Vec<Vec<String>> {
+    let mut blocks: Vec<Vec<String>> = Vec::new();
+    for token in lex_with_eof(source) {
+        for trivia_list in [token.leading_trivia(), token.trailing_trivia()] {
+            let mut block: Vec<String> = Vec::new();
+            for trivia in trivia_list {
+                match comment_trivia(trivia) {
+                    Some(("///", text)) => {
+                        let body = text.strip_prefix("///").unwrap_or(text);
+                        if body.trim().is_empty() {
+                            block.push("///".to_string());
+                        } else {
+                            block.extend(body.split_whitespace().map(|w| format!("///{w}")));
+                        }
+                    }
+                    Some(_) if !block.is_empty() => blocks.push(std::mem::take(&mut block)),
+                    Some(_) | None => {}
+                }
+            }
+            if !block.is_empty() {
+                blocks.push(block);
+            }
+        }
+    }
+    blocks.sort();
+    blocks
+}
+
 /// A comment trivia's marker and raw text; `None` for whitespace.
 fn comment_trivia(trivia: &Trivia) -> Option<(&'static str, &str)> {
     match trivia {
@@ -262,8 +328,9 @@ fn comment_trivia(trivia: &Trivia) -> Option<(&'static str, &str)> {
 }
 
 /// Every comment in `source` in source order, as the 1-based line it starts
-/// on and its [`normalise_comment`] form (the same form
-/// [`comment_multiset`] counts).
+/// on and its [`normalise_comment`] form. [`comment_multiset_by_word`] counts
+/// a `///` line as its words, so a missing `///` word has no entry here and
+/// [`locate_missing`] reports no line for it.
 ///
 /// The lexer's trivia carry no spans, so each comment is found by its text in
 /// the layout around its token: leading trivia lie between the previous
@@ -485,6 +552,77 @@ fn quoted_len(s: &str, quote: char) -> usize {
         }
     }
     s.len()
+}
+
+/// One entry per declaration that can carry a doc comment, in tree order: its
+/// `doc_comment` with each run of whitespace collapsed to one space (a run
+/// with two or more line breaks, a paragraph break, to `\u{b6}`), or an empty
+/// string when it has none. Reflow only moves line breaks, so this is equal
+/// before and after formatting exactly when each doc comment stayed on its
+/// declaration with its words in order; [`COMMENT_FIELDS`] drops the field
+/// from [`ast_fingerprint`], so this is the check that ties a doc to its
+/// declaration.
+pub(crate) fn doc_comments_by_declaration(module: &Module) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add =
+        |doc: &Option<String>| out.push(doc.as_deref().map(normalise_doc).unwrap_or_default());
+    for class in &module.classes {
+        add(&class.doc_comment);
+        class.state.iter().for_each(|d| add(&d.doc_comment));
+        class.methods.iter().for_each(|m| add(&m.doc_comment));
+        class.class_methods.iter().for_each(|m| add(&m.doc_comment));
+    }
+    for method in &module.method_definitions {
+        add(&method.method.doc_comment);
+    }
+    for protocol in &module.protocols {
+        add(&protocol.doc_comment);
+        protocol
+            .method_signatures
+            .iter()
+            .for_each(|m| add(&m.doc_comment));
+        protocol
+            .class_method_signatures
+            .iter()
+            .for_each(|m| add(&m.doc_comment));
+        protocol
+            .provided_methods
+            .iter()
+            .for_each(|m| add(&m.doc_comment));
+    }
+    for alias in &module.type_aliases {
+        add(&alias.doc_comment);
+    }
+    for native in &module.native_declarations {
+        add(&native.doc_comment);
+        native
+            .method_signatures
+            .iter()
+            .for_each(|m| add(&m.doc_comment));
+    }
+    out
+}
+
+/// `doc` with each whitespace run collapsed (see [`doc_comments_by_declaration`]).
+fn normalise_doc(doc: &str) -> String {
+    let mut out = String::with_capacity(doc.len());
+    let mut run = String::new();
+    for c in doc.chars() {
+        if c.is_whitespace() {
+            run.push(c);
+            continue;
+        }
+        if !run.is_empty() && !out.is_empty() {
+            out.push(if run.matches('\n').count() >= 2 {
+                '\u{b6}'
+            } else {
+                ' '
+            });
+        }
+        run.clear();
+        out.push(c);
+    }
+    out
 }
 
 /// The byte length of the `Debug` value at the start of `s`: up to the first

@@ -32,12 +32,15 @@ sealed typed Collection(E) subclass: Array(E)
   /// ```
   class withAll: list :: List(E) -> Array(E) => @primitive
 
+  // BT-6377: parameter List(E) narrows Object
+
   /// Create an Array from a list. Convenience alias for `withAll:`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// Array new: #(1, 2, 3)            // => #[1, 2, 3]
   /// ```
+  @expect type
   class new: elements :: List(E) -> Array(E) => self withAll: elements
 
   // === Accessing ===
@@ -174,8 +177,7 @@ sealed typed Collection(E) subclass: Array(E)
   /// #[10, 20, 30] indexOf: 20    // => 2
   /// #[10, 20, 30] indexOf: 99    // => nil
   /// ```
-  indexOf: item :: Object -> Integer | Nil =>
-    (Erlang beamtalk_array) indexOf: self item: item
+  indexOf: item :: Object -> Integer | Nil => (Erlang beamtalk_array) indexOf: self item: item
 
   /// Return a new Array of the first `n` elements. Total: answers fewer when
   /// the array is shorter. Raises `type_error` for a negative or non-Integer `n`.

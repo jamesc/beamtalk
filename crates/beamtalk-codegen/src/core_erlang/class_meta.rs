@@ -354,6 +354,17 @@ impl CoreErlangGenerator {
                 .collect::<Vec<_>>(),
         );
 
+        // BT-6368: emit the type arguments applied to the superclass
+        // (`Box(Small) subclass: B` -> `[Small]`) as `MetaTypeRepr`s, so a
+        // class hierarchy rebuilt from BEAM metadata keeps the mapping.
+        let superclass_type_args_doc = Self::meta_type_repr_list_doc(
+            &class
+                .superclass_type_args
+                .iter()
+                .map(|ta| Self::type_annotation_to_meta_repr(ta, &class.type_params))
+                .collect::<Vec<_>>(),
+        );
+
         // ADR 0127 §10a / BT-3593: emit this class's `uses:` protocol names
         // (declaration order) so `beamtalk_object_class:init/1` can populate
         // `beamtalk_protocol_registry`'s users index (`register_uses/2`) —
@@ -441,6 +452,8 @@ impl CoreErlangGenerator {
             visibility_doc,
             ",\n      'type_params' => ",
             type_params_doc,
+            ",\n      'superclass_type_args' => ",
+            superclass_type_args_doc,
             ",\n      'uses' => ",
             uses_doc,
             ",\n      'field_types' => ",

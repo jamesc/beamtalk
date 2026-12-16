@@ -25,20 +25,14 @@ TestCase subclass: CountedLoopsTcoTest
     // Integer to:by:do: over 100 000 values — verifies TCO and outer-variable
     // mutation threading (BT-2308).
     last := 0
-    1
-      to: 100000
-      by: 1
-      do: [:i | last := i]
+    1 to: 100000 by: 1 do: [:i | last := i]
     self assert: last equals: 100000
 
   testToByDoNegativeStep =>
     // Integer to:by:do: with negative step over 100 000 values — verifies TCO and
     // outer-variable mutation threading (BT-2308).
     last := 0
-    100000
-      to: 1
-      by: -1
-      do: [:i | last := i]
+    100000 to: 1 by: -1 do: [:i | last := i]
     self assert: last equals: 1
 
   // BT-5098: a zero step raises (it used to be a silent no-op); the body never runs.
@@ -48,19 +42,11 @@ TestCase subclass: CountedLoopsTcoTest
 
   zeroStepCount =>
     count := 0
-    1
-      to: 100000
-      by: 0
-      do: [:_ | count := count + 1]
+    1 to: 100000 by: 0 do: [:_ | count := count + 1]
     count
 
   // The count at the moment the zero-step error is raised (the body never ran).
   zeroStepCountAfterError =>
     count := 0
-    [
-      1
-        to: 100000
-        by: 0
-        do: [:_ | count := count + 1]
-    ] on: Exception do: [:e | nil]
+    [1 to: 100000 by: 0 do: [:_ | count := count + 1]] on: Exception do: [:e | nil]
     count

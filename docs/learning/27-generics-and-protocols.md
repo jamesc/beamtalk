@@ -207,15 +207,19 @@ sort: items :: Collection(Object) & Comparable => ...
 
 Protocols do not extend one another (`extending:` was removed, BT-5354); compose them with `&` as above.
 
-### Type parameter bounds
+### Type parameters take no bound
 
-Constrain type parameters to protocol conformance:
+A type parameter accepts any type. To require a protocol, annotate the
+parameter or method argument that needs it:
 
 ```
-Actor subclass: Logger(T :: Printable)
-  log: item :: T =>
-    Transcript show: item asString    // Guaranteed by Printable bound
+Actor subclass: Logger(T)
+  log: item :: Printable =>
+    Transcript show: item asString    // item is known to answer asString
 ```
+
+Writing a bound on the parameter itself (`Logger(T :: Printable)`) is a parse
+error.
 
 ## Union types
 
@@ -311,8 +315,8 @@ name :: String | Nil := lookup: key
 name isNil ifTrue: [^"default"]
 name size  // safe — narrowed to String
 
-// Type parameter bound
-Logger(T :: Printable) ...
+// Require a protocol on the value, not on the type parameter
+log: item :: Printable => ...
 ```
 
 - Generics use parentheses: `Result(T, E)`, not `Result<T, E>`

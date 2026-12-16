@@ -961,7 +961,7 @@ fn ffi_union_arg_singleton_symbol_members_compatible_with_symbol_param() {
     // `atom()`) must accept a call-site union of singleton symbols like
     // `#emergency | #alert | ...` (typed:: annotations on Beamtalk-side
     // wrapper methods, e.g. Beamtalk class>>logLevel:). Singletons are
-    // subtypes of Symbol (mirrors `is_type_compatible`'s `#foo` handling),
+    // subtypes of Symbol (mirrors `assignable`'s `#foo` handling),
     // so this must NOT warn.
     let sig = single_param_sig(InferredType::known("Symbol"));
     let hierarchy = ClassHierarchy::with_builtins();
@@ -996,7 +996,7 @@ fn ffi_scalar_singleton_symbol_arg_compatible_with_symbol_param() {
     // *lone* singleton too. A call like
     // `(Erlang beamtalk_collection) raiseEmpty: #Interval selector: #first`
     // against `-spec raiseEmpty(atom(), atom())` must not warn — the `Known`
-    // arm compares via `is_type_compatible`, not name equality, so `#first`
+    // arm compares via `assignable`, not name equality, so `#first`
     // must not warn where `#first | #last` doesn't either.
     let sig = single_param_sig(InferredType::known("Symbol"));
     let hierarchy = ClassHierarchy::with_builtins();
@@ -1017,7 +1017,7 @@ fn ffi_scalar_singleton_symbol_arg_compatible_with_symbol_param() {
 #[test]
 fn ffi_scalar_symbol_arg_against_singleton_param_still_warns() {
     // subtyping is one-directional. `Symbol` is *not* a subtype of the
-    // singleton `#first`, so widening the `Known` arm to `is_type_compatible`
+    // singleton `#first`, so widening the `Known` arm to `assignable`
     // must not make this direction pass too.
     let sig = single_param_sig(InferredType::singleton("first"));
     let hierarchy = ClassHierarchy::with_builtins();
@@ -1038,7 +1038,7 @@ fn ffi_scalar_symbol_arg_against_singleton_param_still_warns() {
 
 #[test]
 fn ffi_scalar_subclass_arg_compatible_with_superclass_param() {
-    // Intentional widening: `is_type_compatible` also admits a
+    // Intentional widening: `assignable` also admits a
     // subclass where an ancestor is declared. `Integer` against a `Number`
     // param is a genuine subtype relation, so name-equality comparison alone
     // would be a false positive here.

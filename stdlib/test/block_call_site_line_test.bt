@@ -29,9 +29,7 @@ TestCase subclass: BlockCallSiteLineTest
     self assert: (frame file endsWith: "block_call_site_line_test.bt")
 
   testValueColonSendFrameReportsItsLine =>
-    trace := [
-      self runBlock: [:x | x / 0] with: 1
-    ] on: Exception do: [:e | e stackTrace]
+    trace := [self runBlock: [:x | x / 0] with: 1] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #runBlock:with: in: trace
     self assert: frame line equals: 20
     self assert: (frame file endsWith: "block_call_site_line_test.bt")

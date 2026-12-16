@@ -88,7 +88,9 @@ TestCase subclass: ClassBuilderMetadataParityTest
       methodReturnTypes: #{#count => #Integer};
       register
     self.cls := Beamtalk classNamed: #BT2268RetType
-    result := (Erlang beamtalk_class_registry) get_method_return_type: #BT2268RetType selector: #count
+    result := (Erlang beamtalk_class_registry)
+      get_method_return_type: #BT2268RetType
+      selector: #count
     self assert: result ok
     self assert: result value equals: #Integer
 
@@ -101,7 +103,9 @@ TestCase subclass: ClassBuilderMetadataParityTest
       classMethodReturnTypes: #{#make => #BT2268ClassRetType};
       register
     self.cls := Beamtalk classNamed: #BT2268ClassRetType
-    result := (Erlang beamtalk_class_registry) get_class_method_return_type: #BT2268ClassRetType selector: #make
+    result := (Erlang beamtalk_class_registry)
+      get_class_method_return_type: #BT2268ClassRetType
+      selector: #make
     self assert: result ok
     self assert: result value equals: #BT2268ClassRetType
 

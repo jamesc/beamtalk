@@ -17,35 +17,31 @@ TestCase subclass: WritingFoldStreamReceiverTest
 
   writingCollect: s =>
     n := 0
-    s
-      collect: [:e |
-        n := n + 1
-        e
-      ]
+    s collect: [:e |
+      n := n + 1
+      e
+    ]
 
   writingSelect: s =>
     n := 0
-    s
-      select: [:e |
-        n := n + 1
-        e > 1
-      ]
+    s select: [:e |
+      n := n + 1
+      e > 1
+    ]
 
   writingReject: s =>
     n := 0
-    s
-      reject: [:e |
-        n := n + 1
-        e > 1
-      ]
+    s reject: [:e |
+      n := n + 1
+      e > 1
+    ]
 
   writingDetect: s =>
     n := 0
-    s
-      detect: [:e |
-        n := n + 1
-        e > 2
-      ]
+    s detect: [:e |
+      n := n + 1
+      e > 2
+    ]
 
   writingDetectIfNone: s =>
     n := 0
@@ -58,11 +54,10 @@ TestCase subclass: WritingFoldStreamReceiverTest
 
   writingAnySatisfy: s =>
     n := 0
-    s
-      anySatisfy: [:e |
-        n := n + 1
-        e > 2
-      ]
+    s anySatisfy: [:e |
+      n := n + 1
+      e > 2
+    ]
 
   // BT-5263: `inject:into:` consumes the whole stream to answer one value, on
   // the pure path as on the fold, so a writing block is allowed on a finite
@@ -100,44 +95,28 @@ TestCase subclass: WritingFoldStreamReceiverTest
     self assert: (self writingInject: (Stream on: (self infinite take: 4))) equals: 10
 
   testCollectOnInfiniteStreamRefuses =>
-    self should: [
-      self writingCollect: self infinite
-    ] raise: #stateful_block_dispatch
+    self should: [self writingCollect: self infinite] raise: #stateful_block_dispatch
 
   testSelectOnInfiniteStreamRefuses =>
-    self should: [
-      self writingSelect: self infinite
-    ] raise: #stateful_block_dispatch
+    self should: [self writingSelect: self infinite] raise: #stateful_block_dispatch
 
   testRejectOnInfiniteStreamRefuses =>
-    self should: [
-      self writingReject: self infinite
-    ] raise: #stateful_block_dispatch
+    self should: [self writingReject: self infinite] raise: #stateful_block_dispatch
 
   testDetectOnInfiniteStreamRefuses =>
-    self should: [
-      self writingDetect: self infinite
-    ] raise: #stateful_block_dispatch
+    self should: [self writingDetect: self infinite] raise: #stateful_block_dispatch
 
   testDetectIfNoneOnInfiniteStreamRefuses =>
-    self should: [
-      self writingDetectIfNone: self infinite
-    ] raise: #stateful_block_dispatch
+    self should: [self writingDetectIfNone: self infinite] raise: #stateful_block_dispatch
 
   testAnySatisfyOnInfiniteStreamRefuses =>
-    self should: [
-      self writingAnySatisfy: self infinite
-    ] raise: #stateful_block_dispatch
+    self should: [self writingAnySatisfy: self infinite] raise: #stateful_block_dispatch
 
   testCollectOnFiniteStreamRefuses =>
-    self should: [
-      self writingCollect: (Stream on: #(1, 2, 3))
-    ] raise: #stateful_block_dispatch
+    self should: [self writingCollect: (Stream on: #(1, 2, 3))] raise: #stateful_block_dispatch
 
   testSelectOnFiniteStreamRefuses =>
-    self should: [
-      self writingSelect: (Stream on: #(1, 2, 3))
-    ] raise: #stateful_block_dispatch
+    self should: [self writingSelect: (Stream on: #(1, 2, 3))] raise: #stateful_block_dispatch
 
   // The refused message names the selector and class.
   testRefusalNamesTheClass =>
@@ -147,8 +126,6 @@ TestCase subclass: WritingFoldStreamReceiverTest
     self assert: e selector equals: #select:
 
   // A Collection is still folded in place.
-  testListCollectStillFolds =>
-    self assert: (self writingCollect: #(1, 2, 3)) equals: #(1, 2, 3)
+  testListCollectStillFolds => self assert: (self writingCollect: #(1, 2, 3)) equals: #(1, 2, 3)
 
-  testListDetectStillFolds =>
-    self assert: (self writingDetect: #(1, 2, 3, 4)) equals: 3
+  testListDetectStillFolds => self assert: (self writingDetect: #(1, 2, 3, 4)) equals: 3

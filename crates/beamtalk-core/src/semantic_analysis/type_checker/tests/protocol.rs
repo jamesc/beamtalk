@@ -423,7 +423,7 @@ fn make_json_generate_module(arg_name: &str, arg_type: &str, receiver_span: Span
 ///
 /// Also asserts there is no *nominal* "expects Printable, got
 /// Dictionary" mismatch: `check_argument_types`'s nominal class-hierarchy
-/// walk (`is_type_compatible`) must defer to the structural conformance
+/// walk (`assignable`) must defer to the structural conformance
 /// check for protocol-typed params — once `register_protocol_classes` adds
 /// `Printable` as a synthetic class entry, the "unknown type → compatible"
 /// escape hatch no longer applies, and Dictionary's ordinary superclass

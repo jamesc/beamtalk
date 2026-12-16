@@ -30,9 +30,7 @@ TestCase subclass: DynamicSupervisorStartChildNameTest
 
   testStartChildWithNameStartsAndRegistersChild =>
     pool := (TestDynamicSupervisorCustom supervise) unwrap
-    child := (pool startChild: #{
-      #value => 42
-    } name: #dsStartChildNameTestA) unwrap
+    child := (pool startChild: #{#value => 42} name: #dsStartChildNameTestA) unwrap
     self assert: child getValue equals: 42
     // A name-based proxy and a direct pid reference are distinct identity
     // shapes even when they resolve to the same process (ADR 0079's

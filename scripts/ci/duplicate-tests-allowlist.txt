@@ -18,4 +18,4 @@ rust | 5b6e9d5fa681 | 2 | `programs()` is a different corpus in each file
 rust | dfc1ce8dc253 | 2 | `SRC` is a different source in each file
 bunit | ccf1285a1ed8 | 2 | the second test shows the setUpOnce fixture survives into another test of the class
 bunit | d76e943497c3 | 2 | `self.a` is SelfSendRawErrorActor in one class, the sealed SealedSelfSendErrorActor in the other
-bunit | fbee79a8a33b | 2 | `self.a` is SelfSendRawErrorActor in one class, the sealed SealedSelfSendErrorActor in the other
+bunit | 889ce27d3cbc | 2 | `self.a` is SelfSendRawErrorActor in one class, the sealed SealedSelfSendErrorActor in the other

@@ -33,8 +33,7 @@ TestCase subclass: ClassObjectDispatchTest
     self assert: Counter inspect kind equals: #value
     self assert: Counter printString equals: "Counter"
 
-  testClassObjectPerform =>
-    self assert: (Counter perform: #name) equals: #Counter
+  testClassObjectPerform => self assert: (Counter perform: #name) equals: #Counter
 
   // --- Primitive class objects also work ---
   testPrimitiveClassObjectReflection =>

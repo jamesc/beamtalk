@@ -30,8 +30,7 @@ TestCase subclass: CompiledMethodTest
     self assert: (Counter >> #getValue) argumentCount equals: 0
     self assert: (Counter >> #increment) argumentCount equals: 0
 
-  testSource =>
-    self assert: (Counter >> #getValue) source equals: "getValue => self.value"
+  testSource => self assert: (Counter >> #getValue) source equals: "getValue => self.value"
 
   testPrintString =>
     self assert: (Counter >> #getValue) printString equals: "CompiledMethod(getValue)"
@@ -41,8 +40,7 @@ TestCase subclass: CompiledMethodTest
     @expect dnu
     self should: [42 >> #foo] raise: #type_error
 
-  testAsString =>
-    self assert: (Counter >> #getValue) asString equals: "CompiledMethod(getValue)"
+  testAsString => self assert: (Counter >> #getValue) asString equals: "CompiledMethod(getValue)"
 
   // BT-2195: `>>` on a metaclass receiver looks up class-side methods.
   // `SystemNavigation class >> #allClasses` is a defined class-side selector,
@@ -56,11 +54,11 @@ TestCase subclass: CompiledMethodTest
 
   // BT-2195: Class-side source is preserved end-to-end and reachable via
   // `>>` + `source`. The method body of `SystemNavigation class >>
-  // #registeredClassesNamed:` contains the literal `beamtalk_interface`, so `source` must include
+  // #implementorsOf:` contains the literal `XrefIndex`, so `source` must include
   // it (used by SystemNavigation's source-text scanners).
   testMetaclassLookupSourceText =>
-    src := (SystemNavigation class >> #registeredClassesNamed:) source
-    self assert: (src includesSubstring: "beamtalk_interface")
+    src := (SystemNavigation class >> #implementorsOf:) source
+    self assert: (src includesSubstring: "XrefIndex")
 
   // BT-2195: Metaclass-side `>>` returns nil for an undefined selector,
   // mirroring the instance-side `Integer >> #nonExistent` contract.

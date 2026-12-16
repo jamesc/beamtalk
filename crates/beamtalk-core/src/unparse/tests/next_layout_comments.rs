@@ -6,11 +6,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 fn method(body: &str) -> String {
@@ -35,19 +31,6 @@ fn a_comment_after_a_block_opener_stays_on_its_line() {
     xs do: [  // plain open
       x foo
     ]
-"
-    );
-    // `current` moves it into the body, on its own line.
-    assert_eq!(
-        current(&src),
-        "Object subclass: Foo
-
-  run: xs =>
-    xs
-      do: [
-        // plain open
-        x foo
-      ]
 "
     );
 }
@@ -159,7 +142,6 @@ fn a_comment_after_an_element_of_a_commented_collection_has_two_spaces() {
     )
 "
     );
-    assert!(current(&src).contains("1, // one"), "{}", current(&src));
 }
 
 #[test]
@@ -185,11 +167,6 @@ fn a_blank_line_between_groups_of_state_declarations_is_kept() {
     let src =
         "Object subclass: Foo\n  state: a = 0\n  state: b = 1\n\n  state: c = 2\n  state: d = 3\n";
     assert_eq!(next(src), src);
-    // `current` squeezes the groups together.
-    assert_eq!(
-        current(src),
-        "Object subclass: Foo\n  state: a = 0\n  state: b = 1\n  state: c = 2\n  state: d = 3\n"
-    );
 }
 
 #[test]

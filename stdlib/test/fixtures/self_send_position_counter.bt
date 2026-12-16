@@ -73,27 +73,22 @@ Actor subclass: SelfSendPositionCounter
   // whileTrue: / whileFalse: / to:by:do: BODIES (condition itself is plain)
   whileTrueBodySelfSend =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        self bumpCount
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      self bumpCount
+      i := i + 1
+    ]
     self.count
 
   whileFalseBodySelfSend =>
     i := 0
-    [i >= 3]
-      whileFalse: [
-        self bumpCount
-        i := i + 1
-      ]
+    [i >= 3] whileFalse: [
+      self bumpCount
+      i := i + 1
+    ]
     self.count
 
   toByDoBodySelfSend =>
-    1
-      to: 5
-      by: 2
-      do: [:i | self bumpCount]
+    1 to: 5 by: 2 do: [:i | self bumpCount]
     self.count
 
   // ensure: block
@@ -116,15 +111,13 @@ Actor subclass: SelfSendPositionCounter
 
   rejectBlockSelfSend => self.items reject: [:x | (self bumpCount) > 0]
 
-  anySatisfyBlockSelfSend =>
-    self.items anySatisfy: [:x | (self bumpCount) > 100]
+  anySatisfyBlockSelfSend => self.items anySatisfy: [:x | (self bumpCount) > 100]
 
   // list-op RECEIVER (the list itself comes from a self-send)
   listOpReceiverSelfSend => (self bumpItems) size
 
   // inject:into: initial value
-  injectIntoInitialValueSelfSend =>
-    self.items inject: (self bumpCount) into: [:a :b | a + b]
+  injectIntoInitialValueSelfSend => self.items inject: (self bumpCount) into: [:a :b | a + b]
 
   // do:separatedBy:
   doSeparatedBySelfSend =>
@@ -230,13 +223,10 @@ Actor subclass: SelfSendPositionCounter
   // another conditional's branch body rather than at the method's own
   // top level.
   conditionalArgInsideBranchSelfSend: flag =>
-    flag ifTrue: [
-      self record: (flag ifTrue: [self bumpCount] ifFalse: [0])
-    ] ifFalse: [0]
+    flag ifTrue: [self record: (flag ifTrue: [self bumpCount] ifFalse: [0])] ifFalse: [0]
 
   // Runtime crash: invalid argument — ADR 0118 phase 4.
-  detectIfNoneSelfSend =>
-    self.items detect: [:x | x > 100] ifNone: [self bumpCount]
+  detectIfNoneSelfSend => self.items detect: [:x | x > 100] ifNone: [self bumpCount]
 
   // Silent drop, no warning — cascade on self (ADR 0118 phase 2).
   cascadeOnSelfSelfSend =>
@@ -249,8 +239,7 @@ Actor subclass: SelfSendPositionCounter
 
   // Silent drop, no warning — ifNil:ifNotNil: block argument (ADR 0118
   // phase 2).
-  ifNilIfNotNilBlockArgSelfSend: v =>
-    v ifNil: [0] ifNotNil: [:x | x + self bumpCount]
+  ifNilIfNotNilBlockArgSelfSend: v => v ifNil: [0] ifNotNil: [:x | x + self bumpCount]
 
   // BT-3420: self-send in the ifNil: (nil) block specifically, rather than
   // the ifNotNil: block above.
@@ -274,11 +263,10 @@ Actor subclass: SelfSendPositionCounter
   // the sorted order stays deterministic regardless of whether the
   // self-send's mutation threads.
   sortBlockSelfSend =>
-    #(30, 10)
-      sort: [:a :b |
-        self bumpCount
-        a < b
-      ]
+    #(30, 10) sort: [:a :b |
+      self bumpCount
+      a < b
+    ]
 
   // Silent drop, no warning — do: body, field-assignment RHS (ADR 0118
   // phase 2).

@@ -11,11 +11,12 @@ TestCase subclass: Bt3949LiteralArmTest
   vtFieldFoldMap: flag =>
     data := flag
       ifTrue: [
-        #{"xs" => (#(1, 2)
-            collect: [:s |
-              self.n := self.n + s
-              s
-            ])}
+        #{
+          "xs" => (#(1, 2) collect: [:s |
+            self.n := self.n + s
+            s
+          ])
+        }
       ]
       ifFalse: [#{"xs" => #()}]
     #[data at: "xs", self.n]
@@ -23,11 +24,13 @@ TestCase subclass: Bt3949LiteralArmTest
   vtFieldFoldArray: flag =>
     data := flag
       ifTrue: [
-        #[0, (#(1, 2)
-          collect: [:s |
+        #[
+          0,
+          (#(1, 2) collect: [:s |
             self.n := self.n + s
             s
-          ])]
+          ])
+        ]
       ]
       ifFalse: [#[0, #()]]
     #[data at: 2, self.n]
@@ -37,11 +40,10 @@ TestCase subclass: Bt3949LiteralArmTest
       ifTrue: [
         #{}
           at: "xs"
-          put: (#(1, 2)
-            collect: [:s |
-              self.n := self.n + s
-              s
-            ])
+          put: (#(1, 2) collect: [:s |
+            self.n := self.n + s
+            s
+          ])
       ]
       ifFalse: [#{"xs" => #()}]
     #[data at: "xs", self.n]
@@ -52,37 +54,65 @@ TestCase subclass: Bt3949LiteralArmTest
     self assert: r class equals: List
 
   testMapIf =>
-    rs := #[(Bt3949LiteralArmClass mapIf: true), ((Bt3949LiteralArmValue new) mapIf: true), ((Bt3949LiteralArmActor spawn) mapIf: true)]
+    rs := #[
+      (Bt3949LiteralArmClass mapIf: true),
+      ((Bt3949LiteralArmValue new) mapIf: true),
+      ((Bt3949LiteralArmActor spawn) mapIf: true)
+    ]
     self assert: rs equals: #[#(10, 20), #(10, 20), #(10, 20)]
     self assert: (rs collect: [:r | r class]) equals: #[List, List, List]
 
   testArrayIf =>
-    rs := #[(Bt3949LiteralArmClass arrayIf: true), ((Bt3949LiteralArmValue new) arrayIf: true), ((Bt3949LiteralArmActor spawn) arrayIf: true)]
+    rs := #[
+      (Bt3949LiteralArmClass arrayIf: true),
+      ((Bt3949LiteralArmValue new) arrayIf: true),
+      ((Bt3949LiteralArmActor spawn) arrayIf: true)
+    ]
     self assert: rs equals: #[#(10, 20), #(10, 20), #(10, 20)]
     self assert: (rs collect: [:r | r class]) equals: #[List, List, List]
 
   testKeywordIf =>
-    rs := #[(Bt3949LiteralArmClass keywordIf: true), ((Bt3949LiteralArmValue new) keywordIf: true), ((Bt3949LiteralArmActor spawn) keywordIf: true)]
+    rs := #[
+      (Bt3949LiteralArmClass keywordIf: true),
+      ((Bt3949LiteralArmValue new) keywordIf: true),
+      ((Bt3949LiteralArmActor spawn) keywordIf: true)
+    ]
     self assert: rs equals: #[#(10, 20), #(10, 20), #(10, 20)]
     self assert: (rs collect: [:r | r class]) equals: #[List, List, List]
 
   testMapIfFalse =>
-    rs := #[(Bt3949LiteralArmClass mapIfFalse: false), ((Bt3949LiteralArmValue new) mapIfFalse: false), ((Bt3949LiteralArmActor spawn) mapIfFalse: false)]
+    rs := #[
+      (Bt3949LiteralArmClass mapIfFalse: false),
+      ((Bt3949LiteralArmValue new) mapIfFalse: false),
+      ((Bt3949LiteralArmActor spawn) mapIfFalse: false)
+    ]
     self assert: rs equals: #[#(10, 20), #(10, 20), #(10, 20)]
     self assert: (rs collect: [:r | r class]) equals: #[List, List, List]
 
   testMapMatch =>
-    rs := #[(Bt3949LiteralArmClass mapMatch: 1), ((Bt3949LiteralArmValue new) mapMatch: 1), ((Bt3949LiteralArmActor spawn) mapMatch: 1)]
+    rs := #[
+      (Bt3949LiteralArmClass mapMatch: 1),
+      ((Bt3949LiteralArmValue new) mapMatch: 1),
+      ((Bt3949LiteralArmActor spawn) mapMatch: 1)
+    ]
     self assert: rs equals: #[#(10, 20), #(10, 20), #(10, 20)]
     self assert: (rs collect: [:r | r class]) equals: #[List, List, List]
 
   testArrayMatch =>
-    rs := #[(Bt3949LiteralArmClass arrayMatch: 1), ((Bt3949LiteralArmValue new) arrayMatch: 1), ((Bt3949LiteralArmActor spawn) arrayMatch: 1)]
+    rs := #[
+      (Bt3949LiteralArmClass arrayMatch: 1),
+      ((Bt3949LiteralArmValue new) arrayMatch: 1),
+      ((Bt3949LiteralArmActor spawn) arrayMatch: 1)
+    ]
     self assert: rs equals: #[#(10, 20), #(10, 20), #(10, 20)]
     self assert: (rs collect: [:r | r class]) equals: #[List, List, List]
 
   testKeywordMatch =>
-    rs := #[(Bt3949LiteralArmClass keywordMatch: 1), ((Bt3949LiteralArmValue new) keywordMatch: 1), ((Bt3949LiteralArmActor spawn) keywordMatch: 1)]
+    rs := #[
+      (Bt3949LiteralArmClass keywordMatch: 1),
+      ((Bt3949LiteralArmValue new) keywordMatch: 1),
+      ((Bt3949LiteralArmActor spawn) keywordMatch: 1)
+    ]
     self assert: rs equals: #[#(10, 20), #(10, 20), #(10, 20)]
     self assert: (rs collect: [:r | r class]) equals: #[List, List, List]
 

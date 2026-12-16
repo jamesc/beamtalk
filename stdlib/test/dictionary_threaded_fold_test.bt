@@ -12,41 +12,37 @@ TestCase subclass: DictionaryThreadedFoldTest
   // propagates: the same for a Dictionary as for a List.
   firstAbove: limit in: coll =>
     n := 0
-    coll
-      select: [:v |
-        n := n + 1
-        v > limit ifTrue: [^v]
-        true
-      ]
+    coll select: [:v |
+      n := n + 1
+      v > limit ifTrue: [^v]
+      true
+    ]
     -1
 
   rejectEarlyReturn: coll =>
     n := 0
-    coll
-      reject: [:v |
-        n := n + 1
-        v > 1 ifTrue: [^v]
-        false
-      ]
+    coll reject: [:v |
+      n := n + 1
+      v > 1 ifTrue: [^v]
+      false
+    ]
     -1
 
   collectEarlyReturn: coll =>
     n := 0
-    coll
-      collect: [:v |
-        n := n + 1
-        v > 1 ifTrue: [^v * 100]
-        v
-      ]
+    coll collect: [:v |
+      n := n + 1
+      v > 1 ifTrue: [^v * 100]
+      v
+    ]
     -1
 
   raiseInside: coll =>
     n := 0
-    coll
-      collect: [:v |
-        n := n + 1
-        self error: "boom"
-      ]
+    coll collect: [:v |
+      n := n + 1
+      self error: "boom"
+    ]
     n
 
   testNonLocalReturnFromSelect =>
@@ -66,120 +62,105 @@ TestCase subclass: DictionaryThreadedFoldTest
 
   testSelectConditionalWrite =>
     n := 0
-    r := #{#a => 1, #b => 2, #c => 3}
-      select: [:v |
-        v > 1 ifTrue: [n := n + 1]
-        v > 2
-      ]
+    r := #{#a => 1, #b => 2, #c => 3} select: [:v |
+      v > 1 ifTrue: [n := n + 1]
+      v > 2
+    ]
     self assert: r equals: #{#c => 3}
     self assert: n equals: 2
 
   testRejectConditionalWrite =>
     n := 0
-    r := #{#a => 1, #b => 2, #c => 3}
-      reject: [:v |
-        v > 1 ifTrue: [n := n + 1]
-        v > 2
-      ]
+    r := #{#a => 1, #b => 2, #c => 3} reject: [:v |
+      v > 1 ifTrue: [n := n + 1]
+      v > 2
+    ]
     self assert: r equals: #{#a => 1, #b => 2}
     self assert: n equals: 2
 
   testCollectConditionalWrite =>
     n := 0
-    r := #{#a => 1, #b => 2}
-      collect: [:v |
-        v > 1 ifTrue: [n := n + 1]
-        v
-      ]
+    r := #{#a => 1, #b => 2} collect: [:v |
+      v > 1 ifTrue: [n := n + 1]
+      v
+    ]
     self assert: r equals: #{#a => 1, #b => 2}
     self assert: n equals: 1
 
   testCollectResultsThatAreLists =>
     n := 0
-    r := #{#a => 1, #b => 2}
-      collect: [:v |
-        n := n + 1
-        #(v)
-      ]
+    r := #{#a => 1, #b => 2} collect: [:v |
+      n := n + 1
+      #(v)
+    ]
     self assert: r equals: #{#a => #(1), #b => #(2)}
 
   testCollectNilAndEmptyListResults =>
     n := 0
-    r := #{#a => 1}
-      collect: [:v |
-        n := n + 1
-        nil
-      ]
+    r := #{#a => 1} collect: [:v |
+      n := n + 1
+      nil
+    ]
     self assert: r equals: #{#a => nil}
 
   testNestedSelectInCollect =>
     n := 0
-    r := #{#x => #{#a => 1, #b => 2}, #y => #{#c => 3}}
-      collect: [:inner |
-        inner
-          select: [:v |
-            n := n + 1
-            v > 1
-          ]
+    r := #{#x => #{#a => 1, #b => 2}, #y => #{#c => 3}} collect: [:inner |
+      inner select: [:v |
+        n := n + 1
+        v > 1
       ]
+    ]
     self assert: r equals: #{#x => #{#b => 2}, #y => #{#c => 3}}
     self assert: n equals: 3
 
   testNestedDepthThree =>
     n := 0
-    r := #{#p => #{#q => #{#a => 1, #b => 2}}}
-      collect: [:l1 |
-        l1
-          collect: [:l2 |
-            l2
-              reject: [:v |
-                n := n + 1
-                v > 1
-              ]
-          ]
+    r := #{#p => #{#q => #{#a => 1, #b => 2}}} collect: [:l1 |
+      l1 collect: [:l2 |
+        l2 reject: [:v |
+          n := n + 1
+          v > 1
+        ]
       ]
+    ]
     self assert: r equals: #{#p => #{#q => #{#a => 1}}}
     self assert: n equals: 2
 
   testDictionaryInsideListFold =>
     n := 0
-    r := #(#{#a => 1}, #{#b => 2})
-      collect: [:d |
-        d
-          select: [:v |
-            n := n + 1
-            true
-          ]
+    r := #(#{#a => 1}, #{#b => 2}) collect: [:d |
+      d select: [:v |
+        n := n + 1
+        true
       ]
+    ]
     self assert: r equals: #(#{#a => 1}, #{#b => 2})
     self assert: n equals: 2
 
   testListReceiverStillAnswersList =>
     n := 0
-    r := #(1, 2, 3)
-      select: [:v |
-        n := n + 1
-        v > 1
-      ]
+    r := #(1, 2, 3) select: [:v |
+      n := n + 1
+      v > 1
+    ]
     self assert: r equals: #(2, 3)
     self assert: n equals: 3
 
   testFieldWriteInValueType =>
-    r := #{#a => 1, #b => 2}
-      collect: [:v |
-        self.m := self.m + v
-        v * 10
-      ]
+    r := #{#a => 1, #b => 2} collect: [:v |
+      self.m := self.m + v
+      v * 10
+    ]
     self assert: r equals: #{#a => 10, #b => 20}
     self assert: self.m equals: 3
 
   testSetReceiverUnchanged =>
     n := 0
-    r := (Set withAll: #(1, 2, 3))
-      select: [:v |
-        n := n + 1
-        v > 1
-      ]
+    r := (Set withAll: #(1, 2, 3)) select: [:v |
+      n := n + 1
+      v > 1
+    ]
     self assert: r class equals: Set
     self assert: n equals: 3
 

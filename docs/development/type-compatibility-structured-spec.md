@@ -1,9 +1,9 @@
 # Type compatibility on a structured type, not on type-name strings (BT-6064 spec)
 
-**Status:** owner decisions 1–12 made 2026-12-15 (all recommended answers accepted); ADR 0161 Accepted. Revised after the independent review of #6542. No behaviour change: this
-document, [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md) (Accepted), and one `#[ignore]`d test
+**Status:** implemented (ADR 0161, 2026-12-16). The string rules, the `#[ignore]`d differential and cost tests and the `COMPAT_HOOK` described below are deleted (BT-6319); the structured reference stays in `bt6064_compat_differential.rs` as the oracle for `bt6313_assignable_snapshot.rs`, and the reproduction commands below ran at `5802aa8`. Owner decisions 1–12 made 2026-12-15 (all recommended answers accepted). Revised after the independent review of #6542. As first written (at `5802aa8`) the spec changed no behaviour: it added this
+document, [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md), and one `#[ignore]`d test
 module (`crates/beamtalk-core/src/semantic_analysis/type_checker/tests/bt6064_compat_differential.rs`) plus a
-`cfg(test)`-only hook in `compat.rs` that is unset by default.
+`cfg(test)`-only hook in `compat.rs` that was unset by default.
 **Base:** `main` at `5802aa8`; line numbers below are at that commit.
 **Owner direction (2026-12-15):** *types are compared only as structured types.* The string rules are deleted at
 the end, never kept as a fallback, and every text source is parsed once at the boundary.
@@ -115,7 +115,7 @@ variant for each, or the rule would still be scanning a name.
 | **`Self`, `Self class`** | `resolve_declared_type_in` in `Declared` context yields `Dynamic(Unknown)` | **Gap 3.** The distinction "opaque, skip" (what `declared_type_is_opaque` does with `DeclaredType::SelfType`) is lost at the boundary. Step 3c: substitute the receiver before the boundary, or `DynamicReason::SelfUnresolved`. |
 | **Alias names** (`RestartStrategy`, `Timeout`) | `Known` of an unregistered class until `AliasRegistry` expands it | **Gap 4 (boundary).** Today a text→text pre-pass (`resolve_alias_structural`, 3 callers) re-parses; ADR 0108 needs every alias touched recorded in `referenced_aliases` for hot reload. Step 3f: structural expansion that returns the alias dependencies. |
 | Protocol-ness (`Printable`) | `Known` + `hierarchy.is_protocol_class` | None; a registry lookup, same as today. |
-| Protocol requirement types, protocol type-param bounds | **Text** (`ProtocolMethodRequirement`, `type_param_bounds: Vec<Option<EcoString>>`) | **Gap 5 (storage).** Step 3d stores `DeclaredType` (bounds as a protocol name resolved once). |
+| Protocol requirement types | **Text** (`ProtocolMethodRequirement`) | **Gap 5 (storage).** Step 3d stores `DeclaredType`. (Type-parameter bounds, once stored here as text, were removed from the language: BT-5347.) |
 | Variance (`is_covariant_class`) | Hierarchy lookup | None. |
 
 `DeclaredType` is the span-free, serialisable, *syntactic* sibling and is what `MethodInfo` stores. It does not
@@ -135,7 +135,6 @@ hands the rules text; that was wrong** (rows marked ✗).
 | Package interface / hierarchy artifacts (`ClassInfo` serde, `compiler-port/decode.rs`) | Structured for generics, unions, singletons (`term_to_declared_type`). A **bare atom** goes through `DeclaredType::parse` (`decode.rs:83`, and `state_types`, `decode.rs:168`). | Yes, if `DeclaredType::parse` can read everything an emitter writes. ✗ It cannot read `\` or `&`; step 3e. |
 | Source annotations (`TypeAnnotation`) | AST, then `DeclaredType::from(&TypeAnnotation)` (no text). `TypeAnnotation::type_name()` is a *rendering*; 49 non-test sites call it. | Yes. The render-then-reparse in `trait_expansion`/`overrides` disappears with step 4. |
 | ✗ **Protocol method requirements** (`protocol_registry.rs:49-51`: `return_type: Option<EcoString>`, `param_types: Vec<Option<EcoString>>`) | **Text rendered from the AST** (`ProtocolMethodRequirement::new` stores `TypeAnnotation::type_name`) and **re-parsed inside the checker**: `receiver.rs:1824` (`DeclaredType::parse(ret)`), `judged_return_type`, `is_return_type_refinement` callers. Because `type_name()` renders `A & B` / `A \ B` and `DeclaredType::parse` has no grammar for them, the checker also carries a patch: `protocol.rs:190-199` re-splits a rendered `A & B` with `intersection_parts`, and its comment names "BEAM metadata, protocol requirements" as the sources. | **Not yet.** Step 3d stores `DeclaredType` in `ProtocolMethodRequirement` (built with `DeclaredType::from(&TypeAnnotation)`), which removes the render/re-parse and the `intersection_parts` patch. |
-| ✗ **Protocol type-parameter bounds** (`protocol_registry.rs:122`, `type_param_bounds: Vec<Option<EcoString>>`) | A protocol *name* as text (`bound.name`), looked up by name in `check_type_param_bounds_in_module`. | Yes, trivially: store the resolved protocol reference (step 3d). |
 | Native (Erlang FFI) specs | `native_types.rs:90 map_type_name(&str)`: the **one true text source**, a string from a `.beam` spec reader, already converted into `InferredType` with `TypeStringContext::Extracted`. | Yes, already parsed once, at the registry. |
 | REPL variable types | `InferredType`. | n/a |
 | LSP (`hover_provider.rs`, `signature_text.rs`, `completion_provider.rs`) | **Output only**: `return_type.to_string()` for display. The LSP never feeds text *into* a compatibility rule. | n/a |
@@ -305,7 +304,7 @@ aliases are per-file (`alias_seeding_replay.rs`) and § 6 shows the parse is not
 | **3a** | `InferredType::TypeVar { name }` replaces `is_type_var_placeholder` (27 uses) and the `has_class` ambiguity. **Prerequisite of every step 4 PR.** | +~120 / −~50 | M | 2a |
 | **3b** | `InferredType::Singleton { name }` replaces the `#`-prefix convention in `class_name` (32 uses, plus `type_algebra`'s private `is_symbol_singleton`). Prerequisite of 4. | +~100 / −~80 | M | independent of 3a |
 | **3c** | `Self` at the boundary: substitute the receiver first, or `DynamicReason::SelfUnresolved` (Gap 3). | +~40 / −~20 | S | independent |
-| **3d** | `ProtocolMethodRequirement` stores `DeclaredType` (return, params) built with `DeclaredType::from(&TypeAnnotation)`; protocol type-param bounds stored resolved. Removes `receiver.rs:1824`'s `parse` and the `protocol.rs:190-199` `intersection_parts` patch. | +~60 / −~80 | M | independent |
+| **3d** | `ProtocolMethodRequirement` stores `DeclaredType` (return, params) built with `DeclaredType::from(&TypeAnnotation)`; type-parameter bounds are gone (BT-5347, nothing to store). Removes `receiver.rs:1824`'s `parse` and the `protocol.rs:190-199` `intersection_parts` patch. | +~60 / −~80 | M | independent |
 | **3e** | `DeclaredType::parse` learns `&` and `\` (precedence as in the parser), with a round-trip property test `parse(to_string(t)) == t` over generated types; or proof that no remaining producer emits them (ETF bare atoms from `class_meta.rs`). Only then does an unreadable text become a boundary error. | +~120 / −0 | M | 3d (shrinks the producers) |
 | **3f** | Structural alias expansion that returns the alias dependencies (so `referenced_aliases` is still fed, ADR 0108); replaces `resolve_alias_structural`'s text pass (3 callers). | +~60 / −~50 | M | 2a |
 | **4a-1** | Argument checks: `arguments.rs` (`check_known_arg`, `classify_union_arg_compat`), `send/ffi.rs` move to `assignable(.., Lenient)`. Diagnostic-delta gate on `stdlib/`, `examples/`, `just test-learn`. | +~40 / −~60 | M | 2a, 3a, 3b, 3c, 3f |
@@ -333,6 +332,25 @@ once their parents land.
 Risk to watch: the string rules' *accidental* leniency (unknown class ⇒ true, union actual ⇒ true) hides real type
 errors in the stdlib today; making it exact can surface warnings (D4/D6/D7). That is why each step 4 PR carries a
 diagnostic-delta gate and why the decisions (§ 4) come first.
+
+### The package gate (BT-6355)
+
+`stdlib/`, `examples/` and `just test-learn` do not cover the ten package repos
+(`agents`, `announcements`, `buccaneer`, `catalina`, `hpack`, `http`, `linear`,
+`mint`, `oauth`, `yaml` under `jamesc/beamtalk-*`), and phase 4 changed what four of
+them report. Every step 4 PR and every later phase therefore also runs
+
+```bash
+just build
+scripts/check-package-repos.sh target/debug/beamtalk /tmp/pkg-new      # the branch
+scripts/check-package-repos.sh <main's beamtalk>        /tmp/pkg-base  # a `main` worktree
+diff -r /tmp/pkg-base/out /tmp/pkg-new/out
+```
+
+and puts the diff in its warning-change table, one row per added or removed
+diagnostic, each citing a D-row. A new diagnostic with no D-row is a bug in the
+rule, as on `stdlib/`; only a diagnostic that is true of the package (it
+declares `Object` where it means `Symbol | String`) is fixed in the package.
 
 ## 6. Cost
 

@@ -160,7 +160,6 @@ fn protocol_eq_ignoring_span(a: &ProtocolInfo, b: &ProtocolInfo) -> bool {
     let ProtocolInfo {
         name,
         type_params,
-        type_param_bounds,
         methods,
         class_methods,
         provided,
@@ -169,7 +168,6 @@ fn protocol_eq_ignoring_span(a: &ProtocolInfo, b: &ProtocolInfo) -> bool {
     } = a;
     *name == b.name
         && *type_params == b.type_params
-        && *type_param_bounds == b.type_param_bounds
         && *methods == b.methods
         && *class_methods == b.class_methods
         && *provided == b.provided

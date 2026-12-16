@@ -3,15 +3,15 @@
 
 // BT-3796 (ADR 0131 Phase 2c): the loop-body producer matrix, one method per
 // cell of inner construct x enclosing frames x statement shape x write
-// variant, in the class-method, value-type and actor column. Every method sums into the outer local `t`
-// inside the inner construct, which sits in the body of the frame (a
-// `to:do:`/`timesRepeat:`/`whileTrue:` loop, a `do:`/`collect:`/`inject:into:`
-// fold, or two or three of them nested) as a bare statement, an assignment's
-// value, a literal element or after a read of `t`; the `plain`, `selfsend`
-// and `cvar` variants add a self-send or a field/class-variable write inside
-// the construct. A cell Phase 0 rejects (an actor fold frame's value-bearing
-// sites) has no method. The expected answers are in
-// stdlib/test/adr0131loop_matrix_test.bt.
+// variant, in the class-method, value-type and actor column. Every method
+// sums into the outer local `t` inside the inner construct, which sits in the
+// body of the frame (a `to:do:`/`timesRepeat:`/`whileTrue:` loop, a
+// `do:`/`collect:`/`inject:into:` fold, or two or three of them nested) as a
+// bare statement, an assignment's value, a literal element or after a read of
+// `t`; the `plain`, `selfsend` and `cvar` variants add a self-send or a
+// field/class-variable write inside the construct. A cell Phase 0 rejects (an
+// actor fold frame's value-bearing sites) has no method. The expected answers
+// are in stdlib/test/adr0131loop_matrix_test.bt.
 
 TestCase subclass: Adr0131LoopMatrixTest
 
@@ -27,8 +27,7 @@ TestCase subclass: Adr0131LoopMatrixTest
   testClassDoToDoAfterReadPlain =>
     self assert: Adr0131LoopMatrixClass do_toDo_afterRead_plain equals: #[6, #[3, nil, 6], 0]
 
-  testClassDoDoBarePlain =>
-    self assert: Adr0131LoopMatrixClass do_do_bare_plain equals: #[6, 0, 0]
+  testClassDoDoBarePlain => self assert: Adr0131LoopMatrixClass do_do_bare_plain equals: #[6, 0, 0]
 
   testClassDoDoAssignPlain =>
     self assert: Adr0131LoopMatrixClass do_do_assign_plain equals: #[6, nil, 0]
@@ -121,7 +120,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: Adr0131LoopMatrixClass do_collectTimes_literal_plain equals: #[12, #[nil, 12], 0]
 
   testClassDoCollectTimesAfterReadPlain =>
-    self assert: Adr0131LoopMatrixClass do_collectTimes_afterRead_plain equals: #[12, #[9, nil, 12], 0]
+    self
+      assert: Adr0131LoopMatrixClass do_collectTimes_afterRead_plain
+      equals: #[12, #[9, nil, 12], 0]
 
   testClassDoThreeDeepBarePlain =>
     self assert: Adr0131LoopMatrixClass do_threeDeep_bare_plain equals: #[24, 0, 0]
@@ -133,7 +134,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: Adr0131LoopMatrixClass do_threeDeep_literal_plain equals: #[24, #[nil, 24], 0]
 
   testClassDoThreeDeepAfterReadPlain =>
-    self assert: Adr0131LoopMatrixClass do_threeDeep_afterRead_plain equals: #[24, #[21, nil, 24], 0]
+    self
+      assert: Adr0131LoopMatrixClass do_threeDeep_afterRead_plain
+      equals: #[24, #[21, nil, 24], 0]
 
   testClassDoWhileDoBarePlain =>
     self assert: Adr0131LoopMatrixClass do_whileDo_bare_plain equals: #[12, 0, 2]
@@ -157,7 +160,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: Adr0131LoopMatrixClass do_whileInject_literal_plain equals: #[12, #[nil, 12], 2]
 
   testClassDoWhileInjectAfterReadPlain =>
-    self assert: Adr0131LoopMatrixClass do_whileInject_afterRead_plain equals: #[12, #[9, nil, 12], 2]
+    self
+      assert: Adr0131LoopMatrixClass do_whileInject_afterRead_plain
+      equals: #[12, #[9, nil, 12], 2]
 
   testClassDoToDoAssignSelfsend =>
     self assert: Adr0131LoopMatrixClass do_toDo_assign_selfsend equals: #[6, nil, 0]
@@ -307,7 +312,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixValue new) do_collect_literal_plain equals: #[6, #[nil, 6], 0]
 
   testValueDoCollectAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_collect_afterRead_plain equals: #[6, #[3, nil, 6], 0]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_collect_afterRead_plain
+      equals: #[6, #[3, nil, 6], 0]
 
   testValueDoInjectBarePlain =>
     self assert: (Adr0131LoopMatrixValue new) do_inject_bare_plain equals: #[6, 0, 0]
@@ -319,7 +326,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixValue new) do_inject_literal_plain equals: #[6, #[nil, 6], 0]
 
   testValueDoInjectAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_inject_afterRead_plain equals: #[6, #[3, nil, 6], 0]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_inject_afterRead_plain
+      equals: #[6, #[3, nil, 6], 0]
 
   testValueDoDoDoBarePlain =>
     self assert: (Adr0131LoopMatrixValue new) do_doDo_bare_plain equals: #[12, 0, 0]
@@ -331,7 +340,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixValue new) do_doDo_literal_plain equals: #[12, #[nil, 12], 0]
 
   testValueDoDoDoAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_doDo_afterRead_plain equals: #[12, #[9, nil, 12], 0]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_doDo_afterRead_plain
+      equals: #[12, #[9, nil, 12], 0]
 
   testValueDoDoToDoBarePlain =>
     self assert: (Adr0131LoopMatrixValue new) do_doToDo_bare_plain equals: #[12, 0, 0]
@@ -343,7 +354,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixValue new) do_doToDo_literal_plain equals: #[12, #[nil, 12], 0]
 
   testValueDoDoToDoAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_doToDo_afterRead_plain equals: #[12, #[9, nil, 12], 0]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_doToDo_afterRead_plain
+      equals: #[12, #[9, nil, 12], 0]
 
   testValueDoCollectTimesBarePlain =>
     self assert: (Adr0131LoopMatrixValue new) do_collectTimes_bare_plain equals: #[12, 0, 0]
@@ -352,10 +365,14 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixValue new) do_collectTimes_assign_plain equals: #[12, nil, 0]
 
   testValueDoCollectTimesLiteralPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_collectTimes_literal_plain equals: #[12, #[nil, 12], 0]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_collectTimes_literal_plain
+      equals: #[12, #[nil, 12], 0]
 
   testValueDoCollectTimesAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_collectTimes_afterRead_plain equals: #[12, #[9, nil, 12], 0]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_collectTimes_afterRead_plain
+      equals: #[12, #[9, nil, 12], 0]
 
   testValueDoThreeDeepBarePlain =>
     self assert: (Adr0131LoopMatrixValue new) do_threeDeep_bare_plain equals: #[24, 0, 0]
@@ -364,10 +381,14 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixValue new) do_threeDeep_assign_plain equals: #[24, nil, 0]
 
   testValueDoThreeDeepLiteralPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_threeDeep_literal_plain equals: #[24, #[nil, 24], 0]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_threeDeep_literal_plain
+      equals: #[24, #[nil, 24], 0]
 
   testValueDoThreeDeepAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_threeDeep_afterRead_plain equals: #[24, #[21, nil, 24], 0]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_threeDeep_afterRead_plain
+      equals: #[24, #[21, nil, 24], 0]
 
   testValueDoWhileDoBarePlain =>
     self assert: (Adr0131LoopMatrixValue new) do_whileDo_bare_plain equals: #[12, 0, 2]
@@ -379,7 +400,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixValue new) do_whileDo_literal_plain equals: #[12, #[nil, 12], 2]
 
   testValueDoWhileDoAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_whileDo_afterRead_plain equals: #[12, #[9, nil, 12], 2]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_whileDo_afterRead_plain
+      equals: #[12, #[9, nil, 12], 2]
 
   testValueDoWhileInjectBarePlain =>
     self assert: (Adr0131LoopMatrixValue new) do_whileInject_bare_plain equals: #[12, 0, 2]
@@ -388,10 +411,14 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixValue new) do_whileInject_assign_plain equals: #[12, nil, 2]
 
   testValueDoWhileInjectLiteralPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_whileInject_literal_plain equals: #[12, #[nil, 12], 2]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_whileInject_literal_plain
+      equals: #[12, #[nil, 12], 2]
 
   testValueDoWhileInjectAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixValue new) do_whileInject_afterRead_plain equals: #[12, #[9, nil, 12], 2]
+    self
+      assert: (Adr0131LoopMatrixValue new) do_whileInject_afterRead_plain
+      equals: #[12, #[9, nil, 12], 2]
 
   testValueDoToDoAssignSelfsend =>
     self assert: (Adr0131LoopMatrixValue new) do_toDo_assign_selfsend equals: #[6, nil, 0]
@@ -502,10 +529,14 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixActor spawn) do_toDo_literal_cvar equals: #[6, #[nil, 6], 0, 4]
 
   testActorDoToDoAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixActor spawn) do_toDo_afterRead_plain equals: #[6, #[3, nil, 6], 0]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) do_toDo_afterRead_plain
+      equals: #[6, #[3, nil, 6], 0]
 
   testActorDoToDoAfterReadCvar =>
-    self assert: (Adr0131LoopMatrixActor spawn) do_toDo_afterRead_cvar equals: #[6, #[3, nil, 6], 0, 4]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) do_toDo_afterRead_cvar
+      equals: #[6, #[3, nil, 6], 0, 4]
 
   testActorDoDoBarePlain =>
     self assert: (Adr0131LoopMatrixActor spawn) do_do_bare_plain equals: #[6, 0, 0]
@@ -532,10 +563,14 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixActor spawn) do_times_literal_cvar equals: #[6, #[nil, 6], 0, 4]
 
   testActorDoTimesAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixActor spawn) do_times_afterRead_plain equals: #[6, #[3, nil, 6], 0]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) do_times_afterRead_plain
+      equals: #[6, #[3, nil, 6], 0]
 
   testActorDoTimesAfterReadCvar =>
-    self assert: (Adr0131LoopMatrixActor spawn) do_times_afterRead_cvar equals: #[6, #[3, nil, 6], 0, 4]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) do_times_afterRead_cvar
+      equals: #[6, #[3, nil, 6], 0, 4]
 
   testActorDoWhileBarePlain =>
     self assert: (Adr0131LoopMatrixActor spawn) do_while_bare_plain equals: #[9, 0, 3]
@@ -556,10 +591,14 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixActor spawn) do_while_literal_cvar equals: #[9, #[nil, 9], 3, 6]
 
   testActorDoWhileAfterReadPlain =>
-    self assert: (Adr0131LoopMatrixActor spawn) do_while_afterRead_plain equals: #[9, #[6, nil, 9], 3]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) do_while_afterRead_plain
+      equals: #[9, #[6, nil, 9], 3]
 
   testActorDoWhileAfterReadCvar =>
-    self assert: (Adr0131LoopMatrixActor spawn) do_while_afterRead_cvar equals: #[9, #[6, nil, 9], 3, 6]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) do_while_afterRead_cvar
+      equals: #[9, #[6, nil, 9], 3, 6]
 
   testActorDoCollectBarePlain =>
     self assert: (Adr0131LoopMatrixActor spawn) do_collect_bare_plain equals: #[6, 0, 0]
@@ -661,7 +700,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixActor spawn) inject_while_literal_plain equals: #[9, #[0, 9], 3]
 
   testActorInjectWhileLiteralCvar =>
-    self assert: (Adr0131LoopMatrixActor spawn) inject_while_literal_cvar equals: #[9, #[0, 9], 3, 6]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) inject_while_literal_cvar
+      equals: #[9, #[0, 9], 3, 6]
 
   testActorInjectDoToDoAssignPlain =>
     self assert: (Adr0131LoopMatrixActor spawn) inject_doToDo_assign_plain equals: #[12, 0, 0]
@@ -679,7 +720,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixActor spawn) times_toDo_literal_plain equals: #[4, #[nil, 4], 0]
 
   testActorTimesToDoLiteralCvar =>
-    self assert: (Adr0131LoopMatrixActor spawn) times_toDo_literal_cvar equals: #[4, #[nil, 4], 0, 4]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) times_toDo_literal_cvar
+      equals: #[4, #[nil, 4], 0, 4]
 
   testActorTimesWhileAssignPlain =>
     self assert: (Adr0131LoopMatrixActor spawn) times_while_assign_plain equals: #[6, nil, 3]
@@ -691,7 +734,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixActor spawn) times_while_literal_plain equals: #[6, #[nil, 6], 3]
 
   testActorTimesWhileLiteralCvar =>
-    self assert: (Adr0131LoopMatrixActor spawn) times_while_literal_cvar equals: #[6, #[nil, 6], 3, 6]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) times_while_literal_cvar
+      equals: #[6, #[nil, 6], 3, 6]
 
   testActorTimesDoToDoAssignPlain =>
     self assert: (Adr0131LoopMatrixActor spawn) times_doToDo_assign_plain equals: #[8, nil, 0]
@@ -721,7 +766,9 @@ TestCase subclass: Adr0131LoopMatrixTest
     self assert: (Adr0131LoopMatrixActor spawn) toDo_while_literal_plain equals: #[9, #[nil, 9], 3]
 
   testActorToDoWhileLiteralCvar =>
-    self assert: (Adr0131LoopMatrixActor spawn) toDo_while_literal_cvar equals: #[9, #[nil, 9], 3, 6]
+    self
+      assert: (Adr0131LoopMatrixActor spawn) toDo_while_literal_cvar
+      equals: #[9, #[nil, 9], 3, 6]
 
   testActorToDoDoToDoAssignPlain =>
     self assert: (Adr0131LoopMatrixActor spawn) toDo_doToDo_assign_plain equals: #[12, nil, 0]

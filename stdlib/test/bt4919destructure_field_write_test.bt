@@ -28,20 +28,10 @@ TestCase subclass: Bt4919DestructureFieldWriteTest
 
   testConditionalArmWritesFieldAndBindsNames =>
     a := Bt4919DestructureFieldWriteActor spawn
-    self
-      assert: (a
-        sumInArm: true
-        and: 8
-        and: 9)
-      equals: 17
+    self assert: (a sumInArm: true and: 8 and: 9) equals: 17
     self assert: a pair equals: {8, 9}
 
   testConditionalArmNotTakenLeavesFieldAlone =>
     a := Bt4919DestructureFieldWriteActor spawn
-    self
-      assert: (a
-        sumInArm: false
-        and: 8
-        and: 9)
-      equals: 0
+    self assert: (a sumInArm: false and: 8 and: 9) equals: 0
     self assert: a pair equals: nil

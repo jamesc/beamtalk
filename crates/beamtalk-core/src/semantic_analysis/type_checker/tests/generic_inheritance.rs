@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Generic inheritance, type-param bounds, variance, and generic param detection.
+//! Generic inheritance, variance, and generic param detection.
 
 use super::super::*;
 use super::common::*;
@@ -72,7 +72,6 @@ fn add_generic_collection_hierarchy(hierarchy: &mut ClassHierarchy) {
             },
         ],
         type_params: vec![eco_string("E")],
-        type_param_bounds: vec![None],
         ..ClassInfo::test("GenCollection", Some("Object"))
     };
 
@@ -96,7 +95,6 @@ fn add_generic_collection_hierarchy(hierarchy: &mut ClassHierarchy) {
             unchecked_params: std::collections::BTreeSet::new(),
         }],
         type_params: vec![eco_string("E")],
-        type_param_bounds: vec![None],
         superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
         ..ClassInfo::test("GenArray", Some("GenCollection"))
     };
@@ -244,7 +242,6 @@ fn generic_inheritance_multi_level_composition() {
     // SortedArray(E) extends GenArray(E)
     let sorted_info = ClassInfo {
         type_params: vec![eco_string("E")],
-        type_param_bounds: vec![None],
         superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
         ..ClassInfo::test("SortedArray", Some("GenArray"))
     };
@@ -298,165 +295,6 @@ fn generic_inheritance_own_method_uses_direct_substitution() {
         result_ty.as_known().map(EcoString::as_str),
         Some("Integer"),
         "unwrap on GenResult(Integer, IOError) should still return Integer, got: {result_ty:?}"
-    );
-}
-
-// --- ADR 0068 Phase 2d: Type parameter bounds tests ---
-
-#[test]
-fn type_param_bounds_conforming_type_no_warning() {
-    // Logger(T :: Printable) where Integer conforms to Printable → no warning
-    use crate::semantic_analysis::class_hierarchy::ClassInfo;
-    let mut hierarchy = ClassHierarchy::with_builtins();
-    hierarchy.add_from_beam_meta(vec![ClassInfo {
-        type_params: vec!["T".into()],
-        type_param_bounds: vec![Some("Printable".into())],
-        ..ClassInfo::test("BoundedLogger", Some("Actor"))
-    }]);
-
-    let mut registry = ProtocolRegistry::new();
-    // Define Printable protocol requiring asString
-    let proto_module = Module {
-        protocols: vec![crate::ast::ProtocolDefinition {
-            name: crate::ast::Identifier::new("Printable", span()),
-            type_params: vec![],
-            method_signatures: vec![crate::ast::ProtocolMethodSignature {
-                selector: crate::ast::MessageSelector::Unary("asString".into()),
-                parameters: vec![],
-                return_type: Some(crate::ast::TypeAnnotation::simple("String", span())),
-                comments: crate::ast::CommentAttachment::default(),
-                doc_comment: None,
-                span: span(),
-            }],
-            class_method_signatures: vec![],
-            provided_methods: vec![],
-            package: None,
-            comments: crate::ast::CommentAttachment::default(),
-            doc_comment: None,
-            span: span(),
-        }],
-        ..Module::new(vec![], span())
-    };
-    registry.register_module(&proto_module, &hierarchy);
-
-    let checker = check_bounds(
-        "BoundedLogger",
-        &[InferredType::known("Integer")],
-        &hierarchy,
-        &registry,
-    );
-
-    // Integer has asString (built-in) → should conform → no warning
-    assert!(
-        checker.diagnostics().is_empty(),
-        "Integer conforms to Printable, expected no warnings, got: {:?}",
-        checker.diagnostics()
-    );
-}
-
-#[test]
-fn type_param_bounds_non_conforming_type_warns() {
-    // Logger(T :: HasSortKey) where Integer does NOT have sortKey → warning
-    use crate::semantic_analysis::class_hierarchy::ClassInfo;
-    let mut hierarchy = ClassHierarchy::with_builtins();
-    hierarchy.add_from_beam_meta(vec![ClassInfo {
-        type_params: vec!["T".into()],
-        type_param_bounds: vec![Some("HasSortKey".into())],
-        ..ClassInfo::test("BoundedLogger", Some("Actor"))
-    }]);
-
-    let mut registry = ProtocolRegistry::new();
-    let proto_module = Module {
-        protocols: vec![crate::ast::ProtocolDefinition {
-            name: crate::ast::Identifier::new("HasSortKey", span()),
-            type_params: vec![],
-            method_signatures: vec![crate::ast::ProtocolMethodSignature {
-                selector: crate::ast::MessageSelector::Unary("sortKey".into()),
-                parameters: vec![],
-                return_type: None,
-                comments: crate::ast::CommentAttachment::default(),
-                doc_comment: None,
-                span: span(),
-            }],
-            class_method_signatures: vec![],
-            provided_methods: vec![],
-            package: None,
-            comments: crate::ast::CommentAttachment::default(),
-            doc_comment: None,
-            span: span(),
-        }],
-        ..Module::new(vec![], span())
-    };
-    registry.register_module(&proto_module, &hierarchy);
-
-    let checker = check_bounds(
-        "BoundedLogger",
-        &[InferredType::known("Integer")],
-        &hierarchy,
-        &registry,
-    );
-
-    // Integer does NOT have sortKey → should warn
-    assert_eq!(
-        checker.diagnostics().len(),
-        1,
-        "Expected 1 bound violation warning, got: {:?}",
-        checker.diagnostics()
-    );
-    assert!(
-        checker.diagnostics()[0]
-            .message
-            .contains("does not conform to HasSortKey")
-    );
-}
-
-#[test]
-fn type_param_bounds_unbounded_param_no_check() {
-    // Result(T, E) with no bounds → no warnings for any type args
-    let mut hierarchy = ClassHierarchy::with_builtins();
-    add_generic_result_class(&mut hierarchy);
-
-    let registry = ProtocolRegistry::new();
-    let checker = check_bounds(
-        "GenResult",
-        &[
-            InferredType::known("Integer"),
-            InferredType::known("String"),
-        ],
-        &hierarchy,
-        &registry,
-    );
-
-    assert!(
-        checker.diagnostics().is_empty(),
-        "Unbounded params should not warn, got: {:?}",
-        checker.diagnostics()
-    );
-}
-
-#[test]
-fn type_param_bounds_dynamic_skipped() {
-    // Logger(T :: Printable) where T is Dynamic → no warning (conservative)
-    use crate::semantic_analysis::class_hierarchy::ClassInfo;
-    let mut hierarchy = ClassHierarchy::with_builtins();
-    hierarchy.add_from_beam_meta(vec![ClassInfo {
-        type_params: vec!["T".into()],
-        type_param_bounds: vec![Some("Printable".into())],
-        ..ClassInfo::test("BoundedLogger", Some("Actor"))
-    }]);
-
-    let registry = ProtocolRegistry::new();
-    let checker = check_bounds(
-        "BoundedLogger",
-        &[InferredType::Dynamic(DynamicReason::Unknown)],
-        &hierarchy,
-        &registry,
-    );
-
-    assert!(
-        checker.diagnostics().is_empty(),
-        "Dynamic type arg should not trigger bound check, got: {:?}",
-        checker.diagnostics()
     );
 }
 
@@ -518,7 +356,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
             unchecked_params: std::collections::BTreeSet::new(),
         }],
         type_params: vec![eco_string("T")],
-        type_param_bounds: vec![None],
         ..ClassInfo::test("SealedBox", Some("Value"))
     };
 
@@ -569,7 +406,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
             },
         ],
         type_params: vec![eco_string("T")],
-        type_param_bounds: vec![None],
         ..ClassInfo::test("ActorBox", Some("Actor"))
     };
 
@@ -578,7 +414,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
         is_value: true,
         state: vec![eco_string("value")],
         type_params: vec![eco_string("T")],
-        type_param_bounds: vec![None],
         ..ClassInfo::test("OpenBox", Some("Value"))
     };
 
@@ -632,7 +467,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
     let printable = ProtocolInfo {
         name: eco_string("Printable"),
         type_params: vec![],
-        type_param_bounds: vec![],
         methods: vec![ProtocolMethodRequirement {
             selector: eco_string("asString"),
             arity: 0,
@@ -698,7 +532,7 @@ fn variance_covariant_sealed_value_protocol_typed() {
     let (hierarchy, registry) = setup_variance_test_env();
 
     assert!(
-        TypeChecker::is_assignable_to_with_variance(
+        variance_text(
             &eco_string("SealedBox(Integer)"),
             &eco_string("SealedBox(Printable)"),
             &hierarchy,
@@ -714,7 +548,7 @@ fn variance_covariant_same_type_args() {
     let (hierarchy, registry) = setup_variance_test_env();
 
     assert!(
-        TypeChecker::is_assignable_to_with_variance(
+        variance_text(
             &eco_string("SealedBox(Integer)"),
             &eco_string("SealedBox(Integer)"),
             &hierarchy,
@@ -740,7 +574,7 @@ fn variance_covariant_non_conforming_rejected() {
     }]);
 
     assert!(
-        !TypeChecker::is_assignable_to_with_variance(
+        !variance_text(
             &eco_string("SealedBox(OpaqueType)"),
             &eco_string("SealedBox(Printable)"),
             &hierarchy,
@@ -757,9 +591,9 @@ fn variance_covariant_non_conforming_rejected() {
 fn variance_invariant_actor_state() {
     let (hierarchy, _registry) = setup_variance_test_env();
 
-    // ActorBox is invariant — the base-name-only check in is_assignable_to is permissive,
+    // ActorBox is invariant — the base-name-only check in assignable is permissive,
     // but the variance-aware method should recognize it's invariant.
-    // Note: The current string-based approach falls back to is_assignable_to for invariant
+    // Note: The current string-based approach falls back to assignable for invariant
     // classes, which checks base names only. For the invariant case with different type args,
     // the type args differ but the base names match — so the old behaviour (permissive) is
     // preserved. The test validates that the actor class is recognized as invariant.
@@ -776,7 +610,7 @@ fn variance_non_generic_falls_back() {
 
     // Integer is assignable to Number (subclass relationship)
     assert!(
-        TypeChecker::is_assignable_to_with_variance(
+        variance_text(
             &eco_string("Integer"),
             &eco_string("Number"),
             &hierarchy,
@@ -787,7 +621,7 @@ fn variance_non_generic_falls_back() {
 
     // String is NOT assignable to Integer
     assert!(
-        !TypeChecker::is_assignable_to_with_variance(
+        !variance_text(
             &eco_string("String"),
             &eco_string("Integer"),
             &hierarchy,
@@ -805,7 +639,7 @@ fn variance_covariant_class_subtyping() {
     // SealedBox(Integer) should be assignable to SealedBox(Number)
     // because Integer is a subclass of Number and SealedBox is covariant
     assert!(
-        TypeChecker::is_assignable_to_with_variance(
+        variance_text(
             &eco_string("SealedBox(Integer)"),
             &eco_string("SealedBox(Number)"),
             &hierarchy,
@@ -816,7 +650,7 @@ fn variance_covariant_class_subtyping() {
 }
 
 /// `DeclaredType::parse` — the one reader of type text since BT-6316 step 4g
-/// removed `parse_generic_type_string` — reads generic type strings.
+/// removed `DeclaredType::parse` — reads generic type strings.
 #[test]
 fn declared_type_parse_generic_basic() {
     let parts = |text: &str| match DeclaredType::parse(text) {
@@ -874,7 +708,7 @@ fn test_generic_type_param_binary_operand_hint_severity() {
 
     // "hello" ++ V — V is generic, should produce Hint not Warning
     checker.check_binary_operand_types(
-        &"String".into(),
+        &InferredType::known("String"),
         "++",
         &InferredType::type_var("V"),
         span(),
@@ -897,7 +731,7 @@ fn test_generic_type_param_binary_operand_hint_severity() {
     // "hello" ++ Integer — concrete type, should produce Warning
     let mut checker2 = TypeChecker::new();
     checker2.check_binary_operand_types(
-        &"String".into(),
+        &InferredType::known("String"),
         "++",
         &InferredType::known("Integer"),
         span(),
@@ -974,7 +808,7 @@ fn test_binary_operand_with_origin_note() {
         Some(Span::new(50, 80)),
     );
     checker.check_binary_operand_types(
-        &"String".into(),
+        &InferredType::known("String"),
         "++",
         &InferredType::type_var("V"),
         span(),

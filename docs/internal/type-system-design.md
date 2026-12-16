@@ -575,9 +575,9 @@ Protocol define: Collection(E)
 display: thing :: Printable =>
   Transcript show: thing asString
 
-// Protocol bounds on type parameters
-Actor subclass: Logger(T :: Printable)
-  log: item :: T => Transcript show: item asString
+// Require a protocol on the value (type parameters take no bound, BT-5347)
+Actor subclass: Logger(T)
+  log: item :: Printable => Transcript show: item asString
 ```
 
 **Components needed:**
@@ -585,7 +585,7 @@ Actor subclass: Logger(T :: Printable)
 1. **Protocol AST and parser** (Phase 2a): `ProtocolDefinition` node, method signatures without `=>`
 2. **Protocol registry and conformance** (Phase 2b): structural checking against required message sets
 3. **Runtime queries** (Phase 2c): `conformsTo:`, `protocols`, `requiredMethods`
-4. **Type parameter bounds** (Phase 2d): `T :: Printable` in type param declarations
+4. ~~Type parameter bounds (Phase 2d)~~: removed (BT-5347, ADR 0068 amendment)
 5. **`respondsTo:` narrowing** (Phase 2e): protocol-aware narrowing
 6. **Variance** (Phase 2f): covariance for immutable type params, invariance for mutable
 

@@ -20,18 +20,16 @@ TestCase subclass: SupervisorStopWithinTest
 
   // Stop anything a failed test left running, so the next test starts clean.
   tearDown =>
-    #(Bt4047PatientSup, Bt4047PatientPool)
-      do: [:cls |
-        sup := cls current
-        sup isNil ifFalse: [[sup stop] on: Error do: [:_e | nil]]
-      ]
+    #(Bt4047PatientSup, Bt4047PatientPool) do: [:cls |
+      sup := cls current
+      sup isNil ifFalse: [[sup stop] on: Error do: [:_e | nil]]
+    ]
     (Ets exists: #bt4047Shutdown) ifTrue: [(Ets named: #bt4047Shutdown) delete]
 
   table => Ets named: #bt4047Shutdown
 
   // Wait (up to ~5 s) for `sup` to die.
-  waitForDeathOf: sup =>
-    250 timesRepeat: [sup isAlive ifTrue: [Timer sleep: 20]]
+  waitForDeathOf: sup => 250 timesRepeat: [sup isAlive ifTrue: [Timer sleep: 20]]
 
   // === Static Supervisor ===
   testStopWithinTimeoutKeepsShuttingDownInBackground =>

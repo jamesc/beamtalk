@@ -15,10 +15,8 @@
 
 TestCase subclass: GreeterTest
 
-  testMainWithArgReturnsNil =>
-    self assert: (Greeter main: #("Alice")) equals: nil
+  testMainWithArgReturnsNil => self assert: (Greeter main: #("Alice")) equals: nil
 
   testMainWithNoArgsReturnsNil => self assert: (Greeter main: #()) equals: nil
 
-  testMainWithMultipleArgsReturnsNil =>
-    self assert: (Greeter main: #("Alice", "Bob")) equals: nil
+  testMainWithMultipleArgsReturnsNil => self assert: (Greeter main: #("Alice", "Bob")) equals: nil

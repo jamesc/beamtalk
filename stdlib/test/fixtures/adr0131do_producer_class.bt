@@ -34,11 +34,10 @@ Object subclass: Adr0131DoProducerClass
   class doTwoLocals =>
     t := 0
     u := 0
-    #(1, 2)
-      do: [:x |
-        t := t + x
-        u := u + 10
-      ]
+    #(1, 2) do: [:x |
+      t := t + x
+      u := u + 10
+    ]
     #[t, u]
 
   class doTwice =>
@@ -66,11 +65,10 @@ Object subclass: Adr0131DoProducerClass
 
   class doWithSelfSend =>
     t := 0
-    r := #(1, 2)
-      do: [:x |
-        t := t + x
-        self plain
-      ]
+    r := #(1, 2) do: [:x |
+      t := t + x
+      self plain
+    ]
     #[r, t]
 
   class dictLiteralDoAssigned =>
@@ -95,20 +93,18 @@ Object subclass: Adr0131DoProducerClass
 
   class collectWithNestedLoopWrite =>
     t := 0
-    r := #(1, 2)
-      collect: [:x |
-        1 to: 2 do: [:i | t := t + x]
-        x
-      ]
+    r := #(1, 2) collect: [:x |
+      1 to: 2 do: [:i | t := t + x]
+      x
+    ]
     #[r, t]
 
   class selectWithNestedLoopWrite =>
     t := 0
-    r := #(1, 2, 3)
-      select: [:x |
-        #(1, 2) do: [:i | t := t + i]
-        x > 1
-      ]
+    r := #(1, 2, 3) select: [:x |
+      #(1, 2) do: [:i | t := t + i]
+      x > 1
+    ]
     #[r, t]
 
   // BT-3813: `^xs do: [...]` inside a block (a non-local return) answers the
@@ -148,14 +144,12 @@ Object subclass: Adr0131DoProducerClass
 
   class dictDoReturnedInClosure: c =>
     t := 0
-    #(1, 2) detect: [:y |
-      y > c
-    ] ifNone: [^(#{#a => 1, #b => 2} do: [:x | t := t + x])]
+    #(1, 2) detect: [:y | y > c] ifNone: [^(#{#a => 1, #b => 2} do: [:x | t := t + x])]
     t
 
   class keyedDoReturnedInClosure: c =>
     t := 0
-    #(1, 2) detect: [:y |
-      y > c
-    ] ifNone: [^#{#a => 1, #b => 2} keysAndValuesDo: [:k :v | t := t + v]]
+    #(1, 2)
+      detect: [:y | y > c]
+      ifNone: [^#{#a => 1, #b => 2} keysAndValuesDo: [:k :v | t := t + v]]
     t

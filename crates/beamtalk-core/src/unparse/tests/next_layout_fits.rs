@@ -6,11 +6,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 /// `body` as the statement of `run:` in a class, `depth` single-statement
@@ -144,7 +140,6 @@ fn a_cascade_that_breaks_at_column_0_breaks_everywhere() {
     assert!(long.len() > WIDTH);
     for depth in 0..3 {
         let src = nested_in_blocks(long, depth);
-        assert_eq!(next(&src), current(&src), "depth {depth}");
         assert!(next(&src).contains(";\n"), "depth {depth}");
     }
 }
@@ -152,9 +147,8 @@ fn a_cascade_that_breaks_at_column_0_breaks_everywhere() {
 #[test]
 fn a_send_with_a_multi_statement_block_still_breaks_its_keywords() {
     // The "argument is multi-line" test sees a newline the block holds
-    // itself, in either layout.
+    // itself.
     let src = "Object subclass: Foo\n\n  run: a =>\n    a at: 1 ifAbsent: [\n      self log.\n      0\n    ]\n";
-    assert_eq!(next(src), current(src));
     assert_eq!(
         next(src),
         "Object subclass: Foo
@@ -172,7 +166,7 @@ fn a_send_with_a_multi_statement_block_still_breaks_its_keywords() {
 
 #[test]
 fn next_output_is_stable_and_keeps_the_program() {
-    // `format_source_with_layout` re-parses and compares the AST and the
+    // `format_source` re-parses and compares the AST and the
     // comments itself; the second pass must also be a no-op.
     let wide_chain_in_send = format!(
         "Object subclass: Foo\n\n  run: a and: b =>\n    self log: {CHAIN} level: #info\n    self log: a\n"
@@ -186,4 +180,36 @@ fn next_output_is_stable_and_keeps_the_program() {
         let pass1 = next(&src);
         assert_eq!(next(&pass1), pass1, "not idempotent:\n{src}\n{pass1}");
     }
+}
+
+/// BT-6364: an expression inside a string interpolation `{...}` is laid out
+/// flat and never broken, even when the line is too long; the string stays
+/// on one line.
+#[test]
+fn an_interpolated_expression_that_would_break_stays_on_one_line() {
+    let src = concat!(
+        "Object subclass: Foo\n\n",
+        "  describe: tokens =>\n",
+        "    \"TokenSet(access: {tokens redact: tokens accessToken keepingLast: 4 withMask: \"****\" andMore: tokens refreshToken})\"\n",
+    );
+    let out = next(src);
+    assert_eq!(out, src, "interpolation must not break:\n{out}");
+    assert_eq!(next(&out), out, "not idempotent");
+}
+
+/// The same holds when the interpolation is an argument of a longer send.
+#[test]
+fn an_interpolated_send_argument_never_splits_the_string() {
+    let src = concat!(
+        "Object subclass: Foo\n\n",
+        "  describe: tokens =>\n",
+        "    self log: \"value: {tokens redact: tokens accessToken keepingLast: 4 withMask: \"****\" andMore: tokens refreshToken}\" level: #info\n",
+    );
+    let out = next(src);
+    for line in out.lines() {
+        let quotes = line.matches('"').count();
+        assert!(quotes % 2 == 0, "string split across lines:\n{out}");
+    }
+    assert!(out.contains("{tokens redact: tokens accessToken keepingLast: 4 withMask: \"****\" andMore: tokens refreshToken}"), "{out}");
+    assert_eq!(next(&out), out, "not idempotent");
 }

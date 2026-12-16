@@ -1,0 +1,45 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// XrefIndex — the maintained cross-reference index, read as plain rows.
+///
+/// An internal wrapper over `beamtalk_xref` (ADR 0087, ADR 0101 Part 4;
+/// `docs/development/system-navigation-native-wrappers.md` D1). `SystemNavigation`
+/// and `SelectorAudit` read the index through it, so neither carries an
+/// `(Erlang …)` expression. Each method binds to the Erlang function of the same
+/// name and returns the rows that function returns, unchanged: owner and
+/// class-side flags are class names and booleans, not class objects, so the
+/// caller decides whether a row's owner still resolves.
+///
+/// The class is declared `internal`: package-private to the stdlib, so the
+/// compiler refuses a use from another package (E0401). It is private to
+/// `SystemNavigation` and `SelectorAudit`.
+///
+/// The index is authoritative: a method the index lacks is a defect, caught by
+/// `beamtalk_xref:loaded_unindexed_classes/0`, never patched at read time.
+internal sealed typed Object subclass: XrefIndex native: beamtalk_xref
+
+  /// Implementor rows (`#{#owner, #class_side}`) for `aSelector`.
+  class implementorsOf: aSelector :: Symbol -> List(Dictionary) => self delegate
+
+  /// Index rows (`#owner`, `#class_side`, `#method`, `#line`) of the call sites
+  /// that send `aSelector`, in index order.
+  class sendersOf: aSelector :: Symbol -> List(Dictionary) => self delegate
+
+  /// Index rows of the sites that reference class `aSymbol`, in index order.
+  class referencesTo: aSymbol :: Symbol -> List(Dictionary) => self delegate
+
+  /// FFI call-site rows of `aModule`:`aFunction` (`anArity` an Integer or `#any`).
+  class ffiSites: aModule :: String
+      function: aFunction :: String
+      arity: anArity :: Object -> List(Dictionary) =>
+    self delegate
+
+  /// Defined-selector rows (`#{#owner, #class_side, #selector}`).
+  class definedSelectors -> List(Dictionary) => self delegate
+
+  /// Every send site in the index.
+  class allSends -> List(Dictionary) => self delegate
+
+  /// The distinct set of sent selectors.
+  class allSentSelectors -> List(Symbol) => self delegate

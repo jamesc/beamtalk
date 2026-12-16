@@ -22,19 +22,17 @@ Object subclass: KeywordBlockExamples
 
   /// Single keyword with multi-statement block.
   doAll: coll =>
-    coll
-      do: [
-        self showCr: "first"
-        self showCr: "second"
-      ]
+    coll do: [
+      self showCr: "first"
+      self showCr: "second"
+    ]
 
   /// Single keyword with a parametrized multi-statement block.
   doEach: coll =>
-    coll
-      do: [:x |
-        self showCr: x
-        self showCr: "done"
-      ]
+    coll do: [:x |
+      self showCr: x
+      self showCr: "done"
+    ]
 
   /// inject:into: with a multi-statement block on the second argument.
   sumAll: coll =>
@@ -47,6 +45,4 @@ Object subclass: KeywordBlockExamples
 
   /// Long receiver with single-statement block: keyword stays inline.
   longBlock: aVeryLongVariableNameThatExceedsTheEightyColumnLineWidthLimit =>
-    aVeryLongVariableNameThatExceedsTheEightyColumnLineWidthLimit ifTrue: [
-      self showCr: "yes"
-    ]
+    aVeryLongVariableNameThatExceedsTheEightyColumnLineWidthLimit ifTrue: [self showCr: "yes"]

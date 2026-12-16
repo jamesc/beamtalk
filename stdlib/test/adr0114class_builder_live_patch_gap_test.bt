@@ -38,9 +38,7 @@ TestCase subclass: Adr0114ClassBuilderLivePatchGapTest
   testClassBuilderMethodReferenceIsMissedByReferencesTo =>
     self.cls := Object classBuilder name: #Adr0114BuilderGapProbe;
       superclass: Object;
-      methods: #{
-        #makeCounter => [:_self | AtomicCounter new: #adr0114BuilderProbe]
-      };
+      methods: #{#makeCounter => [:_self | AtomicCounter new: #adr0114BuilderProbe]};
       register
     nav := SystemNavigation
     refs := nav referencesTo: AtomicCounter

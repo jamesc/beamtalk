@@ -4,14 +4,14 @@
 //! Expression unparsing: statements, literals, message sends, pipeline re-sugaring, blocks, cascades, match arms and collection literals.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::{layout, line_width, render};
+use super::layout::{render, render_flat};
 use super::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, BlockParameter,
     CascadeMessage, CommentAttachment, CommentKind, Document, Expression, ExpressionStatement,
-    GapComments, GapSlot, Identifier, KeywordPart, Layout, Literal, LiteralCommentSlots,
-    LiteralComments, MapPair, MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern,
-    PipelineSends, Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat,
-    docvec, group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil, unparse_comment,
+    GapComments, GapSlot, Identifier, KeywordPart, Literal, LiteralCommentSlots, LiteralComments,
+    MapPair, MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern, PipelineSends,
+    Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, group,
+    if_broken, join_docs, leaf, line, nest, nest_if_broken, nil, unparse_comment,
     unparse_comment_attachment_leading, unparse_expect_categories, unparse_keyword_part,
     unparse_type_annotation,
 };
@@ -323,24 +323,7 @@ fn written_bare(s: &str, span: Span) -> bool {
         && reads_back_as_bare_symbol(s)
 }
 
-/// `docs` joined by `, ` (BT-5781). A `,` directly after a bare
-/// binary-selector symbol would lex as part of it (`#+,` is the one symbol
-/// `+,`), so an element that ends in one, at any depth (`#a -> #+`), has
-/// that symbol quoted ([`before_comma`]).
-fn join_comma_separated(docs: Vec<Document<'static>>) -> Document<'static> {
-    let last = docs.len().saturating_sub(1);
-    let docs = docs
-        .into_iter()
-        .enumerate()
-        .map(|(i, doc)| if i < last { before_comma(doc) } else { doc })
-        .collect();
-    join_docs(docs, ", ")
-}
-
-/// A collection literal or pattern under the active layout (BT-6308).
-///
-/// `current` joins the elements with `, ` and never wraps. `next` is one
-/// group, like a map: on one line when it fits where it stands, otherwise
+/// A collection literal or pattern (BT-6308): one group, like a map: on one line when it fits where it stands, otherwise
 /// one element per line, indented one level, with the closer on its own
 /// line. A `tail` (`#(a, b | rest)`) goes on the last line, after a `|`. An
 /// element with a newline of its own (a multi-statement block) forces the
@@ -351,13 +334,6 @@ fn unparse_collection(
     docs: Vec<Document<'static>>,
     tail: Option<Document<'static>>,
 ) -> Document<'static> {
-    if layout() == Layout::Current {
-        let joined = join_comma_separated(docs);
-        return match tail {
-            Some(tail) => docvec![open, joined, " | ", tail, close],
-            None => docvec![open, joined, close],
-        };
-    }
     let forced = docs
         .iter()
         .chain(tail.iter())
@@ -809,7 +785,7 @@ fn hug_lone_block(
             // Everything on one line when it fits (rendered to a string, so
             // the body is not written twice), else the block breaks as in
             // `Forced`.
-            let flat = docvec![
+            let flat = render_flat(&docvec![
                 recv_doc.clone(),
                 " ",
                 unparse_keyword_part(part),
@@ -817,8 +793,7 @@ fn hug_lone_block(
                 open.clone(),
                 body.clone(),
                 "]"
-            ]
-            .to_pretty_string_width(FLAT_WIDTH);
+            ]);
             let broken = receiver_part(
                 recv_doc,
                 open,
@@ -826,24 +801,6 @@ fn hug_lone_block(
             );
             Ok(group(if_broken(broken, leaf::raw_text(flat))))
         }
-    }
-}
-
-/// A width no line reaches: renders a document with every group flat.
-const FLAT_WIDTH: isize = 1_000_000;
-
-/// Whether an argument document is multi-line, for the "break every keyword"
-/// decision of a keyword send.
-///
-/// `current` renders the document at column 0 and looks for a newline, so a
-/// wrapping literal that only overflows at column 0 counts. `next` (BT-6305)
-/// asks only whether the document holds a newline of its own, the way a block
-/// with several statements does; a group that wraps decides that at its real
-/// column, when the printer reaches it.
-fn spans_lines(doc: &Document<'static>) -> bool {
-    match layout() {
-        Layout::Current => render(doc).contains('\n'),
-        Layout::Next => doc.contains_hard_line(),
     }
 }
 
@@ -874,22 +831,21 @@ fn unparse_message_laid_out(
             }
         }
         MessageSelector::Keyword(parts) => {
-            let recv_doc =
-                if layout() == Layout::Next && broken_keywords == BrokenKeywords::UnderReceiver {
-                    match hug_lone_block(recv_doc, parts, arguments) {
-                        Ok(hugged) => return docvec![hugged, cast_suffix],
-                        Err(recv_doc) => recv_doc,
-                    }
-                } else {
-                    recv_doc
-                };
-            // Break all keywords to their own indented lines when:
-            // - 3+ keyword parts (elm-format style: always break multi-keyword messages), or
-            // - any argument renders multi-line (a block with several statements,
-            //   a trailing line comment or a multi-line body — all of which
-            //   `unparse_block` emits with a hard `line()` — or any other
-            //   argument, e.g. a parenthesized 3-keyword send that itself breaks).
-            // Otherwise use the compact inline form (1-2 keywords, width-aware).
+            let recv_doc = if broken_keywords == BrokenKeywords::UnderReceiver {
+                match hug_lone_block(recv_doc, parts, arguments) {
+                    Ok(hugged) => return docvec![hugged, cast_suffix],
+                    Err(recv_doc) => recv_doc,
+                }
+            } else {
+                recv_doc
+            };
+            // A send goes on one line when it fits where it stands, otherwise
+            // one keyword per line, whatever the keyword count (BT-6306). It
+            // breaks every keyword regardless when a comment sits around a
+            // keyword or argument, or an argument holds a newline of its own
+            // (a block with several statements, a trailing line comment or a
+            // multi-line body, all of which `unparse_block` emits with a hard
+            // `line()`).
             //
             // Each argument is unparsed exactly once and its document reused for
             // both the multi-line check and the output. Unparsing it again for
@@ -907,17 +863,10 @@ fn unparse_message_laid_out(
                 || arguments
                     .iter()
                     .any(|a| gap_comments(a.span().start(), GapSlot::AfterKeyword).is_some())
-                || arg_docs.iter().any(spans_lines);
-            // `current`: 3+ keywords always break. `next` (BT-6306): a send
-            // goes on one line when it fits where it stands, otherwise one
-            // keyword per line, whatever the keyword count.
-            let always_break = match layout() {
-                Layout::Current => parts.len() >= 3 || forced_break,
-                Layout::Next => forced_break,
-            };
+                || arg_docs.iter().any(Document::contains_hard_line);
             let mut arg_docs = arg_docs.into_iter();
 
-            if always_break {
+            if forced_break {
                 let mut kw_docs: Vec<Document<'static>> = Vec::new();
                 for (i, (part, gap)) in parts.iter().zip(&gaps).enumerate() {
                     kw_docs.push(gap.as_ref().map_or_else(line, gap_break));
@@ -943,19 +892,8 @@ fn unparse_message_laid_out(
                         ]
                     }
                 }
-            } else if layout() == Layout::Next {
-                keyword_send_group(recv_doc, parts, arguments, arg_docs, broken_keywords)
             } else {
-                let mut docs: Vec<Document<'static>> = vec![recv_doc];
-                for (i, part) in parts.iter().enumerate() {
-                    docs.push(Document::Str(" "));
-                    docs.push(unparse_keyword_part(part));
-                    if let Some(arg) = arg_docs.next() {
-                        docs.push(argument_separator(&arguments[i]));
-                        docs.push(arg);
-                    }
-                }
-                concat(docs)
+                keyword_send_group(recv_doc, parts, arguments, arg_docs, broken_keywords)
             }
         }
     };
@@ -1305,7 +1243,7 @@ fn unparse_concat_chain(expr: &Expression) -> Option<Document<'static>> {
         .iter()
         .map(|seg| gap_comments(seg.span().start(), GapSlot::AroundBinaryOperator))
         .collect();
-    if layout() == Layout::Next && gaps.iter().all(Option::is_none) {
+    if gaps.iter().all(Option::is_none) {
         // BT-6305: one group, so the printer asks "does it fit?" at the
         // chain's real column and indentation, not at column 0.
         let mut rest: Vec<Document<'static>> = Vec::new();
@@ -1315,23 +1253,14 @@ fn unparse_concat_chain(expr: &Expression) -> Option<Document<'static>> {
         }
         return Some(group(docvec![seg_docs[0].clone(), nest(2, concat(rest))]));
     }
-    let inline = join_docs(seg_docs.clone(), " ++ ");
-    let inline_width = render(&inline).len();
-
-    if inline_width <= usize::try_from(line_width()).unwrap_or(0)
-        && gaps.iter().all(Option::is_none)
-    {
-        Some(inline)
-    } else {
-        // One segment per line, continuation lines start with "++ "
-        let first = seg_docs[0].clone();
-        let mut continuation: Vec<Document<'static>> = Vec::new();
-        for (seg_doc, gap) in seg_docs[1..].iter().zip(&gaps) {
-            continuation.push(gap.as_ref().map_or_else(line, gap_break));
-            continuation.push(docvec!["++ ", seg_doc.clone()]);
-        }
-        Some(docvec![first, nest(2, concat(continuation))])
+    // One segment per line, continuation lines start with "++ "
+    let first = seg_docs[0].clone();
+    let mut continuation: Vec<Document<'static>> = Vec::new();
+    for (seg_doc, gap) in seg_docs[1..].iter().zip(&gaps) {
+        continuation.push(gap.as_ref().map_or_else(line, gap_break));
+        continuation.push(docvec!["++ ", seg_doc.clone()]);
     }
+    Some(docvec![first, nest(2, concat(continuation))])
 }
 
 /// Walks left-nested `++` binary sends and collects the leaf expressions.
@@ -1445,14 +1374,10 @@ fn block_shape(block: &Block) -> BlockShape {
         .map(|param| gap_comments(param.span.start(), GapSlot::BeforeBlockParam))
         .collect();
 
-    // BT-6310: under `next`, a comment on the line of the `[` (or the `|`)
-    // stays there. The AST also holds it as the first statement's leading
-    // comment, so that statement is printed without those comments.
-    let opener = if layout() == Layout::Next {
-        gap_comments(block.span.start(), GapSlot::AfterBlockOpen)
-    } else {
-        None
-    };
+    // BT-6310: a comment on the line of the `[` (or the `|`) stays there. The
+    // AST also holds it as the first statement's leading comment, so that
+    // statement is printed without those comments.
+    let opener = gap_comments(block.span.start(), GapSlot::AfterBlockOpen);
     let trimmed_body: Vec<ExpressionStatement>;
     let body: &[ExpressionStatement] = match &opener {
         Some(gap) if !block.body.is_empty() => {
@@ -1526,21 +1451,15 @@ fn block_shape(block: &Block) -> BlockShape {
         // lands on its own line (preventing `]]` stacking with outer closers).
         [single] => {
             let body = unparse_expression_statement(single);
-            let multiline = match layout() {
-                // Rendered at column 0: a body that only wraps there counts.
-                Layout::Current => render(&body).contains('\n'),
-                // BT-6307: only a newline the body holds itself. A body that
-                // wraps decides that at its real column.
-                Layout::Next => body.contains_hard_line(),
-            };
-            if multiline {
+            // BT-6307: only a newline the body holds itself counts. A body that
+            // wraps decides that at its real column.
+            if body.contains_hard_line() {
                 // Body renders multiline — always break so `]` gets its own line.
                 BlockShape::Forced {
                     open,
                     inner: docvec![line(), body],
                 }
-            } else if layout() == Layout::Next
-                && single.comments.leading.is_empty()
+            } else if single.comments.leading.is_empty()
                 && single.comments.trailing.is_none()
                 && is_one_token(&single.expression)
             {
@@ -1701,46 +1620,20 @@ fn unparse_cascade(receiver: &Expression, messages: &[CascadeMessage]) -> Docume
         // Single cascade message: always inline
         docvec![receiver_doc, "; ", msg_docs.into_iter().next().unwrap()]
     } else {
-        // Multiple cascade messages: try inline, break to one-per-line
-        if layout() == Layout::Next {
-            // BT-6305: one group, decided at the cascade's real column. The
-            // messages' breaks sit in the same group as the receiver, so the
-            // receiver's own group (a keyword send, BT-6306) is measured up
-            // to the first `;` and not through the whole cascade.
-            let mut rest: Vec<Document<'static>> = Vec::new();
-            for msg_doc in msg_docs {
-                rest.push(break_(";", "; "));
-                rest.push(msg_doc);
-            }
-            return if receiver_doc.contains_hard_line() {
-                // The group starts after the receiver's last line.
-                docvec![receiver_doc, group(nest(2, concat(rest)))]
-            } else {
-                group(docvec![receiver_doc, nest(2, concat(rest))])
-            };
+        // Multiple cascade messages: one group, decided at the cascade's real
+        // column (BT-6305). The messages' breaks sit in the same group as the
+        // receiver, so the receiver's own group (a keyword send, BT-6306) is
+        // measured up to the first `;` and not through the whole cascade.
+        let mut rest: Vec<Document<'static>> = Vec::new();
+        for msg_doc in msg_docs {
+            rest.push(break_(";", "; "));
+            rest.push(msg_doc);
         }
-        // Build inline version to measure
-        let mut inline_parts: Vec<Document<'static>> = vec![receiver_doc.clone()];
-        for msg_doc in &msg_docs {
-            inline_parts.push(Document::Str("; "));
-            inline_parts.push(msg_doc.clone());
-        }
-        let inline = concat(inline_parts);
-        let inline_width = render(&inline).len();
-
-        if inline_width <= usize::try_from(line_width()).unwrap_or(0) {
-            inline
+        if receiver_doc.contains_hard_line() {
+            // The group starts after the receiver's last line.
+            docvec![receiver_doc, group(nest(2, concat(rest)))]
         } else {
-            // One message per line: receiver on first line, then ;-separated continuations
-            let mut continuation: Vec<Document<'static>> = Vec::new();
-            for (i, msg_doc) in msg_docs.into_iter().enumerate() {
-                if i > 0 {
-                    continuation.push(Document::Str(";"));
-                }
-                continuation.push(line());
-                continuation.push(msg_doc);
-            }
-            docvec![receiver_doc, ";", nest(2, concat(continuation))]
+            group(docvec![receiver_doc, nest(2, concat(rest))])
         }
     }
 }
@@ -1771,30 +1664,27 @@ fn unparse_match(
         .iter()
         .map(|arm| gap_comments(arm.body.span().end(), GapSlot::AfterMatchArm))
         .collect();
-    // `next` (BT-6309): a single arm is laid out like several when it does
-    // not fit on the line or holds a newline of its own; a group decides the
-    // first, `contains_hard_line` the second.
+    // BT-6309: a single arm is laid out like several when it does not fit on
+    // the line or holds a newline of its own; a group decides the first,
+    // `contains_hard_line` the second.
     let single_arm_inline = arm_docs.len() <= 1
         && gap.is_none()
         && open.is_none()
         && arm_gaps.iter().all(Option::is_none)
-        && (layout() == Layout::Current || !arm_docs.iter().any(Document::contains_hard_line));
+        && !arm_docs.iter().any(Document::contains_hard_line);
     let rest = if single_arm_inline {
         // Single arm: try inline, break if too wide
         let joined = join_docs(arm_docs, "; ");
-        return match layout() {
-            Layout::Current => group(docvec![value_doc, " ", keyword, joined, "]"]),
-            Layout::Next => docvec![
-                value_doc,
-                " ",
-                group(docvec![
-                    keyword,
-                    nest(2, docvec![break_("", ""), joined]),
-                    break_("", ""),
-                    "]"
-                ])
-            ],
-        };
+        return docvec![
+            value_doc,
+            " ",
+            group(docvec![
+                keyword,
+                nest(2, docvec![break_("", ""), joined]),
+                break_("", ""),
+                "]"
+            ])
+        ];
     } else {
         // Multiple arms: one per line
         let mut body: Vec<Document<'static>> = Vec::new();
@@ -2163,11 +2053,8 @@ fn unparse_commented_literal(
             body.push(doc);
         }
         if let Some(trailing) = slot.and_then(|s| s.trailing.as_ref()) {
-            // One trailing-comment gap, two spaces, under `next` (BT-6310).
-            body.push(Document::Str(match layout() {
-                Layout::Current => " ",
-                Layout::Next => "  ",
-            }));
+            // One trailing-comment gap: two spaces (BT-6310).
+            body.push(Document::Str("  "));
             body.push(unparse_comment(trailing));
         }
     }
@@ -2197,25 +2084,7 @@ fn unparse_map_literal(pairs: &[MapPair], span: Span) -> Document<'static> {
 /// `#{a => 1, b => 2}` inline when it fits, one entry per line otherwise.
 /// Shared by map literals and map patterns so both wrap identically.
 fn unparse_wrapped_map(pair_docs: Vec<Document<'static>>) -> Document<'static> {
-    if layout() == Layout::Next {
-        return unparse_collection("#{", "}", pair_docs, None);
-    }
-    let mut body = Vec::new();
-    let last = pair_docs.len().saturating_sub(1);
-    for (i, pair_doc) in pair_docs.into_iter().enumerate() {
-        if i > 0 {
-            body.push(Document::Str(","));
-            body.push(break_("", " "));
-        } else {
-            body.push(break_("", ""));
-        }
-        body.push(if i < last {
-            before_comma(pair_doc)
-        } else {
-            pair_doc
-        });
-    }
-    group(docvec!["#{", nest(2, concat(body)), break_("", ""), "}",])
+    unparse_collection("#{", "}", pair_docs, None)
 }
 
 fn unparse_map_pair(pair: &MapPair) -> Document<'static> {
@@ -2320,13 +2189,26 @@ fn unparse_string_interpolation(segments: &[StringSegment]) -> Document<'static>
                 inner.push(leaf::string_content(s));
             }
             StringSegment::Interpolation(expr) => {
+                // The expression is laid out flat and never broken (BT-6364):
+                // a break would split the string literal across lines. A
+                // too-long line is left alone (string literals are exempt
+                // from the long-line lint, BT-6344). Only an expression with
+                // a forced break (a multi-statement block, a comment) keeps
+                // its layout, since it has no flat form.
+                let doc = unparse_expression(expr);
+                let flat = render_flat(&doc);
+                let body = if flat.contains('\n') {
+                    doc
+                } else {
+                    leaf::raw_text(flat)
+                };
                 if starts_with_open_brace(expr) {
                     inner.push(Document::Str("{ "));
-                    inner.push(unparse_expression(expr));
+                    inner.push(body);
                     inner.push(Document::Str(" }"));
                 } else {
                     inner.push(Document::Str("{"));
-                    inner.push(unparse_expression(expr));
+                    inner.push(body);
                     inner.push(Document::Str("}"));
                 }
             }

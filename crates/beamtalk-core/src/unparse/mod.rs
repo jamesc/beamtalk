@@ -40,7 +40,6 @@ mod round_trip;
 mod signature_text;
 mod types;
 
-pub use layout::Layout;
 pub use round_trip::FormatError;
 #[cfg(any(test, feature = "test"))]
 pub(crate) use round_trip::debug_without_layout;
@@ -68,7 +67,11 @@ use beamtalk_cerl_doc::{
     Document, break_, concat, group, if_broken, line, nest, nest_if_broken, nil,
 };
 
-use layout::{line_width, render, with_layout};
+pub use layout::{
+    DEFAULT_LINE_LENGTH, LineLength, LineLengthError, MAX_LINE_LENGTH, MIN_LINE_LENGTH,
+    current_line_length, with_line_length,
+};
+use layout::{render, render_indented};
 
 use comments::{
     leading_ends_with_orphaned_doc_comment, unparse_comment, unparse_comment_attachment_leading,
@@ -138,7 +141,7 @@ fn class_prefix(method: &MethodDefinition) -> Document<'static> {
 /// same method on disk at that indentation (ADR 0082).
 ///
 /// [`unparse_method`] renders a method at **column 0**, where the pretty-printer
-/// makes line-break decisions against the full 80-column budget. On disk the same
+/// makes line-break decisions against the full line-length budget. On disk the same
 /// method is indented under its class body, so it has `base_indent` fewer columns
 /// available and a line that fit inline at column 0 must break. A pure
 /// whitespace shift cannot *re-break* such a
@@ -176,13 +179,10 @@ pub fn reindent_method_source(base_indent: &str, source: &str) -> String {
 
     // The indent costs one column per char (spaces/tabs are single-column here);
     // reducing the budget by it makes break decisions as if rendered at the indent.
-    // `max(0)` clamps the (unreachable in practice) case of an indent wider than
-    // the line budget, where the pretty-printer would otherwise see a negative width.
-    let indent_cols = isize::try_from(base_indent.chars().count()).unwrap_or(line_width());
-    let width = (line_width() - indent_cols).max(0);
-    let rendered =
-        unparse_method_definition_inner(&method, class_prefix(&method), EmitLeadingComments::No)
-            .to_pretty_string_width(width);
+    let rendered = render_indented(
+        &unparse_method_definition_inner(&method, class_prefix(&method), EmitLeadingComments::No),
+        base_indent.chars().count(),
+    );
 
     let reindented = shift_method_indent(base_indent, &rendered);
     // `to_pretty_string_width` never emits a trailing newline; restore the
@@ -329,16 +329,6 @@ pub fn unparse_method_display_signature(method: &MethodDefinition) -> String {
 ///
 /// See [`FormatError`].
 pub fn format_source(source: &str) -> Result<String, FormatError> {
-    format_source_with_layout(source, Layout::Current)
-}
-
-/// [`format_source`] under an explicit [`Layout`] (BT-6304). Internal to the
-/// formatter layout series (BT-6303): `Layout::Current` is `format_source`.
-///
-/// # Errors
-///
-/// See [`FormatError`].
-pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String, FormatError> {
     let tokens = lex_with_eof(source);
     let (module, diags) = parse(tokens);
 
@@ -347,7 +337,7 @@ pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String,
         return Err(FormatError::ParseErrors);
     }
 
-    let formatted = with_layout(layout, || unparse_module(&module));
+    let formatted = unparse_module(&module);
     let formatted = if formatted.is_empty() || formatted.ends_with('\n') {
         formatted
     } else {
@@ -363,8 +353,19 @@ pub fn format_source_with_layout(source: &str, layout: Layout) -> Result<String,
         formatted
     };
 
-    round_trip::verify_round_trip_with(source, &module, &formatted, layout)?;
+    round_trip::verify_round_trip(source, &module, &formatted)?;
     Ok(formatted)
+}
+
+/// [`format_source`] laid out to `length` columns (`[format] line-length`,
+/// BT-6344). `format_source` is this at the line length in force on the
+/// thread, the default outside a [`with_line_length`] scope.
+///
+/// # Errors
+///
+/// See [`FormatError`].
+pub fn format_source_at(source: &str, length: LineLength) -> Result<String, FormatError> {
+    with_line_length(length, || format_source(source))
 }
 
 /// The line ending of `source`'s layout (BT-5183): the shared
@@ -520,15 +521,10 @@ fn unparse_method_signature_doc_with(
 /// hand-constructed/synthesized one) degrades to the bare operator rather
 /// than panicking, matching protocol signatures' existing behaviour and
 /// AGENTS.md's "never panic on user input" rule.
-fn unparse_selector_and_params(
-    selector: &MessageSelector,
-    parameters: &[ParameterDefinition],
-) -> Document<'static> {
-    unparse_selector_and_params_with(selector, parameters, &Document::Str(" "))
-}
-
-/// [`unparse_selector_and_params`] with `keyword_separator` between the
-/// keyword parts of a keyword selector (and nowhere else).
+///
+/// `keyword_separator` goes between the keyword parts of a keyword selector
+/// (and nowhere else): a plain space, or a break so that a signature that
+/// does not fit puts each part on its own line.
 fn unparse_selector_and_params_with(
     selector: &MessageSelector,
     parameters: &[ParameterDefinition],

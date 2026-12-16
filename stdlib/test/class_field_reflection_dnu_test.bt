@@ -37,9 +37,7 @@ TestCase subclass: ClassFieldReflectionDnuTest
         GuardedDiffClassRoot fieldAt: #x put: 1
       ]
       raise: #does_not_understand
-    self should: [
-      self dynamicClass fieldAt: #x put: 1
-    ] raise: #does_not_understand
+    self should: [self dynamicClass fieldAt: #x put: 1] raise: #does_not_understand
 
   testHasFieldOnAClassIsDoesNotUnderstand =>
     @expect dnu
@@ -71,13 +69,9 @@ TestCase subclass: ClassFieldReflectionDnuTest
   testFieldReflectionFromTheClassProcessIsDoesNotUnderstand =>
     cls := ClassFieldReflectionProbe
     @expect dnu
-    self should: [
-      cls run: [ClassFieldReflectionProbe hasField: #x]
-    ] raise: #does_not_understand
+    self should: [cls run: [ClassFieldReflectionProbe hasField: #x]] raise: #does_not_understand
     @expect dnu
-    self should: [
-      cls run: [ClassFieldReflectionProbe fieldAt: #x]
-    ] raise: #does_not_understand
+    self should: [cls run: [ClassFieldReflectionProbe fieldAt: #x]] raise: #does_not_understand
 
   // A class that defines its own class method of one of these names: that
   // method answers on every route, and `respondsTo:` agrees.
@@ -97,18 +91,10 @@ TestCase subclass: ClassFieldReflectionDnuTest
 
   testFieldReflectionThroughPerformIsDoesNotUnderstand =>
     cls := self dynamicClass
-    self should: [
-      cls perform: #fieldAt: withArguments: #(#x)
-    ] raise: #does_not_understand
-    self should: [
-      cls perform: #fieldAt:put: withArguments: #(#x, 1)
-    ] raise: #does_not_understand
-    self should: [
-      cls perform: #hasField: withArguments: #(#x)
-    ] raise: #does_not_understand
-    self should: [
-      cls perform: #clearField: withArguments: #(#x)
-    ] raise: #does_not_understand
+    self should: [cls perform: #fieldAt: withArguments: #(#x)] raise: #does_not_understand
+    self should: [cls perform: #fieldAt:put: withArguments: #(#x, 1)] raise: #does_not_understand
+    self should: [cls perform: #hasField: withArguments: #(#x)] raise: #does_not_understand
+    self should: [cls perform: #clearField: withArguments: #(#x)] raise: #does_not_understand
 
   testDoesNotUnderstandNamesTheClassAndSelector =>
     @expect dnu
@@ -131,21 +117,19 @@ TestCase subclass: ClassFieldReflectionDnuTest
 
   testClassVarNamesIsDoesNotUnderstand =>
     cls := self dynamicClass
-    self should: [
-      cls perform: #classVarNames withArguments: #()
-    ] raise: #does_not_understand
-    self should: [
-      cls perform: #allClassVarNames withArguments: #()
-    ] raise: #does_not_understand
+    self should: [cls perform: #classVarNames withArguments: #()] raise: #does_not_understand
+    self should: [cls perform: #allClassVarNames withArguments: #()] raise: #does_not_understand
 
   testPerformLocallyIsDoesNotUnderstand =>
     cls := self dynamicClass
-    self should: [
-      cls perform: #performLocally:withArguments: withArguments: #(#rootName, #())
-    ] raise: #does_not_understand
+    self
+      should: [cls perform: #performLocally:withArguments: withArguments: #(#rootName, #())]
+      raise: #does_not_understand
 
   testPerformWithArgumentsStillWorksOnAClass =>
     cls := self dynamicClass
     self assert: (cls perform: #rootName withArguments: #()) equals: #root
     self assert: (cls perform: #add:and: withArguments: #(2, 3)) equals: 5
-    self assert: (GuardedDiffClassLeaf perform: #receiverName withArguments: #()) equals: #GuardedDiffClassLeaf
+    self
+      assert: (GuardedDiffClassLeaf perform: #receiverName withArguments: #())
+      equals: #GuardedDiffClassLeaf

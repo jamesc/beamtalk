@@ -49,78 +49,52 @@ fn parse_generic_class_definition_no_params() {
     assert!(class.type_params.is_empty());
 }
 
-// --- ADR 0068 Phase 2d: Bounded type parameters ---
+// --- BT-5347: bounded type parameters were removed ---
+
+const BOUND_REMOVED: &str = "bounded type parameters were removed (BT-5347)";
 
 #[test]
-fn parse_bounded_type_param_single() {
-    let module = parse_ok(
+fn bounded_type_param_on_a_class_is_a_parse_error() {
+    let errors = parse_err(
         "Actor subclass: Logger(T :: Printable)
   log: item :: T => item asString",
     );
-    let class = &module.classes[0];
-    assert_eq!(class.name.name, "Logger");
-    assert_eq!(class.type_params.len(), 1);
-    assert_eq!(class.type_params[0].name.name, "T");
-    assert!(class.type_params[0].bound.is_some());
-    assert_eq!(
-        class.type_params[0].bound.as_ref().unwrap().name,
-        "Printable"
+    assert!(
+        errors.iter().any(|d| d.message.contains(BOUND_REMOVED)),
+        "expected the removed-bound error, got {errors:?}"
     );
 }
 
 #[test]
-fn parse_bounded_type_param_mixed() {
-    // T is bounded, E is unbounded
-    let module = parse_ok(
-        "Value subclass: Container(T :: Printable, E)
-  state: item :: T = nil",
+fn bounded_type_param_in_a_list_is_a_parse_error_and_the_rest_still_parses() {
+    let source = "Value subclass: Container(T :: Printable, E)
+  state: item :: T = nil";
+    let errors = parse_err(source);
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|d| d.message.contains(BOUND_REMOVED))
+            .count(),
+        1,
+        "one error for the one bound, got {errors:?}"
     );
+    // The declaration keeps both parameters, so later passes see a class.
+    let (module, _) = parse(lex_with_eof(source));
     let class = &module.classes[0];
     assert_eq!(class.type_params.len(), 2);
     assert_eq!(class.type_params[0].name.name, "T");
-    assert!(class.type_params[0].bound.is_some());
-    assert_eq!(
-        class.type_params[0].bound.as_ref().unwrap().name,
-        "Printable"
-    );
     assert_eq!(class.type_params[1].name.name, "E");
-    assert!(class.type_params[1].bound.is_none());
 }
 
 #[test]
-fn parse_bounded_type_param_all_bounded() {
-    let module = parse_ok(
-        "Value subclass: SortedMap(K :: Comparable, V :: Printable)
-  state: items = #[]",
-    );
-    let class = &module.classes[0];
-    assert_eq!(class.type_params.len(), 2);
-    assert_eq!(class.type_params[0].name.name, "K");
-    assert_eq!(
-        class.type_params[0].bound.as_ref().unwrap().name,
-        "Comparable"
-    );
-    assert_eq!(class.type_params[1].name.name, "V");
-    assert_eq!(
-        class.type_params[1].bound.as_ref().unwrap().name,
-        "Printable"
-    );
-}
-
-#[test]
-fn parse_bounded_type_param_protocol() {
-    // Protocol with bounded type params
-    let module = parse_ok(
+fn bounded_type_param_on_a_protocol_is_a_parse_error() {
+    let errors = parse_err(
         "Protocol define: Mapper(T :: Printable)
   map: block :: Block(T, Object) -> Object",
     );
-    let proto = &module.protocols[0];
-    assert_eq!(proto.type_params.len(), 1);
-    assert_eq!(proto.type_params[0].name.name, "T");
-    assert!(proto.type_params[0].bound.is_some());
-    assert_eq!(
-        proto.type_params[0].bound.as_ref().unwrap().name,
-        "Printable"
+    assert!(
+        errors.iter().any(|d| d.message.contains(BOUND_REMOVED)),
+        "expected the removed-bound error, got {errors:?}"
     );
 }
 

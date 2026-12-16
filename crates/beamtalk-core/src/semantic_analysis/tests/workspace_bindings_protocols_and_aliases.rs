@@ -34,7 +34,6 @@ fn fixture_sourced_protocol_name_is_not_unresolved() {
     let fixture_protocol = ProtocolInfo {
         name: EcoString::from("Displayable"),
         type_params: vec![],
-        type_param_bounds: vec![],
         methods: vec![],
         class_methods: vec![],
         package: None,
@@ -70,7 +69,7 @@ fn fixture_sourced_protocol_name_is_not_unresolved() {
 // (`register_protocol_classes`) and hands those to the checker along with the
 // real cross-file classes. A protocol defined in *another* file would
 // otherwise reach `analyse_full` as a plain `pre_loaded_classes` entry:
-// `has_class` would become true, defeating `is_type_compatible`'s "unknown
+// `has_class` would become true, defeating `assignable`'s "unknown
 // type → compatible" escape hatch, and the nominal walk would flag a false
 // "declares return type P, but body returns C" (and "expects P, got C" for
 // params) for a class that structurally conforms — while `beamtalk build`,

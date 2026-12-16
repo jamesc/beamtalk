@@ -1,0 +1,61 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6300: coverage for the `MethodSourceScan` wrapper over
+// `beamtalk_method_source_scan`. The compiler port is not running under BUnit, so
+// every scan degrades to an empty list here regardless of the source it is given
+// (the same limit `system_navigation_fields_test.bt` records); what these tests
+// pin is the wrapper's binding: the four selectors exist, each reaches its
+// Erlang function (a bad argument raises that function's `type_error`, an
+// unbound name would raise `does_not_understand`) and a good argument answers a
+// list. The scans themselves run end to end in the REPL protocol suite
+// (`tests/repl-protocol/cases/system_navigation_characterisation.btscript`).
+
+TestCase subclass: MethodSourceScanTest
+
+  // --- selectors ---
+  testBindsTheFourScans =>
+    self assert: (MethodSourceScan class includesSelector: #allSendsIn:)
+    self assert: (MethodSourceScan class includesSelector: #findFieldReadersIn:field:)
+    self assert: (MethodSourceScan class includesSelector: #findFieldWritersIn:field:)
+    self assert: (MethodSourceScan class includesSelector: #announceSitesIn:)
+
+  // --- round trips: a source string answers a list ---
+  testAllSendsInAnswersAList =>
+    self assert: ((MethodSourceScan allSendsIn: "run => self foo: 1") isKindOf: List)
+
+  testFindFieldReadersInAnswersAList =>
+    self
+      assert: ((MethodSourceScan findFieldReadersIn: "get => self.count" field: #count)
+        isKindOf: List)
+
+  testFindFieldWritersInAnswersAList =>
+    self
+      assert: ((MethodSourceScan findFieldWritersIn: "set => self.count := 1" field: #count)
+        isKindOf: List)
+
+  testAnnounceSitesInAnswersAList =>
+    self
+      assert: ((MethodSourceScan announceSitesIn: "emit => bus announce: Foo new") isKindOf: List)
+
+  // --- the Erlang function's own argument check surfaces through the wrapper ---
+  //
+  // A literal `42` is refused at compile time (the wrapper is typed), so the
+  // value comes out of a collection, which the checker sees as untyped.
+  badSource => (List new add: 42) first
+
+  testAllSendsInRejectsANonString =>
+    self should: [MethodSourceScan allSendsIn: self badSource] raise: #type_error
+
+  testAnnounceSitesInRejectsANonString =>
+    self should: [MethodSourceScan announceSitesIn: self badSource] raise: #type_error
+
+  testFindFieldReadersInRejectsANonString =>
+    self
+      should: [MethodSourceScan findFieldReadersIn: self badSource field: #count]
+      raise: #type_error
+
+  testFindFieldWritersInRejectsANonString =>
+    self
+      should: [MethodSourceScan findFieldWritersIn: self badSource field: #count]
+      raise: #type_error

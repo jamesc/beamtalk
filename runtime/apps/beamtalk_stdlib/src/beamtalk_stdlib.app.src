@@ -62,6 +62,7 @@
             #{name => 'List', module => 'bt@stdlib@list', parent => 'Collection', package => 'stdlib', kind => object, type_params => ['E']},
             #{name => 'Logger', module => 'bt@stdlib@logger', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'Metaclass', module => 'bt@stdlib@metaclass', parent => 'Class', package => 'stdlib', kind => object, type_params => []},
+            #{name => 'MethodSourceScan', module => 'bt@stdlib@method_source_scan', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'Node', module => 'bt@stdlib@node', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'NodeDown', module => 'bt@stdlib@node_down', parent => 'Announcement', package => 'stdlib', kind => object, type_params => []},
             #{name => 'NodeShapeSkew', module => 'bt@stdlib@node_shape_skew', parent => 'Announcement', package => 'stdlib', kind => object, type_params => []},
@@ -132,6 +133,7 @@
             #{name => 'Uuid', module => 'bt@stdlib@uuid', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'Value', module => 'bt@stdlib@value', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'Workspace', module => 'bt@stdlib@workspace', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
+            #{name => 'XrefIndex', module => 'bt@stdlib@xref_index', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'ZlibStream', module => 'bt@stdlib@zlib_stream', parent => 'Object', package => 'stdlib', kind => object, type_params => []}
         ]},
         {protocol_modules, ['bt@stdlib@comparable', 'bt@stdlib@enumerable', 'bt@stdlib@json_mappable', 'bt@stdlib@json_representable', 'bt@stdlib@printable']},

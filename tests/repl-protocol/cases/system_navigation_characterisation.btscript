@@ -77,10 +77,12 @@ SystemNavigation messagesSentBy: AnnounceEmitter >> #emitBoth
 // CLASSESNAMED: — resolves from the registry, dropping unknown names
 // ===========================================================================
 //
-// A class still inside `init/1` is skipped today, like an unknown name. That
-// case needs a class process caught mid-`init`, which a script cannot hold
-// open: it is pinned in `beamtalk_interface_tests` ("classesNamed skips a class
-// still inside init/1"). Step R4 changes it to nil-after-a-delay (owner-approved).
+// `classesNamed:` is a loop over `Beamtalk classNamed:` (step R4, BT-6299). A
+// class still inside `init/1` answers nil after the 5 s call timeout and is
+// dropped, like an unknown name. That case needs a class process caught
+// mid-`init`, which a script cannot hold open: it is pinned in
+// `beamtalk_interface_tests` ("classNamed answers nil for a class still inside
+// init/1").
 
 SystemNavigation classesNamed: #(#FfiFixture, #NoSuchClassBT6289, #FieldChild)
 // => ["FfiFixture","FieldChild"]

@@ -52,10 +52,7 @@ sealed typed Object subclass: Tls
   /// // => 8
   /// ```
   class clientOptions: host :: String alpn: protos :: List(String) -> List(Object) =>
-    self
-      clientOptions: host
-      alpn: protos
-      verify: #verify_peer
+    self clientOptions: host alpn: protos verify: #verify_peer
 
   /// Same, with an explicit verify policy: `#verify_peer` verifies against
   /// the system CAs (the secure default above); `#verify_none` skips
@@ -70,7 +67,9 @@ sealed typed Object subclass: Tls
   /// (Tls clientOptions: "example.com" alpn: #("h2") verify: #verify_none) size
   /// // => 6
   /// ```
-  class clientOptions: host :: String alpn: protos :: List(String) verify: mode :: TlsVerify -> List(Object) =>
+  class clientOptions: host :: String
+      alpn: protos :: List(String)
+      verify: mode :: TlsVerify -> List(Object) =>
     alpn := protos collect: [:proto | Binary fromIolist: proto]
     base :: List(Object) := #(#binary, {#packet, #raw}, {#active, false}, {#verify, mode})
     mode =:= #verify_peer
@@ -81,14 +80,13 @@ sealed typed Object subclass: Tls
         ]
       ]
     base := base ++ #({#alpn_advertised_protocols, alpn})
-    mode =:= #verify_peer
-      ifTrue: [
-        // Untyped stock-OTP FFI (no spec for pkix_verify_hostname_match_fun/1):
-        // the fun is intentionally Dynamic; its placement is pinned by TlsTest.
-        @expect type
-        matchfun :: Dynamic := (Erlang public_key) pkix_verify_hostname_match_fun: #https
-        base := base ++ #({#customize_hostname_check, #({#match_fun, matchfun})})
-      ]
+    mode =:= #verify_peer ifTrue: [
+      // Untyped stock-OTP FFI (no spec for pkix_verify_hostname_match_fun/1):
+      // the fun is intentionally Dynamic; its placement is pinned by TlsTest.
+      @expect type
+      matchfun :: Dynamic := (Erlang public_key) pkix_verify_hostname_match_fun: #https
+      base := base ++ #({#customize_hostname_check, #({#match_fun, matchfun})})
+    ]
     sni := self sniOf: host
     sni isNil ifTrue: [^base]
     base ++ #({#server_name_indication, sni})
@@ -108,7 +106,9 @@ sealed typed Object subclass: Tls
     certs :: Dynamic := [(Erlang public_key) cacerts_get]
       on: Error
       do: [:e |
-        Error signal: "could not load system CA certificates (public_key:cacerts_get/0 needs OTP 25+ and a readable OS trust store)" reason: e reason
+        Error
+          signal: "could not load system CA certificates (public_key:cacerts_get/0 needs OTP 25+ and a readable OS trust store)"
+          reason: e reason
       ]
     certs
 

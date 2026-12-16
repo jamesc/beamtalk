@@ -48,20 +48,6 @@ mod send;
 
 pub use cascade::cascade_drops_update;
 
-/// The class whose method table answers for a `Known` type name.
-///
-/// A symbol singleton (`#foo`) is a subtype of `Symbol` and has no method
-/// table of its own, so its selectors resolve through `Symbol`; every other
-/// name resolves through itself. Callers keep the original name for
-/// user-facing messages and `Self`-typed returns.
-pub(super) fn method_resolution_class(name: &str) -> &str {
-    if crate::semantic_analysis::string_utils::is_symbol_singleton_name(name) {
-        "Symbol"
-    } else {
-        name
-    }
-}
-
 /// How [`type_resolver::resolve_declared_type`] treats constructs that
 /// only make sense in a particular resolution setting.
 ///
@@ -418,7 +404,7 @@ impl TypeChecker {
         // the borrow checker) would not — see `resolution_context`'s doc.
         let mut ctx = type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
-            &mut self.referenced_aliases,
+            &self.referenced_aliases,
             Some(hierarchy),
         );
         Self::set_param_types(
@@ -602,7 +588,7 @@ impl TypeChecker {
         // (`receiver_type_for_class`) resolve to, so `E` flows between them
         // without a warning, and it never collapses to `Dynamic`. Mismatch
         // checks treat the placeholder as compatible with anything
-        // (`detect_assignment_type_mismatch`, `type_args_compatible`).
+        // (`detect_assignment_type_mismatch`, `assignable`).
         // Block parameter annotations share this rule
         // (`resolve_block_param_types`).
         let subst = type_resolver::SubstitutionMap::new();
@@ -750,9 +736,15 @@ impl TypeChecker {
                 match name {
                     "true" | "false" => InferredType::known(WellKnownClass::Boolean.as_str()),
                     "nil" => InferredType::known(WellKnownClass::UndefinedObject.as_str()),
-                    "self" => env
-                        .get_local("self")
-                        .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown)),
+                    // In a class method `self` is the class object: a bare
+                    // `self` is `Meta` like a class literal (BT-6318 review).
+                    "self" => match env.get_local("self") {
+                        Some(InferredType::Known { class_name, .. }) if env.in_class_method => {
+                            InferredType::meta(class_name)
+                        }
+                        Some(other) => other,
+                        None => InferredType::Dynamic(DynamicReason::Unknown),
+                    },
                     _ => {
                         // First check environment for local variables or parameters
                         if let Some(ty) = env.get_local(name) {
@@ -771,13 +763,11 @@ impl TypeChecker {
                                 } else if let Some(field_type) =
                                     hierarchy.state_field_type(&class_name, name)
                                 {
-                                    type_resolver::resolve_declared_type_in(
+                                    self.resolution_context(hierarchy).resolve_declared_type(
                                         &field_type,
                                         &type_resolver::SubstitutionMap::new(),
                                         self.protocol_registry.as_deref(),
-                                        self.alias_registry.as_deref(),
                                         TypeStringContext::Declared,
-                                        Some(hierarchy),
                                     )
                                 } else {
                                     InferredType::Dynamic(DynamicReason::Unknown)
@@ -836,13 +826,11 @@ impl TypeChecker {
                         && let Some(field_type) =
                             hierarchy.state_field_type(&class_name, &field.name)
                     {
-                        result = type_resolver::resolve_declared_type_in(
+                        result = self.resolution_context(hierarchy).resolve_declared_type(
                             &field_type,
                             &type_resolver::SubstitutionMap::new(),
                             self.protocol_registry.as_deref(),
-                            self.alias_registry.as_deref(),
                             TypeStringContext::Declared,
-                            Some(hierarchy),
                         );
                     }
                 }
@@ -1017,7 +1005,7 @@ impl TypeChecker {
                                 &type_args,
                                 parent,
                                 hierarchy,
-                                self.alias_registry.as_deref(),
+                                &self.resolution_context(hierarchy),
                             )
                         } else {
                             InferredType::Dynamic(DynamicReason::Unknown)

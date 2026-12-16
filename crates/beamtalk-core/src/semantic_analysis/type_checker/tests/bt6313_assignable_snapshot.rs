@@ -1,54 +1,44 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-6313 (ADR 0161 step 2): [`assignable`] against the string rules and the
-//! other rules it replaces, over a **fixed, checked-in universe**, with the
-//! disagreement group counts pinned.
+//! BT-6313 (ADR 0161 step 2, re-baselined by step 5): [`assignable`] against
+//! the independent structured reference (`ref_assignable`, in
+//! `bt6064_compat_differential.rs`) and the production rules that still judge
+//! a pair on their own, over a **fixed, checked-in universe**.
 //!
-//! The BT-6064 differential (`bt6064_compat_differential.rs`, `#[ignore]`d)
-//! measures the live corpus, so a stdlib edit moves its numbers. This test
-//! runs the same comparison over `bt6313_universe.txt` (the builtin signature
-//! types plus the seed list, written down once) in a world built from fixed
-//! sources ([`FIXTURE`]: user classes, three protocols, three aliases), so a
-//! stdlib edit cannot break it. A caller-migration PR (ADR 0161 steps 4a–4j)
-//! re-baselines [`EXPECTED`] on purpose, naming the decision (D1–D10) whose
-//! groups it removes; step 5 turns it into a reference-versus-oracle-table test
-//! once the string rules are gone.
+//! The universe is `bt6313_universe.txt` (the builtin signature types plus the
+//! seed list, written down once) in a world built from fixed sources
+//! ([`FIXTURE`]: user classes, three protocols, three aliases), so a stdlib
+//! edit cannot break the test. The string rules this test was first written
+//! against (`is_type_compatible`, `is_assignable_to`,
+//! `is_assignable_to_with_variance`, `type_args_compatible` and the rest) were
+//! deleted in step 5; their disagreements with `assignable` are the decisions
+//! D1-D12 in `assignability.rs` and in the spec.
 //!
 //! # The two passes
 //!
-//! * **A**: the universe as written, aliases unexpanded (an alias name is an
-//!   unknown class to the string rules).
+//! * **A**: the universe as written, aliases unexpanded.
 //! * **B**: every alias expanded first, the way production expands it before it
-//!   calls a rule. The string rules get the expanded text; `assignable` gets
-//!   the original type resolved *through the alias registry*, which is the
-//!   boundary function's alias path.
-//!
-//! # The rules compared
-//!
-//! `is_type_compatible`, `is_assignable_to`, `is_assignable_to_with_variance`,
-//! `is_return_type_refinement`, `type_args_compatible`, `shape_assignable`,
-//! `known_type_compatible_with_expected`, `classify_union_arg_compat`; and,
-//! with the protocol registry, `metatype_assignable_to`, protocol conformance
-//! (`conforms_structurally`), `set_operator_accepts` and `union_accepts` (which
-//! cover `fits_union_member`, `fits_class_member`, `conforms_to_protocol` and
-//! `fits_any_slot`). The set-operator types are built structurally (the text
-//! grammar reads neither `\` nor `&` yet, ADR 0161 step 3e).
+//!   calls a rule; `assignable` gets the original type resolved *through the
+//!   alias registry*, which is the boundary function's alias path.
 //!
 //! # Checks
 //!
-//! * [`assignable_agrees_with_the_reference`]: `assignable` and the BT-6064
-//!   reference give the same answer on every pair the reference could judge
-//!   (neither side mentions a metatype, set operator or shape).
+//! * [`assignable_agrees_with_the_reference`]: `assignable` and the reference
+//!   give the same answer on every pair the reference could judge (neither
+//!   side mentions a metatype, set operator or shape).
 //! * [`assignable_vs_the_reference_arms`]: where the reference had an arm for a
 //!   class object or a set operator, the counts of the disagreements.
-//! * [`string_rules_vs_assignable_group_counts`]: every string rule against
-//!   `assignable`, grouped by cause, counted.
+//! * [`bt6313_remaining_rules_vs_assignable_group_counts`]: the production
+//!   rules that still answer on their own (`shape_assignable`,
+//!   `set_operator_accepts`, `union_accepts`, `conforms_structurally`,
+//!   `is_return_type_refinement`) against `assignable`, grouped by cause,
+//!   counted.
 //!
 //! To re-baseline after a deliberate change:
 //!
 //! ```text
-//! BT6313_PRINT=1 cargo test -p beamtalk-core --lib bt6313_string_rules -- --nocapture
+//! BT6313_PRINT=1 cargo test -p beamtalk-core --lib bt6313_remaining_rules -- --nocapture
 //! ```
 //!
 //! and paste the printed table into [`EXPECTED`]. To regenerate the universe
@@ -63,20 +53,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::super::assignability::{
-    Judge, Mode, assignable, assignable_in, assignable_with_variance,
-    classify_union_arg_assignable, resolve_declared_boundary, return_refinement,
+    Judge, Mode, assignable, assignable_in, assignable_with_variance, resolve_declared_boundary,
+    return_refinement,
 };
-use super::super::diagnostic_facts::ClassObjectType;
-use super::super::validation::UnionArgCompat;
 use super::bt6064_compat_differential::{
-    CLASS_OBJECTS, SEEDS, cause, collect_builtin_types, kind, ref_assignable, ref_class_object,
+    CLASS_OBJECTS, SEEDS, collect_builtin_types, kind, ref_assignable, ref_class_object,
     ref_refinement, ref_set_operator, ref_variance, set_operator_declared, to_structured,
 };
 use super::common::*;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
-use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::source_analysis::{lex_with_eof, parse};
 
 /// `B` = a builtin signature type, `S` = a seed, `BS` = both; a tab, then the
@@ -395,15 +382,6 @@ fn render_with_examples(table: &Table) -> String {
     out
 }
 
-/// `AllCompatible`/`Unclassifiable`/`SomeIncompatible{compat}` as a comparable value.
-fn summarize(compat: &UnionArgCompat) -> (u8, usize) {
-    match compat {
-        UnionArgCompat::AllCompatible => (0, 0),
-        UnionArgCompat::Unclassifiable => (1, 0),
-        UnionArgCompat::SomeIncompatible { compat, .. } => (2, *compat),
-    }
-}
-
 /// Every group of disagreeing pairs between a rule and `assignable`, in pass
 /// `pass` (`'A'` or `'B'`). Returns the pair count too.
 #[allow(clippy::too_many_lines)] // one block per rule, kept flat so each reads against the spec
@@ -419,43 +397,10 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
             tally(table, format!("{pass} [{rule}] {key}"), production, example);
         };
     for a in &entries {
-        let a_eco: ecow::EcoString = a.text.as_str().into();
         for e in &entries {
             pairs += 1;
-            let e_eco: ecow::EcoString = e.text.as_str().into();
             let production = a.production && e.production;
             let (sa, se) = (&a.plain, &e.plain);
-            let entry_points = [
-                (
-                    "is_type_compatible",
-                    TypeChecker::is_type_compatible(&a_eco, &e_eco, h),
-                    assignable_in(sa, se, &plain, Mode::Lenient),
-                ),
-                (
-                    "is_assignable_to",
-                    TypeChecker::is_assignable_to(&a_eco, &e_eco, h),
-                    assignable_in(sa, se, &plain, Mode::Strict),
-                ),
-                (
-                    "is_assignable_to_with_variance",
-                    TypeChecker::is_assignable_to_with_variance(&a_eco, &e_eco, h, registry),
-                    assignable_with_variance(sa, se, &Judge::new(h, Some(registry))),
-                ),
-            ];
-            for (rule, string_says, ours) in entry_points {
-                if string_says != ours {
-                    let why = cause(rule != "is_type_compatible", &a.text, &e.text, sa, se, h);
-                    // The decision id (`D4`, `D10`, ...): the first word of the cause.
-                    let id = why.split(' ').next().unwrap_or(why);
-                    note(
-                        table,
-                        rule,
-                        format!("{id} | string={string_says} assignable={ours}"),
-                        production,
-                        (&a.text, &e.text),
-                    );
-                }
-            }
             let kinds = || format!("{}->{}", kind(sa, h), kind(se, h));
             let refinement = TypeChecker::is_return_type_refinement(&a.declared, &e.declared, h);
             let ours = return_refinement(sa, se, &plain);
@@ -468,29 +413,6 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
                     (&a.text, &e.text),
                 );
             }
-            // `type_args_compatible` is defined for a `Known` expected slot and a
-            // `Known` (or all-`Known` union) actual; anything else it skips by design.
-            let args_defined = matches!(se, InferredType::Known { .. })
-                && match sa {
-                    InferredType::Known { .. } => true,
-                    InferredType::Union { members, .. } => members
-                        .iter()
-                        .all(|m| matches!(m, InferredType::Known { .. })),
-                    _ => false,
-                };
-            if args_defined {
-                let rule = TypeChecker::type_args_compatible(se, sa, h);
-                let ours = assignable_in(sa, se, &plain, Mode::Lenient);
-                if rule != ours {
-                    note(
-                        table,
-                        "type_args_compatible",
-                        format!("{} | rule={rule} assignable={ours}", kinds()),
-                        production,
-                        (&a.text, &e.text),
-                    );
-                }
-            }
             if sa.contains_shape() || se.contains_shape() {
                 let rule = TypeChecker::shape_assignable(sa, se, h).is_ok();
                 let ours = assignable_in(sa, se, &plain, Mode::Lenient);
@@ -499,37 +421,6 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
                         table,
                         "shape_assignable",
                         format!("{} | rule={rule} assignable={ours}", kinds()),
-                        production,
-                        (&a.text, &e.text),
-                    );
-                }
-            }
-            if let Some(class_name) = rule_class_name(sa) {
-                let type_args: &[InferredType] = match sa {
-                    InferredType::Known { type_args, .. } => type_args,
-                    _ => &[],
-                };
-                let rule =
-                    TypeChecker::known_type_compatible_with_expected(&class_name, type_args, se, h);
-                let ours = assignable_in(sa, se, &plain, Mode::Lenient);
-                if rule != ours {
-                    note(
-                        table,
-                        "known_type_compatible_with_expected",
-                        format!("{} | rule={rule} assignable={ours}", kinds()),
-                        production,
-                        (&a.text, &e.text),
-                    );
-                }
-            }
-            if let InferredType::Union { members, .. } = sa {
-                let rule = summarize(&TypeChecker::classify_union_arg_compat(members, &e_eco, h));
-                let ours = summarize(&classify_union_arg_assignable(members, se, &plain));
-                if rule != ours {
-                    note(
-                        table,
-                        "classify_union_arg_compat",
-                        format!("{} | rule={rule:?} assignable={ours:?}", kinds()),
                         production,
                         (&a.text, &e.text),
                     );
@@ -560,83 +451,7 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
             }
         }
     }
-    pairs += class_object_groups(world, &entries, pass, table);
     pairs += set_operator_groups(world, &entries, pass, table);
-    pairs
-}
-
-/// The class objects `metatype_assignable_to` is asked about: the BT-6064 set
-/// plus the fixture's classes, a protocol literal and two protocol metatypes.
-fn class_objects(world: &World) -> Vec<(ClassObjectType<'static>, InferredType)> {
-    // Leaked once per call: a handful of short names in a test.
-    let leak =
-        |s: &str| -> &'static ecow::EcoString { Box::leak(Box::new(ecow::EcoString::from(s))) };
-    let mut out = Vec::new();
-    let classes = CLASS_OBJECTS
-        .iter()
-        .copied()
-        .chain(["Animal", "Dog", "Stone", "Speaker"])
-        .filter(|c| world.hierarchy.has_class(c));
-    for class in classes {
-        out.push((
-            ClassObjectType::Class(leak(class)),
-            InferredType::Meta {
-                class_name: class.into(),
-                provenance: TypeProvenance::Inferred(Span::default()),
-            },
-        ));
-    }
-    for protocol in ["Speaker", "Heavy"] {
-        out.push((
-            ClassObjectType::Protocol(leak(protocol)),
-            InferredType::ProtocolMeta {
-                protocol_name: protocol.into(),
-                provenance: TypeProvenance::Inferred(Span::default()),
-            },
-        ));
-    }
-    out
-}
-
-/// `metatype_assignable_to` (both towers) against the class-object arm.
-fn class_object_groups(world: &World, entries: &[Item], pass: char, table: &mut Table) -> usize {
-    let h = &world.hierarchy;
-    let full = Judge::new(h, Some(&world.protocols));
-    let mut pairs = 0;
-    for (value, value_ty) in class_objects(world) {
-        for e in entries {
-            let text: ecow::EcoString = e.text.as_str().into();
-            for (mode, tower) in [
-                (
-                    Mode::Lenient,
-                    TypeChecker::is_type_compatible as fn(&_, &_, &_) -> bool,
-                ),
-                (Mode::Strict, TypeChecker::is_assignable_to),
-            ] {
-                pairs += 1;
-                let rule = TypeChecker::metatype_assignable_to(
-                    value,
-                    &text,
-                    h,
-                    Some(&world.protocols),
-                    tower,
-                );
-                let ours = assignable_in(&value_ty, &e.full, &full, mode);
-                if rule != ours {
-                    tally(
-                        table,
-                        format!(
-                            "{pass} [metatype_assignable_to {mode:?}] {} -> {} | rule={rule} assignable={ours}",
-                            kind(&value_ty, h),
-                            kind(&e.full, h)
-                        ),
-                        e.production,
-                        (&value.to_string(), &e.text),
-                    );
-                }
-            }
-        }
-    }
     pairs
 }
 
@@ -738,396 +553,6 @@ fn name_kind(name: &str) -> &'static str {
 /// Group counts pinned: `(group, disagreeing pairs, of which production)`.
 const EXPECTED: &[(&str, usize, usize)] = &[
     (
-        "A [classify_union_arg_compat] union->class | rule=(0, 0) assignable=(2, 0)",
-        108,
-        0,
-    ),
-    (
-        "A [classify_union_arg_compat] union->class | rule=(0, 0) assignable=(2, 1)",
-        56,
-        0,
-    ),
-    (
-        "A [classify_union_arg_compat] union->class | rule=(2, 1) assignable=(0, 0)",
-        4,
-        1,
-    ),
-    (
-        "A [classify_union_arg_compat] union->metatype | rule=(0, 0) assignable=(2, 0)",
-        414,
-        0,
-    ),
-    (
-        "A [classify_union_arg_compat] union->metatype | rule=(0, 0) assignable=(2, 1)",
-        90,
-        0,
-    ),
-    (
-        "A [classify_union_arg_compat] union->shape | rule=(0, 0) assignable=(2, 0)",
-        440,
-        0,
-    ),
-    (
-        "A [classify_union_arg_compat] union->shape | rule=(0, 0) assignable=(2, 1)",
-        120,
-        0,
-    ),
-    (
-        "A [classify_union_arg_compat] union->union | rule=(0, 0) assignable=(2, 0)",
-        124,
-        11,
-    ),
-    (
-        "A [classify_union_arg_compat] union->union | rule=(0, 0) assignable=(2, 1)",
-        190,
-        27,
-    ),
-    (
-        "A [classify_union_arg_compat] union->union | rule=(2, 1) assignable=(0, 0)",
-        4,
-        1,
-    ),
-    (
-        "A [is_assignable_to] D1 | string=false assignable=true",
-        717,
-        0,
-    ),
-    (
-        "A [is_assignable_to] D1 | string=true assignable=false",
-        1395,
-        0,
-    ),
-    (
-        "A [is_assignable_to] D10 | string=false assignable=true",
-        661,
-        580,
-    ),
-    (
-        "A [is_assignable_to] D2 | string=false assignable=true",
-        322,
-        12,
-    ),
-    (
-        "A [is_assignable_to] D2 | string=true assignable=false",
-        1726,
-        257,
-    ),
-    (
-        "A [is_assignable_to] D3 | string=false assignable=true",
-        1344,
-        1154,
-    ),
-    (
-        "A [is_assignable_to] D3 | string=true assignable=false",
-        3,
-        3,
-    ),
-    (
-        "A [is_assignable_to] D4 | string=false assignable=true",
-        106,
-        24,
-    ),
-    (
-        "A [is_assignable_to] D4 | string=true assignable=false",
-        120,
-        2,
-    ),
-    (
-        "A [is_assignable_to] D5 | string=false assignable=true",
-        4284,
-        3707,
-    ),
-    (
-        "A [is_assignable_to] D5 | string=true assignable=false",
-        22,
-        20,
-    ),
-    (
-        "A [is_assignable_to] D6 | string=false assignable=true",
-        4,
-        2,
-    ),
-    (
-        "A [is_assignable_to] D6 | string=true assignable=false",
-        73,
-        26,
-    ),
-    (
-        "A [is_assignable_to] D7 | string=false assignable=true",
-        48,
-        35,
-    ),
-    (
-        "A [is_assignable_to] D7 | string=true assignable=false",
-        222,
-        164,
-    ),
-    (
-        "A [is_assignable_to] D8 | string=true assignable=false",
-        1391,
-        962,
-    ),
-    (
-        "A [is_assignable_to] D9 | string=false assignable=true",
-        4,
-        4,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D1 | string=false assignable=true",
-        717,
-        0,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D1 | string=true assignable=false",
-        1395,
-        0,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D10 | string=false assignable=true",
-        661,
-        580,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D13 | string=false assignable=true",
-        58,
-        0,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D13 | string=true assignable=false",
-        3,
-        0,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D2 | string=false assignable=true",
-        320,
-        12,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D2 | string=true assignable=false",
-        1742,
-        257,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D3 | string=false assignable=true",
-        1344,
-        1154,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D3 | string=true assignable=false",
-        3,
-        3,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D4 | string=false assignable=true",
-        106,
-        24,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D4 | string=true assignable=false",
-        120,
-        2,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D5 | string=false assignable=true",
-        4284,
-        3707,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D5 | string=true assignable=false",
-        22,
-        20,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D6 | string=false assignable=true",
-        4,
-        2,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D6 | string=true assignable=false",
-        103,
-        50,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D7 | string=false assignable=true",
-        50,
-        35,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D7 | string=true assignable=false",
-        221,
-        164,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D8 | string=false assignable=true",
-        5,
-        0,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D8 | string=true assignable=false",
-        1376,
-        962,
-    ),
-    (
-        "A [is_assignable_to_with_variance] D9 | string=false assignable=true",
-        5,
-        5,
-    ),
-    (
-        "A [is_type_compatible] D1 | string=false assignable=true",
-        2,
-        0,
-    ),
-    (
-        "A [is_type_compatible] D1 | string=true assignable=false",
-        6633,
-        0,
-    ),
-    (
-        "A [is_type_compatible] D10 | string=false assignable=true",
-        1,
-        1,
-    ),
-    (
-        "A [is_type_compatible] D2 | string=true assignable=false",
-        6873,
-        439,
-    ),
-    (
-        "A [is_type_compatible] D3 | string=false assignable=true",
-        14,
-        5,
-    ),
-    (
-        "A [is_type_compatible] D3 | string=true assignable=false",
-        58,
-        40,
-    ),
-    (
-        "A [is_type_compatible] D4 | string=true assignable=false",
-        1504,
-        0,
-    ),
-    (
-        "A [is_type_compatible] D5 | string=false assignable=true",
-        9,
-        0,
-    ),
-    (
-        "A [is_type_compatible] D5 | string=true assignable=false",
-        1640,
-        1238,
-    ),
-    (
-        "A [is_type_compatible] D6 | string=false assignable=true",
-        8,
-        4,
-    ),
-    (
-        "A [is_type_compatible] D6 | string=true assignable=false",
-        179,
-        68,
-    ),
-    (
-        "A [is_type_compatible] D7 | string=false assignable=true",
-        6,
-        2,
-    ),
-    (
-        "A [is_type_compatible] D7 | string=true assignable=false",
-        10868,
-        7140,
-    ),
-    (
-        "A [is_type_compatible] D8 | string=false assignable=true",
-        132,
-        120,
-    ),
-    (
-        "A [is_type_compatible] D9 | string=false assignable=true",
-        132,
-        120,
-    ),
-    (
-        "A [known_type_compatible_with_expected] class->metatype | rule=true assignable=false",
-        684,
-        0,
-    ),
-    (
-        "A [known_type_compatible_with_expected] class->shape | rule=true assignable=false",
-        750,
-        0,
-    ),
-    (
-        "A [known_type_compatible_with_expected] class->union | rule=true assignable=false",
-        439,
-        64,
-    ),
-    (
-        "A [known_type_compatible_with_expected] generic->generic | rule=true assignable=false",
-        40,
-        21,
-    ),
-    (
-        "A [known_type_compatible_with_expected] generic->metatype | rule=true assignable=false",
-        1233,
-        0,
-    ),
-    (
-        "A [known_type_compatible_with_expected] generic->shape | rule=true assignable=false",
-        1340,
-        0,
-    ),
-    (
-        "A [known_type_compatible_with_expected] generic->union | rule=true assignable=false",
-        820,
-        123,
-    ),
-    (
-        "A [known_type_compatible_with_expected] singleton->metatype | rule=true assignable=false",
-        18,
-        0,
-    ),
-    (
-        "A [known_type_compatible_with_expected] singleton->shape | rule=true assignable=false",
-        20,
-        0,
-    ),
-    (
-        "A [known_type_compatible_with_expected] singleton->union | rule=true assignable=false",
-        12,
-        0,
-    ),
-    (
-        "A [metatype_assignable_to Lenient] metatype -> class | rule=true assignable=false",
-        42,
-        0,
-    ),
-    (
-        "A [metatype_assignable_to Lenient] metatype -> dynamic | rule=false assignable=true",
-        14,
-        14,
-    ),
-    (
-        "A [metatype_assignable_to Lenient] metatype -> shape | rule=true assignable=false",
-        140,
-        0,
-    ),
-    (
-        "A [metatype_assignable_to Lenient] metatype -> union | rule=true assignable=false",
-        28,
-        0,
-    ),
-    (
-        "A [metatype_assignable_to Strict] metatype -> dynamic | rule=false assignable=true",
-        56,
-        56,
-    ),
-    (
-        "A [metatype_assignable_to Strict] metatype -> shape | rule=true assignable=false",
-        14,
-        0,
-    ),
-    (
         "A [set_operator_accepts] union -> intersection | rule=true assignable=false",
         10,
         9,
@@ -1183,329 +608,9 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         0,
     ),
     (
-        "A [type_args_compatible] generic->generic | rule=true assignable=false",
-        40,
-        21,
-    ),
-    (
         "A [union_accepts] union -> negation-or-nil | rule=true assignable=false",
         11,
         11,
-    ),
-    (
-        "B [classify_union_arg_compat] union->class | rule=(2, 1) assignable=(0, 0)",
-        4,
-        1,
-    ),
-    (
-        "B [classify_union_arg_compat] union->metatype | rule=(0, 0) assignable=(2, 0)",
-        414,
-        0,
-    ),
-    (
-        "B [classify_union_arg_compat] union->metatype | rule=(0, 0) assignable=(2, 1)",
-        90,
-        0,
-    ),
-    (
-        "B [classify_union_arg_compat] union->shape | rule=(0, 0) assignable=(2, 0)",
-        440,
-        0,
-    ),
-    (
-        "B [classify_union_arg_compat] union->shape | rule=(0, 0) assignable=(2, 1)",
-        120,
-        0,
-    ),
-    (
-        "B [classify_union_arg_compat] union->union | rule=(0, 0) assignable=(2, 0)",
-        124,
-        11,
-    ),
-    (
-        "B [classify_union_arg_compat] union->union | rule=(0, 0) assignable=(2, 1)",
-        190,
-        27,
-    ),
-    (
-        "B [classify_union_arg_compat] union->union | rule=(2, 1) assignable=(0, 0)",
-        4,
-        1,
-    ),
-    (
-        "B [is_assignable_to] D1 | string=false assignable=true",
-        572,
-        0,
-    ),
-    (
-        "B [is_assignable_to] D1 | string=true assignable=false",
-        1664,
-        0,
-    ),
-    (
-        "B [is_assignable_to] D10 | string=false assignable=true",
-        655,
-        586,
-    ),
-    (
-        "B [is_assignable_to] D2 | string=false assignable=true",
-        269,
-        10,
-    ),
-    (
-        "B [is_assignable_to] D2 | string=true assignable=false",
-        1694,
-        257,
-    ),
-    (
-        "B [is_assignable_to] D5 | string=false assignable=true",
-        4250,
-        3743,
-    ),
-    (
-        "B [is_assignable_to] D5 | string=true assignable=false",
-        22,
-        20,
-    ),
-    (
-        "B [is_assignable_to] D6 | string=false assignable=true",
-        4,
-        2,
-    ),
-    (
-        "B [is_assignable_to] D6 | string=true assignable=false",
-        61,
-        26,
-    ),
-    (
-        "B [is_assignable_to] D7 | string=false assignable=true",
-        48,
-        35,
-    ),
-    (
-        "B [is_assignable_to] D7 | string=true assignable=false",
-        222,
-        164,
-    ),
-    (
-        "B [is_assignable_to] D8 | string=true assignable=false",
-        1241,
-        967,
-    ),
-    (
-        "B [is_assignable_to] D9 | string=false assignable=true",
-        4,
-        4,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D1 | string=false assignable=true",
-        572,
-        0,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D1 | string=true assignable=false",
-        1664,
-        0,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D10 | string=false assignable=true",
-        655,
-        586,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D13 | string=false assignable=true",
-        49,
-        0,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D13 | string=true assignable=false",
-        3,
-        0,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D2 | string=false assignable=true",
-        267,
-        10,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D2 | string=true assignable=false",
-        1710,
-        257,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D5 | string=false assignable=true",
-        4250,
-        3743,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D5 | string=true assignable=false",
-        22,
-        20,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D6 | string=false assignable=true",
-        4,
-        2,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D6 | string=true assignable=false",
-        91,
-        50,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D7 | string=false assignable=true",
-        50,
-        35,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D7 | string=true assignable=false",
-        221,
-        164,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D8 | string=false assignable=true",
-        5,
-        0,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D8 | string=true assignable=false",
-        1229,
-        967,
-    ),
-    (
-        "B [is_assignable_to_with_variance] D9 | string=false assignable=true",
-        5,
-        5,
-    ),
-    (
-        "B [is_type_compatible] D1 | string=false assignable=true",
-        2,
-        0,
-    ),
-    (
-        "B [is_type_compatible] D1 | string=true assignable=false",
-        6527,
-        0,
-    ),
-    (
-        "B [is_type_compatible] D10 | string=false assignable=true",
-        1,
-        1,
-    ),
-    (
-        "B [is_type_compatible] D2 | string=true assignable=false",
-        6762,
-        439,
-    ),
-    (
-        "B [is_type_compatible] D5 | string=false assignable=true",
-        12,
-        0,
-    ),
-    (
-        "B [is_type_compatible] D5 | string=true assignable=false",
-        1636,
-        1244,
-    ),
-    (
-        "B [is_type_compatible] D6 | string=false assignable=true",
-        8,
-        4,
-    ),
-    (
-        "B [is_type_compatible] D6 | string=true assignable=false",
-        179,
-        68,
-    ),
-    (
-        "B [is_type_compatible] D7 | string=false assignable=true",
-        6,
-        2,
-    ),
-    (
-        "B [is_type_compatible] D7 | string=true assignable=false",
-        10823,
-        7174,
-    ),
-    (
-        "B [is_type_compatible] D8 | string=false assignable=true",
-        133,
-        121,
-    ),
-    (
-        "B [is_type_compatible] D9 | string=false assignable=true",
-        133,
-        121,
-    ),
-    (
-        "B [known_type_compatible_with_expected] class->metatype | rule=true assignable=false",
-        648,
-        0,
-    ),
-    (
-        "B [known_type_compatible_with_expected] class->shape | rule=true assignable=false",
-        710,
-        0,
-    ),
-    (
-        "B [known_type_compatible_with_expected] class->union | rule=true assignable=false",
-        425,
-        64,
-    ),
-    (
-        "B [known_type_compatible_with_expected] generic->generic | rule=true assignable=false",
-        40,
-        21,
-    ),
-    (
-        "B [known_type_compatible_with_expected] generic->metatype | rule=true assignable=false",
-        1233,
-        0,
-    ),
-    (
-        "B [known_type_compatible_with_expected] generic->shape | rule=true assignable=false",
-        1340,
-        0,
-    ),
-    (
-        "B [known_type_compatible_with_expected] generic->union | rule=true assignable=false",
-        820,
-        123,
-    ),
-    (
-        "B [known_type_compatible_with_expected] singleton->metatype | rule=true assignable=false",
-        18,
-        0,
-    ),
-    (
-        "B [known_type_compatible_with_expected] singleton->shape | rule=true assignable=false",
-        20,
-        0,
-    ),
-    (
-        "B [known_type_compatible_with_expected] singleton->union | rule=true assignable=false",
-        12,
-        0,
-    ),
-    (
-        "B [metatype_assignable_to Lenient] metatype -> shape | rule=true assignable=false",
-        140,
-        0,
-    ),
-    (
-        "B [metatype_assignable_to Lenient] metatype -> union | rule=true assignable=false",
-        28,
-        0,
-    ),
-    (
-        "B [metatype_assignable_to Strict] metatype -> dynamic | rule=false assignable=true",
-        14,
-        14,
-    ),
-    (
-        "B [metatype_assignable_to Strict] metatype -> shape | rule=true assignable=false",
-        28,
-        0,
     ),
     (
         "B [set_operator_accepts] union -> intersection | rule=true assignable=false",
@@ -1563,11 +668,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         0,
     ),
     (
-        "B [type_args_compatible] generic->generic | rule=true assignable=false",
-        40,
-        21,
-    ),
-    (
         "B [union_accepts] union -> negation-or-nil | rule=true assignable=false",
         11,
         11,
@@ -1575,7 +675,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
 ];
 
 #[test]
-fn bt6313_string_rules_vs_assignable_group_counts() {
+fn bt6313_remaining_rules_vs_assignable_group_counts() {
     let world = world();
     let mut table = Table::new();
     let mut pairs = 0;

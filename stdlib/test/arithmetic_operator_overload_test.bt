@@ -136,15 +136,7 @@ TestCase subclass: ArithmeticOperatorOverloadTest
   /// must be true `Literal` nodes (not a `raisedTo:` message send, unlike
   /// `huge` below) for `receiver_is_statically_numeric` to keep this on the
   /// guard-free bare-BIF path — hence a literal `1.0e308`, not a helper.
-  /// `just fmt` expands scientific notation to full decimal (a pre-existing
-  /// formatter quirk, not part of this ADR's scope); the resulting giant
-  /// literal below is that canonical formatted form, not a typo.
-  testFloatOverflowStaticStillBadarith =>
-    self
-      should: [
-        100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0 + 100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0
-      ]
-      raise: #badarith
+  testFloatOverflowStaticStillBadarith => self should: [1.0e308 + 1.0e308] raise: #badarith
 
   /// `a`/`b` are deliberately untyped parameters, so
   /// `receiver_is_statically_numeric` is false for both — the same technique
@@ -169,11 +161,9 @@ TestCase subclass: ArithmeticOperatorOverloadTest
   /// `Float`'s max, since `receiver_is_statically_numeric` only inspects the
   /// callee's own AST (the untyped `a`/`b` params) — the caller's argument
   /// expression doesn't affect which codegen path this exercises, so a
-  /// message send here is exactly as good as a literal and far more
-  /// readable than the giant literal the formatter renders `1.0e308` as.
+  /// message send here is exactly as good as a literal and reads more
+  /// plainly than a literal near `Float`'s max.
   huge => 2.0 raisedTo: 1023
 
   testDynamicFloatOverflowStillBadarith =>
-    self should: [
-      self addDynamically: self huge with: self huge
-    ] raise: #badarith
+    self should: [self addDynamically: self huge with: self huge] raise: #badarith

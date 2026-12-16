@@ -24,7 +24,14 @@ TestCase subclass: ActorNlrCastDispatchTest
     // Poll with bounded wait instead of fixed sleep (avoids timing flakiness):
     // the exit callback fires the cast asynchronously.
     50 timesRepeat: [self.sender debugLog size < 4 ifTrue: [Timer sleep: 10]]
-    self assert: self.sender debugLog equals: #("configureVictim start", "configureVictim end", "configureVictim start", "configureVictim end")
+    self
+      assert: self.sender debugLog
+      equals: #(
+        "configureVictim start",
+        "configureVictim end",
+        "configureVictim start",
+        "configureVictim end"
+      )
 
   // Non-regression: the identical nested-NLR-self-send shape, reached via
   // an ordinary synchronous self-send instead (`handle_call` dispatch, not
@@ -32,7 +39,14 @@ TestCase subclass: ActorNlrCastDispatchTest
   testNestedNlrSelfSendInSyncDispatchedMethodRunsAndPersistsState =>
     self.sender bringUp
     self.sender reconfigureIfRequested: #go
-    self assert: self.sender debugLog equals: #("configureVictim start", "configureVictim end", "configureVictim start", "configureVictim end")
+    self
+      assert: self.sender debugLog
+      equals: #(
+        "configureVictim start",
+        "configureVictim end",
+        "configureVictim start",
+        "configureVictim end"
+      )
 
   // Regression coverage for the C0b codegen arm specifically (see
   // fixtures/bt3374cast_nlr_sender.bt's `reconfigureWithMarker:`):
@@ -44,4 +58,12 @@ TestCase subclass: ActorNlrCastDispatchTest
   testNestedNlrSelfSendWithSiblingMutationRunsAndPersistsState =>
     self.sender bringUp
     self.sender reconfigureWithMarker: #go
-    self assert: self.sender debugLog equals: #("configureVictim start", "configureVictim end", "marker", "configureVictim start", "configureVictim end")
+    self
+      assert: self.sender debugLog
+      equals: #(
+        "configureVictim start",
+        "configureVictim end",
+        "marker",
+        "configureVictim start",
+        "configureVictim end"
+      )

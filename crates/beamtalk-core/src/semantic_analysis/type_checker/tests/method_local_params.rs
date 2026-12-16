@@ -209,7 +209,7 @@ fn method_local_params_from_array_type() {
 fn is_assignable_to_singleton_exact_match() {
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        TypeChecker::is_assignable_to(&"#ok".into(), &"#ok".into(), &hierarchy),
+        strict_text("#ok", "#ok", &hierarchy),
         "#ok should be assignable to #ok"
     );
 }
@@ -218,7 +218,7 @@ fn is_assignable_to_singleton_exact_match() {
 fn is_assignable_to_singleton_mismatch() {
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        !TypeChecker::is_assignable_to(&"#error".into(), &"#ok".into(), &hierarchy),
+        !strict_text("#error", "#ok", &hierarchy),
         "#error should not be assignable to #ok"
     );
 }
@@ -229,7 +229,7 @@ fn is_assignable_to_singleton_rejects_symbol() {
     // #ok is a subtype of Symbol, not the reverse.
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        !TypeChecker::is_assignable_to(&"Symbol".into(), &"#ok".into(), &hierarchy),
+        !strict_text("Symbol", "#ok", &hierarchy),
         "Symbol should NOT be assignable to #ok (wrong subtyping direction)"
     );
 }
@@ -238,7 +238,7 @@ fn is_assignable_to_singleton_rejects_symbol() {
 fn is_assignable_to_singleton_value_to_symbol() {
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        TypeChecker::is_assignable_to(&"#ok".into(), &"Symbol".into(), &hierarchy),
+        strict_text("#ok", "Symbol", &hierarchy),
         "#ok should be assignable to Symbol (singleton is a subtype of Symbol)"
     );
 }
@@ -247,7 +247,7 @@ fn is_assignable_to_singleton_value_to_symbol() {
 fn is_assignable_to_singleton_rejects_unrelated_type() {
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        !TypeChecker::is_assignable_to(&"Integer".into(), &"#ok".into(), &hierarchy),
+        !strict_text("Integer", "#ok", &hierarchy),
         "Integer should not be assignable to #ok"
     );
 }
@@ -321,7 +321,7 @@ fn is_assignable_to_singleton_to_symbol_union() {
     let hierarchy = ClassHierarchy::with_builtins();
     // #ok should be assignable to "Symbol | nil" (singleton is a subtype of Symbol)
     assert!(
-        TypeChecker::is_assignable_to(&"#ok".into(), &"Symbol | nil".into(), &hierarchy),
+        strict_text("#ok", "Symbol | nil", &hierarchy),
         "#ok should be assignable to Symbol | nil"
     );
 }
@@ -331,7 +331,7 @@ fn is_assignable_to_singleton_to_object() {
     let hierarchy = ClassHierarchy::with_builtins();
     // #ok should be assignable to Object (Symbol is a subclass of Object)
     assert!(
-        TypeChecker::is_assignable_to(&"#ok".into(), &"Object".into(), &hierarchy),
+        strict_text("#ok", "Object", &hierarchy),
         "#ok should be assignable to Object via Symbol superclass chain"
     );
 }
@@ -343,7 +343,7 @@ fn symbol_not_assignable_to_singleton_union() {
     // Symbol should NOT be assignable to a union of singletons
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        !TypeChecker::is_assignable_to(&"Symbol".into(), &"#ok | #error".into(), &hierarchy),
+        !strict_text("Symbol", "#ok | #error", &hierarchy),
         "Symbol should NOT be assignable to #ok | #error"
     );
 }
@@ -355,11 +355,11 @@ fn singleton_assignable_to_singleton_union() {
     // check, causing an exact-match return that rejected valid members.
     let hierarchy = ClassHierarchy::with_builtins();
     assert!(
-        TypeChecker::is_assignable_to(&"#ok".into(), &"#ok | #error".into(), &hierarchy),
+        strict_text("#ok", "#ok | #error", &hierarchy),
         "#ok should be assignable to #ok | #error"
     );
     assert!(
-        TypeChecker::is_assignable_to(&"#error".into(), &"#ok | #error".into(), &hierarchy),
+        strict_text("#error", "#ok | #error", &hierarchy),
         "#error should be assignable to #ok | #error"
     );
 }

@@ -36,26 +36,17 @@ TestCase subclass: CountedLoopMutationTest
   // ── to:by:do: ──────────────────────────────────────────────────────────────
   testToByDoWriteOnly =>
     last := 0
-    1
-      to: 10
-      by: 2
-      do: [:i | last := i]
+    1 to: 10 by: 2 do: [:i | last := i]
     self assert: last equals: 9
 
   testToByDoReadWriteAccumulate =>
     sum := 0
-    1
-      to: 10
-      by: 2
-      do: [:i | sum := sum + i]
+    1 to: 10 by: 2 do: [:i | sum := sum + i]
     self assert: sum equals: 25
 
   testToByDoNegativeStep =>
     last := 0
-    10
-      to: 1
-      by: -1
-      do: [:i | last := i]
+    10 to: 1 by: -1 do: [:i | last := i]
     self assert: last equals: 1
 
   // ── timesRepeat: ─────────────────────────────────────────────────────────
@@ -97,11 +88,10 @@ TestCase subclass: CountedLoopMutationTest
   testTimesRepeatUserLocalI =>
     sum := 0
     i := 0
-    5
-      timesRepeat: [
-        i := i + 1
-        sum := sum + i
-      ]
+    5 timesRepeat: [
+      i := i + 1
+      sum := sum + i
+    ]
     self assert: i equals: 5
     self assert: sum equals: 15
 
@@ -114,10 +104,7 @@ TestCase subclass: CountedLoopMutationTest
 
   testToByDoUnrelatedLocalI =>
     i := 0
-    1
-      to: 10
-      by: 2
-      do: [:j | i := i + 1]
+    1 to: 10 by: 2 do: [:j | i := i + 1]
     self assert: i equals: 5
 
   // ── BT-2363: nested counted loops must thread the outer local back out ────────

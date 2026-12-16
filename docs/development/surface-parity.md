@@ -741,6 +741,26 @@ file, so it is only meaningful there.
   dependencies) in both `ProtocolRegistry::add_pre_loaded` and
   `analyse_full`'s carried protocol map, and in the source map (BT-3665).
 
+### `long-line` lint and `[format] line-length` (BT-6344)
+
+`[format] line-length` in `beamtalk.toml` is the one width every formatting
+surface lays out to: CLI `fmt`/`fmt-check` (per file, from its package), the
+LSP document and range formatting (read at each request, so an edit applies to
+the next format), and the compiler port, which scopes every request carrying a
+`source_path` (`compile`, `compile_method`, `reindent_method_source`) to it, so
+the method source a live edit records equals what `fmt` writes. The REPL's own
+expressions and the stdlib compile have no project and use the default.
+
+The `long-line` lint reads the same value. It is computed from the source text
+by `beamtalk_lint::long_line_diagnostics` inside
+`lint_pipeline::analyse_file_with_types`, so only the surfaces that run the
+lint pipeline report it (CLI `lint`, MCP `lint`/`diagnostic_summary`);
+`build`/`check`/`test`, REPL load and the LSP diagnostics never see it. No
+operation is surface-specific.
+
+- Severity `Warning` with category `LongLine`: `[diagnostics]` key `long-line`
+  (`"off"` drops it, `"error"` makes it fail), no `@expect` category.
+
 ### `actor-state-abroad` lint (ADR 0137, BT-4011)
 
 A block literal written in an actor's instance method that reads or writes a

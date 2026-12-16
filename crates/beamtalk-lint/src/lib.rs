@@ -33,6 +33,7 @@ mod cascade_candidate;
 mod dead_block_assignment;
 mod dead_returned_assignment;
 mod inspect_in_string_position;
+mod long_line;
 mod redundant_sealed;
 mod scope;
 mod shadowed_block_param;
@@ -41,6 +42,8 @@ mod trailing_caret;
 mod unnecessary_parens;
 mod value_like_object;
 // ── add new lint modules here (alphabetical) ──────────────────────────────
+
+pub use long_line::long_line_diagnostics;
 
 use beamtalk_core::ast::Module;
 use beamtalk_core::semantic_analysis::ClassHierarchy;

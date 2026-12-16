@@ -10,8 +10,7 @@
 Actor subclass: NamedFactoryActor
   state: value = 0
 
-  class startAs: name :: Symbol -> Result(NamedFactoryActor, Error) =>
-    self spawnAs: name
+  class startAs: name :: Symbol -> Result(NamedFactoryActor, Error) => self spawnAs: name
 
   class startWith: initArgs :: Dictionary as: name :: Symbol -> Result(NamedFactoryActor, Error) =>
     self spawnWith: initArgs as: name

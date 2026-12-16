@@ -7,11 +7,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 fn method(body: &str) -> String {
@@ -48,8 +44,6 @@ fn a_single_arm_that_fits_stays_inline_and_one_column_more_breaks_it() {
 "
         )
     );
-    // `current` leaves the line past the limit.
-    assert_eq!(current(&method(&wide)), method(&wide));
 }
 
 #[test]
@@ -91,7 +85,17 @@ fn a_single_arm_with_a_multi_line_body_breaks_like_several_arms() {
 #[test]
 fn several_arms_are_unchanged() {
     let src = method("    x match: [\n      #a -> 1;\n      #b -> 2\n    ]");
-    assert_eq!(next(&src), current(&src));
+    assert_eq!(
+        next(&src),
+        "Object subclass: Foo
+
+  run: x =>
+    x match: [
+      #a -> 1;
+      #b -> 2
+    ]
+"
+    );
 }
 
 #[test]
@@ -101,7 +105,7 @@ fn a_short_single_arm_is_unchanged() {
         "    x matchExhaustive: [#a -> 1]",
         "    x match: [{#ok, v} -> v]",
     ] {
-        assert_eq!(next(&method(body)), current(&method(body)), "{body}");
+        assert!(next(&method(body)).contains(body.trim()), "{body}");
     }
 }
 
@@ -172,8 +176,6 @@ fn a_type_alias_union_wraps_at_its_bars_when_it_does_not_fit() {
     );
     assert!(out.lines().all(|l| l.len() <= 100), "{out}");
     assert!(out.lines().skip(1).all(|l| l.starts_with("  | ")), "{out}");
-    // `current` never wraps an alias.
-    assert_eq!(current(&wide), wide);
     assert_stable(&wide);
 }
 

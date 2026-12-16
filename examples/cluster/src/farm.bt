@@ -22,19 +22,15 @@ Actor subclass: Farm
   /// Run every job. The job whose id is `killId` is sent to a call that
   /// halts the worker's node while the call is in flight.
   runAll: jobs killAt: killId =>
-    jobs do: [:j |
-      self.results := self.results add: (self runOne: j killAt: killId)
-    ]
+    jobs do: [:j | self.results := self.results add: (self runOne: j killAt: killId)]
     self.results
 
   runOne: job killAt: killId =>
     self.live isEmpty ifTrue: [self error: "Farm: no live workers left"]
     worker := self.live at: ((job id - 1) % self.live size) + 1
-    outcome := [
-      job id =:= killId ifTrue: [
-        worker dieMidCall: job
-      ] ifFalse: [worker process: job]
-    ] on: Error do: [:e | e kind =:= #node_down ifTrue: [e] ifFalse: [e pass]]
+    outcome := [job id =:= killId ifTrue: [worker dieMidCall: job] ifFalse: [worker process: job]]
+      on: Error
+      do: [:e | e kind =:= #node_down ifTrue: [e] ifFalse: [e pass]]
     (outcome isKindOf: JobResult)
       ifTrue: [outcome]
       ifFalse: [

@@ -34,11 +34,10 @@ Actor subclass: Adr0131CondProducerActor
 
   stD: c =>
     t := 0
-    c
-      and: [
-        t := t + 1
-        true
-      ]
+    c and: [
+      t := t + 1
+      true
+    ]
     t
 
   last: c =>
@@ -62,11 +61,10 @@ Actor subclass: Adr0131CondProducerActor
 
   assignNil: x =>
     t := 0
-    r := x
-      ifNil: [
-        t := 1
-        2
-      ]
+    r := x ifNil: [
+      t := 1
+      2
+    ]
     #[r, t]
 
   operand: c =>
@@ -109,20 +107,18 @@ Actor subclass: Adr0131CondProducerActor
 
   andOperand: c =>
     t := 0
-    r := (c
-      and: [
-        t := t + 1
-        true
-      ]) printString size
+    r := (c and: [
+      t := t + 1
+      true
+    ]) printString size
     #[r, t]
 
   orOperand: c =>
     t := 0
-    r := (c
-      or: [
-        t := t + 1
-        true
-      ]) printString size
+    r := (c or: [
+      t := t + 1
+      true
+    ]) printString size
     #[r, t]
 
   writeOnlyOperand: c =>
@@ -216,11 +212,10 @@ Actor subclass: Adr0131CondProducerActor
 
   armToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        1 to: 3 do: [:i | t := t + i]
-        t := t + 100
-      ]
+    c ifTrue: [
+      1 to: 3 do: [:i | t := t + i]
+      t := t + 100
+    ]
     t
 
   armCollect: c =>
@@ -230,16 +225,15 @@ Actor subclass: Adr0131CondProducerActor
 
   armInject: c =>
     t := 0
-    c
-      ifTrue: [
-        s := #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + 1
-            a + x
-          ]
-        t := t + s
-      ]
+    c ifTrue: [
+      s := #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + 1
+          a + x
+        ]
+      t := t + s
+    ]
     t
 
   armLocalOnly: c =>
@@ -248,26 +242,23 @@ Actor subclass: Adr0131CondProducerActor
       ifTrue: [
         hits := hits + 1
         n := 0
-        #(1, 2, 3)
-          collect: [:i |
-            n := n + 1
-            i * n
-          ]
+        #(1, 2, 3) collect: [:i |
+          n := n + 1
+          i * n
+        ]
       ]
       ifFalse: [#()]
     #[r, hits]
 
   armWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        i := 0
-        [i < 3]
-          whileTrue: [
-            i := i + 1
-            t := t + 1
-          ]
+    c ifTrue: [
+      i := 0
+      [i < 3] whileTrue: [
+        i := i + 1
+        t := t + 1
       ]
+    ]
     t
 
   armTimes: c =>
@@ -278,37 +269,32 @@ Actor subclass: Adr0131CondProducerActor
   armTwo: c =>
     t := 0
     u := 0
-    c
-      ifTrue: [
-        #(1, 2) do: [:x | t := t + x]
-        #(1, 2, 3) do: [:y | u := u + y]
-      ]
+    c ifTrue: [
+      #(1, 2) do: [:x | t := t + x]
+      #(1, 2, 3) do: [:y | u := u + y]
+    ]
     #[t, u]
 
   armBoth: c =>
     t := 0
     u := 0
-    c ifTrue: [
-      #(1, 2) do: [:x | t := t + x]
-    ] ifFalse: [#(1, 2, 3) do: [:y | u := u + y]]
+    c ifTrue: [#(1, 2) do: [:x | t := t + x]] ifFalse: [#(1, 2, 3) do: [:y | u := u + y]]
     #[t, u]
 
   armOperand: c =>
     t := 0
-    c
-      ifTrue: [
-        r := (#(1, 2) collect: [:x | t := t + x]) size
-        t := t + r
-      ]
+    c ifTrue: [
+      r := (#(1, 2) collect: [:x | t := t + x]) size
+      t := t + r
+    ]
     t
 
   armReturn: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2) do: [:x | t := t + x]
-        ^t
-      ]
+    c ifTrue: [
+      #(1, 2) do: [:x | t := t + x]
+      ^t
+    ]
     99
 
   armReturnDo: c =>
@@ -323,39 +309,35 @@ Actor subclass: Adr0131CondProducerActor
 
   armNotNil: x =>
     t := 0
-    r := x
-      ifNotNil: [:v |
-        #(1, 2) do: [:e | t := t + e + v]
-        v
-      ]
+    r := x ifNotNil: [:v |
+      #(1, 2) do: [:e | t := t + e + v]
+      v
+    ]
     #[r, t]
 
   armAnd: c =>
     t := 0
-    r := c
-      and: [
-        #(1, 2) do: [:e | t := t + e]
-        true
-      ]
+    r := c and: [
+      #(1, 2) do: [:e | t := t + e]
+      true
+    ]
     #[r, t]
 
   armOr: c =>
     t := 0
-    r := c
-      or: [
-        #(1, 2) do: [:e | t := t + e]
-        true
-      ]
+    r := c or: [
+      #(1, 2) do: [:e | t := t + e]
+      true
+    ]
     #[r, t]
 
   armMixed: c =>
     t := 0
-    c
-      ifTrue: [
-        t := t + 1
-        #(1, 2) do: [:x | t := t + x]
-        t := t * 2
-      ]
+    c ifTrue: [
+      t := t + 1
+      #(1, 2) do: [:x | t := t + x]
+      t := t * 2
+    ]
     t
 
   armInArm: c =>

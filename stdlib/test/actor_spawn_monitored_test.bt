@@ -27,9 +27,7 @@ TestCase subclass: ActorSpawnMonitoredTest
     downs := obs downs
     self assert: downs size equals: 50
     self assert: (downs collect: [:d | d at: 5]) asSet asList equals: #(#normal)
-    self assert: (refs allSatisfy: [:r |
-      downs anySatisfy: [:d | (d at: 2) =:= r]
-    ])
+    self assert: (refs allSatisfy: [:r | downs anySatisfy: [:d | (d at: 2) =:= r]])
     self assert: obs others isEmpty
     obs stop
 
@@ -81,9 +79,7 @@ TestCase subclass: ActorSpawnMonitoredTest
     obs stop
 
   testRaisingInitializeRaisesFromAStaticSend =>
-    self should: [
-      FailingInitializeActor spawnMonitored
-    ] raise: #instantiation_error
+    self should: [FailingInitializeActor spawnMonitored] raise: #instantiation_error
 
   testAbstractActorRaisesInstantiationError =>
     self should: [AbstractShape spawnMonitored] raise: #instantiation_error

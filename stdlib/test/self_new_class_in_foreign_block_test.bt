@@ -21,4 +21,6 @@
 TestCase subclass: SelfNewClassInForeignBlockTest
 
   testSelfNewClassInsideForeignBlockDoesNotDeadlock =>
-    self assert: (BT3052Parent makeSelfClassThrough: BT3047DriverPlain over: #(1)) equals: BT3052Parent
+    self
+      assert: (BT3052Parent makeSelfClassThrough: BT3047DriverPlain over: #(1))
+      equals: BT3052Parent

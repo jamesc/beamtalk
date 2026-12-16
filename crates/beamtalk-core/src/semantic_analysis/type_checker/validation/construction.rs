@@ -10,14 +10,13 @@ use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{Mode, assignable, class_only};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker, TypeEnv};
-use super::compat::rule_class_name;
 
 impl TypeChecker {
     /// Check a field assignment `self.field := value` against the declared state type.
@@ -58,7 +57,7 @@ impl TypeChecker {
             );
         self.referenced_aliases.extend(alias_deps);
         // ADR 0147: a shape on either side is judged structurally;
-        // `is_assignable_to` below knows no `#{...}` class.
+        // `assignable` below knows no `#{...}` class.
         if self.check_shape_slot(
             value_ty,
             &declared_resolved,
@@ -75,7 +74,7 @@ impl TypeChecker {
             return;
         }
         let declared_structured = declared_type;
-        let declared_type: EcoString = declared_structured.to_string().into();
+        let declared_type = eco_format!("{declared_structured}");
         // `ClassHierarchy::state_field_type` predates ADR 0108 and
         // returns a bare `EcoString` with no alias provenance — unlike an
         // `InferredType`, which tags via
@@ -97,7 +96,7 @@ impl TypeChecker {
         }
         match value_ty {
             InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                let Some(value_type) = &rule_class_name(value_ty) else {
+                let Some(value_type) = &value_ty.source_name() else {
                     return;
                 };
                 if !Self::slot_accepts(
@@ -383,7 +382,7 @@ impl TypeChecker {
     /// `generate_handle_continue` (Actor-only) — so this static check is the
     /// *only* one a Value's typed-no-default fields ever get. Reuses the A1
     /// predicate via
-    /// [`crate::semantic_analysis::requires_definite_assignment_for_declared_type`]
+    /// `requires_definite_assignment_for_declared_type_recording`
     /// (the `ClassHierarchy`-level sibling of
     /// [`crate::semantic_analysis::requires_definite_assignment`]) over
     /// [`ClassHierarchy::all_state`], so an inherited unassigned field is
@@ -654,12 +653,16 @@ impl TypeChecker {
             };
             let has_default = hierarchy.state_field_has_default(class_name, &field_name);
             let slot_kind = hierarchy.state_field_kind(class_name, &field_name);
-            if !crate::semantic_analysis::requires_definite_assignment_for_declared_type(
+            let mut alias_deps = Vec::new();
+            let requires = crate::semantic_analysis::definite_assignment::requires_definite_assignment_for_declared_type_recording(
                 &ty,
                 has_default,
                 slot_kind,
                 aliases,
-            ) {
+                &mut alias_deps,
+            );
+            self.referenced_aliases.extend(alias_deps);
+            if !requires {
                 continue;
             }
             let (message, hint) = describe(&field_name, &ty.to_string());
@@ -720,7 +723,7 @@ impl TypeChecker {
     /// The value's inferred type is read back from the type map (populated when
     /// the argument map literal was inferred), so the value expression is not
     /// re-inferred and its own diagnostics are not double-emitted. Union slot
-    /// types (e.g. `Integer | #infinity`) are handled by [`Self::is_assignable_to`],
+    /// types (e.g. `Integer | #infinity`) are handled by `assignable`,
     /// which already splits the declared union string and checks membership.
     fn check_spawn_with_value(
         &mut self,
@@ -755,7 +758,7 @@ impl TypeChecker {
             }
             return;
         }
-        let declared_ty: &EcoString = &declared.to_string().into();
+        let declared_ty: &EcoString = &eco_format!("{declared}");
         // `declared_ty` is a bare `EcoString` pulled from
         // `ClassHierarchy::state_field_type` — the same pre-ADR-0108
         // storage `check_field_assignment` sits on. Re-resolve through
@@ -766,7 +769,7 @@ impl TypeChecker {
             .as_ref()
             .and_then(|registry| registry.resolve_display_name(declared_ty))
             .unwrap_or_else(|| InferredType::class_name_for_diagnostic(declared_ty.as_str()));
-        let value_type_text = rule_class_name(&value_ty);
+        let value_type_text = value_ty.source_name();
         match &value_ty {
             InferredType::Known { .. } | InferredType::Singleton { .. }
                 if !assignable(
@@ -900,11 +903,11 @@ impl TypeChecker {
             self.referenced_aliases.extend(alias_deps);
             // BT-4032: an explicit `:: Dynamic` annotation opts the slot
             // out of checking (ADR 0077) — accept any default.
-            // `is_assignable_to` below has no unknown-class escape hatch
-            // (unlike `is_type_compatible`), so without this skip a
+            // `assignable` in `Mode::Strict` below has no unknown-class escape
+            // hatch (unlike `Mode::Lenient`), so without this skip a
             // declared `Dynamic` rejects every `Known` literal default.
             // Mirrors the `InferredType::Dynamic(_) => true`
-            // expected-type arm in `known_type_compatible_with_expected`
+            // expected-type arm in `assignable`'s `Dynamic` rule
             // (return-type checking), which treats a declared `Dynamic`
             // the same way.
             if matches!(resolved_declared, InferredType::Dynamic(_)) {
@@ -919,7 +922,7 @@ impl TypeChecker {
             // registered alias (see the doc above) — `display_for_diagnostic`
             // renders it as `AliasName (expansion)` directly. Computed once
             // here, before the tag is discarded by `display_annotation`'s
-            // flattening above (needed for `is_assignable_to`'s structural
+            // flattening above (needed for `assignable`'s structural
             // comparison), and reused by every arm below instead of
             // re-deriving a plain display from the flattened `declared_type`.
             let declared_display = resolved_declared
@@ -954,7 +957,7 @@ impl TypeChecker {
             ) {
                 continue;
             }
-            let value_type_text = rule_class_name(&inferred);
+            let value_type_text = inferred.source_name();
             match &inferred {
                 InferredType::Known { .. } | InferredType::Singleton { .. }
                     if !Self::slot_accepts(

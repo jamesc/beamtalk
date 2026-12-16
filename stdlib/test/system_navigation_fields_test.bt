@@ -55,8 +55,11 @@ TestCase subclass: SystemNavigationFieldsTest
   // be unit-checked separately.
   testHelpersDefined =>
     self assert: (SystemNavigation class includesSelector: #collectFieldAccessesOf:in:readers:)
-    self assert: (SystemNavigation class includesSelector: #collectFieldAccessesFor:in:readers:into:)
-    self assert: (SystemNavigation class includesSelector: #appendFieldAccessesIn:field:owner:methodSelector:readers:into:)
+    self
+      assert: (SystemNavigation class includesSelector: #collectFieldAccessesFor:in:readers:into:)
+    self
+      assert: (SystemNavigation class
+        includesSelector: #appendFieldAccessesIn:field:owner:methodSelector:readers:into:)
 
   // --- argument type validation ---
   //
@@ -71,28 +74,28 @@ TestCase subclass: SystemNavigationFieldsTest
   // and a built `List` is rejected as badarg — so it stays `#Circle`. Both guards
   // raise `#user_error`, so the kind can't disambiguate them.)
   testReadersRequiresSymbolSlotName =>
-    self should: [
-      self.nav perform: #fieldReadersOf:in: withArguments: #(42, #Circle)
-    ] raise: #user_error
+    self
+      should: [self.nav perform: #fieldReadersOf:in: withArguments: #(42, #Circle)]
+      raise: #user_error
 
   testWritersRequiresSymbolSlotName =>
-    self should: [
-      self.nav perform: #fieldWritersOf:in: withArguments: #(42, #Circle)
-    ] raise: #user_error
+    self
+      should: [self.nav perform: #fieldWritersOf:in: withArguments: #(42, #Circle)]
+      raise: #user_error
 
   // `aClass` must be a class object. Passing a Symbol (the most common
   // mistake, since the slot name IS a Symbol) raises via the shared
   // `requireClassName:selector:` guard. A typed `:: Behaviour` parameter
   // rejects a Symbol at compile time, so dispatch dynamically via `perform:`.
   testReadersRejectsSymbolScope =>
-    self should: [
-      self.nav perform: #fieldReadersOf:in: withArguments: #(#radius, #Circle)
-    ] raise: #user_error
+    self
+      should: [self.nav perform: #fieldReadersOf:in: withArguments: #(#radius, #Circle)]
+      raise: #user_error
 
   testWritersRejectsSymbolScope =>
-    self should: [
-      self.nav perform: #fieldWritersOf:in: withArguments: #(#radius, #Circle)
-    ] raise: #user_error
+    self
+      should: [self.nav perform: #fieldWritersOf:in: withArguments: #(#radius, #Circle)]
+      raise: #user_error
 
   // --- slot validation (decided by allFieldNames, not the compiler port) ---
   //
@@ -101,14 +104,10 @@ TestCase subclass: SystemNavigationFieldsTest
   // than silently returning `[]`. `Circle` declares `radius`, so `#notASlot`
   // is a typo.
   testReadersRaisesOnUnknownSlot =>
-    self should: [
-      self.nav fieldReadersOf: #notASlot in: Circle
-    ] raise: #user_error
+    self should: [self.nav fieldReadersOf: #notASlot in: Circle] raise: #user_error
 
   testWritersRaisesOnUnknownSlot =>
-    self should: [
-      self.nav fieldWritersOf: #notASlot in: Circle
-    ] raise: #user_error
+    self should: [self.nav fieldWritersOf: #notASlot in: Circle] raise: #user_error
 
   // A declared instance slot returns a List (empty under BUnit since the port
   // is off) WITHOUT raising — the validation gate must accept a real slot. This

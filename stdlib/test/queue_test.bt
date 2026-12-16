@@ -31,8 +31,7 @@ TestCase subclass: QueueTest
     result := q dequeue
     self assert: (result at: 2) size equals: 1
 
-  testDequeueOnEmptyQueueRaisesError =>
-    self should: [Queue new dequeue] raise: #empty_queue
+  testDequeueOnEmptyQueueRaisesError => self should: [Queue new dequeue] raise: #empty_queue
 
   testPeekReturnsFrontElement =>
     q := (Queue new) enqueue: 7
@@ -43,8 +42,7 @@ TestCase subclass: QueueTest
     q peek
     self assert: q size equals: 1
 
-  testPeekOnEmptyQueueRaisesError =>
-    self should: [Queue new peek] raise: #empty_queue
+  testPeekOnEmptyQueueRaisesError => self should: [Queue new peek] raise: #empty_queue
 
   testIsEmptyFalseAfterEnqueue =>
     q := (Queue new) enqueue: 1

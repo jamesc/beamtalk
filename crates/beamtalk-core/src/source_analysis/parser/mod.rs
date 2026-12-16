@@ -675,6 +675,12 @@ diagnostic_categories! {
     /// other than `"off"`. `beamtalk type-coverage` reports these regardless.
     /// No `@expect` category suppresses it (`@expect all` still does).
     NarrowingCast, config: Some("narrowing-cast"), expect: None;
+    /// A line longer than the project's `[format] line-length` that the
+    /// formatter cannot shorten (BT-6344): a comment, a string literal or an
+    /// unbreakable token. On by default; `long-line = "off"` in
+    /// `[diagnostics]` switches it off. No `@expect` category suppresses it
+    /// (`@expect all` still does).
+    LongLine, config: Some("long-line"), expect: None;
     /// A `match:` arm whose body is a bare block literal (BT-4028): the arm
     /// answers the Block as a value and never runs its statements. Skipped
     /// when every arm of the match is a block literal (an intentional
@@ -1246,6 +1252,12 @@ pub(super) struct Parser {
     /// inside a method body's own class definition) can't leak a stale
     /// value to the outer method.
     pub(super) current_method_header_indent: Option<usize>,
+    /// The indentation of the line a protocol method signature starts on, while
+    /// that signature is parsed (BT-6372). A keyword part on a later line that
+    /// is indented deeper continues the signature (the form `fmt` writes for a
+    /// signature over the line length); one at that indentation starts the next
+    /// signature.
+    pub(super) protocol_signature_indent: Option<usize>,
     /// Current expression nesting depth (guards against stack overflow).
     nesting_depth: usize,
     /// The depths of the expression trees answered by the nesting levels
@@ -1386,6 +1398,7 @@ impl Parser {
             in_class_body: false,
             in_protocol_body: false,
             current_method_header_indent: None,
+            protocol_signature_indent: None,
             nesting_depth: 0,
             expression_depths: DepthLedger::default(),
             type_depths: DepthLedger::default(),

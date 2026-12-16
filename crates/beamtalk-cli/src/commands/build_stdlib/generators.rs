@@ -442,7 +442,7 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
          \x20           is_sealed: {sealed},\n\
          \x20           is_abstract: {abstract_},\n\
          \x20           is_typed: {typed},\n\
-         \x20           is_internal: false,\n\
+         \x20           is_internal: {internal},\n\
          \x20           package: Some(\"stdlib\".into()),\n\
          \x20           is_value: {is_value},\n\
          \x20           is_native: {is_native},\n\
@@ -455,6 +455,7 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
         sealed = meta.modifiers.is_sealed,
         abstract_ = meta.modifiers.is_abstract,
         typed = meta.modifiers.is_typed,
+        internal = meta.modifiers.is_internal,
         is_value = meta.superclass_name == "Value",
         is_native = meta.modifiers.is_native,
         in_caller_new1 = meta.in_caller_new1,
@@ -582,7 +583,6 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
     // Type parameters
     if meta.type_params.is_empty() {
         code.push_str("            type_params: vec![],\n");
-        code.push_str("            type_param_bounds: vec![],\n");
     } else {
         code.push_str("            type_params: vec![");
         for (i, tp) in meta.type_params.iter().enumerate() {
@@ -590,16 +590,6 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
                 code.push_str(", ");
             }
             let _ = write!(code, "\"{tp}\".into()");
-        }
-        code.push_str("],\n");
-        // Type parameter bounds (ADR 0068 Phase 2d) — currently all None
-        // until stdlib classes declare bounded type params
-        code.push_str("            type_param_bounds: vec![");
-        for (i, _) in meta.type_params.iter().enumerate() {
-            if i > 0 {
-                code.push_str(", ");
-            }
-            code.push_str("None");
         }
         code.push_str("],\n");
     }

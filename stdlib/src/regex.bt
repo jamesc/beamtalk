@@ -27,8 +27,7 @@ sealed typed Value subclass: Regex native: beamtalk_regex
   // ===== Class Methods — Construction =====
 
   /// Use 'Regex from: pattern' to create a Regex.
-  class new: _ :: Object -> Object =>
-    self error: "Use 'Regex from: pattern' to create a Regex"
+  class new: _ :: Object -> Object => self error: "Use 'Regex from: pattern' to create a Regex"
 
   /// Compile a regex pattern string into a Regex object (class method).
   ///

@@ -31,36 +31,22 @@ TestCase subclass: CollectionDetectParityTest
     self should: [(1 to: 3) detect: [:x | x > 10]] raise: #not_found
 
   testBagDetectNoMatchRaisesNotFound =>
-    self should: [
-      (Bag withAll: #(1, 2, 3)) detect: [:x | x > 10]
-    ] raise: #not_found
+    self should: [(Bag withAll: #(1, 2, 3)) detect: [:x | x > 10]] raise: #not_found
 
   // Dictionary iterates its values, so the predicate sees 1/2/3.
   testDictionaryDetectNoMatchRaisesNotFound =>
-    self should: [
-      #{#a => 1, #b => 2, #c => 3} detect: [:v | v > 10]
-    ] raise: #not_found
+    self should: [#{#a => 1, #b => 2, #c => 3} detect: [:v | v > 10]] raise: #not_found
 
   testStreamDetectNoMatchRaisesNotFound =>
-    self should: [
-      (Stream on: #(1, 2, 3)) detect: [:n | n > 10]
-    ] raise: #not_found
+    self should: [(Stream on: #(1, 2, 3)) detect: [:n | n > 10]] raise: #not_found
 
   // The kinds are equal, not merely all-raising — a caller switching receiver
   // types keeps whatever `on:do:` discrimination it had.
   testDetectNoMatchKindIsIdenticalAcrossReceivers =>
-    listKind := [
-      #(1, 2, 3) detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e kind]
-    setKind := [
-      #(1, 2, 3) asSet detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e kind]
-    intervalKind := [
-      (1 to: 3) detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e kind]
-    streamKind := [
-      (Stream on: #(1, 2, 3)) detect: [:n | n > 10]
-    ] on: RuntimeError do: [:e | e kind]
+    listKind := [#(1, 2, 3) detect: [:x | x > 10]] on: RuntimeError do: [:e | e kind]
+    setKind := [#(1, 2, 3) asSet detect: [:x | x > 10]] on: RuntimeError do: [:e | e kind]
+    intervalKind := [(1 to: 3) detect: [:x | x > 10]] on: RuntimeError do: [:e | e kind]
+    streamKind := [(Stream on: #(1, 2, 3)) detect: [:n | n > 10]] on: RuntimeError do: [:e | e kind]
     self assert: listKind equals: #not_found
     self assert: setKind equals: listKind
     self assert: intervalKind equals: listKind
@@ -76,27 +62,21 @@ TestCase subclass: CollectionDetectParityTest
   // The error names the receiver's own class, not the abstract `Collection`
   // the inherited implementation is defined on.
   testDetectErrorNamesTheReceiverClass =>
-    setClass := [
-      #(1, 2, 3) asSet detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e errorClass asString]
-    intervalClass := [
-      (1 to: 3) detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e errorClass asString]
+    setClass := [#(1, 2, 3) asSet detect: [:x | x > 10]]
+      on: RuntimeError
+      do: [:e | e errorClass asString]
+    intervalClass := [(1 to: 3) detect: [:x | x > 10]]
+      on: RuntimeError
+      do: [:e | e errorClass asString]
     self assert: setClass equals: "Set"
     self assert: intervalClass equals: "Interval"
 
   // The hint is the same sentence whichever receiver raised, so the fix is
   // signposted identically.
   testDetectHintPointsAtDetectIfNoneOnEveryReceiver =>
-    listHint := [
-      #(1, 2, 3) detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e hint]
-    setHint := [
-      #(1, 2, 3) asSet detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e hint]
-    streamHint := [
-      (Stream on: #(1, 2, 3)) detect: [:n | n > 10]
-    ] on: RuntimeError do: [:e | e hint]
+    listHint := [#(1, 2, 3) detect: [:x | x > 10]] on: RuntimeError do: [:e | e hint]
+    setHint := [#(1, 2, 3) asSet detect: [:x | x > 10]] on: RuntimeError do: [:e | e hint]
+    streamHint := [(Stream on: #(1, 2, 3)) detect: [:n | n > 10]] on: RuntimeError do: [:e | e hint]
     self assert: (listHint includesSubstring: "detect:ifNone:")
     self assert: setHint equals: listHint
     self assert: streamHint equals: listHint
@@ -119,13 +99,9 @@ TestCase subclass: CollectionDetectParityTest
     self assert: (#(1, 2, 3) detect: [:x | x > 10] ifNone: [0]) equals: 0
     self assert: (#(1, 2, 3) asSet detect: [:x | x > 10] ifNone: [0]) equals: 0
     self assert: ((1 to: 3) detect: [:x | x > 10] ifNone: [0]) equals: 0
-    self assert: ((Bag withAll: #(1, 2, 3)) detect: [:x |
-      x > 10
-    ] ifNone: [0]) equals: 0
+    self assert: ((Bag withAll: #(1, 2, 3)) detect: [:x | x > 10] ifNone: [0]) equals: 0
     self assert: (#{#a => 1} detect: [:v | v > 10] ifNone: [0]) equals: 0
-    self assert: ((Stream on: #(1, 2, 3)) detect: [:n |
-      n > 10
-    ] ifNone: [0]) equals: 0
+    self assert: ((Stream on: #(1, 2, 3)) detect: [:n | n > 10] ifNone: [0]) equals: 0
 
   // `detect:ifNone:` on an empty receiver answers the default rather than
   // reporting the receiver is empty.

@@ -834,44 +834,32 @@ fn bt3076_union_member_class_of_unregistered_class_still_contributes() {
     );
 }
 
-/// `is_assignable_to` with union declared type (via `type_name` string).
+/// `assignable` with union declared type (via `type_name` string).
 #[test]
 fn is_assignable_to_union_string() {
     let hierarchy = ClassHierarchy::with_builtins();
     // "String | nil" declared type should accept "String"
     assert!(
-        TypeChecker::is_assignable_to(&"String".into(), &"String | nil".into(), &hierarchy),
+        strict_text("String", "String | nil", &hierarchy),
         "String should be assignable to String | nil"
     );
     // "Integer" should NOT be assignable to "String | nil"
     assert!(
-        !TypeChecker::is_assignable_to(&"Integer".into(), &"String | nil".into(), &hierarchy),
+        !strict_text("Integer", "String | nil", &hierarchy),
         "Integer should not be assignable to String | nil"
     );
 }
 
-/// `is_assignable_to` with Integer | String union.
+/// `assignable` with Integer | String union.
 #[test]
 fn is_assignable_to_integer_or_string() {
     let hierarchy = ClassHierarchy::with_builtins();
-    assert!(TypeChecker::is_assignable_to(
-        &"Integer".into(),
-        &"Integer | String".into(),
-        &hierarchy
-    ));
-    assert!(TypeChecker::is_assignable_to(
-        &"String".into(),
-        &"Integer | String".into(),
-        &hierarchy
-    ));
-    assert!(!TypeChecker::is_assignable_to(
-        &"Float".into(),
-        &"Integer | String".into(),
-        &hierarchy
-    ));
+    assert!(strict_text("Integer", "Integer | String", &hierarchy));
+    assert!(strict_text("String", "Integer | String", &hierarchy));
+    assert!(!strict_text("Float", "Integer | String", &hierarchy));
 }
 
-/// `is_assignable_to` with a union on the *value* side (BT-4042).
+/// `assignable` with a union on the *value* side (BT-4042).
 ///
 /// A union is assignable to a declared type iff *every* member is — the
 /// union-subtype rule (`A | B <: T` iff `A <: T` and `B <: T`). This is the
@@ -882,27 +870,19 @@ fn is_assignable_to_integer_or_string() {
 fn is_assignable_to_union_value_side() {
     let hierarchy = ClassHierarchy::with_builtins();
     // Every member a subtype of Object → the union is.
-    assert!(TypeChecker::is_assignable_to(
-        &"Integer | UndefinedObject".into(),
-        &"Object".into(),
+    assert!(strict_text(
+        "Integer | UndefinedObject",
+        "Object",
         &hierarchy
     ));
-    assert!(TypeChecker::is_assignable_to(
-        &"Integer | String".into(),
-        &"Object".into(),
-        &hierarchy
-    ));
+    assert!(strict_text("Integer | String", "Object", &hierarchy));
     // String is not a Number → the union is not assignable to Number.
-    assert!(!TypeChecker::is_assignable_to(
-        &"Integer | String".into(),
-        &"Number".into(),
-        &hierarchy
-    ));
+    assert!(!strict_text("Integer | String", "Number", &hierarchy));
     // A union nested inside a generic member's type args must not be
     // mistaken for a top-level member separator.
-    assert!(TypeChecker::is_assignable_to(
-        &"Array(Integer | String) | UndefinedObject".into(),
-        &"Object".into(),
+    assert!(strict_text(
+        "Array(Integer | String) | UndefinedObject",
+        "Object",
         &hierarchy
     ));
 }

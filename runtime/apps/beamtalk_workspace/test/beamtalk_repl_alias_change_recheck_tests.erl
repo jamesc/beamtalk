@@ -769,6 +769,36 @@ class_definition_repl_inline_registers_alias_dependency_test_() ->
             end)
         ]}}.
 
+%% BT-6367: a class whose only use of an alias is one the type checker never
+%% resolves itself (a `late` slot's nil-admission check) is still registered as
+%% a dependent, so a live redefinition of the alias rechecks it.
+late_slot_only_alias_use_registers_alias_dependency_test_() ->
+    {timeout, 30,
+        {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
+            ?_test(begin
+                State0 = beamtalk_repl_state:new(),
+                State1 = declare_alias(
+                    <<"AliasChangeLateSlotKind">>,
+                    <<"Integer | String">>,
+                    State0
+                ),
+                ClassSource =
+                    "Actor subclass: AliasChangeLateSlotHolder\n"
+                    "  late state: kind :: AliasChangeLateSlotKind\n",
+                ExprResult = beamtalk_repl_compiler:compile_expression(
+                    ClassSource,
+                    alias_recheck_late_slot_expr,
+                    #{},
+                    beamtalk_repl_state:known_type_alias_sources(State1)
+                ),
+                ?assertMatch({ok, class_definition, _, _}, ExprResult),
+                ?assertEqual(
+                    [<<"AliasChangeLateSlotHolder">>],
+                    beamtalk_alias_xref:dependents_of(<<"AliasChangeLateSlotKind">>)
+                )
+            end)
+        ]}}.
+
 protocol_definition_repl_inline_registers_alias_dependency_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
@@ -926,4 +956,133 @@ protocol_definition_repl_inline_redefinition_preserves_file_local_alias_dependen
                     )
                 )
             end)
+        ]}}.
+
+%%====================================================================
+%% BT-6330: a class that names the alias only as a field type, a method
+%% return type (through another class) or a generic superclass argument is
+%% indexed in `beamtalk_alias_xref` and re-checked when the alias changes.
+%%
+%% The same sources are checked by `beamtalk check` in
+%% `crates/beamtalk-cli/tests/cli/cli_check_alias_deps.rs`.
+%%====================================================================
+
+%% {Scenario, Dependent, [{ClassName, Source}]}: the files are loaded in
+%% order, Dependent last. Each source is `Value subclass:` so a field is legal.
+bt6330_scenarios() ->
+    [
+        {
+            field_type_only,
+            <<"Bt6330FieldUser">>,
+            [
+                {<<"Bt6330FieldUser">>, <<
+                    "Value subclass: Bt6330FieldUser\n"
+                    "  field: n :: Bt6330Num\n"
+                    "  total => self.n abs\n"
+                >>}
+            ]
+        },
+        {
+            return_type_only,
+            <<"Bt6330Caller">>,
+            [
+                {<<"Bt6330Maker">>, <<
+                    "Value subclass: Bt6330Maker\n"
+                    "  make -> Bt6330Num => self subclassResponsibility\n"
+                >>},
+                {<<"Bt6330Caller">>, <<
+                    "Value subclass: Bt6330Caller\n"
+                    "  run: m :: Bt6330Maker => m make abs\n"
+                >>}
+            ]
+        },
+        {
+            %% `Bag(E)` is a stdlib generic class, so its type parameters are
+            %% in the compiler's own hierarchy. The next scenario covers a
+            %% user generic class, which is only in the live hierarchy
+            %% decoded from BEAM metadata (BT-6368).
+            generic_superclass_argument_only,
+            <<"Bt6330SuperUser">>,
+            [
+                {<<"Bt6330SuperUser">>, <<
+                    "Bag(Bt6330Num) subclass: Bt6330SuperUser\n"
+                    "  total -> Object => super anyOne abs\n"
+                >>}
+            ]
+        },
+        {
+            %% BT-6368: the same, with a *user* generic class loaded earlier.
+            %% Its `type_params` and the subclass's superclass type argument
+            %% must survive the BEAM-metadata round trip, or the live recheck
+            %% cannot see `first` returns `Bt6330Num` and reports nothing.
+            user_generic_superclass_argument_only,
+            <<"Bt6368BoxUser">>,
+            [
+                {<<"Bt6368Box">>, <<
+                    "Value subclass: Bt6368Box(T)\n"
+                    "  first -> T => self subclassResponsibility\n"
+                >>},
+                {<<"Bt6368BoxUser">>, <<
+                    "Bt6368Box(Bt6330Num) subclass: Bt6368BoxUser\n"
+                    "  total -> Object => super first abs\n"
+                >>}
+            ]
+        }
+    ].
+
+load_bt6330_class(Source, State) ->
+    Path = filename:join(
+        beamtalk_test_fs:base_dir(),
+        io_lib:format("bt6330_~s.bt", [beamtalk_test_unique:id()])
+    ),
+    ok = file:write_file(Path, Source),
+    {ok, _, NewState} = beamtalk_repl_loader:handle_load(
+        Path, State, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    NewState.
+
+bt6330_alias_change_rechecks_the_dependent_test_() ->
+    {timeout, 60,
+        {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
+            {
+                atom_to_list(Scenario),
+                ?_test(begin
+                    State1 = declare_alias(
+                        <<"Bt6330Num">>, <<"Integer">>, beamtalk_repl_state:new()
+                    ),
+                    lists:foldl(
+                        fun({_Class, Source}, State) -> load_bt6330_class(Source, State) end,
+                        State1,
+                        Classes
+                    ),
+
+                    %% The dependency edge itself: the class that names the alias
+                    %% only through a field, a return type or a superclass
+                    %% argument is a dependent of it.
+                    ?assert(
+                        lists:member(
+                            Dependent, beamtalk_alias_xref:dependents_of(<<"Bt6330Num">>)
+                        )
+                    ),
+
+                    beamtalk_test_recheck_fixtures:subscribe_self_to_reload_check(),
+
+                    %% Redefine the alias so the dependent's `abs` is no longer
+                    %% understood, and the dependent must be re-checked.
+                    _State2 = declare_alias(<<"Bt6330Num">>, <<"String">>, State1),
+                    wait_for_alias_change_worker(),
+
+                    Event = beamtalk_test_recheck_fixtures:receive_reload_check_announcement(),
+                    ?assertEqual(<<"Bt6330Num">>, maps:get(changedClass, Event)),
+                    ?assert(lists:member(Dependent, maps:get(checkedOwners, Event))),
+                    Findings = beamtalk_workspace_findings_store:for_owner(Dependent),
+                    ?assert(
+                        lists:any(
+                            fun(F) -> binary:match(maps:get(message, F), <<"abs">>) =/= nomatch end,
+                            Findings
+                        )
+                    )
+                end)
+            }
+         || {Scenario, Dependent, Classes} <- bt6330_scenarios()
         ]}}.

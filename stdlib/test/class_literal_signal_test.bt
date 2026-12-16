@@ -30,65 +30,74 @@ TestCase subclass: ClassLiteralSignalTest
   // What a call site does: the value it answers, or the class and message
   // of what it raised, caught by the class it named.
   outcomeOf: aBlock :: Block on: cls -> List =>
-    [
-      #(#returned, aBlock value)
-    ] on: cls do: [:e | #(#raised, e class, e message)]
+    [#(#returned, aBlock value)] on: cls do: [:e | #(#raised, e class, e message)]
 
   // The hit path is taken, not only the fallback: a warmed `Error signal:`
   // call site's raise key is installed, holding `Error`'s class reference.
   testWarmedSendInstallsItsKey =>
     [Error signal: "warm"] on: Error do: [:e | nil]
-    key := Erlang erlang list_to_tuple: #(#caller_safe_raise, #classSignal:, #'bt@stdlib@exception', #class_signal:, #'Error class')
+    key := Erlang erlang
+      list_to_tuple: #(
+        #caller_safe_raise,
+        #classSignal:,
+        #'bt@stdlib@exception',
+        #class_signal:,
+        #'Error class'
+      )
     self assert: (Erlang beamtalk_class_shadow_flags static_call_key_value: key) equals: Error
 
   testRaiseIsTheReceivingClassAndCaughtByIt =>
-    self assert: (self outcomeOf: [
-      self raiseFun: "x"
-    ] on: Bt4270RaiseFunErr) equals: #(#raised, Bt4270RaiseFunErr, "x")
-    self assert: (self outcomeOf: [
-      self raisePlain: "y"
-    ] on: Bt4270RaisePlain) equals: #(#raised, Bt4270RaisePlain, "y")
+    self
+      assert: (self outcomeOf: [self raiseFun: "x"] on: Bt4270RaiseFunErr)
+      equals: #(#raised, Bt4270RaiseFunErr, "x")
+    self
+      assert: (self outcomeOf: [self raisePlain: "y"] on: Bt4270RaisePlain)
+      equals: #(#raised, Bt4270RaisePlain, "y")
     // An ancestor's handler catches it too.
-    self assert: ([
-      self raisePlain: "z"
-    ] on: Error do: [:e | e class]) equals: Bt4270RaisePlain
+    self assert: ([self raisePlain: "z"] on: Error do: [:e | e class]) equals: Bt4270RaisePlain
 
   // A runtime class-method fun replacing `signal:` on the receiving class
   // after warm-up is honoured, and the raise is back once it goes.
   testRuntimeFunOnTheClassAfterWarmUpIsHonoured =>
-    self assert: (self outcomeOf: [
-      self raiseFun: "x"
-    ] on: Bt4270RaiseFunErr) equals: #(#raised, Bt4270RaiseFunErr, "x")
+    self
+      assert: (self outcomeOf: [self raiseFun: "x"] on: Bt4270RaiseFunErr)
+      equals: #(#raised, Bt4270RaiseFunErr, "x")
     RuntimeFunShadow
       install: #Bt4270RaiseFunErr
       selector: #signal:
       fun: [:classSelf :msg | #fromRuntimeFun]
     [
-      self assert: (self outcomeOf: [
-        self raiseFun: "x"
-      ] on: Bt4270RaiseFunErr) equals: #(#returned, #fromRuntimeFun)
-    ] ensure: [Bt4270RaiseFunErr class removeSelector: #signal:]
-    self assert: (self outcomeOf: [
-      self raiseFun: "x"
-    ] on: Bt4270RaiseFunErr) equals: #(#raised, Bt4270RaiseFunErr, "x")
+      self
+        assert: (self outcomeOf: [self raiseFun: "x"] on: Bt4270RaiseFunErr)
+        equals: #(#returned, #fromRuntimeFun)
+    ]
+      ensure: [
+        Bt4270RaiseFunErr class removeSelector: #signal:
+      ]
+    self
+      assert: (self outcomeOf: [self raiseFun: "x"] on: Bt4270RaiseFunErr)
+      equals: #(#raised, Bt4270RaiseFunErr, "x")
 
   // The same on an ancestor between the receiving class and `Exception`: the
   // ancestor's write takes away its descendant's key, and removing the fun
   // brings the raise back.
   testRuntimeFunOnAnAncestorAfterWarmUpIsHonoured =>
-    self assert: (self outcomeOf: [
-      self raiseLeaf: "x"
-    ] on: Bt4270RaiseLeaf) equals: #(#raised, Bt4270RaiseLeaf, "x")
+    self
+      assert: (self outcomeOf: [self raiseLeaf: "x"] on: Bt4270RaiseLeaf)
+      equals: #(#raised, Bt4270RaiseLeaf, "x")
     RuntimeFunShadow
       install: #Bt4270RaiseMid
       selector: #signal:
       fun: [:classSelf :msg | classSelf name]
     // The fun runs with the receiving class as `self`, as the dynamic path does.
     [
-      self assert: (self outcomeOf: [
-        self raiseLeaf: "x"
-      ] on: Bt4270RaiseLeaf) equals: #(#returned, #Bt4270RaiseLeaf)
-    ] ensure: [Bt4270RaiseMid class removeSelector: #signal:]
-    self assert: (self outcomeOf: [
-      self raiseLeaf: "x"
-    ] on: Bt4270RaiseLeaf) equals: #(#raised, Bt4270RaiseLeaf, "x")
+      self
+        assert: (self outcomeOf: [self raiseLeaf: "x"] on: Bt4270RaiseLeaf)
+        equals: #(#returned, #Bt4270RaiseLeaf)
+    ]
+      ensure: [
+        Bt4270RaiseMid class removeSelector: #signal:
+      ]
+    self
+      assert: (self outcomeOf: [self raiseLeaf: "x"] on: Bt4270RaiseLeaf)
+      equals: #(#raised, Bt4270RaiseLeaf, "x")

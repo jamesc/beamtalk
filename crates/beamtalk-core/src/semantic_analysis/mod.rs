@@ -103,8 +103,8 @@ pub use collision_checker::{
     shadowed_class_names_in_scope,
 };
 pub use definite_assignment::{
-    admits_nil_type_annotation, is_nilable_type_annotation, is_nilable_type_name,
-    requires_definite_assignment, requires_definite_assignment_for_declared_type,
+    TypedNoDefaultField, is_nilable_type_annotation, requires_definite_assignment,
+    typed_no_default_fields,
 };
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
@@ -210,8 +210,8 @@ pub struct AnalysisResult {
     ///
     /// **Scope boundary:** only spans the annotation-resolution call sites
     /// that were switched to `resolve_type_annotation_with_alias_deps`
-    /// (method parameters, return types, local `::` assignments, generic
-    /// type-parameter bounds — every production caller that already threads
+    /// (method parameters, return types, local `::` assignments —
+    /// every production caller that already threads
     /// `alias_registry`). A `state:`/`field:` declared type does **not**
     /// currently flow through alias resolution at all (`check_state_defaults`
     /// compares against `type_annotation.type_name()`, the raw written name,
@@ -239,6 +239,14 @@ pub struct AnalysisResult {
 }
 
 impl AnalysisResult {
+    /// Adds alias names a later pass expanded to [`Self::referenced_aliases`],
+    /// keeping it sorted and deduplicated (BT-6367).
+    fn merge_referenced_aliases(&mut self, names: impl IntoIterator<Item = EcoString>) {
+        self.referenced_aliases.extend(names);
+        self.referenced_aliases.sort();
+        self.referenced_aliases.dedup();
+    }
+
     /// Create a new empty analysis result.
     #[must_use]
     pub fn new() -> Self {
@@ -1029,7 +1037,7 @@ fn inject_cross_file_classes(
     // class entry (`register_protocol_classes`) and hands those along
     // with the real cross-file classes, so a protocol defined in another file
     // would reach the hierarchy as a plain class. `has_class` then defeats
-    // `is_type_compatible`'s "unknown type → compatible" escape hatch and the
+    // `assignable`'s "unknown type → compatible" escape hatch and the
     // nominal walk flags a false "declares return type P, but body returns C"
     // / "expects P, got C" for a class that structurally conforms. `beamtalk
     // build` never has such entries — protocols live only in the registry —
@@ -1574,7 +1582,7 @@ fn analyse_block_contexts(
     // ADR 0103 Phase 2: block-capture sendability. Runs here where
     // both the type_map (owned by the analyser) and the computed block captures
     // are live.
-    validators::check_block_capture_sendability(
+    let sendability_aliases = validators::check_block_capture_sendability(
         module,
         &result.class_hierarchy,
         analyser.type_map(),
@@ -1583,6 +1591,7 @@ fn analyse_block_contexts(
         known_remote_spans,
         &mut result.diagnostics,
     );
+    result.merge_referenced_aliases(sendability_aliases);
     // ADR 0115 Phase 2: recover the `TypeMap` by destructuring
     // `analyser` here — a consuming accessor mid-pass isn't viable since
     // `analyser.result` is still read/moved-from below (`diagnostics`, then
@@ -1793,13 +1802,24 @@ fn run_native_and_match_validators(
     // Error on malformed `late` slot declarations (ADR 0124 §1, §5, B1):
     // `late field:` on a Value, no type annotation, a nil-admitting type
     // (BT-4061), or a default value.
-    validators::check_late_slot_declarations(
+    let late_slot_aliases = validators::check_late_slot_declarations(
         module,
         &result.class_hierarchy,
         &result.protocol_registry,
         &result.alias_registry,
         &mut result.diagnostics,
     );
+    result.merge_referenced_aliases(late_slot_aliases);
+
+    // Codegen's init-time nil check (`typed_no_default_fields`, the walk
+    // codegen shares with this pass) expands each default-less typed slot's alias to
+    // decide whether `init` checks it (BT-6370).
+    let init_nil_check_aliases = definite_assignment::init_nil_check_alias_deps(
+        module,
+        &result.class_hierarchy,
+        &result.alias_registry,
+    );
+    result.merge_referenced_aliases(init_nil_check_aliases);
 
     // Warn on an unguarded `late`-slot read reachable from
     // `terminate:`/`handleInfo:` (ADR 0124 §4d, B6): both lifecycle hooks

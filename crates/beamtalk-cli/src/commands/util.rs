@@ -348,7 +348,6 @@ pub(crate) fn protocol_surface_value(
         "package": p.package.as_deref(),
         "name": p.name.as_str(),
         "type_params": p.type_params,
-        "type_param_bounds": p.type_param_bounds,
         "methods": requirements(&p.methods),
         "class_methods": requirements(&p.class_methods),
         "provided": requirements(&p.provided),
@@ -1419,7 +1418,6 @@ pub(crate) mod tests {
             methods: _,
             class_methods: _,
             type_params: _,
-            type_param_bounds: _,
             superclass_type_args: _,
         } = base.clone();
         type ClassMutator = fn(&mut ClassInfo);
@@ -1478,9 +1476,6 @@ pub(crate) mod tests {
                 c.class_methods[0].selector = "renamed".into();
             }),
             ("type_params", Signature, |c| c.type_params.push("T".into())),
-            ("type_param_bounds", Signature, |c| {
-                c.type_param_bounds.push(None)
-            }),
             ("superclass_type_args", Signature, |c| {
                 c.superclass_type_args
                     .push(SuperclassTypeArg::ParamRef { param_index: 0 });

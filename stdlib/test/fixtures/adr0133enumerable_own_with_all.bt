@@ -10,8 +10,7 @@
 Collection subclass: Adr0133EnumerableOwnWithAll
   field: items :: List = #()
 
-  class withAll: list :: List -> Adr0133EnumerableOwnWithAll =>
-    self new: #{#items => list}
+  class withAll: list :: List -> Adr0133EnumerableOwnWithAll => self new: #{#items => list}
 
   size -> Integer => self.items size
 

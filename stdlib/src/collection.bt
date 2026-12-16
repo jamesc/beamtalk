@@ -29,7 +29,10 @@ abstract typed Value subclass: Collection(E)
   /// List withAll: #(1, 2, 3)         // => #(1, 2, 3)
   /// Array withAll: #(1, 2, 3)        // => #[1, 2, 3]
   /// ```
-  /// unchecked(list): the declared `List(E)` is narrower than the contract: this default has always answered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard would reject. The body checks for a `Collection` by hand, in the one wording, so `Collection withAll: 42` raises.
+  /// unchecked(list): the declared `List(E)` is narrower than the contract: this default has always
+  /// answered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard
+  /// would reject. The body checks for a `Collection` by hand, in the one wording, so
+  /// `Collection withAll: 42` raises.
   class withAll: list :: List(E) -> Self @unchecked(list) =>
     list match: [
       collection :: Collection -> list;
@@ -137,9 +140,7 @@ abstract typed Value subclass: Collection(E)
   /// #(1, 2, 3) includes: 9      // => false
   /// ```
   includes: element :: Object -> Boolean =>
-    self do: [:each |
-      ((Erlang beamtalk_equality) eq: each with: element) ifTrue: [^true]
-    ]
+    self do: [:each | ((Erlang beamtalk_equality) eq: each with: element) ifTrue: [^true]]
     false
 
   /// Reduce the collection with an accumulator.
@@ -170,9 +171,7 @@ abstract typed Value subclass: Collection(E)
   /// #(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)
   /// ```
   collect: block :: Block(E, R) -> Self =>
-    result := (self inject: #() into: [:acc :each |
-      acc addFirst: (block value: each)
-    ]) reversed
+    result := (self inject: #() into: [:acc :each | acc addFirst: (block value: each)]) reversed
     // species returns `Self class` (a metatype, ADR 0083), so `withAll:`
     // resolves class-side and returns the receiver's collection type.
     self species withAll: result
@@ -202,9 +201,7 @@ abstract typed Value subclass: Collection(E)
     // resolve to a concrete List type from inside this abstract class, so
     // going through `self collect:` here would type as `Collection`, not
     // `List(Block)`, and `Parallel all:` requires the latter.
-    blocks := (self inject: #() into: [:acc :each |
-      acc addFirst: [block value: each]
-    ]) reversed
+    blocks := (self inject: #() into: [:acc :each | acc addFirst: [block value: each]]) reversed
     results := Parallel all: blocks
     self species withAll: (results collect: [:r | r unwrap])
 
@@ -233,38 +230,33 @@ abstract typed Value subclass: Collection(E)
   ///   // => #(2, 4, 6, 8, 10)
   /// ```
   parallelCollect: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> Self =>
-    maxConcurrency > 0
-      ifFalse: [
-        ^TypeError signal: "maxConcurrency must be a positive Integer, got: " ++ maxConcurrency printString
-      ]
-    blocks := (self inject: #() into: [:acc :each |
-      acc addFirst: [block value: each]
-    ]) reversed
+    maxConcurrency > 0 ifFalse: [
+      ^TypeError
+        signal: "maxConcurrency must be a positive Integer, got: " ++ maxConcurrency printString
+    ]
+    blocks := (self inject: #() into: [:acc :each | acc addFirst: [block value: each]]) reversed
     results := self runChunked: blocks maxConcurrency: maxConcurrency
     self species withAll: (results collect: [:r | r unwrap])
 
   /// Runs `blocks` in consecutive `Parallel all:` chunks of at most
   /// `maxConcurrency` elements, preserving overall order.
-  internal runChunked: blocks :: List(Block) maxConcurrency: maxConcurrency :: Integer -> List(Result) =>
-    self
-      runChunked: blocks
-      maxConcurrency: maxConcurrency
-      acc: #()
+  internal runChunked: blocks :: List(Block)
+      maxConcurrency: maxConcurrency :: Integer -> List(Result) =>
+    self runChunked: blocks maxConcurrency: maxConcurrency acc: #()
 
   /// Tail-recursive helper for `runChunked:maxConcurrency:` — `acc` builds
   /// up in reverse (each chunk's results prepended via `addFirst:`, one at a
   /// time, so the recursive step stays a genuine BEAM tail call regardless
   /// of how many chunks there are) and is reversed once at the end.
-  internal runChunked: blocks :: List(Block) maxConcurrency: maxConcurrency :: Integer acc: acc :: List(Result) -> List(Result) =>
+  internal runChunked: blocks :: List(Block)
+      maxConcurrency: maxConcurrency :: Integer
+      acc: acc :: List(Result) -> List(Result) =>
     blocks isEmpty
       ifTrue: [acc reversed]
       ifFalse: [
         chunkResults := Parallel all: (blocks take: maxConcurrency)
         newAcc := chunkResults inject: acc into: [:a :r | a addFirst: r]
-        self
-          runChunked: (blocks drop: maxConcurrency)
-          maxConcurrency: maxConcurrency
-          acc: newAcc
+        self runChunked: (blocks drop: maxConcurrency) maxConcurrency: maxConcurrency acc: newAcc
       ]
 
   /// Select elements for which `block` returns true.
@@ -277,9 +269,9 @@ abstract typed Value subclass: Collection(E)
   /// #(1, 2, 3, 4) select: [:x | x > 2]  // => #(3, 4)
   /// ```
   select: block :: Block(E, Boolean) -> Self =>
-    result := (self inject: #() into: [:acc :each |
-      (block value: each) ifTrue: [acc addFirst: each] ifFalse: [acc]
-    ]) reversed
+    result := (self
+      inject: #()
+      into: [:acc :each | (block value: each) ifTrue: [acc addFirst: each] ifFalse: [acc]]) reversed
     // species pattern: see collect: above
     self species withAll: result
 
@@ -289,8 +281,7 @@ abstract typed Value subclass: Collection(E)
   /// ```beamtalk
   /// #(1, 2, 3, 4) reject: [:x | x > 2]  // => #(1, 2)
   /// ```
-  reject: block :: Block(E, Boolean) -> Self =>
-    self select: [:each | (block value: each) not]
+  reject: block :: Block(E, Boolean) -> Self => self select: [:each | (block value: each) not]
 
   /// Find the first element for which `block` returns true.
   ///
@@ -334,7 +325,9 @@ abstract typed Value subclass: Collection(E)
   /// ```beamtalk
   /// #(1, 2) detect: [:x | x > 5] ifNone: [0]  // => 0
   /// ```
-  /// unchecked(noneBlock): evaluated only when nothing matches, so `#(1, 2) detect: [...] ifNone: 42` keeps answering the match (ADR 0160 Rule 2, decision 9). A non-block that is evaluated raises the `type_error` for `detect:ifNone:`.
+  /// unchecked(noneBlock): evaluated only when nothing matches, so
+  /// `#(1, 2) detect: [...] ifNone: 42` keeps answering the match (ADR 0160 Rule 2, decision 9). A
+  /// non-block that is evaluated raises the `type_error` for `detect:ifNone:`.
   detect: block :: Block(E, Boolean) ifNone: noneBlock :: Block(T) -> E | T @unchecked(noneBlock) =>
     self do: [:each | (block value: each) ifTrue: [^each]]
     noneBlock match: [
@@ -378,8 +371,7 @@ abstract typed Value subclass: Collection(E)
   /// #(1, 2, 3) noneSatisfy: [:x | x > 5]  // => true
   /// #(1, 2, 3) noneSatisfy: [:x | x > 2]  // => false
   /// ```
-  noneSatisfy: block :: Block(E, Boolean) -> Boolean =>
-    (self anySatisfy: block) not
+  noneSatisfy: block :: Block(E, Boolean) -> Boolean => (self anySatisfy: block) not
 
   /// Count the elements for which `block` returns true.
   ///
@@ -389,9 +381,7 @@ abstract typed Value subclass: Collection(E)
   /// #() count: [:x | x > 2]             // => 0
   /// ```
   count: block :: Block(E, Boolean) -> Integer =>
-    self inject: 0 into: [:n :each |
-      (block value: each) ifTrue: [n + 1] ifFalse: [n]
-    ]
+    self inject: 0 into: [:n :each | (block value: each) ifTrue: [n + 1] ifFalse: [n]]
 
   // === Aggregation ===
 
@@ -502,8 +492,7 @@ abstract typed Value subclass: Collection(E)
   /// (1 to: 3) asList                          // => #(1, 2, 3)
   /// (Set withAll: #(1, 2, 3)) asList sort     // => #(1, 2, 3)
   /// ```
-  asList -> List(E) =>
-    (self inject: #() into: [:acc :each | acc addFirst: each]) reversed
+  asList -> List(E) => (self inject: #() into: [:acc :each | acc addFirst: each]) reversed
 
   /// Convert to an `Array`.
   ///

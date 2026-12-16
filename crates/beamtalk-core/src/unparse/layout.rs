@@ -1,106 +1,306 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! The formatter's internal layout version (BT-6304, epic BT-6303).
+//! The formatter's line width: [`LineLength`], default 100 columns (owner
+//! decision, BT-6303), set per project by `[format] line-length` in
+//! `beamtalk.toml` (BT-6344).
 //!
-//! Every layout change of the formatter series lands behind [`Layout::Next`],
-//! so the default output ([`Layout::Current`]) stays byte-identical until the
-//! last step of the series flips the default. The switch is internal: the CLI
-//! exposes it as a hidden `beamtalk fmt --layout next` option, and it is not
-//! part of the user documentation.
-//!
-//! The unparser is a tree of free functions that carry no context, so the
-//! active layout is held in a thread-local that [`with_layout`] sets for the
-//! duration of one render and restores afterwards. Code that needs to branch
-//! asks [`layout`] — the single place the choice is read.
+//! Every fits decision of the unparser, in a group or at a column-0 render,
+//! reads [`line_width`], and nothing else in the unparser names a width. The
+//! printers are recursive free functions with no context to carry one, so the
+//! width is a scoped ambient value: [`with_line_length`] sets it for the
+//! duration of one call on the current thread and restores the previous value
+//! after, even on a panic. A caller that formats for a project wraps the whole
+//! operation once (`format_source_at`, or the compiler port around a request),
+//! and every unparse underneath, in codegen included, agrees with it.
 
+use beamtalk_cerl_doc::Document;
 use std::cell::Cell;
+use std::fmt;
 
-use beamtalk_cerl_doc::{DEFAULT_LINE_WIDTH, Document};
+/// The line length when no project sets one.
+pub const DEFAULT_LINE_LENGTH: u16 = 100;
 
-/// Which layout rules the formatter applies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Layout {
-    /// The layout `beamtalk fmt` has always produced. The default.
-    #[default]
-    Current,
-    /// The layout under construction (BT-6303). Equal to [`Layout::Current`]
-    /// until a step of the series says otherwise.
-    Next,
-}
+/// The smallest line length `[format] line-length` accepts. Below this a
+/// signature cannot fit beside its indent and every line would break.
+pub const MIN_LINE_LENGTH: u16 = 20;
 
-thread_local! {
-    static ACTIVE: Cell<Layout> = const { Cell::new(Layout::Current) };
-}
+/// The largest line length `[format] line-length` accepts.
+pub const MAX_LINE_LENGTH: u16 = 1000;
 
-/// The layout the current render uses.
-pub(crate) fn layout() -> Layout {
-    ACTIVE.with(Cell::get)
-}
+/// A line length in columns, within [`MIN_LINE_LENGTH`]`..=`[`MAX_LINE_LENGTH`].
+///
+/// The one value `beamtalk fmt` lays out to and the `long-line` lint checks
+/// against, so the two always agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LineLength(u16);
 
-/// The line width of the `next` layout (owner decision, BT-6303): 100
-/// columns. `current` keeps [`DEFAULT_LINE_WIDTH`] (80) until the series
-/// deletes it.
-pub(crate) const NEXT_LINE_WIDTH: isize = 100;
+impl LineLength {
+    /// `columns` as a line length.
+    ///
+    /// # Errors
+    ///
+    /// [`LineLengthError`] when `columns` is outside the accepted range.
+    pub fn new(columns: i64) -> Result<Self, LineLengthError> {
+        u16::try_from(columns)
+            .ok()
+            .filter(|c| (MIN_LINE_LENGTH..=MAX_LINE_LENGTH).contains(c))
+            .map(Self)
+            .ok_or(LineLengthError(columns))
+    }
 
-/// The line width the active layout fits lines into. Every fits decision of
-/// the unparser, in a group or at a column-0 render, uses this one number.
-pub(crate) fn line_width() -> isize {
-    match layout() {
-        Layout::Current => DEFAULT_LINE_WIDTH,
-        Layout::Next => NEXT_LINE_WIDTH,
+    /// The columns a line may fill.
+    #[must_use]
+    pub fn get(self) -> usize {
+        usize::from(self.0)
     }
 }
 
-/// `doc` rendered at the active layout's [`line_width`].
+impl Default for LineLength {
+    fn default() -> Self {
+        Self(DEFAULT_LINE_LENGTH)
+    }
+}
+
+impl fmt::Display for LineLength {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// A line length outside the accepted range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineLengthError(i64);
+
+impl fmt::Display for LineLengthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "line-length {} is out of range — expected a whole number from {MIN_LINE_LENGTH} to {MAX_LINE_LENGTH}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for LineLengthError {}
+
+thread_local! {
+    static CURRENT: Cell<LineLength> = Cell::new(LineLength::default());
+}
+
+/// The line length in force on this thread: the innermost [`with_line_length`]
+/// scope, else the default.
+#[must_use]
+pub fn current_line_length() -> LineLength {
+    CURRENT.with(Cell::get)
+}
+
+/// Runs `f` with `length` as the line length of every unparse on this thread,
+/// restoring the previous one after.
+pub fn with_line_length<T>(length: LineLength, f: impl FnOnce() -> T) -> T {
+    struct Restore(LineLength);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CURRENT.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(CURRENT.with(|c| c.replace(length)));
+    f()
+}
+
+/// The columns a line may fill, as the pretty-printer takes them.
+pub(crate) fn line_width() -> isize {
+    isize::try_from(current_line_length().get()).unwrap_or(isize::MAX)
+}
+
+/// `doc` rendered at [`line_width`].
 pub(crate) fn render(doc: &Document<'_>) -> String {
     doc.to_pretty_string_width(line_width())
 }
 
-/// Runs `f` with `layout` active, restoring the previous layout afterwards
-/// (also when `f` panics).
-pub(crate) fn with_layout<T>(layout: Layout, f: impl FnOnce() -> T) -> T {
-    struct Restore(Layout);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            ACTIVE.with(|active| active.set(self.0));
-        }
-    }
-    let _restore = Restore(ACTIVE.with(|active| active.replace(layout)));
-    f()
+/// `doc` rendered for a column `indent_cols` in: the budget is the line width
+/// less the indent, so every break decision is the one a render at that
+/// indentation makes.
+pub(crate) fn render_indented(doc: &Document<'_>, indent_cols: usize) -> String {
+    let indent = isize::try_from(indent_cols).unwrap_or(isize::MAX);
+    doc.to_pretty_string_width(line_width().saturating_sub(indent).max(0))
+}
+
+/// `doc` rendered with every group flat: a width no line reaches.
+pub(crate) fn render_flat(doc: &Document<'_>) -> String {
+    doc.to_pretty_string_width(1_000_000)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::unparse::{format_source, format_source_at};
 
-    #[test]
-    fn default_layout_is_current() {
-        assert_eq!(layout(), Layout::Current);
-        assert_eq!(Layout::default(), Layout::Current);
+    fn len(n: i64) -> LineLength {
+        LineLength::new(n).expect("in range")
     }
 
     #[test]
-    fn each_layout_has_its_own_line_width() {
-        assert_eq!(line_width(), 80);
-        with_layout(Layout::Next, || assert_eq!(line_width(), 100));
-        assert_eq!(line_width(), 80);
+    fn a_send_fits_up_to_100_columns_and_breaks_beyond() {
+        assert_eq!(current_line_length().get(), 100);
+        let fits = format!("x foo: {} bar: 1\n", "a".repeat(86));
+        assert_eq!(fits.trim_end().len(), 100);
+        assert_eq!(format_source(&fits).ok().as_deref(), Some(fits.as_str()));
+        let long = format!("x foo: {} bar: 1\n", "a".repeat(87));
+        let out = format_source(&long).expect("formats");
+        assert!(out.starts_with("x\n  foo: "), "got: {out}");
+    }
+
+    /// One method whose body is 86 columns wide (it breaks at 80 only, once its `=>` and indent are counted) and one
+    /// 112 wide (it breaks at 80 and 100, not at 120).
+    const SOURCE: &str = concat!(
+        "Object subclass: Greeter\n",
+        "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n",
+        "  long => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"done\" andMore: \"extra\"\n",
+    );
+
+    #[test]
+    fn at_80_both_long_bodies_break() {
+        let out = format_source_at(SOURCE, len(80)).expect("formats");
+        assert_eq!(
+            out,
+            concat!(
+                "Object subclass: Greeter\n\n",
+                "  short =>\n",
+                "    self\n",
+                "      say: \"hello\"\n",
+                "      to: name\n",
+                "      repeating: count\n",
+                "      withPrefix: \"greeting\"\n",
+                "      andSuffix: \"x\"\n\n",
+                "  long =>\n",
+                "    self\n",
+                "      say: \"hello\"\n",
+                "      to: name\n",
+                "      repeating: count\n",
+                "      withPrefix: \"greeting\"\n",
+                "      andSuffix: \"done\"\n",
+                "      andMore: \"extra\"\n",
+            )
+        );
     }
 
     #[test]
-    fn with_layout_scopes_and_restores() {
-        with_layout(Layout::Next, || {
-            assert_eq!(layout(), Layout::Next);
-            with_layout(Layout::Current, || assert_eq!(layout(), Layout::Current));
-            assert_eq!(layout(), Layout::Next);
+    fn at_100_only_the_longer_body_breaks() {
+        let out = format_source_at(SOURCE, len(100)).expect("formats");
+        assert_eq!(out, format_source(SOURCE).expect("default"));
+        assert_eq!(
+            out,
+            concat!(
+                "Object subclass: Greeter\n\n",
+                "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n\n",
+                "  long =>\n",
+                "    self\n",
+                "      say: \"hello\"\n",
+                "      to: name\n",
+                "      repeating: count\n",
+                "      withPrefix: \"greeting\"\n",
+                "      andSuffix: \"done\"\n",
+                "      andMore: \"extra\"\n",
+            )
+        );
+    }
+
+    #[test]
+    fn at_120_both_stay_on_one_line() {
+        let out = format_source_at(SOURCE, len(120)).expect("formats");
+        assert_eq!(
+            out,
+            concat!(
+                "Object subclass: Greeter\n\n",
+                "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n\n",
+                "  long => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"done\" andMore: \"extra\"\n",
+            )
+        );
+    }
+
+    #[test]
+    fn a_formatted_file_is_idempotent_at_every_width() {
+        for w in [60_i64, 80, 100, 120] {
+            let once = format_source_at(SOURCE, len(w)).expect("formats");
+            assert_eq!(
+                format_source_at(&once, len(w)).expect("again"),
+                once,
+                "width {w}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_doc_comment_is_refilled_to_the_width() {
+        let doc = format!(
+            "/// {}\nObject subclass: A\n",
+            "word ".repeat(30).trim_end()
+        );
+        for w in [60_i64, 120] {
+            let out = format_source_at(&doc, len(w)).expect("formats");
+            assert!(
+                out.lines()
+                    .all(|l| l.chars().count() <= usize::try_from(w).unwrap()),
+                "width {w}:\n{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_range_is_checked() {
+        assert!(LineLength::new(19).is_err());
+        assert!(LineLength::new(20).is_ok());
+        assert!(LineLength::new(1000).is_ok());
+        assert!(LineLength::new(1001).is_err());
+        assert!(LineLength::new(-1).is_err());
+        let msg = LineLength::new(0).unwrap_err().to_string();
+        assert!(msg.contains("from 20 to 1000"), "got: {msg}");
+    }
+
+    #[test]
+    fn a_scope_nests_and_restores() {
+        assert_eq!(current_line_length().get(), 100);
+        with_line_length(len(80), || {
+            assert_eq!(current_line_length().get(), 80);
+            with_line_length(len(120), || assert_eq!(current_line_length().get(), 120));
+            assert_eq!(current_line_length().get(), 80);
         });
-        assert_eq!(layout(), Layout::Current);
+        assert_eq!(current_line_length().get(), 100);
     }
 
     #[test]
-    fn with_layout_restores_after_a_panic() {
-        let result = std::panic::catch_unwind(|| with_layout(Layout::Next, || panic!("boom")));
+    fn a_scope_restores_after_a_panic() {
+        let result = std::panic::catch_unwind(|| with_line_length(len(60), || panic!("boom")));
         assert!(result.is_err());
-        assert_eq!(layout(), Layout::Current);
+        assert_eq!(current_line_length().get(), 100);
+    }
+
+    /// The unparser names no width of its own: every layout decision goes
+    /// through this module, so a bare number elsewhere would split `fmt` from
+    /// the `long-line` lint and ignore `[format] line-length`.
+    #[test]
+    fn the_unparser_has_no_bare_width_number() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/unparse");
+        let mut offenders = Vec::new();
+        for entry in std::fs::read_dir(&dir).expect("unparse dir") {
+            let path = entry.expect("entry").path();
+            let is_source = path.extension().is_some_and(|e| e == "rs");
+            if !is_source || path.file_name().is_some_and(|n| n == "layout.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read");
+            for (i, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if code.contains("to_pretty_string_width") || code.contains("WIDTH") {
+                    offenders.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "bare widths:\n{}",
+            offenders.join("\n")
+        );
     }
 }

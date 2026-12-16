@@ -38,17 +38,15 @@ TestCase subclass: SystemNavigationPackageQueriesTest
   // error Package named: raises), so a typo is distinguishable from an empty
   // package and from general argument errors.
   testUnknownPackageRaises =>
-    self should: [
-      SystemNavigation classesInPackage: #sysnav_no_such_pkg
-    ] raise: #package_not_found
-    self should: [
-      SystemNavigation subclassesOf: Number in: #sysnav_no_such_pkg
-    ] raise: #package_not_found
+    self should: [SystemNavigation classesInPackage: #sysnav_no_such_pkg] raise: #package_not_found
+    self
+      should: [SystemNavigation subclassesOf: Number in: #sysnav_no_such_pkg]
+      raise: #package_not_found
 
   // subclassesOf:in: rejects a non-class first argument with a typed error
   // rather than a DNU. Via perform:, since the `:: Behaviour` parameter rejects
   // bad args at compile time.
   testSubclassesOfRejectsNonClass =>
-    self should: [
-      SystemNavigation perform: #subclassesOf:in: withArguments: #(#String, #stdlib)
-    ] raise: #user_error
+    self
+      should: [SystemNavigation perform: #subclassesOf:in: withArguments: #(#String, #stdlib)]
+      raise: #user_error

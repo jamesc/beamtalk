@@ -1993,7 +1993,7 @@ fn check_dropped_provision_overrides(
 
 /// Compares `own_method` (the class body's method) against `dropped` (the
 /// substituted provision it replaced), warning on any parameter or return
-/// type that isn't compatible — [`TypeChecker::is_type_compatible`]'s
+/// type that isn't compatible — `assignable`'s
 /// nominal-chain rule for parameters, the same one
 /// `check_override_param_compatibility` uses for a method overriding an
 /// inherited one (ADR 0127 §8), and [`TypeChecker::is_return_type_refinement`]
@@ -2022,9 +2022,11 @@ fn check_signature_override_compatibility(
         };
         let own_name = own_ty.type_name();
         let dropped_name = dropped_ty.type_name();
+        // Contravariant (BT-6320): the provision's parameter type fits the
+        // class's, so the class-body method may widen it but not narrow it.
         if !TypeChecker::declared_assignable(
-            &DeclaredType::from(own_ty),
             &DeclaredType::from(dropped_ty),
+            &DeclaredType::from(own_ty),
             hierarchy,
         ) {
             diagnostics.push(

@@ -224,9 +224,9 @@ sealed typed Value subclass: ChangeEntry
                 self.oldClass asString ++ " -> " ++ self.className asString ++ " (rename-class)"
               ]
               ifFalse: [
-                self isClassDef ifTrue: [
-                  self.className asString ++ " (class-def)"
-                ] ifFalse: [self.className asString ++ " (new-class)"]
+                self isClassDef
+                  ifTrue: [self.className asString ++ " (class-def)"]
+                  ifFalse: [self.className asString ++ " (new-class)"]
               ]
           ]
       ]

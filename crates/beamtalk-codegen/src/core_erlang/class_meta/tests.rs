@@ -45,8 +45,8 @@ fn test_meta_type_params_in_meta_map() {
     // Build a generic class and verify type_params appears in meta map
     let mut class = make_actor_class("Container");
     class.type_params = vec![
-        TypeParamDecl::unbounded(Identifier::new("T", s())),
-        TypeParamDecl::unbounded(Identifier::new("E", s())),
+        TypeParamDecl::new(Identifier::new("T", s())),
+        TypeParamDecl::new(Identifier::new("E", s())),
     ];
     let module = Module {
         pipeline_sends: beamtalk_core::ast::PipelineSends::default(),
@@ -67,6 +67,37 @@ fn test_meta_type_params_in_meta_map() {
     assert!(
         output.contains("'type_params' => ['T', 'E']"),
         "meta map should include type_params list. Got: {output}"
+    );
+}
+
+/// BT-6368: `Box(T) subclass: Fwd(T)` and `Box(Integer) subclass: Small`
+/// bake the superclass type arguments into the meta map.
+#[test]
+fn test_meta_superclass_type_args_in_meta_map() {
+    use beamtalk_core::ast::TypeAnnotation;
+    let mut class = make_actor_class("Fwd");
+    class.type_params = vec![TypeParamDecl::new(Identifier::new("T", s()))];
+    class.superclass_type_args = vec![
+        TypeAnnotation::simple("T", s()),
+        TypeAnnotation::simple("Integer", s()),
+    ];
+    let module = Module {
+        classes: vec![class],
+        span: s(),
+        ..empty_module()
+    };
+    let output = CoreErlangGenerator::build_meta_map_doc(
+        module.classes.first().unwrap(),
+        &module,
+        false,
+        false,
+        None,
+        MetaProvenance::default(),
+    )
+    .to_pretty_string();
+    assert!(
+        output.contains("'superclass_type_args' => [{'type_param', 'T', 0}, 'Integer']"),
+        "meta map should include superclass_type_args. Got: {output}"
     );
 }
 
@@ -537,8 +568,8 @@ fn test_type_annotation_to_meta_repr_simple_concrete() {
 fn test_type_annotation_to_meta_repr_simple_type_param() {
     let ta = TypeAnnotation::simple("T", s());
     let class_tp = vec![
-        TypeParamDecl::unbounded(Identifier::new("T", s())),
-        TypeParamDecl::unbounded(Identifier::new("E", s())),
+        TypeParamDecl::new(Identifier::new("T", s())),
+        TypeParamDecl::new(Identifier::new("E", s())),
     ];
     let repr = CoreErlangGenerator::type_annotation_to_meta_repr(&ta, &class_tp);
     assert_eq!(
@@ -554,7 +585,7 @@ fn test_type_annotation_to_meta_repr_simple_type_param() {
 fn test_type_annotation_to_meta_repr_method_local_type_param() {
     // 'R' is a single uppercase letter not in class type_params → method-local
     let ta = TypeAnnotation::simple("R", s());
-    let class_tp = vec![TypeParamDecl::unbounded(Identifier::new("T", s()))];
+    let class_tp = vec![TypeParamDecl::new(Identifier::new("T", s()))];
     let repr = CoreErlangGenerator::type_annotation_to_meta_repr(&ta, &class_tp);
     assert_eq!(
         repr,
@@ -577,8 +608,8 @@ fn test_type_annotation_to_meta_repr_generic_with_type_params() {
         s(),
     );
     let class_tp = vec![
-        TypeParamDecl::unbounded(Identifier::new("T", s())),
-        TypeParamDecl::unbounded(Identifier::new("E", s())),
+        TypeParamDecl::new(Identifier::new("T", s())),
+        TypeParamDecl::new(Identifier::new("E", s())),
     ];
     let repr = CoreErlangGenerator::type_annotation_to_meta_repr(&ta, &class_tp);
     assert_eq!(

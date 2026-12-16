@@ -1,13 +1,13 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Protocol conformance, type parameter bounds, and generic variance checking.
+//! Protocol conformance, type-argument arity, and generic variance checking.
 //!
 //! **DDD Context:** Semantic Analysis
 //!
 //! This module contains the module-walking orchestration methods for:
 //! - Protocol conformance checking at call sites (ADR 0068 Phase 2b)
-//! - Type parameter bounds validation (ADR 0068 Phase 2d)
+//! - Type-argument arity validation (a generic annotation on a non-generic type)
 //! - Generic variance checking (ADR 0068 Phase 2f)
 
 use std::collections::HashMap;
@@ -165,7 +165,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
         path: &mut Vec<EcoString>,
-        out: &mut Vec<String>,
+        out: &mut Vec<EcoString>,
     ) {
         match declared {
             DeclaredType::Intersection { left, right } => {
@@ -183,11 +183,11 @@ impl TypeChecker {
                     path.pop();
                     return;
                 }
-                let name = other.to_string();
-                if Self::is_protocol_type(&name, hierarchy, protocol_registry)
-                    && !out.contains(&name)
+                if let Some(name) = other.base_name()
+                    && Self::is_protocol_type(name, hierarchy, protocol_registry)
+                    && !out.contains(name)
                 {
-                    out.push(name);
+                    out.push(name.clone());
                 }
             }
         }
@@ -210,7 +210,7 @@ impl TypeChecker {
     ///
     /// Every parameter and return-type annotation is resolved unconditionally
     /// (not just `TypeAnnotation::Generic`, unlike
-    /// [`Self::check_bounds_in_type_annotation`]'s bounds-only walk) since an
+    /// [`Self::check_type_arguments_in_annotation`]'s `Generic`-only walk) since an
     /// alias dependency can appear on a plain `Simple` annotation too.
     pub(super) fn record_protocol_signature_referenced_aliases(
         &mut self,
@@ -249,12 +249,12 @@ impl TypeChecker {
         }
     }
 
-    /// Check type parameter bounds for all generic type annotations in a module (ADR 0068 Phase 2d).
+    /// Check the type arguments of every generic type annotation in a module.
     ///
     /// Walks class definitions, standalone methods, and protocol definitions looking for
-    /// generic type annotations (e.g., `:: Logger(Integer)`). For each, checks that the
-    /// concrete type arguments conform to any protocol bounds declared on the type parameters.
-    pub(super) fn check_type_param_bounds_in_module(
+    /// generic type annotations (e.g., `:: Logger(Integer)`). Warns when type
+    /// arguments are given to a class or protocol with no type parameters.
+    pub(super) fn check_type_arguments_in_module(
         &mut self,
         module: &Module,
         hierarchy: &ClassHierarchy,
@@ -265,27 +265,31 @@ impl TypeChecker {
             // Check state field type annotations
             for state_decl in &class.state {
                 if let Some(ref ann) = state_decl.type_annotation {
-                    self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+                    self.check_type_arguments_in_annotation(ann, hierarchy, protocol_registry);
                 }
                 // BT-5343: block parameters and local annotations inside the
                 // default expression.
                 if let Some(ref default) = state_decl.default_value {
-                    self.check_bounds_in_expression_annotations(
-                        default,
-                        hierarchy,
-                        protocol_registry,
-                    );
+                    self.check_type_arguments_in_expression(default, hierarchy, protocol_registry);
                 }
             }
 
             // Check method parameter and return type annotations
             for method in class.methods.iter().chain(class.class_methods.iter()) {
-                self.check_bounds_in_method(method, hierarchy, protocol_registry);
+                self.check_type_arguments_in_method(method, hierarchy, protocol_registry);
             }
 
             // Check superclass type args (e.g., `Logger(Integer) subclass: SpecialLogger`)
             for arg in &class.superclass_type_args {
-                self.check_bounds_in_type_annotation(arg, hierarchy, protocol_registry);
+                // BT-6330: a bare alias argument (`Box(Small) subclass: B`) is
+                // not a `Generic` node, so the walk below never resolves it;
+                // resolve it here so the dependency is recorded.
+                self.resolution_context(hierarchy).resolve_type_annotation(
+                    arg,
+                    &super::type_resolver::SubstitutionMap::new(),
+                    None,
+                );
+                self.check_type_arguments_in_annotation(arg, hierarchy, protocol_registry);
             }
         }
 
@@ -300,11 +304,11 @@ impl TypeChecker {
             {
                 for param in &sig.parameters {
                     if let Some(ref ann) = param.type_annotation {
-                        self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+                        self.check_type_arguments_in_annotation(ann, hierarchy, protocol_registry);
                     }
                 }
                 if let Some(ref ann) = sig.return_type {
-                    self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+                    self.check_type_arguments_in_annotation(ann, hierarchy, protocol_registry);
                 }
             }
         }
@@ -313,22 +317,26 @@ impl TypeChecker {
         // every user drops or overrides them): the flattener never splices them
         // into a class, so they would otherwise go unchecked.
         for method in module.unused_protocol_provided_methods() {
-            self.check_bounds_in_method(method, hierarchy, protocol_registry);
+            self.check_type_arguments_in_method(method, hierarchy, protocol_registry);
         }
 
         // Top-level script / REPL statements (`b :: Boxed(X) := ...`, typed
         // block parameters)
-        self.check_bounds_in_body_annotations(&module.expressions, hierarchy, protocol_registry);
+        self.check_type_arguments_in_body_annotations(
+            &module.expressions,
+            hierarchy,
+            protocol_registry,
+        );
 
         // Check standalone method definitions
         for standalone in &module.method_definitions {
-            self.check_bounds_in_method(&standalone.method, hierarchy, protocol_registry);
+            self.check_type_arguments_in_method(&standalone.method, hierarchy, protocol_registry);
         }
     }
 
-    /// Check bounds on a method's parameter and return annotations and on the
+    /// Check type arguments on a method's parameter and return annotations and on the
     /// annotations in its body. The one place this per-method rule lives.
-    fn check_bounds_in_method(
+    fn check_type_arguments_in_method(
         &mut self,
         method: &crate::ast::MethodDefinition,
         hierarchy: &ClassHierarchy,
@@ -336,25 +344,25 @@ impl TypeChecker {
     ) {
         for param in &method.parameters {
             if let Some(ref ann) = param.type_annotation {
-                self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+                self.check_type_arguments_in_annotation(ann, hierarchy, protocol_registry);
             }
         }
         if let Some(ref ann) = method.return_type {
-            self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+            self.check_type_arguments_in_annotation(ann, hierarchy, protocol_registry);
         }
-        self.check_bounds_in_body_annotations(&method.body, hierarchy, protocol_registry);
+        self.check_type_arguments_in_body_annotations(&method.body, hierarchy, protocol_registry);
     }
 
-    /// Check bounds on local-variable annotations (`b :: Boxed(X) := …`) in a
+    /// Check type arguments on local-variable annotations (`b :: Boxed(X) := …`) in a
     /// method body, including those in nested blocks (BT-5333).
-    fn check_bounds_in_body_annotations(
+    fn check_type_arguments_in_body_annotations(
         &mut self,
         body: &[crate::ast::ExpressionStatement],
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
     ) {
         for statement in body {
-            self.check_bounds_in_expression_annotations(
+            self.check_type_arguments_in_expression(
                 &statement.expression,
                 hierarchy,
                 protocol_registry,
@@ -362,12 +370,12 @@ impl TypeChecker {
         }
     }
 
-    /// Check bounds on every assignment annotation and typed block parameter
+    /// Check type arguments on every assignment annotation and typed block parameter
     /// in one expression tree (BT-5333, BT-5343). Typed pattern bindings
     /// (`b :: T`) name a bare class — type arguments there are a parse error
     /// (ADR 0107) — so patterns carry nothing to check; match-arm bodies are
     /// ordinary expression children.
-    fn check_bounds_in_expression_annotations(
+    fn check_type_arguments_in_expression(
         &mut self,
         expr: &crate::ast::Expression,
         hierarchy: &ClassHierarchy,
@@ -378,12 +386,12 @@ impl TypeChecker {
                 type_annotation: Some(ann),
                 ..
             } => {
-                self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+                self.check_type_arguments_in_annotation(ann, hierarchy, protocol_registry);
             }
             crate::ast::Expression::Block(block) => {
                 for param in &block.parameters {
                     if let Some(ann) = &param.type_annotation {
-                        self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+                        self.check_type_arguments_in_annotation(ann, hierarchy, protocol_registry);
                     }
                 }
             }
@@ -391,11 +399,11 @@ impl TypeChecker {
         });
     }
 
-    /// Check type parameter bounds within a single type annotation.
+    /// Check the type arguments within a single type annotation.
     ///
-    /// For `TypeAnnotation::Generic`, resolves the type args and checks each
-    /// against its corresponding bound (if any) from the class's `type_param_bounds`.
-    fn check_bounds_in_type_annotation(
+    /// For `TypeAnnotation::Generic`, warns when the base has no type
+    /// parameters; recurses into nested annotations.
+    fn check_type_arguments_in_annotation(
         &mut self,
         ann: &crate::ast::TypeAnnotation,
         hierarchy: &ClassHierarchy,
@@ -409,25 +417,12 @@ impl TypeChecker {
                 parameters,
                 span,
             } => {
-                // Resolve the type args to InferredTypes. ADR 0108: thread
-                // the alias registry (unlike the thin
-                // `Self::resolve_type_annotation` wrapper) so
-                // a type argument that is itself an alias name — e.g.
-                // `Logger(Small)` where `type Small = Integer` — resolves to
-                // its structural expansion before being checked against the
-                // class's declared bound, instead of an opaque unknown
-                // class that would silently skip the bound check.
-                //
-                // ADR 0108 hot-reload re-check trigger: a plain
-                // `for` loop (not `.map()`) so each iteration's dependency
-                // set can be folded into `self.referenced_aliases` directly
-                // — a closure capturing both `self.alias_registry` (read)
-                // and `self.referenced_aliases` (write) would need disjoint
-                // field capture through a `&mut self` receiver, which this
-                // sidesteps entirely.
-                let mut type_args: Vec<InferredType> = Vec::with_capacity(parameters.len());
+                // ADR 0108 hot-reload re-check trigger: the aliases a generic's
+                // type arguments name are dependencies of this module (a
+                // default-less `state: xs :: List(Small)` and a superclass
+                // type argument have no other recorder).
                 for p in parameters {
-                    let (ty, deps) =
+                    let (_, deps) =
                         super::type_resolver::resolve_type_annotation_with_alias_deps_in(
                             p,
                             &super::type_resolver::SubstitutionMap::new(),
@@ -436,7 +431,6 @@ impl TypeChecker {
                             Some(hierarchy),
                         );
                     self.referenced_aliases.extend(deps);
-                    type_args.push(ty);
                 }
 
                 // Warn when type args are provided for a class with no type params.
@@ -456,16 +450,7 @@ impl TypeChecker {
                     true // Unknown type — don't warn (may be defined elsewhere)
                 };
 
-                if has_type_params {
-                    // Check bounds against the base class's type_param_bounds
-                    self.check_type_param_bounds(
-                        &base.name,
-                        &type_args,
-                        *span,
-                        hierarchy,
-                        protocol_registry,
-                    );
-                } else {
+                if !has_type_params {
                     let args_str = parameters
                         .iter()
                         .map(|p| p.type_name().to_string())
@@ -489,25 +474,25 @@ impl TypeChecker {
 
                 // Recurse into nested type annotations (e.g., `Result(Array(Integer), Error)`)
                 for param in parameters {
-                    self.check_bounds_in_type_annotation(param, hierarchy, protocol_registry);
+                    self.check_type_arguments_in_annotation(param, hierarchy, protocol_registry);
                 }
             }
             TypeAnnotation::Union { types, .. } => {
                 for ty in types {
-                    self.check_bounds_in_type_annotation(ty, hierarchy, protocol_registry);
+                    self.check_type_arguments_in_annotation(ty, hierarchy, protocol_registry);
                 }
             }
             TypeAnnotation::Difference { base, excluded, .. } => {
-                self.check_bounds_in_type_annotation(base, hierarchy, protocol_registry);
-                self.check_bounds_in_type_annotation(excluded, hierarchy, protocol_registry);
+                self.check_type_arguments_in_annotation(base, hierarchy, protocol_registry);
+                self.check_type_arguments_in_annotation(excluded, hierarchy, protocol_registry);
             }
             TypeAnnotation::Intersection { left, right, .. } => {
-                self.check_bounds_in_type_annotation(left, hierarchy, protocol_registry);
-                self.check_bounds_in_type_annotation(right, hierarchy, protocol_registry);
+                self.check_type_arguments_in_annotation(left, hierarchy, protocol_registry);
+                self.check_type_arguments_in_annotation(right, hierarchy, protocol_registry);
             }
             TypeAnnotation::Shape { fields, .. } => {
                 for field in fields {
-                    self.check_bounds_in_type_annotation(
+                    self.check_type_arguments_in_annotation(
                         &field.value,
                         hierarchy,
                         protocol_registry,
@@ -581,7 +566,7 @@ impl TypeChecker {
         // alias in question is typically a type *argument* — e.g. `field:
         // items :: Array(RestartStrategy) = Array new` — and
         // `resolve_type_annotation_with_alias_deps` recurses into `Generic`
-        // parameters, expanding the alias before `is_assignable_to_with_variance`
+        // parameters, expanding the alias before `assignable_with_variance`
         // ever sees it, instead of comparing against its opaque unresolved name.
         let (resolved_declared, alias_deps) =
             super::type_resolver::resolve_type_annotation_with_alias_deps_in(
@@ -699,7 +684,7 @@ impl TypeChecker {
                 // Without this, a declared parameter type naming a
                 // class type param (`List(E)`, `Dictionary(K, V)`)
                 // never matched `class_subst`'s keys below and
-                // `is_assignable_to_with_variance` compared the
+                // `assignable_with_variance` compared the
                 // argument against the literal unresolved param
                 // name, which — like a bare `E`/`V`/`K` anywhere
                 // else in the checker — is treated as a wildcard
@@ -788,6 +773,12 @@ impl TypeChecker {
                                     let hint = format!(
                                         "Type arguments are not compatible: expected {expected_display}, got {arg_display}"
                                     );
+                                    // The argument check (`check_known_arg`) compares
+                                    // a bare argument's type arguments too (BT-6350):
+                                    // it judged this argument, whatever it reported.
+                                    if self.judged_type_arg_spans.contains(&arg.span()) {
+                                        continue;
+                                    }
                                     self.diagnostics.push(
                                         Diagnostic::warning(message, arg.span())
                                             .with_category(DiagnosticCategory::Type)

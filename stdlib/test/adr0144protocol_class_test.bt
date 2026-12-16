@@ -10,8 +10,7 @@
 
 TestCase subclass: Adr0144ProtocolClassTest
 
-  testDefaultTransportSends =>
-    self assert: (Adr0144Socket new send: 1) equals: "tcp:1"
+  testDefaultTransportSends => self assert: (Adr0144Socket new send: 1) equals: "tcp:1"
 
   testOtherConformerSends =>
     socket := Adr0144Socket new withTransport: Adr0144SslTransport

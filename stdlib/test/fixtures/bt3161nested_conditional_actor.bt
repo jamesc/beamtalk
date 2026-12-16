@@ -24,11 +24,10 @@ Actor subclass: BT3161NestedConditionalActor
   // the wildcard fallback clause the nested conditional `case` now carries.
   runEnsureNlr: flag =>
     [
-      flag
-        ifTrue: [
-          self.count := self.count + 1
-          ^"early"
-        ]
+      flag ifTrue: [
+        self.count := self.count + 1
+        ^"early"
+      ]
     ] ensure: [nil]
     "not early"
 

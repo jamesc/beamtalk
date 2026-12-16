@@ -16,9 +16,9 @@ Server subclass: SpawnMonitoredObserver
       {#DOWN, _, #process, _, _} -> true;
       _ -> false
     ]
-    isDown ifTrue: [
-      self.downs := self.downs add: msg
-    ] ifFalse: [self.others := self.others add: msg]
+    isDown
+      ifTrue: [self.downs := self.downs add: msg]
+      ifFalse: [self.others := self.others add: msg]
 
   downs => self.downs
 
@@ -27,20 +27,16 @@ Server subclass: SpawnMonitoredObserver
   // `count` QuickExitActors, each stopping with `#normal` straight after
   // `initialize`; answers their monitor refs.
   spawnQuick: count =>
-    (1 to: count) inject: #() into: [:refs :i |
-      refs add: (QuickExitActor spawnMonitored at: 2)
-    ]
+    (1 to: count) inject: #() into: [:refs :i | refs add: (QuickExitActor spawnMonitored at: 2)]
 
   // A QuickExitActor stopping with `reason`; answers its `{actor, ref}`.
-  spawnQuickWith: reason =>
-    QuickExitActor spawnMonitoredWith: #{#exitReason => reason}
+  spawnQuickWith: reason => QuickExitActor spawnMonitoredWith: #{#exitReason => reason}
 
   // A long-lived actor; answers its `{actor, ref}`.
   spawnAlive => ContinueWithActor spawnMonitored
 
   // A spawn whose `initialize` raises; answers the error kind.
-  spawnFailing =>
-    [FailingInitializeActor spawnMonitored] on: Exception do: [:e | e kind]
+  spawnFailing => [FailingInitializeActor spawnMonitored] on: Exception do: [:e | e kind]
 
   // Cancel a monitor this Server owns.
   demonitor: ref => ref demonitor
@@ -48,18 +44,15 @@ Server subclass: SpawnMonitoredObserver
   // BT-4477: the asynchronous forms, from this Server so it owns the
   // monitors. `count` QuickExitActors; answers their monitor refs.
   spawnQuickAsync: count =>
-    (1 to: count) inject: #() into: [:refs :i |
-      refs add: (QuickExitActor spawnMonitoredAsync at: 2)
-    ]
+    (1 to: count)
+      inject: #()
+      into: [:refs :i | refs add: (QuickExitActor spawnMonitoredAsync at: 2)]
 
   // A QuickExitActor stopping with `reason`; answers its `{actor, ref}`.
-  spawnQuickAsyncWith: reason =>
-    QuickExitActor spawnMonitoredAsyncWith: #{#exitReason => reason}
+  spawnQuickAsyncWith: reason => QuickExitActor spawnMonitoredAsyncWith: #{#exitReason => reason}
 
   // An async spawn whose `initialize` raises; answers `{#returned, pair}`
   // when the spawn answered (the expected case) or the error kind if it
   // raised.
   spawnFailingAsync =>
-    [
-      {#returned, FailingInitializeActor spawnMonitoredAsync}
-    ] on: Exception do: [:e | e kind]
+    [{#returned, FailingInitializeActor spawnMonitoredAsync}] on: Exception do: [:e | e kind]

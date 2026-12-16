@@ -7,27 +7,27 @@
 TestCase subclass: ExceptionPassTest
 
   testPassKeepsExitKindAndReason =>
-    result := [
-      [(Erlang erlang) exit: #shutdown] on: Exception do: [:e | e pass]
-    ] on: ExitError do: [:e | e reason]
+    result := [[(Erlang erlang) exit: #shutdown] on: Exception do: [:e | e pass]]
+      on: ExitError
+      do: [:e | e reason]
     self assert: result equals: #shutdown
 
   testPassKeepsThrowKindAndReason =>
-    result := [
-      [(Erlang erlang) throw: #oops] on: Exception do: [:e | e pass]
-    ] on: ThrowError do: [:e | e reason]
+    result := [[(Erlang erlang) throw: #oops] on: Exception do: [:e | e pass]]
+      on: ThrowError
+      do: [:e | e reason]
     self assert: result equals: #oops
 
   testPassKeepsErrorKindAndReason =>
-    result := [
-      [(Erlang erlang) error: #boom] on: Exception do: [:e | e pass]
-    ] on: Exception do: [:e | e reason]
+    result := [[(Erlang erlang) error: #boom] on: Exception do: [:e | e pass]]
+      on: Exception
+      do: [:e | e reason]
     self assert: result equals: #boom
 
   testPassKeepsBeamtalkErrorMessage =>
-    result := [
-      [self error: "deliberate"] on: Exception do: [:e | e pass]
-    ] on: Exception do: [:e | e message]
+    result := [[self error: "deliberate"] on: Exception do: [:e | e pass]]
+      on: Exception
+      do: [:e | e message]
     self assert: result equals: "deliberate"
 
   testPassPreservesStackTrace =>

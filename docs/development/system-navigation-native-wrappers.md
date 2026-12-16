@@ -1,10 +1,40 @@
 # SystemNavigation: Beamtalk logic over thin `native:` wrappers (BT-6269, phase 1 design)
 
-**Status:** accepted (owner, 2026-12-15). No stdlib, runtime or codegen change in this phase; phase 2 is section 9.
+**Status:** implemented (2026-12-16). Phase 1 (this design) was accepted by the owner on 2026-12-15; every step of phase 2 (section 9) has landed, see "Implementation record" below. Sections 1 to 8 are the design as decided and are left as written: they describe the code before the steps, so where they say "today" or name a seam, read the state before the step.
 **Issue:** BT-6269. **Direction (owner, 2026-12-15):** "More Beamtalk, with clean native wrappers underneath." Navigation logic stays in Beamtalk, readable and composed there. The Erlang side is a set of thin `native:` classes, one per backing module, with no composition in Erlang.
 **Related:** ADR 0101 Part 4 (the `internal` seams), ADR 0087 (maintained xref index and its miss policy), BT-6268 (`SelectorAudit` split, merged as #6540), BT-6238/BT-6240 (class row is the single store).
 
 Checked against `origin/main` after #6540. Measurements come from a debug build of `5802aa8` (before #6540; the split moved code but changed no Erlang). Each evidence item in section 4 is marked **measured** or **unverified**.
+
+## Implementation record
+
+All steps merged to `main`. The acceptance checks in section 9 held for each.
+
+| Step | What | PR |
+|------|------|----|
+| 0 | Characterise the scanners and xref misses (E2E, `loaded_unindexed_classes/0`) | #6549 (BT-6289) |
+| 1 | Close the miss at the writer: `unindexed_runtime_fun` rows for sourceless `ClassBuilder` methods | #6557 (BT-6292) |
+| R1 | `Beamtalk classNamed:` accepts `Symbol \| String`; drop the `findClass` seam | #6546 (BT-6290) |
+| R2 | Class-side owner via `class`; drop `classObjectTag:` | #6554 (BT-6293) |
+| R3 | `Behaviour liveName`; drop the `liveClassNameOf:` seam | #6563 (BT-6291) |
+| 2a | `sendersOf/1`, `referencesTo/1` plain row readers; delete the fallback scans | #6580 (BT-6294) |
+| 2b | `implementorsOf/1`, `definedSelectors/0`; delete the fallbacks | #6584 (BT-6295) |
+| 2c | `allSends/0`, `allSentSelectors/0`; audits read the index, owner liveness in `SelectorAudit` | #6583 (BT-6296) |
+| 2d | Delete the miss policy; amend ADR 0087 | #6605 (BT-6298) |
+| 3 | `ffiSitesFor:` reads the index | #6558 (BT-6297) |
+| (D12) | `beamtalk_xref` rebuilds its index from the class rows on restart | #6590 (BT-6346) |
+| R4 | `classesNamed:` loops over `Beamtalk classNamed:`; delete `classesNamed/1` | #6612 (BT-6299) |
+| 4 | `XrefIndex` and `MethodSourceScan` wrappers; scanners move to `beamtalk_method_source_scan` | #6615 (BT-6300) |
+| 5 | ADR 0087 and ADR 0101 amendments, this record | BT-6301 |
+
+**Deviations from the design as written:**
+
+- `findSendersIn/2` and `findReferencesToIn/2` have had no Beamtalk caller since 2a. They moved to `beamtalk_method_source_scan` with their tests and are not wrapped (D4 lists four scanners).
+- `class_defines_methods/1` is kept: `loaded_unindexed_classes/0` (D12) uses it. 2d deleted the rest of the policy code.
+- `internal` on `XrefIndex` and `MethodSourceScan` is not enforced across packages yet. The stdlib metadata generator writes `is_internal: false` for every class, so E0401 does not fire for them. BT-6365 fixes the generator; until then the modifier states intent.
+- `Workspace classes` lists loaded user classes, so the stdlib wrappers are not in it. They are in `Beamtalk allClasses` and `SystemNavigation allClasses`.
+- The moved scanners still raise `type_error` with class `Beamtalk`, kept so the move stayed a pure code move.
+- Four tests that used `SystemNavigation class >> #allSendsIn:` (a seam) as a class-side sample now use `#implementorsOf:` and the literal `XrefIndex`.
 
 Contents: 1 Decisions · 2 Owner questions · 3 Context · 4 Evidence · 5 Alternatives considered · 6 Consequences · 7 Out of scope · 8 Test plan · 9 Phase-2 steps · Appendix.
 
@@ -112,7 +142,7 @@ That is 17 seams plus one inline call, 18 `(Erlang …)` expressions. ADR 0101 c
 
 Two kinds of query:
 
-- **Index-backed with a fallback:** `implementorsOf:`, `sendersOf:`, `referencesTo:`, `selectorsMatching:`, and the audits in `SelectorAudit` (`unimplementedSelectors`, `unusedSelectors`). Each reads the index, then source-scans any class the registry reports as loaded but the index lacks (the `xref_miss` policy, ADR 0087).
+- **Index-backed (the fallback was deleted in 2a–2d, BT-6298):** `implementorsOf:`, `sendersOf:`, `referencesTo:`, `selectorsMatching:`, and the audits in `SelectorAudit` (`unimplementedSelectors`, `unusedSelectors`). Each reads the index rows only; a loaded class the index lacks is a defect caught by the `loaded_unindexed_classes/0` invariant test (ADR 0087 § Authoritativeness).
 - **Pure source scans:** `fieldReadersOf:in:`, `fieldWritersOf:in:`, `ffiSitesFor:`, `announcementsSentBy:`/`announcementSitesSentBy:`, `messagesSentBy:`, `methodsMatching:`.
 
 ### The scanners are not thin
@@ -129,7 +159,7 @@ In `beamtalk_interface.erl` the scanners take about 370 of 1 654 lines (lines 28
 - **Result coercion, read.** Coercion fires only on a returned bare `{ok, V}` / `{error, R}` (ADR 0076). None of the planned bindings returns one: lists, maps, atoms, class-object 3-tuples. `implementorsOf/1` returns a list of maps. Any new wrapper function must be checked for this.
 - **Error wrapping, measured (spike).** `XrefIndex no_such_function: #x` raised `does_not_understand` with message `XrefIndex does not understand 'no_such_function:'` and hint `Erlang error in beamtalk_xref:no_such_function: undef`. A failure inside an Erlang function surfaces as its own `#beamtalk_error{}` (`TypeError`, `findSendersIn:selector: expects a binary source and an atom or binary selector`). Errors therefore read `XrefIndex>>sendersOf:` once D2 makes selector and function agree. **Unverified:** the error context on the "guarded direct call" path that ADR 0101's `docs/beamtalk-native-erlang.md` describes for specs that prove no coercion is needed (BT-4765); the spike's failures all arrived with the Beamtalk class and selector, but each lowering was not tested.
 - **Return types, measured.** `self delegate` needs a declared return type (`check_native_delegate_return_type`); stdlib builds with `--warnings-as-errors`. Typed callers get argument checks at compile time (the spike's `findSendersIn: 42 selector: #foo` was rejected as `expects String, got Integer`).
-- **`internal` classes, measured in one package.** `internal sealed typed Object subclass: XrefIndex native: beamtalk_xref` compiled and was referenced from a class in the same package with no diagnostic. **Unverified:** the cross-package refusal (`E0401`); taken from the language-features page. Internal classes stay visible to reflection.
+- **`internal` classes, measured in one package.** `internal sealed typed Object subclass: XrefIndex native: beamtalk_xref` compiled and was referenced from a class in the same package with no diagnostic. Internal classes stay visible to reflection. The stdlib builtin metadata generator carries each class's own `internal` modifier (BT-6365), so the compiler refuses a cross-package use of `XrefIndex` or `MethodSourceScan` (`E0401`).
 - **Two classes on one module, measured.** `SpikeInterface native: beamtalk_interface` compiled and ran next to the public `Beamtalk`; several stdlib classes already share a module (`beamtalk_stream`, `beamtalk_telemetry`, `beamtalk_test_runner`, `beamtalk_session_primitives`). Not needed after D5.
 - **File names, measured.** A file whose name differs from the class is a compile error: `xref_index.bt`, `method_source_scan.bt`.
 
@@ -252,10 +282,10 @@ Order: 0; 1; R1, R2, R3 any time (independent of the xref steps and of each othe
 | 2a | **Senders and references.** Rename `senders_of_bt/1` → `sendersOf/1` and `references_to_bt/1` → `referencesTo/1` returning `[bt_row()]`; update callers (`SystemNavigation`, perf escripts, tests, generated builtins); delete `collectSendersFor…`, `appendSendersIn…`, `collectReferencesFor…`, `appendReferencesIn…` and the `sendersIn`/`referencesIn` seams. | D2, D3, D11 | Q1 (answered) | 1 | `system_navigation_senders_test`, `…_references_test`, E2E cases green and unchanged; ≈ 110 lines deleted | those tests; the step-0 invariant replaces the miss-policy EUnit case for these two queries |
 | 2b | **Implementors and selector search.** Rename `implementors_of_bt/1` → `implementorsOf/1` and `defined_selectors_bt/0` → `definedSelectors/0`; delete the fallback blocks and `selectorsForClass:`. The `registeredClassesNamed:` seam stays (public `classesNamed:` uses it until R4). | D2, D3, D11 | Q1 (answered) | 1; independent of 2a | `system_navigation_implementors_test`, `…_selectors_matching_test` unchanged and green | those tests |
 | 2c | **Audits.** Rename `all_sends_bt/0` → `allSends/0` and `all_sent_selectors_bt/0` → `allSentSelectors/0`; delete `collectAllSendsIn…`, `appendAllSendsIn…`, `recordSend…`, `collectSentSelectorsIn…`, `addSentSelectorsIn…`, `unionFallbackClasses…` in `SelectorAudit`; add the owner-liveness check (D13). | D2, D3, D11, D13 | Q1, Q6 (answered) | 1 | `selector_audit_unimplemented_test`, `…_unused_test` unchanged and green; the step-0 audit-vs-`removeFromSystem` case passes with the Erlang filter still in place | those tests, step-0 case |
-| 2d | **Retire the policy code.** Delete `miss_partition/1`, `class_defines_methods/1`, `log_xref_miss/2`, `bt_site_result/2` and the `Loaded` filter. | D11 | Q1, Q6 (answered) | 2a, 2b, 2c | The step-0 audit race case passes **without** the Erlang filter; `just lint`, `just dialyzer`, `just test-runtime`; no `xref_miss` string outside ADR 0087 | `beamtalk_xref_tests` |
+| 2d | **Retire the policy code (done, BT-6298; `class_defines_methods/1` is kept for `loaded_unindexed_classes/0`).** Delete `miss_partition/1`, `log_xref_miss/2`, `bt_site_result/2` and the `Loaded` filter. | D11 | Q1, Q6 (answered) | 2a, 2b, 2c | The step-0 audit race case passes **without** the Erlang filter; `just lint`, `just dialyzer`, `just test-runtime`; no `xref_miss` string outside ADR 0087 | `beamtalk_xref_tests` |
 | 3 | **FFI sites from the index.** New `beamtalk_xref:ffiSites/3` over the existing `erlang_ffi` send rows; `ffiSitesFor:` composes `XrefIndex ffiSites…` with `siteRecordsFrom:`, rows regrouped by `aScope methods` order; delete the scan path, the `ffiSitesIn` seam and the Erlang `ffiSitesIn/4`. | D14, D16 | Q7 (answered) | 0 | Conformance corpus equal in set and order; `system_navigation_ffi_sites_test` unchanged; ≈ 49 BT lines and ≈ 40 Erlang lines deleted | conformance corpus, `system_navigation_ffi_sites_test`, E2E case from step 0 |
-| R4 | **Retire `classesNamed/1`.** `SystemNavigation classesNamed:` becomes a loop over `Beamtalk classNamed:` dropping `nil`; delete the Erlang export and the `registeredClassesNamed:` seam. | D9 | Q3 (answered) | R1, 2a, 2b, 2c | The doc example `classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)` still runs under `just test-stdlib-docs`; the step-0 mid-`init` case passes | `system_navigation_live_walk_test`, step-0 case |
-| 4 | **Wrappers and the narrow scan module.** Add `XrefIndex`; move the four surviving scanners to `beamtalk_method_source_scan` and wrap them as `MethodSourceScan`; every `(Erlang …)` expression leaves `SystemNavigation` and `SelectorAudit`. | D1, D4 | none | 2d, 3, R1, R2, R3, R4 | `grep -cE '^[^/]*\(Erlang ' stdlib/src/system_navigation.bt stdlib/src/selector_audit.bt` prints 0 for both files (a code-only pattern: doc comments start with `/`); wrappers carry return types (no `delegate` warning); `beamtalk_interface_*_tests` split to match the move | a BUnit file per wrapper (selectors and a round-trip), existing navigation tests unchanged, an assertion that the wrappers' methods are not reported by `unusedSelectors` |
+| R4 | **Retire `classesNamed/1` (done, BT-6299).** `SystemNavigation classesNamed:` becomes a loop over `Beamtalk classNamed:` dropping `nil`; delete the Erlang export and the `registeredClassesNamed:` seam. | D9 | Q3 (answered) | R1, 2a, 2b, 2c | The doc example `classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)` still runs under `just test-stdlib-docs`; the step-0 mid-`init` case passes | `system_navigation_live_walk_test`, step-0 case |
+| 4 | **Wrappers and the narrow scan module (done, BT-6300; `findSendersIn/2` and `findReferencesToIn/2`, which no Beamtalk code calls since 2a, moved with the module and keep their tests, unwrapped).** Add `XrefIndex`; move the four surviving scanners to `beamtalk_method_source_scan` and wrap them as `MethodSourceScan`; every `(Erlang …)` expression leaves `SystemNavigation` and `SelectorAudit`. | D1, D4 | none | 2d, 3, R1, R2, R3, R4 | `grep -cE '^[^/]*\(Erlang ' stdlib/src/system_navigation.bt stdlib/src/selector_audit.bt` prints 0 for both files (a code-only pattern: doc comments start with `/`); wrappers carry return types (no `delegate` warning); `beamtalk_interface_*_tests` split to match the move | a BUnit file per wrapper (selectors and a round-trip), existing navigation tests unchanged, an assertion that the wrappers' methods are not reported by `unusedSelectors` |
 | 5 | **Docs and ADRs.** Amend ADR 0087 §Authoritativeness and ADR 0101 Part 4 (D20); confirm `surface-parity.md` needs no entry. | D20 | none | 4 | `just lint-docs-refs`, ADR status check, `just test-learn` | n/a |
 
 ## Appendix: spike and measurement log

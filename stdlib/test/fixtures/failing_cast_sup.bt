@@ -8,5 +8,4 @@ Supervisor subclass: FailingCastSup
 
   strategy -> #oneForOne | #oneForAll | #restForOne => #oneForOne
 
-  childSpecs -> List =>
-    #(FailingCastActor supervisionSpec withRestart: #permanent)
+  childSpecs -> List => #(FailingCastActor supervisionSpec withRestart: #permanent)

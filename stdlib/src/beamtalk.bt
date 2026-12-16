@@ -72,8 +72,7 @@ sealed typed Object subclass: Beamtalk native: beamtalk_interface
   /// ```beamtalk
   /// Beamtalk help: Counter selector: #increment
   /// ```
-  class help: aClass :: Class selector: aSelector :: Symbol -> String =>
-    self delegate
+  class help: aClass :: Class selector: aSelector :: Symbol -> String => self delegate
 
   /// Show documentation for an Erlang module: type signatures and EEP-48 docs.
   ///
@@ -91,8 +90,7 @@ sealed typed Object subclass: Beamtalk native: beamtalk_interface
   /// Beamtalk erlangHelp: "lists" selector: #reverse
   /// Beamtalk erlangHelp: "maps" selector: #get
   /// ```
-  class erlangHelp: moduleName :: String selector: functionName :: Symbol -> String =>
-    self delegate
+  class erlangHelp: moduleName :: String selector: functionName :: Symbol -> String => self delegate
 
   /// Return the Beamtalk version string.
   ///

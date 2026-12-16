@@ -1,0 +1,33 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MethodSourceScan — per-method source scans through the compiler port.
+///
+/// An internal wrapper over `beamtalk_method_source_scan` (ADR 0101 Part 4;
+/// `docs/development/system-navigation-native-wrappers.md` D4). Each method scans
+/// one method's source and answers the sites it found. A release does not start
+/// the compiler port, so every scan answers an empty list there, and under BUnit,
+/// which does not start it either; the scans are exercised end to end by the
+/// REPL protocol suite.
+///
+/// The class is declared `internal`: package-private to the stdlib, so the
+/// compiler refuses a use from another package (E0401). It is private to
+/// `SystemNavigation`.
+///
+/// These are the queries that stay scans (D16): they are asked per method or
+/// per hierarchy, not system-wide, so the index does not carry them.
+internal sealed typed Object subclass: MethodSourceScan native: beamtalk_method_source_scan
+
+  /// Every message send in `aSource`, as `{selector, line, receiverTag}` tuples.
+  class allSendsIn: aSource :: String -> List(Tuple) => self delegate
+
+  /// Line numbers (1-based) reading field `aName` within `aSource`.
+  class findFieldReadersIn: aSource :: String field: aName :: Symbol -> List(Integer) =>
+    self delegate
+
+  /// Line numbers (1-based) writing field `aName` within `aSource`.
+  class findFieldWritersIn: aSource :: String field: aName :: Symbol -> List(Integer) =>
+    self delegate
+
+  /// Announcement emission sites in `aSource`, as `{line, className}` tuples.
+  class announceSitesIn: aSource :: String -> List(Tuple) => self delegate

@@ -33,11 +33,10 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
       ]
     #[t, r, s, self.n]
 
@@ -56,11 +55,10 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+        r := #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
       ]
     #[t, r, s, self.n]
 
@@ -79,11 +77,13 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #[#(1, 2)
-          do: [:x |
+        r := #[
+          #(1, 2) do: [:x |
             t := t + x
             self.n := self.n + 1
-          ], t]
+          ],
+          t
+        ]
       ]
     #[t, r, s, self.n]
 
@@ -102,11 +102,14 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #[t, #(1, 2)
-          do: [:x |
+        r := #[
+          t,
+          #(1, 2) do: [:x |
             t := t + x
             self.n := self.n + 1
-          ], t]
+          ],
+          t
+        ]
       ]
     #[t, r, s, self.n]
 
@@ -122,14 +125,12 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+    #(1, 2) do: [:k |
+      #(1, 2) do: [:x |
+        t := t + x
+        self.n := self.n + 1
       ]
+    ]
     #[t, r, s, self.n]
 
   do_times_bare_plain =>
@@ -144,14 +145,12 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+    2 timesRepeat: [
+      #(1, 2) do: [:x |
+        t := t + x
+        self.n := self.n + 1
       ]
+    ]
     #[t, r, s, self.n]
 
   do_times_assign_plain =>
@@ -166,14 +165,12 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    2
-      timesRepeat: [
-        r := #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+    2 timesRepeat: [
+      r := #(1, 2) do: [:x |
+        t := t + x
+        self.n := self.n + 1
       ]
+    ]
     #[t, r, s, self.n]
 
   do_times_literal_plain =>
@@ -188,14 +185,15 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    2
-      timesRepeat: [
-        r := #[#(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ], t]
+    2 timesRepeat: [
+      r := #[
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ],
+        t
       ]
+    ]
     #[t, r, s, self.n]
 
   do_times_afterRead_plain =>
@@ -210,25 +208,26 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    2
-      timesRepeat: [
-        r := #[t, #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ], t]
+    2 timesRepeat: [
+      r := #[
+        t,
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ],
+        t
       ]
+    ]
     #[t, r, s, self.n]
 
   do_while_bare_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        #(1, 2) do: [:x | t := t + x]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:x | t := t + x]
+    ]
     #[t, r, s]
 
   do_while_bare_cvar =>
@@ -236,26 +235,23 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:x |
+        t := t + x
+        self.n := self.n + 1
       ]
+    ]
     #[t, r, s, self.n]
 
   do_while_assign_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #(1, 2) do: [:x | t := t + x]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #(1, 2) do: [:x | t := t + x]
+    ]
     #[t, r, s]
 
   do_while_assign_cvar =>
@@ -263,26 +259,23 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #(1, 2) do: [:x |
+        t := t + x
+        self.n := self.n + 1
       ]
+    ]
     #[t, r, s, self.n]
 
   do_while_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[#(1, 2) do: [:x | t := t + x], t]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[#(1, 2) do: [:x | t := t + x], t]
+    ]
     #[t, r, s]
 
   do_while_literal_cvar =>
@@ -290,26 +283,26 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[#(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ], t]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ],
+        t
       ]
+    ]
     #[t, r, s, self.n]
 
   do_while_afterRead_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[t, #(1, 2) do: [:x | t := t + x], t]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[t, #(1, 2) do: [:x | t := t + x], t]
+    ]
     #[t, r, s]
 
   do_while_afterRead_cvar =>
@@ -317,15 +310,17 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[t, #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ], t]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        t,
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ],
+        t
       ]
+    ]
     #[t, r, s, self.n]
 
   do_collect_bare_plain =>
@@ -333,11 +328,10 @@ Actor subclass: Adr0131LoopMatrixActor
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        #(1, 2) do: [:x | t := t + x]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      #(1, 2) do: [:x | t := t + x]
+      k
+    ]
     #[t, r, s]
 
   do_collect_bare_cvar =>
@@ -346,15 +340,13 @@ Actor subclass: Adr0131LoopMatrixActor
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
-        k
+    #(1, 2) collect: [:k |
+      #(1, 2) do: [:x |
+        t := t + x
+        self.n := self.n + 1
       ]
+      k
+    ]
     #[t, r, s, self.n]
 
   do_inject_bare_plain =>
@@ -377,11 +369,10 @@ Actor subclass: Adr0131LoopMatrixActor
     #(1, 2)
       inject: 0
       into: [:a :k |
-        #(1, 2)
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
         a + k
       ]
     #[t, r, s, self.n]
@@ -398,17 +389,14 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        #(1, 2)
-          do: [:m |
-            #(1, 2)
-              do: [:x |
-                t := t + x
-                self.n := self.n + 1
-              ]
-          ]
+    #(1, 2) do: [:k |
+      #(1, 2) do: [:m |
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
       ]
+    ]
     #[t, r, s, self.n]
 
   do_doToDo_bare_plain =>
@@ -423,18 +411,16 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            #(1, 2)
-              do: [:x |
-                t := t + x
-                self.n := self.n + 1
-              ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          #(1, 2) do: [:x |
+            t := t + x
+            self.n := self.n + 1
           ]
-      ]
+        ]
+    ]
     #[t, r, s, self.n]
 
   do_doToDo_assign_plain =>
@@ -449,18 +435,16 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            r := #(1, 2)
-              do: [:x |
-                t := t + x
-                self.n := self.n + 1
-              ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          r := #(1, 2) do: [:x |
+            t := t + x
+            self.n := self.n + 1
           ]
-      ]
+        ]
+    ]
     #[t, r, s, self.n]
 
   do_collectTimes_bare_plain =>
@@ -468,11 +452,10 @@ Actor subclass: Adr0131LoopMatrixActor
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2 timesRepeat: [#(1, 2) do: [:x | t := t + x]]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [#(1, 2) do: [:x | t := t + x]]
+      k
+    ]
     #[t, r, s]
 
   do_collectTimes_bare_cvar =>
@@ -481,18 +464,15 @@ Actor subclass: Adr0131LoopMatrixActor
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2
-          timesRepeat: [
-            #(1, 2)
-              do: [:x |
-                t := t + x
-                self.n := self.n + 1
-              ]
-          ]
-        k
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
       ]
+      k
+    ]
     #[t, r, s, self.n]
 
   do_collectTimes_assign_plain =>
@@ -500,11 +480,10 @@ Actor subclass: Adr0131LoopMatrixActor
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2 timesRepeat: [r := #(1, 2) do: [:x | t := t + x]]
-        k
-      ]
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [r := #(1, 2) do: [:x | t := t + x]]
+      k
+    ]
     #[t, r, s]
 
   do_collectTimes_assign_cvar =>
@@ -513,27 +492,22 @@ Actor subclass: Adr0131LoopMatrixActor
     s := 0
     r := 0
     @expect discarded_update
-    #(1, 2)
-      collect: [:k |
-        2
-          timesRepeat: [
-            r := #(1, 2)
-              do: [:x |
-                t := t + x
-                self.n := self.n + 1
-              ]
-          ]
-        k
+    #(1, 2) collect: [:k |
+      2 timesRepeat: [
+        r := #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
       ]
+      k
+    ]
     #[t, r, s, self.n]
 
   do_threeDeep_bare_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      1 to: 2 do: [:m | 2 timesRepeat: [#(1, 2) do: [:x | t := t + x]]]
-    ]
+    #(1, 2) do: [:k | 1 to: 2 do: [:m | 2 timesRepeat: [#(1, 2) do: [:x | t := t + x]]]]
     #[t, r, s]
 
   do_threeDeep_bare_cvar =>
@@ -541,30 +515,25 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            2
-              timesRepeat: [
-                #(1, 2)
-                  do: [:x |
-                    t := t + x
-                    self.n := self.n + 1
-                  ]
-              ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          2 timesRepeat: [
+            #(1, 2) do: [:x |
+              t := t + x
+              self.n := self.n + 1
+            ]
           ]
-      ]
+        ]
+    ]
     #[t, r, s, self.n]
 
   do_threeDeep_assign_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      1 to: 2 do: [:m | 2 timesRepeat: [r := #(1, 2) do: [:x | t := t + x]]]
-    ]
+    #(1, 2) do: [:k | 1 to: 2 do: [:m | 2 timesRepeat: [r := #(1, 2) do: [:x | t := t + x]]]]
     #[t, r, s]
 
   do_threeDeep_assign_cvar =>
@@ -572,32 +541,28 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            2
-              timesRepeat: [
-                r := #(1, 2)
-                  do: [:x |
-                    t := t + x
-                    self.n := self.n + 1
-                  ]
-              ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          2 timesRepeat: [
+            r := #(1, 2) do: [:x |
+              t := t + x
+              self.n := self.n + 1
+            ]
           ]
-      ]
+        ]
+    ]
     #[t, r, s, self.n]
 
   do_whileDo_bare_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2) do: [:m | #(1, 2) do: [:x | t := t + x]]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:m | #(1, 2) do: [:x | t := t + x]]
+    ]
     #[t, r, s]
 
   do_whileDo_bare_cvar =>
@@ -605,34 +570,30 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2)
-          do: [:m |
-            #(1, 2)
-              do: [:x |
-                t := t + x
-                self.n := self.n + 1
-              ]
-          ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2) do: [:m |
+        #(1, 2) do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
       ]
+    ]
     #[t, r, s, self.n]
 
   do_whileInject_bare_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :m |
-            #(1, 2) do: [:x | t := t + x]
-            a + m
-          ]
-      ]
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :m |
+          #(1, 2) do: [:x | t := t + x]
+          a + m
+        ]
+    ]
     #[t, r, s]
 
   do_whileInject_bare_cvar =>
@@ -640,20 +601,18 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 2]
-      whileTrue: [
-        s := s + 1
-        #(1, 2)
-          inject: 0
-          into: [:a :m |
-            #(1, 2)
-              do: [:x |
-                t := t + x
-                self.n := self.n + 1
-              ]
-            a + m
+    [s < 2] whileTrue: [
+      s := s + 1
+      #(1, 2)
+        inject: 0
+        into: [:a :m |
+          #(1, 2) do: [:x |
+            t := t + x
+            self.n := self.n + 1
           ]
-      ]
+          a + m
+        ]
+    ]
     #[t, r, s, self.n]
 
   do_toDo_assign_selfsend =>
@@ -663,11 +622,10 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #(1, 2)
-          do: [:x |
-            t := t + x
-            self plain
-          ]
+        r := #(1, 2) do: [:x |
+          t := t + x
+          self plain
+        ]
       ]
     #[t, r, s]
 
@@ -678,11 +636,13 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #[#(1, 2)
-          do: [:x |
+        r := #[
+          #(1, 2) do: [:x |
             t := t + x
             self plain
-          ], t]
+          ],
+          t
+        ]
       ]
     #[t, r, s]
 
@@ -690,30 +650,29 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #(1, 2)
-          do: [:x |
-            t := t + x
-            self plain
-          ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #(1, 2) do: [:x |
+        t := t + x
+        self plain
       ]
+    ]
     #[t, r, s]
 
   do_while_literal_selfsend =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[#(1, 2)
-          do: [:x |
-            t := t + x
-            self plain
-          ], t]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        #(1, 2) do: [:x |
+          t := t + x
+          self plain
+        ],
+        t
       ]
+    ]
     #[t, r, s]
 
   inject_toDo_assign_plain =>
@@ -757,12 +716,15 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #[#(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a
-          ], t]
+        r := #[
+          #(1, 2)
+            inject: 0
+            into: [:a :x |
+              t := t + x
+              a
+            ],
+          t
+        ]
       ]
     #[t, r, s]
 
@@ -774,13 +736,16 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #[#(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            self.n := self.n + 1
-            a
-          ], t]
+        r := #[
+          #(1, 2)
+            inject: 0
+            into: [:a :x |
+              t := t + x
+              self.n := self.n + 1
+              a
+            ],
+          t
+        ]
       ]
     #[t, r, s, self.n]
 
@@ -788,16 +753,15 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a
-          ]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a
+        ]
+    ]
     #[t, r, s]
 
   inject_while_assign_cvar =>
@@ -805,33 +769,34 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            self.n := self.n + 1
-            a
-          ]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          self.n := self.n + 1
+          a
+        ]
+    ]
     #[t, r, s, self.n]
 
   inject_while_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[#(1, 2)
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        #(1, 2)
           inject: 0
           into: [:a :x |
             t := t + x
             a
-          ], t]
+          ],
+        t
       ]
+    ]
     #[t, r, s]
 
   inject_while_literal_cvar =>
@@ -839,36 +804,37 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[#(1, 2)
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        #(1, 2)
           inject: 0
           into: [:a :x |
             t := t + x
             self.n := self.n + 1
             a
-          ], t]
+          ],
+        t
       ]
+    ]
     #[t, r, s, self.n]
 
   inject_doToDo_assign_plain =>
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            r := #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                a
-              ]
-          ]
-      ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          r := #(1, 2)
+            inject: 0
+            into: [:a :x |
+              t := t + x
+              a
+            ]
+        ]
+    ]
     #[t, r, s]
 
   inject_doToDo_assign_cvar =>
@@ -876,20 +842,19 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            r := #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                self.n := self.n + 1
-                a
-              ]
-          ]
-      ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          r := #(1, 2)
+            inject: 0
+            into: [:a :x |
+              t := t + x
+              self.n := self.n + 1
+              a
+            ]
+        ]
+    ]
     #[t, r, s, self.n]
 
   times_toDo_assign_plain =>
@@ -907,11 +872,10 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := 2
-          timesRepeat: [
-            t := t + 1
-            self.n := self.n + 1
-          ]
+        r := 2 timesRepeat: [
+          t := t + 1
+          self.n := self.n + 1
+        ]
       ]
     #[t, r, s, self.n]
 
@@ -930,11 +894,13 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #[2
-          timesRepeat: [
+        r := #[
+          2 timesRepeat: [
             t := t + 1
             self.n := self.n + 1
-          ], t]
+          ],
+          t
+        ]
       ]
     #[t, r, s, self.n]
 
@@ -942,11 +908,10 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := 2 timesRepeat: [t := t + 1]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := 2 timesRepeat: [t := t + 1]
+    ]
     #[t, r, s]
 
   times_while_assign_cvar =>
@@ -954,26 +919,23 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := 2
-          timesRepeat: [
-            t := t + 1
-            self.n := self.n + 1
-          ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := 2 timesRepeat: [
+        t := t + 1
+        self.n := self.n + 1
       ]
+    ]
     #[t, r, s, self.n]
 
   times_while_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[2 timesRepeat: [t := t + 1], t]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[2 timesRepeat: [t := t + 1], t]
+    ]
     #[t, r, s]
 
   times_while_literal_cvar =>
@@ -981,15 +943,16 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[2
-          timesRepeat: [
-            t := t + 1
-            self.n := self.n + 1
-          ], t]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        2 timesRepeat: [
+          t := t + 1
+          self.n := self.n + 1
+        ],
+        t
       ]
+    ]
     #[t, r, s, self.n]
 
   times_doToDo_assign_plain =>
@@ -1004,18 +967,16 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            r := 2
-              timesRepeat: [
-                t := t + 1
-                self.n := self.n + 1
-              ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          r := 2 timesRepeat: [
+            t := t + 1
+            self.n := self.n + 1
           ]
-      ]
+        ]
+    ]
     #[t, r, s, self.n]
 
   toDo_toDo_assign_plain =>
@@ -1057,12 +1018,15 @@ Actor subclass: Adr0131LoopMatrixActor
     1
       to: 2
       do: [:k |
-        r := #[1
-          to: 2
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ], t]
+        r := #[
+          1
+            to: 2
+            do: [:x |
+              t := t + x
+              self.n := self.n + 1
+            ],
+          t
+        ]
       ]
     #[t, r, s, self.n]
 
@@ -1070,11 +1034,10 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := 1 to: 2 do: [:x | t := t + x]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := 1 to: 2 do: [:x | t := t + x]
+    ]
     #[t, r, s]
 
   toDo_while_assign_cvar =>
@@ -1082,27 +1045,25 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := 1
-          to: 2
-          do: [:x |
-            t := t + x
-            self.n := self.n + 1
-          ]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := 1
+        to: 2
+        do: [:x |
+          t := t + x
+          self.n := self.n + 1
+        ]
+    ]
     #[t, r, s, self.n]
 
   toDo_while_literal_plain =>
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[1 to: 2 do: [:x | t := t + x], t]
-      ]
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[1 to: 2 do: [:x | t := t + x], t]
+    ]
     #[t, r, s]
 
   toDo_while_literal_cvar =>
@@ -1110,16 +1071,18 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    [s < 3]
-      whileTrue: [
-        s := s + 1
-        r := #[1
+    [s < 3] whileTrue: [
+      s := s + 1
+      r := #[
+        1
           to: 2
           do: [:x |
             t := t + x
             self.n := self.n + 1
-          ], t]
+          ],
+        t
       ]
+    ]
     #[t, r, s, self.n]
 
   toDo_doToDo_assign_plain =>
@@ -1134,17 +1097,16 @@ Actor subclass: Adr0131LoopMatrixActor
     t := 0
     s := 0
     r := 0
-    #(1, 2)
-      do: [:k |
-        1
-          to: 2
-          do: [:m |
-            r := 1
-              to: 2
-              do: [:x |
-                t := t + x
-                self.n := self.n + 1
-              ]
-          ]
-      ]
+    #(1, 2) do: [:k |
+      1
+        to: 2
+        do: [:m |
+          r := 1
+            to: 2
+            do: [:x |
+              t := t + x
+              self.n := self.n + 1
+            ]
+        ]
+    ]
     #[t, r, s, self.n]

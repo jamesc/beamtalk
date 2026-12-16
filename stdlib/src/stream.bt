@@ -137,8 +137,7 @@ sealed typed Object subclass: Stream(E) native: beamtalk_stream
   /// ```beamtalk
   /// (Stream on: #(1, 2)) detect: [:n | n > 5] ifNone: [0]  // => 0
   /// ```
-  detect: predicate :: Block(E, Boolean) ifNone: default :: Block(T) -> E | T =>
-    self delegate
+  detect: predicate :: Block(E, Boolean) ifNone: default :: Block(T) -> E | T => self delegate
 
   /// Materialize entire stream to a List (terminal).
   ///

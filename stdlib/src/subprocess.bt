@@ -52,27 +52,25 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   /// ```beamtalk
   /// agent := (Subprocess open: "ls" args: #("-la") dir: "/tmp") unwrap
   /// ```
-  class open: command :: String args: args :: List(String) dir: dir :: String -> Result(Subprocess, Exception) =>
-    Result tryDo: [
-      self spawnWith: #{#executable => command, #args => args, #dir => dir}
-    ]
+  class open: command :: String
+      args: args :: List(String)
+      dir: dir :: String -> Result(Subprocess, Exception) =>
+    Result tryDo: [self spawnWith: #{#executable => command, #args => args, #dir => dir}]
 
-  /// Convenience factory — open a subprocess with command, args, environment, and working directory.
+  /// Convenience factory — open a subprocess with command, args, environment, and working
+  /// directory.
   ///
   /// ## Examples
   /// ```beamtalk
   /// agent := (Subprocess open: "make" args: #("test") env: #{#"CI" => #"true"} dir: "/tmp") unwrap
   /// ```
-  class open: command :: String args: args :: List(String) env: env :: Dictionary dir: dir :: String -> Result(Subprocess, Exception) =>
-    Result
-      tryDo: [
-        self spawnWith: #{
-          #executable => command,
-          #args => args,
-          #env => env,
-          #dir => dir
-        }
-      ]
+  class open: command :: String
+      args: args :: List(String)
+      env: env :: Dictionary
+      dir: dir :: String -> Result(Subprocess, Exception) =>
+    Result tryDo: [
+      self spawnWith: #{#executable => command, #args => args, #env => env, #dir => dir}
+    ]
 
   // === Writing ===
 

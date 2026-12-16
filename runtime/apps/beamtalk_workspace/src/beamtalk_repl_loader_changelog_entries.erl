@@ -868,7 +868,7 @@ new_method_entry(#{source := Canonical} = Base, SourceFile, DiskSource) ->
     %% `bt fmt' produces on disk. The port is already up here (the method was just
     %% compiled through it); a transient failure downgrades to memory-only rather
     %% than store a column-0 body flush would append un-indented.
-    case beamtalk_compiler:reindent_method_source(Canonical, BaseIndent) of
+    case beamtalk_compiler:reindent_method_source(Canonical, BaseIndent, SourceFile) of
         {ok, Reindented} ->
             Base#{source => Reindented, flushable => true, source_file => SourceFile};
         {error, ReindentReason, _Msg} ->
@@ -947,7 +947,7 @@ store_disk_shaped_entry(#{source := Canonical} = Base, SourceFile, Span, PrevSou
     %% would reformat. The port is already up (the patch was just compiled through
     %% it); a transient failure downgrades to memory-only rather than store a
     %% column-0 body flush would splice into an indented region and corrupt it.
-    case beamtalk_compiler:reindent_method_source(Canonical, BaseIndent) of
+    case beamtalk_compiler:reindent_method_source(Canonical, BaseIndent, SourceFile) of
         {ok, Reindented} ->
             %% The disk byte-span ends in a trailing newline unless the method is
             %% the last line of the file with no terminator (ADR 0082). Match that

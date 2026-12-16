@@ -39,9 +39,11 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
 
   // ===== Class Methods — Construction =====
 
-  /// Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString: str' to create a DateTime.
+  /// Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString:
+  /// str' to create a DateTime.
   class new: _ :: Object -> Nil =>
-    self error: "Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString: str' to create a DateTime"
+    self
+      error: "Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString: str' to create a DateTime"
 
   /// Current UTC time.
   ///
@@ -70,8 +72,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// DateTime year: 2026 month: 2 day: 18
   /// // => DateTime(2026-02-18T00:00:00Z)
   /// ```
-  class year: y :: Integer month: m :: Integer day: d :: Integer -> DateTime =>
-    self delegate
+  class year: y :: Integer month: m :: Integer day: d :: Integer -> DateTime => self delegate
 
   /// Construct from year, month, day, hour, minute, second.
   ///
@@ -80,7 +81,12 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// DateTime year: 2026 month: 2 day: 18 hour: 10 minute: 30 second: 0
   /// // => DateTime(2026-02-18T10:30:00Z)
   /// ```
-  class year: y :: Integer month: m :: Integer day: d :: Integer hour: h :: Integer minute: mi :: Integer second: s :: Integer -> DateTime =>
+  class year: y :: Integer
+      month: m :: Integer
+      day: d :: Integer
+      hour: h :: Integer
+      minute: mi :: Integer
+      second: s :: Integer -> DateTime =>
     self delegate
 
   /// Construct from year, month, day, hour, minute, second, and a fixed
@@ -94,7 +100,13 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// DateTime year: 2026 month: 7 day: 25 hour: 14 minute: 30 second: 0 offsetMinutes: 120
   /// // => DateTime(2026-07-25T14:30:00+02:00)
   /// ```
-  class year: y :: Integer month: m :: Integer day: d :: Integer hour: h :: Integer minute: mi :: Integer second: s :: Integer offsetMinutes: off :: Integer -> DateTime =>
+  class year: y :: Integer
+      month: m :: Integer
+      day: d :: Integer
+      hour: h :: Integer
+      minute: mi :: Integer
+      second: s :: Integer
+      offsetMinutes: off :: Integer -> DateTime =>
     self delegate
 
   /// Construct from Unix epoch timestamp (seconds). Result is UTC (offsetMinutes 0).
@@ -133,7 +145,8 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// (DateTime parse: "not a date" format: "yyyy-MM-dd") isOk
   /// // => false
   /// ```
-  class parse: str :: String | Binary format: pattern :: String | Binary -> Result(DateTime, Error) =>
+  class parse: str :: String | Binary
+      format: pattern :: String | Binary -> Result(DateTime, Error) =>
     self delegate
 
   // ===== Instance Methods — Accessors =====
@@ -216,16 +229,14 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// subset of CLDR/strftime-style date-time patterns; see `parse:format:`
   /// for the inverse).
   ///
-  /// Recognized pattern letters — a run of N identical letters (at most 9;
-  /// a longer run raises `type_error`) controls width: `y`/`yy`/`yyyy` (year: unpadded / last-2-digits / zero-padded
-  /// to N digits), `M`/`MM`, `d`/`dd`, `H`/`HH`, `m`/`mm`, `s`/`ss` (month,
-  /// day, hour 24h, minute, second: unpadded / zero-padded to N digits).
-  /// Any other character (`-`, `:`, `T`, ` `, ...) passes through literally.
-  /// No offset token — use `asString`/`fromString:` for offset-aware ISO
-  /// 8601 formatting. For `parse:format:`, put a literal separator between
-  /// two adjacent unpadded numeric tokens (e.g. `M/d`, not `Md`) — without
-  /// one, an unpadded field greedily consumes digits that belong to its
-  /// neighbor. `yy` always parses as `2000 + NN` — it does not round-trip
+  /// Recognized pattern letters — a run of N identical letters (at most 9; a longer run raises
+  /// `type_error`) controls width: `y`/`yy`/`yyyy` (year: unpadded / last-2-digits / zero-padded to
+  /// N digits), `M`/`MM`, `d`/`dd`, `H`/`HH`, `m`/`mm`, `s`/`ss` (month, day, hour 24h, minute,
+  /// second: unpadded / zero-padded to N digits). Any other character (`-`, `:`, `T`, ` `, ...)
+  /// passes through literally. No offset token — use `asString`/`fromString:` for offset-aware ISO
+  /// 8601 formatting. For `parse:format:`, put a literal separator between two adjacent unpadded
+  /// numeric tokens (e.g. `M/d`, not `Md`) — without one, an unpadded field greedily consumes
+  /// digits that belong to its neighbor. `yy` always parses as `2000 + NN` — it does not round-trip
   /// years outside 2000-2099; use `yyyy` for those.
   ///
   /// ## Examples

@@ -100,7 +100,7 @@ pub use native_types::{
 };
 pub use shape_keyed::is_shape_keyed_selector;
 pub(in crate::semantic_analysis) use type_resolver::{
-    resolve_bare_declared_name, resolve_declared_type, resolve_type_annotation,
+    AliasDeps, ResolutionContext, resolve_bare_declared_name, resolve_type_annotation,
 };
 pub(in crate::semantic_analysis) use types::is_generic_type_param;
 pub use types::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance};
@@ -574,6 +574,11 @@ pub struct TypeChecker {
     /// result along (`ifTrue:ifFalse:`, `value`), so the typed-class warning
     /// fires only at a send recorded here — the one that owns the selector.
     pub(super) unresolved_selector_sends: std::collections::HashSet<Span>,
+    /// BT-6350: spans of the argument expressions whose type arguments
+    /// `check_known_arg` has compared with the parameter's. The receiver-side
+    /// variance pass (`check_variance_for_send`) skips those, so an argument is
+    /// reported once whatever each pass spells.
+    pub(super) judged_type_arg_spans: std::collections::HashSet<Span>,
     pub(super) diagnostics: Vec<Diagnostic>,
     pub(super) type_map: TypeMap,
     pub(super) method_return_types: HashMap<MethodReturnKey, InferredType>,
@@ -634,7 +639,7 @@ pub struct TypeChecker {
     /// every other ADR 0105 trigger's "re-check unit is the caller's whole
     /// class" — `beamtalk_recheck.erl`'s moduledoc), so a per-site index adds
     /// no value the flat set doesn't already provide for that purpose.
-    pub(super) referenced_aliases: std::collections::HashSet<EcoString>,
+    pub(super) referenced_aliases: type_resolver::AliasDeps,
     /// Native type registry for FFI call inference (ADR 0075).
     ///
     /// When set, enables return type inference and keyword mismatch warnings
@@ -730,7 +735,7 @@ impl TypeChecker {
             current_package: None,
             protocol_registry: None,
             alias_registry: None,
-            referenced_aliases: std::collections::HashSet::new(),
+            referenced_aliases: type_resolver::AliasDeps::default(),
             native_type_registry: None,
             typed_class_context: None,
             skip_module_expression_lint: false,
@@ -748,6 +753,7 @@ impl TypeChecker {
             speculating: false,
             block_param_pushdown: HashMap::new(),
             unresolved_selector_sends: std::collections::HashSet::new(),
+            judged_type_arg_spans: std::collections::HashSet::new(),
         }
     }
 
@@ -765,7 +771,7 @@ impl TypeChecker {
             current_package: Some(EcoString::from(package)),
             protocol_registry: None,
             alias_registry: None,
-            referenced_aliases: std::collections::HashSet::new(),
+            referenced_aliases: type_resolver::AliasDeps::default(),
             native_type_registry: None,
             typed_class_context: None,
             skip_module_expression_lint: false,
@@ -783,27 +789,26 @@ impl TypeChecker {
             speculating: false,
             block_param_pushdown: HashMap::new(),
             unresolved_selector_sends: std::collections::HashSet::new(),
+            judged_type_arg_spans: std::collections::HashSet::new(),
         }
     }
 
-    /// Borrows `alias_registry` and `referenced_aliases` together as one
-    /// [`type_resolver::ResolutionContext`], so a call site that needs both
-    /// no longer reaches `self.alias_registry.as_deref()` and `&mut
-    /// self.referenced_aliases` (or `self.referenced_aliases.extend`) as two
-    /// separate field accesses.
+    /// Bundles `alias_registry`, `referenced_aliases` and `hierarchy` as one
+    /// [`type_resolver::ResolutionContext`], so a call site that needs them
+    /// resolves a declared type without reaching the fields one by one.
     ///
-    /// The two borrows stay disjoint from each other (same trick documented
-    /// on [`Self::set_param_types`]) but this method still takes `&mut
-    /// self` as a whole, so it cannot be called in the same expression as
-    /// another `&mut self`/`&self` reach (e.g. `self.diagnostics.push(...)`
-    /// alongside it) — sequence them as separate statements instead.
+    /// Takes `&self`: `referenced_aliases` is interior-mutable
+    /// ([`type_resolver::AliasDeps`]), so the context records through a shared
+    /// borrow and can be built in the same expression as any other `&self` or
+    /// `&mut self` reach (e.g. `self.diagnostics.push(...)`) — no sequencing
+    /// of separate statements is needed.
     pub(in crate::semantic_analysis) fn resolution_context<'a>(
-        &'a mut self,
+        &'a self,
         hierarchy: &'a ClassHierarchy,
     ) -> type_resolver::ResolutionContext<'a> {
         type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
-            &mut self.referenced_aliases,
+            &self.referenced_aliases,
             Some(hierarchy),
         )
     }
@@ -902,7 +907,7 @@ impl TypeChecker {
     /// here (the full transitive expansion walk, not just outermost written
     /// names).
     pub fn take_referenced_aliases(&mut self) -> std::collections::HashSet<EcoString> {
-        std::mem::take(&mut self.referenced_aliases)
+        self.referenced_aliases.take()
     }
 
     /// Checks types in a module using both the class hierarchy and protocol registry.
@@ -971,12 +976,8 @@ impl TypeChecker {
         // This allows detect_narrowing to refine Dynamic → protocol type.
         self.protocol_registry = Some(Arc::new(protocol_registry.clone()));
         // ADR 0108: store the alias table for the duration of this
-        // whole method (unlike `protocol_registry`, which the Phase 2b/2d/2f
-        // passes below take as a direct parameter and so don't need it on
-        // `self`) — `check_type_param_bounds_in_module` reads
-        // `self.alias_registry` to resolve alias-named generic type
-        // arguments (e.g. `Logger(Small)` where `type Small = Integer`)
-        // before checking them against a declared bound.
+        // whole method (unlike `protocol_registry`, which the passes below
+        // take as a direct parameter and so don't need it on `self`).
         self.alias_registry = Some(Arc::new(alias_registry.clone()));
 
         // Run the standard type checking pass first
@@ -1002,12 +1003,9 @@ impl TypeChecker {
         // that the argument type (if known) conforms structurally.
         self.check_protocol_conformance_in_module(module, hierarchy, protocol_registry);
 
-        // Phase 2d: Type parameter bounds checking (ADR 0068).
-        // When a type annotation uses a generic class with bounded type params
-        // (e.g., `Logger(Integer)` where Logger has `T :: Printable`), check
-        // that the concrete type args conform to their bounds. Still consults
-        // `self.alias_registry` (ADR 0108) — cleared below, after this call.
-        self.check_type_param_bounds_in_module(module, hierarchy, protocol_registry);
+        // Type-argument arity: a generic annotation on a class or protocol
+        // with no type parameters (`Integer(String)`) is reported.
+        self.check_type_arguments_in_module(module, hierarchy, protocol_registry);
 
         // Phase 2f: Generic variance checking (ADR 0068).
         // When a method parameter expects a generic type (e.g., `Array(Printable)`)

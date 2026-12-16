@@ -113,8 +113,10 @@ impl TypeChecker {
             };
             // Both declared types read once through the boundary (aliases
             // expanded, `Self` opaque, a shape a shape), then the lenient
-            // rule: the child's parameter type fits the parent's.
-            let mut read = |declared: &DeclaredType| {
+            // rule. Parameters are contravariant (BT-6320): the parent's
+            // parameter type fits the child's, so an override may widen a
+            // parameter but not narrow it.
+            let read = |declared: &DeclaredType| {
                 let (resolved, alias_deps) = resolve_declared_boundary(
                     declared,
                     hierarchy,
@@ -126,7 +128,7 @@ impl TypeChecker {
                 resolved
             };
             let (child_r, parent_r) = (read(child_t), read(parent_t));
-            let compatible = assignable(&child_r, &parent_r, hierarchy, Mode::Lenient);
+            let compatible = assignable(&parent_r, &child_r, hierarchy, Mode::Lenient);
             if !compatible {
                 let param_pos = i + 1;
                 self.diagnostics.push(

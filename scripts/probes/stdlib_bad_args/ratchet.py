@@ -31,6 +31,7 @@ import re
 import shutil
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -233,14 +234,24 @@ def whole_literal(expr):
     return False
 
 
+# The formatter's default width, read from its one definition.
+LINE_WIDTH = int(
+    re.search(
+        r"DEFAULT_LINE_LENGTH: u16 = (\d+)",
+        (ROOT / "crates/beamtalk-core/src/unparse/layout.rs").read_text(encoding="utf-8"),
+    ).group(1)
+)
+
+
 def paren(expr):
     """Parenthesise an argument expression only when a keyword part needs it (the linter flags the rest)."""
     return expr if SIMPLE.match(expr) or whole_literal(expr) else f"({expr})"
 
 
 # The layout below is what `beamtalk fmt` leaves alone (`just fmt-check` is part of CI). The formatter
-# breaks a keyword message of three or more parts onto one part per line, so the send under test is
-# bound to a local block first, written in that layout, and everything else stays one line.
+# keeps a send on one line when it fits in 100 columns and puts one keyword per line otherwise, so the
+# send under test is bound to a local block first, written in the layout that fits, and everything
+# else stays one line.
 def bindings(c):
     """Receiver and arguments as untyped locals (`self id:` answers its argument unchanged and
     untyped, so the static checker cannot reject the send), then the send as a block `call`."""
@@ -253,15 +264,26 @@ def bindings(c):
         lines.append("    call := [" + re.sub(r"\ba(\d)", r"x\1", send_expr(sel, k).replace("r ", "recv ", 1)) + "]")
     else:
         kws = [x for x in sel.split(":") if x]
-        lines += ["    call := [", "      recv"] + [f"        {kw}: x{i}" for i, kw in enumerate(kws)] + ["    ]"]
+        one_line = "    call := [recv " + " ".join(f"{kw}: x{i}" for i, kw in enumerate(kws)) + "]"
+        if len(one_line) <= LINE_WIDTH:
+            lines.append(one_line)
+        else:
+            lines += ["    call := [", "      recv"] + [f"        {kw}: x{i}" for i, kw in enumerate(kws)] + ["    ]"]
     return lines
 
 
 def test_method(name, c, doc, final):
     body = bindings(c) + final
     for ln in body:
-        assert len(ln) <= 80, f"generated line over the formatter width: {ln}"
-    return f"  /// {doc}\n  test{name} =>\n" + "\n".join(body) + "\n"
+        assert len(ln) <= LINE_WIDTH, f"generated line over the formatter width: {ln}"
+    # `beamtalk fmt` reflows a `///` comment to LINE_WIDTH, so write it wrapped.
+    doc_lines = textwrap.wrap(doc, LINE_WIDTH - len("  /// "), break_long_words=False, break_on_hyphens=False)
+    # The wrap matches the formatter's reflow only while no word is wider than a line and no
+    # continuation line starts a list item, heading or table row; `fmt-check` would catch a miss.
+    assert doc and all(len(ln) <= LINE_WIDTH - len("  /// ") for ln in doc_lines), doc
+    assert not any(ln[:1] in "-*#|" or re.match(r"\d+\. ", ln) for ln in doc_lines[1:]), doc
+    doc_block = "".join(f"  /// {ln}\n" for ln in doc_lines)
+    return f"{doc_block}  test{name} =>\n" + "\n".join(body) + "\n"
 
 
 def migrated_classes():
@@ -335,11 +357,9 @@ TestCase subclass: StdlibArgRatchetValidValueTest
 
   failure: e => "error:" ++ e kind printString
 
-  describeClass: aBlock =>
-    [self classOf: aBlock value] on: Exception do: [:e | self failure: e]
+  describeClass: aBlock => [self classOf: aBlock value] on: Exception do: [:e | self failure: e]
 
-  describeValue: aBlock =>
-    [self valueOf: aBlock value] on: Exception do: [:e | self failure: e]
+  describeValue: aBlock => [self valueOf: aBlock value] on: Exception do: [:e | self failure: e]
 
   classOf: v => "ok:" ++ v class printString
 

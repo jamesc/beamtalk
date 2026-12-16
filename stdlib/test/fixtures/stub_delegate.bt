@@ -10,11 +10,9 @@ Actor subclass: StubDelegate
   state: exitCode = nil
   state: exitReceived = false
 
-  subprocessLine: line from: _proc =>
-    self.stdoutLines := self.stdoutLines add: line
+  subprocessLine: line from: _proc => self.stdoutLines := self.stdoutLines add: line
 
-  subprocessStderrLine: line from: _proc =>
-    self.stderrLines := self.stderrLines add: line
+  subprocessStderrLine: line from: _proc => self.stderrLines := self.stderrLines add: line
 
   subprocessExit: code from: _proc =>
     self.exitCode := code

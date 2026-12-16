@@ -26,7 +26,7 @@ use crate::runtime::{
     ClassChangedEvent, FlushEvent, ReloadCheckEvent, RuntimeClient, RuntimeError,
 };
 
-use beamtalk_core::unparse::format_source;
+use beamtalk_core::unparse::{LineLength, format_source, with_line_length};
 use beamtalk_language_service::{
     LanguageService, NavQuery, NavSite, NavSymbolClass, SimpleLanguageService,
 };
@@ -1156,7 +1156,7 @@ impl Backend {
         };
 
         // A parse error or a failed round-trip check (BT-5183) yields no edits.
-        let formatted = format_source(&source)
+        let formatted = with_line_length(line_length_for(&path), || format_source(&source))
             .inspect_err(log_format_refusal)
             .ok()?;
 
@@ -1193,7 +1193,9 @@ impl Backend {
         };
         let start = position_to_offset(range.start, &source);
         let end = position_to_offset(range.end, &source);
-        let formatted = format_range_edits(&source, start, end)?;
+        let formatted = with_line_length(line_length_for(&path), || {
+            format_range_edits(&source, start, end)
+        })?;
         let edits = formatted
             .edits
             .into_iter()
@@ -1640,4 +1642,19 @@ impl RootPreloadFailures {
     pub(in crate::server) fn take_unannounced(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.unannounced)
     }
+}
+
+/// The `[format] line-length` of the package `path` belongs to (BT-6344), read
+/// from its `beamtalk.toml` at the request, so an edit to it applies to the next
+/// format without a restart. The default outside a package or with an invalid
+/// section (logged): an editor format must still work.
+fn line_length_for(path: &camino::Utf8Path) -> LineLength {
+    beamtalk_package::lint_pipeline::find_package_root(path).map_or_else(
+        LineLength::default,
+        |root| {
+            beamtalk_core::compilation::format_settings::load_line_length_for_root(
+                root.as_std_path(),
+            )
+        },
+    )
 }

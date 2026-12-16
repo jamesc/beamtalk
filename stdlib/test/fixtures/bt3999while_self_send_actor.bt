@@ -39,9 +39,7 @@ Actor subclass: Bt3999WhileSelfSendActor
   andDeadline =>
     n := 0
     deadline := Time nowMs + 50
-    [
-      (self isAlive: n) and: [Time nowMs < deadline]
-    ] whileTrue: [Timer sleep: 10]
+    [(self isAlive: n) and: [Time nowMs < deadline]] whileTrue: [Timer sleep: 10]
     #ok
 
   statefulCondition =>

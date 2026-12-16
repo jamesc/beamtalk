@@ -16,16 +16,16 @@
 TestCase subclass: BehaviourNoWorkspaceTest
 
   testCompileSourceRaisesNoWorkspace =>
-    self should: [
-      Object compile: #btNoWorkspaceProbe source: "btNoWorkspaceProbe => 1"
-    ] raise: #no_workspace
+    self
+      should: [Object compile: #btNoWorkspaceProbe source: "btNoWorkspaceProbe => 1"]
+      raise: #no_workspace
 
   testTryCompileSourceRaisesNoWorkspace =>
-    self should: [
-      Object tryCompile: #btNoWorkspaceProbe source: "btNoWorkspaceProbe => 1"
-    ] raise: #no_workspace
+    self
+      should: [Object tryCompile: #btNoWorkspaceProbe source: "btNoWorkspaceProbe => 1"]
+      raise: #no_workspace
 
   testPrecheckCompileSourceRaisesNoWorkspace =>
-    self should: [
-      Object precheckCompile: #btNoWorkspaceProbe source: "btNoWorkspaceProbe => 1"
-    ] raise: #no_workspace
+    self
+      should: [Object precheckCompile: #btNoWorkspaceProbe source: "btNoWorkspaceProbe => 1"]
+      raise: #no_workspace

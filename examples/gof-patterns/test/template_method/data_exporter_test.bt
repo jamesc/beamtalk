@@ -31,7 +31,9 @@ TestCase subclass: DataExporterTest
   testHtmlMultipleRows =>
     html := HtmlExporter new
     result := html export: #(#("a", "1"), #("b", "2"))
-    self assert: result equals: "<table>\n<tr><td>a</td><td>1</td></tr>\n<tr><td>b</td><td>2</td></tr>\n</table>\n"
+    self
+      assert: result
+      equals: "<table>\n<tr><td>a</td><td>1</td></tr>\n<tr><td>b</td><td>2</td></tr>\n</table>\n"
 
   testHtmlEmptyRows =>
     html := HtmlExporter new

@@ -24,16 +24,14 @@ TestCase subclass: ActorSelfSendRawErrorTest
     // The breadcrumb must name the self-dispatch call site where the raw
     // error actually occurred (triggerBadArithDirect), not the outer
     // cross-actor selector the test invoked (triggerBadArithForwarded).
-    result := [
-      self.a triggerBadArithForwarded
-    ] on: TypeError do: [:e | e selector]
+    result := [self.a triggerBadArithForwarded] on: TypeError do: [:e | e selector]
     self assert: result equals: #triggerBadArithDirect
 
   testForwardedSelfSendMessageIsLocated =>
-    result := [
-      self.a triggerBadArithForwarded
-    ] on: TypeError do: [:e | e message]
-    self assert: (result includesSubstring: "SelfSendRawErrorActor>>triggerBadArithDirect") equals: true
+    result := [self.a triggerBadArithForwarded] on: TypeError do: [:e | e message]
+    self
+      assert: (result includesSubstring: "SelfSendRawErrorActor>>triggerBadArithDirect")
+      equals: true
 
   testForwardedSelfSendIsStillClassified =>
     // The raw badarith inside the forwarded method still classifies as a

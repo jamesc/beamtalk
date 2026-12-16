@@ -1184,6 +1184,43 @@ mod tests {
         );
     }
 
+    /// BT-6365: stdlib classes carry package `stdlib`; an `internal` one is
+    /// package-private to it, a public one stays usable from any package.
+    #[test]
+    fn e0401_internal_stdlib_class_rejected_public_stdlib_class_allowed() {
+        let module = parse_bt(
+            "Object subclass: UsesBoth\n  a => InternalStdlibThing new\n  b => PublicStdlibThing new",
+        );
+        let (mut h, _) = ClassHierarchy::build(&module);
+        h.add_from_beam_meta(vec![
+            ClassInfo {
+                is_internal: true,
+                package: Some(EcoString::from("stdlib")),
+                ..ClassInfo::test("InternalStdlibThing", Some("Object"))
+            },
+            ClassInfo {
+                package: Some(EcoString::from("stdlib")),
+                ..ClassInfo::test("PublicStdlibThing", Some("Object"))
+            },
+        ]);
+        let mut diags = Vec::new();
+        check_class_visibility(
+            &module,
+            &h,
+            &AliasRegistry::new(),
+            Some("my_app"),
+            &HashMap::new(),
+            &mut diags,
+        );
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "got: {errors:?}");
+        assert!(errors[0].message.contains("InternalStdlibThing"));
+        assert!(errors[0].message.contains("'stdlib'"));
+    }
+
     #[test]
     fn e0401_same_package_no_error() {
         let module = parse_bt(

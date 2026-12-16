@@ -146,7 +146,6 @@ pub(super) fn builtin_classes() -> HashMap<EcoString, ClassInfo> {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
         },
     );
@@ -197,6 +196,22 @@ pub(super) fn stdlib_protocol_files() -> Vec<(&'static str, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    /// BT-6365: the checked-in generated metadata carries each class's own
+    /// `internal` modifier, so E0401 fires for these classes from another package.
+    #[test]
+    fn generated_builtins_carry_internal_modifier() {
+        let classes = super::generated::generated_builtin_classes();
+        for name in ["XrefIndex", "MethodSourceScan"] {
+            let info = classes
+                .get(name)
+                .unwrap_or_else(|| panic!("{name} missing"));
+            assert!(info.is_internal, "{name} is declared internal");
+            assert_eq!(info.package.as_deref(), Some("stdlib"));
+        }
+        let object = classes.get("Object").expect("Object");
+        assert!(!object.is_internal, "a public stdlib class stays public");
+    }
+
     #[test]
     fn builtin_set_includes_future() {
         assert!(super::is_builtin_class("Future"));

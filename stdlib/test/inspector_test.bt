@@ -19,12 +19,7 @@ TestCase subclass: InspectorTest
 
   // === InspectorField value record ===
   testInspectorFieldAccessors =>
-    f := InspectorField
-      name: #x
-      label: "x"
-      value: 3
-      kind: #slot
-      drillable: true
+    f := InspectorField name: #x label: "x" value: 3 kind: #slot drillable: true
     self assert: f name equals: #x
     self assert: f label equals: "x"
     self assert: f value equals: 3
@@ -32,28 +27,13 @@ TestCase subclass: InspectorTest
     self assert: f drillable
 
   testInspectorFieldIsLeafIsNegationOfDrillable =>
-    leaf := InspectorField
-      name: #n
-      label: "n"
-      value: 7
-      kind: #slot
-      drillable: false
+    leaf := InspectorField name: #n label: "n" value: 7 kind: #slot drillable: false
     self assert: leaf isLeaf
-    drillable := InspectorField
-      name: #n
-      label: "n"
-      value: 7
-      kind: #slot
-      drillable: true
+    drillable := InspectorField name: #n label: "n" value: 7 kind: #slot drillable: true
     self deny: drillable isLeaf
 
   testInspectorFieldPrintStringShape =>
-    f := InspectorField
-      name: #x
-      label: "x"
-      value: 3
-      kind: #slot
-      drillable: false
+    f := InspectorField name: #x label: "x" value: 3 kind: #slot drillable: false
     self assert: f printString equals: "#InspectorField<x: 3>"
 
   // BT-4581: runtime-minted fields carry a String label, so printString's

@@ -102,10 +102,12 @@ fn d8_a_union_expected_is_judged_in_the_callers_mode() {
 }
 
 #[test]
-fn d9_the_class_shortcut_is_kept_until_class_literals_infer_meta() {
-    assert!(lenient("Integer", "Class"));
-    assert!(lenient("Array(Integer)", "Class"));
+fn d9_an_instance_is_not_a_class_now_class_literals_infer_meta() {
+    // Step 4j deleted the shortcut that accepted any known class as `Class`.
+    assert!(!lenient("Integer", "Class"));
+    assert!(!lenient("Array(Integer)", "Class"));
     assert!(!strict("Integer", "Class"));
+    assert!(lenient("Class", "Class"));
 }
 
 #[test]
@@ -423,7 +425,7 @@ mod arms {
             Mode::Lenient
         ));
         // A singleton is never open-world: an unknown class does not fit `#ok`
-        // even leniently, though it fits `Symbol` (as `is_type_compatible` does).
+        // even leniently, though it fits `Symbol` (as `assignable` does).
         assert!(!accepts(&w, "NoSuchClass", "#ok"));
         assert!(accepts(&w, "NoSuchClass", "Symbol"));
     }

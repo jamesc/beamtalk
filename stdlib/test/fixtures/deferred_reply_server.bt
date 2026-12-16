@@ -59,9 +59,9 @@ Server subclass: DeferredReplyServer
   // Release from handleInfo: with a `{#release, key, value}` tuple; a
   // `{#probe}` tuple probes deferReply from handleInfo:.
   handleInfo: msg =>
-    (msg at: 1) == #release ifTrue: [
-      self release: (msg at: 2) with: (msg at: 3)
-    ] ifFalse: [(msg at: 1) == #probe ifTrue: [self probeDefer: #handleInfo]]
+    (msg at: 1) == #release
+      ifTrue: [self release: (msg at: 2) with: (msg at: 3)]
+      ifFalse: [(msg at: 1) == #probe ifTrue: [self probeDefer: #handleInfo]]
 
   // === defer + continueWith: ===
   waitThenContinue: key =>
@@ -79,8 +79,7 @@ Server subclass: DeferredReplyServer
 
   continuationProbe => self probeDefer: #continuation
 
-  probeDefer: label =>
-    [self deferReply] on: Error do: [:e | self tableAt: label put: e kind]
+  probeDefer: label => [self deferReply] on: Error do: [:e | self tableAt: label put: e kind]
 
   // An actor's own perform: of deferReply is an in-process send.
   performDefer: key =>
@@ -96,11 +95,7 @@ Server subclass: DeferredReplyServer
   enableRescue => self.rescueOnTerminate := true
 
   terminate: _reason =>
-    self.rescueOnTerminate ifTrue: [
-      self.waiting values do: [:r | r reply: #rescued]
-    ]
+    self.rescueOnTerminate ifTrue: [self.waiting values do: [:r | r reply: #rescued]]
 
   tableAt: key put: value =>
-    self.tableName isNil ifFalse: [
-      (Ets named: self.tableName) at: key put: value
-    ]
+    self.tableName isNil ifFalse: [(Ets named: self.tableName) at: key put: value]

@@ -31,11 +31,10 @@ TestCase subclass: ValueTypeLoopFieldBodyValuePositionTest
 
   testAssignedWhileTrue =>
     i := 0
-    c := [i < 3]
-      whileTrue: [
-        self.m := self.m + 2
-        i := i + 1
-      ]
+    c := [i < 3] whileTrue: [
+      self.m := self.m + 2
+      i := i + 1
+    ]
     self assert: self.m equals: 6
     self assert: i equals: 3
     self assert: c equals: nil

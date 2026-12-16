@@ -52,14 +52,13 @@ Actor subclass: Tier2ValueCallLiftActor
   whileAssigned =>
     acc := 0
     i := 0
-    [i < 3]
-      whileTrue: [
-        i := i + 1
-        acc := [
-          acc := acc + i
-          acc
-        ] value
-      ]
+    [i < 3] whileTrue: [
+      i := i + 1
+      acc := [
+        acc := acc + i
+        acc
+      ] value
+    ]
     acc
 
   withFieldWrite =>

@@ -358,47 +358,47 @@ uuid_test() ->
     ).
 
 %%% ============================================================================
-%%% Beamtalk (interface) — message, no hint
+%%% MethodSourceScan — message, no hint
 %%% ============================================================================
 
 interface_test() ->
     ?assertEqual(
         type_error(
-            'Beamtalk',
+            'MethodSourceScan',
             'allSendsIn:',
             <<"allSendsIn: expects a binary source">>
         ),
-        raised(fun() -> beamtalk_interface:allSendsIn(1) end)
+        raised(fun() -> beamtalk_method_source_scan:allSendsIn(1) end)
     ),
     ?assertEqual(
         type_error(
-            'Beamtalk',
+            'MethodSourceScan',
             'announceSitesIn:',
             <<"announceSitesIn: expects a binary source">>
         ),
-        raised(fun() -> beamtalk_interface:announceSitesIn(1) end)
+        raised(fun() -> beamtalk_method_source_scan:announceSitesIn(1) end)
     ),
     ?assertEqual(
         type_error(
-            'Beamtalk',
+            'MethodSourceScan',
             'findSendersIn:selector:',
             <<
                 "findSendersIn:selector: expects a binary source and an atom or "
                 "binary selector"
             >>
         ),
-        raised(fun() -> beamtalk_interface:findSendersIn(<<"x">>, 1) end)
+        raised(fun() -> beamtalk_method_source_scan:findSendersIn(<<"x">>, 1) end)
     ),
     ?assertEqual(
         type_error(
-            'Beamtalk',
+            'MethodSourceScan',
             'findReferencesToIn:class:',
             <<
                 "findReferencesToIn:class: expects a binary source and an atom or "
                 "binary class name"
             >>
         ),
-        raised(fun() -> beamtalk_interface:findReferencesToIn(1, 'Foo') end)
+        raised(fun() -> beamtalk_method_source_scan:findReferencesToIn(1, 'Foo') end)
     ),
     ?assertEqual(
         type_error(

@@ -45,8 +45,7 @@ sealed typed Object subclass: System native: beamtalk_system
   /// System getEnv: "NONEXISTENT_VAR_12345" default: "8080"
   /// // => "8080"
   /// ```
-  class getEnv: name :: String default: fallback :: String -> String =>
-    self delegate
+  class getEnv: name :: String default: fallback :: String -> String => self delegate
 
   /// Set an environment variable. Both arguments must be Strings.
   ///

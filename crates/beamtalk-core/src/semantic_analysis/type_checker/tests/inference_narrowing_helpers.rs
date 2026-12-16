@@ -249,7 +249,17 @@ fn refine_result_narrowing_with_result_type() {
         class_test: None,
     };
     let hierarchy = ClassHierarchy::with_builtins();
-    let refined = TypeChecker::refine_result_narrowing(info.clone(), &env, &hierarchy, None, None);
+    let refined = TypeChecker::refine_result_narrowing(
+        info.clone(),
+        &env,
+        &hierarchy,
+        &type_resolver::ResolutionContext::new(
+            None,
+            &type_resolver::AliasDeps::default(),
+            Some(&hierarchy),
+        ),
+        None,
+    );
     let error_variant = InferredType::Known {
         class_name: "Result".into(),
         type_args: vec![InferredType::Never, InferredType::known("Error")],
@@ -265,7 +275,17 @@ fn refine_result_narrowing_with_result_type() {
         is_result_error_check: true,
         ..info
     };
-    let refined = TypeChecker::refine_result_narrowing(is_error, &env, &hierarchy, None, None);
+    let refined = TypeChecker::refine_result_narrowing(
+        is_error,
+        &env,
+        &hierarchy,
+        &type_resolver::ResolutionContext::new(
+            None,
+            &type_resolver::AliasDeps::default(),
+            Some(&hierarchy),
+        ),
+        None,
+    );
     assert_eq!(refined.true_type, error_variant);
     assert_eq!(refined.false_type, Some(result_ty));
     assert!(refined.is_result_error_check);
@@ -290,7 +310,17 @@ fn refine_result_narrowing_non_result_disables() {
         class_test: None,
     };
     let hierarchy = ClassHierarchy::with_builtins();
-    let refined = TypeChecker::refine_result_narrowing(info, &env, &hierarchy, None, None);
+    let refined = TypeChecker::refine_result_narrowing(
+        info,
+        &env,
+        &hierarchy,
+        &type_resolver::ResolutionContext::new(
+            None,
+            &type_resolver::AliasDeps::default(),
+            Some(&hierarchy),
+        ),
+        None,
+    );
     assert!(!refined.is_result_ok_check);
     assert!(!refined.is_result_error_check);
     assert!(refined.false_type.is_none());

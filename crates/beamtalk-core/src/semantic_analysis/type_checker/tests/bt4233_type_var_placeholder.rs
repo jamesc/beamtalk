@@ -67,28 +67,19 @@ typed Object subclass: M
     assert!(mismatches(&diags).is_empty(), "got: {diags:#?}");
 }
 
-/// The string-level type-args comparison (`is_type_compatible` on
+/// The string-level type-args comparison (`assignable` on
 /// `List(Integer)` vs `List(E)`) uses the same predicate as
-/// `type_args_compatible`: a real class `E` is judged nominally, an unbound
+/// `assignable`: a real class `E` is judged nominally, an unbound
 /// `E` stays symbolic.
 #[test]
 fn string_level_type_args_use_the_shared_predicate() {
-    use crate::semantic_analysis::type_checker::TypeChecker;
     let module = parse_source("Object subclass: E\n");
     let with_class = ClassHierarchy::build(&module).0;
     let without_class = ClassHierarchy::with_builtins();
     let actual: EcoString = "List(Integer)".into();
     let expected: EcoString = "List(E)".into();
-    assert!(!TypeChecker::is_type_compatible(
-        &actual,
-        &expected,
-        &with_class
-    ));
-    assert!(TypeChecker::is_type_compatible(
-        &actual,
-        &expected,
-        &without_class
-    ));
+    assert!(!lenient_text(&actual, &expected, &with_class));
+    assert!(lenient_text(&actual, &expected, &without_class));
 }
 
 /// BT-4245: the substituting resolver consults the hierarchy, so an unbound
@@ -99,16 +90,15 @@ fn substitution_resolver_keeps_real_single_letter_class() {
     use crate::semantic_analysis::class_hierarchy::DeclaredType;
     use crate::semantic_analysis::type_checker::TypeStringContext;
     use crate::semantic_analysis::type_checker::type_resolver::{
-        SubstitutionMap, resolve_declared_type_in,
+        SubstitutionMap, resolve_declared_type_without_aliases,
     };
     let module = parse_source("Object subclass: E\n");
     let hierarchy = ClassHierarchy::build(&module).0;
     let subst = SubstitutionMap::new();
     let resolve = |name: &str| {
-        resolve_declared_type_in(
+        resolve_declared_type_without_aliases(
             &DeclaredType::Simple(name.into()),
             &subst,
-            None,
             None,
             TypeStringContext::Substitution,
             Some(&hierarchy),

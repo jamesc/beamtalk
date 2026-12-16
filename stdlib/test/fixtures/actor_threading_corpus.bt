@@ -47,11 +47,10 @@ Actor subclass: ActorThreadingCorpus
   // ── count: (foldl predicate), non-last ──────────────────────────────────────
   countNonLastReadWrite =>
     n := 0
-    #(1, 2, 3)
-      count: [:i |
-        n := n + 1
-        i > 0
-      ]
+    #(1, 2, 3) count: [:i |
+      n := n + 1
+      i > 0
+    ]
     n
 
   // ── detect: (foldl predicate), non-last ─────────────────────────────────────
@@ -88,11 +87,10 @@ Actor subclass: ActorThreadingCorpus
   // read after it (still inside the outer branch) must see the mutated value.
   nestedConditionalIntraBranchRead: flag =>
     sum := 0
-    flag
-      ifTrue: [
-        flag ifTrue: [sum := sum + 5]
-        sum := sum + 1
-      ]
+    flag ifTrue: [
+      flag ifTrue: [sum := sum + 5]
+      sum := sum + 1
+    ]
     sum
 
   // ── BT-2356: remaining state-threading list/dict ops thread outer locals ──────
@@ -101,30 +99,27 @@ Actor subclass: ActorThreadingCorpus
   // collection size after the op.
   allSatisfyNonLastReadWrite =>
     n := 0
-    #(1, 2, 3)
-      allSatisfy: [:i |
-        n := n + 1
-        i > 0
-      ]
+    #(1, 2, 3) allSatisfy: [:i |
+      n := n + 1
+      i > 0
+    ]
     n
 
   anySatisfyNonLastReadWrite =>
     n := 0
-    #(1, 2, 3)
-      anySatisfy: [:i |
-        n := n + 1
-        i > 5
-      ]
+    #(1, 2, 3) anySatisfy: [:i |
+      n := n + 1
+      i > 5
+    ]
     n
 
   flatMapNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3)
-      flatMap: [:i |
-        n := n + 1
-        #(i)
-      ]
+    #(1, 2, 3) flatMap: [:i |
+      n := n + 1
+      #(i)
+    ]
     n
 
   // BT-5980: a list-op statement nested in a nil arm hands its write to the
@@ -133,78 +128,68 @@ Actor subclass: ActorThreadingCorpus
   // the audit corpora compile every fixture threaded.)
   partitionInNilArm: c =>
     n := 0
-    c
-      ifNotNil: [:_x |
-        #(1, 2, 3)
-          partition: [:i |
-            n := n + 1
-            i > 1
-          ]
+    c ifNotNil: [:_x |
+      #(1, 2, 3) partition: [:i |
+        n := n + 1
+        i > 1
       ]
+    ]
     n
 
   // BT-5980: the op is the last statement of a nil arm whose value is used. The
   // arm answers the op's value, not its construct tuple, and the write survives.
   takeWhileArmValue: c =>
     n := 0
-    r := c
-      ifNotNil: [:_x |
-        #(1, 2, 3, 4)
-          takeWhile: [:i |
-            n := n + 1
-            i < 4
-          ]
+    r := c ifNotNil: [:_x |
+      #(1, 2, 3, 4) takeWhile: [:i |
+        n := n + 1
+        i < 4
       ]
+    ]
     n * 100 + r size
 
   partitionArmValue: c =>
     n := 0
-    r := c
-      ifNotNil: [:_x |
-        #(1, 2, 3)
-          partition: [:i |
-            n := n + 1
-            i > 1
-          ]
+    r := c ifNotNil: [:_x |
+      #(1, 2, 3) partition: [:i |
+        n := n + 1
+        i > 1
       ]
+    ]
     n * 100 + (r at: "matching") size
 
   takeWhileNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3)
-      takeWhile: [:i |
-        n := n + 1
-        i > 0
-      ]
+    #(1, 2, 3) takeWhile: [:i |
+      n := n + 1
+      i > 0
+    ]
     n
 
   dropWhileNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3)
-      dropWhile: [:i |
-        n := n + 1
-        i > 0
-      ]
+    #(1, 2, 3) dropWhile: [:i |
+      n := n + 1
+      i > 0
+    ]
     n
 
   groupByNonLastReadWrite =>
     n := 0
-    #(1, 2, 3)
-      groupBy: [:i |
-        n := n + 1
-        i isEven
-      ]
+    #(1, 2, 3) groupBy: [:i |
+      n := n + 1
+      i isEven
+    ]
     n
 
   partitionNonLastReadWrite =>
     n := 0
-    #(1, 2, 3)
-      partition: [:i |
-        n := n + 1
-        i > 1
-      ]
+    #(1, 2, 3) partition: [:i |
+      n := n + 1
+      i > 1
+    ]
     n
 
   doWithKeyNonLastReadWrite =>
@@ -229,50 +214,45 @@ Actor subclass: ActorThreadingCorpus
   collectWriteOnlyNonLast =>
     found := 0
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:i |
-        found := 7
-        i * 2
-      ]
+    #(1, 2, 3) collect: [:i |
+      found := 7
+      i * 2
+    ]
     found
 
   selectWriteOnlyNonLast =>
     found := 0
     @expect discarded_update
-    #(1, 2, 3)
-      select: [:i |
-        found := 7
-        i > 1
-      ]
+    #(1, 2, 3) select: [:i |
+      found := 7
+      i > 1
+    ]
     found
 
   rejectWriteOnlyNonLast =>
     found := 0
     @expect discarded_update
-    #(1, 2, 3)
-      reject: [:i |
-        found := 7
-        i > 1
-      ]
+    #(1, 2, 3) reject: [:i |
+      found := 7
+      i > 1
+    ]
     found
 
   countWriteOnlyNonLast =>
     found := 0
-    #(1, 2, 3)
-      count: [:i |
-        found := 7
-        i > 1
-      ]
+    #(1, 2, 3) count: [:i |
+      found := 7
+      i > 1
+    ]
     found
 
   // The issue's exact repro: a write-only boolean flag set inside a detect: block.
   detectWriteOnlyNonLast =>
     found := false
-    #(1, 2, 3)
-      detect: [:i |
-        found := true
-        i > 0
-      ]
+    #(1, 2, 3) detect: [:i |
+      found := true
+      i > 0
+    ]
     found
 
   // ── BT-2356 (B): nested list-op mutation inside a conditional branch ──────────
@@ -313,16 +293,14 @@ Actor subclass: ActorThreadingCorpus
   // #(101, 103, 106).
   nestedEnsureNonLastInCollectBlock =>
     t := 0
-    #(1, 2, 3)
-      collect: [:x |
-        [t := t + x] ensure: [nil]
-        t + 100
-      ]
+    #(1, 2, 3) collect: [:x |
+      [t := t + x] ensure: [nil]
+      t + 100
+    ]
 
   nestedIfNotNilNonLastInCollectBlock =>
     n := 0
-    #(1, 2, 3)
-      collect: [:x |
-        x ifNotNil: [:v | n := n + v]
-        n + 100
-      ]
+    #(1, 2, 3) collect: [:x |
+      x ifNotNil: [:v | n := n + v]
+      n + 100
+    ]

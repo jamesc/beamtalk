@@ -124,9 +124,9 @@ fn a_class_builder_block_method_reflects_its_pipeline_as_written() {
 #[test]
 fn a_class_builder_block_method_reflects_comments_inside_collection_literals() {
     let reflected = [
-        "m =>\n  {\n    1, // first\n    2\n  }",
+        "m =>\n  {\n    1,  // first\n    2\n  }",
         "n =>\n  #(\n    // lead\n    1\n  )",
-        "o =>\n  #[\n    1 // byte\n  ]",
+        "o =>\n  #[\n    1  // byte\n  ]",
         "p =>\n  #{\n    // map\n    #a => 1\n  }",
     ];
     let source = "Object subclass: Maker\n  class make =>\n    Object classBuilder name: #Made; \

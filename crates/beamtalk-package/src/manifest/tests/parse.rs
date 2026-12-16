@@ -850,3 +850,53 @@ fn dependency_manifest_warnings_reach_the_sink_as_single_lines() {
         );
     }
 }
+
+#[test]
+fn format_line_length_defaults_to_100_and_reads_the_section() {
+    let m = parses("[package]\nname = \"p\"\nversion = \"1.0.0\"\n");
+    assert_eq!(m.line_length.get(), 100);
+    let m = parses("[package]\nname = \"p\"\nversion = \"1.0.0\"\n\n[format]\nline-length = 80\n");
+    assert_eq!(m.line_length.get(), 80);
+}
+
+#[test]
+fn format_section_rejects_a_bad_line_length_and_unknown_keys() {
+    for (body, needle) in [
+        ("line-length = 5", "from 20 to 1000"),
+        ("line-length = \"wide\"", "whole number"),
+        ("indent = 4", "unknown key 'indent'"),
+    ] {
+        let temp = TempDir::new().unwrap();
+        let path = write_manifest(
+            &temp,
+            &format!("[package]\nname = \"p\"\nversion = \"1.0.0\"\n\n[format]\n{body}\n"),
+        );
+        let err = format!(
+            "{:?}",
+            parse_manifest_full(&path.join("beamtalk.toml")).unwrap_err()
+        );
+        // miette wraps long messages; compare on single spaces.
+        let err = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(err.contains(needle), "{body}: {err}");
+        assert!(err.contains("[format]"), "{body}: {err}");
+    }
+}
+
+#[test]
+fn a_dependency_manifest_with_a_bad_format_section_is_read_leniently() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = camino::Utf8PathBuf::from_path_buf(dir.path().join("beamtalk.toml")).unwrap();
+    std::fs::write(
+        &path,
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[format]\nline-length = 1\n",
+    )
+    .unwrap();
+    assert!(parse_manifest_full(&path).is_err());
+    assert_eq!(
+        parse_dependency_manifest_full(&path)
+            .unwrap()
+            .line_length
+            .get(),
+        100
+    );
+}

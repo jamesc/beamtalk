@@ -23,6 +23,8 @@
 sealed typed Binary subclass: String
   uses: Comparable
 
+  // BT-6377: parameter List narrows List | Binary
+
   /// Create a String by joining a list of grapheme cluster strings.
   ///
   /// Useful for constructing a String from the result of `asList` or
@@ -32,6 +34,7 @@ sealed typed Binary subclass: String
   /// ```beamtalk
   /// String class withAll: #("h", "e", "l", "l", "o")  // => "hello"
   /// ```
+  @expect type
   class withAll: list :: List -> String => @primitive
 
   /// Create a single-character String from a Unicode code point integer.
@@ -629,14 +632,13 @@ sealed typed Binary subclass: String
   /// Test if the string matches a regular expression pattern.
   /// Accepts a String pattern or compiled Regex object.
   ///
-  /// A String pattern compiles in Unicode mode (BT-5030): `.` matches one
-  /// code point (not one grapheme: use `\X` for a whole grapheme), `\w`, `\b` and `\d` see non-ASCII letters and digits, and
-  /// caseless matching folds non-ASCII case. Every regex operation on
-  /// String (`firstMatch:`, `allMatches:`, `replaceRegex:with:`,
-  /// `splitRegex:`, ...) and `Regex class>>from:` behave this way. Only a
-  /// bare Erlang binary pattern passed through the FFI keeps `re`'s byte
-  /// semantics. Write `[0-9]` rather than `\d` when only ASCII digits are
-  /// wanted, for example before calling `asInteger`.
+  /// A String pattern compiles in Unicode mode (BT-5030): `.` matches one code point (not one
+  /// grapheme: use `\X` for a whole grapheme), `\w`, `\b` and `\d` see non-ASCII letters and
+  /// digits, and caseless matching folds non-ASCII case. Every regex operation on String
+  /// (`firstMatch:`, `allMatches:`, `replaceRegex:with:`, `splitRegex:`, ...) and
+  /// `Regex class>>from:` behave this way. Only a bare Erlang binary pattern passed through the FFI
+  /// keeps `re`'s byte semantics. Write `[0-9]` rather than `\d` when only ASCII digits are wanted,
+  /// for example before calling `asInteger`.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -660,8 +662,7 @@ sealed typed Binary subclass: String
   /// ```beamtalk
   /// "Hello" matchesRegex: "[a-z]+" options: #(#caseless)  // => true
   /// ```
-  matchesRegex: pattern :: Binary options: opts :: List(RegexOption) -> Boolean =>
-    @primitive
+  matchesRegex: pattern :: Binary options: opts :: List(RegexOption) -> Boolean => @primitive
 
   /// Find the first regex match, returning matched String or nil.
   ///

@@ -25,15 +25,12 @@
 TestCase subclass: RenameToTest
   field: renamedClass = nil
 
-  tearDown =>
-    self.renamedClass isNil ifFalse: [self.renamedClass removeFromSystem]
+  tearDown => self.renamedClass isNil ifFalse: [self.renamedClass removeFromSystem]
 
   // Dynamic-class success path: re-registers under the new name, and the
   // old name no longer resolves.
   testRenameSucceedsAndReRegisters =>
-    target := Object classBuilder name: #Bt3278RenameFixtureTarget;
-      superclass: Actor;
-      register
+    target := Object classBuilder name: #Bt3278RenameFixtureTarget; superclass: Actor; register
 
     self.renamedClass := target renameTo: #Bt3278RenameFixtureRenamed
 
@@ -48,17 +45,13 @@ TestCase subclass: RenameToTest
       superclass: Object;
       register
 
-    self should: [
-      self.renamedClass renameTo: #Integer
-    ] raise: #class_already_exists
+    self should: [self.renamedClass renameTo: #Integer] raise: #class_already_exists
 
   // Stdlib refusal (ADR 0114 § Refusal vs flushability): refused before any
   // memory mutation, unlike removeSelector:'s "flushable, not refusal" rule.
-  testRenameRefusesStdlibClass =>
-    self should: [Integer renameTo: #Whole] raise: #runtime_error
+  testRenameRefusesStdlibClass => self should: [Integer renameTo: #Whole] raise: #runtime_error
 
-  testRenameRefusesStdlibClassObject =>
-    self should: [Object renameTo: #Thing] raise: #runtime_error
+  testRenameRefusesStdlibClassObject => self should: [Object renameTo: #Thing] raise: #runtime_error
 
   // Dependency-class refusal (ADR 0114 § Refusal vs flushability): a compiled
   // .bt fixture class has its source file recorded but no project_path is
@@ -72,12 +65,10 @@ TestCase subclass: RenameToTest
   // but the primitive's own name check stands between `renameTo:` and an
   // installed class whose name is not a class name.
   testRenameRefusesNameThatIsNotAClassName =>
-    self.renamedClass := Object classBuilder name: #Bt5803RenameBadName; superclass: Object; register
+    self.renamedClass := Object classBuilder name: #Bt5803RenameBadName;
+      superclass: Object;
+      register
 
-    self should: [
-      self.renamedClass renameTo: #'Bt5803 Bad'
-    ] raise: #invalid_argument
-    self should: [
-      self.renamedClass renameTo: #bt5803lower
-    ] raise: #invalid_argument
+    self should: [self.renamedClass renameTo: #'Bt5803 Bad'] raise: #invalid_argument
+    self should: [self.renamedClass renameTo: #bt5803lower] raise: #invalid_argument
     self assert: (Beamtalk classNamed: #Bt5803RenameBadName) equals: self.renamedClass

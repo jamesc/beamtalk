@@ -199,9 +199,9 @@ impl CoreErlangGenerator {
     /// source. xref/`referencesTo:` deliberately keeps such annotations (an
     /// inferred return type is still a real type reference), so this walk's
     /// source can differ in *content* (an extra `-> Type` token) from what
-    /// `SystemNavigation`'s miss-policy fallback shows — but never in *line
+    /// the method's own source text shows — but never in *line
     /// count* (the annotation is inline on the signature line), so baked line
-    /// numbers stay method-relative and consistent with the fallback. No port
+    /// numbers stay method-relative. No port
     /// round-trip; one in-process walk per method.
     ///
     /// Hand-written rows carry `source_status => indexed` and *omit* the

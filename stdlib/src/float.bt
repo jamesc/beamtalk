@@ -45,8 +45,7 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// Float infinity       // => ERROR: BEAM does not support IEEE 754 infinity
   /// ```
-  class infinity -> Float =>
-    self error: "BEAM does not support IEEE 754 infinity"
+  class infinity -> Float => self error: "BEAM does not support IEEE 754 infinity"
 
   // === Arithmetic ===
 
@@ -56,7 +55,8 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// 1.5 + 2.5        // => 4.0
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 + aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 + aMoney`), so `Number` is not narrowed to a primitive number.
   + other :: Number -> Float @unchecked(other) => @primitive
 
   /// Subtract a number from the receiver.
@@ -65,7 +65,8 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// 5.0 - 2.5        // => 2.5
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 - aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 - aMoney`), so `Number` is not narrowed to a primitive number.
   - other :: Number -> Float @unchecked(other) => @primitive
 
   /// Multiply the receiver by a number.
@@ -74,7 +75,8 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// 2.5 * 4.0        // => 10.0
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 * aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 * aMoney`), so `Number` is not narrowed to a primitive number.
   * other :: Number -> Float @unchecked(other) => @primitive
 
   /// Divide the receiver by a number.
@@ -83,7 +85,8 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// 10.0 / 4.0       // => 2.5
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 / aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 / aMoney`), so `Number` is not narrowed to a primitive number.
   / other :: Number -> Float @unchecked(other) => @primitive
 
   /// Raise the receiver to a power. Same as `raisedTo:`; always answers a
@@ -99,6 +102,8 @@ sealed typed Number subclass: Float
 
   // === Comparison ===
 
+  // BT-6377: parameter Number narrows ProtoObject
+
   /// Test strict equality with another number.
   ///
   /// ## Examples
@@ -106,8 +111,12 @@ sealed typed Number subclass: Float
   /// 3.14 =:= 3.14      // => true
   /// 1.0 =:= 2.0        // => false
   /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
+  /// is not an error.
+  @expect type
   =:= other :: Number -> Boolean @unchecked(other) => @primitive
+
+  // BT-6377: parameter Number narrows ProtoObject
 
   /// Test strict inequality with another number.
   ///
@@ -116,8 +125,12 @@ sealed typed Number subclass: Float
   /// 1.0 =/= 2.0        // => true
   /// 3.14 =/= 3.14      // => false
   /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
+  /// is not an error.
+  @expect type
   =/= other :: Number -> Boolean @unchecked(other) => @primitive
+
+  // BT-6377: parameter Number narrows ProtoObject
 
   /// Test inequality with another number.
   ///
@@ -126,7 +139,9 @@ sealed typed Number subclass: Float
   /// 1.0 /= 2.0       // => true
   /// 3.14 /= 3.14     // => false
   /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
+  /// is not an error.
+  @expect type
   /= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than another number.
@@ -136,7 +151,8 @@ sealed typed Number subclass: Float
   /// 1.0 < 2.0        // => true
   /// 5.0 < 3.0        // => false
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 < aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 < aMoney`), so `Number` is not narrowed to a primitive number.
   < other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is greater than another number.
@@ -146,7 +162,8 @@ sealed typed Number subclass: Float
   /// 5.0 > 3.0        // => true
   /// 1.0 > 2.0        // => false
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 > aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 > aMoney`), so `Number` is not narrowed to a primitive number.
   > other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than or equal to another number.
@@ -156,7 +173,8 @@ sealed typed Number subclass: Float
   /// 1.0 <= 2.0       // => true
   /// 3.0 <= 3.0       // => true
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 <= aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 <= aMoney`), so `Number` is not narrowed to a primitive number.
   <= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is greater than or equal to another number.
@@ -166,7 +184,8 @@ sealed typed Number subclass: Float
   /// 5.0 >= 3.0       // => true
   /// 3.0 >= 3.0       // => true
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 >= aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 >= aMoney`), so `Number` is not narrowed to a primitive number.
   >= other :: Number -> Boolean @unchecked(other) => @primitive
 
   // === Sign and magnitude ===
@@ -253,8 +272,7 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// 3.78 truncateTo: 0.5   // => 3.5
   /// ```
-  truncateTo: quantum :: Number -> Number =>
-    (self / quantum) truncated * quantum
+  truncateTo: quantum :: Number -> Number => (self / quantum) truncated * quantum
 
   // === Testing / predicates ===
 
@@ -274,7 +292,8 @@ sealed typed Number subclass: Float
   /// ```
   isInfinite -> Boolean => false
 
-  /// Test if the receiver is zero. Uses numeric (not exact-term) comparison, so `-0.0 isZero` is true.
+  /// Test if the receiver is zero. Uses numeric (not exact-term) comparison, so `-0.0 isZero` is
+  /// true.
   ///
   /// ## Examples
   /// ```beamtalk

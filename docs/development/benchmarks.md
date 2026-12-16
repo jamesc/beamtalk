@@ -28,6 +28,8 @@ The entries below are the in-repo measurements, recorded as features land.
 
 ## SystemNavigation `sendersOf:` — xref index migration (ADR 0087 Phase 3, BT-2299)
 
+> **Historical (BT-6269, BT-6298).** The figures below were measured with the miss-policy partition and the source-scan fallback in the read path. Both are deleted: `beamtalk_xref:sendersOf/1` is now a plain ETS row read, and an unindexed class is a defect caught by `loaded_unindexed_classes/0`, not a read-time fallback. The numbers show what the index cost then, not what a query costs now.
+
 ADR 0087 introduces a runtime-maintained cross-reference index
 (`beamtalk_xref`) so navigation queries read from ETS instead of re-parsing
 every method source on each call. Phase 3 migrated `SystemNavigation

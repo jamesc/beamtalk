@@ -35,12 +35,15 @@ sealed typed Collection(E) subclass: Set(E)
   /// ```
   class withAll: list :: List(E) -> Set(E) => @primitive
 
+  // BT-6377: parameter List(E) narrows Object
+
   /// Create a Set from a list, deduplicating elements. Convenience alias for `withAll:`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// Set new: #(1, 2, 2, 3)           // => Set(1, 2, 3)
   /// ```
+  @expect type
   class new: elements :: List(E) -> Set(E) => self withAll: elements
 
   // === Accessing ===

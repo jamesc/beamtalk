@@ -754,7 +754,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: list",
-        "doc": "Create a Bag containing all elements from a list.\n\n## Examples\n```beamtalk\nBag withAll: #(1, 2, 1, 3)   // => Bag(1 x 2, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval` or `Set` has always been accepted (ADR 0160 decision 3), which a `List` guard would reject. The body checks for a `Collection` by hand, in the one wording, so `Bag withAll: 42` raises.",
+        "doc": "Create a Bag containing all elements from a list.\n\n## Examples\n```beamtalk\nBag withAll: #(1, 2, 1, 3)   // => Bag(1 x 2, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval`\nor `Set` has always been accepted (ADR 0160 decision 3), which a `List` guard would reject.\nThe body checks for a `Collection` by hand, in the one wording, so `Bag withAll: 42` raises.",
         "class_side": true
       }
     ],
@@ -1250,7 +1250,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: elements",
-        "doc": "Build a Binary from an element list (class method).\n\nThis is the `species` constructor `collect:`/`select:`/`reject:`\nanswer through on a Binary receiver: block results assemble here.\nElements follow iolist rules — byte Integers (0-255), Binaries,\nStrings (a String is its UTF-8 bytes), or nested lists of those;\nanything else raises `type_error`.\n\n## Examples\n```beamtalk\nBinary withAll: #(104, 105)   // => _\n```\n\nBT-6316: this deliberately widens `Collection class>>withAll:`'s\n`List(E)` parameter to `List | Binary` (a widened parameter is sound for\nan override, but the override check still reads a union argument as\n\"every member must fit the parent\", ADR 0161 D7; contravariance is its\nown decision, 11). Suppress the override parameter warning here.",
+        "doc": "Build a Binary from an element list (class method).\n\nThis is the `species` constructor `collect:`/`select:`/`reject:`\nanswer through on a Binary receiver: block results assemble here.\nElements follow iolist rules — byte Integers (0-255), Binaries,\nStrings (a String is its UTF-8 bytes), or nested lists of those;\nanything else raises `type_error`.\n\n## Examples\n```beamtalk\nBinary withAll: #(104, 105)   // => _\n```\n\nBT-6316: this deliberately widens `Collection class>>withAll:`'s\n`List(E)` parameter to `List | Binary`; a widened override parameter is\nsound (contravariant, BT-6320).",
         "class_side": true
       },
       {
@@ -1569,12 +1569,12 @@
       {
         "selector": "and:",
         "signature": "and: aBlock",
-        "doc": "Logical AND with lazy evaluation. Evaluates `aBlock` only if receiver is true.\n\n## Examples\n```beamtalk\ntrue and: [false]      // => false\nfalse and: [true]      // => false\n```\nunchecked(aBlock): evaluated only when the receiver is true, so `false and: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `and:`; it is not passed on to `ifTrue:ifFalse:`, whose guard would name that selector instead."
+        "doc": "Logical AND with lazy evaluation. Evaluates `aBlock` only if receiver is true.\n\n## Examples\n```beamtalk\ntrue and: [false]      // => false\nfalse and: [true]      // => false\n```\nunchecked(aBlock): evaluated only when the receiver is true, so `false and: 42` stays accepted\n(ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `and:`; it is\nnot passed on to `ifTrue:ifFalse:`, whose guard would name that selector instead."
       },
       {
         "selector": "or:",
         "signature": "or: aBlock",
-        "doc": "Logical OR with lazy evaluation. Evaluates `aBlock` only if receiver is false.\n\n## Examples\n```beamtalk\ntrue or: [false]       // => true\nfalse or: [true]       // => true\n```\nunchecked(aBlock): evaluated only when the receiver is false, so `true or: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `or:`; it is not passed on to `ifTrue:ifFalse:`, whose guard would name that selector instead."
+        "doc": "Logical OR with lazy evaluation. Evaluates `aBlock` only if receiver is false.\n\n## Examples\n```beamtalk\ntrue or: [false]       // => true\nfalse or: [true]       // => true\n```\nunchecked(aBlock): evaluated only when the receiver is false, so `true or: 42` stays accepted\n(ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `or:`; it is\nnot passed on to `ifTrue:ifFalse:`, whose guard would name that selector instead."
       },
       {
         "selector": "xor:",
@@ -1849,7 +1849,7 @@
       {
         "selector": "flushKinds:",
         "signature": "flushKinds: kinds",
-        "doc": "Flush only the Tier 1 ChangeEntries whose kind or author_kind is in\n`kinds` (ADR 0082 Phase 4).\n\n`kinds` is a List (or Set) of Symbols; there is no set literal, so write a list literal. Allowed values:\n  - entry kinds: `#instance`, `#class`, `#'new-class'`,\n    `#'remove-method'`, `#'remove-class'`\n  - author kinds: `#human`, `#agent`\n\nWhen both an entry-kind and an author-kind symbol are present, the entry\nmust satisfy both dimensions (e.g. `#(#agent, #'new-class')` flushes only\nagent-authored new-class entries). Unknown symbols and an empty set are\nrejected with a structured error.\n\nA matching Tier 2 entry (`#'remove-class'`, ADR 0113) is reported in the\nsummary's `skipped` field, not applied — use `flushKinds:confirmDestructive:`\nto also apply it. Returns the same `FlushResult` summary as `Workspace flush`.\n\n## Examples\n```beamtalk\nWorkspace changes flushKinds: #(#agent)              // => _\nWorkspace changes flushKinds: #(#'new-class')        // => _\nWorkspace changes flushKinds: #(#agent, #instance)   // => _\n```"
+        "doc": "Flush only the Tier 1 ChangeEntries whose kind or author_kind is in\n`kinds` (ADR 0082 Phase 4).\n\n`kinds` is a List (or Set) of Symbols; there is no set literal, so write a list literal.\nAllowed values:\n  - entry kinds: `#instance`, `#class`, `#'new-class'`,\n    `#'remove-method'`, `#'remove-class'`\n  - author kinds: `#human`, `#agent`\n\nWhen both an entry-kind and an author-kind symbol are present, the entry\nmust satisfy both dimensions (e.g. `#(#agent, #'new-class')` flushes only\nagent-authored new-class entries). Unknown symbols and an empty set are\nrejected with a structured error.\n\nA matching Tier 2 entry (`#'remove-class'`, ADR 0113) is reported in the\nsummary's `skipped` field, not applied — use `flushKinds:confirmDestructive:`\nto also apply it. Returns the same `FlushResult` summary as `Workspace flush`.\n\n## Examples\n```beamtalk\nWorkspace changes flushKinds: #(#agent)              // => _\nWorkspace changes flushKinds: #(#'new-class')        // => _\nWorkspace changes flushKinds: #(#agent, #instance)   // => _\n```"
       },
       {
         "selector": "flushKinds:confirmDestructive:",
@@ -2321,7 +2321,7 @@
       {
         "selector": "detect:ifNone:",
         "signature": "detect: block ifNone: noneBlock",
-        "doc": "Find the first element matching `block`, or evaluate `noneBlock` if none.\n\nUses `^` (non-local return) for early exit — compiles to throw/catch on BEAM.\n\n`noneBlock` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)`: the fallback commonly produces a value outside the element\ntype (`ifNone: [nil]`, `ifNone: [#missing]`), so narrowing it to `E`\nwould reject those legitimate uses. The trade-off — a wrong-typed\ndefault is not flagged — is intentional, and is why the return type is\n`E | T` rather than plain `E`. Using `T` instead of a hardcoded\n`Object` (BT-3409) lets the return type narrow to what `noneBlock`\nactually returns — `ifNone: [nil]` infers `E | Nil`, not the far wider\n`E | Object` — mirroring `Dictionary>>at:ifAbsent:`'s identical fix\n(BT-3408).\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]  // => 0\n```\nunchecked(noneBlock): evaluated only when nothing matches, so `#(1, 2) detect: [...] ifNone: 42` keeps answering the match (ADR 0160 Rule 2, decision 9). A non-block that is evaluated raises the `type_error` for `detect:ifNone:`."
+        "doc": "Find the first element matching `block`, or evaluate `noneBlock` if none.\n\nUses `^` (non-local return) for early exit — compiles to throw/catch on BEAM.\n\n`noneBlock` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)`: the fallback commonly produces a value outside the element\ntype (`ifNone: [nil]`, `ifNone: [#missing]`), so narrowing it to `E`\nwould reject those legitimate uses. The trade-off — a wrong-typed\ndefault is not flagged — is intentional, and is why the return type is\n`E | T` rather than plain `E`. Using `T` instead of a hardcoded\n`Object` (BT-3409) lets the return type narrow to what `noneBlock`\nactually returns — `ifNone: [nil]` infers `E | Nil`, not the far wider\n`E | Object` — mirroring `Dictionary>>at:ifAbsent:`'s identical fix\n(BT-3408).\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]  // => 0\n```\nunchecked(noneBlock): evaluated only when nothing matches, so\n`#(1, 2) detect: [...] ifNone: 42` keeps answering the match (ADR 0160 Rule 2, decision 9). A\nnon-block that is evaluated raises the `type_error` for `detect:ifNone:`."
       },
       {
         "selector": "anySatisfy:",
@@ -2406,7 +2406,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: list",
-        "doc": "Factory method — create a collection of this type from a list.\n\nDefault implementation returns the list as-is, giving `List` results\nfor custom user-defined Collection subclasses. Sealed built-in types\n(List, Set, Array, Tuple, String) override this to produce their own type.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: this default has always answered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard would reject. The body checks for a `Collection` by hand, in the one wording, so `Collection withAll: 42` raises.",
+        "doc": "Factory method — create a collection of this type from a list.\n\nDefault implementation returns the list as-is, giving `List` results\nfor custom user-defined Collection subclasses. Sealed built-in types\n(List, Set, Array, Tuple, String) override this to produce their own type.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: this default has always\nanswered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard\nwould reject. The body checks for a `Collection` by hand, in the one wording, so\n`Collection withAll: 42` raises.",
         "class_side": true
       }
     ],
@@ -2635,7 +2635,7 @@
       {
         "selector": "format:",
         "signature": "format: pattern",
-        "doc": "Format the wall-clock fields using a documented pattern language (a\nsubset of CLDR/strftime-style date-time patterns; see `parse:format:`\nfor the inverse).\n\nRecognized pattern letters — a run of N identical letters (at most 9;\na longer run raises `type_error`) controls width: `y`/`yy`/`yyyy` (year: unpadded / last-2-digits / zero-padded\nto N digits), `M`/`MM`, `d`/`dd`, `H`/`HH`, `m`/`mm`, `s`/`ss` (month,\nday, hour 24h, minute, second: unpadded / zero-padded to N digits).\nAny other character (`-`, `:`, `T`, ` `, ...) passes through literally.\nNo offset token — use `asString`/`fromString:` for offset-aware ISO\n8601 formatting. For `parse:format:`, put a literal separator between\ntwo adjacent unpadded numeric tokens (e.g. `M/d`, not `Md`) — without\none, an unpadded field greedily consumes digits that belong to its\nneighbor. `yy` always parses as `2000 + NN` — it does not round-trip\nyears outside 2000-2099; use `yyyy` for those.\n\n## Examples\n```beamtalk\n((DateTime year: 2026 month: 7 day: 25 hour: 14 minute: 30 second: 0)\n  format: \"yyyy-MM-dd HH:mm:ss\")\n// => \"2026-07-25 14:30:00\"\n```"
+        "doc": "Format the wall-clock fields using a documented pattern language (a\nsubset of CLDR/strftime-style date-time patterns; see `parse:format:`\nfor the inverse).\n\nRecognized pattern letters — a run of N identical letters (at most 9; a longer run raises\n`type_error`) controls width: `y`/`yy`/`yyyy` (year: unpadded / last-2-digits / zero-padded to\nN digits), `M`/`MM`, `d`/`dd`, `H`/`HH`, `m`/`mm`, `s`/`ss` (month, day, hour 24h, minute,\nsecond: unpadded / zero-padded to N digits). Any other character (`-`, `:`, `T`, ` `, ...)\npasses through literally. No offset token — use `asString`/`fromString:` for offset-aware ISO\n8601 formatting. For `parse:format:`, put a literal separator between two adjacent unpadded\nnumeric tokens (e.g. `M/d`, not `Md`) — without one, an unpadded field greedily consumes\ndigits that belong to its neighbor. `yy` always parses as `2000 + NN` — it does not round-trip\nyears outside 2000-2099; use `yyyy` for those.\n\n## Examples\n```beamtalk\n((DateTime year: 2026 month: 7 day: 25 hour: 14 minute: 30 second: 0)\n  format: \"yyyy-MM-dd HH:mm:ss\")\n// => \"2026-07-25 14:30:00\"\n```"
       },
       {
         "selector": "addSeconds:",
@@ -2695,7 +2695,7 @@
       {
         "selector": "new:",
         "signature": "new: _",
-        "doc": "Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString: str' to create a DateTime.",
+        "doc": "Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString:\nstr' to create a DateTime.",
         "class_side": true
       },
       {
@@ -2829,7 +2829,7 @@
       {
         "selector": "merge:",
         "signature": "merge: other",
-        "doc": "Merge another dictionary into the receiver (other's values win on conflict).\n\n## Examples\n```beamtalk\n#{#a => 1} merge: #{#b => 2}               // => #{#a => 1, #b => 2}\n```\nunchecked(other): the declared `Dictionary(K, V)` is narrower than the contract: a `Value` instance (a tagged map) has always been accepted (ADR 0160 decision 3), which the `Dictionary` guard would reject. `beamtalk_map:merge/2` accepts any map and raises the `type_error` for `merge:` for anything else."
+        "doc": "Merge another dictionary into the receiver (other's values win on conflict).\n\n## Examples\n```beamtalk\n#{#a => 1} merge: #{#b => 2}               // => #{#a => 1, #b => 2}\n```\nunchecked(other): the declared `Dictionary(K, V)` is narrower than the contract: a `Value`\ninstance (a tagged map) has always been accepted (ADR 0160 decision 3), which the `Dictionary`\nguard would reject. `beamtalk_map:merge/2` accepts any map and raises the `type_error` for\n`merge:` for anything else."
       },
       {
         "selector": "includes:",
@@ -3040,7 +3040,7 @@
       {
         "selector": "new:",
         "signature": "new: _",
-        "doc": "Use 'Duration milliseconds:', 'seconds:', 'minutes:', 'hours:', 'days:', or 'fromString:' to create a Duration.",
+        "doc": "Use 'Duration milliseconds:', 'seconds:', 'minutes:', 'hours:', 'days:', or 'fromString:' to\ncreate a Duration.",
         "class_side": true
       },
       {
@@ -3211,7 +3211,7 @@
       {
         "selector": "supervisionSpec",
         "signature": "supervisionSpec",
-        "doc": "Return a SupervisionSpec for nesting this pool in another supervisor,\nor for a pool of pools (`childClass => ThisPool`).\n\nSame contract as `Supervisor class>>supervisionSpec`: `type`\n`#supervisor`, shutdown `#infinity`, restart from `supervisionPolicy`;\n`withArgs:` gives the nested pool its `self args`.\n\nBT-6316: `classObject:` is an FFI call whose spec answers `Object`; the\nvalue is the class object `withActorClass:` takes. The argument check\nnow judges an instance-typed value against a class-object parameter\n(ADR 0161 D2), so the FFI's `Object` is suppressed here.",
+        "doc": "Return a SupervisionSpec for nesting this pool in another supervisor,\nor for a pool of pools (`childClass => ThisPool`).\n\nSame contract as `Supervisor class>>supervisionSpec`: `type`\n`#supervisor`, shutdown `#infinity`, restart from `supervisionPolicy`;\n`withArgs:` gives the nested pool its `self args`.",
         "class_side": true
       },
       {
@@ -3985,22 +3985,22 @@
       {
         "selector": "+",
         "signature": "+ other",
-        "doc": "Add a number to the receiver.\n\n## Examples\n```beamtalk\n1.5 + 2.5        // => 4.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 + aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Add a number to the receiver.\n\n## Examples\n```beamtalk\n1.5 + 2.5        // => 4.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 + aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "-",
         "signature": "- other",
-        "doc": "Subtract a number from the receiver.\n\n## Examples\n```beamtalk\n5.0 - 2.5        // => 2.5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 - aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Subtract a number from the receiver.\n\n## Examples\n```beamtalk\n5.0 - 2.5        // => 2.5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 - aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "*",
         "signature": "* other",
-        "doc": "Multiply the receiver by a number.\n\n## Examples\n```beamtalk\n2.5 * 4.0        // => 10.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 * aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Multiply the receiver by a number.\n\n## Examples\n```beamtalk\n2.5 * 4.0        // => 10.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 * aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "/",
         "signature": "/ other",
-        "doc": "Divide the receiver by a number.\n\n## Examples\n```beamtalk\n10.0 / 4.0       // => 2.5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 / aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Divide the receiver by a number.\n\n## Examples\n```beamtalk\n10.0 / 4.0       // => 2.5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 / aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "**",
@@ -4010,37 +4010,37 @@
       {
         "selector": "=:=",
         "signature": "=:= other",
-        "doc": "Test strict equality with another number.\n\n## Examples\n```beamtalk\n3.14 =:= 3.14      // => true\n1.0 =:= 2.0        // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
+        "doc": "Test strict equality with another number.\n\n## Examples\n```beamtalk\n3.14 =:= 3.14      // => true\n1.0 =:= 2.0        // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "=/=",
         "signature": "=/= other",
-        "doc": "Test strict inequality with another number.\n\n## Examples\n```beamtalk\n1.0 =/= 2.0        // => true\n3.14 =/= 3.14      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
+        "doc": "Test strict inequality with another number.\n\n## Examples\n```beamtalk\n1.0 =/= 2.0        // => true\n3.14 =/= 3.14      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "/=",
         "signature": "/= other",
-        "doc": "Test inequality with another number.\n\n## Examples\n```beamtalk\n1.0 /= 2.0       // => true\n3.14 /= 3.14     // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
+        "doc": "Test inequality with another number.\n\n## Examples\n```beamtalk\n1.0 /= 2.0       // => true\n3.14 /= 3.14     // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Test if the receiver is less than another number.\n\n## Examples\n```beamtalk\n1.0 < 2.0        // => true\n5.0 < 3.0        // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 < aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Test if the receiver is less than another number.\n\n## Examples\n```beamtalk\n1.0 < 2.0        // => true\n5.0 < 3.0        // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 < aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">",
         "signature": "> other",
-        "doc": "Test if the receiver is greater than another number.\n\n## Examples\n```beamtalk\n5.0 > 3.0        // => true\n1.0 > 2.0        // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 > aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Test if the receiver is greater than another number.\n\n## Examples\n```beamtalk\n5.0 > 3.0        // => true\n1.0 > 2.0        // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 > aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "<=",
         "signature": "<= other",
-        "doc": "Test if the receiver is less than or equal to another number.\n\n## Examples\n```beamtalk\n1.0 <= 2.0       // => true\n3.0 <= 3.0       // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 <= aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Test if the receiver is less than or equal to another number.\n\n## Examples\n```beamtalk\n1.0 <= 2.0       // => true\n3.0 <= 3.0       // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 <= aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">=",
         "signature": ">= other",
-        "doc": "Test if the receiver is greater than or equal to another number.\n\n## Examples\n```beamtalk\n5.0 >= 3.0       // => true\n3.0 >= 3.0       // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 >= aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Test if the receiver is greater than or equal to another number.\n\n## Examples\n```beamtalk\n5.0 >= 3.0       // => true\n3.0 >= 3.0       // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 >= aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "negated",
@@ -4100,7 +4100,7 @@
       {
         "selector": "isZero",
         "signature": "isZero",
-        "doc": "Test if the receiver is zero. Uses numeric (not exact-term) comparison, so `-0.0 isZero` is true.\n\n## Examples\n```beamtalk\n0.0 isZero       // => true\n1.0 isZero       // => false\n```"
+        "doc": "Test if the receiver is zero. Uses numeric (not exact-term) comparison, so `-0.0 isZero` is\ntrue.\n\n## Examples\n```beamtalk\n0.0 isZero       // => true\n1.0 isZero       // => false\n```"
       },
       {
         "selector": "asInteger",
@@ -4435,22 +4435,22 @@
       {
         "selector": "+",
         "signature": "+ other",
-        "doc": "Add an integer to the receiver.\n\n## Examples\n```beamtalk\n3 + 4         // => 7\n-1 + 1        // => 0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 + aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Add an integer to the receiver.\n\n## Examples\n```beamtalk\n3 + 4         // => 7\n-1 + 1        // => 0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 + aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "-",
         "signature": "- other",
-        "doc": "Subtract an integer from the receiver.\n\n## Examples\n```beamtalk\n10 - 3        // => 7\n0 - 5         // => -5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 - aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Subtract an integer from the receiver.\n\n## Examples\n```beamtalk\n10 - 3        // => 7\n0 - 5         // => -5\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 - aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "*",
         "signature": "* other",
-        "doc": "Multiply the receiver by an integer.\n\n## Examples\n```beamtalk\n6 * 7         // => 42\n-3 * 4        // => -12\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 * aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Multiply the receiver by an integer.\n\n## Examples\n```beamtalk\n6 * 7         // => 42\n-3 * 4        // => -12\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 * aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "/",
         "signature": "/ other",
-        "doc": "Divide the receiver by a number (float division).\n\nAlways returns a Float, even when both operands are integers.\nFor integer (truncating) division, use `div:`.\n\n## Examples\n```beamtalk\n10 / 3        // => 3.3333333333333335\n42 / 7        // => 6.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 / aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Divide the receiver by a number (float division).\n\nAlways returns a Float, even when both operands are integers.\nFor integer (truncating) division, use `div:`.\n\n## Examples\n```beamtalk\n10 / 3        // => 3.3333333333333335\n42 / 7        // => 6.0\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 / aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "div:",
@@ -4470,37 +4470,37 @@
       {
         "selector": "=:=",
         "signature": "=:= other",
-        "doc": "Test strict equality with another integer.\n\n## Examples\n```beamtalk\n42 =:= 42       // => true\n1 =:= 2         // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
+        "doc": "Test strict equality with another integer.\n\n## Examples\n```beamtalk\n42 =:= 42       // => true\n1 =:= 2         // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "=/=",
         "signature": "=/= other",
-        "doc": "Test strict inequality with another integer.\n\n## Examples\n```beamtalk\n1 =/= 2         // => true\n42 =/= 42       // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
+        "doc": "Test strict inequality with another integer.\n\n## Examples\n```beamtalk\n1 =/= 2         // => true\n42 =/= 42       // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "/=",
         "signature": "/= other",
-        "doc": "Test inequality with another integer.\n\n## Examples\n```beamtalk\n1 /= 2        // => true\n42 /= 42      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error."
+        "doc": "Test inequality with another integer.\n\n## Examples\n```beamtalk\n1 /= 2        // => true\n42 /= 42      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Test if the receiver is less than another integer.\n\n## Examples\n```beamtalk\n1 < 2         // => true\n5 < 3         // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 < aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Test if the receiver is less than another integer.\n\n## Examples\n```beamtalk\n1 < 2         // => true\n5 < 3         // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 < aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">",
         "signature": "> other",
-        "doc": "Test if the receiver is greater than another integer.\n\n## Examples\n```beamtalk\n5 > 3         // => true\n1 > 2         // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 > aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Test if the receiver is greater than another integer.\n\n## Examples\n```beamtalk\n5 > 3         // => true\n1 > 2         // => false\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 > aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "<=",
         "signature": "<= other",
-        "doc": "Test if the receiver is less than or equal to another integer.\n\n## Examples\n```beamtalk\n1 <= 2        // => true\n3 <= 3        // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 <= aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Test if the receiver is less than or equal to another integer.\n\n## Examples\n```beamtalk\n1 <= 2        // => true\n3 <= 3        // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 <= aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">=",
         "signature": ">= other",
-        "doc": "Test if the receiver is greater than or equal to another integer.\n\n## Examples\n```beamtalk\n5 >= 3        // => true\n3 >= 3        // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 >= aMoney`), so `Number` is not narrowed to a primitive number."
+        "doc": "Test if the receiver is greater than or equal to another integer.\n\n## Examples\n```beamtalk\n5 >= 3        // => true\n3 >= 3        // => true\n```\nunchecked(other): a user numeric type is reached through the ADR 0116 reflected hook\n(`5 >= aMoney`), so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "negated",
@@ -4565,17 +4565,17 @@
       {
         "selector": "to:do:",
         "signature": "to: end do: block",
-        "doc": "Iterate from the receiver to `end`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 3 do: [:i | Transcript show: i]\n```\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both\nthe pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and the limit check is `isKindOf: Number`, shared with the inlined counted loop (`counted_loops.rs`), which has no callee to guard; both raise one pinned message (`counted_loop_nil_limit_test.bt`)."
+        "doc": "Iterate from the receiver to `end`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 3 do: [:i | Transcript show: i]\n```\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both\nthe pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and\nthe limit check is `isKindOf: Number`, shared with the inlined counted loop\n(`counted_loops.rs`), which has no callee to guard; both raise one pinned message\n(`counted_loop_nil_limit_test.bt`)."
       },
       {
         "selector": "to:by:do:",
         "signature": "to: end by: step do: block",
-        "doc": "Iterate from the receiver to `end` by `step`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 10 by: 3 do: [:i | Transcript show: i]\n```\n\nA step of 0 (or 0.0) raises, and a step or limit that is not a number raises a\n`TypeError`. A literal block that writes an outer local is inlined\nby the compiler as a counted loop; that path raises the same error (BT-5098).\n\nThe step may be any Number: `1 to: 2 by: 0.5 do:` passes 1, 1.5 and 2.0,\nso the block is declared `Block(Number, Object)` (BT-5216). The type\nchecker narrows the parameter to `Integer` when the start and the step\nare both statically `Integer` (BT-5246).\n`to:by:` (which builds an `Interval`) takes an Integer step only.\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`\non both the pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and the limit check is `isKindOf: Number`, shared with the inlined counted loop (`counted_loops.rs`), which has no callee to guard; both raise one pinned message (`counted_loop_nil_limit_test.bt`).\nunchecked(step): the same shared `isKindOf: Number` check as the limit; the inlined counted loop emits its own copy and the two are pinned equal."
+        "doc": "Iterate from the receiver to `end` by `step`, evaluating `block` with each value.\n\n## Examples\n```beamtalk\n1 to: 10 by: 3 do: [:i | Transcript show: i]\n```\n\nA step of 0 (or 0.0) raises, and a step or limit that is not a number raises a\n`TypeError`. A literal block that writes an outer local is inlined\nby the compiler as a counted loop; that path raises the same error (BT-5098).\n\nThe step may be any Number: `1 to: 2 by: 0.5 do:` passes 1, 1.5 and 2.0,\nso the block is declared `Block(Number, Object)` (BT-5216). The type\nchecker narrows the parameter to `Integer` when the start and the step\nare both statically `Integer` (BT-5246).\n`to:by:` (which builds an `Interval`) takes an Integer step only.\n\nThe start (the receiver) must be an Integer: only `Integer` defines\n`to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`\non both the pure and the inlined counted-loop path (BT-5235, BT-5215).\nunchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and\nthe limit check is `isKindOf: Number`, shared with the inlined counted loop\n(`counted_loops.rs`), which has no callee to guard; both raise one pinned message\n(`counted_loop_nil_limit_test.bt`).\nunchecked(step): the same shared `isKindOf: Number` check as the limit; the inlined counted\nloop emits its own copy and the two are pinned equal."
       },
       {
         "selector": "to:",
         "signature": "to: stop",
-        "doc": "Return an Interval from the receiver to `stop` with step 1.\n\nAn `Interval` holds integers only, so a `stop` that is not an Integer\n(`1 to: 2.5`) raises a `TypeError` (`Argument 1 of 'to:' on Integer expects Integer, got Float`);\n`to:do:` still accepts any Number limit (BT-5245).\n\n## Examples\n```beamtalk\n1 to: 10   // => (1 to: 10)\n```"
+        "doc": "Return an Interval from the receiver to `stop` with step 1.\n\nAn `Interval` holds integers only, so a `stop` that is not an Integer (`1 to: 2.5`) raises a\n`TypeError` (`Argument 1 of 'to:' on Integer expects Integer, got Float`); `to:do:` still\naccepts any Number limit (BT-5245).\n\n## Examples\n```beamtalk\n1 to: 10   // => (1 to: 10)\n```"
       },
       {
         "selector": "to:by:",
@@ -4781,7 +4781,7 @@
   {
     "name": "IoDevice",
     "superclass": "Object",
-    "doc": "IoDevice — an opaque `file:io_device()` handle.\n\nErlang's `file:open/2` answers an io_device (a file-server pid or a raw\nfile descriptor) and `file:close/1`, `file:sendfile/…` and friends take it\nback. The checker types those FFI results with this class so the handle\nstays a named type (rather than `Dynamic`).\n\nAn IoDevice has no protocol of its own: its representation is not\ninspectable, and sending it any message other than the `Object` protocol\n(identity and equality such as `=:=`) is a type error. For ordinary file\nwork use `File` and `FileHandle`.\n\nThis is an opaque-handle class in the \"Object\" kind of the three-kind\nmodel (ADR 0067): no `state:`/`field:` slots and not instantiable from\nBeamtalk. It is declared only so FFI specs have a type to name.\n\nThe class is static only: at run time the value is a Pid (or a Tuple for a raw descriptor), so `x class` answers\nthat and `x isKindOf:` against this class is always false.\nProcess-scoped (ADR 0103): a raw descriptor is usable only by the process\nthat opened it, so `#process` is the conservative bound for the whole\nclass — the same approximation `FileHandle` makes, even though the\nio_server-pid case would survive the hop.",
+    "doc": "IoDevice — an opaque `file:io_device()` handle.\n\nErlang's `file:open/2` answers an io_device (a file-server pid or a raw\nfile descriptor) and `file:close/1`, `file:sendfile/…` and friends take it\nback. The checker types those FFI results with this class so the handle\nstays a named type (rather than `Dynamic`).\n\nAn IoDevice has no protocol of its own: its representation is not\ninspectable, and sending it any message other than the `Object` protocol\n(identity and equality such as `=:=`) is a type error. For ordinary file\nwork use `File` and `FileHandle`.\n\nThis is an opaque-handle class in the \"Object\" kind of the three-kind\nmodel (ADR 0067): no `state:`/`field:` slots and not instantiable from\nBeamtalk. It is declared only so FFI specs have a type to name.\n\nThe class is static only: at run time the value is a Pid (or a Tuple for a raw descriptor), so\n`x class` answers that and `x isKindOf:` against this class is always false. Process-scoped (ADR\n0103): a raw descriptor is usable only by the process that opened it, so `#process` is the\nconservative bound for the whole class — the same approximation `FileHandle` makes, even though\nthe io_server-pid case would survive the hop.",
     "methods": [],
     "is_sealed": true,
     "is_abstract": false
@@ -4999,7 +4999,7 @@
       {
         "selector": "detect:ifNone:",
         "signature": "detect: block ifNone: default",
-        "doc": "Find the first element matching `block`, or evaluate `default` if none.\n\n`default` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)` — matching the `Collection` ancestor (BT-3409). The\nfallback commonly produces a value outside the element type (`ifNone:\n[nil]`, `ifNone: [#missing]`), so narrowing it to `E` would reject\nthose legitimate uses; a wrong-typed default going unflagged is the\naccepted trade-off, hence the `E | T` return type — narrowing to what\n`default` actually returns (`ifNone: [nil]` infers `E | Nil`) rather\nthan the wider `E | Object` a hardcoded `Object` type param gave.\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]   // => 0\n```\nunchecked(default): evaluated only when nothing matches, and `#(1, 2) detect: [...] ifNone: 42` keeps answering the match or `42` (ADR 0160 Rule 2, decision 9): the list lowering and the primitive both treat a value that is not a block as the answer, and neither passes it to another method's guarded parameter."
+        "doc": "Find the first element matching `block`, or evaluate `default` if none.\n\n`default` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)` — matching the `Collection` ancestor (BT-3409). The\nfallback commonly produces a value outside the element type (`ifNone:\n[nil]`, `ifNone: [#missing]`), so narrowing it to `E` would reject\nthose legitimate uses; a wrong-typed default going unflagged is the\naccepted trade-off, hence the `E | T` return type — narrowing to what\n`default` actually returns (`ifNone: [nil]` infers `E | Nil`) rather\nthan the wider `E | Object` a hardcoded `Object` type param gave.\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]   // => 0\n```\nunchecked(default): evaluated only when nothing matches, and\n`#(1, 2) detect: [...] ifNone: 42` keeps answering the match or `42` (ADR 0160 Rule 2,\ndecision 9): the list lowering and the primitive both treat a value that is not a block as the\nanswer, and neither passes it to another method's guarded parameter."
       },
       {
         "selector": "do:",
@@ -5149,13 +5149,13 @@
       {
         "selector": "withAll:",
         "signature": "withAll: list",
-        "doc": "Create a List from a list (identity — a list is already a List).\n\nUsed by the species pattern on Collection so that `collect:` and\n`select:` on a List return a List.\n\n## Examples\n```beamtalk\nList class withAll: #(1, 2, 3)   // => #(1, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval` or `Set` has always been accepted here and answered as is (ADR 0160 decision 3), which a `List` guard would reject. The primitive (`beamtalk_collection:listWithAll/1`, a direct call) checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.",
+        "doc": "Create a List from a list (identity — a list is already a List).\n\nUsed by the species pattern on Collection so that `collect:` and\n`select:` on a List return a List.\n\n## Examples\n```beamtalk\nList class withAll: #(1, 2, 3)   // => #(1, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval`\nor `Set` has always been accepted here and answered as is (ADR 0160 decision 3), which a\n`List` guard would reject. The primitive (`beamtalk_collection:listWithAll/1`, a direct call)\nchecks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.",
         "class_side": true
       },
       {
         "selector": "new:",
         "signature": "new: elements",
-        "doc": "Create a List from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n```\nunchecked(elements): as `withAll:`, the declared `List(E)` is narrower than the contract. `beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`, so the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the caller (BT-4640).",
+        "doc": "Create a List from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n```\nunchecked(elements): as `withAll:`, the declared `List(E)` is narrower than the contract.\n`beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`,\nso the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the\ncaller (BT-4640).",
         "class_side": true
       }
     ],
@@ -5823,7 +5823,7 @@
       {
         "selector": "respondsTo:",
         "signature": "respondsTo: selector",
-        "doc": "Test if the receiver responds to the given selector.\n\n## Examples\n```beamtalk\n42 respondsTo: #abs    // => true\n```\nunchecked(selector): a predicate answers `false` for anything that is not a selector (`42 respondsTo: 42` is `false`), on the lowered call and on `perform:` alike (ADR 0160 decision 9)."
+        "doc": "Test if the receiver responds to the given selector.\n\n## Examples\n```beamtalk\n42 respondsTo: #abs    // => true\n```\nunchecked(selector): a predicate answers `false` for anything that is not a selector\n(`42 respondsTo: 42` is `false`), on the lowered call and on `perform:` alike (ADR 0160\ndecision 9)."
       },
       {
         "selector": "fieldNames",
@@ -5843,7 +5843,7 @@
       {
         "selector": "hasField:",
         "signature": "hasField: name",
-        "doc": "Test whether the receiver has the named field. Never raises — the\nnon-raising counterpart to `fieldAt:`, in particular for a `late`\nslot (ADR 0124): `fieldAt:` raises `UninitializedStateError` reading\nan unassigned `late` slot, `hasField:` is the question to ask first.\n\n## Examples\n```beamtalk\nc := CodexClient start: \"/tmp/ws\" config: cfg onEvent: nil\nc hasField: #proc      // => false — declared `late`, not yet assigned\nc launch\nc hasField: #proc      // => true\n42 hasField: #anything // => false — primitives have no fields\n```\nunchecked(name): a presence test that never raises, so a name that is not a Symbol is a field that is not there and answers `false` (ADR 0160 decision 9)."
+        "doc": "Test whether the receiver has the named field. Never raises — the\nnon-raising counterpart to `fieldAt:`, in particular for a `late`\nslot (ADR 0124): `fieldAt:` raises `UninitializedStateError` reading\nan unassigned `late` slot, `hasField:` is the question to ask first.\n\n## Examples\n```beamtalk\nc := CodexClient start: \"/tmp/ws\" config: cfg onEvent: nil\nc hasField: #proc      // => false — declared `late`, not yet assigned\nc launch\nc hasField: #proc      // => true\n42 hasField: #anything // => false — primitives have no fields\n```\nunchecked(name): a presence test that never raises, so a name that is not a Symbol is a field\nthat is not there and answers `false` (ADR 0160 decision 9)."
       },
       {
         "selector": "clearField:",
@@ -5883,7 +5883,7 @@
       {
         "selector": "isKindOf:",
         "signature": "isKindOf: aClass",
-        "doc": "Test if the receiver is an instance of aClass or any of its subclasses.\n\nFor class-object receivers, follows Smalltalk semantics: `self class`\nis the metaclass, so the check walks the *parallel metaclass hierarchy*.\nThe parallel chain is grounded at `ProtoObject class superclass == Class`\n(ADR 0036), so the metaclass tower merges into the instance-side\n`Class → Behaviour → Object → ProtoObject` chain. As a result,\n`Integer isKindOf: Object` and `Integer isKindOf: Class` both return `true`.\n\n## Examples\n```beamtalk\n42 isKindOf: Integer        // => true\n42 isKindOf: Object         // => true\n#foo isKindOf: Symbol       // => true\n#foo isKindOf: String       // => false\nInteger isKindOf: Number    // => false  // metaclass chain, not instance chain\nInteger isKindOf: Number class  // => true  // Number class is in the parallel chain\nInteger isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower\nInteger isKindOf: Class     // => true  // Integer class inherits from Class\n```\nunchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR 0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false` (decision 9)."
+        "doc": "Test if the receiver is an instance of aClass or any of its subclasses.\n\nFor class-object receivers, follows Smalltalk semantics: `self class`\nis the metaclass, so the check walks the *parallel metaclass hierarchy*.\nThe parallel chain is grounded at `ProtoObject class superclass == Class`\n(ADR 0036), so the metaclass tower merges into the instance-side\n`Class → Behaviour → Object → ProtoObject` chain. As a result,\n`Integer isKindOf: Object` and `Integer isKindOf: Class` both return `true`.\n\n## Examples\n```beamtalk\n42 isKindOf: Integer        // => true\n42 isKindOf: Object         // => true\n#foo isKindOf: Symbol       // => true\n#foo isKindOf: String       // => false\nInteger isKindOf: Number    // => false  // metaclass chain, not instance chain\nInteger isKindOf: Number class  // => true  // Number class is in the parallel chain\nInteger isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower\nInteger isKindOf: Class     // => true  // Integer class inherits from Class\n```\nunchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR\n0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false`\n(decision 9)."
       },
       {
         "selector": "error:",
@@ -6792,7 +6792,7 @@
       {
         "selector": "valueOrDo:",
         "signature": "valueOrDo: block",
-        "doc": "Unwrap the success value, or evaluate a block with the error reason.\n\n## Examples\n```beamtalk\n(Result ok: 42) valueOrDo: [:e | 0]       // => 42\n(Result error: #x) valueOrDo: [:e | -1]   // => -1\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) valueOrDo: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `valueOrDo:`."
+        "doc": "Unwrap the success value, or evaluate a block with the error reason.\n\n## Examples\n```beamtalk\n(Result ok: 42) valueOrDo: [:e | 0]       // => 42\n(Result error: #x) valueOrDo: [:e | -1]   // => -1\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) valueOrDo: 42` stays\naccepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for\n`valueOrDo:`."
       },
       {
         "selector": "unwrap",
@@ -6812,17 +6812,17 @@
       {
         "selector": "mapError:",
         "signature": "mapError: block",
-        "doc": "Apply a block to the error reason, wrapping result in a new error Result.\nIf this is ok, returns self unchanged.\n\n## Examples\n```beamtalk\n(Result error: #x) mapError: [:e | \"wrapped: \" ++ e printString]\n  // => Result error: \"wrapped: #x\"\n(Result ok: 42) mapError: [:e | \"oops\"]   // => Result ok: 42\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) mapError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `mapError:`."
+        "doc": "Apply a block to the error reason, wrapping result in a new error Result.\nIf this is ok, returns self unchanged.\n\n## Examples\n```beamtalk\n(Result error: #x) mapError: [:e | \"wrapped: \" ++ e printString]\n  // => Result error: \"wrapped: #x\"\n(Result ok: 42) mapError: [:e | \"oops\"]   // => Result ok: 42\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) mapError: 42` stays accepted\n(ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `mapError:`."
       },
       {
         "selector": "ifError:",
         "signature": "ifError: block",
-        "doc": "Evaluate a block with the error reason if this is an error; return self if ok.\n\nUse at the end of an `andThen:`/`map:` chain as a shared terminal error handler.\nThe error case is handled by the block; the ok case is passed through unchanged.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifError: [:e | 0]             // => Result ok: 42\n(Result error: #oops) ifError: [:e | e]        // => #oops\nchain := (Result ok: 1) andThen: [:v | Result error: #fail].\nchain ifError: [:_ | \"handled\"]                // => \"handled\"\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) ifError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifError:`."
+        "doc": "Evaluate a block with the error reason if this is an error; return self if ok.\n\nUse at the end of an `andThen:`/`map:` chain as a shared terminal error handler.\nThe error case is handled by the block; the ok case is passed through unchanged.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifError: [:e | 0]             // => Result ok: 42\n(Result error: #oops) ifError: [:e | e]        // => #oops\nchain := (Result ok: 1) andThen: [:v | Result error: #fail].\nchain ifError: [:_ | \"handled\"]                // => \"handled\"\n```\nunchecked(block): evaluated only for an error, so `(Result ok: 1) ifError: 42` stays accepted\n(ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifError:`."
       },
       {
         "selector": "ifOk:ifError:",
         "signature": "ifOk: okBlock ifError: errorBlock",
-        "doc": "Handle both ok and error cases with blocks.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifOk: [:v | v + 1] ifError: [:e | -1]    // => 43\n(Result error: #x) ifOk: [:v | v] ifError: [:e | 0]      // => 0\n```\nunchecked(errorBlock): evaluated only for an error, so `(Result ok: 1) ifOk: [...] ifError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifOk:ifError:`. `okBlock` stays checked at entry."
+        "doc": "Handle both ok and error cases with blocks.\n\n## Examples\n```beamtalk\n(Result ok: 42) ifOk: [:v | v + 1] ifError: [:e | -1]    // => 43\n(Result error: #x) ifOk: [:v | v] ifError: [:e | 0]      // => 0\n```\nunchecked(errorBlock): evaluated only for an error, so\n`(Result ok: 1) ifOk: [...] ifError: 42` stays accepted (ADR 0160 decision 9). A non-block\nthat is evaluated raises the `type_error` for `ifOk:ifError:`. `okBlock` stays checked at\nentry."
       },
       {
         "selector": "printString",
@@ -6931,7 +6931,7 @@
       {
         "selector": "liveRowsOf:",
         "signature": "liveRowsOf: rows",
-        "doc": "Drop every audit row whose owner class has been removed since the index\nwas read (D13). Each distinct `#owner` is resolved once through\n`Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of\nits rows are discarded. Row order is preserved.\n\nThis is the audits' own liveness guard. The runtime readers still apply a\nloaded-class filter until step 2d of\n`docs/development/system-navigation-native-wrappers.md`; this check does\nnot rely on it. The readers (`beamtalk_xref:allSends/0`,\n`beamtalk_xref:definedSelectors/0`) answer rows for the classes loaded\nwhen they ran, and a class can be removed after that. For send rows,\n`groupIndexedSends:` also drops an owner that no longer resolves.",
+        "doc": "Drop every audit row whose owner class has been removed since the index\nwas read (D13). Each distinct `#owner` is resolved once through\n`Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of\nits rows are discarded. Row order is preserved.\n\nThis is the audits' own liveness guard. The runtime readers apply no\nloaded-class filter (step 2d of\n`docs/development/system-navigation-native-wrappers.md`), so this check is\nthe only one. The readers (`beamtalk_xref:allSends/0`,\n`beamtalk_xref:definedSelectors/0`) answer rows for every indexed class,\nloaded or not, and a class can be removed after that. For send rows,\n`groupIndexedSends:` also drops an owner that no longer resolves.",
         "class_side": true
       },
       {
@@ -6955,7 +6955,7 @@
       {
         "selector": "groupIndexedSends:excluding:dnuScopes:into:",
         "signature": "groupIndexedSends: sendRows excluding: excluded dnuScopes: dnuScopes into: result",
-        "doc": "Group indexed send rows (`beamtalk_xref:allSends/0`) by their sent\nselector into `result` (`selector -> [sites]`), dropping any send that is\nexcluded. Returns the (possibly extended) Dictionary.\n\nInternal helper for `unimplementedSelectors`. Each `row` is a Dictionary\nwith atom keys `#sent` (the sent selector), `#owner` (class-name Symbol),\n`#class_side` (Boolean), `#method` (the containing method's selector),\n`#line` (positive Integer), and `#recv` (the receiver tag `#self` / `#super`\n/ `#erlang_ffi` / `#other`). A send is dropped when its `#sent` selector is\nin `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU\nand `#recv` is `#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer resolves\n(class removed since the rows were read) is dropped too (BT-4111).",
+        "doc": "Group indexed send rows (`beamtalk_xref:allSends/0`) by their sent\nselector into `result` (`selector -> [sites]`), dropping any send that is\nexcluded. Returns the (possibly extended) Dictionary.\n\nInternal helper for `unimplementedSelectors`. Each `row` is a Dictionary with atom keys\n`#sent` (the sent selector), `#owner` (class-name Symbol), `#class_side` (Boolean), `#method`\n(the containing method's selector), `#line` (positive Integer), and `#recv` (the receiver tag\n`#self` / `#super` / `#erlang_ffi` / `#other`). A send is dropped when its `#sent` selector is\nin `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU and `#recv` is\n`#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer\nresolves (class removed since the rows were read) is dropped too (BT-4111).",
         "class_side": true
       },
       {
@@ -6973,7 +6973,7 @@
       {
         "selector": "unusedSelectors",
         "signature": "unusedSelectors",
-        "doc": "Return a List of dead-method *candidates* — selectors that are DEFINED on\nsome class but SENT nowhere in the loaded class registry. The conservative\ninverse of `unimplementedSelectors`.\n\nEach result is a Dictionary with two keys:\n- `#class` — the class object for an instance-side definition, or the\n  metaclass object for a class-side definition (mirrors how the other\n  navigation queries report `#class`)\n- `#selector` — the defined-but-unsent selector (a Symbol)\n\n## A diagnostic, not a delete list\n\nThis is deliberately framed as \"worth a look\", NOT \"definitely dead\".\nA static source scan cannot see every way a method is reached, so several\ncategories of genuinely-live methods are *invisible* to it. Rather than\nflag those as false positives, the query excludes the known-invisible\ncategories up front (see Exclusions). What remains is a high-signal set of\ncandidates for an IDE \"unused methods\" pane — each one still warrants human\njudgement before deletion.\n\n## Index-backed design (ADR 0087, BT-2303)\n\nComputes `allDefinedSelectors − allSentSelectors`. The sent set is read\nfrom the runtime-maintained xref index via `beamtalk_xref:allSentSelectors/0`\n(the distinct set of selectors sent somewhere, Erlang-FFI sends already\nexcluded runtime-side) rather than re-parsed. The defined\ncandidates are built by walking `cls methods` (instance-side, owner `cls`)\nand `cls class methods` (class-side, owner `cls class`) over the live class\nregistry — a reflective method-dictionary read, NOT a source re-parse — so\neach candidate remembers its *owning* class object for the `#class` field.\nA candidate survives into the result only if its selector is absent from\nthe sent set and survives every exclusion below.\n\nThere is no source-scan fallback: a loaded class the index misses\ncontributes no sends. Candidates come from the live class walk, so a class\nremoved mid-query is never reported.\n\n## Exclusions (and their limits)\n\n- **Erlang FFI sends are NOT counted as Beamtalk uses.** `Erlang module …`\n  / `(Erlang module) sel: …` are Erlang function calls (tagged\n  `#erlang_ffi` at the AST), so the \"selectors\" they carry are Erlang\n  module/function names, not Beamtalk selectors. They are dropped from the\n  sent set wholesale — counting them would let an Erlang function name that\n  happens to match a Beamtalk selector spuriously mark that selector as\n  used. `#self` / `#super` / `#other` sends ARE counted: a self-send of\n  `foo` means `foo` is used.\n- **Runtime-called overrides** (`runtimeCalledSelectors`) — framework\n  selectors the runtime invokes without a source-visible send (lifecycle\n  hooks, the DNU handler, display/hash protocols). Overrides of these are\n  never flagged. See that method for the list and the per-entry rationale.\n- **TestCase test-runner methods** — for `TestCase` and any class that\n  inherits from it (an `includesBehaviour: TestCase` check, self-inclusive),\n  the methods `setUp` / `tearDown` and every `test…` method are invoked\n  reflectively by `beamtalk_test_case`, never via a source send, so they are\n  excluded. The pattern exclusion is scoped to the TestCase hierarchy\n  specifically, so a normal class with an unrelated method literally named\n  `test…` is still eligible to be flagged.\n- **Primitive / intrinsic methods** — a method whose source is `nil` or\n  whose body contains `@primitive` / `@intrinsic` is implemented in (or\n  dispatched from) the runtime and is reachable in ways the source scan\n  cannot see, so it is excluded. This is a heuristic: it keys off the\n  `@primitive` / `@intrinsic` annotation text in the method source rather\n  than a structural AST flag.\n- **`perform:` is invisible.** A selector reached only via\n  `self perform: #foo` / `perform:withArguments:` is a Symbol *literal*, never an AST\n  send, so it is never added to the sent set — such a method WILL appear as\n  a false positive. This is an inherent limit of a static scan; no special\n  casing is attempted.\n\n## Performance\n\nOne ETS read (`allSentSelectors`) for the sent set (it has no owner column,\nso a class removed mid-query is dropped by the live class walk, not by `liveRowsOf:`)\nplus the reflective defined-candidate walk, in place of the former per-call AST walk over every method source\n(same migration as `sendersOf:`; see `docs/development/benchmarks.md`).\n\nReturns `#()` when nothing qualifies. Note that a real stdlib has many\npublic selectors that are part of the API surface but sent nowhere in the\nlibrary itself, so the live result is expected to be non-empty.\n\n## Examples\n```beamtalk\nSelectorAudit unusedSelectors\n  // => #(#{#class => Foo, #selector => #neverCalledHelper}, ...)\n```",
+        "doc": "Return a List of dead-method *candidates* — selectors that are DEFINED on\nsome class but SENT nowhere in the loaded class registry. The conservative\ninverse of `unimplementedSelectors`.\n\nEach result is a Dictionary with two keys:\n- `#class` — the class object for an instance-side definition, or the\n  metaclass object for a class-side definition (mirrors how the other\n  navigation queries report `#class`)\n- `#selector` — the defined-but-unsent selector (a Symbol)\n\n## A diagnostic, not a delete list\n\nThis is deliberately framed as \"worth a look\", NOT \"definitely dead\".\nA static source scan cannot see every way a method is reached, so several\ncategories of genuinely-live methods are *invisible* to it. Rather than\nflag those as false positives, the query excludes the known-invisible\ncategories up front (see Exclusions). What remains is a high-signal set of\ncandidates for an IDE \"unused methods\" pane — each one still warrants human\njudgement before deletion.\n\n## Index-backed design (ADR 0087, BT-2303)\n\nComputes `allDefinedSelectors − allSentSelectors`. The sent set is read\nfrom the runtime-maintained xref index via `beamtalk_xref:allSentSelectors/0`\n(the distinct set of selectors sent somewhere, Erlang-FFI sends already\nexcluded runtime-side) rather than re-parsed. The defined\ncandidates are built by walking `cls methods` (instance-side, owner `cls`)\nand `cls class methods` (class-side, owner `cls class`) over the live class\nregistry — a reflective method-dictionary read, NOT a source re-parse — so\neach candidate remembers its *owning* class object for the `#class` field.\nA candidate survives into the result only if its selector is absent from\nthe sent set and survives every exclusion below.\n\nThere is no source-scan fallback: a loaded class the index misses\ncontributes no sends. Candidates come from the live class walk, so a class\nremoved mid-query is never reported.\n\n## Exclusions (and their limits)\n\n- **Erlang FFI sends are NOT counted as Beamtalk uses.** `Erlang module …`\n  / `(Erlang module) sel: …` are Erlang function calls (tagged\n  `#erlang_ffi` at the AST), so the \"selectors\" they carry are Erlang\n  module/function names, not Beamtalk selectors. They are dropped from the\n  sent set wholesale — counting them would let an Erlang function name that\n  happens to match a Beamtalk selector spuriously mark that selector as\n  used. `#self` / `#super` / `#other` sends ARE counted: a self-send of\n  `foo` means `foo` is used.\n- **Runtime-called overrides** (`runtimeCalledSelectors`) — framework\n  selectors the runtime invokes without a source-visible send (lifecycle\n  hooks, the DNU handler, display/hash protocols). Overrides of these are\n  never flagged. See that method for the list and the per-entry rationale.\n- **TestCase test-runner methods** — for `TestCase` and any class that\n  inherits from it (an `includesBehaviour: TestCase` check, self-inclusive),\n  the methods `setUp` / `tearDown` and every `test…` method are invoked\n  reflectively by `beamtalk_test_case`, never via a source send, so they are\n  excluded. The pattern exclusion is scoped to the TestCase hierarchy\n  specifically, so a normal class with an unrelated method literally named\n  `test…` is still eligible to be flagged.\n- **Primitive / intrinsic methods** — a method whose source is `nil` or\n  whose body contains `@primitive` / `@intrinsic` is implemented in (or\n  dispatched from) the runtime and is reachable in ways the source scan\n  cannot see, so it is excluded. This is a heuristic: it keys off the\n  `@primitive` / `@intrinsic` annotation text in the method source rather\n  than a structural AST flag.\n- **`perform:` is invisible.** A selector reached only via\n  `self perform: #foo` / `perform:withArguments:` is a Symbol *literal*, never an AST\n  send, so it is never added to the sent set — such a method WILL appear as\n  a false positive. This is an inherent limit of a static scan; no special\n  casing is attempted.\n\n## Performance\n\nOne ETS read (`allSentSelectors`) for the sent set (it has no owner column, so a class removed\nmid-query is dropped by the live class walk, not by `liveRowsOf:`; sends from a dead\nmodule-less `ClassBuilder` class stay counted until its teardown removes its rows, so a\nselector only that class sends can be missed) plus the reflective\ndefined-candidate walk, in place of the former per-call AST walk over every method source\n(same migration as `sendersOf:`; see `docs/development/benchmarks.md`).\n\nReturns `#()` when nothing qualifies. Note that a real stdlib has many\npublic selectors that are part of the API surface but sent nowhere in the\nlibrary itself, so the live result is expected to be non-empty.\n\n## Examples\n```beamtalk\nSelectorAudit unusedSelectors\n  // => #(#{#class => Foo, #selector => #neverCalledHelper}, ...)\n```",
         "class_side": true
       },
       {
@@ -7771,7 +7771,7 @@
       {
         "selector": "matchesRegex:",
         "signature": "matchesRegex: pattern",
-        "doc": "Test if the string matches a regular expression pattern.\nAccepts a String pattern or compiled Regex object.\n\nA String pattern compiles in Unicode mode (BT-5030): `.` matches one\ncode point (not one grapheme: use `\\X` for a whole grapheme), `\\w`, `\\b` and `\\d` see non-ASCII letters and digits, and\ncaseless matching folds non-ASCII case. Every regex operation on\nString (`firstMatch:`, `allMatches:`, `replaceRegex:with:`,\n`splitRegex:`, ...) and `Regex class>>from:` behave this way. Only a\nbare Erlang binary pattern passed through the FFI keeps `re`'s byte\nsemantics. Write `[0-9]` rather than `\\d` when only ASCII digits are\nwanted, for example before calling `asInteger`.\n\n## Examples\n```beamtalk\n\"hello123\" matchesRegex: \"[0-9]+\"          // => true\n\"hello\" matchesRegex: \"^[0-9]+$\"           // => false\n```"
+        "doc": "Test if the string matches a regular expression pattern.\nAccepts a String pattern or compiled Regex object.\n\nA String pattern compiles in Unicode mode (BT-5030): `.` matches one code point (not one\ngrapheme: use `\\X` for a whole grapheme), `\\w`, `\\b` and `\\d` see non-ASCII letters and\ndigits, and caseless matching folds non-ASCII case. Every regex operation on String\n(`firstMatch:`, `allMatches:`, `replaceRegex:with:`, `splitRegex:`, ...) and\n`Regex class>>from:` behave this way. Only a bare Erlang binary pattern passed through the FFI\nkeeps `re`'s byte semantics. Write `[0-9]` rather than `\\d` when only ASCII digits are wanted,\nfor example before calling `asInteger`.\n\n## Examples\n```beamtalk\n\"hello123\" matchesRegex: \"[0-9]+\"          // => true\n\"hello\" matchesRegex: \"^[0-9]+$\"           // => false\n```"
       },
       {
         "selector": "matchesRegex:options:",
@@ -7935,7 +7935,7 @@
       {
         "selector": "open:args:env:dir:",
         "signature": "open: command args: args env: env dir: dir",
-        "doc": "Convenience factory — open a subprocess with command, args, environment, and working directory.\n\n## Examples\n```beamtalk\nagent := (Subprocess open: \"make\" args: #(\"test\") env: #{#\"CI\" => #\"true\"} dir: \"/tmp\") unwrap\n```",
+        "doc": "Convenience factory — open a subprocess with command, args, environment, and working\ndirectory.\n\n## Examples\n```beamtalk\nagent := (Subprocess open: \"make\" args: #(\"test\") env: #{#\"CI\" => #\"true\"} dir: \"/tmp\") unwrap\n```",
         "class_side": true
       }
     ],
@@ -8086,7 +8086,7 @@
   {
     "name": "SupervisionSpec",
     "superclass": "Value",
-    "doc": "SupervisionSpec — Value type describing how to start an actor as a supervised child.\n\nSupervisionSpec carries per-child configuration for OTP supervision trees.\nIt is created via `ActorClass supervisionSpec` and refined with fluent\noverride methods. Use it in a `Supervisor` subclass's `childSpecs` when\nyou need per-child overrides for id, restart policy, or startup args.\n\nThe auto-generated API (from `field:` declarations) includes:\n- Getters: `id`, `actorClass`, `restart`, `args`, `shutdown`, `classMethod`, `name`, `scope`\n- Single-field fluent: `withId:`, `withActorClass:`, `withRestart:`, `withArgs:`, `withShutdown:`, `withClassMethod:`, `withName:`, `withScope:`\n- Keyword constructor: `id:actorClass:restart:args:shutdown:classMethod:name:scope:`\n\nSee ADR 0059 for the full design.\n\n## Examples\n```beamtalk\nDatabasePool supervisionSpec\n    // => SupervisionSpec(DatabasePool, restart: temporary)\n\nDatabasePool supervisionSpec withId: #primary\n    // => SupervisionSpec(DatabasePool, id: primary, restart: temporary)\n\nDatabasePool supervisionSpec withId: #primary withRestart: #permanent withArgs: #{#role => #primary}\n    // => full per-child override\n\nDatabasePool supervisionSpec childSpec\n    // => #{ #id => #DatabasePool, #start => #[DatabasePool, #spawn, #()],\n    //        #restart => #temporary, #shutdown => 5000, #type => #worker }\n```",
+    "doc": "SupervisionSpec — Value type describing how to start an actor as a supervised child.\n\nSupervisionSpec carries per-child configuration for OTP supervision trees.\nIt is created via `ActorClass supervisionSpec` and refined with fluent\noverride methods. Use it in a `Supervisor` subclass's `childSpecs` when\nyou need per-child overrides for id, restart policy, or startup args.\n\nThe auto-generated API (from `field:` declarations) includes:\n- Getters: `id`, `actorClass`, `restart`, `args`, `shutdown`, `classMethod`, `name`, `scope`\n- Single-field fluent: `withId:`, `withActorClass:`, `withRestart:`, `withArgs:`,\n  `withShutdown:`, `withClassMethod:`, `withName:`, `withScope:`\n- Keyword constructor: `id:actorClass:restart:args:shutdown:classMethod:name:scope:`\n\nSee ADR 0059 for the full design.\n\n## Examples\n```beamtalk\nDatabasePool supervisionSpec\n    // => SupervisionSpec(DatabasePool, restart: temporary)\n\nDatabasePool supervisionSpec withId: #primary\n    // => SupervisionSpec(DatabasePool, id: primary, restart: temporary)\n\nDatabasePool supervisionSpec withId: #primary withRestart: #permanent withArgs: #{#role => #primary}\n    // => full per-child override\n\nDatabasePool supervisionSpec childSpec\n    // => #{ #id => #DatabasePool, #start => #[DatabasePool, #spawn, #()],\n    //        #restart => #temporary, #shutdown => 5000, #type => #worker }\n```",
     "methods": [
       "withId:withRestart:",
       "withId:withArgs:",
@@ -8287,7 +8287,7 @@
       {
         "selector": "childSpecs",
         "signature": "childSpecs",
-        "doc": "Return the list of child classes (or SupervisionSpec values) for this supervisor.\n\nMust be overridden by concrete subclasses. Raises an `Error` (via `subclassResponsibility`) otherwise.\nRuns inside the supervisor's own `init`: use `self args` for start args\nand pass `self` as a value if a child needs its parent, but do not send\nmessages to `self` (see the class comment).\n\n## Examples\n```beamtalk\nSupervisor subclass: WebApp\n  childSpecs => #(DatabasePool, HTTPRouter)\n```"
+        "doc": "Return the list of child classes (or SupervisionSpec values) for this supervisor.\n\nMust be overridden by concrete subclasses. Raises an `Error` (via `subclassResponsibility`)\notherwise. Runs inside the supervisor's own `init`: use `self args` for start args and pass\n`self` as a value if a child needs its parent, but do not send messages to `self` (see the\nclass comment).\n\n## Examples\n```beamtalk\nSupervisor subclass: WebApp\n  childSpecs => #(DatabasePool, HTTPRouter)\n```"
       },
       {
         "selector": "strategy",
@@ -8389,7 +8389,7 @@
       {
         "selector": "supervisionSpec",
         "signature": "supervisionSpec",
-        "doc": "Return a SupervisionSpec for nesting this supervisor in another.\n\nThe spec's `type` is `#supervisor` and its shutdown `#infinity`; its\nrestart comes from `supervisionPolicy`. `withId:` (a Symbol or an\nInteger), `withArgs:` (this child's start args, read as `self args`),\n`withRestart:`, `withShutdown:` and `withName:` (registers the child\nunder a bounded name) apply. `withClassMethod:` and `scope: #global`\nare not supported for supervisor children: they fail the parent's\nstart with a `#type_error`. A bare class in `childSpecs` means\n`X supervisionSpec`, so it is an anonymous child.\n\n## Examples\n```beamtalk\nSupervisor subclass: Pool\n  childSpecs => #((Leaf supervisionSpec withId: 1), (Leaf supervisionSpec withId: 2 withArgs: #{#x => 2}))\n```\n\nBT-6316: `classObject:` is an FFI call whose spec answers `Object`; the\nvalue is the class object `withActorClass:` takes. The argument check\nnow judges an instance-typed value against a class-object parameter\n(ADR 0161 D2), so the FFI's `Object` is suppressed here.",
+        "doc": "Return a SupervisionSpec for nesting this supervisor in another.\n\nThe spec's `type` is `#supervisor` and its shutdown `#infinity`; its\nrestart comes from `supervisionPolicy`. `withId:` (a Symbol or an\nInteger), `withArgs:` (this child's start args, read as `self args`),\n`withRestart:`, `withShutdown:` and `withName:` (registers the child\nunder a bounded name) apply. `withClassMethod:` and `scope: #global`\nare not supported for supervisor children: they fail the parent's\nstart with a `#type_error`. A bare class in `childSpecs` means\n`X supervisionSpec`, so it is an anonymous child.\n\n## Examples\n```beamtalk\nSupervisor subclass: Pool\n  childSpecs => #((Leaf supervisionSpec withId: 1), (Leaf supervisionSpec withId: 2 withArgs: #{#x => 2}))\n```",
         "class_side": true
       },
       {
@@ -8504,37 +8504,37 @@
       {
         "selector": "=:=",
         "signature": "=:= other",
-        "doc": "Test strict equality with another symbol.\n\n## Examples\n```beamtalk\n#hello =:= #hello        // => true\n#hello =:= #world        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
+        "doc": "Test strict equality with another symbol.\n\n## Examples\n```beamtalk\n#hello =:= #hello        // => true\n#hello =:= #world        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
       },
       {
         "selector": "=/=",
         "signature": "=/= other",
-        "doc": "Test strict inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello =/= #world        // => true\n#hello =/= #hello        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
+        "doc": "Test strict inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello =/= #world        // => true\n#hello =/= #hello        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
       },
       {
         "selector": "/=",
         "signature": "/= other",
-        "doc": "Test inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello /= #world       // => true\n#hello /= #hello       // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160 Rule B)."
+        "doc": "Test inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello /= #world       // => true\n#hello /= #hello       // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
       },
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Test if the receiver sorts before another symbol (alphabetically by\nname, codepoint by codepoint).\n\n`<`, `>`, `<=` and `>=` order a Symbol only against a Symbol: any other\nargument (a String, a number, `nil`, ...) raises a `type_error`\n(BT-5213).\n\n## Examples\n```beamtalk\n#apple < #banana         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
+        "doc": "Test if the receiver sorts before another symbol (alphabetically by\nname, codepoint by codepoint).\n\n`<`, `>`, `<=` and `>=` order a Symbol only against a Symbol: any other\nargument (a String, a number, `nil`, ...) raises a `type_error`\n(BT-5213).\n\n## Examples\n```beamtalk\n#apple < #banana         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213,\n`cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": ">",
         "signature": "> other",
-        "doc": "Test if the receiver sorts after another symbol.\n\n## Examples\n```beamtalk\n#banana > #apple         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
+        "doc": "Test if the receiver sorts after another symbol.\n\n## Examples\n```beamtalk\n#banana > #apple         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213,\n`cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": "<=",
         "signature": "<= other",
-        "doc": "Test if the receiver sorts before or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple <= #apple         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
+        "doc": "Test if the receiver sorts before or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple <= #apple         // => true\n```\nunchecked(other): ordering has its own right-operand error (BT-5213,\n`cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": ">=",
         "signature": ">= other",
-        "doc": "Test if the receiver sorts after or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple >= #banana        // => false\n```\nunchecked(other): ordering has its own right-operand error (BT-5213, `cannot order a Symbol against X`) naming the user's selector."
+        "doc": "Test if the receiver sorts after or equal to another symbol.\n\n## Examples\n```beamtalk\n#apple >= #banana        // => false\n```\nunchecked(other): ordering has its own right-operand error (BT-5213,\n`cannot order a Symbol against X`) naming the user's selector."
       },
       {
         "selector": "displayString",
@@ -8745,7 +8745,7 @@
       {
         "selector": "classesNamed:",
         "signature": "classesNamed: names",
-        "doc": "Resolve class names to the classes still registered, dropping any name\nthat is no longer registered.\n\nTurns an xref miss partition's `#fallback_classes` into a walk scope from\nthe registry snapshot (no message to any class process), in place of\nfiltering `allClasses` by `cls name`, which sent `name` to every class.\n\n## Examples\n```beamtalk\nSystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)\n```",
+        "doc": "Resolve class names to the classes still registered, dropping any name\nthat is no longer registered. Order follows `names`.\n\nA loop over `Beamtalk classNamed:`. A class still inside `init/1` answers\n`nil` once the call to its process times out (5 s, paid per such name)\nand is dropped, like an unknown name.\n\n## Examples\n```beamtalk\nSystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)\n```",
         "class_side": true
       },
       {
@@ -8823,7 +8823,7 @@
       {
         "selector": "implementorsOf:",
         "signature": "implementorsOf: aSelector",
-        "doc": "Return all classes that locally define the given selector.\n\nSearches both instance-side and class-side definitions:\ninstance-side hits appear as class objects (e.g. `Integer`),\nclass-side hits appear as metaclass objects (e.g. `Counter class`).\nA class that defines the selector on both sides appears twice — once\nas the class and once as the metaclass.\n\nDoes NOT walk inherited methods — only classes with their own\ndefinition of the selector are returned.\n\nMatches Pharo's `SystemNavigation >> #allImplementorsOf:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe implementors are read from the runtime-maintained xref methods table\n(`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload — one `methods` row per `{class, side,\nselector}` definition. This is a sub-millisecond ETS read in place of the\nformer `includesSelector:` probe over every class in the scope.\n\nRows whose class is no longer loaded are dropped by the runtime. The rows\ncome from `beamtalk_xref:implementorsOf/1`.\n\nRaises an error if the argument is not a Symbol.\n\n## Examples\n```beamtalk\nSystemNavigation implementorsOf: #asString    // => #(Integer, Float, String, ...)\nSystemNavigation implementorsOf: #new         // => #(..., Counter class, ...)\nSystemNavigation implementorsOf: #nonExistent // => #()\n```",
+        "doc": "Return all classes that locally define the given selector.\n\nSearches both instance-side and class-side definitions:\ninstance-side hits appear as class objects (e.g. `Integer`),\nclass-side hits appear as metaclass objects (e.g. `Counter class`).\nA class that defines the selector on both sides appears twice — once\nas the class and once as the metaclass.\n\nDoes NOT walk inherited methods — only classes with their own\ndefinition of the selector are returned.\n\nMatches Pharo's `SystemNavigation >> #allImplementorsOf:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe implementors are read from the runtime-maintained xref methods table\n(`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload — one `methods` row per `{class, side,\nselector}` definition. This is a sub-millisecond ETS read in place of the\nformer `includesSelector:` probe over every class in the scope.\n\nA class's rows are purged when it is removed, and the runtime drops rows of\na stale generation. The rows come from `beamtalk_xref:implementorsOf/1`.\n\nRaises an error if the argument is not a Symbol.\n\n## Examples\n```beamtalk\nSystemNavigation implementorsOf: #asString    // => #(Integer, Float, String, ...)\nSystemNavigation implementorsOf: #new         // => #(..., Counter class, ...)\nSystemNavigation implementorsOf: #nonExistent // => #()\n```",
         "class_side": true
       },
       {
@@ -8841,7 +8841,7 @@
       {
         "selector": "sendersOf:",
         "signature": "sendersOf: aSelector",
-        "doc": "Return a collection of call sites that send the given selector.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the send (the class object\n  for an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the method that contains the send\n- `#line` — the 1-based line number within the method source where\n  the send appears\n\nA method that sends `aSelector` multiple times produces one record per\noccurrence. Matches Pharo's `SystemNavigation >> #allSendersOf:`.\n\n## Maintained index (ADR 0087, BT-2299)\n\nThe class-body call sites are read from the runtime-maintained xref index\n(`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload. This is a sub-millisecond ETS read in place of\nthe former per-call walk over every method source — see\n`docs/development/benchmarks.md`.\n\nRows whose owning class is no longer loaded are dropped silently (stale),\nincluding a class removed after the rows were read (BT-4111).\n\nRaises an error if the argument is not a Symbol. Returns an empty\ncollection if no senders are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation sendersOf: #asString  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)\nSystemNavigation sendersOf: #neverCalledXyzzy  // => #()\n```",
+        "doc": "Return a collection of call sites that send the given selector.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the send (the class object\n  for an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the method that contains the send\n- `#line` — the 1-based line number within the method source where\n  the send appears\n\nA method that sends `aSelector` multiple times produces one record per\noccurrence. Matches Pharo's `SystemNavigation >> #allSendersOf:`.\n\n## Maintained index (ADR 0087, BT-2299)\n\nThe class-body call sites are read from the runtime-maintained xref index\n(`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload. This is a sub-millisecond ETS read in place of\nthe former per-call walk over every method source — see\n`docs/development/benchmarks.md`.\n\nA class's rows are purged when it is removed; an owner that no longer\nresolves is dropped on the Beamtalk side, including a class removed after\nthe rows were read (BT-4111).\n\nRaises an error if the argument is not a Symbol. Returns an empty\ncollection if no senders are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation sendersOf: #asString  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)\nSystemNavigation sendersOf: #neverCalledXyzzy  // => #()\n```",
         "class_side": true
       },
       {
@@ -8865,7 +8865,7 @@
       {
         "selector": "announcementsSentBy:",
         "signature": "announcementsSentBy: aClass",
-        "doc": "Return the distinct `Announcement` subclasses that `aClass` statically\nemits — the publisher-side dual of `AnnouncementNavigation` (ADR 0093 §7,\nBT-2475).\n\nWhere `AnnouncementNavigation` answers \"who *listens* for which events\"\nfrom the live runtime ETS subscription table, this answers \"which event\nclasses does `aClass` *publish*\" by mining the `announce:` /\n`announceAndWait:` / `announceAndWait:timeout:` call sites out of\n`aClass`'s own method bodies (instance side + class side). The result is the distinct set of resolved\nannouncement classes, sorted by name for a stable snapshot; `#()` when\n`aClass` emits nothing statically resolvable.\n\n## Advisory, not a complete contract\n\nThis is a *static* analysis of a dynamic language: it reports an emission\nonly when the event argument resolves to a concrete `Announcement`\nsubclass at the call site — a constructor call on a bare class reference\n(`announce: (PriceChanged newPrice: 42)` or `announce: PriceChanged new`).\nA `Dynamic`-typed or indirect argument (`announce: someVar`,\n`perform:`-style dispatch) is **unresolvable by construction** and is\nsilently skipped — it is a documented limitation, never an error. Treat\nthe result as advisory discoverability, not a sound or exhaustive emission\ncontract.\n\nRaises a typed error if `aClass` is a Symbol/String rather than a class\nobject (argument-validation parity with `referencesTo:`).\n\n## Examples\n```beamtalk\nSystemNavigation announcementsSentBy: PriceTracker  // => #(PriceChanged, ...)\nSystemNavigation announcementsSentBy: SilentClass    // => #()\n```",
+        "doc": "Return the distinct `Announcement` subclasses that `aClass` statically\nemits — the publisher-side dual of `AnnouncementNavigation` (ADR 0093 §7,\nBT-2475).\n\nWhere `AnnouncementNavigation` answers \"who *listens* for which events\" from the live runtime\nETS subscription table, this answers \"which event classes does `aClass` *publish*\" by mining\nthe `announce:` / `announceAndWait:` / `announceAndWait:timeout:` call sites out of `aClass`'s\nown method bodies (instance side + class side). The result is the distinct set of resolved\nannouncement classes, sorted by name for a stable snapshot; `#()` when `aClass` emits nothing\nstatically resolvable.\n\n## Advisory, not a complete contract\n\nThis is a *static* analysis of a dynamic language: it reports an emission\nonly when the event argument resolves to a concrete `Announcement`\nsubclass at the call site — a constructor call on a bare class reference\n(`announce: (PriceChanged newPrice: 42)` or `announce: PriceChanged new`).\nA `Dynamic`-typed or indirect argument (`announce: someVar`,\n`perform:`-style dispatch) is **unresolvable by construction** and is\nsilently skipped — it is a documented limitation, never an error. Treat\nthe result as advisory discoverability, not a sound or exhaustive emission\ncontract.\n\nRaises a typed error if `aClass` is a Symbol/String rather than a class\nobject (argument-validation parity with `referencesTo:`).\n\n## Examples\n```beamtalk\nSystemNavigation announcementsSentBy: PriceTracker  // => #(PriceChanged, ...)\nSystemNavigation announcementsSentBy: SilentClass    // => #()\n```",
         "class_side": true
       },
       {
@@ -8877,7 +8877,7 @@
       {
         "selector": "collectAnnounceSitesIn:into:",
         "signature": "collectAnnounceSitesIn: aScope into: result",
-        "doc": "Append announcement emission sites found in any method of `aScope` (a class\nor metaclass) to `result`. Returns the (possibly extended) result list.\n\nInternal helper for `announcementSitesSentBy:`. Iterates `aScope methods`,\nfetches each method's source via `>>`, and asks the compiler for the\n`announce:` sites in it (with their resolved argument classes). Mirrors\n`walkMethodsOf:into:do:`; the `>>` send is guarded with `respondsTo:`\nso a scope for which `>>` is not yet supported (e.g. metaclass-shaped\nregistry entries) is silently skipped, and a `nil` source (a primitive\nregistered without source text) contributes nothing.",
+        "doc": "Append announcement emission sites found in any method of `aScope` (a class\nor metaclass) to `result`. Returns the (possibly extended) result list.\n\nInternal helper for `announcementSitesSentBy:`. Iterates `aScope methods`,\nfetches each method's source via `>>`, and asks the compiler for the\n`announce:` sites in it (with their resolved argument classes). Mirrors\n`walkMethodsOf:do:into:`; the `>>` send is guarded with `respondsTo:`\nso a scope for which `>>` is not yet supported (e.g. metaclass-shaped\nregistry entries) is silently skipped, and a `nil` source (a primitive\nregistered without source text) contributes nothing.",
         "class_side": true
       },
       {
@@ -8895,7 +8895,7 @@
       {
         "selector": "referencesTo:",
         "signature": "referencesTo: aClass",
-        "doc": "Return a collection of references to the given class.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the reference (the class\n  object for an instance-side hit, the metaclass object for a\n  class-side hit)\n- `#selector` — the selector of the method that contains the reference\n- `#line` — the 1-based line number within the method source where\n  the reference appears\n\nA method that mentions `aClass` multiple times produces one record per\noccurrence. Class names that appear in type annotations (parameter,\nreturn, or generic parameters such as `List(Counter)`) are also matched.\nMatches Pharo's `SystemNavigation >> #allReferencesTo:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe class-body reference sites are read from the runtime-maintained xref\nindex (`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload (the same `references` channel that feeds the\nmethods / senders tables). This is a sub-millisecond ETS read in place of\nthe former per-call walk over every method source — same envelope as\n`sendersOf:`, see `docs/development/benchmarks.md`.\n\nRows whose owning class is no longer loaded are dropped silently (stale).\n\nArgument must be a class object (a `Behaviour`). Passing a Symbol or\nString — the most common mistake, since `sendersOf:` takes a Symbol —\nraises a typed error pointing the caller at the right argument shape.\nReturns an empty collection if no references are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation referencesTo: Integer  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)\nSystemNavigation referencesTo: NeverUsedClass  // => #()\n```",
+        "doc": "Return a collection of references to the given class.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the reference (the class\n  object for an instance-side hit, the metaclass object for a\n  class-side hit)\n- `#selector` — the selector of the method that contains the reference\n- `#line` — the 1-based line number within the method source where\n  the reference appears\n\nA method that mentions `aClass` multiple times produces one record per\noccurrence. Class names that appear in type annotations (parameter,\nreturn, or generic parameters such as `List(Counter)`) are also matched.\nMatches Pharo's `SystemNavigation >> #allReferencesTo:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe class-body reference sites are read from the runtime-maintained xref\nindex (`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload (the same `references` channel that feeds the\nmethods / senders tables). This is a sub-millisecond ETS read in place of\nthe former per-call walk over every method source — same envelope as\n`sendersOf:`, see `docs/development/benchmarks.md`.\n\nA class's rows are purged when it is removed; an owner that no longer\nresolves is dropped on the Beamtalk side.\n\nArgument must be a class object (a `Behaviour`). Passing a Symbol or\nString — the most common mistake, since `sendersOf:` takes a Symbol —\nraises a typed error pointing the caller at the right argument shape.\nReturns an empty collection if no references are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation referencesTo: Integer  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)\nSystemNavigation referencesTo: NeverUsedClass  // => #()\n```",
         "class_side": true
       },
       {
@@ -8919,7 +8919,7 @@
       {
         "selector": "collectFieldAccessesFor:in:readers:into:",
         "signature": "collectFieldAccessesFor: aSym in: aScope readers: wantReaders into: result",
-        "doc": "Append field access records found in any method of `aScope`\n(a class or metaclass) to `result`. Returns the (possibly extended) list.\n\nInternal helper for `collectFieldAccessesOf:in:readers:`. Iterates\n`aScope methods`, fetches each method's source via `>>`, and asks the\ncompiler to find matching read or write line numbers. Guards the `>>`\nsend with `respondsTo:` so a scope for which `>>` is not yet supported\n(e.g. metaclass-shaped registry entries) is silently skipped rather than\naborting the whole walk — mirrors `walkMethodsOf:into:do:`.",
+        "doc": "Append field access records found in any method of `aScope`\n(a class or metaclass) to `result`. Returns the (possibly extended) list.\n\nInternal helper for `collectFieldAccessesOf:in:readers:`. Iterates\n`aScope methods`, fetches each method's source via `>>`, and asks the\ncompiler to find matching read or write line numbers. Guards the `>>`\nsend with `respondsTo:` so a scope for which `>>` is not yet supported\n(e.g. metaclass-shaped registry entries) is silently skipped rather than\naborting the whole walk — mirrors `walkMethodsOf:do:into:`.",
         "class_side": true
       },
       {
@@ -8931,7 +8931,7 @@
       {
         "selector": "ffiSitesFor:",
         "signature": "ffiSitesFor: aSpec",
-        "doc": "Return a collection of the Erlang FFI call sites that invoke the named\nErlang function across the loaded class registry.\n\n`aSpec` is a String naming the target function in `\"module:function\"` form\n(e.g. `\"lists:reverse\"`), optionally arity-qualified as\n`\"module:function/arity\"` (e.g. `\"lists:reverse/1\"`). When an arity is\ngiven, only call sites with exactly that argument count match; without it,\nthe function matches at any arity. A spec that does not match the\n`module:function[/arity]` shape raises a typed error (kind `#user_error`).\n\nAn FFI call site is a send routed through the `Erlang` bridge —\n`(Erlang lists) reverse: xs` or `Erlang lists reverse: xs`. There is no\ndedicated AST node for these; the compiler recognises the\n`Erlang <module> <function>` send shape, recovers the module/function/arity\nthe same way codegen lowers the call, and matches them against the spec.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the call (the class object for\n  an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the method that contains the call\n- `#line` — the 1-based line number within the method source where the\n  call appears\n\nA method that calls the function multiple times produces one record per\noccurrence, except that identical calls on the *same line* collapse into one\n(the index stores a site once, as `sendersOf:` does). Iterates the navigation scope (`allClasses`) and walks both\ninstance-side and class-side method dictionaries (BT-2195), so stdlib and\nuser classes are covered on both. Returns an empty collection if no call\nsites are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn\"\n  // => #(#{#class => Actor class, #line => 13, #selector => #spawn})\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn/1\"   // arity-qualified\nSystemNavigation ffiSitesFor: \"lists:noSuchFunctionXyzzy\"  // => #()\n```",
+        "doc": "Return a collection of the Erlang FFI call sites that invoke the named\nErlang function across the loaded class registry.\n\n`aSpec` is a String naming the target function in `\"module:function\"` form\n(e.g. `\"lists:reverse\"`), optionally arity-qualified as\n`\"module:function/arity\"` (e.g. `\"lists:reverse/1\"`). When an arity is\ngiven, only call sites with exactly that argument count match; without it,\nthe function matches at any arity. A spec that does not match the\n`module:function[/arity]` shape raises a typed error (kind `#user_error`).\n\nAn FFI call site is a send routed through the `Erlang` bridge —\n`(Erlang lists) reverse: xs` or `Erlang lists reverse: xs`. There is no\ndedicated AST node for these; the compiler recognises the\n`Erlang <module> <function>` send shape, recovers the module/function/arity\nthe same way codegen lowers the call, and matches them against the spec.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the call (the class object for\n  an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the method that contains the call\n- `#line` — the 1-based line number within the method source where the\n  call appears\n\nA method that calls the function multiple times produces one record per occurrence, except\nthat identical calls on the *same line* collapse into one (the index stores a site once, as\n`sendersOf:` does). Iterates the navigation scope (`allClasses`) and walks both instance-side\nand class-side method dictionaries (BT-2195), so stdlib and user classes are covered on both.\nReturns an empty collection if no call sites are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn\"\n  // => #(#{#class => Actor class, #line => 13, #selector => #spawn})\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn/1\"   // arity-qualified\nSystemNavigation ffiSitesFor: \"lists:noSuchFunctionXyzzy\"  // => #()\n```",
         "class_side": true
       },
       {
@@ -8973,7 +8973,7 @@
       {
         "selector": "selectorsMatching:",
         "signature": "selectorsMatching: aPattern",
-        "doc": "Return a sorted, deduplicated list of selectors whose name contains\n`aPattern` (case-insensitive substring match).\n\nPowers omni-bar / Cmd-T \"find any selector\" surfaces in an IDE. Collects\ninstance-side and class-side selectors, then filters by lowercase\nsubstring match.\n\nMatching uses `selectorString lowercase includesSubstring: aPattern\nlowercase`, mirroring Pharo's `SystemNavigation >>\n#allSelectorsContaining:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe class-body selectors are read from the runtime-maintained xref methods\ntable (`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload — one `methods` row per `{class, side,\nselector}` definition. This is a sub-millisecond ETS read in place of the\nformer `methods` / `class methods` probe over every class in the scope.\n\nRows whose class is no longer loaded are dropped by the runtime. The rows\ncome from `beamtalk_xref:definedSelectors/0`.\n\nRaises an error if the argument is not a String, or if the pattern is\nempty (an empty pattern would match every selector and is almost\ncertainly a programming error).\n\nReturns `#()` when no selectors match.\n\n## Examples\n```beamtalk\nSystemNavigation selectorsMatching: \"append\"\n  // => #(#appendBinary:contents:, ...)\nSystemNavigation selectorsMatching: \"AppEnd\"\n  // => #(#appendBinary:contents:, ...)   (case-insensitive)\nSystemNavigation selectorsMatching: \"noSelectorContainsThisXyzzy\"\n  // => #()\n```",
+        "doc": "Return a sorted, deduplicated list of selectors whose name contains\n`aPattern` (case-insensitive substring match).\n\nPowers omni-bar / Cmd-T \"find any selector\" surfaces in an IDE. Collects\ninstance-side and class-side selectors, then filters by lowercase\nsubstring match.\n\nMatching uses `selectorString lowercase includesSubstring: aPattern\nlowercase`, mirroring Pharo's `SystemNavigation >>\n#allSelectorsContaining:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe class-body selectors are read from the runtime-maintained xref methods\ntable (`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload — one `methods` row per `{class, side,\nselector}` definition. This is a sub-millisecond ETS read in place of the\nformer `methods` / `class methods` probe over every class in the scope.\n\nA class's rows are purged when it is removed, and the runtime drops rows of\na stale generation. A class that crashed and awaits a restart still\ncontributes its selectors: the class still exists. The rows come from\n`beamtalk_xref:definedSelectors/0`.\n\nRaises an error if the argument is not a String, or if the pattern is\nempty (an empty pattern would match every selector and is almost\ncertainly a programming error).\n\nReturns `#()` when no selectors match.\n\n## Examples\n```beamtalk\nSystemNavigation selectorsMatching: \"append\"\n  // => #(#appendBinary:contents:, ...)\nSystemNavigation selectorsMatching: \"AppEnd\"\n  // => #(#appendBinary:contents:, ...)   (case-insensitive)\nSystemNavigation selectorsMatching: \"noSelectorContainsThisXyzzy\"\n  // => #()\n```",
         "class_side": true
       }
     ],

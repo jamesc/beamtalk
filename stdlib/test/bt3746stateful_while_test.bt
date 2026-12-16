@@ -14,14 +14,12 @@
 
 TestCase subclass: Bt3746StatefulWhileTest
 
-  testValueTypeStatefulCondition =>
-    self assert: Bt3746StatefulWhileValue new run equals: #[3, 2]
+  testValueTypeStatefulCondition => self assert: Bt3746StatefulWhileValue new run equals: #[3, 2]
 
   testValueTypeStatefulConditionEmptyBody =>
     self assert: Bt3746StatefulWhileValue new runEmptyBody equals: 3
 
-  testActorStatefulCondition =>
-    self assert: Bt3746StatefulWhileActor spawn run equals: #[3, 2]
+  testActorStatefulCondition => self assert: Bt3746StatefulWhileActor spawn run equals: #[3, 2]
 
   testActorStatefulConditionEmptyBody =>
     self assert: Bt3746StatefulWhileActor spawn runEmptyBody equals: 3

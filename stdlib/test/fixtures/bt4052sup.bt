@@ -9,7 +9,5 @@ Supervisor subclass: Bt4052Sup
   strategy -> #oneForOne | #oneForAll | #restForOne => #oneForOne
 
   childSpecs -> List =>
-    spec := Bt4052TerminatingServer supervisionSpec withArgs: #{
-      #tableName => #bt4052Terminate
-    }
+    spec := Bt4052TerminatingServer supervisionSpec withArgs: #{#tableName => #bt4052Terminate}
     #(spec)

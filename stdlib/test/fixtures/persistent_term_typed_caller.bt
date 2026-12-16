@@ -7,8 +7,6 @@
 
 Object subclass: PersistentTermTypedCaller
 
-  class tables -> Tuple =>
-    PersistentTerm at: #ptTestTyped ifAbsentPut: [{1, 2, 3}]
+  class tables -> Tuple => PersistentTerm at: #ptTestTyped ifAbsentPut: [{1, 2, 3}]
 
-  class count -> Integer =>
-    PersistentTerm at: #ptTestTypedCount ifAbsentPut: [7]
+  class count -> Integer => PersistentTerm at: #ptTestTypedCount ifAbsentPut: [7]

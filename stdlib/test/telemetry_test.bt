@@ -27,15 +27,11 @@ TestCase subclass: TelemetryTest
   /// the last event-name element (#start / #stop / #exception).
   recordSpan: prefix =>
     t := self.table
-    names := #(#start, #stop, #exception) collect: [:suffix |
-      prefix add: suffix
-    ]
+    names := #(#start, #stop, #exception) collect: [:suffix | prefix add: suffix]
     (Telemetry
       attach: #telemetryTest
       toAll: names
-      do: [:event :measurements :metadata |
-        t at: event last put: #(measurements, metadata)
-      ]) unwrap
+      do: [:event :measurements :metadata | t at: event last put: #(measurements, metadata)]) unwrap
 
   // === execute:measurements:metadata: ===
   testErlangHandlerReceivesExactNameAndMaps =>
@@ -64,10 +60,7 @@ TestCase subclass: TelemetryTest
       do: [:event :measurements :metadata |
         t at: #got put: #(event, measurements, metadata)
       ]) unwrap
-    Telemetry
-      execute: #(#bt4025, #bt)
-      measurements: #{#n => 1}
-      metadata: #{#who => "me"}
+    Telemetry execute: #(#bt4025, #bt) measurements: #{#n => 1} metadata: #{#who => "me"}
     got := t at: #got
     self assert: (got at: 1) equals: #(#bt4025, #bt)
     self assert: (got at: 2) equals: #{#n => 1}
@@ -75,21 +68,13 @@ TestCase subclass: TelemetryTest
 
   testExecuteWithNoHandlerAnswersNil =>
     self
-      assert: (Telemetry
-        execute: #(#bt4025, #nobody)
-        measurements: #{}
-        metadata: #{})
+      assert: (Telemetry execute: #(#bt4025, #nobody) measurements: #{} metadata: #{})
       equals: nil
 
   // === span:metadata:do: ===
   testSpanAnswersBlockValueAndEmitsStartStop =>
     self recordSpan: #(#bt4025, #span)
-    self
-      assert: (Telemetry
-        span: #(#bt4025, #span)
-        metadata: #{#job => 1}
-        do: [6 * 7])
-      equals: 42
+    self assert: (Telemetry span: #(#bt4025, #span) metadata: #{#job => 1} do: [6 * 7]) equals: 42
     start := self.table at: #start
     stop := self.table at: #stop
     self assert: ((start at: 1) includesKey: #monotonic_time)
@@ -97,18 +82,17 @@ TestCase subclass: TelemetryTest
     self assert: ((stop at: 1) at: #duration) >= 0
     self assert: ((stop at: 2) at: #job) equals: 1
     // start and stop share one span context
-    self assert: ((stop at: 2) at: #telemetry_span_context) equals: ((start at: 2) at: #telemetry_span_context)
+    self
+      assert: ((stop at: 2) at: #telemetry_span_context)
+      equals: ((start at: 2) at: #telemetry_span_context)
     self assert: (self.table at: #exception) equals: nil
 
   testErlangHandlerSeesSpanEvents =>
     collector := TelemetryEventCollector spawn
-    ref := Erlang telemetry_test attach_event_handlers: collector pid with: #(#(#bt4025, #espan, #start), #(#bt4025, #espan, #stop))
-    self
-      assert: (Telemetry
-        span: #(#bt4025, #espan)
-        metadata: #{}
-        do: [#done])
-      equals: #done
+    ref := Erlang telemetry_test
+      attach_event_handlers: collector pid
+      with: #(#(#bt4025, #espan, #start), #(#bt4025, #espan, #stop))
+    self assert: (Telemetry span: #(#bt4025, #espan) metadata: #{} do: [#done]) equals: #done
     names := collector received collect: [:m | m at: 1]
     self assert: names equals: #(#(#bt4025, #espan, #start), #(#bt4025, #espan, #stop))
     Erlang telemetry detach: ref
@@ -117,11 +101,10 @@ TestCase subclass: TelemetryTest
   testSpanRaiseEmitsExceptionAndReraisesUnchanged =>
     self recordSpan: #(#bt4025, #boom)
     text := [
-      Telemetry
-        span: #(#bt4025, #boom)
-        metadata: #{#job => 2}
-        do: [Error signal: "span boom"]
-    ] on: Error do: [:e | e message]
+      Telemetry span: #(#bt4025, #boom) metadata: #{#job => 2} do: [Error signal: "span boom"]
+    ]
+      on: Error
+      do: [:e | e message]
     self assert: text equals: "span boom"
     exception := self.table at: #exception
     self assert: ((exception at: 1) at: #duration) >= 0
@@ -132,33 +115,16 @@ TestCase subclass: TelemetryTest
 
   testSpanReraisesOriginalErrorKind =>
     self
-      should: [
-        Telemetry
-          span: #(#bt4025, #empty)
-          metadata: #{}
-          do: [#() first]
-      ]
+      should: [Telemetry span: #(#bt4025, #empty) metadata: #{} do: [#() first]]
       raise: #empty_collection
 
   // BT-4055: `span:` goes through `native_call`; `beamtalk_telemetry` opts
   // out of its ok/error → Result coercion, so the block's value is unchanged.
   testSpanAnswersOkSymbolUnchanged =>
-    self
-      assert: (Telemetry
-        span: #(#bt4055, #ok)
-        metadata: #{}
-        do: [#ok])
-      equals: #ok
+    self assert: (Telemetry span: #(#bt4055, #ok) metadata: #{} do: [#ok]) equals: #ok
 
   testSpanKeepsDivideByZeroKind =>
-    self
-      should: [
-        Telemetry
-          span: #(#bt4055, #div)
-          metadata: #{}
-          do: [1 / 0]
-      ]
-      raise: #badarith
+    self should: [Telemetry span: #(#bt4055, #div) metadata: #{} do: [1 / 0]] raise: #badarith
 
   testNonLocalReturnFromSpanEmitsStopNotException =>
     self recordSpan: #(#bt4025, #nlr)
@@ -175,23 +141,14 @@ TestCase subclass: TelemetryTest
     collector stop
 
   returnFromSpan =>
-    Telemetry
-      span: #(#bt4025, #nlr)
-      metadata: #{}
-      do: [^99]
+    Telemetry span: #(#bt4025, #nlr) metadata: #{} do: [^99]
     0
 
   // === attach / detach ===
   testDuplicateAttachIsHandlerExists =>
-    first := Telemetry
-      attach: #telemetryTest
-      to: #(#bt4025, #dup)
-      do: [:e :m :md | nil]
+    first := Telemetry attach: #telemetryTest to: #(#bt4025, #dup) do: [:e :m :md | nil]
     self assert: first isOk
-    second := Telemetry
-      attach: #telemetryTest
-      to: #(#bt4025, #dup)
-      do: [:e :m :md | nil]
+    second := Telemetry attach: #telemetryTest to: #(#bt4025, #dup) do: [:e :m :md | nil]
     self assert: second isError
     self assert: second error kind equals: #handler_exists
 
@@ -204,10 +161,7 @@ TestCase subclass: TelemetryTest
     self assert: (Telemetry detach: "telemetry-test-string") equals: nil
 
   testDetachIsIdempotent =>
-    (Telemetry
-      attach: #telemetryTest
-      to: #(#bt4025, #det)
-      do: [:e :m :md | nil]) unwrap
+    (Telemetry attach: #telemetryTest to: #(#bt4025, #det) do: [:e :m :md | nil]) unwrap
     self assert: (Telemetry detach: #telemetryTest) equals: nil
     self assert: (Telemetry detach: #telemetryTest) equals: nil
     self assert: (Telemetry detach: #neverAttached) equals: nil
@@ -215,10 +169,7 @@ TestCase subclass: TelemetryTest
   // === hasHandlers: (BT-4480) ===
   testHasHandlersFollowsAttachAndDetach =>
     self assert: (Telemetry hasHandlers: #(#bt4480, #req)) equals: false
-    (Telemetry
-      attach: #telemetryTest
-      to: #(#bt4480, #req, #stop)
-      do: [:e :m :md | nil]) unwrap
+    (Telemetry attach: #telemetryTest to: #(#bt4480, #req, #stop) do: [:e :m :md | nil]) unwrap
     self assert: (Telemetry hasHandlers: #(#bt4480, #req)) equals: true
     self assert: (Telemetry hasHandlers: #(#bt4480, #req, #stop)) equals: true
     self assert: (Telemetry hasHandlers: #(#bt4480, #other)) equals: false
@@ -227,7 +178,9 @@ TestCase subclass: TelemetryTest
 
   testHasHandlersSeesErlangHandlers =>
     collector := TelemetryEventCollector spawn
-    ref := Erlang telemetry_test attach_event_handlers: collector pid with: #(#(#bt4480, #erl, #start))
+    ref := Erlang telemetry_test
+      attach_event_handlers: collector pid
+      with: #(#(#bt4480, #erl, #start))
     self assert: (Telemetry hasHandlers: #(#bt4480, #erl)) equals: true
     Erlang telemetry detach: ref
     self assert: (Telemetry hasHandlers: #(#bt4480, #erl)) equals: false
@@ -245,9 +198,7 @@ TestCase subclass: TelemetryTest
     self should: [Telemetry detach: 42] raise: #type_error
 
   testDetachRuntimeHandlerIsRefused =>
-    self should: [
-      Telemetry detach: #beamtalk_trace_store_lifecycle_stop
-    ] raise: #reserved_name
+    self should: [Telemetry detach: #beamtalk_trace_store_lifecycle_stop] raise: #reserved_name
 
   testAttachRuntimeHandlerIdIsRefused =>
     self
@@ -266,10 +217,7 @@ TestCase subclass: TelemetryTest
       to: #(#bt4025, #off)
       do: [:e :m :md | t at: #ran put: true]) unwrap
     Telemetry detach: #telemetryTest
-    Telemetry
-      execute: #(#bt4025, #off)
-      measurements: #{}
-      metadata: #{}
+    Telemetry execute: #(#bt4025, #off) measurements: #{} metadata: #{}
     self assert: (t at: #ran) equals: nil
 
   testRaisingHandlerIsDetachedAndEmitterUnaffected =>
@@ -281,110 +229,48 @@ TestCase subclass: TelemetryTest
         t at: #calls increment: 1
         Error signal: "handler boom"
       ]) unwrap
-    self
-      assert: (Telemetry
-        execute: #(#bt4025, #bad)
-        measurements: #{}
-        metadata: #{})
-      equals: nil
-    self
-      assert: (Telemetry
-        execute: #(#bt4025, #bad)
-        measurements: #{}
-        metadata: #{})
-      equals: nil
+    self assert: (Telemetry execute: #(#bt4025, #bad) measurements: #{} metadata: #{}) equals: nil
+    self assert: (Telemetry execute: #(#bt4025, #bad) measurements: #{} metadata: #{}) equals: nil
     // telemetry detached it after the first raise
     self assert: (t at: #calls) equals: 1
     // ...so the id is free again
-    self
-      assert: (Telemetry
-        attach: #telemetryTest
-        to: #(#bt4025, #bad)
-        do: [:e :m :md | nil]) isOk
+    self assert: (Telemetry attach: #telemetryTest to: #(#bt4025, #bad) do: [:e :m :md | nil]) isOk
 
   // === Argument errors ===
   testEmptyEventNameIsTypeError =>
-    self
-      should: [
-        Telemetry
-          execute: #()
-          measurements: #{}
-          metadata: #{}
-      ]
-      raise: #type_error
+    self should: [Telemetry execute: #() measurements: #{} metadata: #{}] raise: #type_error
 
   testNonSymbolEventNameIsTypeError =>
     // The type checker flags the String element (BT-4385); this test checks
     // the runtime rejection too.
     @expect type
     self
-      should: [
-        Telemetry
-          execute: #(#ok, "no")
-          measurements: #{}
-          metadata: #{}
-      ]
+      should: [Telemetry execute: #(#ok, "no") measurements: #{} metadata: #{}]
       raise: #type_error
 
   testNonListEventNameIsTypeError =>
     @expect type
-    self
-      should: [
-        Telemetry
-          execute: #a
-          measurements: #{}
-          metadata: #{}
-      ]
-      raise: #type_error
+    self should: [Telemetry execute: #a measurements: #{} metadata: #{}] raise: #type_error
 
   testNonSymbolMeasurementKeyIsTypeError =>
     self
-      should: [
-        Telemetry
-          execute: #(#bt4025, #m)
-          measurements: #{"count" => 1}
-          metadata: #{}
-      ]
+      should: [Telemetry execute: #(#bt4025, #m) measurements: #{"count" => 1} metadata: #{}]
       raise: #type_error
 
   testNonDictionaryMetadataIsTypeError =>
     @expect type
     self
-      should: [
-        Telemetry
-          execute: #(#bt4025, #m)
-          measurements: #{}
-          metadata: 3
-      ]
+      should: [Telemetry execute: #(#bt4025, #m) measurements: #{} metadata: 3]
       raise: #type_error
 
   testSpanBadPrefixIsTypeError =>
-    self
-      should: [
-        Telemetry
-          span: #()
-          metadata: #{}
-          do: [1]
-      ]
-      raise: #type_error
+    self should: [Telemetry span: #() metadata: #{} do: [1]] raise: #type_error
 
   testAttachBadHandlerIdIsTypeError =>
     @expect type
-    self
-      should: [
-        Telemetry
-          attach: 42
-          to: #(#bt4025, #x)
-          do: [:e :m :md | nil]
-      ]
-      raise: #type_error
+    self should: [Telemetry attach: 42 to: #(#bt4025, #x) do: [:e :m :md | nil]] raise: #type_error
 
   testAttachToAllEmptyIsTypeError =>
     self
-      should: [
-        Telemetry
-          attach: #telemetryTest
-          toAll: #()
-          do: [:e :m :md | nil]
-      ]
+      should: [Telemetry attach: #telemetryTest toAll: #() do: [:e :m :md | nil]]
       raise: #type_error

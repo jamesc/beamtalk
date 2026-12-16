@@ -8,13 +8,10 @@ TestCase subclass: AtomicCounterTest
 
   setUp =>
     // Defensively clean up any leftover table from a crashed previous run
-    [
-      (AtomicCounter named: #atomicCounterBUnitTest) delete
-    ] on: Error do: [:e | nil]
+    [(AtomicCounter named: #atomicCounterBUnitTest) delete] on: Error do: [:e | nil]
     self withCounter: (AtomicCounter new: #atomicCounterBUnitTest)
 
-  tearDown =>
-    self.counter isNil ifFalse: [[self.counter delete] on: Error do: [:e | nil]]
+  tearDown => self.counter isNil ifFalse: [[self.counter delete] on: Error do: [:e | nil]]
 
   testStartsAtZero => self assert: self.counter value equals: 0
 
@@ -56,9 +53,7 @@ TestCase subclass: AtomicCounterTest
     self assert: other value equals: 1
 
   testNewAlreadyExistsRaisesError =>
-    self should: [
-      AtomicCounter new: #atomicCounterBUnitTest
-    ] raise: #already_exists
+    self should: [AtomicCounter new: #atomicCounterBUnitTest] raise: #already_exists
 
   testNamedNotFoundRaisesError =>
     self should: [AtomicCounter named: #noSuchCounterXyz] raise: #not_found

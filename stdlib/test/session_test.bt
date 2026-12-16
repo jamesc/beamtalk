@@ -12,18 +12,14 @@
 TestCase subclass: SessionTest
 
   // ===== Factory class methods present =====
-  testIncludesClassSelectorCurrent =>
-    self assert: (Session class includesSelector: #current)
+  testIncludesClassSelectorCurrent => self assert: (Session class includesSelector: #current)
 
-  testIncludesClassSelectorWithId =>
-    self assert: (Session class includesSelector: #withId:)
+  testIncludesClassSelectorWithId => self assert: (Session class includesSelector: #withId:)
 
   // ===== Instance methods present =====
-  testIncludesSelectorBindings =>
-    self assert: (Session includesSelector: #bindings)
+  testIncludesSelectorBindings => self assert: (Session includesSelector: #bindings)
 
-  testIncludesSelectorResolve =>
-    self assert: (Session includesSelector: #resolve:)
+  testIncludesSelectorResolve => self assert: (Session includesSelector: #resolve:)
 
   testIncludesSelectorClear => self assert: (Session includesSelector: #clear)
 

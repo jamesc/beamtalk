@@ -262,15 +262,20 @@ fn multi_statement_block_always_breaks() {
 
 #[test]
 fn long_block_breaks() {
-    // Construct a block whose content exceeds 80 columns
+    // A block whose body cannot fit on the send's line breaks: body on the
+    // next line with 2-space indent, `]` on its own line, and the lone block
+    // argument still hugs the receiver.
     let long_name = "aVeryLongVariableNameThatDefinitelyExceedsTheLineWidthLimitWhenInsideABlock";
-    let source = format!("x ifTrue: [{long_name}]");
+    let source = format!("x ifTrue: [{long_name} foo: {long_name} bar: 1]");
     let module = parse_source(&source);
     let out = unparse_module(&module);
-    // Should break: body on next line with 2-space indent, ] on its own line
     assert!(
-        out.contains(&format!("[\n  {long_name}\n]")),
-        "expected broken block in: {out:?}"
+        out.starts_with("x ifTrue: [\n  "),
+        "expected the lone block argument to hug the receiver: {out:?}"
+    );
+    assert!(
+        out.ends_with("\n]"),
+        "expected `]` on its own line: {out:?}"
     );
 }
 

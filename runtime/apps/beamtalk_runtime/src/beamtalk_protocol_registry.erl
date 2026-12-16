@@ -963,8 +963,8 @@ create_protocol_class(Name, Info) ->
         %% by the shared Erlang module `beamtalk_protocol_object` — they have no
         %% analysable Beamtalk body, so codegen never bakes a method_xref for
         %% them. Without this the protocol class (e.g. Printable) is absent from
-        %% beamtalk_xref and every navigation query source-scans it via the
-        %% miss-policy fallback. Record both as `unindexed_runtime_fun` rows
+        %% beamtalk_xref and navigation queries do not see its methods. Record
+        %% both as `unindexed_runtime_fun` rows
         %% (the genuine sourceless category, mirroring beamtalk_bootstrap's stub
         %% classes) so the class is indexed. `beamtalk_object_class:init/1`
         %% forwards this list to beamtalk_xref before start/2 yields.

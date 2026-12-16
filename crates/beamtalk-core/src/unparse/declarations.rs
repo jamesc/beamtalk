@@ -4,7 +4,7 @@
 //! Declaration unparsing: classes, methods, protocols, type aliases, native declarations and `@expect` categories.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::{Layout, layout, render};
+use super::layout::render;
 use super::{
     ClassDefinition, Document, ExpectCategory, Identifier, KeywordPart, Literal,
     LiteralCommentScope, MethodDefinition, Module, NativeDeclaration, PipelineScope,
@@ -13,9 +13,8 @@ use super::{
     leading_ends_with_orphaned_doc_comment, leaf, line, nest, nil, unparse_comment,
     unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
     unparse_expression_statement, unparse_literal, unparse_literal_at,
-    unparse_method_display_signature_doc, unparse_method_signature_doc_with,
-    unparse_selector_and_params, unparse_type_annotation, unparse_type_annotation_wrapping,
-    value_with_separator,
+    unparse_method_signature_doc_with, unparse_selector_and_params_with, unparse_type_annotation,
+    unparse_type_annotation_wrapping, value_with_separator,
 };
 
 /// One of the four top-level declaration kinds that can appear in a
@@ -206,11 +205,7 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let param_doc = if let Some(ref bound) = p.bound {
-                    docvec![leaf::ident(&p.name.name), " :: ", leaf::ident(&bound.name)]
-                } else {
-                    leaf::ident(&p.name.name)
-                };
+                let param_doc = leaf::ident(&p.name.name);
                 if i == 0 {
                     param_doc
                 } else {
@@ -307,9 +302,9 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
     // doc-comment lines inside the declaration are also indented at column 2,
     // matching the `line()` inside nest() pattern used for instance methods.
     for (i, state) in class.state.iter().enumerate() {
-        // `next` (BT-6310) keeps one blank line between groups of
-        // declarations; several blank lines collapse to one.
-        if i > 0 && layout() == Layout::Next && state.comments.leading_blank_line {
+        // One blank line between groups of declarations is kept (BT-6310);
+        // several blank lines collapse to one.
+        if i > 0 && state.comments.leading_blank_line {
             docs.push(line());
         }
         docs.push(nest(2, docvec![line(), unparse_state_declaration(state)]));
@@ -635,21 +630,25 @@ fn unparse_protocol_method_signature(
         docs.extend(unparse_doc_comment(doc, 2));
     }
 
-    // Optional prefix (e.g. `class `) appears on the signature line, after doc comments
-    if let Some(p) = prefix {
-        docs.push(Document::Str(p));
-    }
-
-    // Selector and parameters (shared with method signatures via
-    // `unparse_selector_and_params`, rather than an independent copy of the
-    // same keyword/parameter interleaving loop).
-    docs.push(unparse_selector_and_params(&sig.selector, &sig.parameters));
-
-    // Return type
-    if let Some(ref ret) = sig.return_type {
-        docs.push(Document::Str(" -> "));
-        docs.push(unparse_type_annotation(ret));
-    }
+    // The signature itself (BT-6372): like a method header, the keyword parts
+    // are separated by a break and the later ones are indented one level, so a
+    // signature that does not fit puts each part on its own line with the
+    // return type after the last. The optional prefix (e.g. `class `) appears
+    // on the signature line, after doc comments, and counts toward the width.
+    let prefix_doc = prefix.map_or_else(nil, Document::Str);
+    let selector_and_params =
+        unparse_selector_and_params_with(&sig.selector, &sig.parameters, &break_("", " "));
+    let return_type = sig
+        .return_type
+        .as_ref()
+        .map_or_else(nil, |ret| docvec![" -> ", unparse_type_annotation(ret)]);
+    docs.push(group(docvec![
+        prefix_doc,
+        nest(
+            METHOD_HEADER_CONTINUATION_INDENT,
+            docvec![selector_and_params, return_type]
+        )
+    ]));
 
     concat(docs)
 }
@@ -749,17 +748,14 @@ pub(super) fn unparse_method_definition_inner(
         docs.push(line());
     }
 
-    // Optional prefix (e.g. "class ") then method signature. Under `next`
-    // the signature and the body form one group (BT-6288): when the whole
+    // Optional prefix (e.g. "class ") then method signature. The signature
+    // and the body form one group (BT-6288): when the whole
     // method does not fit on a line, the header is measured alone, so it
     // stays on one line when it fits and the body moves to the next line,
     // and wraps one keyword per line when it does not.
     let mut header_and_body: Vec<Document<'static>> = Vec::new();
     header_and_body.push(prefix);
-    header_and_body.push(match layout() {
-        Layout::Current => unparse_method_signature(method),
-        Layout::Next => group(unparse_method_signature(method)),
-    });
+    header_and_body.push(group(unparse_method_signature(method)));
 
     // Body — single expression with no leading comments goes on the same line;
     // multi-expression bodies (or expressions with leading comments) go on new lines.
@@ -788,13 +784,9 @@ pub(super) fn unparse_method_definition_inner(
             if body_str.contains('\n') {
                 header_and_body.push(nest(2, docvec![line(), body, trail_doc]));
             } else {
-                let inline_body = nest(2, docvec![break_("", " "), body, trail_doc]);
-                // `next`: the break belongs to the method's own group, so
-                // the header is measured on its own (see above).
-                header_and_body.push(match layout() {
-                    Layout::Current => group(inline_body),
-                    Layout::Next => inline_body,
-                });
+                // The break belongs to the method's own group, so the header
+                // is measured on its own (see above).
+                header_and_body.push(nest(2, docvec![break_("", " "), body, trail_doc]));
             }
         }
         stmts => {
@@ -824,13 +816,15 @@ pub(super) fn unparse_method_definition_inner(
     }
 
     let header_and_body = concat(header_and_body);
-    docs.push(match layout() {
-        Layout::Current => header_and_body,
-        Layout::Next => group(header_and_body),
-    });
+    docs.push(group(header_and_body));
 
     concat(docs)
 }
+
+/// Indent of a wrapped method header's or protocol signature's later keyword
+/// parts, relative to the header's first line (BT-6374): one level deeper
+/// than the body, so the header and the body read as separate.
+const METHOD_HEADER_CONTINUATION_INDENT: isize = 4;
 
 /// Builds the method signature (selector + parameters + return type + arrow).
 ///
@@ -850,17 +844,14 @@ fn unparse_method_signature(method: &MethodDefinition) -> Document<'static> {
         nil()
     };
 
-    // `next` (BT-6288): the keyword parts are separated by a break, and the
-    // later parts are indented one level under the method, so a header that
-    // does not fit puts each part on its own line, `=>` ending the last. The
+    // BT-6288: the keyword parts are separated by a break, and the later
+    // parts are indented one level under the method, so a header that does
+    // not fit puts each part on its own line, `=>` ending the last. The
     // enclosing group (see `unparse_method_definition_inner`) decides.
-    let signature = match layout() {
-        Layout::Current => unparse_method_display_signature_doc(method),
-        Layout::Next => nest(
-            2,
-            unparse_method_signature_doc_with(method, &break_("", " ")),
-        ),
-    };
+    let signature = nest(
+        METHOD_HEADER_CONTINUATION_INDENT,
+        unparse_method_signature_doc_with(method, &break_("", " ")),
+    );
 
     docvec![
         internal,
