@@ -68,7 +68,7 @@ const SPECS_MODULE_PREFIX: &str = "beamtalk-specs-module:";
 /// - Concrete type names (e.g., `"Integer"`, `"List"`) produce `Known` types
 ///   with `Extracted` provenance.
 /// - `"Dynamic"` produces `InferredType::Dynamic(DynamicReason::DynamicSpec)`
-///   — not `ExplicitDynamic`; see `resolve_declared_type_inner`'s `Extracted`
+///   — not `ExplicitDynamic`; see `Resolver::resolve`'s `Extracted`
 ///   arm for why the two `Dynamic` reasons must stay distinct here.
 /// - Union types (e.g., `"Integer | String"`) are split and produce `Union` types.
 /// - Parametric types (e.g., `"List(Integer)"`, `"Tuple(Symbol, Integer)"`,
