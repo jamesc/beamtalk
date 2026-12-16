@@ -272,9 +272,15 @@ jobs:
             build: just dist
           - target: macos-x86_64
             runner: macos-15-intel
-            # The Intel runner is the slowest: the v0.5.0 release build took ~29 min
-            # and the smoke test was cut off at 30. The nightly gives the same job 65.
-            timeout: 65
+            # The Intel runner is the slowest, and a release build always misses the
+            # Rust cache (a tag's cache is not shared with nightly's, which keys on its
+            # own job id). Cold, the dry run of BT-6343 took 61 min with the smoke test
+            # rebuilding everything (build 51 + smoke 10) and v0.7.0/v0.8.0 took 43/39;
+            # the smoke test no longer rebuilds (BT-6353), so the cold worst case is the
+            # ~51 min build + ~3 min toolchain + ~2 min smoke + the cache save (~2 min).
+            # 80 is that plus ~20 min margin (the same runner's nightly legs varied
+            # 24-54 min).
+            timeout: 80
             cache_arch: 'x86_64-'
             build: just install dist
           - target: macos-arm64
@@ -313,8 +319,13 @@ jobs:
       - name: Build distribution
         run: ${{ matrix.build }}
 
+      # `--no-deps`: `test-install` lists build-release, build-stdlib and build-corpus as
+      # dependencies, so a plain `just test-install` ran the whole build a second time
+      # after the step above (5.5 + 2.8 min of cargo and a stdlib build on the cold macOS
+      # Intel run, BT-6353). The step above already built exactly those; this installs
+      # that build into a temp prefix and runs every smoke check on it.
       - name: Smoke test
-        run: just test-install
+        run: just --no-deps test-install
 
       - name: Package tarball
         id: package
