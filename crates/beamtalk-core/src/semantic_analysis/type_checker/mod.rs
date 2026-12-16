@@ -574,6 +574,11 @@ pub struct TypeChecker {
     /// result along (`ifTrue:ifFalse:`, `value`), so the typed-class warning
     /// fires only at a send recorded here — the one that owns the selector.
     pub(super) unresolved_selector_sends: std::collections::HashSet<Span>,
+    /// BT-6350: spans of the argument expressions whose type arguments
+    /// `check_known_arg` has compared with the parameter's. The receiver-side
+    /// variance pass (`check_variance_for_send`) skips those, so an argument is
+    /// reported once whatever each pass spells.
+    pub(super) judged_type_arg_spans: std::collections::HashSet<Span>,
     pub(super) diagnostics: Vec<Diagnostic>,
     pub(super) type_map: TypeMap,
     pub(super) method_return_types: HashMap<MethodReturnKey, InferredType>,
@@ -748,6 +753,7 @@ impl TypeChecker {
             speculating: false,
             block_param_pushdown: HashMap::new(),
             unresolved_selector_sends: std::collections::HashSet::new(),
+            judged_type_arg_spans: std::collections::HashSet::new(),
         }
     }
 
@@ -783,6 +789,7 @@ impl TypeChecker {
             speculating: false,
             block_param_pushdown: HashMap::new(),
             unresolved_selector_sends: std::collections::HashSet::new(),
+            judged_type_arg_spans: std::collections::HashSet::new(),
         }
     }
 

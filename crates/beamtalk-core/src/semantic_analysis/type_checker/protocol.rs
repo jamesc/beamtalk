@@ -773,6 +773,12 @@ impl TypeChecker {
                                     let hint = format!(
                                         "Type arguments are not compatible: expected {expected_display}, got {arg_display}"
                                     );
+                                    // The argument check (`check_known_arg`) compares
+                                    // a bare argument's type arguments too (BT-6350):
+                                    // it judged this argument, whatever it reported.
+                                    if self.judged_type_arg_spans.contains(&arg.span()) {
+                                        continue;
+                                    }
                                     self.diagnostics.push(
                                         Diagnostic::warning(message, arg.span())
                                             .with_category(DiagnosticCategory::Type)
