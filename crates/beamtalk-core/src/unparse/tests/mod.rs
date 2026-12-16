@@ -38,6 +38,7 @@ mod rule_concat_fill;
 mod rule_fill_collections;
 mod rule_joined_body;
 mod rule_keyword_together;
+mod rule_keyword_firstline;
 mod rule_match_arm;
 mod rule_one_statement_block;
 mod rule_paren_close;
