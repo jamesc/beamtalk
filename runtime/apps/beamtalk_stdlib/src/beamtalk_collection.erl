@@ -70,13 +70,15 @@ listWithAll(Elements) ->
     require_collection('withAll:', list, Elements).
 
 -doc """
-`List class>>new:`: as `listWithAll/1`, but the error names `new:`, the selector
+`List class>>new:`: always answers a List (BT-6382). A List is answered as is; an
+`Array`, `Interval`, `Set` or any other collection is converted with `to_list/1`
+(what `asList` answers). The error for a non-collection names `new:`, the selector
 the user called. A separate function, not a forward to `withAll:`, so `new:`
 keeps the plain FFI-forward shape that lets it run in the caller.
 """.
 -spec listNew(term()) -> term().
 listNew(Elements) ->
-    require_collection('new:', elements, Elements).
+    to_list(require_collection('new:', elements, Elements)).
 
 -doc """
 Fold a block over the collection with an accumulator.

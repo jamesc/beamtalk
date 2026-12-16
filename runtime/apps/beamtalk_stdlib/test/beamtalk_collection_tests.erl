@@ -406,6 +406,11 @@ list_with_all_answers_a_list_as_is_test() ->
     ?assertEqual([1, 2], beamtalk_collection:listWithAll([1, 2])),
     ?assertEqual([1, 2], beamtalk_collection:listNew([1, 2])).
 
+%% BT-6382: `new:` answers a List for every collection kind.
+list_new_converts_any_collection_to_a_list_test() ->
+    ?assertEqual([1, 2], beamtalk_collection:listNew([1, 2])),
+    ?assertEqual([1, 2, 3], beamtalk_collection:listNew(beamtalk_primitive:send(1, 'to:', [3]))).
+
 list_factories_reject_a_non_collection_naming_the_selector_test_() ->
     [
         {atom_to_list(Selector), fun() ->

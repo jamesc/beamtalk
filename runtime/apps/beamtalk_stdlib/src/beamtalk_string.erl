@@ -164,14 +164,18 @@ not forward a bare binary through `beamtalk_text:unwrap_or_raise/4`, so a `Binar
 bare `function_clause`.
 """.
 -spec raise_not_string(atom(), term()) -> no_return().
-raise_not_string(Selector, X) when is_binary(X) ->
+raise_not_string(Selector, X) ->
+    raise_not_string('String', Selector, X).
+
+-spec raise_not_string(atom(), atom(), term()) -> no_return().
+raise_not_string(Class, Selector, X) when is_binary(X) ->
     beamtalk_error:raise_type_error(
-        'String',
+        Class,
         Selector,
         <<"Expected a String; bare binaries are Binary; convert with asString">>
     );
-raise_not_string(Selector, _) ->
-    beamtalk_error:raise_type_error('String', Selector, ?NOT_STRING_HINT).
+raise_not_string(Class, Selector, _) ->
+    beamtalk_error:raise_type_error(Class, Selector, ?NOT_STRING_HINT).
 
 -doc """
 Unwrap one join element to raw bytes (BT-4170).
@@ -183,10 +187,14 @@ block answering bytes fails here with an actionable error instead of
 smuggling unchecked bytes into a `String`.
 """.
 -spec join_element(term(), atom()) -> binary().
-join_element({beamtalk_string, Bin}, _Selector) when is_binary(Bin) ->
-    Bin;
 join_element(E, Selector) ->
-    raise_not_string(Selector, E).
+    join_element('String', E, Selector).
+
+-spec join_element(atom(), term(), atom()) -> binary().
+join_element(_Class, {beamtalk_string, Bin}, _Selector) when is_binary(Bin) ->
+    Bin;
+join_element(Class, E, Selector) ->
+    raise_not_string(Class, Selector, E).
 
 -doc """
 ASCII-only lowercase: only `A`-`Z` fold; every other byte passes through.
@@ -449,7 +457,11 @@ UTF-8 into the result. Use `asString` on such elements first.
 """.
 -spec join([t() | binary()]) -> t().
 join(List) when is_list(List) ->
-    join(List, 'withAll:');
+    %% One wording for both `withAll:` failures: a bad argument and a bad element
+    %% both name `String class`, the receiver of the call (BT-6382).
+    beamtalk_primitive:string_from_binary(
+        iolist_to_binary([join_element('String class', E, 'withAll:') || E <- List])
+    );
 join({beamtalk_string, _}) ->
     raise_withall_not_a_list();
 join(Bin) when is_binary(Bin) ->
