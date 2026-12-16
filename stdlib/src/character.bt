@@ -32,6 +32,7 @@ sealed typed Integer subclass: Character
   /// $A =:= $A                  // => true
   /// $A =:= $B                  // => false
   /// ```
+  @expect type // BT-6377: parameter Character narrows Number
   =:= other :: Character -> Boolean => @primitive
 
   /// Test strict inequality with another character.
@@ -41,6 +42,7 @@ sealed typed Integer subclass: Character
   /// $A =/= $B                  // => true
   /// $A =/= $A                  // => false
   /// ```
+  @expect type // BT-6377: parameter Character narrows Number
   =/= other :: Character -> Boolean => @primitive
 
   /// Test inequality with another character.
@@ -50,6 +52,7 @@ sealed typed Integer subclass: Character
   /// $A /= $B                 // => true
   /// $A /= $A                 // => false
   /// ```
+  @expect type // BT-6377: parameter Character narrows Number
   /= other :: Character -> Boolean => @primitive
 
   /// Test if the receiver sorts before another character.
@@ -58,6 +61,7 @@ sealed typed Integer subclass: Character
   /// ```beamtalk
   /// $A < $B                  // => true
   /// ```
+  @expect type // BT-6377: parameter Character narrows Number
   < other :: Character -> Boolean => @primitive
 
   /// Test if the receiver sorts after another character.
@@ -66,6 +70,7 @@ sealed typed Integer subclass: Character
   /// ```beamtalk
   /// $B > $A                  // => true
   /// ```
+  @expect type // BT-6377: parameter Character narrows Number
   > other :: Character -> Boolean => @primitive
 
   /// Test if the receiver sorts before or equal to another character.
@@ -74,6 +79,7 @@ sealed typed Integer subclass: Character
   /// ```beamtalk
   /// $A <= $A                 // => true
   /// ```
+  @expect type // BT-6377: parameter Character narrows Number
   <= other :: Character -> Boolean => @primitive
 
   /// Test if the receiver sorts after or equal to another character.
@@ -82,6 +88,7 @@ sealed typed Integer subclass: Character
   /// ```beamtalk
   /// $A >= $A                 // => true
   /// ```
+  @expect type // BT-6377: parameter Character narrows Number
   >= other :: Character -> Boolean => @primitive
 
   // === Converting ===

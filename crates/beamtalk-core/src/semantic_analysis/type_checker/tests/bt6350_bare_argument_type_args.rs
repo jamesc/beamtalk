@@ -130,3 +130,48 @@ fn a_protocol_type_argument_is_judged_structurally() {
     );
     assert_eq!(msgs, Vec::<String>::new());
 }
+
+const OPT: &str = "type Opt = #a | #b\n";
+
+/// D13 is an argument rule: a `Symbol` type-argument slot fits a symbol-literal
+/// slot only at a call, instance side or class side.
+#[test]
+fn a_symbol_slot_fits_a_symbol_literal_slot_for_an_argument() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  \
+           take: xs :: List(Opt) -> Integer => 1\n  \
+           run: ys :: List(Symbol) -> Integer => self take: ys\n  \
+           class takeC: xs :: List(Opt) -> Integer => 1\n  \
+           class runC: ys :: List(Symbol) -> Integer => self takeC: ys\n"
+    ));
+    assert_eq!(msgs, Vec::<String>::new());
+}
+
+/// A declared return stays strict: `List(Symbol)` is not a `List(Opt)`.
+#[test]
+fn a_symbol_slot_does_not_fit_a_symbol_literal_slot_for_a_return() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  ret: syms :: List(Symbol) -> List(Opt) => syms\n"
+    ));
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(
+        msgs[0].contains("List(#a | #b)") || msgs[0].contains("List(Opt)"),
+        "got: {msgs:#?}"
+    );
+}
+
+/// A shape slot is unchanged: `#{#k => Symbol}` is not a `#{#k => #a}`.
+#[test]
+fn a_shape_slot_is_unchanged() {
+    let msgs = type_messages(
+        "Value subclass: P\n  \
+           shape: s :: #{#k => Symbol} -> Integer =>\n    \
+             t :: #{#k => #a} := s\n    \
+             t size\n",
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("not assignable") || m.contains("Type mismatch")),
+        "got: {msgs:#?}"
+    );
+}

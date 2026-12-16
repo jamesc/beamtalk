@@ -28,4 +28,5 @@ Value subclass: Fraction
   /// Value equality by cross-multiplication, independent of representation.
   ///
   /// Overrides `Object>>equals:`, which defaults to `=:=`.
+  @expect type // BT-6377: parameter Fraction narrows Object
   equals: other :: Fraction -> Boolean => (self.numer * other denom) =:= (other numer * self.denom)

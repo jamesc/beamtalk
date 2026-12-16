@@ -16,7 +16,7 @@ use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
     Judge, Mode, assignable, assignable_in, class_only, classify_union_arg_assignable,
-    resolve_declared_boundary,
+    resolve_declared_boundary, widen_symbol_literal_slots,
 };
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
@@ -1079,7 +1079,9 @@ impl TypeChecker {
             hierarchy,
             self.protocol_registry.as_deref().filter(|_| has_type_args),
         );
-        let instance_compat = assignable_in(&judged, expected, &judge, Mode::Lenient);
+        // D13: a `Symbol` type argument fits a symbol-literal one at a call.
+        let expected_args_widened = widen_symbol_literal_slots(expected);
+        let instance_compat = assignable_in(&judged, &expected_args_widened, &judge, Mode::Lenient);
         // Spans judged while a loop head speculates are discarded with its
         // diagnostics; the real pass records them again.
         if !self.speculating
@@ -1112,7 +1114,12 @@ impl TypeChecker {
             let expected_display = expected_display.clone();
             // A mismatch only in the type arguments points at the argument
             // itself, where the receiver-side variance pass puts it.
-            let span = if assignable_in(&class_only(arg_ty), expected, &judge, Mode::Lenient) {
+            let span = if assignable_in(
+                &class_only(arg_ty),
+                &expected_args_widened,
+                &judge,
+                Mode::Lenient,
+            ) {
                 site.arg_exprs
                     .and_then(|exprs| exprs.get(i))
                     .map_or(span, Expression::span)

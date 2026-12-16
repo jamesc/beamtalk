@@ -38,6 +38,7 @@ sealed typed Collection(E) subclass: Array(E)
   /// ```beamtalk
   /// Array new: #(1, 2, 3)            // => #[1, 2, 3]
   /// ```
+  @expect type // BT-6377: parameter List(E) narrows Object
   class new: elements :: List(E) -> Array(E) => self withAll: elements
 
   // === Accessing ===
