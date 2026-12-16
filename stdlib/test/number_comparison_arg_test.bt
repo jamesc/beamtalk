@@ -238,9 +238,7 @@ TestCase subclass: NumberComparisonArgTest
 
   testEqualityStaysTotal =>
     self deny: 3 == nil
-    @expect type
     self deny: 3 =:= #sym
-    @expect type
     self assert: 3 /= nil
     self deny: (self money: 3) == 3
 

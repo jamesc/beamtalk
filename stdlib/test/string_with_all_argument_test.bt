@@ -14,7 +14,9 @@ TestCase subclass: StringWithAllArgumentTest
   testABinaryIsRejected =>
     // The argument comes through a block parameter, so the call is not type-checked statically.
     kindOf := [:build :arg | [build value: arg] on: Error do: [:e | e kind]]
-    self assert: (kindOf value: [:x | String withAll: x] value: (Binary withAll: #(104, 105))) equals: #type_error
+    self
+      assert: (kindOf value: [:x | String withAll: x] value: (Binary withAll: #(104, 105)))
+      equals: #type_error
 
   testANonListIsRejected =>
     kindOf := [:build :arg | [build value: arg] on: Error do: [:e | e kind]]

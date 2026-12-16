@@ -59,7 +59,9 @@ sealed typed Integer subclass: Character
   /// ```beamtalk
   /// $A < $B                  // => true
   /// ```
-  < other :: Number -> Boolean => @primitive
+  /// unchecked(other): as Integer's, a user numeric type is reached through the ADR 0116
+  /// reflected hook, so `Number` is not narrowed to a primitive number.
+  < other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver sorts after another character.
   ///
@@ -67,7 +69,9 @@ sealed typed Integer subclass: Character
   /// ```beamtalk
   /// $B > $A                  // => true
   /// ```
-  > other :: Number -> Boolean => @primitive
+  /// unchecked(other): as Integer's, a user numeric type is reached through the ADR 0116
+  /// reflected hook, so `Number` is not narrowed to a primitive number.
+  > other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver sorts before or equal to another character.
   ///
@@ -75,7 +79,9 @@ sealed typed Integer subclass: Character
   /// ```beamtalk
   /// $A <= $A                 // => true
   /// ```
-  <= other :: Number -> Boolean => @primitive
+  /// unchecked(other): as Integer's, a user numeric type is reached through the ADR 0116
+  /// reflected hook, so `Number` is not narrowed to a primitive number.
+  <= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver sorts after or equal to another character.
   ///
@@ -83,7 +89,9 @@ sealed typed Integer subclass: Character
   /// ```beamtalk
   /// $A >= $A                 // => true
   /// ```
-  >= other :: Number -> Boolean => @primitive
+  /// unchecked(other): as Integer's, a user numeric type is reached through the ADR 0116
+  /// reflected hook, so `Number` is not narrowed to a primitive number.
+  >= other :: Number -> Boolean @unchecked(other) => @primitive
 
   // === Converting ===
 

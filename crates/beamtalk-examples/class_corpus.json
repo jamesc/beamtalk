@@ -1894,37 +1894,37 @@
       {
         "selector": "=:=",
         "signature": "=:= other",
-        "doc": "Test strict equality with another character.\n\n## Examples\n```beamtalk\n$A =:= $A                  // => true\n$A =:= $B                  // => false\n```"
+        "doc": "Test strict equality with another object. A character is its code point, so `$A =:= 65`\nis true; any object of another kind answers false.\n\n## Examples\n```beamtalk\n$A =:= $A                  // => true\n$A =:= $B                  // => false\n```"
       },
       {
         "selector": "=/=",
         "signature": "=/= other",
-        "doc": "Test strict inequality with another character.\n\n## Examples\n```beamtalk\n$A =/= $B                  // => true\n$A =/= $A                  // => false\n```"
+        "doc": "Test strict inequality with another object (true for one of another kind).\n\n## Examples\n```beamtalk\n$A =/= $B                  // => true\n$A =/= $A                  // => false\n```"
       },
       {
         "selector": "/=",
         "signature": "/= other",
-        "doc": "Test inequality with another character.\n\n## Examples\n```beamtalk\n$A /= $B                 // => true\n$A /= $A                 // => false\n```"
+        "doc": "Test inequality with another object (true for one of another kind).\n\n## Examples\n```beamtalk\n$A /= $B                 // => true\n$A /= $A                 // => false\n```"
       },
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Test if the receiver sorts before another character.\n\n## Examples\n```beamtalk\n$A < $B                  // => true\n```"
+        "doc": "Test if the receiver sorts before another character.\n\n## Examples\n```beamtalk\n$A < $B                  // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">",
         "signature": "> other",
-        "doc": "Test if the receiver sorts after another character.\n\n## Examples\n```beamtalk\n$B > $A                  // => true\n```"
+        "doc": "Test if the receiver sorts after another character.\n\n## Examples\n```beamtalk\n$B > $A                  // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "<=",
         "signature": "<= other",
-        "doc": "Test if the receiver sorts before or equal to another character.\n\n## Examples\n```beamtalk\n$A <= $A                 // => true\n```"
+        "doc": "Test if the receiver sorts before or equal to another character.\n\n## Examples\n```beamtalk\n$A <= $A                 // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": ">=",
         "signature": ">= other",
-        "doc": "Test if the receiver sorts after or equal to another character.\n\n## Examples\n```beamtalk\n$A >= $A                 // => true\n```"
+        "doc": "Test if the receiver sorts after or equal to another character.\n\n## Examples\n```beamtalk\n$A >= $A                 // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
       },
       {
         "selector": "asInteger",
@@ -5155,7 +5155,7 @@
       {
         "selector": "new:",
         "signature": "new: elements",
-        "doc": "Create a List from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n```\nunchecked(elements): as `withAll:`, the declared `List(E)` is narrower than the contract.\n`beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`,\nso the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the\ncaller (BT-4640).",
+        "doc": "Create a List from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n```\nunchecked(elements): the parameter is `Dynamic`, as wide as `Value class>>new:`'s `Object`\n(BT-6377: an override may widen a parameter, not narrow it). `beamtalk_collection:listNew/1`\nmakes the list check itself rather than forwarding to `withAll:`, so the error names `new:`.\nIt stays a plain FFI forward, the shape that lets `new:` run in the caller (BT-4640).",
         "class_side": true
       }
     ],
@@ -7831,7 +7831,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: list",
-        "doc": "Create a String by joining a list of grapheme cluster strings.\n\nUseful for constructing a String from the result of `asList` or\n`select:` operations. Each element should be a grapheme string.\n\n## Examples\n```beamtalk\nString class withAll: #(\"h\", \"e\", \"l\", \"l\", \"o\")  // => \"hello\"\n```",
+        "doc": "Create a String by joining a list of grapheme cluster strings.\n\nUseful for constructing a String from the result of `asList` or\n`select:` operations. Each element should be a grapheme string.\n\n## Examples\n```beamtalk\nString class withAll: #(\"h\", \"e\", \"l\", \"l\", \"o\")  // => \"hello\"\n```\n\nThe parameter is `List | Binary`, as `Binary class>>withAll:` declares it (an override may\nwiden a parameter, not narrow it); only a list of Strings is joined, and a Binary raises\n`type_error` (BT-6377).",
         "class_side": true
       },
       {

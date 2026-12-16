@@ -448,8 +448,25 @@ BT-4170: every element must be a `String` — a raw binary element is
 UTF-8 into the result. Use `asString` on such elements first.
 """.
 -spec join([t() | binary()]) -> t().
-join(List) ->
-    join(List, 'withAll:').
+join(List) when is_list(List) ->
+    join(List, 'withAll:');
+join({beamtalk_string, _}) ->
+    raise_withall_not_a_list();
+join(Bin) when is_binary(Bin) ->
+    raise_withall_not_a_list();
+join(Other) ->
+    %% BT-6377: `String class>>withAll:` declares `List | Binary` (as
+    %% `Binary class>>withAll:` does), which draws no generated entry check, so
+    %% the argument error is raised here in the shape that check would use.
+    beamtalk_error:raise_arg_type('String', 'withAll:', 1, list, 'List | Binary', Other).
+
+-spec raise_withall_not_a_list() -> no_return().
+raise_withall_not_a_list() ->
+    beamtalk_error:raise_type_error(
+        'String',
+        'withAll:',
+        <<"Expected a List of Strings; a Binary is bytes, not text (use asString)">>
+    ).
 
 -doc """
 Join a list of `String`s, naming `Selector` in element errors (BT-4170).

@@ -911,6 +911,14 @@ split_on_bare_binary_receiver_tagged_sep_test() ->
 join_non_list_raises_type_error_test() ->
     ?assertBtError(type_error, 'String', 'withAll:', beamtalk_string:join(42)).
 
+%% BT-6377: `String class>>withAll:` declares `List | Binary`; a Binary (or a String)
+%% is bytes or one string, not a list of Strings, so it still raises.
+join_binary_raises_type_error_test() ->
+    ?assertBtError(type_error, 'String', 'withAll:', beamtalk_string:join(<<"abc">>)),
+    ?assertBtError(
+        type_error, 'String', 'withAll:', beamtalk_string:join({beamtalk_string, <<"abc">>})
+    ).
+
 join_element_non_string_raises_type_error_test() ->
     ?assertBtError(
         type_error,
