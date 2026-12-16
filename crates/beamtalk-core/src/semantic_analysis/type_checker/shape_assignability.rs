@@ -457,6 +457,9 @@ impl TypeChecker {
         if !class_slot_assignable(aname, ename, hierarchy) {
             return Err(ShapeMismatch::Incompatible);
         }
+        // A union slot of a typed `Dictionary` is left unjudged (BT-6355);
+        // any other generic still judges every slot.
+        let typed_dictionary = is_dictionary(ename);
         // Same arity on both sides: judge each argument (covariantly — the
         // shape's `dictionary_view` and immutable collections). A bare side is
         // gradual.
@@ -479,9 +482,10 @@ impl TypeChecker {
                     // The mismatch is about the *actual* block needing more
                     // than callers supply, so the detail would point the
                     // wrong way.
-                    Self::arg_assignable(e, a, hierarchy).map_err(|_| ShapeMismatch::Incompatible)
+                    Self::arg_assignable(e, a, hierarchy, false)
+                        .map_err(|_| ShapeMismatch::Incompatible)
                 } else {
-                    Self::arg_assignable(a, e, hierarchy)
+                    Self::arg_assignable(a, e, hierarchy, typed_dictionary)
                 }
             })
     }
@@ -492,6 +496,7 @@ impl TypeChecker {
         actual: &InferredType,
         expected: &InferredType,
         hierarchy: &ClassHierarchy,
+        skip_union_slot: bool,
     ) -> Result<(), ShapeMismatch> {
         if actual.contains_shape() || expected.contains_shape() {
             return Self::shape_assignable(actual, expected, hierarchy);
@@ -500,7 +505,7 @@ impl TypeChecker {
         // compared with a typed `Dictionary` (`Dictionary(Symbol, A | B)` is
         // usually inferred from a map literal): ADR 0147's rule, kept through
         // ADR 0161 (BT-6355).
-        if matches!(expected, InferredType::Union { .. }) {
+        if skip_union_slot && matches!(expected, InferredType::Union { .. }) {
             return Ok(());
         }
         if argument_slot_assignable(actual, expected, &Judge::new(hierarchy, None)) {

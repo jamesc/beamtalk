@@ -187,3 +187,17 @@ fn the_shape_union_slot_leniency_covers_a_declared_dictionary_parameter() {
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
     assert!(msgs[0].contains("plain:"), "got: {msgs:#?}");
 }
+
+/// The shape leniency stops at a typed `Dictionary`: a `Tuple` with a shape in
+/// one slot still judges its union slot (BT-6355 review).
+#[test]
+fn a_tuple_with_a_shape_slot_still_judges_its_union_slot() {
+    let msgs = type_messages(
+        "Value subclass: Probe\n  \
+           take: t :: Tuple(#{#a => Integer}, Integer | Nil) => t\n  \
+           bad: t :: Tuple(#{#a => Integer}, String) => self take: t\n  \
+           good: t :: Tuple(#{#a => Integer}, Integer) => self take: t\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("take:"), "got: {msgs:#?}");
+}
