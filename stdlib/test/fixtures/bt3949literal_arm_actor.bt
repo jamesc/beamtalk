@@ -78,7 +78,8 @@ Actor subclass: Bt3949LiteralArmActor
           "xs" => (#(1, 2) asList collect: [:s |
             self.hits := self.hits + s
             s
-          ])
+          ]
+          )
         }
       ]
       ifFalse: [#{"xs" => #()}]
@@ -90,7 +91,8 @@ Actor subclass: Bt3949LiteralArmActor
         (#(1, 2) asList collect: [:s |
           self.hits := self.hits + s
           s
-        ])
+        ]
+        )
       ];
       _ -> #[#()]
     ]

@@ -74,8 +74,11 @@ TestCase subclass: TypedComparisonReceiverTest
     self assert: twelve fieldGe
 
   testOtherFieldKinds =>
-    bad := TypedComparisonProbe
-      new: #{#ratio => self wrong, #label => self wrong, #either => self wrong}
+    bad := TypedComparisonProbe new: #{
+      #ratio => self wrong,
+      #label => self wrong,
+      #either => self wrong
+    }
     self should: [bad floatFieldGt] raise: #does_not_understand
     self should: [bad stringFieldLt] raise: #does_not_understand
     self should: [bad unionFieldGt] raise: #does_not_understand

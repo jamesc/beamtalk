@@ -34,12 +34,14 @@ typed Collection(E) subclass: Bag(E)
   class withAll: list :: List(E) -> Bag(E) @unchecked(list) =>
     list match: [
       collection :: Collection -> collection inject: Bag new into: [:bag :elem | bag add: elem];
-      other :: Object -> (self
-        rejectArgument: list
-        selector: #withAll:
-        position: 1
-        parameter: #list
-        expected: #Collection)
+      other :: Object ->
+        (self
+          rejectArgument: list
+          selector: #withAll:
+          position: 1
+          parameter: #list
+          expected: #Collection
+        )
     ]
 
   // === Accessing ===

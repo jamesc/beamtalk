@@ -19,127 +19,120 @@ TestCase subclass: ChangeLogTest
 
   // An active, durable, human method patch (Counter>>increment).
   activeEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 1,
-        #className => #Counter,
-        #selector => #increment,
-        #kind => #instance,
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #human,
-        #orphan => false,
-        #priorEpoch => false,
-        #active => true
-      }
+    ChangeEntry new: #{
+      #seq => 1,
+      #className => #Counter,
+      #selector => #increment,
+      #kind => #instance,
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #human,
+      #orphan => false,
+      #priorEpoch => false,
+      #active => true
+    }
 
   // A second active entry (Counter>>decrement, agent-authored).
   activeAgentEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 2,
-        #className => #Counter,
-        #selector => #decrement,
-        #kind => #instance,
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #agent,
-        #orphan => false,
-        #priorEpoch => false,
-        #active => true
-      }
+    ChangeEntry new: #{
+      #seq => 2,
+      #className => #Counter,
+      #selector => #decrement,
+      #kind => #instance,
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #agent,
+      #orphan => false,
+      #priorEpoch => false,
+      #active => true
+    }
 
   // An orphan entry from a prior epoch (excluded from the default view).
   orphanEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 0,
-        #className => #Widget,
-        #selector => #render,
-        #kind => #instance,
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #human,
-        #orphan => true,
-        #priorEpoch => true,
-        #active => false
-      }
+    ChangeEntry new: #{
+      #seq => 0,
+      #className => #Widget,
+      #selector => #render,
+      #kind => #instance,
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #human,
+      #orphan => true,
+      #priorEpoch => true,
+      #active => false
+    }
 
   // A new-class entry (no selector).
   newClassEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 3,
-        #className => #DoubleCounter,
-        #selector => nil,
-        #kind => #'new-class',
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #agent,
-        #orphan => false,
-        #priorEpoch => false,
-        #active => true
-      }
+    ChangeEntry new: #{
+      #seq => 3,
+      #className => #DoubleCounter,
+      #selector => nil,
+      #kind => #'new-class',
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #agent,
+      #orphan => false,
+      #priorEpoch => false,
+      #active => true
+    }
 
   // A rename-class entry (ADR 0114, BT-3269): Counter renamed to
   // Accumulator. No selector (a class identity change, not a method-level
   // edit, mirroring newClassEntry's shape); oldClass carries the pre-rename
   // name.
   renameClassEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 6,
-        #className => #Accumulator,
-        #selector => nil,
-        #kind => #'rename-class',
-        #oldClass => #Counter,
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #human,
-        #orphan => false,
-        #priorEpoch => false,
-        #active => true
-      }
+    ChangeEntry new: #{
+      #seq => 6,
+      #className => #Accumulator,
+      #selector => nil,
+      #kind => #'rename-class',
+      #oldClass => #Counter,
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #human,
+      #orphan => false,
+      #priorEpoch => false,
+      #active => true
+    }
 
   // A rename-method entry (ADR 0114, BT-3269): Counter>>increment was
   // renamed to Counter>>incrementBy — `selector` holds the new name and
   // `oldSelector` the pre-rename one.
   renameMethodEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 7,
-        #className => #Counter,
-        #selector => #incrementBy,
-        #kind => #'rename-method',
-        #side => #instance,
-        #oldSelector => #increment,
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #human,
-        #orphan => false,
-        #priorEpoch => false,
-        #active => true
-      }
+    ChangeEntry new: #{
+      #seq => 7,
+      #className => #Counter,
+      #selector => #incrementBy,
+      #kind => #'rename-method',
+      #side => #instance,
+      #oldSelector => #increment,
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #human,
+      #orphan => false,
+      #priorEpoch => false,
+      #active => true
+    }
 
   // A shadowed active entry: an older Counter>>increment superseded by a newer
   // patch (or revert — a revert is itself a patch, ADR 0082 "Undo"). Active but
   // excluded from the default pending view so the view collapses to one row per
   // method (BT-2574).
   shadowedEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 0,
-        #className => #Counter,
-        #selector => #increment,
-        #kind => #instance,
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #human,
-        #orphan => false,
-        #priorEpoch => false,
-        #active => true,
-        #shadowed => true
-      }
+    ChangeEntry new: #{
+      #seq => 0,
+      #className => #Counter,
+      #selector => #increment,
+      #kind => #instance,
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #human,
+      #orphan => false,
+      #priorEpoch => false,
+      #active => true,
+      #shadowed => true
+    }
 
   // A ChangeLog holding two active entries plus one orphan.
   mixedLog =>
@@ -153,37 +146,35 @@ TestCase subclass: ChangeLogTest
   // change. Active but excluded from the pending view ("disappear when clean",
   // BT-2575) — still reachable via select: for audit.
   cleanEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 4,
-        #className => #Counter,
-        #selector => #reset,
-        #kind => #instance,
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #human,
-        #orphan => false,
-        #priorEpoch => false,
-        #active => true,
-        #clean => true
-      }
+    ChangeEntry new: #{
+      #seq => 4,
+      #className => #Counter,
+      #selector => #reset,
+      #kind => #instance,
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #human,
+      #orphan => false,
+      #priorEpoch => false,
+      #active => true,
+      #clean => true
+    }
 
   // An active entry carrying a net-vs-disk diff (BT-2575).
   diffEntry =>
-    ChangeEntry
-      new: #{
-        #seq => 5,
-        #className => #Counter,
-        #selector => #increment,
-        #kind => #instance,
-        #intent => #durable,
-        #flushable => true,
-        #authorKind => #human,
-        #orphan => false,
-        #priorEpoch => false,
-        #active => true,
-        #diff => "- self.v + 1\n+ self.v + 2\n"
-      }
+    ChangeEntry new: #{
+      #seq => 5,
+      #className => #Counter,
+      #selector => #increment,
+      #kind => #instance,
+      #intent => #durable,
+      #flushable => true,
+      #authorKind => #human,
+      #orphan => false,
+      #priorEpoch => false,
+      #active => true,
+      #diff => "- self.v + 1\n+ self.v + 2\n"
+    }
 
   // A ChangeLog holding one dirty entry plus one clean (reverted-to-disk) entry.
   cleanLog => ChangeLog new: #{#entries => #(self cleanEntry, self activeEntry)}

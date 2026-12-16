@@ -57,9 +57,9 @@ TestCase subclass: SystemNavigationFieldsTest
     self assert: (SystemNavigation class includesSelector: #collectFieldAccessesOf:in:readers:)
     self
       assert: (SystemNavigation class includesSelector: #collectFieldAccessesFor:in:readers:into:)
-    self
-      assert: (SystemNavigation class
-        includesSelector: #appendFieldAccessesIn:field:owner:methodSelector:readers:into:)
+    self assert: (SystemNavigation class
+      includesSelector: #appendFieldAccessesIn:field:owner:methodSelector:readers:into:
+    )
 
   // --- argument type validation ---
   //

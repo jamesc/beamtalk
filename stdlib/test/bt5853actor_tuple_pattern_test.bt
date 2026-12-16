@@ -34,13 +34,15 @@ TestCase subclass: Bt5853ActorTuplePatternTest
       assert: ({1, 2, 3, 4} match: [
         {_, _, _, _} -> #tuple;
         _ -> #other
-      ])
+      ]
+      )
       equals: #tuple
     self
       assert: ({1, 2} match: [
         {_, _} -> #tuple;
         _ -> #other
-      ])
+      ]
+      )
       equals: #tuple
 
   testMatchArmWithWhenGuardRejectsActorReference =>

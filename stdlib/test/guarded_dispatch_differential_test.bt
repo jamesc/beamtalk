@@ -77,8 +77,12 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
 
   // A `{beamtalk_supervisor, Class, Module, Pid}` handle.
   supervisorHandle =>
-    Erlang erlang
-      list_to_tuple: #(#beamtalk_supervisor, #Supervisor, #'bt@stdlib@supervisor', Pid current)
+    Erlang erlang list_to_tuple: #(
+      #beamtalk_supervisor,
+      #Supervisor,
+      #'bt@stdlib@supervisor',
+      Pid current
+    )
 
   // A tuple built from `elements`, so a reserved head can be paired with a
   // size the runtime does not reserve it at.

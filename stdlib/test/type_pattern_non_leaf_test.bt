@@ -66,37 +66,43 @@ TestCase subclass: TypePatternNonLeafTest
       assert: (42 match: [
         s :: Bt4319Shape -> #shape;
         _ -> #no
-      ])
+      ]
+      )
       equals: #no
     self
       assert: (nil match: [
         s :: Bt4319Shape -> #shape;
         _ -> #no
-      ])
+      ]
+      )
       equals: #no
     self
       assert: ("str" match: [
         s :: Bt4319Shape -> #shape;
         _ -> #no
-      ])
+      ]
+      )
       equals: #no
     self
       assert: (#sym match: [
         s :: Bt4319Shape -> #shape;
         _ -> #no
-      ])
+      ]
+      )
       equals: #no
     self
       assert: (#{#a => 1} match: [
         s :: Bt4319Shape -> #shape;
         _ -> #no
-      ])
+      ]
+      )
       equals: #no
     self
       assert: (#(1, 2, 3) match: [
         s :: Bt4319Shape -> #shape;
         _ -> #no
-      ])
+      ]
+      )
       equals: #no
 
   testValueSubclassMatchesBaseAndBindingNarrows =>
@@ -105,7 +111,8 @@ TestCase subclass: TypePatternNonLeafTest
       assert: (c match: [
         s :: Bt4319Shape -> s area;
         _ -> -1
-      ])
+      ]
+      )
       equals: 3
 
   testValueBaseInstanceMatches =>
@@ -113,7 +120,8 @@ TestCase subclass: TypePatternNonLeafTest
       assert: (Bt4319Shape new match: [
         s :: Bt4319Shape -> s area;
         _ -> -1
-      ])
+      ]
+      )
       equals: 0
 
   testValueSiblingDoesNotMatchSubclassArm =>
@@ -121,7 +129,8 @@ TestCase subclass: TypePatternNonLeafTest
       assert: (Bt4319Shape new match: [
         c :: Bt4319Circle -> #circle;
         _ -> #other
-      ])
+      ]
+      )
       equals: #other
 
   testActorSubclassMatchesBase =>
@@ -130,7 +139,8 @@ TestCase subclass: TypePatternNonLeafTest
       assert: (dog match: [
         a :: Bt4319Animal -> #animal;
         _ -> #no
-      ])
+      ]
+      )
       equals: #animal
 
   testArmOrderMostSpecificFirst =>
@@ -150,19 +160,22 @@ TestCase subclass: TypePatternNonLeafTest
       assert: (3 match: [
         n :: Number -> #number;
         _ -> #no
-      ])
+      ]
+      )
       equals: #number
     self
       assert: (2.5 match: [
         n :: Number -> #number;
         _ -> #no
-      ])
+      ]
+      )
       equals: #number
     self
       assert: ("s" match: [
         n :: Number -> #number;
         _ -> #no
-      ])
+      ]
+      )
       equals: #no
 
   // BT-6213: the compiled-method lowering the REPL top level must agree with
@@ -172,17 +185,20 @@ TestCase subclass: TypePatternNonLeafTest
       assert: (3 match: [
         n :: Integer -> 1;
         _ -> 0
-      ])
+      ]
+      )
       equals: 1
     self
       assert: (#(1, 2, 3) match: [
         c :: Collection -> 1;
         _ -> 0
-      ])
+      ]
+      )
       equals: 1
     self
       assert: (3 match: [
         c :: Collection -> 1;
         _ -> 0
-      ])
+      ]
+      )
       equals: 0

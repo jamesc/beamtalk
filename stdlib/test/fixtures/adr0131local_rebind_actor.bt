@@ -89,7 +89,8 @@ Actor subclass: Adr0131LocalRebindActor
     r := (Result tryDo: [
       t := t + 1
       1 / 0
-    ]) isError
+    ]
+    ) isError
     #[r, t]
 
   tryDoStatement =>
@@ -149,7 +150,8 @@ Actor subclass: Adr0131LocalRebindActor
     r := (#(1, 2) reject: [:x |
       t := t + 1
       false
-    ]) size
+    ]
+    ) size
     #[r, t]
 
   // BT-3798 (ADR 0131 Phase 2d): `Dictionary at:ifAbsent:` whose handler writes.
@@ -190,7 +192,8 @@ Actor subclass: Adr0131LocalRebindActor
       ifFalse: [
         t := t + 1
         1
-      ]) + 1
+      ]
+    ) + 1
     #[r, t]
 
   o12: c =>
@@ -200,7 +203,8 @@ Actor subclass: Adr0131LocalRebindActor
       ifFalse: [
         t := t + 1
         1
-      ]) + 1
+      ]
+    ) + 1
     #[self.n, t]
 
   // BT-3748 review: the §1a shape with the threading construct nested inside
@@ -214,7 +218,9 @@ Actor subclass: Adr0131LocalRebindActor
           t := t + 1
           1
         ]
-        ifFalse: [0]))
+        ifFalse: [0]
+      )
+    )
     #[r, t]
 
   seqRecv: flag =>
@@ -224,7 +230,9 @@ Actor subclass: Adr0131LocalRebindActor
         t := t + 1
         1
       ]
-      ifFalse: [0]) + 0)
+      ifFalse: [0]
+    ) + 0
+    )
     #[r, t]
 
   // A loop in a conditional arm.
@@ -240,7 +248,8 @@ Actor subclass: Adr0131LocalRebindActor
     r := ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0]) + 1
+    ] on: Error do: [:e | 0]
+    ) + 1
     #[r, t]
 
   o2 =>
@@ -248,7 +257,8 @@ Actor subclass: Adr0131LocalRebindActor
     r := ([
       t := t + 1
       1
-    ] ensure: [t := t + 1]) + 1
+    ] ensure: [t := t + 1]
+    ) + 1
     #[r, t]
 
   o6: cond =>
@@ -258,7 +268,8 @@ Actor subclass: Adr0131LocalRebindActor
         ([
           t := t + 1
           1
-        ] on: Error do: [:e | 0]),
+        ] on: Error do: [:e | 0]
+        ),
         t
       ]
     ]
@@ -273,7 +284,8 @@ Actor subclass: Adr0131LocalRebindActor
           ([
             t := t + 1
             1
-          ] on: Error do: [:e | 0]) + 1
+          ] on: Error do: [:e | 0]
+          ) + 1
         ]
       7
     ] on: Error do: [:x | 3]
@@ -288,7 +300,8 @@ Actor subclass: Adr0131LocalRebindActor
           ([
             t := t + 1
             1
-          ] on: Error do: [:e | 0]) + 1
+          ] on: Error do: [:e | 0]
+          ) + 1
         ]
     ] on: Error do: [:x | 3]
     #[r, t]
@@ -299,7 +312,8 @@ Actor subclass: Adr0131LocalRebindActor
     ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0]) + 1
+    ] on: Error do: [:e | 0]
+    ) + 1
 
   // o10: o1's operand as a `^` value inside an arm.
   o10: cond =>
@@ -308,7 +322,8 @@ Actor subclass: Adr0131LocalRebindActor
       ^([
         t := t + 1
         1
-      ] on: Error do: [:e | 0]) + 1
+      ] on: Error do: [:e | 0]
+      ) + 1
     ]
     0
 
@@ -317,7 +332,8 @@ Actor subclass: Adr0131LocalRebindActor
     r := t + ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0])
+    ] on: Error do: [:e | 0]
+    )
     #[r, t]
 
   // A `do:` in an `on:do:` body.

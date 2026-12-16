@@ -27,15 +27,14 @@ TestCase subclass: RetryPolicyTest
     self assert: rp nonRetryableErrors equals: #()
 
   testNewWithMap =>
-    rp := RetryPolicy
-      new: #{
-        #initialInterval => 500,
-        #backoffCoefficient => 1.5,
-        #maximumInterval => 30000,
-        #maximumAttempts => 5,
-        #jitter => true,
-        #nonRetryableErrors => #("InvalidInput", "NotFound")
-      }
+    rp := RetryPolicy new: #{
+      #initialInterval => 500,
+      #backoffCoefficient => 1.5,
+      #maximumInterval => 30000,
+      #maximumAttempts => 5,
+      #jitter => true,
+      #nonRetryableErrors => #("InvalidInput", "NotFound")
+    }
     self assert: rp initialInterval equals: 500
     self assert: rp backoffCoefficient equals: 1.5
     self assert: rp maximumInterval equals: 30000
@@ -114,14 +113,18 @@ TestCase subclass: RetryPolicyTest
   // path) — a negative initialInterval flows unclamped through either one
   // if only one of the two call sites is fixed.
   testIntervalForAttemptClampsNegativeInitialIntervalAtZero =>
-    negativeInitialGrowthPath := RetryPolicy
-      new: #{#initialInterval => -1000, #backoffCoefficient => 2.0}
+    negativeInitialGrowthPath := RetryPolicy new: #{
+      #initialInterval => -1000,
+      #backoffCoefficient => 2.0
+    }
     1
       to: 6
       do: [:attempt | self assert: (negativeInitialGrowthPath intervalForAttempt: attempt) >= 0]
 
-    negativeInitialClosedFormPath := RetryPolicy
-      new: #{#initialInterval => -1000, #backoffCoefficient => 0.5}
+    negativeInitialClosedFormPath := RetryPolicy new: #{
+      #initialInterval => -1000,
+      #backoffCoefficient => 0.5
+    }
     1
       to: 6
       do: [:attempt | self assert: (negativeInitialClosedFormPath intervalForAttempt: attempt) >= 0]
@@ -161,8 +164,11 @@ TestCase subclass: RetryPolicyTest
 
   testIntervalForAttemptJitterStaysWithinBounds =>
     plain := RetryPolicy new: #{#initialInterval => 1000, #maximumInterval => 4000}
-    jittered := RetryPolicy
-      new: #{#initialInterval => 1000, #maximumInterval => 4000, #jitter => true}
+    jittered := RetryPolicy new: #{
+      #initialInterval => 1000,
+      #maximumInterval => 4000,
+      #jitter => true
+    }
     1
       to: 3
       do: [:attempt |
@@ -260,12 +266,11 @@ TestCase subclass: RetryPolicyTest
     self assert: self.counter value equals: 1100
 
   testDoShortCircuitsNonRetryableError =>
-    rp := RetryPolicy
-      new: #{
-        #initialInterval => 1,
-        #maximumAttempts => 5,
-        #nonRetryableErrors => #("MyCustomError")
-      }
+    rp := RetryPolicy new: #{
+      #initialInterval => 1,
+      #maximumAttempts => 5,
+      #nonRetryableErrors => #("MyCustomError")
+    }
     result := rp do: [:attempt |
       self.counter increment
       MyCustomError signal: "nope"

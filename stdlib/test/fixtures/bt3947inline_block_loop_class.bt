@@ -17,7 +17,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           w := 0
           z > 0 ifTrue: [w := z]
           w
-        ] value: i)
+        ] value: i
+        )
       ]
     t
 
@@ -29,7 +30,8 @@ Object subclass: Bt3947InlineBlockLoopClass
         t := t + ([:z |
           w := z
           w
-        ] value: i)
+        ] value: i
+        )
       ]
     t
 
@@ -41,7 +43,8 @@ Object subclass: Bt3947InlineBlockLoopClass
         t := t + ([:z |
           z := z + 1
           z
-        ] value: i)
+        ] value: i
+        )
       ]
     t
 
@@ -53,7 +56,8 @@ Object subclass: Bt3947InlineBlockLoopClass
         t := t + ([
           v := 1
           v
-        ] value)
+        ] value
+        )
       ]
     t
 
@@ -65,7 +69,8 @@ Object subclass: Bt3947InlineBlockLoopClass
         t := t + ([:z :y |
           v := z + y
           v
-        ] value: i value: 1)
+        ] value: i value: 1
+        )
       ]
     t
 
@@ -102,7 +107,8 @@ Object subclass: Bt3947InlineBlockLoopClass
       t := t + ([:z |
         w := z
         w
-      ] value: 1)
+      ] value: 1
+      )
     ]
     t
 
@@ -112,7 +118,8 @@ Object subclass: Bt3947InlineBlockLoopClass
       t := t + ([:z |
         w := z
         w
-      ] value: 1)
+      ] value: 1
+      )
     ]
     t
 
@@ -142,7 +149,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := t + ([:z |
             w := z
             w
-          ] value: i)
+          ] value: i
+          )
         ]
       ]
     t
@@ -157,7 +165,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           ([:z |
             w := z
             w
-          ] value: i) > 0
+          ] value: i
+          ) > 0
         ]
       ]
     t
@@ -172,7 +181,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := ([:z |
             w := z
             w
-          ] value: i)
+          ] value: i
+          )
         ]
       ]
     t
@@ -188,7 +198,8 @@ Object subclass: Bt3947InlineBlockLoopClass
             t := t + ([:z |
               w := z
               w
-            ] value: i)
+            ] value: i
+            )
           ]
         ]
       ]
@@ -203,7 +214,8 @@ Object subclass: Bt3947InlineBlockLoopClass
         ([:z |
           w := z
           w
-        ] value: 1) > 0
+        ] value: 1
+        ) > 0
       ]
     ]
     t
@@ -218,7 +230,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := t + ([:z |
             w := z
             w
-          ] value: i)
+          ] value: i
+          )
         ]
     ]
     t
@@ -232,7 +245,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := t + ([:z |
             w := z
             w
-          ] value: i)
+          ] value: i
+          )
         ]
     ] on: Error do: [:e | 0]
     t
@@ -246,7 +260,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := t + ([:z |
             w := z
             w
-          ] value: i)
+          ] value: i
+          )
         ]
     ] ensure: [0]
     t
@@ -260,7 +275,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := t + ([:z |
             w := z
             w
-          ] value: i)
+          ] value: i
+          )
         ]
     ] value
     t
@@ -274,7 +290,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := t + ([:z |
             w := z
             w
-          ] value: i)
+          ] value: i
+          )
         ]
     ]
     t
@@ -290,7 +307,8 @@ Object subclass: Bt3947InlineBlockLoopClass
             t := t + ([:z |
               w := z
               w
-            ] value: i)
+            ] value: i
+            )
           ]
       ]
     ]
@@ -305,7 +323,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := t + ([:z |
             w := z
             w
-          ] value: i)
+          ] value: i
+          )
         ]
     ]
     t
@@ -324,7 +343,8 @@ Object subclass: Bt3947InlineBlockLoopClass
                 t := t + ([:z |
                   w := z
                   w
-                ] value: i)
+                ] value: i
+                )
               ]
           ]
       ]
@@ -343,7 +363,8 @@ Object subclass: Bt3947InlineBlockLoopClass
             t := t + ([:z |
               w := z
               w
-            ] value: i)
+            ] value: i
+            )
           ]
       ]
     t
@@ -357,7 +378,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           t := t + ([:z |
             w := z
             w
-          ] value: e)
+          ] value: e
+          )
         ]
       ]
     t
@@ -410,7 +432,8 @@ Object subclass: Bt3947InlineBlockLoopClass
       ([:z |
         z > 5 ifTrue: [z := 0]
         z
-      ] value: t) < 3
+      ] value: t
+      ) < 3
     ] whileTrue: [t := t + 1]
     t
 
@@ -420,7 +443,8 @@ Object subclass: Bt3947InlineBlockLoopClass
       ([:z |
         z > 0 ifTrue: [_w := z]
         z
-      ] value: t) < 3
+      ] value: t
+      ) < 3
     ] whileTrue: [t := t + 1]
     t
 
@@ -452,7 +476,8 @@ Object subclass: Bt3947InlineBlockLoopClass
       ([:z |
         w := z
         w
-      ] value: t) < 0
+      ] value: t
+      ) < 0
     ] whileTrue: [t := t + 1]
     t
 
@@ -462,7 +487,8 @@ Object subclass: Bt3947InlineBlockLoopClass
       ([:z |
         w := z
         w
-      ] value: t) > 5
+      ] value: t
+      ) > 5
     ] whileFalse: [t := t + 1]
     t
 
@@ -472,7 +498,8 @@ Object subclass: Bt3947InlineBlockLoopClass
       ([:z |
         w := z
         w
-      ] value: t) < 0
+      ] value: t
+      ) < 0
     ] whileTrue: [t := 5]
     t
 
@@ -483,7 +510,8 @@ Object subclass: Bt3947InlineBlockLoopClass
         ([:z |
           w := z
           w
-        ] value: t) > 0
+        ] value: t
+        ) > 0
       ]
     ] whileTrue: [t := t + 1]
     t
@@ -496,7 +524,8 @@ Object subclass: Bt3947InlineBlockLoopClass
           ([:z |
             w := z
             w
-          ] value: t) > 0
+          ] value: t
+          ) > 0
         ]
         ifFalse: [false]
     ] whileTrue: [t := t + 1]
@@ -629,7 +658,8 @@ Object subclass: Bt3947InlineBlockLoopClass
             n := 3
             n
           ] value
-        ] value)
+        ] value
+        )
       ]
     t
 

@@ -80,7 +80,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Integer -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Integer)
@@ -94,7 +95,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Float -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Float)
@@ -108,7 +110,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: String -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: String)
@@ -122,7 +125,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Binary -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Binary)
@@ -136,7 +140,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Bitstring -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Bitstring)
@@ -150,7 +155,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Symbol -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Symbol)
@@ -164,7 +170,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: True -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: True)
@@ -178,7 +185,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: False -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: False)
@@ -192,7 +200,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Boolean -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Boolean)
@@ -206,7 +215,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: UndefinedObject -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: UndefinedObject)
@@ -220,7 +230,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Block -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Block)
@@ -234,7 +245,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Tuple -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Tuple)
@@ -248,7 +260,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: List -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: List)
@@ -262,7 +275,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Pid -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Pid)
@@ -276,7 +290,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Port -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Port)
@@ -290,7 +305,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Reference -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Reference)
@@ -304,7 +320,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
         equals: (v match: [
           x :: Dictionary -> true;
           _ -> false
-        ])
+        ]
+        )
     ]
     self
       assert: (self resolvedFuture isKindOf: Dictionary)

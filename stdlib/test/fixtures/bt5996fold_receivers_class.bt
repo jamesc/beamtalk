@@ -38,7 +38,8 @@ Object subclass: Bt5996FoldReceiversClass
       into: [:acc :x |
         u := u + 1
         acc at: x put: x
-      ])
+      ]
+    )
       inject: 0
       into: [:a :v |
         t := t + 1
@@ -55,7 +56,8 @@ Object subclass: Bt5996FoldReceiversClass
         into: [:acc :x |
           u := u + 1
           acc at: x put: i
-        ]) keysAndValuesDo: [:k :v | t := t + v]
+        ]
+      ) keysAndValuesDo: [:k :v | t := t + v]
     ]
     #[t, u]
 
@@ -68,6 +70,7 @@ Object subclass: Bt5996FoldReceiversClass
         into: [:a :x |
           u := u + 1
           a + x
-        ]) timesRepeat: [t := t + 1]
+        ]
+      ) timesRepeat: [t := t + 1]
     ]
     #[t, u]

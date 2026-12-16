@@ -238,7 +238,8 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
     self
       assert: (self
         assertSameOutcome: [w perform: #add:and: withArguments: #(1, 2)]
-        as: [self dynAddAnd: w])
+        as: [self dynAddAnd: w]
+      )
       equals: #(#returned, 10)
 
   // `fieldAt:put:` raises `immutable_value` from three places: the module's

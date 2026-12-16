@@ -49,7 +49,8 @@ Object subclass: Adr0131EvalBlockClass
     r := t + ([
       t := t + 1
       5
-    ] value)
+    ] value
+    )
     #[r, t]
 
   class arm =>
@@ -243,7 +244,8 @@ Object subclass: Adr0131EvalBlockClass
     r := t + ([:k |
       t := t + k
       5
-    ] value: 1)
+    ] value: 1
+    )
     #[r, t]
 
   class argTuple =>
@@ -451,7 +453,8 @@ Object subclass: Adr0131EvalBlockClass
           w := z
           t := t + w
           w
-        ] value: i)
+        ] value: i
+        )
       ]
     t
 

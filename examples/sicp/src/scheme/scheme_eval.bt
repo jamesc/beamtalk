@@ -40,30 +40,29 @@ Value subclass: SchemeEval
   /// (env lookup: "+")   // => a Block
   /// ```
   defaultEnv =>
-    SchemeEnv
-      spawnWith: #{
-        #bindings => #{
-          "+" => [:args | (args at: 1) + (args at: 2)],
-          "-" => [:args | (args at: 1) - (args at: 2)],
-          "*" => [:args | (args at: 1) * (args at: 2)],
-          "/" => [:args | (args at: 1) div: (args at: 2)],
-          "=" => [:args | (args at: 1) =:= (args at: 2)],
-          "<" => [:args | (args at: 1) < (args at: 2)],
-          ">" => [:args | (args at: 1) > (args at: 2)],
-          "<=" => [:args | (args at: 1) <= (args at: 2)],
-          ">=" => [:args | (args at: 1) >= (args at: 2)],
-          "car" => [:args | (args at: 1) first],
-          "cdr" => [:args | (args at: 1) rest],
-          "cons" => [:args | (#() add: (args at: 1)) ++ (args at: 2)],
-          "list" => [:args | args],
-          "not" => [:args | (args at: 1) not],
-          "null?" => [:args |
-            v := args at: 1
-            v isNil or: [v class =:= List and: [v isEmpty]]
-          ]
-        },
-        #parent => nil
-      }
+    SchemeEnv spawnWith: #{
+      #bindings => #{
+        "+" => [:args | (args at: 1) + (args at: 2)],
+        "-" => [:args | (args at: 1) - (args at: 2)],
+        "*" => [:args | (args at: 1) * (args at: 2)],
+        "/" => [:args | (args at: 1) div: (args at: 2)],
+        "=" => [:args | (args at: 1) =:= (args at: 2)],
+        "<" => [:args | (args at: 1) < (args at: 2)],
+        ">" => [:args | (args at: 1) > (args at: 2)],
+        "<=" => [:args | (args at: 1) <= (args at: 2)],
+        ">=" => [:args | (args at: 1) >= (args at: 2)],
+        "car" => [:args | (args at: 1) first],
+        "cdr" => [:args | (args at: 1) rest],
+        "cons" => [:args | (#() add: (args at: 1)) ++ (args at: 2)],
+        "list" => [:args | args],
+        "not" => [:args | (args at: 1) not],
+        "null?" => [:args |
+          v := args at: 1
+          v isNil or: [v class =:= List and: [v isEmpty]]
+        ]
+      },
+      #parent => nil
+    }
 
   /// Evaluate `expr` in `env` and return the result.
   ///

@@ -121,13 +121,13 @@ TestCase subclass: NodeTest
 
   // ===== NodeShapeSkew =====
   testNodeShapeSkewIsAnnouncement =>
-    self
-      assert: ((NodeShapeSkew
-        node: Node current
-        className: #Counter
-        localVersion: 1
-        remoteVersion: 2)
-        isKindOf: Announcement)
+    self assert: ((NodeShapeSkew
+      node: Node current
+      className: #Counter
+      localVersion: 1
+      remoteVersion: 2
+    ) isKindOf: Announcement
+    )
 
   testNodeShapeSkewCarriesFields =>
     e := NodeShapeSkew node: Node current className: #Counter localVersion: 1 remoteVersion: 2

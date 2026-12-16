@@ -27,7 +27,8 @@ Actor subclass: ErrorSendActor
         into: [:a :b |
           self.n := self.n + b
           a + b
-        ])
+        ]
+      )
 
   // `Logger error:` as the last statement answers nil.
   logLast: msg => Logger error: msg

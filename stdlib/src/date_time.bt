@@ -42,8 +42,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString:
   /// str' to create a DateTime.
   class new: _ :: Object -> Nil =>
-    self
-      error: "Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString: str' to create a DateTime"
+    self error: "Use 'DateTime year: y month: m day: d', 'DateTime fromTimestamp: ts', or 'DateTime fromString: str' to create a DateTime"
 
   /// Current UTC time.
   ///

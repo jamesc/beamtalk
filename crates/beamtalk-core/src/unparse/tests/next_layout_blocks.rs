@@ -29,10 +29,8 @@ fn a_lone_block_argument_hugs_its_keyword() {
 
   run: x =>
     xs do: [:x |
-      Transcript
-        show: \"an item that is rather long to print out for the user right now: \"
-          ++ x printString
-          ++ \" and more text here and there and everywhere\"
+      Transcript show: \"an item that is rather long to print out for the user right now: \"
+        ++ x printString ++ \" and more text here and there and everywhere\"
     ]
 "
     );

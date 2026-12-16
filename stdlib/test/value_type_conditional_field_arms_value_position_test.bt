@@ -100,7 +100,8 @@ TestCase subclass: ValueTypeConditionalFieldArmsValuePositionTest
           self.m := 3
           self.m + 10
         ]
-        ifFalse: [0])
+        ifFalse: [0]
+      )
     self assert: r equals: 13
     self assert: self.m equals: 3
 
@@ -112,7 +113,8 @@ TestCase subclass: ValueTypeConditionalFieldArmsValuePositionTest
           self.n := self.m * 2
           self.n
         ]
-        ifFalse: [0])
+        ifFalse: [0]
+      )
     self assert: r equals: 6
     self assert: self.m equals: 3
     self assert: self.n equals: 6
@@ -209,7 +211,9 @@ TestCase subclass: ValueTypeConditionalFieldArmsValuePositionTest
           self.m := 1
           true
         ]
-        ifFalse: [false]) ifTrue: [self.n := self.m + 4] ifFalse: [0])
+        ifFalse: [false]
+      ) ifTrue: [self.n := self.m + 4] ifFalse: [0]
+      )
     self assert: r equals: 5
     self assert: self.m equals: 1
     self assert: self.n equals: 5

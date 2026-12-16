@@ -32,8 +32,8 @@ TestCase subclass: FileBinaryIoTest
     File writeBinary: "target/bt-test-tmp/binary_overwrite.dat" contents: "first"
     File writeBinary: "target/bt-test-tmp/binary_overwrite.dat" contents: "second"
     self
-      assert: ((File
-        readBinary: "target/bt-test-tmp/binary_overwrite.dat") unwrap asStringUnchecked)
+      assert: ((File readBinary: "target/bt-test-tmp/binary_overwrite.dat") unwrap asStringUnchecked
+      )
       equals: "second"
 
   testWriteBinaryTypeErrorPath =>
@@ -48,8 +48,9 @@ TestCase subclass: FileBinaryIoTest
     self
       assert: (File writeBinary: "target/bt-test-tmp/bin-subdir/nested.dat" contents: "nested") isOk
     self
-      assert: ((File
-        readBinary: "target/bt-test-tmp/bin-subdir/nested.dat") unwrap asStringUnchecked)
+      assert: ((File readBinary: "target/bt-test-tmp/bin-subdir/nested.dat"
+      ) unwrap asStringUnchecked
+      )
       equals: "nested"
 
   testAppendBinaryCreatesFile =>
@@ -58,8 +59,9 @@ TestCase subclass: FileBinaryIoTest
     self
       assert: (File appendBinary: "target/bt-test-tmp/binary_append_new.dat" contents: "first") isOk
     self
-      assert: ((File
-        readBinary: "target/bt-test-tmp/binary_append_new.dat") unwrap asStringUnchecked)
+      assert: ((File readBinary: "target/bt-test-tmp/binary_append_new.dat"
+      ) unwrap asStringUnchecked
+      )
       equals: "first"
 
   testAppendBinaryAppendsToExisting =>

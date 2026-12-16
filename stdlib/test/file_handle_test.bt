@@ -15,9 +15,8 @@ TestCase subclass: FileHandleTest
     self assert: (result isKindOf: String)
 
   testRespondsToDisplayString =>
-    result := (File
-      open: "test/fixtures/stream_test.txt"
-      do: [:h | h respondsTo: #displayString]) unwrap
+    result := (File open: "test/fixtures/stream_test.txt" do: [:h | h respondsTo: #displayString]
+    ) unwrap
     self assert: result
 
   testRespondsToHash =>
@@ -39,5 +38,6 @@ TestCase subclass: FileHandleTest
   testRespondsToNonExistentMethod =>
     result := (File
       open: "test/fixtures/stream_test.txt"
-      do: [:h | h respondsTo: #totallyBogusMethod]) unwrap
+      do: [:h | h respondsTo: #totallyBogusMethod]
+    ) unwrap
     self deny: result

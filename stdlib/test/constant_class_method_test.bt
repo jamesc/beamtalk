@@ -35,22 +35,18 @@ TestCase subclass: ConstantClassMethodTest
       keyOf: cls
       value: value
       fun: (Erlang beamtalk_class_dispatch class_method_fun_name: sel)
-    (Erlang beamtalk_class_shadow_flags
-      static_call_target: key
-      with: cls name
-      with: sel
-      with: 1) =/= false
+    (Erlang beamtalk_class_shadow_flags static_call_target: key with: cls name with: sel with: 1
+    ) =/= false
 
   // The constant-value key of `cls`'s class-side `fun` answering `value`.
   keyOf: cls value: value fun: fun :: Symbol =>
-    Erlang erlang
-      list_to_tuple: #(
-        #constant_value,
-        value,
-        (Erlang beamtalk_class_object module: cls),
-        fun,
-        (Erlang beamtalk_class_registry class_object_tag: cls name)
-      )
+    Erlang erlang list_to_tuple: #(
+      #constant_value,
+      value,
+      (Erlang beamtalk_class_object module: cls),
+      fun,
+      (Erlang beamtalk_class_registry class_object_tag: cls name)
+    )
 
   testConstantSendsAnswerTheirLiteral =>
     self assert: Bt4363ConstKey answer equals: 42

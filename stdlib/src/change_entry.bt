@@ -233,12 +233,8 @@ sealed typed Value subclass: ChangeEntry
       ifFalse: [
         self isRenameMethod
           ifTrue: [
-            self.className asString
-              ++ ">>"
-              ++ self.oldSelector asString
-              ++ " -> "
-              ++ self.selector asString
-              ++ " (rename-method)"
+            self.className asString ++ ">>" ++ self.oldSelector asString ++ " -> "
+              ++ self.selector asString ++ " (rename-method)"
           ]
           ifFalse: [self.className asString ++ ">>" ++ self.selector asString]
       ]

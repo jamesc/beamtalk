@@ -253,7 +253,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseRRaise =>
@@ -405,7 +406,8 @@ Actor subclass: ClosureMatrixSubject
       into: [:a :e |
         self.n := self.n + 1
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ifTrueRWStmt =>
@@ -440,7 +442,8 @@ Actor subclass: ClosureMatrixSubject
         self.n := self.n + 1
         self.n
       ]
-      ifFalse: [0])
+      ifFalse: [0]
+    )
     r * 10000 + (self.n * 100)
 
   onDoRWStmt =>
@@ -467,7 +470,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self.n := self.n + 1
       self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRWStmt =>
@@ -494,7 +498,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self.n := self.n + 1
       self.n
-    ] ensure: [self.n])
+    ] ensure: [self.n]
+    )
     r * 10000 + (self.n * 100)
 
   storedRWStmt =>
@@ -644,7 +649,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseRWRaise =>
@@ -797,7 +803,8 @@ Actor subclass: ClosureMatrixSubject
       into: [:a :e |
         self bump
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ifTrueSStmt =>
@@ -832,7 +839,8 @@ Actor subclass: ClosureMatrixSubject
         self bump
         self.n
       ]
-      ifFalse: [0])
+      ifFalse: [0]
+    )
     r * 10000 + (self.n * 100)
 
   onDoSStmt =>
@@ -859,7 +867,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self bump
       self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureSStmt =>
@@ -886,7 +895,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self bump
       self.n
-    ] ensure: [self.n])
+    ] ensure: [self.n]
+    )
     r * 10000 + (self.n * 100)
 
   storedSStmt =>
@@ -1036,7 +1046,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseSRaise =>
@@ -1208,7 +1219,8 @@ Actor subclass: ClosureMatrixSubject
       into: [:a :e |
         self.n := self.n + base
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ifTrueRWBStmt =>
@@ -1247,7 +1259,8 @@ Actor subclass: ClosureMatrixSubject
         self.n := self.n + base
         self.n
       ]
-      ifFalse: [0])
+      ifFalse: [0]
+    )
     r * 10000 + (self.n * 100)
 
   onDoRWBStmt =>
@@ -1278,7 +1291,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self.n := self.n + base
       self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRWBStmt =>
@@ -1309,7 +1323,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self.n := self.n + base
       self.n
-    ] ensure: [self.n])
+    ] ensure: [self.n]
+    )
     r * 10000 + (self.n * 100)
 
   storedRWBStmt =>
@@ -1475,7 +1490,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseRWBRaise =>
@@ -1773,7 +1789,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseRBRaise =>
@@ -1926,7 +1943,8 @@ Actor subclass: ClosureMatrixSubject
       into: [:a :e |
         self.n := self.n + self peek
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ifTrueSSStmt =>
@@ -1961,7 +1979,8 @@ Actor subclass: ClosureMatrixSubject
         self.n := self.n + self peek
         self.n
       ]
-      ifFalse: [0])
+      ifFalse: [0]
+    )
     r * 10000 + (self.n * 100)
 
   onDoSSStmt =>
@@ -1988,7 +2007,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self.n := self.n + self peek
       self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureSSStmt =>
@@ -2015,7 +2035,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self.n := self.n + self peek
       self.n
-    ] ensure: [self.n])
+    ] ensure: [self.n]
+    )
     r * 10000 + (self.n * 100)
 
   storedSSStmt =>
@@ -2165,7 +2186,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseSSRaise =>
@@ -2308,7 +2330,8 @@ Actor subclass: ClosureMatrixSubject
         c := c + 1
         self.n := self.n + 10
         c
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ifTrueWLStmt =>
@@ -2351,7 +2374,8 @@ Actor subclass: ClosureMatrixSubject
         self.n := self.n + 10
         c
       ]
-      ifFalse: [0])
+      ifFalse: [0]
+    )
     r * 10000 + (self.n * 100)
 
   onDoWLStmt =>
@@ -2386,7 +2410,8 @@ Actor subclass: ClosureMatrixSubject
       c := c + 1
       self.n := self.n + 10
       c
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureWLStmt =>
@@ -2421,7 +2446,8 @@ Actor subclass: ClosureMatrixSubject
       c := c + 1
       self.n := self.n + 10
       c
-    ] ensure: [self.n])
+    ] ensure: [self.n]
+    )
     r * 10000 + (self.n * 100)
 
   nestedWLStmt =>
@@ -2555,7 +2581,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseWLRaise =>
@@ -2729,7 +2756,8 @@ Actor subclass: ClosureMatrixSubject
         s := self
         s bump
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ifTrueALStmt =>
@@ -2768,7 +2796,8 @@ Actor subclass: ClosureMatrixSubject
         s bump
         self.n
       ]
-      ifFalse: [0])
+      ifFalse: [0]
+    )
     r * 10000 + (self.n * 100)
 
   onDoALStmt =>
@@ -2799,7 +2828,8 @@ Actor subclass: ClosureMatrixSubject
       s := self
       s bump
       self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureALStmt =>
@@ -2830,7 +2860,8 @@ Actor subclass: ClosureMatrixSubject
       s := self
       s bump
       self.n
-    ] ensure: [self.n])
+    ] ensure: [self.n]
+    )
     r * 10000 + (self.n * 100)
 
   storedALStmt =>
@@ -2996,7 +3027,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseALRaise =>
@@ -3150,7 +3182,8 @@ Actor subclass: ClosureMatrixSubject
       into: [:a :e |
         self yourself
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ifTrueINHStmt =>
@@ -3185,7 +3218,8 @@ Actor subclass: ClosureMatrixSubject
         self yourself
         self.n
       ]
-      ifFalse: [0])
+      ifFalse: [0]
+    )
     r * 10000 + (self.n * 100)
 
   onDoINHStmt =>
@@ -3212,7 +3246,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self yourself
       self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureINHStmt =>
@@ -3239,7 +3274,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self yourself
       self.n
-    ] ensure: [self.n])
+    ] ensure: [self.n]
+    )
     r * 10000 + (self.n * 100)
 
   storedINHStmt =>
@@ -3389,7 +3425,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseINHRaise =>
@@ -3506,7 +3543,8 @@ Actor subclass: ClosureMatrixSubject
     r := 1 + ([
       self noSuchZZZ
       self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureDARaise =>
@@ -3599,7 +3637,8 @@ Actor subclass: ClosureMatrixSubject
       self noSuchZZZ
       self.n
       ^self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   nlrEnsureDARaise =>
@@ -3672,7 +3711,8 @@ Actor subclass: ClosureMatrixSubject
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseDARaise =>

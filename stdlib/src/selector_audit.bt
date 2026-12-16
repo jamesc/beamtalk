@@ -511,9 +511,8 @@ sealed typed Object subclass: SelectorAudit
       (excluded includes: methodSel) or: [
         skipForTest or: [self isPrimitiveMethod: methodSel in: aScope]
       ]
-    ])
-      ifTrue: [result]
-      ifFalse: [result add: #{#class => owner, #selector => methodSel}]
+    ]
+    ) ifTrue: [result] ifFalse: [result add: #{#class => owner, #selector => methodSel}]
 
   /// Whether `aSelector` is invoked by the BUnit test runner rather than via a
   /// source send: `setUp`, `tearDown`, or any selector whose name starts with

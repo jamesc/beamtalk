@@ -97,9 +97,7 @@ TestCase subclass: ExceptionReasonTest
   testSignalReasonExceptionAsReason =>
     result := [
       [Error signal: "inner"] on: Error do: [:inner | Error signal: "wrapped" reason: inner]
-    ]
-      on: Error
-      do: [:e | e reason]
+    ] on: Error do: [:e | e reason]
     self assert: (result isKindOf: Error)
     self assert: result message equals: "inner"
 

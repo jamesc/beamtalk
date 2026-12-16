@@ -63,7 +63,8 @@ TestCase subclass: JsonTest
     @expect type
     self
       assert: (((Json parse: (Json generate: #{"user" => #{"age" => 36}})) unwrap at: "user")
-        at: "age")
+        at: "age"
+      )
       equals: 36
 
   testDictionaryGenerateAndParse =>

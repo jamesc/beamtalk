@@ -173,11 +173,8 @@ ProtoObject subclass: Object
   /// ```
   asBlock -> Block =>
     (self respondsTo: #value:) ifFalse: [
-      ^TypeError
-        signal: "Argument 1 of 'asBlock' on "
-          ++ self class printString
-          ++ " expects an object that understands 'value:', got "
-          ++ self class printString
+      ^TypeError signal: "Argument 1 of 'asBlock' on " ++ self class printString
+        ++ " expects an object that understands 'value:', got " ++ self class printString
     ]
     [:x | self value: x]
 

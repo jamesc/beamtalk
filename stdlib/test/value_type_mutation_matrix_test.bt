@@ -514,8 +514,7 @@ TestCase subclass: ValueTypeMutationMatrixTest
   // to:do: × local-assignment RHS × read+write
   testToDoAssignRhsReadWriteValue =>
     self bt2359Pending ifTrue: [
-      ^self
-        skip: "BT-2359: loop as a parenthesized assignment RHS drops sibling-local threading in value-type context"
+      ^self skip: "BT-2359: loop as a parenthesized assignment RHS drops sibling-local threading in value-type context"
     ]
     self assert: self valueCorpus toDoAssignRhsReadWrite equals: 15
 
@@ -801,8 +800,7 @@ TestCase subclass: ValueTypeMutationMatrixTest
 
   testIfTrueIfFalseAssignRhsReadWriteValue =>
     self bt2359Pending ifTrue: [
-      ^self
-        skip: "BT-2359: conditional as a parenthesized assignment RHS drops sibling-local threading in value-type context"
+      ^self skip: "BT-2359: conditional as a parenthesized assignment RHS drops sibling-local threading in value-type context"
     ]
     self assert: (self valueCorpus ifTrueIfFalseAssignRhsReadWrite: true) equals: 5
 
@@ -814,8 +812,7 @@ TestCase subclass: ValueTypeMutationMatrixTest
 
   testIfTrueIfFalseAssignRhsReadWriteClassMethod =>
     self bt2360ClassMethodCondAssignRhsPending ifTrue: [
-      ^self
-        skip: "BT-2371: conditional as a parenthesized assignment RHS drops sibling-local threading in class-method context"
+      ^self skip: "BT-2371: conditional as a parenthesized assignment RHS drops sibling-local threading in class-method context"
     ]
     self assert: (MutationCorpusClassMethod ifTrueIfFalseAssignRhsReadWrite: true) equals: 5
 
@@ -853,8 +850,7 @@ TestCase subclass: ValueTypeMutationMatrixTest
 
   testSelfSendIfTrueNonLastReadWriteTrueActor =>
     self bt3178ActorSelfSendInConditionalPending ifTrue: [
-      ^self
-        skip: "BT-3178: self-send state mutation inside ifTrue: (not a loop) doesn't thread back in Actor context"
+      ^self skip: "BT-3178: self-send state mutation inside ifTrue: (not a loop) doesn't thread back in Actor context"
     ]
     self assert: (self actorCorpus selfSendIfTrueNonLastReadWrite: true) equals: 1
 
