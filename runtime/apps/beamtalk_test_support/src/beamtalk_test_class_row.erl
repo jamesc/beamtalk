@@ -35,6 +35,8 @@ through the whole-row writer the old `put_class_method` ended in).
 
 -export([
     insert/5,
+    as_class_process/1,
+    forget_class_process/1,
     merge_identity/5,
     delete/1,
     put_facts/2,
@@ -201,6 +203,21 @@ put_backing_module(Name, BackingModule) ->
         {ok, _} -> ok
     end,
     put_facts(Name, #{backing_module => BackingModule}).
+
+-doc """
+Make the calling process the class process of `Name` as far as a reader can tell:
+record its pid in the reverse index, the way `init/1` does. A class process's
+self-view (`beamtalk_object_class_read:own_class_name/0`) is read from there.
+Undo with `forget_class_process/1`.
+""".
+-spec as_class_process(atom()) -> ok.
+as_class_process(Name) ->
+    beamtalk_class_registry:record_class_pid(self(), Name).
+
+-doc "Undo `as_class_process/1` for the calling process.".
+-spec forget_class_process(atom()) -> ok.
+forget_class_process(Name) ->
+    beamtalk_class_registry:forget_class_pids(self(), Name).
 
 -doc """
 Remove `Name`'s row and everything hung off it, whoever wrote it: the row by its

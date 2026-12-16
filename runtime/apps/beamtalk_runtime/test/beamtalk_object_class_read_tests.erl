@@ -46,34 +46,48 @@ with_registry(Fun) ->
 %% self() branches
 %%====================================================================
 
-%% White-box: plants the `beamtalk_class_name` / `beamtalk_class_superclass` process-dictionary keys that the `self()` branches of `class_name_safe` read.
-self_branches_read_the_process_dictionary_test() ->
-    OldName = put(beamtalk_class_name, 'ReadSelfClass'),
-    OldSuper = put(beamtalk_class_superclass, 'ReadSelfSuper'),
-    try
-        ?assertEqual('ReadSelfClass', beamtalk_object_class_read:class_name_safe(self())),
-        ?assertEqual('ReadSelfClass', beamtalk_object_class_read:class_name_or_undefined(self())),
-        ?assertEqual('ReadSelfClass', beamtalk_object_class_read:live_name(self())),
-        ?assertEqual('ReadSelfSuper', beamtalk_object_class_read:superclass_safe(self())),
-        ?assertEqual(
-            {ok, 'ReadSelfClass'}, beamtalk_object_class_read:reflection_class_name(self())
-        )
-    after
-        restore(beamtalk_class_name, OldName),
-        restore(beamtalk_class_superclass, OldSuper)
-    end.
-
-%% White-box: clears the `beamtalk_class_name` process-dictionary key to test a `self()` with no class identity.
-reflection_class_name_self_without_identity_is_not_found_test() ->
-    Old = erase(beamtalk_class_name),
-    try
-        ?assertEqual(not_found, beamtalk_object_class_read:reflection_class_name(self()))
-    after
-        restore(beamtalk_class_name, Old)
-    end.
-
-restore(_Key, undefined) -> ok;
-restore(Key, Value) -> put(Key, Value).
+self_branches_read_the_row_test_() ->
+    with_registry(fun() ->
+        [
+            {"a class process reads its own name and superclass from the index and row", fun() ->
+                beamtalk_test_class_row:insert(
+                    'ReadSelfClass', undefined, [], 'ReadSelfSuper', false
+                ),
+                beamtalk_test_class_row:as_class_process('ReadSelfClass'),
+                try
+                    ?assertEqual(
+                        'ReadSelfClass', beamtalk_object_class_read:class_name_safe(self())
+                    ),
+                    ?assertEqual(
+                        'ReadSelfClass', beamtalk_object_class_read:class_name_or_undefined(self())
+                    ),
+                    ?assertEqual('ReadSelfClass', beamtalk_object_class_read:live_name(self())),
+                    ?assertEqual(
+                        'ReadSelfSuper', beamtalk_object_class_read:superclass_safe(self())
+                    ),
+                    ?assertEqual(
+                        {ok, 'ReadSelfClass'},
+                        beamtalk_object_class_read:reflection_class_name(self())
+                    ),
+                    ?assertEqual(
+                        {'ReadSelfClass', undefined, false},
+                        beamtalk_object_class_read:own_class_facts()
+                    )
+                after
+                    beamtalk_test_class_row:forget_class_process('ReadSelfClass'),
+                    beamtalk_test_class_row:delete('ReadSelfClass')
+                end
+            end},
+            {"a process that is not a class process has no identity", fun() ->
+                ?assertEqual(not_found, beamtalk_object_class_read:reflection_class_name(self())),
+                ?assertEqual(undefined, beamtalk_object_class_read:own_class_name()),
+                ?assertEqual(
+                    {undefined, undefined, undefined},
+                    beamtalk_object_class_read:own_class_facts()
+                )
+            end}
+        ]
+    end).
 
 %%====================================================================
 %% Registry hit / miss

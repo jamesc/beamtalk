@@ -75,8 +75,7 @@ Perform instantiation directly when a class method self-sends new/spawn.
 
 Instead of raising an error when a class method sends new/spawn to itself,
 bypasses gen_server and calls beamtalk_class_instantiation directly. Class
-name and module are read from the process dictionary (set during
-beamtalk_object_class:init/1).
+name, module and abstractness are read from the class's row.
 
 `actor.bt` declares real `class sealed spawn`/`spawnWith:`
 bodies (`beamtalk_actor_ffi:doSpawn/1`, `doSpawnWith/2`), matching the treatment
@@ -92,12 +91,10 @@ choice made for `new`/`new:` — see `beamtalk_actor_ffi:doSpawn/1`'s doc.
 """.
 -spec handle_self_instantiation(new | spawn, atom(), list()) -> term().
 handle_self_instantiation(Type, Selector, Args) ->
-    ClassName = get(beamtalk_class_name),
-    Module = get(beamtalk_class_module),
-    IsAbstract0 = get(beamtalk_class_is_abstract),
+    {ClassName, Module, IsAbstract0} = beamtalk_object_class_read:own_class_facts(),
     case {ClassName, Module, IsAbstract0} of
         {undefined, _, _} ->
-            %% Fallback: process dictionary not set — called from non-class process.
+            %% Fallback: no class row for this process — called from a non-class process.
             handle_self_instantiation_error(Selector);
         {_, undefined, _} ->
             handle_self_instantiation_error(Selector);
@@ -109,10 +106,7 @@ handle_self_instantiation(Type, Selector, Args) ->
                     beamtalk_class_instantiation:class_self_new(CN, Mod, Args);
                 spawn ->
                     beamtalk_class_instantiation:class_self_spawn(CN, Mod, IsAbstract, Args)
-            end;
-        {_, _, _} ->
-            %% Corrupt/invalid is_abstract metadata — fail fast with structured error.
-            handle_self_instantiation_error(Selector)
+            end
     end.
 
 -doc """
@@ -163,9 +157,7 @@ Mirrors `handle_self_instantiation/3` but routes to `class_self_spawn_as` /
 """.
 -spec handle_metaclass_self_named_spawn('spawnAs:' | 'spawnWith:as:', term(), term()) -> term().
 handle_metaclass_self_named_spawn(Selector, InitArgs, Name) ->
-    ClassName = get(beamtalk_class_name),
-    Module = get(beamtalk_class_module),
-    IsAbstract0 = get(beamtalk_class_is_abstract),
+    {ClassName, Module, IsAbstract0} = beamtalk_object_class_read:own_class_facts(),
     case {ClassName, Module, IsAbstract0} of
         {CN, Mod, IsAbstract} when
             is_atom(CN),
@@ -187,10 +179,10 @@ handle_metaclass_self_named_spawn(Selector, InitArgs, Name) ->
     end.
 
 -doc """
-Fallback error when process dictionary metadata is missing.
+Fallback error when the class's row metadata is missing.
 
-Preserves the original selector and names the class from the process
-dictionary (`self_class_name/0`) for diagnostic purposes.
+Preserves the original selector and names the class from the pid
+reverse index (`self_class_name/0`) for diagnostic purposes.
 """.
 -spec handle_self_instantiation_error(atom()) -> no_return().
 handle_self_instantiation_error(Selector) ->
@@ -199,21 +191,21 @@ handle_self_instantiation_error(Selector) ->
     Error1 = beamtalk_error:with_hint(
         Error0,
         <<
-            "Self-instantiation requires class metadata in the process dictionary "
-            "(set during class process init). This error indicates the call "
+            "Self-instantiation requires class metadata in the class row "
+            "(published during class process init). This error indicates the call "
             "originated from a non-class process or the class was not initialized correctly."
         >>
     ),
     beamtalk_error:raise(Error1).
 
 -doc """
-The class name for diagnostics raised from a class process: the one its
-`init/1` stored in the process dictionary, or `unknown` for a process that
+The class name for diagnostics raised from a class process: the one the pid
+reverse index holds for it, or `unknown` for a process that
 never initialised as a class.
 """.
 -spec self_class_name() -> atom().
 self_class_name() ->
-    case get(beamtalk_class_name) of
+    case beamtalk_object_class_read:own_class_name() of
         undefined -> unknown;
         ClassName -> ClassName
     end.

@@ -8,8 +8,8 @@
 //
 // Root cause: BT-893 codegen for `self new:` in class methods hardcodes the
 // defining class name/module. When inherited by a subclass, this creates the
-// wrong type. Fix: use `erlang:get(beamtalk_class_name)` from the process
-// dictionary, which reflects the actual dispatching class.
+// wrong type. Fix: use the class name of the actual dispatching class
+// rather than the defining class.
 
 // @load tests/repl-protocol/fixtures/beverage.bt
 // @load tests/repl-protocol/fixtures/coffee.bt

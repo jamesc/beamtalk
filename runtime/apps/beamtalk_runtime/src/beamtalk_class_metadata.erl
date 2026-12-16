@@ -234,10 +234,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% table is never read for this class.
     has_runtime_class_methods = false :: boolean(),
     %% ADR 0109 amendment: whether the class is abstract, read by the
-    %% instantiation intrinsics (`self spawn`/`self spawnWith:`/etc.) instead of
-    %% the `beamtalk_class_is_abstract` process-dictionary flag, which resolves
-    %% against the wrong class when read from inside a block executing in a
-    %% foreign class's process. `undefined` (the "field never written" sentinel,
+    %% instantiation intrinsics (`self spawn`/`self spawnWith:`/etc.) by class name,
+    %% which stays right inside a block executing in a foreign class's process. `undefined` (the "field never written" sentinel,
     %% not a boolean default — see `lookup_is_abstract/1`) rather than `false`,
     %% because a class-existence guard must not silently default toward
     %% *permitting* instantiation on a lookup miss.

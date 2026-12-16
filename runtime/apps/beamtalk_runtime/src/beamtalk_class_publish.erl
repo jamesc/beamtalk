@@ -14,16 +14,13 @@ the writers for those facts, none of which touch the `#class_state{}` record:
 
 * the unified `beamtalk_class_metadata` ETS row, published whole in one insert
   (`publish_class/5`, used by `init/1`, the reload path and rename;
-  `publish_reflection/1` for every later change, BT-5938), and the
-  process-dictionary caches that mirror it (`cache_identity/3`);
+  `publish_reflection/1` for every later change, BT-5938); the row is the
+  only store of these facts, with no process-dictionary copy (ADR 0158);
 * the `beamtalk_xref` cross-reference index (`register_xref/2`,
   `register_state_var_xref/2`, `refresh_xref/2`);
 * the compiler-server registration (`notify_compiler_server_register/2`) and the
   `ClassLoaded`/`ClassRemoved` system announcements
   (`announce_class_lifecycle/2`).
-
-`cache_identity/3` writes the *calling* process's
-dictionary, so it must be called from the class gen_server itself.
 
 `publish_reflection/1` and `notify_hot_patch/1` take a `reflection_view()`, a
 plain map of the class fields they read that `beamtalk_object_class` builds with
@@ -41,7 +38,6 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     purge_xref_method/3,
     announce_class_lifecycle/2,
     notify_compiler_server_register/2,
-    cache_identity/3,
     publish_class/5,
     warn_stale_subclass_constructors/3,
     is_runtime_fun_info/1,
@@ -277,17 +273,6 @@ notify_compiler_server_register(ClassName, Meta) ->
 %%====================================================================
 %% Metadata row and process-dictionary caches
 %%====================================================================
-
--doc """
-Cache the class's identity in the *calling* process's dictionary — the
-self-view self-dispatch inside the class gen_server reads without an ETS hop.
-""".
--spec cache_identity(atom(), class_name() | none, boolean()) -> ok.
-cache_identity(Module, Superclass, IsAbstract) ->
-    put(beamtalk_class_module, Module),
-    put(beamtalk_class_is_abstract, IsAbstract),
-    put(beamtalk_class_superclass, Superclass),
-    ok.
 
 -doc """
 Publish the class's whole metadata row in one `ets:insert` (BT-5908): identity,

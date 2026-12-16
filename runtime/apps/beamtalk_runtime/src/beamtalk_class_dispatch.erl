@@ -746,11 +746,11 @@ class_send_from_own_process(Selector, Args, {class_chain, ClassName}) ->
 class_send_from_own_process(Selector, _Args, _Verdict) ->
     handle_class_self_call(Selector).
 
-%% The name of the class whose process this is, from its process dictionary
-%% (`'the class'` if unset), for an error raised in that process.
+%% The name of the class whose process this is, from the pid reverse index
+%% (`'the class'` if none), for an error raised in that process.
 -spec own_class_name() -> atom().
 own_class_name() ->
-    case get(beamtalk_class_name) of
+    case beamtalk_object_class_read:own_class_name() of
         undefined -> 'the class';
         ClassName -> ClassName
     end.

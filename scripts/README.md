@@ -14,7 +14,6 @@ root. CI-only checks live in [`ci/`](ci/); most are run through `just` recipes
 | `refresh-edge.sh` | Refresh the installed edge compiler when a newer `edge` release is published |
 | `coverage-repl.sh` | Coverage of the REPL compile path with `beamtalk-compiler-port` instrumented (`just coverage-repl`, BT-6009) |
 | `coverage-fn-classify.py` | Classify `core_erlang/` functions by tests / CLI workloads / REPL coverage profiles (BT-6009) |
-| `test-overlap/` | Cross-layer test overlap report: per-test footprints and mutation results for a slice of the runtime (`just test-overlap`, BT-6068); see its README |
 | `hex-bridge-proxy.py` | HTTP-to-HTTPS bridge proxy for hex.pm in cloud environments |
 | `bench-compilation.sh` | Compilation latency benchmark (file builds and REPL expressions) |
 | `check-package-repos.sh` | Build the ten `jamesc/beamtalk-*` package repos with a given compiler and list their diagnostics; the package gate of the ADR 0161 warning-change table (BT-6355) |

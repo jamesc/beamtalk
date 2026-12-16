@@ -328,8 +328,6 @@ If called from within the class gen_server itself (self-call), read
 from the process dictionary instead of gen_server:call to avoid calling_self.
 """.
 -spec class_name(pid()) -> class_name().
-class_name(ClassPid) when ClassPid =:= self() ->
-    get(beamtalk_class_name);
 class_name(ClassPid) ->
     gen_server:call(ClassPid, class_name).
 
@@ -679,8 +677,6 @@ init({ClassName, ClassInfo}) ->
     State = project_class_info(
         #class_state{name = ClassName, module = Module}, ClassInfo, Meta, Superclass
     ),
-    IsAbstract = State#class_state.is_abstract,
-    InstanceMethods = State#class_state.instance_methods,
     %% BT-5908: the class's whole metadata row lands in one insert, *before* the
     %% class is enumerated (the row's owner is the enumeration), so nothing that
     %% finds the class by pid or by enumeration can see it without a row. (The
@@ -689,11 +685,6 @@ init({ClassName, ClassInfo}) ->
     %% for a class that does not exist yet, and waits for `init/1` to return
     %% before reading again: `beamtalk_object_class_read:read_published/3`.)
     publish_init_identity(
-        ClassName,
-        Module,
-        Superclass,
-        IsAbstract,
-        InstanceMethods,
         State,
         Meta,
         maps:get(is_constructible, ClassInfo, undefined),
@@ -796,18 +787,10 @@ is_internal_from(Meta, ClassInfo, Default) ->
         _ -> from_meta(is_internal, Meta, ClassInfo, Default)
     end.
 
-%% Cache the class's identity and self-dispatch state in the process dictionary,
-%% then publish its whole metadata row in one insert (init/1's publication step).
-%%
-%% The PD caches serve self-dispatch inside this gen_server without a
-%% `gen_server:call` to self: the module/superclass/is_abstract self-view
-%% (`class_send` bypass for `new`/`spawn` from within class methods), the field
-%% defaults (so the `self new` path builds a generic instance for a module-less
-%% class) and the local instance-method map (so fun-backed instance dispatch
-%% inside this gen_server, e.g. a class method doing `Inst := self new` then
-%% `Inst someMethod`, resolves the block fun; local methods only, inherited ones
-%% live in ancestor processes and are reachable without deadlock; kept in sync
-%% by `apply_class_info/2`).
+%% Publish the class's whole metadata row in one insert (init/1's publication
+%% step). The row is the only store of the class's identity and self-dispatch
+%% facts (ADR 0158): self-dispatch inside this gen_server reads it like any other
+%% caller, by the name the pid reverse index holds for `self()`.
 %%
 %% A crash of a previous incarnation keeps the class's metadata (an untrappable
 %% kill skips terminate/2, and terminate/2 keeps it for a callback exception; see
@@ -817,31 +800,17 @@ is_internal_from(Meta, ClassInfo, Default) ->
 %% here after a crash: `beamtalk_class_registry:restart_class/1` removes it
 %% instead (BT-4646).
 -spec publish_init_identity(
-    class_name(),
-    atom(),
-    class_name() | none,
-    boolean(),
-    map(),
     #class_state{},
     map(),
     boolean() | undefined,
     beamtalk_class_publish:xref_inputs()
 ) -> ok.
 publish_init_identity(
-    ClassName,
-    Module,
-    Superclass,
-    IsAbstract,
-    InstanceMethods,
     State,
     Meta,
     ExplicitConstructible,
     XrefInputs
 ) ->
-    put(beamtalk_class_name, ClassName),
-    beamtalk_class_publish:cache_identity(Module, Superclass, IsAbstract),
-    put(beamtalk_class_field_defaults, State#class_state.field_defaults),
-    put(beamtalk_class_instance_methods, InstanceMethods),
     beamtalk_class_publish:publish_class(
         create, reflection_view(State), Meta, ExplicitConstructible, XrefInputs
     ).
@@ -972,12 +941,7 @@ handle_call(
 -spec call_rename_class(class_name(), #class_state{}) -> {reply, term(), #class_state{}}.
 call_rename_class(
     NewName,
-    #class_state{
-        name = OldName,
-        module = Module,
-        superclass = Superclass,
-        is_abstract = IsAbstract
-    } = State
+    #class_state{name = OldName} = State
 ) ->
     OldRegName = beamtalk_class_registry:registry_name(OldName),
     NewRegName = beamtalk_class_registry:registry_name(NewName),
@@ -1009,8 +973,6 @@ call_rename_class(
         end,
     case Registered of
         true ->
-            put(beamtalk_class_name, NewName),
-            beamtalk_class_publish:cache_identity(Module, Superclass, IsAbstract),
             %% BT-5938: the renamed row lands whole in one insert, carrying the
             %% facts that move with the class (BT-4409, BT-4299, BT-5161).
             beamtalk_class_publish:publish_class(
@@ -1586,21 +1548,8 @@ apply_class_info(State, ClassInfo) ->
     Projected = project_class_info(
         State#class_state{module = NewModule}, ClassInfo, Meta, NewSuperclass
     ),
-    NewIsAbstract = Projected#class_state.is_abstract,
-    NewInstanceMethods = Projected#class_state.instance_methods,
     NewClassMethods = Projected#class_state.class_methods,
 
-    %% Reconcile field defaults on reload (ADR 0082 "disk wins").
-    %% A compiled reload supplies no field_defaults (defaults are baked into the
-    %% module's new/0), so we clear them; a builder re-register supplies them
-    %% and they are re-cached. Keep the process-dict cache in sync for self new.
-    put(beamtalk_class_field_defaults, Projected#class_state.field_defaults),
-    %% Reconcile the self-dispatch instance-method cache on reload,
-    %% mirroring the field-defaults handling above so fun-backed instance
-    %% dispatch from inside the class process resolves against the current
-    %% method set. The module/superclass/is_abstract PD caches follow.
-    put(beamtalk_class_instance_methods, NewInstanceMethods),
-    beamtalk_class_publish:cache_identity(NewModule, NewSuperclass, NewIsAbstract),
     NewState = Projected,
     %% ADR 0084: reload is memory-vs-disk reconciliation (ADR 0082) — disk
     %% wins. The one publish below writes the reloaded identity, selectors,

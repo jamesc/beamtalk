@@ -599,35 +599,34 @@ test_class_send_ignores_dead_entry_group_leader() ->
 %%% 7. self_class_name — the class named in self-instantiation errors
 %%%
 %%% The self-instantiation error path (class_send(self(), spawn, []) when the
-%%% process dictionary has no usable class metadata) names the class from the
-%%% process dictionary's beamtalk_class_name, or `unknown`. A registered process
+%%% class row has no usable class metadata) names the class from the pid
+%%% reverse index (`beamtalk_object_class_read:own_class_name/0`), or `unknown`. A registered process
 %%% name is NOT consulted (class_name_from_pid/1 used to parse it; BT-4892).
 %%% ============================================================================
 
 self_class_name_test_() ->
     {foreach, fun setup_minimal/0, fun teardown_pids/1, [
-        {"dictionary class name is used", fun test_class_name_from_dictionary/0},
+        {"reverse-index class name is used", fun test_class_name_from_index/0},
         {"unregistered process yields unknown class name",
             fun test_class_name_from_unregistered_pid/0},
         {"registered name is not parsed for the class name",
             fun test_class_name_ignores_registered_name/0}
     ]}.
 
-%% beamtalk_class_name in the process dictionary, but no module: the
+%% A class name in the pid reverse index, but no row (so no module): the
 %% self-instantiation fallback error names that class.
-%% White-box: plants the `beamtalk_class_name` process-dictionary key the self-instantiation fallback error reads.
-test_class_name_from_dictionary() ->
+test_class_name_from_index() ->
     ClassName = 'BT4892DictNameTestClass',
-    put(beamtalk_class_name, ClassName),
+    beamtalk_test_class_row:as_class_process(ClassName),
     try
         ?assertBtError(
             instantiation_error, ClassName, beamtalk_class_dispatch:class_send(self(), spawn, [])
         )
     after
-        erase(beamtalk_class_name)
+        beamtalk_test_class_row:forget_class_process(ClassName)
     end.
 
-%% An anonymous (unregistered) process with an empty process dictionary:
+%% An anonymous (unregistered) process with no reverse-index entry:
 %% the class name is `unknown`.
 test_class_name_from_unregistered_pid() ->
     Parent = self(),
@@ -647,8 +646,8 @@ test_class_name_from_unregistered_pid() ->
         ?assert(false)
     end.
 
-%% A process registered as beamtalk_class_<Name> but with no dictionary
-%% metadata is `unknown`: the registered name is no longer parsed.
+%% A process registered as beamtalk_class_<Name> but with no reverse-index
+%% entry is `unknown`: the registered name is no longer parsed.
 test_class_name_ignores_registered_name() ->
     RegName = beamtalk_class_BT4892RegisteredOnly,
     register(RegName, self()),
@@ -1185,113 +1184,109 @@ test_class_send_unwrap_ok_tuple() ->
 
 %% BT-4679: the former class_send_self_instantiation_* tests. Directly invoking class_send
 %% with self() as the ClassPid triggers handle_self_instantiation, which reads the
-%% process-dictionary class metadata; each row sets (or erases) that metadata and expects
-%% an instantiation_error. {Label, Selector, Args, Precondition}, where Precondition lists
-%% {Key, {put, Value} | erase} for beamtalk_class_name / _module / _is_abstract.
+%% class's own row (ADR 0158); each row sets up (or leaves out) that identity and expects
+%% an instantiation_error. {Label, Selector, Args, Setup}, where Setup lists
+%% `{identity, Name}` (the pid reverse index names this process `Name`) and
+%% `{row, Name, Module, IsAbstract}` (a row for `Name`; `undefined` leaves a fact unset).
 class_send_self_instantiation_error_test_() ->
-    Absent = [
-        {beamtalk_class_name, erase},
-        {beamtalk_class_module, erase},
-        {beamtalk_class_is_abstract, erase}
-    ],
     [
-        {Label, fun() -> class_send_self_instantiation_error_case(Selector, Args, Pre) end}
-     || {Label, Selector, Args, Pre} <- [
-            %% All metadata unset in an eunit worker: instantiation_error.
+        {Label, fun() -> class_send_self_instantiation_error_case(Selector, Args, Setup) end}
+     || {Label, Selector, Args, Setup} <- [
+            %% No identity, no row in an eunit worker: instantiation_error.
             {"missing metadata, new", 'new', [], []},
-            {"missing metadata, new:", 'new:', [#{}], Absent},
-            {"missing metadata, spawn", spawn, [], Absent},
-            {"missing metadata, spawnWith:", 'spawnWith:', [#{}], Absent},
-            %% class_name set but module and is_abstract unset: second clause.
+            {"missing metadata, new:", 'new:', [#{}], []},
+            {"missing metadata, spawn", spawn, [], []},
+            {"missing metadata, spawnWith:", 'spawnWith:', [#{}], []},
+            %% class name set but module and is_abstract unset: second clause.
             {"missing module", 'new', [], [
-                {beamtalk_class_name, {put, 'BT1981SelfInstMissingModule'}},
-                {beamtalk_class_module, erase},
-                {beamtalk_class_is_abstract, erase}
+                {identity, 'BT1981SelfInstMissingModule'},
+                {row, 'BT1981SelfInstMissingModule', undefined, undefined}
             ]},
-            %% class_name and module set but is_abstract unset: third clause.
+            %% class name and module set but is_abstract unset: third clause.
             {"missing is_abstract", 'new', [], [
-                {beamtalk_class_name, {put, 'BT1981SelfInstNoAbstract'}},
-                {beamtalk_class_module, {put, some_fake_module}},
-                {beamtalk_class_is_abstract, erase}
+                {identity, 'BT1981SelfInstNoAbstract'},
+                {row, 'BT1981SelfInstNoAbstract', some_fake_module, undefined}
             ]},
             %% is_abstract set to a non-boolean: catch-all final clause.
             {"corrupt is_abstract", 'new', [], [
-                {beamtalk_class_name, {put, 'BT1981SelfInstCorrupt'}},
-                {beamtalk_class_module, {put, some_fake_module}},
-                {beamtalk_class_is_abstract, {put, not_a_boolean}}
+                {identity, 'BT1981SelfInstCorrupt'},
+                {row, 'BT1981SelfInstCorrupt', some_fake_module, not_a_boolean}
             ]},
-            %% No process-dict class name: handle_self_instantiation_error names
-            %% the class `unknown`.
-            {"unregistered process, no metadata", 'new', [], Absent}
+            %% No class name: handle_self_instantiation_error names the class `unknown`.
+            {"unregistered process, no metadata", 'new', [], []}
         ]
     ].
 
-%% White-box: plants and clears the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys that a class process's self-instantiation reads.
-class_send_self_instantiation_error_case(Selector, Args, Precondition) ->
-    lists:foreach(
-        fun
-            ({Key, {put, Value}}) -> put(Key, Value);
-            ({Key, erase}) -> erase(Key)
-        end,
-        Precondition
-    ),
+class_send_self_instantiation_error_case(Selector, Args, Setup) ->
+    ok = apply_self_class_setup(Setup),
     try
         ?assertBtError(
             instantiation_error, beamtalk_class_dispatch:class_send(self(), Selector, Args)
         )
     after
-        erase(beamtalk_class_name),
-        erase(beamtalk_class_module),
-        erase(beamtalk_class_is_abstract)
+        clear_self_class_setup(Setup)
     end.
+
+%% Make this process a class process as far as a reader can tell (see the table above).
+apply_self_class_setup(Setup) ->
+    ok = beamtalk_class_metadata:new(),
+    lists:foreach(
+        fun
+            ({identity, Name}) ->
+                beamtalk_test_class_row:as_class_process(Name);
+            ({row, Name, Module, IsAbstract}) ->
+                beamtalk_test_class_row:insert(Name, Module, [], none, undefined),
+                %% `put_facts/2` takes any term: the corrupt case is a non-boolean.
+                beamtalk_test_class_row:put_facts(Name, #{is_abstract => IsAbstract})
+        end,
+        Setup
+    ).
+
+clear_self_class_setup(Setup) ->
+    lists:foreach(
+        fun
+            ({identity, Name}) -> beamtalk_test_class_row:forget_class_process(Name);
+            ({row, Name, _, _}) -> beamtalk_test_class_row:delete(Name)
+        end,
+        Setup
+    ).
 
 %% `self class <selector>` inside a class method routes through metaclass_send with
 %% Pid =:= self(). The previous implementation issued a
 %% `gen_server:call(self(), {metaclass_method_call, ...})` and deadlocked with
 %% `{calling_self, ...}`. The self-call branch now short-circuits spawn/new selectors to the
-%% process-dictionary-backed helpers and raises a structured dispatch_error for anything
+%% row-backed helpers and raises a structured dispatch_error for anything
 %% else.
 %% BT-4679: the former metaclass_send_self_call_* tests.
-%% {Label, ExpectedKind, Selector, Args, ProcessDictionary}.
+%% {Label, ExpectedKind, Selector, Args, Setup}, Setup as for the table above.
 metaclass_send_self_call_test_() ->
     [
-        {Label, fun() -> metaclass_send_self_call_case(Kind, Selector, Args, Pd) end}
-     || {Label, Kind, Selector, Args, Pd} <- [
+        {Label, fun() -> metaclass_send_self_call_case(Kind, Selector, Args, Setup) end}
+     || {Label, Kind, Selector, Args, Setup} <- [
             {"spawnWith: with missing metadata", instantiation_error, 'spawnWith:', [#{}], []},
             {"spawnWith:as: with missing metadata", instantiation_error, 'spawnWith:as:',
                 [#{}, anyName], []},
             {"unknown selector raises dispatch_error", dispatch_error, someUserSelector, [], []},
             %% Guard in handle_metaclass_self_named_spawn/3 must reject `Module = undefined`
-            %% explicitly: `is_atom(undefined)` returns true, so a process dictionary with
-            %% the name/is_abstract keys set but the module key missing would otherwise
+            %% explicitly: `is_atom(undefined)` returns true, so a row with the
+            %% name/is_abstract facts set but no module would otherwise
             %% slip through into `class_self_spawn_*` and crash.
             {"named spawn with missing module metadata", instantiation_error, 'spawnWith:as:',
                 [#{}, anyName], [
-                    {beamtalk_class_name, {put, 'BT2005GuardTestClass'}},
-                    {beamtalk_class_module, erase},
-                    {beamtalk_class_is_abstract, {put, false}}
+                    {identity, 'BT2005GuardTestClass'},
+                    {row, 'BT2005GuardTestClass', undefined, false}
                 ]}
         ]
     ].
 
-metaclass_send_self_call_case(Kind, Selector, Args, Pd) ->
+metaclass_send_self_call_case(Kind, Selector, Args, Setup) ->
     Self = beamtalk_class_object:new_meta('Object', self()),
-    Old = [
-        {Key,
-            case Action of
-                erase -> erase(Key);
-                {put, Value} -> put(Key, Value)
-            end}
-     || {Key, Action} <- Pd
-    ],
+    ok = apply_self_class_setup(Setup),
     try
         ?assertBtError(Kind, beamtalk_class_dispatch:metaclass_send(self(), Selector, Args, Self))
     after
-        lists:foreach(fun({Key, OldValue}) -> restore_pd_key(Key, OldValue) end, Old)
+        clear_self_class_setup(Setup)
     end.
-
-restore_pd_key(Key, undefined) -> erase(Key);
-restore_pd_key(Key, Value) -> put(Key, Value).
 
 %% is_test_execution_selector branches — exhaustively cover each test selector.
 is_test_execution_selector_exhaustive_test() ->
@@ -1445,11 +1440,12 @@ class_send_self_instantiation_new_dispatch_test_() ->
             fun test_self_instantiation_spawn_branch/0}
     ]}.
 
-%% White-box: plants the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys that a class process's self-instantiation reads.
 test_self_instantiation_new_branch() ->
-    put(beamtalk_class_name, 'BT1981SelfInstNew'),
-    put(beamtalk_class_module, bt1981_nonexistent_module),
-    put(beamtalk_class_is_abstract, false),
+    Setup = [
+        {identity, 'BT1981SelfInstNew'},
+        {row, 'BT1981SelfInstNew', bt1981_nonexistent_module, false}
+    ],
+    ok = apply_self_class_setup(Setup),
     try
         %% Dispatch hits Type=new branch → calls class_self_new which will
         %% itself fail (module doesn't exist), but the branch is covered.
@@ -1461,16 +1457,15 @@ test_self_instantiation_new_branch() ->
             end),
         ok
     after
-        erase(beamtalk_class_name),
-        erase(beamtalk_class_module),
-        erase(beamtalk_class_is_abstract)
+        clear_self_class_setup(Setup)
     end.
 
-%% White-box: plants the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys that a class process's self-instantiation reads.
 test_self_instantiation_spawn_branch() ->
-    put(beamtalk_class_name, 'BT1981SelfInstSpawn'),
-    put(beamtalk_class_module, bt1981_nonexistent_module),
-    put(beamtalk_class_is_abstract, false),
+    Setup = [
+        {identity, 'BT1981SelfInstSpawn'},
+        {row, 'BT1981SelfInstSpawn', bt1981_nonexistent_module, false}
+    ],
+    ok = apply_self_class_setup(Setup),
     try
         _ =
             (try
@@ -1480,9 +1475,7 @@ test_self_instantiation_spawn_branch() ->
             end),
         ok
     after
-        erase(beamtalk_class_name),
-        erase(beamtalk_class_module),
-        erase(beamtalk_class_is_abstract)
+        clear_self_class_setup(Setup)
     end.
 
 %%% ============================================================================
