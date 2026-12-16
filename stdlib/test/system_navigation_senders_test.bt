@@ -24,11 +24,6 @@ TestCase subclass: SystemNavigationSendersTest
 
   // --- composition primitives must be in place ---
 
-  // The internal helper `collectSendersFor:in:into:` factors out per-class
-  // iteration so it can be unit-checked separately.
-  testHelperCollectSendersIsDefined =>
-    self assert: (SystemNavigation class includesSelector: #collectSendersFor:in:into:)
-
   // --- BT-2195: class-side scanning ---
   //
   // Behavioural assertions (does the metaclass walk produce hits?) live in
@@ -53,7 +48,7 @@ TestCase subclass: SystemNavigationSendersTest
   // `SystemNavigation class methods` returns class-side selectors (via
   // `classLocalMethods`'s `'Metaclass'` clause), and the metaclass
   // receiver responds to `>>` (so the `respondsTo:` guard in
-  // `collectSendersFor:in:into:` does not skip class-side scopes).
+  // `walkMethodsOf:into:do:` does not skip class-side scopes).
   testMetaclassScopePrimitivesPresent =>
     self assert: ((SystemNavigation class) methods includes: #allClasses)
     self assert: ((SystemNavigation class) respondsTo: #'>>')
