@@ -749,12 +749,12 @@ fn test_actor_with_parent_init_and_initialize_defers_to_handle_continue() {
 // Target: gen_server/callbacks.rs — the ClassInfo branch of
 // `inherited_typed_no_default_fields` (the `else if let Some(info) =
 // hierarchy.get_class(&name)` arm), which now delegates nilability to
-// `beamtalk_core::semantic_analysis::is_nilable_type_name` (ADR 0124 §7 A1).
+// `beamtalk_core::semantic_analysis::typed_no_default_fields` (ADR 0124 §7 A1).
 // Reached only when an ancestor class is absent from the current module's
 // AST but present in the pre-loaded ClassHierarchy (BEAM metadata /
 // cross-file compilation).
 
-/// Exercises the shared `is_nilable_type_name()` predicate via the
+/// Exercises the shared nilability predicate (`typed_no_default_fields`) via the
 /// `ClassInfo` path in `inherited_typed_no_default_fields()`.
 ///
 /// A cross-file ancestor is injected via `CodegenOptions::with_class_hierarchy`.
@@ -850,16 +850,16 @@ fn test_cross_file_ancestor_nil_typed_fields_excluded_from_validation() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    // nilField :: Nil — excluded by is_nilable_type_name.
+    // nilField :: Nil — excluded by typed_no_default_fields.
     assert_lacks(
-        "Nil-typed field must be excluded by is_nilable_type_name",
+        "Nil-typed field must be excluded by typed_no_default_fields",
         &code,
         &["'nilField'"],
     );
 
     // nilUnionField :: Integer | Nil — excluded (union member is nilable).
     assert_lacks(
-        "Integer|Nil union field must be excluded by is_nilable_type_name",
+        "Integer|Nil union field must be excluded by typed_no_default_fields",
         &code,
         &["'nilUnionField'"],
     );
@@ -867,7 +867,7 @@ fn test_cross_file_ancestor_nil_typed_fields_excluded_from_validation() {
     // undefinedObjectField :: String | UndefinedObject — excluded (ADR 0124
     // §7: UndefinedObject is the canonical nil class, not just `Nil`).
     assert_lacks(
-        "String|UndefinedObject union field must be excluded by is_nilable_type_name",
+        "String|UndefinedObject union field must be excluded by typed_no_default_fields",
         &code,
         &["'undefinedObjectField'"],
     );

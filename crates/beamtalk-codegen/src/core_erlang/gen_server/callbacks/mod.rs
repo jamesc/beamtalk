@@ -348,7 +348,7 @@ mod tests {
 
     // Nilability itself (ADR 0124 §7 A1) is now a `beamtalk-core` predicate —
     // `beamtalk_core::semantic_analysis::requires_definite_assignment` /
-    // `is_nilable_type_name`, unit-tested directly in
+    // `typed_no_default_fields`, unit-tested directly in
     // `crates/beamtalk-core/src/semantic_analysis/definite_assignment.rs`
     // (plain non-nilable, `| Nil`, `| UndefinedObject`, alias-to-nilable,
     // alias-to-non-nilable, intersection, negation, `late`). What remains
