@@ -702,7 +702,7 @@ fn comment_around_a_cascade_semicolon_is_kept() {
 
 #[test]
 fn comment_inside_parentheses_is_kept() {
-    assert_formats_to("x := (1 // c\n  + 2)\n", "x := (1  // c\n  + 2)\n");
+    assert_formats_to("x := (1 // c\n  + 2)\n", "x := (1  // c\n  + 2\n)\n");
     assert_formats_to("x := ( // open\n  1 + 2)\n", "x := (  // open\n 1 + 2)\n");
     // The `)` after a close comment goes back to the enclosing indentation.
     assert_formats_to("x := (1 + 2 // close\n)\n", "x := (1 + 2  // close\n)\n");

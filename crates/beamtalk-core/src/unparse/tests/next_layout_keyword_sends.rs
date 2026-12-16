@@ -92,7 +92,8 @@ fn a_nested_parenthesised_send_breaks_the_outer_send_first() {
     self
       assert: (Compression
         negotiate: (Dictionary new at: #accept put: \"gzip, deflate\"; yourself)
-        options: #{})
+        options: #{}
+      )
       equals: \"deflate\"
 "
     );

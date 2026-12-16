@@ -111,7 +111,18 @@ pub(crate) fn unparse_expression(expr: &Expression) -> Document<'static> {
             let open = gap_comments(span.start(), GapSlot::AfterOpenParen);
             let close = gap_comments(span.end(), GapSlot::BeforeCloseParen);
             if open.is_none() && close.is_none() {
-                docvec!["(", unparse_expression(expression), ")"]
+                // BT-6375 rule 4: a parenthesised expression that does not
+                // fit on a line closes with its `)` on a line of its own, at
+                // the indent of the line the `(` opens on, so a message after
+                // it (`) reversed`) is plain to see instead of hidden after
+                // `]])`.
+                let inner = unparse_expression(expression);
+                let closer = if inner.contains_hard_line() {
+                    line()
+                } else {
+                    break_("", "")
+                };
+                group(docvec!["(", inner, closer, ")"])
             } else {
                 // The `)` after a close-gap comment starts its own line at
                 // the enclosing indentation.
@@ -810,11 +821,11 @@ fn single_keyword_send(
 /// the rest of the line follows it. A receiver with a newline of its own
 /// keeps the group after it, so the keywords are measured from its last line.
 fn send_group(recv_doc: Document<'static>, keywords: Document<'static>) -> Document<'static> {
-    if recv_doc.contains_hard_line() {
-        docvec![recv_doc, group(keywords)]
-    } else {
-        group(docvec![recv_doc, keywords])
-    }
+    // BT-6375 rule 6: the keywords are their own group, measured from where the
+    // receiver ends, so a receiver that spans lines keeps them on its closing
+    // line (`]) ifTrue: [...]`) when they fit. The receiver's own groups
+    // stop their measure at the first keyword break.
+    docvec![recv_doc, group(keywords)]
 }
 
 /// `recv kw: [block]` with the block hugging the keyword (BT-6307): a send
