@@ -55,7 +55,8 @@ TestCase subclass: SelectorAuditUnusedTest
   testRuntimeCalledSelectorsIsDefined =>
     self assert: (SelectorAudit class includesSelector: #runtimeCalledSelectors)
 
-  testRuntimeCalledSelectorsIsNotEmpty => self deny: (SelectorAudit runtimeCalledSelectors) isEmpty
+  testRuntimeCalledSelectorsIsNotEmpty =>
+    self deny: (SelectorAudit runtimeCalledSelectors) isEmpty
 
   // The verified-real entries must be present: the DNU override is
   // `doesNotUnderstand:args:` (NOT `doesNotUnderstand:`), and lifecycle /
@@ -72,26 +73,11 @@ TestCase subclass: SelectorAuditUnusedTest
   testRuntimeCalledSelectorsContainsFrameworkHooks =>
     rcs := SelectorAudit runtimeCalledSelectors
     #(
-      #handleInfo:,
-      #onLinkedExit:reason:,
-      #asJson,
-      #childSpecs,
-      #strategy,
-      #maxRestarts,
-      #restartWindow,
-      #childClass,
-      #maxChildren,
-      #childShutdown,
-      #supervisionSpec,
-      #equals:,
-      #supervisionPolicy,
-      #isSupervisor,
-      #secretState,
-      #secretSelectors
+      #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts,
+      #restartWindow, #childClass, #maxChildren, #childShutdown, #supervisionSpec, #equals:,
+      #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors
     )
-      do: [:s |
-        self assert: (rcs includes: s)
-      ]
+      do: [:s | self assert: (rcs includes: s)]
 
   testRuntimeCalledSelectorsContainsDisplayAndHash =>
     rcs := SelectorAudit runtimeCalledSelectors

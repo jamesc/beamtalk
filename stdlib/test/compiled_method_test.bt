@@ -30,7 +30,8 @@ TestCase subclass: CompiledMethodTest
     self assert: (Counter >> #getValue) argumentCount equals: 0
     self assert: (Counter >> #increment) argumentCount equals: 0
 
-  testSource => self assert: (Counter >> #getValue) source equals: "getValue => self.value"
+  testSource =>
+    self assert: (Counter >> #getValue) source equals: "getValue => self.value"
 
   testPrintString =>
     self assert: (Counter >> #getValue) printString equals: "CompiledMethod(getValue)"
@@ -40,7 +41,8 @@ TestCase subclass: CompiledMethodTest
     @expect dnu
     self should: [42 >> #foo] raise: #type_error
 
-  testAsString => self assert: (Counter >> #getValue) asString equals: "CompiledMethod(getValue)"
+  testAsString =>
+    self assert: (Counter >> #getValue) asString equals: "CompiledMethod(getValue)"
 
   // BT-2195: `>>` on a metaclass receiver looks up class-side methods.
   // `SystemNavigation class >> #allClasses` is a defined class-side selector,

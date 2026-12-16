@@ -11,7 +11,8 @@
 
 TestCase subclass: Bt4000LoopBodyConditionalReceiverTest
 
-  testWhileRepro => self assert: Bt4000LoopBodyConditionalReceiverActor spawn whileRepro equals: 0
+  testWhileRepro =>
+    self assert: Bt4000LoopBodyConditionalReceiverActor spawn whileRepro equals: 0
 
   testTimesRepeat =>
     self assert: Bt4000LoopBodyConditionalReceiverActor spawn timesRepro equals: #[3, 2]
@@ -34,7 +35,8 @@ TestCase subclass: Bt4000LoopBodyConditionalReceiverTest
   testAndOperand =>
     self assert: Bt4000LoopBodyConditionalReceiverActor spawn andOperand equals: #[3, 1]
 
-  testFoldBody => self assert: Bt4000LoopBodyConditionalReceiverActor spawn foldBody equals: #[3, 5]
+  testFoldBody =>
+    self assert: Bt4000LoopBodyConditionalReceiverActor spawn foldBody equals: #[3, 5]
 
   testNonLocalReturnFromArm =>
     a := Bt4000LoopBodyConditionalReceiverActor spawn

@@ -122,7 +122,9 @@ TestCase subclass: GuardReturnTest
     self
       should: [GuardReturnObject bothFalseFirst: NonBooleanCondCalling new]
       raise: #does_not_understand
-    self should: [GuardReturnObject both: nil] raise: #does_not_understand
+    self
+      should: [GuardReturnObject both: nil]
+      raise: #does_not_understand
 
   testBothBranchesNestedInsideAnotherConditional =>
     self assert: (GuardReturnObject nested: true inner: true) equals: #tt

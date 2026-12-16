@@ -59,7 +59,10 @@ TestCase subclass: FileHandleIoTest
         h writeLine: "first"
         h writeLine: "second"
       ]
-    File open: "target/bt-test-tmp/handle_append.log" mode: #append do: [:h | h writeLine: "third"]
+    File
+      open: "target/bt-test-tmp/handle_append.log"
+      mode: #append
+      do: [:h | h writeLine: "third"]
     reread := File
       open: "target/bt-test-tmp/handle_append.log"
       mode: #read
@@ -344,9 +347,8 @@ TestCase subclass: FileHandleIoTest
       open: "target/bt-test-tmp/handle_responds.txt"
       mode: #read
       do: [:h |
-        (h respondsTo: #sync) and: [
-          (h respondsTo: #close) and: [(h respondsTo: #isOpen) and: [h respondsTo: #seek:]]
-        ]
+        (h respondsTo: #sync)
+          and: [(h respondsTo: #close) and: [(h respondsTo: #isOpen) and: [h respondsTo: #seek:]]]
       ]
     self assert: result unwrap
 

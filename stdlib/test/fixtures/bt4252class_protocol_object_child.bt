@@ -42,6 +42,7 @@ Bt4252ClassProtocolObjectBase subclass: Bt4252ClassProtocolObjectChild
   // class-side self-send): a selector only the `Class` chain answers runs in
   // place; one the class defines, or a class-variable reflection send, still
   // raises `dispatch_error`.
-  class byNamePrintString => (Beamtalk classNamed: #Bt4252ClassProtocolObjectChild) printString
+  class byNamePrintString =>
+    (Beamtalk classNamed: #Bt4252ClassProtocolObjectChild) printString
 
   foo => 1

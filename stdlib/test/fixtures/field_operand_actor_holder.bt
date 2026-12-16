@@ -19,7 +19,8 @@ Actor subclass: FieldOperandActorHolder
     nil
 
   /// `+ - * /` on the untyped slot.
-  arithUntyped: q :: FieldOperandPoint -> Array => #[self.p + q, self.p - q, self.p * 2, self.p / 2]
+  arithUntyped: q :: FieldOperandPoint -> Array =>
+    #[self.p + q, self.p - q, self.p * 2, self.p / 2]
 
   /// `< > <= >=` on the untyped slot.
   compareUntyped: q :: FieldOperandPoint -> Array =>

@@ -49,17 +49,20 @@ TestCase subclass: Adr0131KeyedDoTest
     self assert: (Adr0131KeyedDoClass returnInArm: true) equals: nil
     self assert: (Adr0131KeyedDoClass returnInArm: false) equals: 0
 
-  testClassAssigned => self assert: (Adr0131KeyedDoClass assigned) equals: #[nil, 3]
+  testClassAssigned =>
+    self assert: (Adr0131KeyedDoClass assigned) equals: #[nil, 3]
 
   testValueTop => self assert: ((Adr0131KeyedDoValue new) top) equals: 3
 
   testValueTopKey => self assert: ((Adr0131KeyedDoValue new) topKey) equals: 3
 
-  testValueViaLocal => self assert: ((Adr0131KeyedDoValue new) viaLocal) equals: 3
+  testValueViaLocal =>
+    self assert: ((Adr0131KeyedDoValue new) viaLocal) equals: 3
 
   testValueEmpty => self assert: ((Adr0131KeyedDoValue new) empty) equals: 0
 
-  testValueKeysUsed => self assert: ((Adr0131KeyedDoValue new) keysUsed) equals: 12
+  testValueKeysUsed =>
+    self assert: ((Adr0131KeyedDoValue new) keysUsed) equals: 12
 
   testValueInArm =>
     self assert: ((Adr0131KeyedDoValue new) inArm: true) equals: 3
@@ -79,9 +82,11 @@ TestCase subclass: Adr0131KeyedDoTest
 
   testValueInOnDo => self assert: ((Adr0131KeyedDoValue new) inOnDo) equals: 3
 
-  testValueInEnsure => self assert: ((Adr0131KeyedDoValue new) inEnsure) equals: 3
+  testValueInEnsure =>
+    self assert: ((Adr0131KeyedDoValue new) inEnsure) equals: 3
 
-  testValueInHandler => self assert: ((Adr0131KeyedDoValue new) inHandler) equals: 3
+  testValueInHandler =>
+    self assert: ((Adr0131KeyedDoValue new) inHandler) equals: 3
 
   testValueNested => self assert: ((Adr0131KeyedDoValue new) nested) equals: 23
 
@@ -93,17 +98,20 @@ TestCase subclass: Adr0131KeyedDoTest
     self assert: ((Adr0131KeyedDoValue new) returnInArm: true) equals: nil
     self assert: ((Adr0131KeyedDoValue new) returnInArm: false) equals: 0
 
-  testValueAssigned => self assert: ((Adr0131KeyedDoValue new) assigned) equals: #[nil, 3]
+  testValueAssigned =>
+    self assert: ((Adr0131KeyedDoValue new) assigned) equals: #[nil, 3]
 
   testActorTop => self assert: ((Adr0131KeyedDoActor spawn) top) equals: 3
 
   testActorTopKey => self assert: ((Adr0131KeyedDoActor spawn) topKey) equals: 3
 
-  testActorViaLocal => self assert: ((Adr0131KeyedDoActor spawn) viaLocal) equals: 3
+  testActorViaLocal =>
+    self assert: ((Adr0131KeyedDoActor spawn) viaLocal) equals: 3
 
   testActorEmpty => self assert: ((Adr0131KeyedDoActor spawn) empty) equals: 0
 
-  testActorKeysUsed => self assert: ((Adr0131KeyedDoActor spawn) keysUsed) equals: 12
+  testActorKeysUsed =>
+    self assert: ((Adr0131KeyedDoActor spawn) keysUsed) equals: 12
 
   testActorInArm =>
     self assert: ((Adr0131KeyedDoActor spawn) inArm: true) equals: 3
@@ -117,17 +125,22 @@ TestCase subclass: Adr0131KeyedDoTest
 
   testActorInToDo => self assert: ((Adr0131KeyedDoActor spawn) inToDo) equals: 6
 
-  testActorInTimes => self assert: ((Adr0131KeyedDoActor spawn) inTimes) equals: 6
+  testActorInTimes =>
+    self assert: ((Adr0131KeyedDoActor spawn) inTimes) equals: 6
 
-  testActorInWhile => self assert: ((Adr0131KeyedDoActor spawn) inWhile) equals: 6
+  testActorInWhile =>
+    self assert: ((Adr0131KeyedDoActor spawn) inWhile) equals: 6
 
   testActorInOnDo => self assert: ((Adr0131KeyedDoActor spawn) inOnDo) equals: 3
 
-  testActorInEnsure => self assert: ((Adr0131KeyedDoActor spawn) inEnsure) equals: 3
+  testActorInEnsure =>
+    self assert: ((Adr0131KeyedDoActor spawn) inEnsure) equals: 3
 
-  testActorInHandler => self assert: ((Adr0131KeyedDoActor spawn) inHandler) equals: 3
+  testActorInHandler =>
+    self assert: ((Adr0131KeyedDoActor spawn) inHandler) equals: 3
 
-  testActorNested => self assert: ((Adr0131KeyedDoActor spawn) nested) equals: 23
+  testActorNested =>
+    self assert: ((Adr0131KeyedDoActor spawn) nested) equals: 23
 
   testActorInArmInDo =>
     self assert: ((Adr0131KeyedDoActor spawn) inArmInDo: true) equals: 6
@@ -137,11 +150,14 @@ TestCase subclass: Adr0131KeyedDoTest
     self assert: ((Adr0131KeyedDoActor spawn) returnInArm: true) equals: nil
     self assert: ((Adr0131KeyedDoActor spawn) returnInArm: false) equals: 0
 
-  testActorAssigned => self assert: ((Adr0131KeyedDoActor spawn) assigned) equals: #[nil, 3]
+  testActorAssigned =>
+    self assert: ((Adr0131KeyedDoActor spawn) assigned) equals: #[nil, 3]
 
-  testActorStateful => self assert: ((Adr0131KeyedDoActor spawn) stateful) equals: #[3, 3]
+  testActorStateful =>
+    self assert: ((Adr0131KeyedDoActor spawn) stateful) equals: #[3, 3]
 
-  testActorStatefulInDo => self assert: ((Adr0131KeyedDoActor spawn) statefulInDo) equals: #[6, 6]
+  testActorStatefulInDo =>
+    self assert: ((Adr0131KeyedDoActor spawn) statefulInDo) equals: #[6, 6]
 
   testClassViaParamDictionary =>
     self assert: (Adr0131KeyedDoClass viaParam: #{#a => 1, #b => 2}) equals: 2

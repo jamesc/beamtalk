@@ -429,29 +429,10 @@ sealed typed Object subclass: SelectorAudit
   ///   `secretSelectors` — class-side hooks the runtime queries on a class.
   class runtimeCalledSelectors -> List(Symbol) =>
     #(
-      #initialize,
-      #terminate:,
-      #doesNotUnderstand:args:,
-      #printString,
-      #displayString,
-      #inspect,
-      #hash,
-      #handleInfo:,
-      #onLinkedExit:reason:,
-      #asJson,
-      #childSpecs,
-      #strategy,
-      #maxRestarts,
-      #restartWindow,
-      #childClass,
-      #maxChildren,
-      #childShutdown,
-      #supervisionSpec,
-      #equals:,
-      #supervisionPolicy,
-      #isSupervisor,
-      #secretState,
-      #secretSelectors
+      #initialize, #terminate:, #doesNotUnderstand:args:, #printString, #displayString, #inspect,
+      #hash, #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts,
+      #restartWindow, #childClass, #maxChildren, #childShutdown, #supervisionSpec, #equals:,
+      #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors
     )
 
   /// Append a `#{#class, #selector}` record for every locally-defined selector
@@ -508,9 +489,8 @@ sealed typed Object subclass: SelectorAudit
       into: result :: List(Dictionary) -> List(Dictionary) =>
     skipForTest := isTestCase and: [self isTestRunnerSelector: methodSel]
     ((sent includes: methodSel) or: [
-      (excluded includes: methodSel) or: [
-        skipForTest or: [self isPrimitiveMethod: methodSel in: aScope]
-      ]
+      (excluded includes: methodSel)
+        or: [skipForTest or: [self isPrimitiveMethod: methodSel in: aScope]]
     ]
     ) ifTrue: [result] ifFalse: [result add: #{#class => owner, #selector => methodSel}]
 

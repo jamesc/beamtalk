@@ -71,7 +71,8 @@ TestCase subclass: LoggerTest
 
   testDebugTargetsIsList => self assert: (Logger debugTargets isKindOf: List)
 
-  testActiveDebugTargetsIsList => self assert: (Logger activeDebugTargets isKindOf: List)
+  testActiveDebugTargetsIsList =>
+    self assert: (Logger activeDebugTargets isKindOf: List)
 
   testLoggerInfoIsString => self assert: (Logger loggerInfo isKindOf: String)
 

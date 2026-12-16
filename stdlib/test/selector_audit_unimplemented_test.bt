@@ -82,7 +82,8 @@ TestCase subclass: SelectorAuditUnimplementedTest
   testHelperDnuHandlerScopesIsDefined =>
     self assert: (SelectorAudit class includesSelector: #dnuHandlerScopesFrom:into:)
 
-  testHelperLiveRowsOfIsDefined => self assert: (SelectorAudit class includesSelector: #liveRowsOf:)
+  testHelperLiveRowsOfIsDefined =>
+    self assert: (SelectorAudit class includesSelector: #liveRowsOf:)
 
   // D13: rows whose owner no longer resolves are dropped; order is preserved.
   testLiveRowsOfDropsRowsWithRemovedOwner =>
@@ -124,9 +125,8 @@ TestCase subclass: SelectorAuditUnimplementedTest
     // so the filter below cannot silently drop every row.
     self assert: Integer sourceFile isNil
     self assert: Integer class sourceFile isNil
-    stdlibRows := SelectorAudit unimplementedSelectors select: [:row |
-      (row at: #sites) anySatisfy: [:site | (site at: #class) sourceFile isNil]
-    ]
+    stdlibRows := SelectorAudit unimplementedSelectors
+      select: [:row | (row at: #sites) anySatisfy: [:site | (site at: #class) sourceFile isNil]]
     self assert: (stdlibRows collect: [:r | r at: #selector]) equals: #()
 
   // BT-6196: a protocol's required selectors, class-side ones included, count as

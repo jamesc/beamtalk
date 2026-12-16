@@ -167,6 +167,5 @@ TestCase subclass: ConstantClassMethodTest
     // test shadows, folds and so was checked above.
     kinds := Erlang beamtalk_class_metadata lookup_constant_class_methods: #Bt4504ConstKinds
     self assert: kinds size equals: 7
-    kinds keys do: [:sel |
-      self assert: (self folds: sel of: Bt4504ConstKinds value: (kinds at: sel))
-    ]
+    kinds keys
+      do: [:sel | self assert: (self folds: sel of: Bt4504ConstKinds value: (kinds at: sel))]

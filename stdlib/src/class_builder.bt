@@ -116,7 +116,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder classMethodSource: #{ #doubled: => "doubled: n => n * 2" }
   /// ```
-  classMethodSource: aDict :: Dictionary -> Dictionary => self.classMethodSource := aDict
+  classMethodSource: aDict :: Dictionary -> Dictionary =>
+    self.classMethodSource := aDict
 
   /// Set instance-method display signatures as a `selector => signature` map
   /// (ADR 0084, BT-2268).
@@ -130,7 +131,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder methodSignatures: #{ #increment => "increment -> Integer" }
   /// ```
-  methodSignatures: aDict :: Dictionary -> Dictionary => self.methodSignatures := aDict
+  methodSignatures: aDict :: Dictionary -> Dictionary =>
+    self.methodSignatures := aDict
 
   /// Set class-side method display signatures as a `selector => signature` map
   /// (ADR 0084, BT-2268).
@@ -142,7 +144,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder classMethodSignatures: #{ #default => "default -> Counter" }
   /// ```
-  classMethodSignatures: aDict :: Dictionary -> Dictionary => self.classMethodSignatures := aDict
+  classMethodSignatures: aDict :: Dictionary -> Dictionary =>
+    self.classMethodSignatures := aDict
 
   /// Set instance-method return-type metadata as a `selector => type` map
   /// (ADR 0084, BT-2268).
@@ -155,7 +158,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder methodReturnTypes: #{ #increment => #Integer }
   /// ```
-  methodReturnTypes: aDict :: Dictionary -> Dictionary => self.methodReturnTypes := aDict
+  methodReturnTypes: aDict :: Dictionary -> Dictionary =>
+    self.methodReturnTypes := aDict
 
   /// Set class-side method return-type metadata as a `selector => type` map
   /// (ADR 0084, BT-2268).
@@ -166,7 +170,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder classMethodReturnTypes: #{ #default => #Counter }
   /// ```
-  classMethodReturnTypes: aDict :: Dictionary -> Dictionary => self.classMethodReturnTypes := aDict
+  classMethodReturnTypes: aDict :: Dictionary -> Dictionary =>
+    self.classMethodReturnTypes := aDict
 
   /// Set per-method doc comments as a `selector => doc string` map
   /// (ADR 0084, BT-2268).
@@ -190,7 +195,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder classMethodDocs: #{ #default => "Build a fresh counter." }
   /// ```
-  classMethodDocs: aDict :: Dictionary -> Dictionary => self.classMethodDocs := aDict
+  classMethodDocs: aDict :: Dictionary -> Dictionary =>
+    self.classMethodDocs := aDict
 
   /// Set the class-level doc comment (ADR 0084, BT-2268).
   ///
@@ -226,7 +232,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder isConstructible: false
   /// ```
-  isConstructible: aBoolean :: Boolean -> Boolean => self.isConstructible := aBoolean
+  isConstructible: aBoolean :: Boolean -> Boolean =>
+    self.isConstructible := aBoolean
 
   // === Incremental mutation (browser use case) ===
 
@@ -303,7 +310,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder modifier: #sealed
   /// ```
-  modifier: aSymbol :: Symbol -> List(Symbol) => self.modifiers := self.modifiers add: aSymbol
+  modifier: aSymbol :: Symbol -> List(Symbol) =>
+    self.modifiers := self.modifiers add: aSymbol
 
   /// Set the backing Erlang module for a native Actor class.
   ///
@@ -314,7 +322,8 @@ typed Actor subclass: ClassBuilder
   /// ```beamtalk
   /// builder native: #beamtalk_subprocess
   /// ```
-  native: anErlangModule :: Symbol -> Symbol => self.backingModule := anErlangModule
+  native: anErlangModule :: Symbol -> Symbol =>
+    self.backingModule := anErlangModule
 
   /// Set the class's declared shape version (ADR 0123 §1) — the
   /// programmatic counterpart to the `shapeVersion: N` header clause on a

@@ -154,9 +154,8 @@ Actor subclass: Bt4003ResidualsActor
   // BT-4287 review: a fold inside a conditional's arm block (a statement of
   // the arm's frame), and a fold two operands deep.
   andArgInCollect =>
-    r := #(1, 2) collect: [:x |
-      (x > 0) and: [(self.items inject: 0 into: [:b :y | b + self bump]) > 3]
-    ]
+    r := #(1, 2)
+      collect: [:x | (x > 0) and: [(self.items inject: 0 into: [:b :y | b + self bump]) > 3]]
     #(r, self.n)
 
   deeperOperandInCollect =>
@@ -183,9 +182,8 @@ Actor subclass: Bt4003ResidualsActor
     -1
 
   oProtectedInDo =>
-    #(1, 2) do: [:x |
-      [x + (self.items inject: 0 into: [:b :y | b + self bump])] on: Error do: [:e | 0]
-    ]
+    #(1, 2)
+      do: [:x | [x + (self.items inject: 0 into: [:b :y | b + self bump])] on: Error do: [:e | 0]]
     self.n
 
   oHandlerInDo =>
@@ -212,9 +210,8 @@ Actor subclass: Bt4003ResidualsActor
     self.n
 
   oIfAbsentInDo =>
-    #(1, 2) do: [:x |
-      #{} at: x ifAbsent: [x + (self.items inject: 0 into: [:b :y | b + self bump])]
-    ]
+    #(1, 2)
+      do: [:x | #{} at: x ifAbsent: [x + (self.items inject: 0 into: [:b :y | b + self bump])]]
     self.n
 
   oIfNoneHandler =>

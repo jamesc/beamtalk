@@ -15,7 +15,8 @@ TestCase subclass: SubprocessTest
   // --- Platform command helpers ---
   echoExe => self.isUnix ifTrue: ["/bin/echo"] ifFalse: ["cmd"]
 
-  echoArgs: text => self.isUnix ifTrue: [#(text)] ifFalse: [#("/c", "echo " ++ text)]
+  echoArgs: text =>
+    self.isUnix ifTrue: [#(text)] ifFalse: [#("/c", "echo " ++ text)]
 
   shellExe => self.isUnix ifTrue: ["/bin/sh"] ifFalse: ["cmd"]
 
@@ -23,7 +24,8 @@ TestCase subclass: SubprocessTest
 
   sleepExe => self.isUnix ifTrue: ["/bin/sleep"] ifFalse: ["cmd"]
 
-  sleepArgs => self.isUnix ifTrue: [#("60")] ifFalse: [#("/c", "ping -n 60 127.0.0.1 >nul")]
+  sleepArgs =>
+    self.isUnix ifTrue: [#("60")] ifFalse: [#("/c", "ping -n 60 127.0.0.1 >nul")]
 
   trueExe => self.isUnix ifTrue: ["/usr/bin/env"] ifFalse: ["cmd"]
 
@@ -44,7 +46,8 @@ TestCase subclass: SubprocessTest
       ifTrue: ["echo x >&2; echo y >&2; echo z >&2"]
       ifFalse: ["(echo x& echo y& echo z)>&2"]
 
-  partialLineScript => self.isUnix ifTrue: ["printf hello"] ifFalse: ["<nul set /p =hello"]
+  partialLineScript =>
+    self.isUnix ifTrue: ["printf hello"] ifFalse: ["<nul set /p =hello"]
 
   pwdScript => self.isUnix ifTrue: ["pwd"] ifFalse: ["cd"]
 

@@ -8,6 +8,7 @@
 Actor subclass: NamedConfigSupWorker
   state: label :: String = ""
 
-  class start: label :: String -> NamedConfigSupWorker => self spawnWith: #{#label => label}
+  class start: label :: String -> NamedConfigSupWorker =>
+    self spawnWith: #{#label => label}
 
   label -> String => self.label

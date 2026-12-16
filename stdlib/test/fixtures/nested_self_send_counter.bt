@@ -113,9 +113,11 @@ Actor subclass: NestedSelfSendCounter
 
   recordViaCollectLoopBinaryOp => self.items collect: [:x | x + self bumpCount]
 
-  recordViaInjectLoopBinaryOp => self.items inject: 0 into: [:acc :x | acc + x + self bumpCount]
+  recordViaInjectLoopBinaryOp =>
+    self.items inject: 0 into: [:acc :x | acc + x + self bumpCount]
 
-  recordViaSelectLoopBinaryOp => self.items select: [:x | (x + self bumpCount) > 0]
+  recordViaSelectLoopBinaryOp =>
+    self.items select: [:x | (x + self bumpCount) > 0]
 
   recordViaTimesRepeatBinaryOp => 3 timesRepeat: [1 + self bumpCount]
 

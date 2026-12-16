@@ -64,9 +64,8 @@ typed Server subclass: TranscriptStream
   /// Transcript subscribe: aPid
   /// ```
   subscribe: aPid :: Pid -> Nil =>
-    (self.subscribers includesKey: aPid) ifFalse: [
-      self.subscribers := self.subscribers at: aPid put: aPid monitor
-    ]
+    (self.subscribers includesKey: aPid)
+      ifFalse: [self.subscribers := self.subscribers at: aPid put: aPid monitor]
     nil
 
   /// Stop sending transcript output to a process.

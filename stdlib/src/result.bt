@@ -157,7 +157,8 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) valueOr: 0    // => 42
   /// (Result error: #x) valueOr: 0 // => 0
   /// ```
-  valueOr: default :: T -> T => self.isOk ifTrue: [self.okValue] ifFalse: [default]
+  valueOr: default :: T -> T =>
+    self.isOk ifTrue: [self.okValue] ifFalse: [default]
 
   /// Unwrap the success value, or evaluate a block with the error reason.
   ///
@@ -196,7 +197,8 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) unwrap         // => 42
   /// (Result error: #x) unwrap      // => ERROR: unwrap called on Result error: #x
   /// ```
-  unwrap -> T => self.isOk ifTrue: [self.okValue] ifFalse: [self unwrapError: self.errReason]
+  unwrap -> T =>
+    self.isOk ifTrue: [self.okValue] ifFalse: [self unwrapError: self.errReason]
 
   /// Internal FFI seam (ADR 0101 Part 4): raise the appropriate exception for
   /// `unwrap` on a `Result error` (re-raising an `Exception` reason directly,
@@ -210,7 +212,8 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// Stays inline FFI (not `self delegate`): the backing function takes only
   /// `aReason`, not `self` — `self delegate` would wrongly thread `self` as
   /// an extra leading argument.
-  internal unwrapError: aReason :: E -> T => (Erlang beamtalk_result) unwrapError: aReason
+  internal unwrapError: aReason :: E -> T =>
+    (Erlang beamtalk_result) unwrapError: aReason
 
   // ===== Instance Methods — Transformers =====
 

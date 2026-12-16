@@ -11,11 +11,14 @@ TestCase subclass: DurationTest
     self assert: d class equals: Duration
     self assert: d asMilliseconds equals: 1500
 
-  testConstructionSeconds => self assert: (Duration seconds: 90) asMilliseconds equals: 90000
+  testConstructionSeconds =>
+    self assert: (Duration seconds: 90) asMilliseconds equals: 90000
 
-  testConstructionMinutes => self assert: (Duration minutes: 2) asSeconds equals: 120
+  testConstructionMinutes =>
+    self assert: (Duration minutes: 2) asSeconds equals: 120
 
-  testConstructionHours => self assert: (Duration hours: 2) asMinutes equals: 120
+  testConstructionHours =>
+    self assert: (Duration hours: 2) asMinutes equals: 120
 
   testConstructionDays => self assert: (Duration days: 1) asHours equals: 24
 
@@ -24,7 +27,8 @@ TestCase subclass: DurationTest
     self assert: (Duration seconds: 1.5) asMilliseconds equals: 1500
     self assert: (Duration minutes: 1.5) asSeconds equals: 90
 
-  testConstructionNegative => self assert: (Duration seconds: -1) asMilliseconds equals: -1000
+  testConstructionNegative =>
+    self assert: (Duration seconds: -1) asMilliseconds equals: -1000
 
   // ===== Conversions =====
   testConversionsTruncateTowardZero =>

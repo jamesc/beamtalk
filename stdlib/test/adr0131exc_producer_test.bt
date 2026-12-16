@@ -526,9 +526,11 @@ TestCase subclass: Adr0131ExcProducerTest
   testActorFieldValueInArm1 =>
     self assert: ((Adr0131ExcProducerActor spawn) fieldValueInArm: false) equals: #[0, 0]
 
-  testActorFieldInBody => self assert: ((Adr0131ExcProducerActor spawn) fieldInBody) equals: #[1, 1]
+  testActorFieldInBody =>
+    self assert: ((Adr0131ExcProducerActor spawn) fieldInBody) equals: #[1, 1]
 
-  testActorFieldRaise => self assert: ((Adr0131ExcProducerActor spawn) fieldRaise) equals: #[0, 0]
+  testActorFieldRaise =>
+    self assert: ((Adr0131ExcProducerActor spawn) fieldRaise) equals: #[0, 0]
 
   testActorFieldFieldAssign =>
     self assert: ((Adr0131ExcProducerActor spawn) fieldFieldAssign) equals: #[4, 1]
@@ -536,4 +538,5 @@ TestCase subclass: Adr0131ExcProducerTest
   testActorFieldInHandler =>
     self assert: ((Adr0131ExcProducerActor spawn) fieldInHandler) equals: #[10, 1]
 
-  testActorFieldInLoop => self assert: ((Adr0131ExcProducerActor spawn) fieldInLoop) equals: #[3, 3]
+  testActorFieldInLoop =>
+    self assert: ((Adr0131ExcProducerActor spawn) fieldInLoop) equals: #[3, 3]

@@ -68,6 +68,7 @@ TestCase subclass: LoopLastExprReturnTest
     sum := 0
     1 to: 5 do: [:i | sum := sum + i]
 
-  testNlrNoEarlyReturnReturnsNil => self assert: self nlrNoEarlyReturn equals: nil
+  testNlrNoEarlyReturnReturnsNil =>
+    self assert: self nlrNoEarlyReturn equals: nil
 
   testNlrEarlyReturnReturnsValue => self assert: self nlrEarlyReturn equals: 10

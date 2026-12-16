@@ -16,7 +16,8 @@ TestCase subclass: Bt4991IfFalseIfTrueTest
 
   untyped: cond => cond ifFalse: ["no"] ifTrue: ["yes"]
 
-  blocks: cond false: falseBlock true: trueBlock => cond ifFalse: falseBlock ifTrue: trueBlock
+  blocks: cond false: falseBlock true: trueBlock =>
+    cond ifFalse: falseBlock ifTrue: trueBlock
 
   // `^` in one block: a plain early return from the method.
   earlyInFalseArm: cond =>

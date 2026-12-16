@@ -14,19 +14,24 @@
 
 TestCase subclass: WorkspaceTest
 
-  testIncludesSelectorClasses => self assert: (Workspace class includesSelector: #classes)
+  testIncludesSelectorClasses =>
+    self assert: (Workspace class includesSelector: #classes)
 
-  testIncludesSelectorTestClasses => self assert: (Workspace class includesSelector: #testClasses)
+  testIncludesSelectorTestClasses =>
+    self assert: (Workspace class includesSelector: #testClasses)
 
-  testIncludesSelectorBindings => self assert: (Workspace class includesSelector: #bindings)
+  testIncludesSelectorBindings =>
+    self assert: (Workspace class includesSelector: #bindings)
 
-  testIncludesSelectorLoadColon => self assert: (Workspace class includesSelector: #load:)
+  testIncludesSelectorLoadColon =>
+    self assert: (Workspace class includesSelector: #load:)
 
   // ADR 0082 Phase 1 (BT-2285): new-class creation facade method. The live
   // happy path + the four validation errors require a workspace + project tree
   // and are covered in tests/repl-protocol/cases/workspace_new_class.btscript
   // and the loader's EUnit tests; BUnit only verifies the selector exists.
-  testIncludesSelectorNewClassAt => self assert: (Workspace class includesSelector: #newClass:at:)
+  testIncludesSelectorNewClassAt =>
+    self assert: (Workspace class includesSelector: #newClass:at:)
 
   // ADR 0114 Phase 2 (BT-3272): pure file-move facade method. Like
   // `newClass:at:` above, the live success/refusal paths need a project
@@ -34,15 +39,18 @@ TestCase subclass: WorkspaceTest
   // beamtalk_repl_loader_move_class_tests (EUnit) — the `Workspace` facade
   // is not available in this BUnit context (see this file's own header
   // comment), so BUnit only verifies the selector is present on the facade.
-  testIncludesSelectorMoveClassTo => self assert: (Workspace class includesSelector: #moveClass:to:)
+  testIncludesSelectorMoveClassTo =>
+    self assert: (Workspace class includesSelector: #moveClass:to:)
 
   // ADR 0082 Phase 2 (BT-2286): flush + flush: selectors. Live splice + atomic
   // rename + external-edit detection are covered in the
   // beamtalk_workspace_flush_tests EUnit suite. BUnit only verifies the
   // selectors are present on the facade.
-  testIncludesSelectorFlush => self assert: (Workspace class includesSelector: #flush)
+  testIncludesSelectorFlush =>
+    self assert: (Workspace class includesSelector: #flush)
 
-  testIncludesSelectorFlushColon => self assert: (Workspace class includesSelector: #flush:)
+  testIncludesSelectorFlushColon =>
+    self assert: (Workspace class includesSelector: #flush:)
 
   // ADR 0113 Phase 2 (BT-3207): destructive-tier flush selectors. Live
   // tiering behaviour is covered in beamtalk_workspace_flush_tests (EUnit)
@@ -54,9 +62,11 @@ TestCase subclass: WorkspaceTest
   testIncludesSelectorFlushConfirmDestructive =>
     self assert: (Workspace class includesSelector: #flush:confirmDestructive:)
 
-  testIncludesSelectorTest => self assert: (Workspace class includesSelector: #test)
+  testIncludesSelectorTest =>
+    self assert: (Workspace class includesSelector: #test)
 
-  testIncludesSelectorTestColon => self assert: (Workspace class includesSelector: #test:)
+  testIncludesSelectorTestColon =>
+    self assert: (Workspace class includesSelector: #test:)
 
   // BT-3633: node/program introspection moved off Workspace (ADR 0129
   // amendment): actors/actorAt:/actorsOf:/processes/supervisors -> Node,
@@ -70,9 +80,11 @@ TestCase subclass: WorkspaceTest
     self deny: (Workspace class includesSelector: #supervisor)
     self deny: (Workspace class includesSelector: #nodes)
 
-  testIncludesSelectorBindAs => self assert: (Workspace class includesSelector: #bind:as:)
+  testIncludesSelectorBindAs =>
+    self assert: (Workspace class includesSelector: #bind:as:)
 
-  testIncludesSelectorUnbind => self assert: (Workspace class includesSelector: #unbind:)
+  testIncludesSelectorUnbind =>
+    self assert: (Workspace class includesSelector: #unbind:)
 
   // ADR 0081 Phases 5 & 7 (BT-2368): session navigation. BUnit only verifies
   // the selectors exist on the facade. Live behaviour (currentSession value
@@ -82,11 +94,13 @@ TestCase subclass: WorkspaceTest
   testIncludesSelectorCurrentSession =>
     self assert: (Workspace class includesSelector: #currentSession)
 
-  testIncludesSelectorSessions => self assert: (Workspace class includesSelector: #sessions)
+  testIncludesSelectorSessions =>
+    self assert: (Workspace class includesSelector: #sessions)
 
   testInheritsFromObject => self assert: (Workspace inheritsFrom: Object)
 
-  testIncludesSelectorIsAvailable => self assert: (Workspace class includesSelector: #isAvailable)
+  testIncludesSelectorIsAvailable =>
+    self assert: (Workspace class includesSelector: #isAvailable)
 
   // `current`/`resetCurrent` were removed with the singleton (ADR 0129).
   testCurrentIsGone =>
@@ -94,7 +108,8 @@ TestCase subclass: WorkspaceTest
     self deny: (Workspace class includesSelector: #resetCurrent)
 
   // `isAvailable` never raises, in any context.
-  testIsAvailableIsBoolean => self assert: (Workspace isAvailable isKindOf: Boolean)
+  testIsAvailableIsBoolean =>
+    self assert: (Workspace isAvailable isKindOf: Boolean)
 
   // Context-explicit refusal: with no workspace on this node (the `beamtalk
   // test` context) the guard raises the structured `no_workspace` error.

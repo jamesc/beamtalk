@@ -221,9 +221,11 @@ TestCase subclass: BinaryTest
     bin := Binary fromBytes: #(104, 101, 108)
     self assert: (bin at: 3) equals: 108
 
-  testAtOutOfBoundsHigh => self should: [self.binBytes at: 4] raise: #index_out_of_bounds
+  testAtOutOfBoundsHigh =>
+    self should: [self.binBytes at: 4] raise: #index_out_of_bounds
 
-  testAtOutOfBoundsZero => self should: [self.binBytes at: 0] raise: #index_out_of_bounds
+  testAtOutOfBoundsZero =>
+    self should: [self.binBytes at: 0] raise: #index_out_of_bounds
 
   // BT-3021: indexing an empty collection is `empty_collection`, not
   // `index_out_of_bounds` — the latter is reserved for an index that misses a
@@ -251,7 +253,8 @@ TestCase subclass: BinaryTest
     bin := Binary fromBytes: #(104, 101, 108)
     self assert: (bin byteAt: 1) equals: 101
 
-  testByteAtOutOfBoundsHigh => self should: [self.binBytes byteAt: 3] raise: #index_out_of_bounds
+  testByteAtOutOfBoundsHigh =>
+    self should: [self.binBytes byteAt: 3] raise: #index_out_of_bounds
 
   testByteAtOutOfBoundsNegative =>
     self should: [self.binBytes byteAt: -1] raise: #index_out_of_bounds
@@ -296,7 +299,8 @@ TestCase subclass: BinaryTest
     result := self.binBytes part: 0 size: 3
     self assert: result equals: self.binBytes
 
-  testPartOutOfBounds => self should: [self.binBytes part: 0 size: 10] raise: #index_out_of_bounds
+  testPartOutOfBounds =>
+    self should: [self.binBytes part: 0 size: 10] raise: #index_out_of_bounds
 
   testPartNegativeOffset =>
     self should: [self.binBytes part: -1 size: 1] raise: #index_out_of_bounds
@@ -341,7 +345,8 @@ TestCase subclass: BinaryTest
     bin := Binary fromBytes: bytes
     self assert: bin toBytes equals: bytes
 
-  testToBytesOnString => self assert: "hello" toBytes equals: #(104, 101, 108, 108, 111)
+  testToBytesOnString =>
+    self assert: "hello" toBytes equals: #(104, 101, 108, 108, 111)
 
   // ═══════════════════════════════════════════════════════════════════
   // asString — UTF-8 validation (BT-4169, BT-4173)

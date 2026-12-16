@@ -10,6 +10,7 @@ Value subclass: Bt4208Value
 
   caught => [self error: "x"] on: Error do: [:e | e message]
 
-  caughtInDo => [#(1, 2) do: [:_ | self error: "x"]] on: Error do: [:e | e message]
+  caughtInDo =>
+    [#(1, 2) do: [:_ | self error: "x"]] on: Error do: [:e | e message]
 
   uncaughtInDo => #(1, 2) do: [:_ | self error: "x"]

@@ -11,7 +11,8 @@
 TestCase subclass: BinaryConstructionTest
 
   // --- Integer segments ---
-  testIntegerLiteralSegments => self assert: <<1, 2, 255>> toBytes equals: #(1, 2, 255)
+  testIntegerLiteralSegments =>
+    self assert: <<1, 2, 255>> toBytes equals: #(1, 2, 255)
 
   testIntegerSizedRoundTrip =>
     v := 4660
@@ -234,7 +235,9 @@ TestCase subclass: BinaryConstructionTest
       _ -> nil
     ]
     bin := <<5:3, tail/bitstring>>
-    self assert: bin class equals: Binary
+    self
+      assert: bin class
+      equals: Binary
     self
       assert: (bin match: [
         <<5:3, back:5>> -> back;
@@ -269,7 +272,9 @@ TestCase subclass: BinaryConstructionTest
     // The value is evaluated before its own size.
     t := 0
     b := <<(t := t + 8):(t + 8)>>
-    self assert: b bitSize equals: 16
+    self
+      assert: b bitSize
+      equals: 16
     self
       assert: (b match: [
         <<v:16>> -> v;
@@ -392,7 +397,9 @@ TestCase subclass: BinaryConstructionTest
       <<100000000000000000000:72>> -> #matched;
       _ -> #other
     ]
-    self assert: result equals: #matched
+    self
+      assert: result
+      equals: #matched
     self
       assert: (bin match: [
         <<v:72>> -> v;

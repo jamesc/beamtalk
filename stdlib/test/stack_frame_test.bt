@@ -72,7 +72,8 @@ TestCase subclass: StackFrameTest
     result := self.frame displayString
     self assert: (result isKindOf: String)
 
-  testRespondsToDisplayString => self assert: (self.frame respondsTo: #displayString)
+  testRespondsToDisplayString =>
+    self assert: (self.frame respondsTo: #displayString)
 
   testRespondsToHash => self assert: (self.frame respondsTo: #hash)
 
@@ -84,7 +85,8 @@ TestCase subclass: StackFrameTest
     result := self.frame hash
     self assert: (result isKindOf: Integer)
 
-  testRespondsToNonExistentMethod => self deny: (self.frame respondsTo: #totallyBogusMethod)
+  testRespondsToNonExistentMethod =>
+    self deny: (self.frame respondsTo: #totallyBogusMethod)
 
   // BT-3127: the compiled Core Erlang carries a `-|` annotation with this
   // file's real .bt source position, so the runtime stack trace's frame
@@ -93,7 +95,7 @@ TestCase subclass: StackFrameTest
   // shifts, update the expected line number below to match.
   testStackFrameLineMatchesSourcePosition =>
     frame := [1 / 0] on: Exception do: [:e | e stackTrace first]
-    self assert: frame line equals: 95
+    self assert: frame line equals: 97
 
   testStackFrameFileMatchesSourcePosition =>
     self assert: (self.frame file endsWith: "stack_frame_test.bt")

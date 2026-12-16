@@ -22,21 +22,28 @@ TestCase subclass: BindingsViewTest
   // ===== Dictionary-protocol selectors present =====
   testIncludesSelectorAt => self assert: (BindingsView includesSelector: #at:)
 
-  testIncludesSelectorAtPut => self assert: (BindingsView includesSelector: #at:put:)
+  testIncludesSelectorAtPut =>
+    self assert: (BindingsView includesSelector: #at:put:)
 
-  testIncludesSelectorRemoveKey => self assert: (BindingsView includesSelector: #removeKey:)
+  testIncludesSelectorRemoveKey =>
+    self assert: (BindingsView includesSelector: #removeKey:)
 
-  testIncludesSelectorIncludesKey => self assert: (BindingsView includesSelector: #includesKey:)
+  testIncludesSelectorIncludesKey =>
+    self assert: (BindingsView includesSelector: #includesKey:)
 
-  testIncludesSelectorKeys => self assert: (BindingsView includesSelector: #keys)
+  testIncludesSelectorKeys =>
+    self assert: (BindingsView includesSelector: #keys)
 
-  testIncludesSelectorValues => self assert: (BindingsView includesSelector: #values)
+  testIncludesSelectorValues =>
+    self assert: (BindingsView includesSelector: #values)
 
-  testIncludesSelectorSize => self assert: (BindingsView includesSelector: #size)
+  testIncludesSelectorSize =>
+    self assert: (BindingsView includesSelector: #size)
 
   testIncludesSelectorDo => self assert: (BindingsView includesSelector: #do:)
 
-  testIncludesSelectorPrintString => self assert: (BindingsView includesSelector: #printString)
+  testIncludesSelectorPrintString =>
+    self assert: (BindingsView includesSelector: #printString)
 
   testInheritsFromObject => self assert: (BindingsView inheritsFrom: Object)
 
@@ -49,7 +56,9 @@ TestCase subclass: BindingsViewTest
 
   testAbsentKeyReturnsNil => self assert: (self.view at: #noSuchBinding) isNil
 
-  testIncludesKeyFalseForAbsent => self deny: (self.view includesKey: #noSuchBinding)
+  testIncludesKeyFalseForAbsent =>
+    self deny: (self.view includesKey: #noSuchBinding)
 
   // ===== printString renders like a Dictionary =====
-  testPrintStringRendersLikeDictionary => self assert: self.view printString equals: "#\{}"
+  testPrintStringRendersLikeDictionary =>
+    self assert: self.view printString equals: "#\{}"

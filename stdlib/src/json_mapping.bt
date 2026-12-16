@@ -126,16 +126,16 @@ Value subclass: JsonMapping
         ]
         // Compare by wire name: #id and "id" are written as the same key.
         key := (entry at: #key) asString
-        (seen includes: key) ifTrue: [
-          self error: "JsonMapping: duplicate wire key " ++ key printString
-        ]
+        (seen includes: key)
+          ifTrue: [self error: "JsonMapping: duplicate wire key " ++ key printString]
         seen add: key
       ]
     self
 
   /// Whether `key` can be a wire key: a String, or a Symbol (which
   /// `Json generate:` writes as its name).
-  internal isWireKey: key :: Object -> Boolean => (key isKindOf: String) or: [key isKindOf: Symbol]
+  internal isWireKey: key :: Object -> Boolean =>
+    (key isKindOf: String) or: [key isKindOf: Symbol]
 
   /// Whether `entry` is a Dictionary with a Symbol `#field`, a String (or
   /// Symbol) `#key` and a Block or nil `#using`.
@@ -143,9 +143,8 @@ Value subclass: JsonMapping
     (entry isKindOf: Dictionary) ifFalse: [^false]
     using := entry at: #using ifAbsent: [nil]
     ((entry at: #field ifAbsent: [nil]) isKindOf: Symbol) and: [
-      (self isWireKey: (entry at: #key ifAbsent: [nil])) and: [
-        using isNil or: [using isKindOf: Block]
-      ]
+      (self isWireKey: (entry at: #key ifAbsent: [nil]))
+        and: [using isNil or: [using isKindOf: Block]]
     ]
 
   /// Map `fieldName` to a wire key of the same name.

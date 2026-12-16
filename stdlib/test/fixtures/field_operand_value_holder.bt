@@ -13,7 +13,8 @@ Value subclass: FieldOperandValueHolder
   field: count = 0
 
   /// `+ - * /` on the untyped field.
-  arithUntyped: q :: FieldOperandPoint -> Array => #[self.p + q, self.p - q, self.p * 2, self.p / 2]
+  arithUntyped: q :: FieldOperandPoint -> Array =>
+    #[self.p + q, self.p - q, self.p * 2, self.p / 2]
 
   /// `< > <= >=` on the untyped field.
   compareUntyped: q :: FieldOperandPoint -> Array =>

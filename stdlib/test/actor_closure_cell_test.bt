@@ -244,12 +244,14 @@ TestCase subclass: ActorClosureCellTest
 
   // BT-3988: `on:do:` / `ensure:` in a closure whose body self-sends answers the
   // plain result, in open and sealed actors.
-  testOnDoInAClosureWithASelfSend => self assert: ClosureCellP spawn run equals: #(0, 0, 0)
+  testOnDoInAClosureWithASelfSend =>
+    self assert: ClosureCellP spawn run equals: #(0, 0, 0)
 
   testOnDoInAClosureWithASelfSendSealed =>
     self assert: ClosureCellSealedP spawn run equals: #(0, 0, 0)
 
-  testEnsureInAClosureWithASelfSend => self assert: ClosureCellP spawn runEnsure equals: #(0, 0, 0)
+  testEnsureInAClosureWithASelfSend =>
+    self assert: ClosureCellP spawn runEnsure equals: #(0, 0, 0)
 
   testEnsureInAClosureWithASelfSendSealed =>
     self assert: ClosureCellSealedP spawn runEnsure equals: #(0, 0, 0)
@@ -265,13 +267,17 @@ TestCase subclass: ActorClosureCellTest
     self assert: p total equals: 3
 
   // A state-changing `super` send in a loop body keeps its change.
-  testSuperSendInAWhileLoop => self assert: ClosureCellSuperChild spawn whileLoop equals: 3
+  testSuperSendInAWhileLoop =>
+    self assert: ClosureCellSuperChild spawn whileLoop equals: 3
 
-  testSuperSendInAToDoLoop => self assert: ClosureCellSuperChild spawn toDoLoop equals: 3
+  testSuperSendInAToDoLoop =>
+    self assert: ClosureCellSuperChild spawn toDoLoop equals: 3
 
-  testSuperSendInATimesRepeatLoop => self assert: ClosureCellSuperChild spawn timesLoop equals: 3
+  testSuperSendInATimesRepeatLoop =>
+    self assert: ClosureCellSuperChild spawn timesLoop equals: 3
 
-  testSuperSendInADoLoop => self assert: ClosureCellSuperChild spawn doLoop equals: 3
+  testSuperSendInADoLoop =>
+    self assert: ClosureCellSuperChild spawn doLoop equals: 3
 
   testEnsureCleanupSeesLoopWritesAfterAnError =>
     c := ClosureCellEnsure spawn

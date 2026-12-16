@@ -23,9 +23,11 @@ TestCase subclass: PipelineTest
     self assert: (#(3, 1, 2) |> inject: 0 into: [:sum :x | sum + x]) equals: 6
 
   // --- Multi-message stages ---
-  testUnaryChainStage => self assert: (#{#b => 2, #a => 1} |> keys sort) equals: #(#a, #b)
+  testUnaryChainStage =>
+    self assert: (#{#b => 2, #a => 1} |> keys sort) equals: #(#a, #b)
 
-  testUnaryThenKeywordStage => self assert: (#(3, 1, 2) reversed |> sort at: 1) equals: 1
+  testUnaryThenKeywordStage =>
+    self assert: (#(3, 1, 2) reversed |> sort at: 1) equals: 1
 
   testUnaryThenBinaryStage => self assert: (#(3, 1, 2) |> size + 1) equals: 4
 
@@ -68,8 +70,12 @@ TestCase subclass: PipelineTest
     self assert: (PipelineHost >> #shifted:) source equals: "shifted: p => p withX: 5 |> withY: 10"
 
   testReflectedSourceKeepsMultiMessageStages =>
-    self assert: (PipelineHost >> #sortedKeys:) source equals: "sortedKeys: d => d |> keys sort"
+    self
+      assert: (PipelineHost >> #sortedKeys:) source
+      equals: "sortedKeys: d => d |> keys sort"
     self
       assert: (PipelineHost >> #smallestKey:) source
       equals: "smallestKey: d => d keys |> sort at: 1"
-    self assert: (PipelineHost >> #sizePlusOne:) source equals: "sizePlusOne: xs => xs |> size + 1"
+    self
+      assert: (PipelineHost >> #sizePlusOne:) source
+      equals: "sizePlusOne: xs => xs |> size + 1"

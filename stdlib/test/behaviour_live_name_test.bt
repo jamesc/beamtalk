@@ -8,7 +8,8 @@
 TestCase subclass: BehaviourLiveNameTest
   field: cls = nil
 
-  tearDown => (self.cls isNil or: [self.cls liveName isNil]) ifFalse: [self.cls removeFromSystem]
+  tearDown =>
+    (self.cls isNil or: [self.cls liveName isNil]) ifFalse: [self.cls removeFromSystem]
 
   makeProbe: aName :: Symbol -> Object =>
     Object classBuilder name: aName;
@@ -20,7 +21,8 @@ TestCase subclass: BehaviourLiveNameTest
     self assert: Integer liveName equals: #Integer
     self assert: Object liveName equals: #Object
 
-  testMetaclassAnswersTheClassName => self assert: Integer class liveName equals: #Integer
+  testMetaclassAnswersTheClassName =>
+    self assert: Integer class liveName equals: #Integer
 
   testRemovedClassAnswersNil =>
     self.cls := self makeProbe: #BT6291LiveNameProbe

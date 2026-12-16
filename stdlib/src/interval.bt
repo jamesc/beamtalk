@@ -36,9 +36,8 @@ typed Collection(Integer) subclass: Interval
   /// (1 to: 0 by: 2) size  // => 0
   /// ```
   size -> Integer =>
-    wrongDirection := (self.step > 0 and: [self.from > self.to]) or: [
-      self.step < 0 and: [self.from < self.to]
-    ]
+    wrongDirection := (self.step > 0 and: [self.from > self.to])
+      or: [self.step < 0 and: [self.from < self.to]]
     (self.step =:= 0 or: [wrongDirection])
       ifTrue: [0]
       ifFalse: [((self.to - self.from) abs div: self.step abs) + 1]
@@ -49,7 +48,8 @@ typed Collection(Integer) subclass: Interval
   /// ```beamtalk
   /// (1 to: 3) do: [:i | Transcript show: i]
   /// ```
-  do: block :: Block(Integer, Object) -> Nil => self.from runToBy: self.to step: self.step do: block
+  do: block :: Block(Integer, Object) -> Nil =>
+    self.from runToBy: self.to step: self.step do: block
 
   // === Accessing ===
 
@@ -114,7 +114,8 @@ typed Collection(Integer) subclass: Interval
   /// (1 to: 10 by: 3) asList    // => #(1, 4, 7, 10)
   /// (1 to: 0) asList            // => #()
   /// ```
-  asList -> List(Integer) => (Erlang beamtalk_interval) from: self.from to: self.to by: self.step
+  asList -> List(Integer) =>
+    (Erlang beamtalk_interval) from: self.from to: self.to by: self.step
 
   // === Enumerating ===
 
@@ -138,7 +139,8 @@ typed Collection(Integer) subclass: Interval
   /// ```beamtalk
   /// (1 to: 6) select: [:x | x isEven]   // => #(2, 4, 6)
   /// ```
-  select: block :: Block(Integer, Boolean) -> List(Integer) => self asList select: block
+  select: block :: Block(Integer, Boolean) -> List(Integer) =>
+    self asList select: block
 
   /// Reject elements for which `block` returns true.
   ///
@@ -149,7 +151,8 @@ typed Collection(Integer) subclass: Interval
   /// ```beamtalk
   /// (1 to: 6) reject: [:x | x isEven]   // => #(1, 3, 5)
   /// ```
-  reject: block :: Block(Integer, Boolean) -> List(Integer) => self asList reject: block
+  reject: block :: Block(Integer, Boolean) -> List(Integer) =>
+    self asList reject: block
 
   // === Printing ===
 

@@ -57,9 +57,11 @@ TestCase subclass: ToByDoZeroStepTest
     self should: [self writingAny: "x" from: 1 to: 10] raise: #type_error
 
   // --- pure block (real send, not inlined) ---
-  testPureLiteralZeroPositiveRange => self should: [self pureLiteralZeroUp] raise: #user_error
+  testPureLiteralZeroPositiveRange =>
+    self should: [self pureLiteralZeroUp] raise: #user_error
 
-  testPureLiteralZeroNegativeRange => self should: [self pureLiteralZeroDown] raise: #user_error
+  testPureLiteralZeroNegativeRange =>
+    self should: [self pureLiteralZeroDown] raise: #user_error
 
   testPureRuntimeZeroPositiveRange =>
     self should: [self pureLoop: 0 from: 1 to: 10] raise: #user_error
@@ -68,7 +70,8 @@ TestCase subclass: ToByDoZeroStepTest
     self should: [self pureLoop: 0 from: 10 to: 1] raise: #user_error
 
   // --- writing block (inlined counted loop) ---
-  testWritingLiteralZeroPositiveRange => self should: [self writingLiteralZeroUp] raise: #user_error
+  testWritingLiteralZeroPositiveRange =>
+    self should: [self writingLiteralZeroUp] raise: #user_error
 
   testWritingLiteralZeroNegativeRange =>
     self should: [self writingLiteralZeroDown] raise: #user_error

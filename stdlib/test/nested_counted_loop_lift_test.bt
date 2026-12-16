@@ -8,20 +8,26 @@
 
 TestCase subclass: NestedCountedLoopLiftTest
 
-  testActorToDoInToDo => self assert: NestedCountedLoopLiftActor spawn toDoInToDo equals: 6
+  testActorToDoInToDo =>
+    self assert: NestedCountedLoopLiftActor spawn toDoInToDo equals: 6
 
-  testActorTimesInTimes => self assert: NestedCountedLoopLiftActor spawn timesInTimes equals: 4
+  testActorTimesInTimes =>
+    self assert: NestedCountedLoopLiftActor spawn timesInTimes equals: 4
 
-  testActorByInBy => self assert: NestedCountedLoopLiftActor spawn byInBy equals: 8
+  testActorByInBy =>
+    self assert: NestedCountedLoopLiftActor spawn byInBy equals: 8
 
-  testActorAssignedInner => self assert: NestedCountedLoopLiftActor spawn assignedInner equals: 6
+  testActorAssignedInner =>
+    self assert: NestedCountedLoopLiftActor spawn assignedInner equals: 6
 
   testActorOuterAlsoWrites =>
     self assert: NestedCountedLoopLiftActor spawn outerAlsoWrites equals: 26
 
-  testActorThreeLevels => self assert: NestedCountedLoopLiftActor spawn threeLevels equals: 12
+  testActorThreeLevels =>
+    self assert: NestedCountedLoopLiftActor spawn threeLevels equals: 12
 
-  testActorWhileOuter => self assert: NestedCountedLoopLiftActor spawn whileOuter equals: 6
+  testActorWhileOuter =>
+    self assert: NestedCountedLoopLiftActor spawn whileOuter equals: 6
 
   testActorWithSelfSend =>
     self assert: NestedCountedLoopLiftActor spawn withSelfSend equals: #[10, 2]
@@ -29,7 +35,8 @@ TestCase subclass: NestedCountedLoopLiftTest
   testActorWithFieldWrite =>
     self assert: NestedCountedLoopLiftActor spawn withFieldWrite equals: #[6, 2]
 
-  testActorClosureNested => self assert: NestedCountedLoopLiftActor spawn closureNested equals: 6
+  testActorClosureNested =>
+    self assert: NestedCountedLoopLiftActor spawn closureNested equals: 6
 
   testActorInnerWritesOwnLocalOnly =>
     self assert: NestedCountedLoopLiftActor spawn innerWritesOwnLocalOnly equals: 5
@@ -39,25 +46,34 @@ TestCase subclass: NestedCountedLoopLiftTest
     a withFieldWrite
     self assert: a withFieldWrite equals: #[6, 4]
 
-  testClassToDoInToDo => self assert: NestedCountedLoopLiftClass toDoInToDo equals: 6
+  testClassToDoInToDo =>
+    self assert: NestedCountedLoopLiftClass toDoInToDo equals: 6
 
-  testClassTimesInTimes => self assert: NestedCountedLoopLiftClass timesInTimes equals: 4
+  testClassTimesInTimes =>
+    self assert: NestedCountedLoopLiftClass timesInTimes equals: 4
 
   testClassByInBy => self assert: NestedCountedLoopLiftClass byInBy equals: 8
 
-  testClassAssignedInner => self assert: NestedCountedLoopLiftClass assignedInner equals: 6
+  testClassAssignedInner =>
+    self assert: NestedCountedLoopLiftClass assignedInner equals: 6
 
-  testClassOuterAlsoWrites => self assert: NestedCountedLoopLiftClass outerAlsoWrites equals: 26
+  testClassOuterAlsoWrites =>
+    self assert: NestedCountedLoopLiftClass outerAlsoWrites equals: 26
 
-  testClassThreeLevels => self assert: NestedCountedLoopLiftClass threeLevels equals: 12
+  testClassThreeLevels =>
+    self assert: NestedCountedLoopLiftClass threeLevels equals: 12
 
-  testClassWhileOuter => self assert: NestedCountedLoopLiftClass whileOuter equals: 6
+  testClassWhileOuter =>
+    self assert: NestedCountedLoopLiftClass whileOuter equals: 6
 
-  testClassWithSelfSend => self assert: NestedCountedLoopLiftClass withSelfSend equals: 10
+  testClassWithSelfSend =>
+    self assert: NestedCountedLoopLiftClass withSelfSend equals: 10
 
-  testActorInnerTier2Call => self assert: NestedCountedLoopLiftActor spawn innerTier2Call equals: 4
+  testActorInnerTier2Call =>
+    self assert: NestedCountedLoopLiftActor spawn innerTier2Call equals: 4
 
-  testClassInnerTier2Call => self assert: NestedCountedLoopLiftClass innerTier2Call equals: 4
+  testClassInnerTier2Call =>
+    self assert: NestedCountedLoopLiftClass innerTier2Call equals: 4
 
   testActorInnerBlockWritesOuter =>
     self assert: NestedCountedLoopLiftActor spawn innerBlockWritesOuter equals: 6

@@ -43,13 +43,11 @@ TestCase subclass: NonTypedTypedNoDefaultTest
   testUninitializedErrorHintContainsFieldName =>
     @expect all
     result := [NonTypedUninitializedStateActor spawn] on: Exception do: [:e | e hint]
-    (result includesSubstring: "count") ifFalse: [
-      self fail: "expected hint to include 'count', got hint: {result}"
-    ]
+    (result includesSubstring: "count")
+      ifFalse: [self fail: "expected hint to include 'count', got hint: {result}"]
 
   testUninitializedErrorHintContainsTypeName =>
     @expect all
     result := [NonTypedUninitializedStateActor spawn] on: Exception do: [:e | e hint]
-    (result includesSubstring: "Integer") ifFalse: [
-      self fail: "expected hint to include 'Integer', got hint: {result}"
-    ]
+    (result includesSubstring: "Integer")
+      ifFalse: [self fail: "expected hint to include 'Integer', got hint: {result}"]

@@ -11,7 +11,8 @@
 
 TestCase subclass: Bt4584WhileConditionDestructureTest
 
-  testActorAfterLoop => self assert: Bt4584WhileConditionDestructureActor spawn afterLoop equals: 11
+  testActorAfterLoop =>
+    self assert: Bt4584WhileConditionDestructureActor spawn afterLoop equals: 11
 
   testActorBodyReads =>
     self assert: Bt4584WhileConditionDestructureActor spawn bodyReads equals: #[11, 14]
@@ -19,7 +20,8 @@ TestCase subclass: Bt4584WhileConditionDestructureTest
   testActorWhileFalse =>
     self assert: Bt4584WhileConditionDestructureActor spawn whileFalse equals: 11
 
-  testActorTuple => self assert: Bt4584WhileConditionDestructureActor spawn tuple equals: 11
+  testActorTuple =>
+    self assert: Bt4584WhileConditionDestructureActor spawn tuple equals: 11
 
   testActorCounterDestructured =>
     self assert: Bt4584WhileConditionDestructureActor spawn counterDestructured equals: #[3, 8]
@@ -27,9 +29,11 @@ TestCase subclass: Bt4584WhileConditionDestructureTest
   testActorEarlyReturn =>
     self assert: Bt4584WhileConditionDestructureActor spawn earlyReturn equals: 8
 
-  testValueAfterLoop => self assert: Bt4584WhileConditionDestructureProbe new afterLoop equals: 11
+  testValueAfterLoop =>
+    self assert: Bt4584WhileConditionDestructureProbe new afterLoop equals: 11
 
   testValueBodyReads =>
     self assert: Bt4584WhileConditionDestructureProbe new bodyReads equals: #[11, 14]
 
-  testValueWhileFalse => self assert: Bt4584WhileConditionDestructureProbe new whileFalse equals: 11
+  testValueWhileFalse =>
+    self assert: Bt4584WhileConditionDestructureProbe new whileFalse equals: 11

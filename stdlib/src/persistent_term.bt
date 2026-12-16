@@ -101,7 +101,8 @@ sealed typed Object subclass: PersistentTerm
   /// ```beamtalk
   /// PersistentTerm includesKey: #doc_nothing_here   // => false
   /// ```
-  class includesKey: key :: Object -> Boolean => (Erlang beamtalk_persistent_term) includesKey: key
+  class includesKey: key :: Object -> Boolean =>
+    (Erlang beamtalk_persistent_term) includesKey: key
 
   /// Remove the value stored under `key`. Answers `true` if a value was
   /// removed, `false` if there was none. **Forces a global GC**: do not call
@@ -111,4 +112,5 @@ sealed typed Object subclass: PersistentTerm
   /// ```beamtalk
   /// PersistentTerm erase: #doc_nothing_here   // => false
   /// ```
-  class erase: key :: Object -> Boolean => (Erlang beamtalk_persistent_term) erase: key
+  class erase: key :: Object -> Boolean =>
+    (Erlang beamtalk_persistent_term) erase: key

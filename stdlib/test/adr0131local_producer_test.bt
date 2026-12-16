@@ -26,7 +26,8 @@ TestCase subclass: Adr0131LocalProducerTest
 
   testReturnFoldPlusLocal => self assertAll: #returnFoldPlusLocal equal: 4
 
-  testWhileInReturnedLiteral => self assertAll: #whileInReturnedLiteral equal: #[nil, 6]
+  testWhileInReturnedLiteral =>
+    self assertAll: #whileInReturnedLiteral equal: #[nil, 6]
 
   testFoldAsArgument => self assertAll: #foldAsArgument equal: #[2, 2]
 
@@ -38,7 +39,8 @@ TestCase subclass: Adr0131LocalProducerTest
 
   testFoldInLastExpression => self assertAll: #foldInLastExpression equal: 2
 
-  testDetectHandlerWritesSameLocal => self assertAll: #detectHandlerWritesSameLocal equal: #[1, 12]
+  testDetectHandlerWritesSameLocal =>
+    self assertAll: #detectHandlerWritesSameLocal equal: #[1, 12]
 
   testLoopToParameter =>
     self
@@ -56,8 +58,11 @@ TestCase subclass: Adr0131LocalProducerTest
 
   testReturnedFoldOfFold => self assertAll: #returnedFoldOfFold equal: 234
 
-  testAssignedFoldOfFold => self assertAll: #assignedFoldOfFold equal: #[4, 3, 2]
+  testAssignedFoldOfFold =>
+    self assertAll: #assignedFoldOfFold equal: #[4, 3, 2]
 
-  testParenthesisedLoopStatement => self assertAll: #parenthesisedLoopStatement equal: 9
+  testParenthesisedLoopStatement =>
+    self assertAll: #parenthesisedLoopStatement equal: 9
 
-  testParenthesisedFoldLast => self assertAll: #parenthesisedFoldLast equal: #(1, 3)
+  testParenthesisedFoldLast =>
+    self assertAll: #parenthesisedFoldLast equal: #(1, 3)

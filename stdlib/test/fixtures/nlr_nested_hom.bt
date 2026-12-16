@@ -17,7 +17,8 @@ Value subclass: NlrNestedHom
 
   // Outer HOM: delegates to inner HOM. Adds a second frame of indirection
   // When aBlock throws NLR through applyBlock:forEach:, it also propagates here
-  applyBlockNested: aBlock forEach: items => self applyBlock: aBlock forEach: items
+  applyBlockNested: aBlock forEach: items =>
+    self applyBlock: aBlock forEach: items
 
   // Searches items for an element equal to target, through one HOM layer
   // Uses with*: to create updated self, then ^updated returns through one HOM frame

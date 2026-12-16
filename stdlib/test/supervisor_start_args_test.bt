@@ -89,9 +89,15 @@ TestCase subclass: SupervisorStartArgsTest
   testInvalidPerInstanceValueFailsStart =>
     outer := Bt3963PoolOfPools supervise unwrap
     bad := outer startChild: #{#handler => Bt3963Worker, #max => -1, #shutdown => nil}
-    self assert: bad isError equals: true
-    self assert: bad error kind equals: #child_start_failed
+    self
+      assert: bad isError
+      equals: true
+    self
+      assert: bad error kind
+      equals: #child_start_failed
     self
       assert: (bad error hint includesSubstring: "maxChildren must be a non-negative Integer")
       equals: true
-    self assert: outer count equals: 0
+    self
+      assert: outer count
+      equals: 0

@@ -162,9 +162,8 @@ TestCase subclass: IsKindOfTest
       Counter class,
       Result class
     )
-    receivers do: [:r |
-      args do: [:a | self assert: (r isKindOf: a) equals: (r class includesBehaviour: a)]
-    ]
+    receivers
+      do: [:r | args do: [:a | self assert: (r isKindOf: a) equals: (r class includesBehaviour: a)]]
     counter stop
 
   testValueAndActorInstances =>

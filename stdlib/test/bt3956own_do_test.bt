@@ -30,7 +30,8 @@ TestCase subclass: Bt3956OwnDoTest
   testLocalOwnDoOtherReceiver =>
     self assert: (Bt3956OwnDoColl new otherDo: Bt3956OwnDoColl new) equals: 6
 
-  testLocalPlainListReceiver => self assert: (Bt3956OwnDoColl new otherDo: #(1, 2, 3)) equals: 6
+  testLocalPlainListReceiver =>
+    self assert: (Bt3956OwnDoColl new otherDo: #(1, 2, 3)) equals: 6
 
   testFieldOwnDo => self assert: self fieldDo equals: 6
 
@@ -40,4 +41,5 @@ TestCase subclass: Bt3956OwnDoTest
   testLocalOwnInjectRefuses =>
     self should: [Bt3956OwnDoColl new selfInject] raise: #stateful_block_dispatch
 
-  testFieldOwnCollectRefuses => self should: [self fieldCollect] raise: #stateful_block_dispatch
+  testFieldOwnCollectRefuses =>
+    self should: [self fieldCollect] raise: #stateful_block_dispatch

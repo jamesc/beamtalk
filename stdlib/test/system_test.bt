@@ -54,7 +54,9 @@ TestCase subclass: SystemTest
   testSystemEnvironmentAndPlatform =>
     self assert: ((System getEnv: "PATH") class =:= String)
     // Reading a non-existent env var returns nil
-    self assert: (System getEnv: "BEAMTALK_TEST_NONEXISTENT_VAR_XYZ") equals: nil
+    self
+      assert: (System getEnv: "BEAMTALK_TEST_NONEXISTENT_VAR_XYZ")
+      equals: nil
     // Non-existent var returns the default
     self
       assert: (System getEnv: "BEAMTALK_TEST_NONEXISTENT_VAR_XYZ" default: "fallback")
@@ -121,4 +123,5 @@ TestCase subclass: SystemTest
     // Not node-owning → refused (directs the caller to Program exit:), never halts.
     self should: [System halt: 0] raise: #unsupported
 
-  testHaltUnaryInSharedWorkspaceRefuses => self should: [System halt] raise: #unsupported
+  testHaltUnaryInSharedWorkspaceRefuses =>
+    self should: [System halt] raise: #unsupported

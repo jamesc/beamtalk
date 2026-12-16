@@ -14,8 +14,11 @@ TestCase subclass: QualifiedClassReferenceTest
 
   testQualifiedIdenticalToUnqualified => self assert: stdlib@Integer == Integer
 
-  testInstanceClassIdenticalToQualified => self assert: 3 class == stdlib@Integer
+  testInstanceClassIdenticalToQualified =>
+    self assert: 3 class == stdlib@Integer
 
-  testIncludesBehaviourQualified => self assert: (Integer includesBehaviour: stdlib@Integer)
+  testIncludesBehaviourQualified =>
+    self assert: (Integer includesBehaviour: stdlib@Integer)
 
-  testQualifiedNameUnchanged => self assert: stdlib@Integer printString equals: "Integer"
+  testQualifiedNameUnchanged =>
+    self assert: stdlib@Integer printString equals: "Integer"

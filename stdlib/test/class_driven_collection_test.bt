@@ -13,7 +13,8 @@ TestCase subclass: ClassDrivenCollectionTest
     c := SelfDrivenCollection of: #(1, 2, 3)
     self assert: (c inject: 0 into: [:a :x | a + x]) equals: 6
 
-  testSelfDrivenIncludes => self assert: ((SelfDrivenCollection of: #(1, 2, 3)) includes: 2)
+  testSelfDrivenIncludes =>
+    self assert: ((SelfDrivenCollection of: #(1, 2, 3)) includes: 2)
 
   // --- the class-driven path ---------------------------------------------
   testClassDrivenAsList =>
@@ -23,11 +24,14 @@ TestCase subclass: ClassDrivenCollectionTest
     c := ClassDrivenCollection of: #(1, 2, 3)
     self assert: (c inject: 0 into: [:a :x | a + x]) equals: 6
 
-  testClassDrivenSum => self assert: (ClassDrivenCollection of: #(1, 2, 3)) sum equals: 6
+  testClassDrivenSum =>
+    self assert: (ClassDrivenCollection of: #(1, 2, 3)) sum equals: 6
 
-  testClassDrivenIncludes => self assert: ((ClassDrivenCollection of: #(1, 2, 3)) includes: 2)
+  testClassDrivenIncludes =>
+    self assert: ((ClassDrivenCollection of: #(1, 2, 3)) includes: 2)
 
-  testClassDrivenDoesNotInclude => self deny: ((ClassDrivenCollection of: #(1, 2, 3)) includes: 9)
+  testClassDrivenDoesNotInclude =>
+    self deny: ((ClassDrivenCollection of: #(1, 2, 3)) includes: 9)
 
   // --- every inherited `^`-through-do: method, both arms ------------------
 
@@ -75,9 +79,11 @@ TestCase subclass: ClassDrivenCollectionTest
   testAsListFromInsideAClassMethod =>
     self assert: (CollectionProbe asListOf: #(1, 2, 3)) equals: #(1, 2, 3)
 
-  testSumFromInsideAClassMethod => self assert: (CollectionProbe sumOf: #(1, 2, 3)) equals: 6
+  testSumFromInsideAClassMethod =>
+    self assert: (CollectionProbe sumOf: #(1, 2, 3)) equals: 6
 
-  testIncludesFromInsideAClassMethod => self assert: (CollectionProbe includes: 2 in: #(1, 2, 3))
+  testIncludesFromInsideAClassMethod =>
+    self assert: (CollectionProbe includes: 2 in: #(1, 2, 3))
 
   testNonLocalReturnThroughClassHeldInVariable =>
     self assert: (CollectionProbe firstOver: #(1, 2, 3)) equals: 2

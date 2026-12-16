@@ -65,9 +65,13 @@ TestCase subclass: RegexTest
 
   testStringReplaceregexWith =>
     // Replace first match
-    self assert: ("hello world" replaceRegex: "[aeiou]" with: "*") equals: "h*llo world"
+    self
+      assert: ("hello world" replaceRegex: "[aeiou]" with: "*")
+      equals: "h*llo world"
     // No match leaves string unchanged
-    self assert: ("hello" replaceRegex: "[0-9]+" with: "X") equals: "hello"
+    self
+      assert: ("hello" replaceRegex: "[0-9]+" with: "X")
+      equals: "hello"
     // Replace first match with compiled regex
     self
       assert: ("abc123def456" replaceRegex: (Regex from: "[0-9]+") unwrap with: "NUM")
@@ -75,9 +79,13 @@ TestCase subclass: RegexTest
 
   testStringReplaceallregexWith =>
     // Replace all matches
-    self assert: ("hello world" replaceAllRegex: "[aeiou]" with: "*") equals: "h*ll* w*rld"
+    self
+      assert: ("hello world" replaceAllRegex: "[aeiou]" with: "*")
+      equals: "h*ll* w*rld"
     // No match leaves string unchanged
-    self assert: ("hello" replaceAllRegex: "[0-9]+" with: "X") equals: "hello"
+    self
+      assert: ("hello" replaceAllRegex: "[0-9]+" with: "X")
+      equals: "hello"
     // Replace all with compiled regex
     self
       assert: ("a1b2c3" replaceAllRegex: (Regex from: "[0-9]+") unwrap with: "N")

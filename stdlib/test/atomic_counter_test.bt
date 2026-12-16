@@ -11,7 +11,8 @@ TestCase subclass: AtomicCounterTest
     [(AtomicCounter named: #atomicCounterBUnitTest) delete] on: Error do: [:e | nil]
     self withCounter: (AtomicCounter new: #atomicCounterBUnitTest)
 
-  tearDown => self.counter isNil ifFalse: [[self.counter delete] on: Error do: [:e | nil]]
+  tearDown =>
+    self.counter isNil ifFalse: [[self.counter delete] on: Error do: [:e | nil]]
 
   testStartsAtZero => self assert: self.counter value equals: 0
 

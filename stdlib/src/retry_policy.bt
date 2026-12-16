@@ -45,7 +45,8 @@ typed Value subclass: RetryPolicy
   /// large `attempt` without implying any real-world retry actually waits
   /// this long (~34 years in milliseconds; `do:` only ever sleeps one
   /// computed delay before checking `retriesExhausted:`/`isNonRetryable:`).
-  class internal unlimitedIntervalCap -> Integer => 1000 * 60 * 60 * 24 * 365 * 34
+  class internal unlimitedIntervalCap -> Integer =>
+    1000 * 60 * 60 * 24 * 365 * 34
 
   // ===== Interval Math (pure, no sleeping) =====
 
@@ -200,7 +201,8 @@ typed Value subclass: RetryPolicy
   /// (rp do: [:attempt | 1 + 1]) value        // => 2
   /// (rp do: [:attempt | 1 / 0]) isError      // => true
   /// ```
-  do: aBlock :: Block(Integer, R) -> Result(R, Exception) => self attempt: 1 do: aBlock
+  do: aBlock :: Block(Integer, R) -> Result(R, Exception) =>
+    self attempt: 1 do: aBlock
 
   /// Internal recursive step of `do:` — tries `aBlock`, then decides whether
   /// to return the outcome or sleep and retry.

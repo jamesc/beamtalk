@@ -502,7 +502,8 @@ Value subclass: Bt3981EvalblockValue
         ] value
     ]
 
-  collectArgumentSend => #(1) collect: [:z | #(3) includes: [self peek: 3] value]
+  collectArgumentSend =>
+    #(1) collect: [:z | #(3) includes: [self peek: 3] value]
 
   protectedAssignedSimple =>
     [
@@ -658,7 +659,8 @@ Value subclass: Bt3981EvalblockValue
         ] value
     ] on: Error do: [:e | 0]
 
-  protectedArgumentSend => [#(3) includes: [self peek: 3] value] on: Error do: [:e | 0]
+  protectedArgumentSend =>
+    [#(3) includes: [self peek: 3] value] on: Error do: [:e | 0]
 
   storedAssignedSimple =>
     b := [:z |
@@ -955,7 +957,8 @@ Value subclass: Bt3981EvalblockValue
       ]
       with: #(1)
 
-  ffiNestedSend => (Erlang lists) map: [:z | [[self peek: 3] value] value] with: #(1)
+  ffiNestedSend =>
+    (Erlang lists) map: [:z | [[self peek: 3] value] value] with: #(1)
 
   ffiReturnSimple =>
     (Erlang lists)
@@ -1026,7 +1029,8 @@ Value subclass: Bt3981EvalblockValue
       ]
       with: #(1)
 
-  ffiArgumentSend => (Erlang lists) map: [:z | #(3) includes: [self peek: 3] value] with: #(1)
+  ffiArgumentSend =>
+    (Erlang lists) map: [:z | #(3) includes: [self peek: 3] value] with: #(1)
 
   userAssignedSimple =>
     self ap: [

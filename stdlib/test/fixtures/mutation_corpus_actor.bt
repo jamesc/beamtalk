@@ -533,11 +533,13 @@ Actor subclass: MutationCorpusActor
 
   sealed opaqueSelect: block => #(1, 2, 3) select: block
 
-  sealed opaqueInject: initial into: block => #(1, 2, 3) inject: initial into: block
+  sealed opaqueInject: initial into: block =>
+    #(1, 2, 3) inject: initial into: block
 
   sealed opaqueDetect: block => #(1, 2, 3) detect: block
 
-  sealed opaqueDetect: block ifNone: noneBlock => #(1, 2, 3) detect: block ifNone: noneBlock
+  sealed opaqueDetect: block ifNone: noneBlock =>
+    #(1, 2, 3) detect: block ifNone: noneBlock
 
   sealed opaqueCount: block => #(1, 2, 3) count: block
 

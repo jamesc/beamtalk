@@ -39,8 +39,12 @@ TestCase subclass: NarrowingCastWrongValueTest
 
   // --- contrast: a cast local is NOT trusted, so a wrong value is loud ----
   testCastLocalComparisonIsLoud =>
-    self assert: (self kindOf: [self.probe localLess: #{#v => nil}]) equals: #does_not_understand
-    self assert: (self kindOf: [self.probe localGreater: #{#v => nil}]) equals: #does_not_understand
+    self
+      assert: (self kindOf: [self.probe localLess: #{#v => nil}])
+      equals: #does_not_understand
+    self
+      assert: (self kindOf: [self.probe localGreater: #{#v => nil}])
+      equals: #does_not_understand
     self
       assert: (self kindOf: [self.probe localGreater: #{#v => true}])
       equals: #does_not_understand
@@ -65,10 +69,16 @@ TestCase subclass: NarrowingCastWrongValueTest
       equals: #does_not_understand
     // A Symbol defines `>`: it reaches `Symbol>>>`, which raises a
     // `type_error` for the Integer argument (BT-5213).
-    self assert: (self kindOf: [self.probe castThenParamGreater: #{#v => #foo}]) equals: #type_error
+    self
+      assert: (self kindOf: [self.probe castThenParamGreater: #{#v => #foo}])
+      equals: #type_error
     // An actual Integer or Float still answers correctly.
-    self assert: (self.probe castThenParamGreater: #{#v => 11}) equals: true
-    self assert: (self.probe castThenParamGreater: #{#v => 7.5}) equals: false
+    self
+      assert: (self.probe castThenParamGreater: #{#v => 11})
+      equals: true
+    self
+      assert: (self.probe castThenParamGreater: #{#v => 7.5})
+      equals: false
 
   testWrongValueInTypedParamLessRaises =>
     self
@@ -93,5 +103,9 @@ TestCase subclass: NarrowingCastWrongValueTest
       assert: (self kindOf: [self.probe castThenField: #{#v => nil}])
       equals: #does_not_understand
     // A Symbol reaches `Symbol>>>`, which raises for the Integer (BT-5213).
-    self assert: (self kindOf: [self.probe castThenField: #{#v => #foo}]) equals: #type_error
-    self assert: (self.probe castThenField: #{#v => 7.5}) equals: false
+    self
+      assert: (self kindOf: [self.probe castThenField: #{#v => #foo}])
+      equals: #type_error
+    self
+      assert: (self.probe castThenField: #{#v => 7.5})
+      equals: false

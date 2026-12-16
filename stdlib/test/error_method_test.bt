@@ -10,11 +10,17 @@ TestCase subclass: ErrorMethodTest
   setUp => self.exc := [1 / 0] on: Exception do: [:e | e]
 
   testBasicErrorOnPrimitives =>
-    self assert: ([42 error: "too big"] on: Exception do: [:e | e message]) equals: "too big"
+    self
+      assert: ([42 error: "too big"] on: Exception do: [:e | e message])
+      equals: "too big"
     // Integer error: has user_error kind
-    self assert: ([42 error: "too big"] on: Exception do: [:e | e kind]) equals: #user_error
+    self
+      assert: ([42 error: "too big"] on: Exception do: [:e | e kind])
+      equals: #user_error
     // Integer error: has correct class
-    self assert: ([42 error: "too big"] on: Exception do: [:e | e errorClass]) equals: #Integer
+    self
+      assert: ([42 error: "too big"] on: Exception do: [:e | e errorClass])
+      equals: #Integer
     // String error: works
     self
       assert: (["hello" error: "bad string"] on: Exception do: [:e | e message])
@@ -133,7 +139,9 @@ TestCase subclass: ErrorMethodTest
   // BT-4227: a raw Erlang throw/exit carries no class — errorClass answers nil,
   // never the `#undefined` sentinel Symbol.
   testErrorClassNilForRawThrow =>
-    self assert: ([(Erlang erlang) throw: #oops] on: ThrowError do: [:e | e errorClass]) equals: nil
+    self
+      assert: ([(Erlang erlang) throw: #oops] on: ThrowError do: [:e | e errorClass])
+      equals: nil
     self
       assert: ([(Erlang erlang) throw: #oops] on: Exception do: [:e | e errorClass isNil])
       equals: true
@@ -148,7 +156,8 @@ TestCase subclass: ErrorMethodTest
       equals: ([42 error: "too big"] on: Exception do: [:e | e printString])
 
   // === BT-1764: Object-inherited methods work after removing orchestrator patch ===
-  testExceptionRespondsToDisplayString => self assert: (self.exc respondsTo: #displayString)
+  testExceptionRespondsToDisplayString =>
+    self assert: (self.exc respondsTo: #displayString)
 
   testExceptionRespondsToHash => self assert: (self.exc respondsTo: #hash)
 
@@ -165,4 +174,5 @@ TestCase subclass: ErrorMethodTest
     result := self.exc inspect
     self assert: (result isKindOf: Inspector)
 
-  testExceptionRespondsToNonExistentMethod => self deny: (self.exc respondsTo: #totallyBogusMethod)
+  testExceptionRespondsToNonExistentMethod =>
+    self deny: (self.exc respondsTo: #totallyBogusMethod)

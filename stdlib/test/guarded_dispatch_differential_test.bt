@@ -62,7 +62,8 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
   // === Receivers ===
   point -> GuardedDiffPoint => GuardedDiffPoint new: #{#x => 3, #y => 4}
 
-  pointSub -> GuardedDiffPointSub => GuardedDiffPointSub new: #{#x => 3, #y => 4}
+  pointSub -> GuardedDiffPointSub =>
+    GuardedDiffPointSub new: #{#x => 3, #y => 4}
 
   impostor -> GuardedDiffImpostor => GuardedDiffImpostor new: #{#x => 5}
 
@@ -136,8 +137,16 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
   // === Open Value class: plain and keyword sends, inheritance, errors ===
   testOpenValueSends =>
     p := self point
-    self send: #unary typed: [:r :: GuardedDiffPoint | r sum] dynamic: [:r | r sum] on: p
-    self send: #keyword typed: [:r :: GuardedDiffPoint | r add: 10] dynamic: [:r | r add: 10] on: p
+    self
+      send: #unary
+      typed: [:r :: GuardedDiffPoint | r sum]
+      dynamic: [:r | r sum]
+      on: p
+    self
+      send: #keyword
+      typed: [:r :: GuardedDiffPoint | r add: 10]
+      dynamic: [:r | r add: 10]
+      on: p
     self
       send: #multiKeyword
       typed: [:r :: GuardedDiffPoint | r add: 1 and: 2]
@@ -163,13 +172,21 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       typed: [:r :: GuardedDiffPoint | r withY: 40]
       dynamic: [:r | r withY: 40]
       on: p
-    self send: #dnuUnary typed: [:r | self typedUnknown: r] dynamic: [:r | r noSuchSelector] on: p
+    self
+      send: #dnuUnary
+      typed: [:r | self typedUnknown: r]
+      dynamic: [:r | r noSuchSelector]
+      on: p
     self
       send: #dnuKeyword
       typed: [:r | self typedUnknownKeyword: r]
       dynamic: [:r | r noSuch: 1 selector: 2]
       on: p
-    self send: #errorInMethod typed: [:r :: GuardedDiffPoint | r boom] dynamic: [:r | r boom] on: p
+    self
+      send: #errorInMethod
+      typed: [:r :: GuardedDiffPoint | r boom]
+      dynamic: [:r | r boom]
+      on: p
 
   // BT-4293: the open-Value typed rows above really take the guarded direct
   // call. Only that shape names the fixture module's `dispatch/3` statically,
@@ -186,25 +203,12 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
   testBuiltinTypedSendsCompileToTheDirectShape =>
     imports := self importedCalls
     #(
-      #'bt@stdlib@integer',
-      #'bt@stdlib@float',
-      #'bt@stdlib@string',
-      #'bt@stdlib@binary',
-      #'bt@stdlib@symbol',
-      #'bt@stdlib@true',
-      #'bt@stdlib@false',
-      #'bt@stdlib@undefined_object',
-      #'bt@stdlib@block',
-      #'bt@stdlib@tuple',
-      #'bt@stdlib@list',
-      #'bt@stdlib@dictionary',
-      #'bt@stdlib@pid',
-      #'bt@stdlib@reference',
-      #'bt@stdlib@port'
+      #'bt@stdlib@integer', #'bt@stdlib@float', #'bt@stdlib@string', #'bt@stdlib@binary',
+      #'bt@stdlib@symbol', #'bt@stdlib@true', #'bt@stdlib@false', #'bt@stdlib@undefined_object',
+      #'bt@stdlib@block', #'bt@stdlib@tuple', #'bt@stdlib@list', #'bt@stdlib@dictionary',
+      #'bt@stdlib@pid', #'bt@stdlib@reference', #'bt@stdlib@port'
     )
-      do: [:m |
-        self assert: (imports includes: {m, #dispatch, 3})
-      ]
+      do: [:m | self assert: (imports includes: {m, #dispatch, 3})]
 
   // `perform:` and its family, including `perform:withArguments:timeout:`,
   // which `send/3` rewrites before it classifies the receiver.
@@ -275,7 +279,11 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       typed: [:r :: GuardedDiffPoint | r add: 10]
       dynamic: [:r | r add: 10]
       on: imp
-    self send: #lyingInteger typed: [:r :: GuardedDiffPoint | r sum] dynamic: [:r | r sum] on: 42
+    self
+      send: #lyingInteger
+      typed: [:r :: GuardedDiffPoint | r sum]
+      dynamic: [:r | r sum]
+      on: 42
     self
       send: #lyingNil
       typed: [:r :: GuardedDiffPoint | r add: 1 and: 2]
@@ -380,9 +388,21 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
 
   // One hit per guarded row of the routing fixture.
   testBuiltinReceivers =>
-    self send: #integer typed: [:r :: Integer | r printString] dynamic: [:r | r printString] on: 42
-    self send: #float typed: [:r :: Float | r printString] dynamic: [:r | r printString] on: 1.5
-    self send: #string typed: [:r :: String | r size] dynamic: [:r | r size] on: "abc"
+    self
+      send: #integer
+      typed: [:r :: Integer | r printString]
+      dynamic: [:r | r printString]
+      on: 42
+    self
+      send: #float
+      typed: [:r :: Float | r printString]
+      dynamic: [:r | r printString]
+      on: 1.5
+    self
+      send: #string
+      typed: [:r :: String | r size]
+      dynamic: [:r | r size]
+      on: "abc"
     self
       send: #stringKeyword
       typed: [:r :: String | r includesSubstring: "b"]
@@ -403,27 +423,51 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       typed: [:r :: Binary | r size]
       dynamic: [:r | r size]
       on: (Erlang erlang list_to_binary: #(1, 2))
-    self send: #symbol typed: [:r :: Symbol | r asString] dynamic: [:r | r asString] on: #abc
-    self send: #true typed: [:r :: True | r printString] dynamic: [:r | r printString] on: true
-    self send: #false typed: [:r :: False | r printString] dynamic: [:r | r printString] on: false
+    self
+      send: #symbol
+      typed: [:r :: Symbol | r asString]
+      dynamic: [:r | r asString]
+      on: #abc
+    self
+      send: #true
+      typed: [:r :: True | r printString]
+      dynamic: [:r | r printString]
+      on: true
+    self
+      send: #false
+      typed: [:r :: False | r printString]
+      dynamic: [:r | r printString]
+      on: false
     self
       send: #nil
       typed: [:r :: UndefinedObject | r printString]
       dynamic: [:r | r printString]
       on: nil
-    self send: #block typed: [:r :: Block | r arity] dynamic: [:r | r arity] on: [:a | a]
+    self
+      send: #block
+      typed: [:r :: Block | r arity]
+      dynamic: [:r | r arity]
+      on: [:a | a]
     self
       send: #tuple
       typed: [:r :: Tuple | r at: 1]
       dynamic: [:r | r at: 1]
       on: (Tuple withAll: #(7, 8))
-    self send: #list typed: [:r :: List | r includes: 2] dynamic: [:r | r includes: 2] on: #(1, 2)
+    self
+      send: #list
+      typed: [:r :: List | r includes: 2]
+      dynamic: [:r | r includes: 2]
+      on: #(1, 2)
     self
       send: #dictionary
       typed: [:r :: Dictionary | r at: #k put: 1]
       dynamic: [:r | r at: #k put: 1]
       on: #{#a => 1}
-    self send: #pid typed: [:r :: Pid | r isAlive] dynamic: [:r | r isAlive] on: Pid current
+    self
+      send: #pid
+      typed: [:r :: Pid | r isAlive]
+      dynamic: [:r | r isAlive]
+      on: Pid current
     self
       send: #pidPrintString
       typed: [:r :: Pid | r printString]
@@ -453,7 +497,11 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
 
   // Values each built-in guard must reject.
   testBuiltinGuardMisses =>
-    self send: #stringTypedTuple typed: [:r :: Tuple | r size] dynamic: [:r | r size] on: "abc"
+    self
+      send: #stringTypedTuple
+      typed: [:r :: Tuple | r size]
+      dynamic: [:r | r size]
+      on: "abc"
     self
       send: #supervisorTypedTuple
       typed: [:r :: Tuple | r size]
@@ -514,7 +562,11 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       typed: [:r :: Symbol | r asString]
       dynamic: [:r | r asString]
       on: false
-    self send: #nilTypedSymbol typed: [:r :: Symbol | r asString] dynamic: [:r | r asString] on: nil
+    self
+      send: #nilTypedSymbol
+      typed: [:r :: Symbol | r asString]
+      dynamic: [:r | r asString]
+      on: nil
     self
       send: #classModMapTypedDictionary
       typed: [:r :: Dictionary | r size]
@@ -530,7 +582,11 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       typed: [:r :: List | r includes: 2]
       dynamic: [:r | r includes: 2]
       on: 42
-    self send: #stringTypedBinary typed: [:r :: Binary | r size] dynamic: [:r | r size] on: "abc"
+    self
+      send: #stringTypedBinary
+      typed: [:r :: Binary | r size]
+      dynamic: [:r | r size]
+      on: "abc"
     // BT-4510: a `Binary`-typed String takes the String route, so a
     // selector the two classes answer differently (`String>>asString` is
     // the String, `Binary>>asString` a Result) still agrees with dynamic
@@ -570,7 +626,11 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       typed: [:r :: Binary | "<{r}>"]
       dynamic: [:r | "<{r}>"]
       on: "abc"
-    self send: #interpolatedInteger typed: [:r :: Integer | "<{r}>"] dynamic: [:r | "<{r}>"] on: 42
+    self
+      send: #interpolatedInteger
+      typed: [:r :: Integer | "<{r}>"]
+      dynamic: [:r | "<{r}>"]
+      on: 42
     self
       send: #interpolatedResult
       typed: [:r :: Result(Integer, Error) | "<{r}>"]
@@ -581,21 +641,37 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       typed: [:r :: String | r size]
       dynamic: [:r | r size]
       on: (Erlang erlang list_to_binary: #(1, 2))
-    self send: #symbolTypedString typed: [:r :: String | r size] dynamic: [:r | r size] on: #abc
-    self send: #integerTypedPid typed: [:r :: Pid | r isAlive] dynamic: [:r | r isAlive] on: 42
+    self
+      send: #symbolTypedString
+      typed: [:r :: String | r size]
+      dynamic: [:r | r size]
+      on: #abc
+    self
+      send: #integerTypedPid
+      typed: [:r :: Pid | r isAlive]
+      dynamic: [:r | r isAlive]
+      on: 42
 
   // An actor reference (a reserved `beamtalk_object` tuple) typed as a
   // Tuple, as the open Value class, and as a Pid (BT-4390).
   testActorReceiverMisses =>
     c := Counter spawn
     [
-      self send: #actorTypedTuple typed: [:r :: Tuple | r size] dynamic: [:r | r size] on: c
+      self
+        send: #actorTypedTuple
+        typed: [:r :: Tuple | r size]
+        dynamic: [:r | r size]
+        on: c
       self
         send: #actorTypedValue
         typed: [:r :: GuardedDiffPoint | r sum]
         dynamic: [:r | r sum]
         on: c
-      self send: #actorTypedPid typed: [:r :: Pid | r isAlive] dynamic: [:r | r isAlive] on: c
+      self
+        send: #actorTypedPid
+        typed: [:r :: Pid | r isAlive]
+        dynamic: [:r | r isAlive]
+        on: c
     ] ensure: [c stop]
 
   // The arms of GuardedDiffPoint's `dispatch/3` a guarded call would run,

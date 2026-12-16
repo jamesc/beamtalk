@@ -45,7 +45,8 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// Float infinity       // => ERROR: BEAM does not support IEEE 754 infinity
   /// ```
-  class infinity -> Float => self error: "BEAM does not support IEEE 754 infinity"
+  class infinity -> Float =>
+    self error: "BEAM does not support IEEE 754 infinity"
 
   // === Arithmetic ===
 
@@ -272,7 +273,8 @@ sealed typed Number subclass: Float
   /// ```beamtalk
   /// 3.78 truncateTo: 0.5   // => 3.5
   /// ```
-  truncateTo: quantum :: Number -> Number => (self / quantum) truncated * quantum
+  truncateTo: quantum :: Number -> Number =>
+    (self / quantum) truncated * quantum
 
   // === Testing / predicates ===
 

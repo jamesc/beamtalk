@@ -19,7 +19,9 @@ TestCase subclass: AsBlockTest
 
   testSymbolInsideInjectAndSort =>
     sq := #squared asBlock
-    self assert: (#(1, 2, 3) inject: 0 into: [:acc :x | acc + (sq value: x)]) equals: 14
+    self
+      assert: (#(1, 2, 3) inject: 0 into: [:acc :x | acc + (sq value: x)])
+      equals: 14
     self
       assert: (#(-3, 1, -2) sort: [:a :b | (#abs asBlock value: a) < (#abs asBlock value: b)])
       equals: #(1, -2, -3)

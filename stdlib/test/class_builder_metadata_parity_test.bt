@@ -38,9 +38,8 @@ TestCase subclass: ClassBuilderMetadataParityTest
     // `helpText` to `String` for the rest of the method, and fails loudly
     // (instead of a downstream DNU) if the FFI ever returns raw Binary.
     helpText := (Erlang beamtalk_interface) help: #BT2268SigDoc selector: #ping
-    (helpText isKindOf: String) ifFalse: [
-      ^self fail: "expected help text to be a String, got {helpText printString}"
-    ]
+    (helpText isKindOf: String)
+      ifFalse: [^self fail: "expected help text to be a String, got {helpText printString}"]
     self assert: (helpText includesSubstring: "ping -> Integer")
     self assert: (helpText includesSubstring: "Returns the canned ping value.")
 
@@ -57,9 +56,8 @@ TestCase subclass: ClassBuilderMetadataParityTest
     self.cls := Beamtalk classNamed: #BT2268ClassSigDoc
     // See BT-2254 note on the instance-side test above.
     helpText := (Erlang beamtalk_interface) help: #BT2268ClassSigDoc selector: #tally
-    (helpText isKindOf: String) ifFalse: [
-      ^self fail: "expected help text to be a String, got {helpText printString}"
-    ]
+    (helpText isKindOf: String)
+      ifFalse: [^self fail: "expected help text to be a String, got {helpText printString}"]
     self assert: (helpText includesSubstring: "tally -> Integer")
     self assert: (helpText includesSubstring: "The starting tally.")
 
@@ -74,9 +72,8 @@ TestCase subclass: ClassBuilderMetadataParityTest
     self.cls := Beamtalk classNamed: #BT2268ClassDoc
     // See BT-2254 note on the instance-side test above.
     helpText := (Erlang beamtalk_interface) help: #BT2268ClassDoc
-    (helpText isKindOf: String) ifFalse: [
-      ^self fail: "expected help text to be a String, got {helpText printString}"
-    ]
+    (helpText isKindOf: String)
+      ifFalse: [^self fail: "expected help text to be a String, got {helpText printString}"]
     self assert: (helpText includesSubstring: "A documented builder-defined class.")
 
   // AC4 (instance side): the instance-method return-type channel is settable
@@ -122,9 +119,8 @@ TestCase subclass: ClassBuilderMetadataParityTest
     // a guard-and-return (BT-2825) rather than merely declaring it — fails
     // loudly here instead of a confusing DNU below if that ever stops holding.
     pid := (Erlang beamtalk_class_registry) whereis_class: #BT2268NotConstructible
-    (pid isKindOf: Pid) ifFalse: [
-      ^self fail: "expected {#BT2268NotConstructible} to be a registered class"
-    ]
+    (pid isKindOf: Pid)
+      ifFalse: [^self fail: "expected {#BT2268NotConstructible} to be a registered class"]
     self deny: ((Erlang beamtalk_object_class) is_constructible: pid)
 
   // AC3 (true): `isConstructible: true` is honoured — the explicit flag is
@@ -137,9 +133,8 @@ TestCase subclass: ClassBuilderMetadataParityTest
     self.cls := Beamtalk classNamed: #BT2268Constructible
     // See `whereis_class/1` note on the false-case test above.
     pid := (Erlang beamtalk_class_registry) whereis_class: #BT2268Constructible
-    (pid isKindOf: Pid) ifFalse: [
-      ^self fail: "expected {#BT2268Constructible} to be a registered class"
-    ]
+    (pid isKindOf: Pid)
+      ifFalse: [^self fail: "expected {#BT2268Constructible} to be a registered class"]
     self assert: ((Erlang beamtalk_object_class) is_constructible: pid)
 
   // The `meta:` channel is settable; supplying a meta map does not break

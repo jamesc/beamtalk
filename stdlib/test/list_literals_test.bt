@@ -19,7 +19,8 @@ TestCase subclass: ListLiteralsTest
     self assert: #(1, 2, 3) equals: #(1, 2, 3)
     self assert: #(1, 2, 3) size equals: 3
 
-  testNestedLists => self assert: #(#(1, 2), #(3, 4)) equals: #(#(1, 2), #(3, 4))
+  testNestedLists =>
+    self assert: #(#(1, 2), #(3, 4)) equals: #(#(1, 2), #(3, 4))
 
   testListMethods =>
     self assert: #(1, 2, 3) first equals: 1

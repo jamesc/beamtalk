@@ -70,9 +70,11 @@ TestCase subclass: Bt3912VtArmFoldTest
 
   testDoInUntakenArm => self assert: self doInUntakenArm equals: #(7, 20)
 
-  testCollectAssignedInArm => self assert: self collectAssignedInArm equals: #(3, #(2, 4, 6))
+  testCollectAssignedInArm =>
+    self assert: self collectAssignedInArm equals: #(3, #(2, 4, 6))
 
-  testInjectAsValueOfBothArms => self assert: self injectAsValueOfBothArms equals: #(13, 6)
+  testInjectAsValueOfBothArms =>
+    self assert: self injectAsValueOfBothArms equals: #(13, 6)
 
   testOtherArmIsPlain => self assert: self otherArmIsPlain equals: #(7, 5)
 

@@ -32,11 +32,14 @@ TestCase subclass: DynamicEqualitySendTest
     self assert: (r perform: #'==' withArguments: #(r))
     self deny: (r perform: #'==' withArguments: #(other))
 
-  testFloatPerformEquals => self assert: (1.0 perform: #'==' withArguments: #(1))
+  testFloatPerformEquals =>
+    self assert: (1.0 perform: #'==' withArguments: #(1))
 
-  testSymbolPerformEquals => self assert: (#a perform: #'==' withArguments: #(#a))
+  testSymbolPerformEquals =>
+    self assert: (#a perform: #'==' withArguments: #(#a))
 
-  testListPerformEquals => self assert: (#(1) perform: #'==' withArguments: #(#(1)))
+  testListPerformEquals =>
+    self assert: (#(1) perform: #'==' withArguments: #(#(1)))
 
   testValuePerformEquals =>
     d := Duration seconds: 3

@@ -75,9 +75,8 @@ sealed typed Object subclass: Tls
     mode =:= #verify_peer
       ifTrue: [base := base ++ #({#cacerts, self systemCacerts})]
       ifFalse: [
-        mode =:= #verify_none ifFalse: [
-          Error signal: "verify must be #verify_peer or #verify_none" reason: mode
-        ]
+        mode =:= #verify_none
+          ifFalse: [Error signal: "verify must be #verify_peer or #verify_none" reason: mode]
       ]
     base := base ++ #({#alpn_advertised_protocols, alpn})
     mode =:= #verify_peer ifTrue: [

@@ -140,7 +140,8 @@ TestCase subclass: ChangeLogTest
 
   // A ChangeLog holding the latest Counter>>increment plus its shadowed
   // predecessor (the patch-then-revert shape that motivated BT-2574).
-  shadowedLog => ChangeLog new: #{#entries => #(self shadowedEntry, self activeEntry)}
+  shadowedLog =>
+    ChangeLog new: #{#entries => #(self shadowedEntry, self activeEntry)}
 
   // A clean active entry: reverted back to its on-disk body, so there is no net
   // change. Active but excluded from the pending view ("disappear when clean",
@@ -202,17 +203,21 @@ TestCase subclass: ChangeLogTest
 
   testMixedLogIsEmptyIsFalse => self deny: self mixedLog isEmpty
 
-  testActiveEntriesExcludeOrphan => self assert: self mixedLog activeEntries size equals: 2
+  testActiveEntriesExcludeOrphan =>
+    self assert: self mixedLog activeEntries size equals: 2
 
-  testAllEntriesIncludeOrphan => self assert: self mixedLog allEntries size equals: 3
+  testAllEntriesIncludeOrphan =>
+    self assert: self mixedLog allEntries size equals: 3
 
   // --- shadowed entries collapse the pending view to one row per method (BT-2574) ---
   testShadowedExcludedFromActiveEntries =>
     self assert: self shadowedLog activeEntries size equals: 1
 
-  testShadowedSurvivorIsLatest => self assert: self shadowedLog activeEntries first seq equals: 1
+  testShadowedSurvivorIsLatest =>
+    self assert: self shadowedLog activeEntries first seq equals: 1
 
-  testShadowedLogSizeCountsOnlyLatest => self assert: self shadowedLog size equals: 1
+  testShadowedLogSizeCountsOnlyLatest =>
+    self assert: self shadowedLog size equals: 1
 
   testShadowedLogAllEntriesIncludeShadowed =>
     self assert: self shadowedLog allEntries size equals: 2
@@ -222,17 +227,20 @@ TestCase subclass: ChangeLogTest
     self assert: shadowed size equals: 1
 
   // --- clean entries disappear from the pending view (BT-2575) ---
-  testCleanExcludedFromActiveEntries => self assert: self cleanLog activeEntries size equals: 1
+  testCleanExcludedFromActiveEntries =>
+    self assert: self cleanLog activeEntries size equals: 1
 
   testCleanLogSizeExcludesClean => self assert: self cleanLog size equals: 1
 
-  testCleanLogAllEntriesIncludeClean => self assert: self cleanLog allEntries size equals: 2
+  testCleanLogAllEntriesIncludeClean =>
+    self assert: self cleanLog allEntries size equals: 2
 
   testSelectCanReachClean =>
     cleans := self cleanLog select: [:e | e isClean]
     self assert: cleans size equals: 1
 
-  testActiveSurvivorOfCleanLogIsDirty => self assert: self cleanLog activeEntries first isClean not
+  testActiveSurvivorOfCleanLogIsDirty =>
+    self assert: self cleanLog activeEntries first isClean not
 
   // --- do: iterates only ACTIVE entries ---
   testDoVisitsOnlyActiveEntries =>
@@ -306,7 +314,8 @@ TestCase subclass: ChangeLogTest
 
   testEntryDiffNilByDefault => self assert: self activeEntry diff equals: nil
 
-  testEntryDiffAccessor => self assert: self diffEntry diff equals: "- self.v + 1\n+ self.v + 2\n"
+  testEntryDiffAccessor =>
+    self assert: self diffEntry diff equals: "- self.v + 1\n+ self.v + 2\n"
 
   testOrphanEntryIsOrphan => self assert: self orphanEntry isOrphan
 
@@ -316,24 +325,30 @@ TestCase subclass: ChangeLogTest
 
   testNewClassEntryIsNewClass => self assert: self newClassEntry isNewClass
 
-  testNewClassEntrySelectorIsNil => self assert: self newClassEntry selector equals: nil
+  testNewClassEntrySelectorIsNil =>
+    self assert: self newClassEntry selector equals: nil
 
   testMethodEntryIsNotNewClass => self deny: self activeEntry isNewClass
 
   // --- ADR 0114 (BT-3269/BT-3277): rename-class / rename-method kind ---
-  testRenameClassEntryIsRenameClass => self assert: self renameClassEntry isRenameClass
+  testRenameClassEntryIsRenameClass =>
+    self assert: self renameClassEntry isRenameClass
 
-  testRenameClassEntrySelectorIsNil => self assert: self renameClassEntry selector equals: nil
+  testRenameClassEntrySelectorIsNil =>
+    self assert: self renameClassEntry selector equals: nil
 
   testMethodEntryIsNotRenameClass => self deny: self activeEntry isRenameClass
 
-  testRenameClassEntryOldClass => self assert: self renameClassEntry oldClass equals: #Counter
+  testRenameClassEntryOldClass =>
+    self assert: self renameClassEntry oldClass equals: #Counter
 
-  testRenameMethodEntryIsRenameMethod => self assert: self renameMethodEntry isRenameMethod
+  testRenameMethodEntryIsRenameMethod =>
+    self assert: self renameMethodEntry isRenameMethod
 
   testMethodEntryIsNotRenameMethod => self deny: self activeEntry isRenameMethod
 
-  testRenameMethodEntryKind => self assert: self renameMethodEntry kind equals: #'rename-method'
+  testRenameMethodEntryKind =>
+    self assert: self renameMethodEntry kind equals: #'rename-method'
 
   testRenameMethodEntryOldSelector =>
     self assert: self renameMethodEntry oldSelector equals: #increment
@@ -360,14 +375,18 @@ TestCase subclass: ChangeLogTest
     self assert: self mixedLog printString equals: "ChangeLog with 2 entries"
 
   // --- Workspace facade: `changes` selector exists ---
-  testWorkspaceIncludesSelectorChanges => self assert: (Workspace class includesSelector: #changes)
+  testWorkspaceIncludesSelectorChanges =>
+    self assert: (Workspace class includesSelector: #changes)
 
   // --- ADR 0082 Phase 4 (BT-2290) ChangeLog operations exist ---
-  testChangeLogIncludesSelectorRevert => self assert: (ChangeLog includesSelector: #revert:)
+  testChangeLogIncludesSelectorRevert =>
+    self assert: (ChangeLog includesSelector: #revert:)
 
-  testChangeLogIncludesSelectorClear => self assert: (ChangeLog includesSelector: #clear)
+  testChangeLogIncludesSelectorClear =>
+    self assert: (ChangeLog includesSelector: #clear)
 
-  testChangeLogIncludesSelectorFlushKinds => self assert: (ChangeLog includesSelector: #flushKinds:)
+  testChangeLogIncludesSelectorFlushKinds =>
+    self assert: (ChangeLog includesSelector: #flushKinds:)
 
   // --- ADR 0113 Phase 2 (BT-3207) destructive-tier flush facade ---
   // Live tiering (skipped:destructive, flushIncludingDestructive applying a
@@ -430,7 +449,8 @@ TestCase subclass: ChangeLogTest
     self assert: (self mixedLog anySatisfy: [:e | e authorKind == #agent])
     self deny: (self mixedLog anySatisfy: [:e | e authorKind == #nonexistentKind])
 
-  testEnumerableCount => self assert: (self mixedLog count: [:e | e authorKind == #human]) equals: 1
+  testEnumerableCount =>
+    self assert: (self mixedLog count: [:e | e authorKind == #human]) equals: 1
 
   testUsesEnumerableProtocol =>
     self assert: (ChangeLog usesProtocol: #Enumerable)

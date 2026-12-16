@@ -49,9 +49,11 @@ TestCase subclass: ValueTypeFoldFieldWriteTest
         a + e
       ]
 
-  testCollectAsMethodValueAnswersMappedValues => self assert: self collectLast equals: #(1, 3, 6)
+  testCollectAsMethodValueAnswersMappedValues =>
+    self assert: self collectLast equals: #(1, 3, 6)
 
-  testFoldThenNonLocalReturnSeesTheFoldsWrite => self assert: self earlyReturnAfterFold equals: 6
+  testFoldThenNonLocalReturnSeesTheFoldsWrite =>
+    self assert: self earlyReturnAfterFold equals: 6
 
   testFoldInLastPositionOfMethodWithNonLocalReturn =>
     self assert: self nonLocalReturnThenFoldLast equals: 3

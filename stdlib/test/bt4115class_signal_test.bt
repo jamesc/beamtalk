@@ -16,7 +16,8 @@
 TestCase subclass: Bt4115ClassSignalTest
 
   // Everything observable about a caught exception except its stack trace.
-  shapeOf: e => #(e class, e kind, e message, e reason, e details, e printString)
+  shapeOf: e =>
+    #(e class, e kind, e message, e reason, e details, e printString)
 
   testSignalMessageStaticMatchesDynamic =>
     cls := Error

@@ -18,8 +18,7 @@ TestCase subclass: SupervisionClassMethodTest
   // === childSpec encoding ===
   testChildSpecUsesClassMethodStartFn =>
     spec := (ClassMethodActor supervisionSpec withClassMethod: #create:value:) withArgs: #(
-      #hello,
-      42
+      #hello, 42
     )
     child := spec childSpec
     start := child at: #start
@@ -28,8 +27,7 @@ TestCase subclass: SupervisionClassMethodTest
 
   testChildSpecEncodesSelector =>
     spec := (ClassMethodActor supervisionSpec withClassMethod: #create:value:) withArgs: #(
-      #hello,
-      42
+      #hello, 42
     )
     child := spec childSpec
     start := child at: #start
@@ -39,8 +37,7 @@ TestCase subclass: SupervisionClassMethodTest
 
   testChildSpecEncodesArgs =>
     spec := (ClassMethodActor supervisionSpec withClassMethod: #create:value:) withArgs: #(
-      #hello,
-      42
+      #hello, 42
     )
     child := spec childSpec
     start := child at: #start

@@ -53,4 +53,5 @@ sealed typed Behaviour subclass: Class
   /// ```beamtalk
   /// Object classBuilder name: #Foo; register
   /// ```
-  classBuilder -> ClassBuilder => ClassBuilder spawnWith: #{#superclassRef => self}
+  classBuilder -> ClassBuilder =>
+    ClassBuilder spawnWith: #{#superclassRef => self}
