@@ -22,8 +22,16 @@ pub type BlockProfile = BlockMutationAnalysis;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchKind {
     /// Synchronous call to `self` (`self method`).
+    ///
+    /// No consumer names this variant. Its reader is the `_ => false` arm of
+    /// `beamtalk-codegen`'s `tier2_value_calls.rs` classification: a
+    /// `self`-receiver send is never `Unknown`, so it never reaches that
+    /// match's selector-based fallback and is never treated as control flow,
+    /// even when its selector is `ifTrue:` or `on:do:`. Folding it into
+    /// [`Self::Unknown`] would change that.
     SelfSend,
-    /// Fire-and-forget cast to `self` (`self method!`).
+    /// Fire-and-forget cast to `self` (`self method!`). Read the same way as
+    /// [`Self::SelfSend`]: only through the `_ => false` arm in codegen.
     ActorCast,
     /// State-threading control flow selector (`whileTrue:`, `do:`, `collect:`, etc.).
     ControlFlow,

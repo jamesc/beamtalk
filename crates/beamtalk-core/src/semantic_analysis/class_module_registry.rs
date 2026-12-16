@@ -401,7 +401,6 @@ pub fn validate_stdlib_module_name(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClassModuleRegistry {
     class_to_module: HashMap<(PackageId, String), ModuleName>,
-    module_to_class: HashMap<ModuleName, (PackageId, String)>,
 }
 
 impl ClassModuleRegistry {
@@ -421,18 +420,11 @@ impl ClassModuleRegistry {
     ///
     /// Assumes `module` is unique per `(pkg, class_name)` key, which the
     /// `bt@`/`bt@{pkg}@`/`bt@stdlib@` naming schemes guarantee by
-    /// construction. If two different `(pkg, class_name)` keys were ever
-    /// inserted with the *same* `module` — the exact naming collision this
-    /// ADR exists to prevent — the second call's entry silently wins in
-    /// `module_to_class`, so [`Self::class_for_module`] would answer for the
-    /// wrong class while [`Self::module_for_class`] still answers correctly
-    /// for both. Not asserted here: nothing in Phase 1 constructs such a
+    /// construction. Not asserted here: nothing in Phase 1 constructs a
     /// collision, and enforcing it is a caller-level concern once a real
     /// build path calls this at scale.
     pub fn insert(&mut self, pkg: PackageId, class_name: impl Into<String>, module: ModuleName) {
         let class_name = class_name.into();
-        self.module_to_class
-            .insert(module.clone(), (pkg.clone(), class_name.clone()));
         self.class_to_module.insert((pkg, class_name), module);
     }
 
@@ -506,15 +498,6 @@ impl ClassModuleRegistry {
                 .get(&(PackageId::Stdlib, class_name.to_string()));
         }
         None
-    }
-
-    /// The inverse of [`Self::module_for_class`]: which package and class
-    /// name compiled to `module`.
-    #[must_use]
-    pub fn class_for_module(&self, module: &ModuleName) -> Option<(&PackageId, &str)> {
-        self.module_to_class
-            .get(module)
-            .map(|(pkg, name)| (pkg, name.as_str()))
     }
 
     /// Mints a fresh module name for a class the caller is defining right
@@ -591,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn module_for_class_round_trips_with_class_for_module() {
+    fn module_for_class_returns_the_assigned_module() {
         let mut registry = ClassModuleRegistry::new();
         let pkg = PackageId::Package("bank".to_string());
         let module = registry.assign(
@@ -603,7 +586,6 @@ mod tests {
         );
 
         assert_eq!(registry.module_for_class(&pkg, "Account"), Some(&module));
-        assert_eq!(registry.class_for_module(&module), Some((&pkg, "Account")));
     }
 
     #[test]
@@ -723,7 +705,7 @@ mod tests {
         // ADR 0119 Phase 1: `Native` exists so `ModuleName` can
         // represent a hand-written-Erlang-backed class, but nothing seeds or
         // resolves one yet (see the type's doc). This only exercises the
-        // variant's equality/hash/round-trip behavior through the registry
+        // variant's equality/hash behavior through the registry
         // generically — it is not a `Future` regression test.
         let mut registry = ClassModuleRegistry::new();
         let native = ModuleName::Native("beamtalk_widget".to_string());
@@ -733,10 +715,6 @@ mod tests {
             registry.module_for_class(&PackageId::Stdlib, "Widget"),
             Some(&native)
         );
-        assert_eq!(
-            registry.class_for_module(&native),
-            Some((&PackageId::Stdlib, "Widget"))
-        );
         assert_ne!(
             ModuleName::Native("beamtalk_widget".to_string()),
             ModuleName::Generated("beamtalk_widget".to_string())
@@ -744,42 +722,20 @@ mod tests {
     }
 
     #[test]
-    fn bt_3081_regression_class_for_module_preserves_acronym_case() {
-        // The Erlang runtime side's `beamtalk_stack_frame` had a
-        // `module_to_class`/`snake_to_class` inverse that rebuilt a class
-        // name from its snake_case module suffix by naive title-casing —
-        // provably lossy for acronym-cased names: "BEAMError" ->
-        // "beam_error" -> 'Beamerror' (wrong). Fixed there by routing
-        // through the live class registry instead of re-deriving.
-        //
-        // `ClassModuleRegistry` is this ADR's Rust-side analogue of that
-        // same "one class-name<->module-name authority" question, and this
-        // test reproduces the exact scenario against it:
-        // `class_for_module` must return the real class name recorded at
-        // `assign`/`insert` time, never a re-derivation from the module
-        // string, so the same lossy-inverse bug shape cannot recur here.
+    fn bt_3081_regression_assign_folds_acronym_class_names_and_lookup_keeps_them() {
         // `to_module_name` only inserts an `_` on a lowercase->uppercase
-        // transition, so consecutive capitals collapse together — exactly
-        // the fold that makes "BEAMError" and "Beamerror" both compile to
-        // "beamerror" and makes the *inverse* direction lossy if it tries to
-        // re-derive a class name from that snake_case string instead of
-        // consulting a real authority.
+        // transition, so consecutive capitals collapse together: "BEAMError"
+        // and "Beamerror" both compile to "beamerror". The registry therefore
+        // keys on the real class name, never on the module string.
         let mut registry = ClassModuleRegistry::new();
         let module = registry.assign(&PackageId::Stdlib, "BEAMError", &ModuleNamingScheme::Stdlib);
         assert_eq!(
             module,
             ModuleName::Generated("bt@stdlib@beamerror".to_string())
         );
-
-        let (pkg, class_name) = registry
-            .class_for_module(&module)
-            .expect("module was just assigned");
-        assert_eq!(pkg, &PackageId::Stdlib);
         assert_eq!(
-            class_name, "BEAMError",
-            "class_for_module must return the exact original class name, not a \
-             lossy case-fold reconstruction from the snake_case module suffix \
-             (BT-3081's bug shape: 'beamerror' -> 'Beamerror')"
+            registry.module_for_class(&PackageId::Stdlib, "BEAMError"),
+            Some(&module)
         );
     }
 
@@ -805,10 +761,6 @@ mod tests {
             registry.module_for_class(&PackageId::Stdlib, "Future"),
             Some(&native),
             "Future must resolve to its real native backing module"
-        );
-        assert_eq!(
-            registry.class_for_module(&native),
-            Some((&PackageId::Stdlib, "Future"))
         );
         // Not the nonexistent generated modules a naming-convention guess
         // would produce for a class with no source file to derive from.

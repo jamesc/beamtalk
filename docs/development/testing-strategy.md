@@ -609,8 +609,9 @@ stdlib suites), and `--skip-prepare` reuses the existing `_build/test` (debuggin
 only). The check runs in two places, both through the composite action
 `.github/actions/beam-suite-order`, so a mode is defined once:
 
-- **On a PR: `reverse`, scoped by the diff (BT-6051).** ci.yml's `test-runtime-order`
-  job runs `just test-isolation reverse --part P`, where `P` comes from the `changes`
+- **On a PR: `reverse`, scoped by the diff (BT-6051), in two shards over the `build` job's download
+  (BT-6158).** ci.yml's `test-runtime-order (1)` and `(2)` jobs run
+  `just run-test-isolation reverse --part P --shard I/2`, where `P` comes from the `changes`
   job's `erlang_order` output: `runtime` when the diff touches
   `beamtalk_runtime`, `beamtalk_workspace` or `beamtalk_compiler`; `stdlib` when it
   touches `beamtalk_stdlib`; `both` for both, and for what feeds every suite
@@ -620,10 +621,18 @@ only). The check runs in two places, both through the composite action
   verdict, so a red run is the change's and a rerun does not flip it. Seeded `random`
   and `alone` stay nightly. The job feeds `ci-ok` (a skip is fine only for
   `erlang_order == 'none'`; `scripts/ci/ci_tool/tests/test_ci_ok.py` and `test_merge_queue.py`
-  pin both). **Cost:** about six minutes of one runner per node it runs (the
-  runtime node is the longer), in parallel with the other jobs, so a PR's wall clock
-  is unchanged unless this job becomes its longest, and a PR that only touches
-  stdlib pays for one node.
+  pin both). **Cost, before BT-6158:** the job started at once and built for itself, so its 13.2 min
+  median (p90 14.6) was 0.4 set-up, about 6.7 building (Rust 4.1, the Erlang runtime 0.2, the stdlib 1.5, the
+  rest toolchain and cache), 1 for the test-profile compile and 7 to 8 of tests. **Now:** it `needs` `build`
+  like `test-runtime`, so it downloads the build instead of making one, and `--shard I/N` runs the modules
+  `erlang:phash2(Module, N)` puts in shard I, each in reverse order, in each node. A shard orders a module
+  only against the modules of its own shard, so a state leak from a module of the other shard is not looked
+  for on a pull request (the `--part` cut already does the same between the two nodes); nightly's `reverse`
+  runs the whole suite in one order and still finds it. The shards are by module-name hash, as the node
+  groups are, so no timing file goes stale: the split is uneven (about 40 / 60 of the module time; the larger
+  leg is the one to watch). A PR that only touches stdlib pays for one node in each shard. It starts after `build` now
+  (7.8 min), so it is on a chain of its own: `build` then a leg, which is shorter than `build` then
+  `test-runtime`.
 - **Nightly: `alone`, `reverse`, `random` on the whole suite** (`nightly.yml`, job
   `eunit-isolation`, one leg per mode), plus the `groups` shadow run below (job
   `eunit-node-groups`). `forward` and `culprit` are for local debugging.
@@ -1286,8 +1295,9 @@ The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
   `rebar3 eunit` in one node, and the groups run nightly as `eunit-node-groups` (BT-6084 switches over).
 - **More jobs than the table's rows.** `docs-checks`, `test-runtime-order`, `otp-matrix`, the desktop,
   VS Code and release checks and the four core-diff jobs have rows in `ci-table.toml` too.
-- **The budgets are partly provisional.** Decision 9's per-job budgets were re-cut after build-once from a
-  single run (see Pull-request time below).
+- **One budget is still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
+  from 20 runs; `test-runtime-order`, whose layout changed in the same pull request, is an estimate until it
+  has a sample (see Pull-request time below).
 
 ### The CI table (BT-6086, ADR 0159 decision 8)
 
@@ -1526,7 +1536,7 @@ runs `cargo build` or `just build`.
   stays in `test-dialyzer`, on that leg's OTP, as `just run-dialyzer-specs` (the `beamtalk` from `bins`).
 - **Keep their own build, on purpose:** `lint` (clippy is a different cargo invocation),
   `check-release-build` (the release profile), `test-install` and `test-cluster` (`full-env.yml`; a clean
-  checkout is their point, BT-4119), `test-runtime-order` (`test-isolation` has no run-only form yet) and
+  checkout is their point, BT-4119) and
   `corpus.yml` / `test-corpus` (corpus.yml is a separate workflow; it decides after this step).
 - **Same path.** Test binaries have `env!("CARGO_BIN_EXE_...")` paths baked in, so a consumer must be at the path
   the build job was at. Every GitHub-hosted runner checks out to the same one; `unpack-build` records and checks it
@@ -1627,13 +1637,31 @@ A pull request that touches code should take **14 minutes** of wall-clock and **
 (median, Linux). Both numbers, the tolerance and every job's budget are in one file,
 [`scripts/ci/ci-budget.toml`](../../scripts/ci/ci-budget.toml), changed by pull request.
 
+**Interim wall-clock target (BT-6158, owner decision 2026-12-15).** The 14 minutes stands, and the 78
+runner-minutes. The suite is not there yet (median 19.4 to 20.6 min on 2026-12-15; the runner-minutes were
+71.5), and a check that fails every day hides the failures it exists to show. So `ci-budget.toml` carries a
+dated `interim_wall_clock_minutes` beside the real target, and the check fails against it (same 10%
+tolerance): green when nothing has regressed, red when something has. The report prints both targets and the
+distance to the real one. The interim figure steps down and ends:
+
+| Interim | From |
+|---|---|
+| **20 min** | now (BT-6158) |
+| 16 min | when BT-6084 (EUnit in node groups) lands: it shortens `test-runtime`, the long chain `build` then `test-runtime` |
+| 14 min, and the two keys are deleted | when the `test-runtime-order` change (BT-6158) and the `build` follow-up are both done |
+
+The runner-minutes target has no interim. The chains that set the wall-clock (2026-12-15, 20 runs): `build`
+7.8 then `test-runtime` 10.6, about 17.5 median; and `test-runtime-order` 13.2 median, which started at once
+and built for itself.
+
 - **The check.** `just ci-budget` (`bt-ci ci-budget`) reads the last 20 successful pull-request runs of
   `ci.yml` through the REST API (`per_page=100&page=N`, paged explicitly) and prints the medians, the
   slowest job against its budget, and every job's median and 90th percentile. It counts a run that
   succeeded on its first attempt (a re-run's timings span two attempts) and ran `test-rust` (so a docs-only
   run is out). Wall-clock is the run's start to its last update, so it includes time spent waiting for a
   runner; runner-minutes are the sum of the jobs' durations. `ci-budget.yml` (its own workflow, so a red Nightly means the build or tests broke) runs it once a day and writes the
-  table to the job summary. It exits 1 when either median is more than 10% over target, and `ci-triage.yml`
+  table to the job summary. It exits 1 when either median is more than 10% over target (the wall-clock one over the interim target
+  while there is one), and `ci-triage.yml`
   files an issue for the failed CI Budget run, as it does for any other. It is **not** a required check, not a
   `needs` of `ci-ok` and not a gate of `publish-nightly`: one run is too noisy to block on, and the check
   reports a trend.
@@ -1651,21 +1679,23 @@ A pull request that touches code should take **14 minutes** of wall-clock and **
   above the busiest runs seen, not above the median, so a loaded day does not fail a pull request. Queue
   time is not in a job's duration. The measurements are in the pull request that added the file (BT-6087).
   **BT-6090 re-budgeted the jobs that now download the build** (`test-rust`, `test-runtime`, `test-beam`,
-  `test-integration-a`, `test-integration-b`): one pull-request run of the new layout existed, so each of those
-  budgets is a provisional `ceil(1.5 x` that run's slowest leg`)`, to be re-measured with `just ci-budget`.
+  `test-integration-a`, `test-integration-b`) from one run, and BT-6272 the core-diff jobs. **BT-6158
+  re-derived all of them with the formula above** from the last 20 first-attempt runs of 2026-12-15 (the
+  core-diff jobs have 5: path-gated). `test-runtime-order` has no run of its new layout, so its 10 is
+  `ceil(1.5 x` an estimated slowest leg of 6.5`)`; re-measure it with `just ci-budget` once runs exist.
 
-The values below are `scripts/ci/ci-budget.toml` and `ci.yml`'s `timeout-minutes` as of BT-6090; the file
+The values below are `scripts/ci/ci-budget.toml` and `ci.yml`'s `timeout-minutes` as of BT-6158; the file
 is the source of truth.
 
 | Job | Budget | `timeout-minutes` | Basis |
 |---|---|---|---|
-| `test-rust` (per shard) | 10 | 20 | provisional (BT-6090: legs 2.7 to 6.3 min); was 16 / 32 with a build per shard (p90 12.8) |
-| `test-runtime` | 17 | 34 | provisional (BT-6090: 11.2 min); was 22 / 44 (p90 17.2) |
-| `test-runtime-order` | 20 | 40 | p90 15.4 (path-gated, 8 runs) |
-| `test-beam` | 7 | 14 | provisional (BT-6090: 4.3 min); was 14 / 28 (p90 10.9) |
+| `test-rust` (per shard) | 7 | 14 | p90 5.5, 80 legs; was 10 / 20 (BT-6090, provisional) and 16 / 32 with a build per shard (p90 12.8) |
+| `test-runtime` | 15 | 30 | p90 11.3; was 17 / 34 (BT-6090, provisional) and 22 / 44 (p90 17.2) |
+| `test-runtime-order` (per shard) | 10 | 20 | provisional (BT-6158: two shards over the build, an estimate); was 20 / 40, p90 14.6 (12 runs) |
+| `test-beam` | 6 | 12 | p90 4.5; was 7 / 14 (BT-6090, provisional) and 14 / 28 (p90 10.9) |
 | `test-dialyzer` | 9 | 20, kept (`generous`: a cold PLT) | p90 6.5 (path-gated, 5 runs) |
-| `test-integration-a` | 8 | 16 | provisional (BT-6090: 5.0 min); was 15 / 30 (p90 11.4) |
-| `test-integration-b` | 5 | 10 | provisional (BT-6090: 2.4 min); was 16 / 32 (p90 12.6) |
+| `test-integration-a` | 10 | 20 | p90 7.6; was 8 / 16 (BT-6090, provisional: under its own p90) and 15 / 30 (p90 11.4) |
+| `test-integration-b` | 5 | 10 | p90 2.8, the floor of 5; was 16 / 32 (p90 12.6) before BT-6090 |
 | `test-desktop` | 5 | 30, kept (`generous`: a cold Tauri build) | p90 4.3 |
 | `test-vscode` | 5 | 15, kept (`generous`: `npm install` on a cache miss) | p90 0.4 |
 | `test-corpus` | 15 | 30 | not measured (a PR runs it only with `ci:corpus`): half the timeout |
