@@ -19,7 +19,7 @@
 /// per hierarchy, not system-wide, so the index does not carry them.
 internal sealed typed Object subclass: MethodSourceScan native: beamtalk_method_source_scan
 
-  /// Every message send in `aSource`, as `{line, selector, receiverTag}` tuples.
+  /// Every message send in `aSource`, as `{selector, line, receiverTag}` tuples.
   class allSendsIn: aSource :: String -> List(Tuple) => self delegate
 
   /// Line numbers (1-based) reading field `aName` within `aSource`.

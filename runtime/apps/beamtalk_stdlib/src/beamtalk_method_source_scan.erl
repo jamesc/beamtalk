@@ -44,7 +44,8 @@ rest and keep their tests.
 -doc """
 Find call sites of a selector within a single method's source.
 
-Backs `SystemNavigation sendersOf:`. Delegates to `beamtalk_compiler:find_senders_in_source/2`,
+Formerly backed `SystemNavigation sendersOf:`; no Beamtalk code calls it since the
+index took that query (BT-6294). Delegates to `beamtalk_compiler:find_senders_in_source/2`,
 which parses the source via the OTP-port compiler and walks the AST for
 matching `MessageSend` / `Cascade` nodes.
 
@@ -171,7 +172,8 @@ announceSitesIn(SourceArg) ->
 -doc """
 Find references to a class within a single method's source.
 
-Backs `SystemNavigation referencesTo:'. Delegates to
+Formerly backed `SystemNavigation referencesTo:'; no Beamtalk code calls it since the
+index took that query (BT-6294). Delegates to
 `beamtalk_compiler:find_references_to_in_source/2', which parses the source
 via the OTP-port compiler and walks the AST for matching `ClassReference'
 nodes (plus class names in type annotations).
