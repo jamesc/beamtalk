@@ -8877,7 +8877,7 @@
       {
         "selector": "collectAnnounceSitesIn:into:",
         "signature": "collectAnnounceSitesIn: aScope into: result",
-        "doc": "Append announcement emission sites found in any method of `aScope` (a class\nor metaclass) to `result`. Returns the (possibly extended) result list.\n\nInternal helper for `announcementSitesSentBy:`. Iterates `aScope methods`,\nfetches each method's source via `>>`, and asks the compiler for the\n`announce:` sites in it (with their resolved argument classes). Mirrors\n`walkMethodsOf:into:do:`; the `>>` send is guarded with `respondsTo:`\nso a scope for which `>>` is not yet supported (e.g. metaclass-shaped\nregistry entries) is silently skipped, and a `nil` source (a primitive\nregistered without source text) contributes nothing.",
+        "doc": "Append announcement emission sites found in any method of `aScope` (a class\nor metaclass) to `result`. Returns the (possibly extended) result list.\n\nInternal helper for `announcementSitesSentBy:`. Iterates `aScope methods`,\nfetches each method's source via `>>`, and asks the compiler for the\n`announce:` sites in it (with their resolved argument classes). Mirrors\n`walkMethodsOf:do:into:`; the `>>` send is guarded with `respondsTo:`\nso a scope for which `>>` is not yet supported (e.g. metaclass-shaped\nregistry entries) is silently skipped, and a `nil` source (a primitive\nregistered without source text) contributes nothing.",
         "class_side": true
       },
       {
@@ -8919,7 +8919,7 @@
       {
         "selector": "collectFieldAccessesFor:in:readers:into:",
         "signature": "collectFieldAccessesFor: aSym in: aScope readers: wantReaders into: result",
-        "doc": "Append field access records found in any method of `aScope`\n(a class or metaclass) to `result`. Returns the (possibly extended) list.\n\nInternal helper for `collectFieldAccessesOf:in:readers:`. Iterates\n`aScope methods`, fetches each method's source via `>>`, and asks the\ncompiler to find matching read or write line numbers. Guards the `>>`\nsend with `respondsTo:` so a scope for which `>>` is not yet supported\n(e.g. metaclass-shaped registry entries) is silently skipped rather than\naborting the whole walk — mirrors `walkMethodsOf:into:do:`.",
+        "doc": "Append field access records found in any method of `aScope`\n(a class or metaclass) to `result`. Returns the (possibly extended) list.\n\nInternal helper for `collectFieldAccessesOf:in:readers:`. Iterates\n`aScope methods`, fetches each method's source via `>>`, and asks the\ncompiler to find matching read or write line numbers. Guards the `>>`\nsend with `respondsTo:` so a scope for which `>>` is not yet supported\n(e.g. metaclass-shaped registry entries) is silently skipped rather than\naborting the whole walk — mirrors `walkMethodsOf:do:into:`.",
         "class_side": true
       },
       {

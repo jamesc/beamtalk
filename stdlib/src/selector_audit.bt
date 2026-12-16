@@ -99,7 +99,7 @@ sealed typed Object subclass: SelectorAudit
   /// exactly as in `sendersOf:`.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SelectorAudit unimplementedSelectors
   ///   // => #(#{#selector => #printOnStream:, #sites => #(#{#class => Foo, #selector => #bar, #line => 3})})
@@ -355,7 +355,7 @@ sealed typed Object subclass: SelectorAudit
   /// library itself, so the live result is expected to be non-empty.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SelectorAudit unusedSelectors
   ///   // => #(#{#class => Foo, #selector => #neverCalledHelper}, ...)

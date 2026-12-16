@@ -21,7 +21,7 @@
 /// `Value`.
 ///
 /// ## Examples
-/// <!-- btskip: illustrative: `PriceChanged` is a placeholder class, not defined in the example -->
+/// <!-- btskip: illustrative: `PriceChanged` is a placeholder class, not defined here -->
 /// ```beamtalk
 /// node := (AnnouncementNavigation default subscribersOf: PriceChanged) first
 /// node announcementClass   // => PriceChanged

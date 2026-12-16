@@ -106,8 +106,9 @@ TestCase subclass: SystemTest
     self assert: (id2 > id1)
 
   // --- ADR 0099 §3: System halt: (two-tier exit, VM tier) ---
-  // `beamtalk test` runs no workspace, so nothing owns the node and every halt: call is refused before
-  // it can reach erlang:halt — these tests never halt the runner.
+  // `beamtalk test` runs no workspace, so nothing owns the node and every
+  // halt: call is refused before it can reach erlang:halt — these tests never
+  // halt the runner.
   testHaltNonIntegerRaisesTypeError =>
     @expect type
     self should: [System halt: "one"] raise: #type_error

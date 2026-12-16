@@ -223,7 +223,7 @@ Object subclass: Actor
   /// - `type_error` — `name` is not a Symbol
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `WorkflowEngine` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `WorkflowEngine` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// engine := (WorkflowEngine named: #workflowEngine) unwrap
   /// (Logger named: #counter) // => Result error: (beamtalk_error wrong_class)
@@ -497,7 +497,7 @@ Object subclass: Actor
   /// - `#temporary` — never restart (the default)
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `DatabasePool` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `DatabasePool` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// Actor supervisionPolicy           // => temporary
   /// DatabasePool supervisionPolicy    // => #permanent (if overridden)
@@ -511,7 +511,7 @@ Object subclass: Actor
   /// to determine OTP `type` (`#worker` vs `#supervisor`) and `shutdown` timeout.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `WebApp` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `WebApp` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// Counter isSupervisor   // => false
   /// WebApp isSupervisor    // => true (if WebApp subclasses Supervisor)
@@ -561,7 +561,7 @@ Object subclass: Actor
   /// override per-child settings:
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `DatabasePool` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `DatabasePool` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// DatabasePool supervisionSpec
   ///     // => SupervisionSpec with actorClass: DatabasePool, restart: #temporary

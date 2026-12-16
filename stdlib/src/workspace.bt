@@ -369,7 +369,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Supports iterative development — stop and re-attach after reloading.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `MySup` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `MySup` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// Workspace startSupervisor: MySup      // => Supervisor(MySup, 0.200.0)
   /// Workspace startSupervisor: MySup      // => Supervisor(MySup, 0.200.0)  (idempotent)
@@ -383,7 +383,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Raises an error if the supervisor is not running or not visible.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `MySup` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `MySup` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// Workspace stopSupervisor: MySup       // => nil
   /// ```

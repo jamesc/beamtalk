@@ -136,7 +136,7 @@ sealed typed Object subclass: SystemNavigation
   /// `Behaviour` per BT-2232), so no dnu suppression is needed.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation actorClasses  // => #(Actor, ClassBuilder, ...)
   /// ```
@@ -188,7 +188,7 @@ sealed typed Object subclass: SystemNavigation
   /// selectors, this for protocol composition). Order is unspecified.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation usersOf: #Comparable   // => #(DateTime, Money, ...)
   /// ```
@@ -229,7 +229,7 @@ sealed typed Object subclass: SystemNavigation
   /// the package exists but is empty.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation classesInPackage: #stdlib  // => #(Actor, Array, ...)
   /// ```
@@ -294,7 +294,7 @@ sealed typed Object subclass: SystemNavigation
   /// Raises an error if the argument is not a Symbol.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation implementorsOf: #asString    // => #(Integer, Float, String, ...)
   /// SystemNavigation implementorsOf: #new         // => #(..., Counter class, ...)
@@ -353,7 +353,7 @@ sealed typed Object subclass: SystemNavigation
   /// without source text) returns `#()`.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// method := Counter >> #increment
   /// SystemNavigation messagesSentBy: method
@@ -408,7 +408,7 @@ sealed typed Object subclass: SystemNavigation
   /// collection if no senders are found (not an error).
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation sendersOf: #asString  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)
   /// SystemNavigation sendersOf: #neverCalledXyzzy  // => #()
@@ -489,8 +489,8 @@ sealed typed Object subclass: SystemNavigation
   /// no method object contributes nothing; `aBlock` only sees real methods and
   /// decides itself what a `nil` `source` means.
   class internal walkMethodsOf: aScope :: Behaviour
-    into: result :: List(Dictionary)
-    do: aBlock :: Block(List(Dictionary), CompiledMethod, Symbol, List(Dictionary)) -> List(Dictionary) =>
+    do: aBlock :: Block(List(Dictionary), CompiledMethod, Symbol, List(Dictionary))
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     aScope methods
       inject: result
       into: [:acc :methodSel |
@@ -527,7 +527,7 @@ sealed typed Object subclass: SystemNavigation
   /// object (argument-validation parity with `referencesTo:`).
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `PriceTracker` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `PriceTracker` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// SystemNavigation announcementsSentBy: PriceTracker  // => #(PriceChanged, ...)
   /// SystemNavigation announcementsSentBy: SilentClass    // => #()
@@ -572,7 +572,7 @@ sealed typed Object subclass: SystemNavigation
   /// object. Returns an empty collection if no resolvable emissions are found.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `PriceTracker` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `PriceTracker` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// SystemNavigation announcementSitesSentBy: PriceTracker
   ///   // => #(#{#class => PriceTracker, #selector => #notify, #line => 4,
@@ -589,7 +589,7 @@ sealed typed Object subclass: SystemNavigation
   /// Internal helper for `announcementSitesSentBy:`. Iterates `aScope methods`,
   /// fetches each method's source via `>>`, and asks the compiler for the
   /// `announce:` sites in it (with their resolved argument classes). Mirrors
-  /// `walkMethodsOf:into:do:`; the `>>` send is guarded with `respondsTo:`
+  /// `walkMethodsOf:do:into:`; the `>>` send is guarded with `respondsTo:`
   /// so a scope for which `>>` is not yet supported (e.g. metaclass-shaped
   /// registry entries) is silently skipped, and a `nil` source (a primitive
   /// registered without source text) contributes nothing.
@@ -597,7 +597,6 @@ sealed typed Object subclass: SystemNavigation
     into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
-      into: result
       do: [:acc :method :methodSel |
         src := method source
         src isNil
@@ -606,6 +605,7 @@ sealed typed Object subclass: SystemNavigation
             self appendAnnounceSitesIn: src class: aScope methodSelector: methodSel into: acc
           ]
       ]
+      into: result
 
   /// Append one record per resolvable announcement emission found in
   /// `methodSource`.
@@ -703,7 +703,7 @@ sealed typed Object subclass: SystemNavigation
   /// Returns an empty collection if no references are found (not an error).
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation referencesTo: Integer  // => #(#{#class => Counter, #selector => #increment, #line => 7}, ...)
   /// SystemNavigation referencesTo: NeverUsedClass  // => #()
@@ -768,7 +768,7 @@ sealed typed Object subclass: SystemNavigation
   /// slot returns `#()`.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation fieldReadersOf: #value in: Counter
   ///   // => #(#{#class => Counter, #selector => #getValue, #line => 5}, ...)
@@ -797,7 +797,7 @@ sealed typed Object subclass: SystemNavigation
   /// slot.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation fieldWritersOf: #value in: Counter
   ///   // => #(#{#class => Counter, #selector => #increment, #line => 3}, ...)
@@ -846,14 +846,13 @@ sealed typed Object subclass: SystemNavigation
   /// compiler to find matching read or write line numbers. Guards the `>>`
   /// send with `respondsTo:` so a scope for which `>>` is not yet supported
   /// (e.g. metaclass-shaped registry entries) is silently skipped rather than
-  /// aborting the whole walk — mirrors `walkMethodsOf:into:do:`.
+  /// aborting the whole walk — mirrors `walkMethodsOf:do:into:`.
   class collectFieldAccessesFor: aSym :: Symbol
     in: aScope :: Behaviour
     readers: wantReaders :: Boolean
     into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
-      into: result
       do: [:acc :method :methodSel |
         self
           appendFieldAccessesIn: method source
@@ -863,6 +862,7 @@ sealed typed Object subclass: SystemNavigation
           readers: wantReaders
           into: acc
       ]
+      into: result
 
   /// Append one record per matching field access found in
   /// `methodSource`.
@@ -1068,7 +1068,7 @@ sealed typed Object subclass: SystemNavigation
   /// optimisation (see ADR 0033 / BT-2201).
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// pat := (Regex from: "ifTrue:") unwrap
   /// SystemNavigation methodsMatching: pat
@@ -1108,7 +1108,6 @@ sealed typed Object subclass: SystemNavigation
     into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
-      into: result
       do: [:acc :method :methodSel |
         src := method source
         src isNil
@@ -1119,6 +1118,7 @@ sealed typed Object subclass: SystemNavigation
               ifFalse: [acc]
           ]
       ]
+      into: result
 
   // ===== Selector Search (selectorsMatching:) =====
 
@@ -1153,7 +1153,7 @@ sealed typed Object subclass: SystemNavigation
   /// Returns `#()` when no selectors match.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: the expected value is abbreviated with `...` or names a class the example does not define -->
+  /// <!-- btskip: illustrative: the expected value is abbreviated or names an undefined class -->
   /// ```beamtalk
   /// SystemNavigation selectorsMatching: "append"
   ///   // => #(#appendBinary:contents:, ...)

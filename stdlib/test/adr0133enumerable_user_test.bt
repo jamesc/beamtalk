@@ -22,7 +22,9 @@
 // escaping-block error, ADR 0133 / BT-3917.)
 //
 // Fixtures: fixtures/adr0133enumerable_{walkable,forwarding,hand_walk,own_any,
-// object_own_any,actor_own_any,own_each,own_inject,own_select,ext_inject,ext_plain,ext_with_all,own_species,own_with_all,stdlib_with_all,stdlib,stdlib_actor,stdlib_own_any,user}.bt. `Ets` is the stdlib's own
+// object_own_any,actor_own_any,own_each,own_inject,own_select,ext_inject,
+// ext_plain,ext_with_all,own_species,own_with_all,stdlib_with_all,stdlib,
+// stdlib_actor,stdlib_own_any,user}.bt. `Ets` is the stdlib's own
 // `uses: Enumerable(V)` class; `Adr0133EnumerableStdlib` is a user class that
 // `uses:` the same stdlib `Enumerable` (BT-3915), whose provisions forward to
 // `elements` rather than walking with `self do:`.

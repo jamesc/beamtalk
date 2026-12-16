@@ -54,7 +54,8 @@ TestCase subclass: ValueTypeParenStatementWalkersTest
     (xs do: [:e | self.count := self.count + e])
 
   // A parenthesised statement inside a multi-statement conditional arm (the
-  // value-type arm builder, `build_vt_conditional_branch_pieces_inner`): a parenthesised statement keeps its write.
+  // value-type arm builder, `build_vt_conditional_branch_pieces_inner`): a
+  // parenthesised statement keeps its write.
   armLocal =>
     c := true
     c

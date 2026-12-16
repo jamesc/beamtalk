@@ -1,9 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-3841 (ADR 0131): `eachWithIndex:` / `do:separatedBy:` as local-threading producers in a class method, a
-// value-type method and an actor method. The fixtures are
-// fixtures/adr0131enum_{class,value,actor}.bt.
+// BT-3841 (ADR 0131): `eachWithIndex:` / `do:separatedBy:` as local-threading
+// producers in a class method, a value-type method and an actor method. The
+// fixtures are fixtures/adr0131enum_{class,value,actor}.bt.
 
 TestCase subclass: Adr0131EnumTest
 

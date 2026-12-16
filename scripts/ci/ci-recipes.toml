@@ -90,6 +90,7 @@ recipes = [
   "lint-js",
   "lint-beamtalk",
   "lint-beamtalk-stdlib",
+  "lint-long-lines",
   "lint-elixir",
   "lint-docs-refs",
   "lint-retired-syntax",

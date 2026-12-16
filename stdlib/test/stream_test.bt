@@ -93,7 +93,8 @@ TestCase subclass: StreamTest
     self assert: ((Stream on: #(1, 2, 3)) drop: 10) asList equals: #()
 
   testInstanceMethodTypeErrors =>
-    // Instance method type errors (constructor errors cannot be tested due to gen_server limitation)
+    // Instance method type errors (constructor errors cannot be tested due to
+    // a gen_server limitation)
     @expect type
     self should: [(Stream from: 1) select: "not a block"] raise: #type_error
     @expect type
