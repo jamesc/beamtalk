@@ -50,12 +50,6 @@ abstract Object subclass: DynamicSupervisor(C)
   /// Same contract as `Supervisor class>>supervisionSpec`: `type`
   /// `#supervisor`, shutdown `#infinity`, restart from `supervisionPolicy`;
   /// `withArgs:` gives the nested pool its `self args`.
-  ///
-  /// BT-6316: `classObject:` is an FFI call whose spec answers `Object`; the
-  /// value is the class object `withActorClass:` takes. The argument check
-  /// now judges an instance-typed value against a class-object parameter
-  /// (ADR 0161 D2), so the FFI's `Object` is suppressed here.
-  @expect type
   class supervisionSpec -> SupervisionSpec =>
     (SupervisionSpec new withActorClass: ((Erlang beamtalk_supervisor) classObject: self))
       withRestart: self supervisionPolicy

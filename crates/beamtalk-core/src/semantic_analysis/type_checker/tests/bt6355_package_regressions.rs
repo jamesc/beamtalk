@@ -1,0 +1,203 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-6355: three false positives the ADR 0161 phase 4 move onto `assignable`
+//! raised in package code that built before it (`beamtalk-mint`,
+//! `beamtalk-catalina`, `beamtalk-http`). Each test is the smallest shape of
+//! the package code; the comment names the package.
+
+use super::common::*;
+
+fn type_messages(source: &str) -> Vec<String> {
+    let module = parse_ok(source);
+    crate::semantic_analysis::analyse(&module)
+        .result
+        .diagnostics
+        .into_iter()
+        .filter(|d| matches!(d.category, Some(DiagnosticCategory::Type)))
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+/// `beamtalk-catalina`: `Socket upgrade: x options:` takes `Transport class`,
+/// and the caller holds the transport as an `Object`. A value typed `Object`
+/// (or `Behaviour`, or `Class`) can hold a class object, so the lenient rule
+/// lets it through; an `Integer` cannot.
+#[test]
+fn an_object_value_may_be_the_class_object_a_metatype_parameter_asks_for() {
+    let msgs = type_messages(
+        "Object subclass: Transport\n  ping => 1\n\
+         Object subclass: Probe\n  \
+           take: t :: Transport class => t\n  \
+           fromObject: o :: Object => self take: o\n  \
+           fromBehaviour: b :: Behaviour => self take: b\n  \
+           fromInteger: i :: Integer => self take: i\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(
+        msgs[0].contains("expects Transport class, got Integer"),
+        "got: {msgs:#?}"
+    );
+}
+
+/// `beamtalk-http`: `merged :: RequestOptions := defaults merge: opts`. The
+/// annotated local is the narrowing cast (ADR 0147 § `Dictionary` to shape),
+/// and `defaults` is a map literal whose value type is the union of what the
+/// literal held, so a shape with other value types (`String`, `Integer |
+/// #unlimited`) is not rejected through it, neither as `merge:`'s argument nor
+/// at the cast.
+#[test]
+fn a_map_literal_merged_with_a_shape_is_cast_by_an_annotated_local() {
+    let msgs = type_messages(
+        "type Opts = #{\n  ?#headers => List(List(String)),\n  ?#body => String,\n  \
+           ?#timeout => Integer,\n  ?#max => Integer | #unlimited\n}\n\
+         Value subclass: Probe\n  \
+           field: hs :: List(List(String)) = #()\n  \
+           field: to :: Integer = 30\n  \
+           run: o :: Opts =>\n    \
+             defaults := #{#headers => self.hs, #timeout => self.to}\n    \
+             merged :: Opts := defaults merge: o\n    \
+             merged\n",
+    );
+    assert!(msgs.is_empty(), "got: {msgs:#?}");
+}
+
+/// A shape that does not fit a typed `Dictionary` with *plain* value types is
+/// still a mismatch: only a union in the expected slot is left unjudged.
+#[test]
+fn a_shape_with_the_wrong_plain_value_type_is_still_rejected() {
+    let msgs = type_messages(
+        "Value subclass: Probe\n  \
+           take: d :: Dictionary(Symbol, Integer) => d\n  \
+           run: s :: #{#a => String} => self take: s\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+}
+
+fn registry_with_option_list() -> NativeTypeRegistry {
+    let mut reg = NativeTypeRegistry::new();
+    reg.register_module(
+        "net",
+        vec![FunctionSignature {
+            name: "connect".to_string(),
+            arity: 1,
+            params: vec![ParamType {
+                keyword: Some(ecow::EcoString::from("opts")),
+                type_: InferredType::Known {
+                    class_name: "List".into(),
+                    type_args: vec![InferredType::simple_union(&["Symbol", "Integer"])],
+                    provenance: TypeProvenance::Extracted,
+                },
+            }],
+            return_type: InferredType::known("Integer"),
+            provenance: TypeProvenance::Extracted,
+            line: None,
+        }],
+    );
+    reg
+}
+
+fn ffi_messages(source: &str) -> Vec<String> {
+    let module = parse_source(source);
+    let hierarchy = ClassHierarchy::with_builtins();
+    let mut checker = check_with_registry(&module, &hierarchy, registry_with_option_list());
+    checker
+        .take_diagnostics()
+        .into_iter()
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+/// `beamtalk-mint`: `(Erlang gen_tcp) connect: ... opts: opts` with
+/// `opts :: List(Object)`. A spec's option type is a union of tuples the
+/// caller cannot name exactly, so a union in the spec's type argument is
+/// judged by its class (`List`) alone.
+#[test]
+fn an_ffi_parameter_whose_type_argument_is_a_spec_union_is_judged_by_its_class() {
+    let msgs = ffi_messages(
+        "typed Object subclass: Probe\n  \
+           go: opts :: List(Object) -> Integer =>\n    \
+             (Erlang net) connect: opts\n",
+    );
+    assert!(
+        !msgs.iter().any(|m| m.contains("net:connect")),
+        "got: {msgs:#?}"
+    );
+}
+
+/// The same parameter still rejects a non-list, and its message names the type
+/// arguments (`expects List, got List` said nothing).
+#[test]
+fn an_ffi_argument_mismatch_shows_the_type_arguments() {
+    let msgs = ffi_messages(
+        "typed Object subclass: Probe\n  \
+           go: opts :: Array(Integer) -> Integer =>\n    \
+             (Erlang net) connect: opts\n",
+    );
+    let message = msgs
+        .iter()
+        .find(|m| m.contains("net:connect/1"))
+        .unwrap_or_else(|| panic!("no FFI diagnostic in {msgs:#?}"));
+    assert!(
+        message.contains("expects List(Symbol | Integer), got Array(Integer)"),
+        "got: {message}"
+    );
+}
+
+/// The union in a spec's type argument is gradual in a union *argument* too,
+/// not only for a plain `List(Object)` argument (BT-6355 review).
+#[test]
+fn an_ffi_union_argument_is_judged_like_its_members() {
+    let msgs = ffi_messages(
+        "typed Object subclass: Probe\n  \
+           go: opts :: List(Object) | List(Integer) -> Integer =>\n    \
+             (Erlang net) connect: opts\n",
+    );
+    assert!(
+        !msgs.iter().any(|m| m.contains("net:connect")),
+        "got: {msgs:#?}"
+    );
+}
+
+/// Only the union slot is gradual: the other slots of the same parameter are
+/// still compared (a `Dictionary`'s key slot next to a union value slot).
+#[test]
+fn a_union_slot_is_gradual_but_its_neighbours_are_judged() {
+    let msgs = type_messages(
+        "Value subclass: Probe\n  \
+           take: d :: Dictionary(Integer, Integer | Nil) => d\n  \
+           ok: s :: #{#a => Integer} => self take: s\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+}
+
+/// The scope of the shape leniency, pinned: a *declared* `Dictionary(Symbol,
+/// Integer | Nil)` parameter does not judge a shape's value types either (the
+/// union slot is gradual wherever a shape meets a typed `Dictionary`), while a
+/// plain value slot still does.
+#[test]
+fn the_shape_union_slot_leniency_covers_a_declared_dictionary_parameter() {
+    let msgs = type_messages(
+        "Value subclass: Probe\n  \
+           take: d :: Dictionary(Symbol, Integer | Nil) => d\n  \
+           lenient: s :: #{#a => String} => self take: s\n  \
+           plain: d :: Dictionary(Symbol, Integer) => d\n  \
+           strict: s :: #{#a => String} => self plain: s\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("plain:"), "got: {msgs:#?}");
+}
+
+/// The shape leniency stops at a typed `Dictionary`: a `Tuple` with a shape in
+/// one slot still judges its union slot (BT-6355 review).
+#[test]
+fn a_tuple_with_a_shape_slot_still_judges_its_union_slot() {
+    let msgs = type_messages(
+        "Value subclass: Probe\n  \
+           take: t :: Tuple(#{#a => Integer}, Integer | Nil) => t\n  \
+           bad: t :: Tuple(#{#a => Integer}, String) => self take: t\n  \
+           good: t :: Tuple(#{#a => Integer}, Integer) => self take: t\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("take:"), "got: {msgs:#?}");
+}
