@@ -117,11 +117,115 @@ pub(in crate::semantic_analysis) fn requires_definite_assignment_recording(
     }
 }
 
+/// A state slot [`typed_no_default_fields`] reports as needing a definite
+/// assignment before `initialize` returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypedNoDefaultField {
+    /// Beamtalk class name that declared the slot.
+    pub owning_class: String,
+    /// Slot (state variable) name.
+    pub field_name: String,
+    /// Human-readable type annotation (used verbatim in diagnostics).
+    pub type_name: String,
+}
+
+/// The one walk behind codegen's init-time definite-assignment check
+/// (ADR 0078, ADR 0124 §6): every typed, default-less, non-nilable, non-`late`
+/// state slot of `leaf_class` and its ancestors, parent-first. Own-file
+/// classes are read from `module`'s AST ([`requires_definite_assignment`]);
+/// cross-file ancestors from `ClassInfo` metadata, as
+/// [`requires_definite_assignment_for_declared_type_recording`] reads them. With no
+/// `hierarchy`, only the leaf's own AST slots are considered.
+///
+/// Every alias the nil check expanded is appended to `alias_deps`. Codegen
+/// calls this for the fields; semantic analysis calls it for the dependencies
+/// ([`init_nil_check_alias_deps`]), so the two cannot drift (BT-6370).
+pub fn typed_no_default_fields(
+    module: &Module,
+    hierarchy: Option<&ClassHierarchy>,
+    leaf_class: &str,
+    aliases: &AliasRegistry,
+    alias_deps: &mut Vec<EcoString>,
+) -> Vec<TypedNoDefaultField> {
+    let own_field = |class: &crate::ast::ClassDefinition,
+                     decl: &StateDeclaration,
+                     deps: &mut Vec<EcoString>| {
+        requires_definite_assignment_recording(decl, aliases, deps).then(|| TypedNoDefaultField {
+            owning_class: class.name.name.to_string(),
+            field_name: decl.name.name.to_string(),
+            type_name: decl
+                .type_annotation
+                .as_ref()
+                .map_or_else(|| "Unknown".to_string(), |ta| ta.type_name().to_string()),
+        })
+    };
+
+    let Some(hierarchy) = hierarchy else {
+        // AST only, leaf class slots.
+        return module
+            .classes
+            .iter()
+            .find(|c| c.name.name == leaf_class)
+            .map(|c| {
+                c.state
+                    .iter()
+                    .filter_map(|s| own_field(c, s, alias_deps))
+                    .collect()
+            })
+            .unwrap_or_default();
+    };
+
+    let mut ordered: Vec<EcoString> = hierarchy
+        .superclass_chain(leaf_class)
+        .into_iter()
+        .rev()
+        .collect();
+    ordered.push(EcoString::from(leaf_class));
+
+    let mut out = Vec::new();
+    for name in ordered {
+        if matches!(name.as_str(), "Actor" | "Object" | "ProtoObject") {
+            continue;
+        }
+        if let Some(class) = module.classes.iter().find(|c| c.name.name == name) {
+            out.extend(
+                class
+                    .state
+                    .iter()
+                    .filter_map(|s| own_field(class, s, alias_deps)),
+            );
+        } else if let Some(info) = hierarchy.get_class(&name) {
+            // Cross-file ancestor — `ClassInfo` metadata, declaration order.
+            // A missing default-info entry (older BEAM artifact) counts as
+            // "has default" and a missing `state_kinds` entry as eager: see
+            // `state_field_has_default` / `state_field_kind`.
+            for field_name in &info.state {
+                let Some(type_name) = info.state_types.get(field_name) else {
+                    continue; // untyped field — not a typed-no-default
+                };
+                let type_name = type_name.to_string();
+                if requires_definite_assignment_for_declared_type_recording(
+                    &DeclaredType::parse(&type_name),
+                    hierarchy.state_field_has_default(&name, field_name),
+                    hierarchy.state_field_kind(&name, field_name),
+                    aliases,
+                    alias_deps,
+                ) {
+                    out.push(TypedNoDefaultField {
+                        owning_class: info.name.to_string(),
+                        field_name: field_name.to_string(),
+                        type_name,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The aliases codegen's init-time nil check expands for the classes of
-/// `module` (BT-6370): for each class, every state slot along its superclass
-/// chain that [`requires_definite_assignment`] (own-file ancestors, from the
-/// AST) or [`is_nilable_type_name`] (cross-file ancestors, from
-/// `ClassInfo::state_types`) resolves. The caller merges the result into
+/// `module` (BT-6370), from the same walk codegen uses
+/// ([`typed_no_default_fields`]). The caller merges the result into
 /// `referenced_aliases`, so redefining an alias a field's type uses rechecks
 /// the class and regenerates its `init`.
 pub(in crate::semantic_analysis) fn init_nil_check_alias_deps(
@@ -130,36 +234,15 @@ pub(in crate::semantic_analysis) fn init_nil_check_alias_deps(
     aliases: &AliasRegistry,
 ) -> Vec<EcoString> {
     let mut alias_deps = Vec::new();
-    for leaf in &module.classes {
-        let mut chain: Vec<EcoString> = hierarchy
-            .superclass_chain(leaf.name.name.as_str())
-            .into_iter()
-            .rev()
-            .collect();
-        chain.push(leaf.name.name.clone());
-        for name in chain {
-            if let Some(class) = module.classes.iter().find(|c| c.name.name == name) {
-                for decl in &class.state {
-                    requires_definite_assignment_recording(decl, aliases, &mut alias_deps);
-                }
-            } else if let Some(info) = hierarchy.get_class(&name) {
-                for field in &info.state {
-                    let Some(type_name) = info.state_types.get(field) else {
-                        continue;
-                    };
-                    requires_definite_assignment_for_declared_type_recording(
-                        type_name,
-                        hierarchy.state_field_has_default(&name, field),
-                        hierarchy.state_field_kind(&name, field),
-                        aliases,
-                        &mut alias_deps,
-                    );
-                }
-            }
-        }
+    for class in &module.classes {
+        typed_no_default_fields(
+            module,
+            Some(hierarchy),
+            class.name.name.as_str(),
+            aliases,
+            &mut alias_deps,
+        );
     }
-    alias_deps.sort();
-    alias_deps.dedup();
     alias_deps
 }
 

@@ -295,7 +295,7 @@ fn compile_fixtures_directory(
 ///    `type LocalJsonValue = Nil | Boolean | ...`) resolves through
 ///    `AliasRegistry` when referenced as a declared field type from a
 ///    *different* fixture or test file, instead of looking like an opaque,
-///    non-nilable class name to `requires_definite_assignment_for_declared_type`.
+///    non-nilable class name to `requires_definite_assignment_for_declared_type_recording`.
 ///    Mirrors `ClassInfo`/`ProtocolInfo` immediately above.
 ///
 /// 6. The full ASTs (and source files) of fixture-defined carried

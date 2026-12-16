@@ -103,7 +103,8 @@ pub use collision_checker::{
     shadowed_class_names_in_scope,
 };
 pub use definite_assignment::{
-    is_nilable_type_annotation, is_nilable_type_name, requires_definite_assignment,
+    TypedNoDefaultField, is_nilable_type_annotation, is_nilable_type_name,
+    requires_definite_assignment, typed_no_default_fields,
 };
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
