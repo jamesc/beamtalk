@@ -189,3 +189,23 @@ fn a_send_through_a_local_bound_to_class_method_self_is_accepted() {
     );
     assert!(msgs.is_empty(), "got: {msgs:#?}");
 }
+
+/// A class whose superclass is in another file cannot be shown to miss a
+/// class-object parameter, but an instance parameter (`Integer`) can never take a
+/// class object, whatever the unknown parent is (phase 6 review nit).
+#[test]
+fn an_unknown_parent_excuses_a_class_object_parameter_only() {
+    let msgs = type_messages(
+        "OtherFile subclass: Child\n  \
+           ping => 1\n\
+         Object subclass: Probe\n  \
+           takeClass: c :: Class => c\n  \
+           takeMeta: c :: Child class => c\n  \
+           takeInt: i :: Integer => i\n  \
+           okClass => self takeClass: Child\n  \
+           okMeta => self takeMeta: Child\n  \
+           bad => self takeInt: Child\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("takeInt:"), "got: {msgs:#?}");
+}

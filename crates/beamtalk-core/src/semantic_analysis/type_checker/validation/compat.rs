@@ -66,6 +66,37 @@ impl TypeChecker {
         return_refinement(&read(actual), &read(expected), &Judge::new(hierarchy, None))
     }
 
+    /// Whether a class object of `class_name` may fit `expected` although the
+    /// hierarchy cannot show it: the class's superclass chain leaves the
+    /// hierarchy (a parent in a separately compiled file), and `expected` is a
+    /// type a class object can have, so the unknown parent might supply it. That is
+    /// a class-object type (`X class`, a protocol metatype), or a class of the
+    /// metaclass tower (`Class`, `Behaviour`, `Object`, `ProtoObject`), alone or
+    /// as a union member. An instance class such as `Integer` is never a class
+    /// object's class, whoever the parent is.
+    pub(in super::super) fn class_object_fits_through_unknown_parent(
+        class_name: &str,
+        expected: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        if !hierarchy.has_class(class_name) || !hierarchy.has_cross_file_parent(class_name) {
+            return false;
+        }
+        fn class_object_type(expected: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+            match expected {
+                InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => true,
+                InferredType::Known { class_name, .. } => {
+                    hierarchy.is_subclass_of("Class", class_name)
+                }
+                InferredType::Union { members, .. } => {
+                    members.iter().any(|m| class_object_type(m, hierarchy))
+                }
+                _ => false,
+            }
+        }
+        class_object_type(expected, hierarchy)
+    }
+
     /// Whether a class object `value` — `C class` (`Meta{C}`) or a protocol
     /// metatype `P class` (`ProtocolMeta{P}`, ADR 0144) — may flow into a slot
     /// or parameter declared `declared` (BT-4199): the class-object arm of

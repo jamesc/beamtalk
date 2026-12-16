@@ -562,10 +562,9 @@ impl TypeChecker {
             // the metatype path; this flag is the fallback for a class-literal
             // expression whose inferred type is still an instance (a caller
             // that hands in `Known` for it).
-            let is_class_ref_arg = arg_exprs.and_then(|exprs| exprs.get(i)).is_some_and(|e| {
-                matches!(e, Expression::ClassReference { .. })
-                    || (e.is_self() && env.is_some_and(|env| env.in_class_method))
-            });
+            let is_class_ref_arg = arg_exprs
+                .and_then(|exprs| exprs.get(i))
+                .is_some_and(|e| matches!(e, Expression::ClassReference { .. }));
             // Complementary to the `expected_structural` resolution
             // above (which only resolves the *declared/expected*
             // side) — `arg_ty` itself can be a bare `InferredType::Known`
@@ -1053,7 +1052,7 @@ impl TypeChecker {
         let class_literal_compat = !instance_compat
             && is_class_ref_arg
             && hierarchy.has_class(actual_ty)
-            && (hierarchy.has_cross_file_parent(actual_ty)
+            && (Self::class_object_fits_through_unknown_parent(actual_ty, expected, hierarchy)
                 || assignable(
                     &InferredType::meta(actual_ty.clone()),
                     expected,
@@ -1121,13 +1120,13 @@ impl TypeChecker {
             self.protocol_registry.as_deref(),
             Mode::Lenient,
         );
-        // A class whose superclass chain leaves the hierarchy (a parent in a
-        // separately compiled file) cannot be shown to miss the metatype.
+        // A class whose superclass chain leaves the hierarchy cannot be shown to
+        // miss a class-object type (`class_object_fits_through_unknown_parent`).
         let compat = compat
             || matches!(
                 arg_ty,
                 InferredType::Meta { class_name, .. }
-                    if hierarchy.has_class(class_name) && hierarchy.has_cross_file_parent(class_name)
+                    if Self::class_object_fits_through_unknown_parent(class_name, expected, hierarchy)
             );
         if !compat {
             let param_pos = i + 1;
