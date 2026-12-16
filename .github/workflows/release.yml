@@ -249,14 +249,39 @@ jobs:
           scripts/ci/stage-installer.sh dist-installer
           gh release upload "${TAG}" dist-installer/install.sh dist-installer/install.sh.sha256 --clobber
 
-  # ─── Full distribution (Linux x86_64) ─────────────────────────────────
-  linux-x86_64:
+  # ─── Full distribution (Linux x86_64, macOS x86_64, macOS ARM64) ───────
+  # One matrix job for the three Unix targets (BT-6343). They differ only in the
+  # fields of the `include` rows; Windows stays separate (different shell, cache
+  # paths and packaging). Checksum, package and upload run once per target.
+  unix:
+    name: unix (${{ matrix.target }})
     needs: prepare
     permissions:
       contents: write # gh release upload
     # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+            timeout: 30
+            cache_arch: ''
+            build: just dist
+          - target: macos-x86_64
+            runner: macos-15-intel
+            # The Intel runner is the slowest: the v0.5.0 release build took ~29 min
+            # and the smoke test was cut off at 30. The nightly gives the same job 65.
+            timeout: 65
+            cache_arch: 'x86_64-'
+            build: just install dist
+          - target: macos-arm64
+            runner: macos-15
+            timeout: 30
+            cache_arch: 'arm64-'
+            build: just install dist
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -276,9 +301,9 @@ jobs:
             ~/.cache/rebar3
             runtime/_build
             ~/.rebar3
-          key: ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
+          key: ${{ runner.os }}-${{ matrix.cache_arch }}erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
           restore-keys: |
-            ${{ runner.os }}-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
+            ${{ runner.os }}-${{ matrix.cache_arch }}erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -286,14 +311,14 @@ jobs:
           key: profile-${{ hashFiles('Cargo.toml') }}
 
       - name: Build distribution
-        run: just dist
+        run: ${{ matrix.build }}
 
       - name: Smoke test
         run: just test-install
 
       - name: Package tarball
         id: package
-        run: scripts/ci/package-release.sh "${{ needs.prepare.outputs.version }}" linux-x86_64
+        run: scripts/ci/package-release.sh "${{ needs.prepare.outputs.version }}" "${{ matrix.target }}"
 
       - name: Upload release asset
         env:
@@ -305,132 +330,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: beamtalk-${{ needs.prepare.outputs.version }}-linux-x86_64
-          path: |
-            ${{ steps.package.outputs.archive }}
-            ${{ steps.package.outputs.archive }}.sha256
-          retention-days: 7
-
-  # ─── Full distribution (macOS x86_64) ──────────────────────────────────
-  macos-x86_64:
-    needs: prepare
-    permissions:
-      contents: write # gh release upload
-    runs-on: macos-15-intel
-    # The Intel runner is the slowest: the v0.5.0 release build took ~29 min
-    # and the smoke test was cut off at 30. The nightly gives the same job 65.
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Set up Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust-cache: 'false'
-
-      - name: Cache Erlang/rebar3 artifacts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/.cache/rebar3
-            runtime/_build
-            ~/.rebar3
-          key: ${{ runner.os }}-x86_64-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
-          restore-keys: |
-            ${{ runner.os }}-x86_64-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
-
-      - name: Build and install distribution
-        run: just install dist
-
-      - name: Smoke test
-        run: just test-install
-
-      - name: Package tarball
-        id: package
-        run: scripts/ci/package-release.sh "${{ needs.prepare.outputs.version }}" macos-x86_64
-
-      - name: Upload release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          ARCHIVE: ${{ steps.package.outputs.archive }}
-        run: gh release upload "${TAG}" "${ARCHIVE}" "${ARCHIVE}.sha256" --clobber
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: beamtalk-${{ needs.prepare.outputs.version }}-macos-x86_64
-          path: |
-            ${{ steps.package.outputs.archive }}
-            ${{ steps.package.outputs.archive }}.sha256
-          retention-days: 7
-
-  # ─── Full distribution (macOS ARM64) ──────────────────────────────────
-  macos-arm64:
-    needs: prepare
-    permissions:
-      contents: write # gh release upload
-    # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Set up Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust-cache: 'false'
-
-      - name: Cache Erlang/rebar3 artifacts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: |
-            ~/.cache/rebar3
-            runtime/_build
-            ~/.rebar3
-          key: ${{ runner.os }}-arm64-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-src-${{ hashFiles('runtime/apps/beamtalk_runtime/src/**', 'runtime/apps/beamtalk_runtime/include/**') }}
-          restore-keys: |
-            ${{ runner.os }}-arm64-erlang-beam-${{ hashFiles('.tool-versions') }}-deps-${{ hashFiles('runtime/rebar.config', 'runtime/rebar.config.script', 'runtime/rebar.lock') }}-
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: profile-${{ hashFiles('Cargo.toml') }}
-
-      - name: Build and install distribution
-        run: just install dist
-
-      - name: Smoke test
-        run: just test-install
-
-      - name: Package tarball
-        id: package
-        run: scripts/ci/package-release.sh "${{ needs.prepare.outputs.version }}" macos-arm64
-
-      - name: Upload release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          ARCHIVE: ${{ steps.package.outputs.archive }}
-        run: gh release upload "${TAG}" "${ARCHIVE}" "${ARCHIVE}.sha256" --clobber
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: beamtalk-${{ needs.prepare.outputs.version }}-macos-arm64
+          name: beamtalk-${{ needs.prepare.outputs.version }}-${{ matrix.target }}
           path: |
             ${{ steps.package.outputs.archive }}
             ${{ steps.package.outputs.archive }}.sha256
@@ -592,11 +492,10 @@ jobs:
   # accepts `beamtalk-artifact` (BT-5303), and ADR 0154 § 3 drops the old type
   # with this switch.
   notify-uat:
-    needs: [prepare, installer, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
+    needs: [prepare, installer, unix, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
     if: >-
       ${{ !cancelled() && needs.prepare.result == 'success' && needs.installer.result == 'success'
-      && needs.linux-x86_64.result == 'success' && needs.macos-x86_64.result == 'success'
-      && needs.macos-arm64.result == 'success' && needs.windows-x86_64.result == 'success' }}
+      && needs.unix.result == 'success' && needs.windows-x86_64.result == 'success' }}
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
