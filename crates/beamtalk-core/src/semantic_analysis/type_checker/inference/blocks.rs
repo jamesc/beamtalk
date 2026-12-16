@@ -21,6 +21,7 @@ use crate::semantic_analysis::type_checker::narrowing::visitors::{
     block_has_any_return, block_has_return,
 };
 use crate::semantic_analysis::type_checker::type_resolver;
+use crate::semantic_analysis::type_checker::types::is_generic_type_param;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
     DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv,
@@ -842,33 +843,57 @@ impl TypeChecker {
     /// right-hand side (following alias chains), so [`Self::find_block_arm`]
     /// and the block-parameter push-down see the structured `Block(...)`
     /// type. Records each alias it expands into `referenced_aliases`.
+    ///
+    /// A callee's type variable (`E`, `T`, `A`: a single capital that names no
+    /// class) is never looked up as an alias: the resolver substitutes type
+    /// parameters before it consults the alias table, so `type E = String` in
+    /// the caller must not retype `List(E)`'s block parameter. A union an
+    /// alias expands to inside a union is flattened, so `find_block_arm` sees
+    /// every member at the top level.
     pub(in crate::semantic_analysis::type_checker) fn expand_declared_aliases(
         &mut self,
         dt: &DeclaredType,
+        hierarchy: &ClassHierarchy,
     ) -> DeclaredType {
-        self.expand_declared_aliases_bounded(dt, 16)
+        self.expand_declared_aliases_bounded(dt, hierarchy, 16)
     }
 
-    fn expand_declared_aliases_bounded(&mut self, dt: &DeclaredType, depth: u8) -> DeclaredType {
+    fn expand_declared_aliases_bounded(
+        &mut self,
+        dt: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        depth: u8,
+    ) -> DeclaredType {
         if depth == 0 || self.alias_registry.is_none() {
             return dt.clone();
         }
         match dt {
-            DeclaredType::Simple(name) => match self.alias_expansion(name) {
-                Some(expanded) => self.expand_declared_aliases_bounded(&expanded, depth - 1),
-                None => dt.clone(),
-            },
-            DeclaredType::Union(members) => DeclaredType::Union(
-                members
-                    .iter()
-                    .map(|m| self.expand_declared_aliases_bounded(m, depth - 1))
-                    .collect(),
-            ),
+            DeclaredType::Simple(name) => {
+                if is_generic_type_param(name) && !hierarchy.has_class(name) {
+                    return dt.clone();
+                }
+                match self.alias_expansion(name) {
+                    Some(expanded) => {
+                        self.expand_declared_aliases_bounded(&expanded, hierarchy, depth - 1)
+                    }
+                    None => dt.clone(),
+                }
+            }
+            DeclaredType::Union(members) => {
+                let mut flat = Vec::with_capacity(members.len());
+                for member in members {
+                    match self.expand_declared_aliases_bounded(member, hierarchy, depth - 1) {
+                        DeclaredType::Union(inner) => flat.extend(inner),
+                        other => flat.push(other),
+                    }
+                }
+                DeclaredType::Union(flat)
+            }
             DeclaredType::Generic { base, parameters } => DeclaredType::Generic {
                 base: base.clone(),
                 parameters: parameters
                     .iter()
-                    .map(|p| self.expand_declared_aliases_bounded(p, depth - 1))
+                    .map(|p| self.expand_declared_aliases_bounded(p, hierarchy, depth - 1))
                     .collect(),
             },
             _ => dt.clone(),
@@ -1035,7 +1060,10 @@ impl TypeChecker {
         let param_types: Vec<Option<DeclaredType>> = method
             .param_types
             .iter()
-            .map(|pt| pt.as_ref().map(|t| self.expand_declared_aliases(t)))
+            .map(|pt| {
+                pt.as_ref()
+                    .map(|t| self.expand_declared_aliases(t, hierarchy))
+            })
             .collect();
         let has_block_param = param_types.iter().any(|pt| {
             pt.as_ref()
@@ -1301,7 +1329,7 @@ impl TypeChecker {
                     .param_types
                     .get(i)
                     .and_then(|pt| pt.as_ref())
-                    .map(|pt| self.expand_declared_aliases(pt))
+                    .map(|pt| self.expand_declared_aliases(pt, hierarchy))
                 else {
                     continue;
                 };
