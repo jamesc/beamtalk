@@ -12,6 +12,7 @@
 use crate::ast::{Expression, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::type_checker::assignability::{Mode, assignable};
 use crate::semantic_analysis::type_checker::binary_string_compare;
 use crate::semantic_analysis::type_checker::diagnostic_facts::{
     AssignmentTypeMismatch, ClassObjectType, CrossObjectFieldMutation,
@@ -140,10 +141,10 @@ impl TypeChecker {
             |members: &[InferredType]| members.iter().any(|m| ClassObjectType::of(m).is_some());
         let refused_class_object = Self::refused_class_object(
             inferred_members,
-            &declared_name,
+            declared,
             hierarchy,
             protocol_registry,
-            Self::is_assignable_to,
+            Mode::Strict,
         );
         let assignable = if let Some(verdict) = set_operator_verdict {
             verdict
@@ -154,7 +155,7 @@ impl TypeChecker {
                 .cloned()
                 .collect();
             let inferred_rest = (!inferred_instances.is_empty())
-                .then(|| InferredType::union_of(&inferred_instances).display_name());
+                .then(|| InferredType::union_of(&inferred_instances));
             // Widening: every member of the value fits the declared type.
             let widening = refused_class_object.is_none()
                 && Self::instances_widen(
@@ -169,17 +170,17 @@ impl TypeChecker {
                 declared_members
                     .iter()
                     .all(|member| match ClassObjectType::of(member) {
-                        Some(class_object) => inferred_members.iter().any(|value| {
+                        Some(_) => inferred_members.iter().any(|value| {
                             Self::class_object_narrows_into(
-                                class_object,
+                                member,
                                 value,
                                 hierarchy,
                                 protocol_registry,
                             )
                         }),
-                        None => inferred_rest.as_ref().is_some_and(|rest| {
-                            Self::is_assignable_to(&member.display_name(), rest, hierarchy)
-                        }),
+                        None => inferred_rest
+                            .as_ref()
+                            .is_some_and(|rest| nominal_strict(member, rest, hierarchy)),
                     });
             widening || narrowing
         } else {
@@ -194,7 +195,7 @@ impl TypeChecker {
         let nonconformance = match refused_class_object {
             Some(ClassObjectType::Class(class_name)) => Self::protocol_metatype_nonconformance(
                 class_name,
-                &declared_name,
+                declared,
                 hierarchy,
                 protocol_registry,
             ),
@@ -327,12 +328,7 @@ impl TypeChecker {
         let protocol_involved =
             Self::protocol_involved(&value, declared, hierarchy, protocol_registry);
         instances.is_empty()
-            || (!protocol_involved
-                && Self::is_assignable_to(
-                    &value.display_name(),
-                    &declared.display_name(),
-                    hierarchy,
-                ))
+            || (!protocol_involved && nominal_strict(&value, declared, hierarchy))
             || Self::members_conform_structurally(
                 instances,
                 Self::union_members(declared),
@@ -407,10 +403,15 @@ impl TypeChecker {
         let inferred_members = Self::union_members(inferred_ty);
         let declared_members = Self::union_members(declared);
         if !Self::protocol_involved(inferred_ty, declared, hierarchy, protocol_registry) {
-            let inferred_name = inferred_ty.display_name();
-            let declared_name = declared.display_name();
-            return Self::is_assignable_to(&inferred_name, &declared_name, hierarchy)
-                || Self::is_assignable_to(&declared_name, &inferred_name, hierarchy);
+            // The narrowing cast (declared into inferred) does not apply to a
+            // set operator: a plain `Symbol` is not `Symbol \ #north` until a
+            // guard narrows it (BT-5360), whatever the type algebra says of
+            // the other direction.
+            let narrows = !matches!(
+                declared,
+                InferredType::Negation { .. } | InferredType::Intersection { .. }
+            ) && nominal_strict(declared, inferred_ty, hierarchy);
+            return nominal_strict(inferred_ty, declared, hierarchy) || narrows;
         }
         Self::members_conform_structurally(
             inferred_members,
@@ -448,14 +449,12 @@ impl TypeChecker {
     /// annotated-local rule ([`Self::instances_widen`], BT-4482) decides by
     /// structural conformance, so a conformer of a protocol-typed slot (`P`,
     /// `P | Nil`, `P1 & P2`) is accepted and a non-conformer is not.
-    /// Otherwise the nominal superclass walk ([`Self::is_assignable_to`])
-    /// compares `value_name` against `declared_name`, the slot's flattened,
-    /// alias-expanded spelling.
+    /// Otherwise [`assignable`] in the strict mode judges `value` against
+    /// `declared`, the slot's resolved, alias-expanded type (a bare value is
+    /// reduced to its class by the caller, `class_only`).
     pub(in crate::semantic_analysis::type_checker) fn slot_accepts(
         value: &InferredType,
-        value_name: &EcoString,
         declared: &InferredType,
-        declared_name: &EcoString,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
@@ -474,7 +473,7 @@ impl TypeChecker {
                 protocol_registry,
             )
         } else {
-            Self::is_assignable_to(value_name, declared_name, hierarchy)
+            nominal_strict(value, declared, hierarchy)
         }
     }
 
@@ -602,12 +601,11 @@ impl TypeChecker {
             (InferredType::Known { class_name, .. }, _)
                 if Self::is_protocol_type(class_name, hierarchy, registry) =>
             {
-                Self::is_assignable_to(&"Object".into(), &declared.display_name(), hierarchy)
+                nominal_strict(&InferredType::known("Object"), declared, hierarchy)
             }
             _ => {
-                let (value, declared) = (value.display_name(), declared.display_name());
-                Self::is_assignable_to(&value, &declared, hierarchy)
-                    || (union && Self::is_type_compatible(&value, &declared, hierarchy))
+                nominal_strict(value, declared, hierarchy)
+                    || (union && assignable(value, declared, hierarchy, Mode::Lenient))
             }
         }
     }
@@ -629,7 +627,7 @@ impl TypeChecker {
     /// narrowed by no class object: its `P class` spelling names the protocol
     /// metatype.
     fn class_object_narrows_into(
-        declared: ClassObjectType<'_>,
+        declared: &InferredType,
         value: &InferredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
@@ -640,12 +638,12 @@ impl TypeChecker {
             {
                 false
             }
-            Some(_) => Self::metatype_assignable_to(
+            Some(_) => Self::metatype_assignable(
                 declared,
-                &value.display_name(),
+                value,
                 hierarchy,
                 protocol_registry,
-                Self::is_assignable_to,
+                Mode::Strict,
             ),
             None => false,
         }
@@ -834,4 +832,15 @@ impl TypeChecker {
         }
         ty
     }
+}
+
+/// The nominal slot rule: [`assignable`] in [`Mode::Strict`] with no protocol
+/// registry, so a protocol name is judged as a class name and structural
+/// conformance stays with the explicit protocol arms of this file.
+fn nominal_strict(
+    actual: &InferredType,
+    expected: &InferredType,
+    hierarchy: &ClassHierarchy,
+) -> bool {
+    assignable(actual, expected, hierarchy, Mode::Strict)
 }

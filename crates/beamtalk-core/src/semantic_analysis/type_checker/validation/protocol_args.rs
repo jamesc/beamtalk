@@ -10,6 +10,7 @@ use crate::semantic_analysis::protocol_registry::{ProtocolRegistry, ReturnTypeMi
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::EcoString;
 
+use super::super::assignability::Mode;
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{InferredType, TypeChecker};
@@ -59,6 +60,7 @@ impl TypeChecker {
     /// args would let `Array(String)` silently pass a check against a declared
     /// `Array(Integer)`. The `as_known()` guard is still used solely to skip the
     /// whole union when any member is `Dynamic`/`Union`/`Meta`/`Never`.
+    #[cfg(test)] // the string rule's text predicate, kept for the BT-6313 snapshot
     pub(in super::super) fn classify_union_members<F>(
         members: &[InferredType],
         pred: F,
@@ -104,6 +106,19 @@ impl TypeChecker {
         Some((compatible, members.len(), incompatible))
     }
 
+    /// The class a union member's conformance is judged on: its own class
+    /// (type arguments aside), `Symbol` for a symbol singleton. Only called on
+    /// the members [`Self::classify_union_members_with`] passes (classes,
+    /// singletons, type variables).
+    pub(in super::super) fn conformance_class(member: &InferredType) -> &str {
+        match member {
+            InferredType::Known { class_name, .. } => class_name,
+            InferredType::Singleton { .. } => "Symbol",
+            InferredType::TypeVar { name, .. } => name,
+            _ => "",
+        }
+    }
+
     /// Classifies a `Union` argument's members against `expected`, per
     /// [`UnionArgCompat`].
     #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
@@ -132,27 +147,20 @@ impl TypeChecker {
     /// `declared_type`. The one rule for judging class objects inside a
     /// union, shared by [`Self::detect_assignment_type_mismatch`] (annotated
     /// locals) and [`Self::union_class_object_diagnostic`] (arguments, fields,
-    /// state defaults, return bodies); `tower` is the caller's own tower
-    /// predicate, as for a bare class object at that site.
+    /// state defaults, return bodies); `mode` is the caller's own, as for a
+    /// bare class object at that site.
     pub(in super::super) fn refused_class_object<'a>(
         members: &'a [InferredType],
-        declared_type: &EcoString,
+        declared: &InferredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
-        tower: fn(&EcoString, &EcoString, &ClassHierarchy) -> bool,
+        mode: Mode,
     ) -> Option<ClassObjectType<'a>> {
-        members
-            .iter()
-            .filter_map(ClassObjectType::of)
-            .find(|class_object| {
-                !Self::metatype_assignable_to(
-                    *class_object,
-                    declared_type,
-                    hierarchy,
-                    protocol_registry,
-                    tower,
-                )
-            })
+        members.iter().find_map(|member| {
+            let class_object = ClassObjectType::of(member)?;
+            (!Self::metatype_assignable(member, declared, hierarchy, protocol_registry, mode))
+                .then_some(class_object)
+        })
     }
 
     /// BT-4454: a union value's class-object members are judged by
@@ -166,23 +174,23 @@ impl TypeChecker {
     pub(in super::super) fn union_class_object_diagnostic(
         &self,
         members: &[InferredType],
-        declared_type: &EcoString,
+        declared: &InferredType,
         hierarchy: &ClassHierarchy,
-        tower: fn(&EcoString, &EcoString, &ClassHierarchy) -> bool,
+        mode: Mode,
         span: Span,
         describe: impl FnOnce(ClassObjectType<'_>) -> (String, String),
     ) -> Option<Diagnostic> {
         let refused = Self::refused_class_object(
             members,
-            declared_type,
+            declared,
             hierarchy,
             self.protocol_registry.as_deref(),
-            tower,
+            mode,
         )?;
         let (message, hint) = describe(refused);
         Some(Self::metatype_mismatch_diagnostic(
             refused,
-            declared_type,
+            declared,
             hierarchy,
             self.protocol_registry.as_deref(),
             message,
@@ -391,14 +399,16 @@ impl TypeChecker {
         if protocol_registry.get(base_protocol).is_none() {
             return; // Not a protocol — handled by normal type checking
         }
-        let Some((compat, total, non_conforming)) = Self::classify_union_members(members, |m| {
-            // Members carry type args (e.g. `Array(Integer)`);
-            // conformance is a property of the base class, so strip them.
-            let base = type_resolver::base_name_of_string(m);
-            protocol_registry
-                .check_conformance(base, base_protocol, hierarchy)
-                .is_ok()
-        }) else {
+        let Some((compat, total, non_conforming)) =
+            Self::classify_union_members_with(members, |member, _| {
+                // Conformance is a property of the member's class, not of its
+                // type arguments (`Array(Integer)`); a symbol singleton is a
+                // `Symbol`.
+                protocol_registry
+                    .check_conformance(Self::conformance_class(member), base_protocol, hierarchy)
+                    .is_ok()
+            })
+        else {
             return; // Contains Dynamic — skip
         };
         if compat == total {

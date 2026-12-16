@@ -18,6 +18,7 @@ use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 
+use super::assignability::{Judge, assignable_with_variance, resolve_declared_boundary};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker};
 
@@ -615,13 +616,10 @@ impl TypeChecker {
             return;
         };
 
-        // Build a full type string for the value type to compare with declared
-        let value_type_str = inferred.display_annotation();
-        if !Self::is_assignable_to_with_variance(
-            &value_type_str,
-            &declared_type,
-            hierarchy,
-            protocol_registry,
+        if !assignable_with_variance(
+            &inferred,
+            &resolved_declared,
+            &Judge::new(hierarchy, Some(protocol_registry)),
         ) {
             // Render `UndefinedObject` as `Nil` in user-facing messages.
             let declared_display = InferredType::class_name_for_diagnostic(declared_type.as_str());
@@ -654,6 +652,23 @@ impl TypeChecker {
         crate::ast_walker::walk_sends(expr, &mut |send| {
             self.check_variance_for_send(&send, hierarchy, protocol_registry);
         });
+    }
+
+    /// The declared parameter `declared` as a structured type: with the
+    /// receiver's class type parameters substituted when it names any, else read
+    /// through the boundary.
+    fn variance_expected_type(
+        declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
+        if !class_subst.is_empty()
+            && TypeChecker::declared_references_class_param(declared, class_subst)
+        {
+            TypeChecker::resolve_type_param(declared, class_subst, &HashMap::new(), hierarchy)
+        } else {
+            resolve_declared_boundary(declared, hierarchy, None, None, None).0
+        }
     }
 
     /// The per-send body of [`Self::check_variance_in_expr`].
@@ -731,36 +746,16 @@ impl TypeChecker {
                         // own; the whole `A(X) & P` rendering is no generic
                         // type the variance rule can compare (BT-5360).
                         for expected_declared in expected_declared.intersection_operands() {
-                            // `declared_references_class_param` /
-                            // `is_assignable_to_with_variance` below are
-                            // string-level helpers (`DeclaredType`
-                            // is out of scope here) — render the structured type once
-                            // at this boundary (byte-identical to the
-                            // old stored string) and keep them
-                            // unchanged; `resolve_type_param` itself
-                            // takes the structured `DeclaredType`
-                            // directly.
-                            let expected_declared_str: EcoString =
-                                expected_declared.to_string().into();
-                            let substituted_expected;
-                            let expected_ty = if !class_subst.is_empty()
-                                && TypeChecker::declared_references_class_param(
-                                    expected_declared,
-                                    &class_subst,
-                                ) {
-                                substituted_expected = TypeChecker::resolve_type_param(
-                                    expected_declared,
-                                    &class_subst,
-                                    &HashMap::new(),
-                                    hierarchy,
-                                )
-                                .display_name();
-                                &substituted_expected
-                            } else {
-                                &expected_declared_str
-                            };
+                            // The declared operand, with the receiver's class
+                            // type parameters substituted, as a structured type.
+                            let expected_resolved = Self::variance_expected_type(
+                                expected_declared,
+                                &class_subst,
+                                hierarchy,
+                            );
+                            let expected_ty = expected_resolved.display_name();
                             // Only check when expected type is generic
-                            if expected_ty.contains('(')
+                            if mentions_type_args(&expected_resolved)
                                 && let Some(arg_type) = self.type_map.get(arg.span())
                                 && let InferredType::Known { type_args, .. } = arg_type
                                 && !type_args.is_empty()
@@ -770,11 +765,10 @@ impl TypeChecker {
                                 && !self.declared_may_be_shape(expected_declared)
                             {
                                 let arg_str = arg_type.display_annotation();
-                                if !Self::is_assignable_to_with_variance(
-                                    &arg_str,
-                                    expected_ty,
-                                    hierarchy,
-                                    protocol_registry,
+                                if !assignable_with_variance(
+                                    arg_type,
+                                    &expected_resolved,
+                                    &Judge::new(hierarchy, Some(protocol_registry)),
                                 ) {
                                     let param_pos = i + 1;
                                     // Render `UndefinedObject` as `Nil` in user-facing messages.
@@ -806,5 +800,16 @@ impl TypeChecker {
                 }
             }
         }
+    }
+}
+
+/// Whether `ty` carries type arguments anywhere at its top level: a generic
+/// class, or a union with such a member. The variance rule has nothing to say
+/// about a type without any.
+fn mentions_type_args(ty: &InferredType) -> bool {
+    match ty {
+        InferredType::Known { type_args, .. } => !type_args.is_empty(),
+        InferredType::Union { members, .. } => members.iter().any(mentions_type_args),
+        _ => false,
     }
 }

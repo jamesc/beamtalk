@@ -10,16 +10,21 @@ use std::collections::HashMap;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
-use crate::semantic_analysis::string_utils::{
-    intersection_parts, is_symbol_singleton_name, union_members,
-};
+#[cfg(test)]
+use crate::semantic_analysis::string_utils::intersection_parts;
+#[cfg(test)]
+use crate::semantic_analysis::string_utils::{is_symbol_singleton_name, union_members};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::{Mode, assignable, resolve_declared_boundary};
+#[cfg(test)]
+use super::super::assignability::assignable;
+use super::super::assignability::{
+    Judge, Mode, assignable_in, resolve_declared_boundary, return_refinement,
+};
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
-use super::super::shape_assignability::declared_type_has_shape;
 use super::super::type_resolver;
+#[cfg(test)]
 use super::super::well_known::WellKnownClass;
 use super::super::{InferredType, TypeChecker};
 
@@ -40,6 +45,7 @@ thread_local! {
 /// type variable. The string rules have no structured type to match, so they
 /// ask the resolver, the one place that decides (BT-6314). Deleted with the
 /// string rules (ADR 0161 step 5).
+#[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
 fn text_names_type_var(name: &str, hierarchy: &ClassHierarchy) -> bool {
     matches!(
         type_resolver::resolve_bare_declared_name(name, hierarchy),
@@ -77,11 +83,10 @@ impl TypeChecker {
     /// - `expected` appears in `actual`'s superclass chain → compatible (e.g., Integer for Number)
     /// - Either type is unknown to the hierarchy → compatible (conservative)
     ///
-    /// `pub(crate)`, not `pub(super)`: `semantic_analysis::trait_expansion`'s
-    /// override-compatibility check (ADR 0127 §8, BT-3589) reuses this same
-    /// nominal-chain rule for a class-body method replacing a dropped trait
-    /// provision — "the same rule used for overriding an inherited method" —
-    /// rather than re-deriving type compatibility a second time.
+    /// No production code calls it any more (ADR 0161 step 4): every check asks
+    /// [`assignable`]. It stays `#[cfg(test)]` as the snapshot's reference side
+    /// until step 5 deletes it.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(crate) fn is_type_compatible(
         actual: &EcoString,
         expected: &EcoString,
@@ -223,73 +228,13 @@ impl TypeChecker {
         expected: &DeclaredType,
         hierarchy: &ClassHierarchy,
     ) -> bool {
-        if Self::declared_type_is_opaque(actual, hierarchy)
-            || Self::declared_type_is_opaque(expected, hierarchy)
-        {
-            return true;
-        }
-        match (actual, expected) {
-            (DeclaredType::Union(members), _) => members
-                .iter()
-                .all(|m| Self::is_return_type_refinement(m, expected, hierarchy)),
-            (_, DeclaredType::Union(members)) => members
-                .iter()
-                .any(|m| Self::is_return_type_refinement(actual, m, hierarchy)),
-            _ => {
-                // ADR 0147: the string helper knows no `#{...}` class (and
-                // would call it compatible), so a shape on either side is
-                // judged structurally.
-                if declared_type_has_shape(actual) || declared_type_has_shape(expected) {
-                    let subst = type_resolver::SubstitutionMap::new();
-                    let resolve = |t: &DeclaredType| {
-                        type_resolver::resolve_declared_type_in(
-                            t,
-                            &subst,
-                            None,
-                            None,
-                            super::super::TypeStringContext::Declared,
-                            Some(hierarchy),
-                        )
-                    };
-                    return Self::shape_assignable(&resolve(actual), &resolve(expected), hierarchy)
-                        .is_ok();
-                }
-                let actual_str: EcoString = actual.to_string().into();
-                let expected_str: EcoString = expected.to_string().into();
-                Self::is_type_compatible(&actual_str, &expected_str, hierarchy)
-            }
-        }
-    }
-
-    /// `true` when `ty` (anywhere inside it) has a shape
-    /// [`Self::is_return_type_refinement`] declines to judge — see that
-    /// function's doc for the list.
-    fn declared_type_is_opaque(ty: &DeclaredType, hierarchy: &ClassHierarchy) -> bool {
-        match ty {
-            DeclaredType::Simple(name) => {
-                text_names_type_var(name, hierarchy)
-                    || WellKnownClass::from_str(name) == Some(WellKnownClass::Dynamic)
-                    || hierarchy.is_protocol_class(name)
-            }
-            DeclaredType::Singleton(_) => false,
-            DeclaredType::Generic { base, parameters } => {
-                hierarchy.is_protocol_class(base)
-                    || parameters
-                        .iter()
-                        .any(|p| Self::declared_type_is_opaque(p, hierarchy))
-            }
-            DeclaredType::Union(members) => members
-                .iter()
-                .any(|m| Self::declared_type_is_opaque(m, hierarchy)),
-            DeclaredType::Shape { fields, .. } => fields
-                .iter()
-                .any(|f| Self::declared_type_is_opaque(&f.value, hierarchy)),
-            DeclaredType::Difference { .. }
-            | DeclaredType::Intersection { .. }
-            | DeclaredType::SelfType
-            | DeclaredType::SelfClass
-            | DeclaredType::ClassOf(_) => true,
-        }
+        // Both read once through the boundary (`Self`, a type parameter and a
+        // protocol stay opaque there), then the structured rule: a union actual
+        // needs every member, a union expected some member.
+        let read = |declared: &DeclaredType| {
+            resolve_declared_boundary(declared, hierarchy, None, None, None).0
+        };
+        return_refinement(&read(actual), &read(expected), &Judge::new(hierarchy, None))
     }
 
     /// `true` when two same-base, *both*-parameterized positional types
@@ -301,6 +246,7 @@ impl TypeChecker {
     /// a 2-tuple is never a 3-tuple, so the mismatch is a definite type error.
     /// A bare (unparameterized) side has length 0 and never mismatches — it
     /// flows either way per the gradual rules.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     fn is_positional_arity_mismatch(base: &str, actual_len: usize, expected_len: usize) -> bool {
         WellKnownClass::from_str(base) == Some(WellKnownClass::Tuple)
             && actual_len != 0
@@ -315,6 +261,7 @@ impl TypeChecker {
     /// difference (a positional tuple excepted), a type variable and a
     /// `Dynamic` slot stay compatible; a union argument needs every member to
     /// fit (D6).
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     fn type_args_match(actual: &str, expected: &str, hierarchy: &ClassHierarchy) -> bool {
         let resolve = |text: &str| {
             resolve_declared_boundary(&DeclaredType::parse(text), hierarchy, None, None, None).0
@@ -433,6 +380,28 @@ impl TypeChecker {
             .all(|(e, a)| Self::type_args_compatible(e, a, hierarchy))
     }
 
+    /// Whether a class object `value` — `C class` (`Meta{C}`) or a protocol
+    /// metatype `P class` (`ProtocolMeta{P}`, ADR 0144) — may flow into a slot
+    /// or parameter declared `declared` (BT-4199): the class-object arm of
+    /// [`assignable_in`], in the caller's `mode` (strict for a slot, lenient
+    /// for an argument or a return, as for every other type there). `false`
+    /// for a `value` that is no class object.
+    pub(in super::super) fn metatype_assignable(
+        value: &InferredType,
+        declared: &InferredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+        mode: Mode,
+    ) -> bool {
+        ClassObjectType::of(value).is_some()
+            && assignable_in(
+                value,
+                declared,
+                &Judge::new(hierarchy, protocol_registry),
+                mode,
+            )
+    }
+
     /// Whether a class object — `C class` (`Meta{C}`) or a protocol metatype
     /// `P class` (`ProtocolMeta{P}`, ADR 0144) — may flow into a slot or
     /// parameter declared `declared_type` (BT-4199).
@@ -455,6 +424,7 @@ impl TypeChecker {
     /// default, which has no unknown-class escape), [`Self::is_type_compatible`]
     /// for an argument, as for every other argument type. A type-parameter
     /// part accepts it.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn metatype_assignable_to(
         value: ClassObjectType<'_>,
         declared_type: &EcoString,
@@ -480,6 +450,7 @@ impl TypeChecker {
 
     /// One `|`/`&`-free part of [`Self::metatype_assignable_to`]'s declared
     /// type.
+    #[cfg(test)]
     fn metatype_assignable_to_part(
         value: ClassObjectType<'_>,
         part: &str,
@@ -568,31 +539,50 @@ impl TypeChecker {
     /// plain type-mismatch wording.
     pub(in super::super) fn protocol_metatype_nonconformance(
         class_name: &EcoString,
-        declared_type: &EcoString,
+        declared: &InferredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<MetatypeNonconformance> {
-        let registry = protocol_registry?;
-        union_members(declared_type)
-            .iter()
-            .flat_map(|member| intersection_parts(member))
-            .filter_map(|part| part.trim().strip_suffix(" class").map(str::trim))
-            .filter(|base| Self::is_protocol_type(base, hierarchy, registry))
-            .find_map(|base| {
-                let missing = registry
-                    .check_conformance(class_name, base, hierarchy)
-                    .err()
-                    .unwrap_or_default();
-                let return_mismatches =
-                    registry.conformance_return_type_mismatches(class_name, base, hierarchy);
-                (!missing.is_empty() || !return_mismatches.is_empty()).then(|| {
-                    MetatypeNonconformance {
-                        protocol: EcoString::from(base),
-                        missing,
-                        return_mismatches,
+        /// The protocols of the `P class` parts of a union or an intersection.
+        fn protocol_parts<'a>(
+            declared: &'a InferredType,
+            hierarchy: &ClassHierarchy,
+            registry: &ProtocolRegistry,
+            out: &mut Vec<&'a EcoString>,
+        ) {
+            match declared {
+                InferredType::Union { members, .. }
+                | InferredType::Intersection { members, .. } => {
+                    for member in members {
+                        protocol_parts(member, hierarchy, registry, out);
                     }
-                })
+                }
+                InferredType::ProtocolMeta { protocol_name, .. } => out.push(protocol_name),
+                // `P class` read without the registry is a plain `Meta{P}`.
+                InferredType::Meta { class_name, .. }
+                    if TypeChecker::is_protocol_type(class_name, hierarchy, registry) =>
+                {
+                    out.push(class_name);
+                }
+                _ => {}
+            }
+        }
+        let registry = protocol_registry?;
+        let mut protocols = Vec::new();
+        protocol_parts(declared, hierarchy, registry, &mut protocols);
+        protocols.into_iter().find_map(|base| {
+            let missing = registry
+                .check_conformance(class_name, base, hierarchy)
+                .err()
+                .unwrap_or_default();
+            let return_mismatches =
+                registry.conformance_return_type_mismatches(class_name, base, hierarchy);
+            (!missing.is_empty() || !return_mismatches.is_empty()).then(|| MetatypeNonconformance {
+                protocol: base.clone(),
+                missing,
+                return_mismatches,
             })
+        })
     }
 
     /// The diagnostic for a class object that does not fit a declared slot,
@@ -602,7 +592,7 @@ impl TypeChecker {
     /// caller's own type-mismatch `message` and `hint`.
     pub(in super::super) fn metatype_mismatch_diagnostic(
         value: ClassObjectType<'_>,
-        declared_type: &EcoString,
+        declared: &InferredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
         message: String,
@@ -612,7 +602,7 @@ impl TypeChecker {
         let nonconformance = match value {
             ClassObjectType::Class(class_name) => Self::protocol_metatype_nonconformance(
                 class_name,
-                declared_type,
+                declared,
                 hierarchy,
                 protocol_registry,
             ),
@@ -681,6 +671,7 @@ impl TypeChecker {
     /// the local-annotation narrowing check needs. For generic types
     /// (`Result(Integer, Error)`), compares the base type name. Singleton
     /// (`#`) types require an exact match or `Symbol`.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn is_assignable_to(
         value_type: &EcoString,
         declared_type: &EcoString,
@@ -762,6 +753,7 @@ impl TypeChecker {
     ///
     /// Falls back to [`is_assignable_to`] when no generic type args are present or
     /// when the protocol registry is not needed.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     pub(in super::super) fn is_assignable_to_with_variance(
         value_type: &EcoString,
         declared_type: &EcoString,
@@ -920,6 +912,7 @@ impl TypeChecker {
     /// Resolves type-position keywords to their class names (static version).
     ///
     /// Same as `resolve_type_keyword` but takes `&str` for use in validation contexts.
+    #[cfg(test)] // used only by the string rules above
     fn resolve_type_keyword_static(name: &str) -> EcoString {
         match name {
             // Match both `nil` and `Nil`, consistent with resolve_type_keyword.
@@ -937,6 +930,7 @@ impl TypeChecker {
     /// `Nil` in type annotations maps to `UndefinedObject` in the
     /// hierarchy. Without this resolution, `Nil` is treated as an unknown type
     /// and the conservative fallback disables validation.
+    #[cfg(test)] // the string rule, kept as the BT-6313 snapshot's reference side
     fn resolve_type_alias(name: &EcoString) -> Option<EcoString> {
         match name.as_str() {
             "Nil" => Some(WellKnownClass::UndefinedObject.as_str().into()),
@@ -1015,23 +1009,6 @@ impl TypeChecker {
         ))
     }
 
-    /// [`Self::expand_alias_structural`] rendered for the string rules: the
-    /// expansion's spelling and the aliases touched, or `unexpanded` (the
-    /// reference as the caller spelled it) and no dependencies when the
-    /// reference names no alias. The one place an alias expansion becomes
-    /// text; deleted with the string rules (ADR 0161 step 5).
-    pub(super) fn alias_expanded_text(
-        reference: AliasReference<'_>,
-        unexpanded: &EcoString,
-        alias_registry: Option<&AliasRegistry>,
-        hierarchy: &ClassHierarchy,
-    ) -> (EcoString, Vec<EcoString>) {
-        Self::expand_alias_structural(reference, alias_registry, hierarchy).map_or_else(
-            || (unexpanded.clone(), Vec::new()),
-            |(expanded, deps)| (expanded.display_annotation(), deps),
-        )
-    }
-
     /// The right-hand side of the alias `name` names, as declared, following
     /// a chain of aliases (`None` when `name` is not an alias). Records the
     /// aliases it expanded.
@@ -1087,32 +1064,26 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<bool> {
+        let cx = Judge::new(hierarchy, protocol_registry);
+        // The gradual rules first, as for a union ([`Self::union_accepts`]).
         let fits_any = Self::fits_any_slot(value, hierarchy);
         match declared {
-            InferredType::Negation { .. } => Some(
-                fits_any
-                    || InferredType::intersect(
-                        value,
-                        declared,
-                        super::super::TypeProvenance::Inferred(Span::default()),
-                        Some(hierarchy),
-                        protocol_registry,
-                    ) == *value,
-            ),
+            InferredType::Negation { .. } => {
+                Some(fits_any || assignable_in(value, declared, &cx, Mode::Lenient))
+            }
             // A metatype intersection (`P class & Q class`, ADR 0144) keeps
-            // its own slot rule (`metatype_assignable_to`).
+            // its own slot rule (`metatype_assignable`).
             InferredType::Intersection { members, .. }
                 if members
                     .iter()
                     .all(|m| matches!(m, InferredType::Known { .. })) =>
             {
+                // A plain `A & P` judges its class operands here; its protocol
+                // operands are the conformance pass's (BT-5360).
                 Some(
                     fits_any
-                        || Self::intersection_classes(members, hierarchy, protocol_registry).all(
-                            |class| {
-                                Self::fits_class_member(value, class, hierarchy, protocol_registry)
-                            },
-                        ),
+                        || Self::intersection_classes(members, hierarchy, protocol_registry)
+                            .all(|class| assignable_in(value, class, &cx, Mode::Lenient)),
                 )
             }
             // BT-5363: a union with a `\` / `&` member (`(Symbol \ #north) |
@@ -1219,83 +1190,19 @@ impl TypeChecker {
         if Self::fits_any_slot(value, hierarchy) {
             return Some(true);
         }
+        let cx = Judge::new(hierarchy, protocol_registry);
         Some(value_members.iter().all(|v| {
-            members
-                .iter()
-                .any(|d| Self::fits_union_member(v, d, hierarchy, protocol_registry))
+            members.iter().any(|d| {
+                // A class object is judged against a `\` member by its base.
+                let d = match d {
+                    InferredType::Negation { base, .. } if ClassObjectType::of(v).is_some() => {
+                        base.as_ref()
+                    }
+                    other => other,
+                };
+                assignable_in(v, d, &cx, Mode::Lenient)
+            })
         }))
-    }
-
-    /// Whether the (non-union) value `value` fits the declared union member
-    /// `declared`; see [`Self::union_accepts`]. A class object is judged by
-    /// the class-object slot rule ([`Self::metatype_assignable_to`]), a `\`
-    /// member by its base.
-    fn fits_union_member(
-        value: &InferredType,
-        declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
-    ) -> bool {
-        if let Some(class_object) = ClassObjectType::of(value) {
-            let declared = match declared {
-                InferredType::Negation { base, .. } => base.as_ref(),
-                other => other,
-            };
-            return Self::metatype_assignable_to(
-                class_object,
-                &declared.display_name(),
-                hierarchy,
-                protocol_registry,
-                Self::is_type_compatible,
-            );
-        }
-        let is_protocol = |m: &InferredType| {
-            matches!(m, InferredType::Known { class_name, .. }
-                if Self::names_protocol(class_name, hierarchy, protocol_registry))
-        };
-        match declared {
-            InferredType::Intersection { members, .. }
-                if Self::is_set_operator_member(declared) =>
-            {
-                Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
-                    == Some(true)
-                    && members.iter().filter(|m| is_protocol(m)).all(|protocol| {
-                        Self::conforms_to_protocol(value, protocol, hierarchy, protocol_registry)
-                    })
-            }
-            InferredType::Negation { .. } => {
-                Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
-                    == Some(true)
-            }
-            InferredType::Known { .. } if is_protocol(declared) => {
-                Self::conforms_to_protocol(value, declared, hierarchy, protocol_registry)
-            }
-            InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                Self::fits_class_member(value, declared, hierarchy, protocol_registry)
-            }
-            // A class object (`C class`, `P class`) is never an instance.
-            _ => false,
-        }
-    }
-
-    /// Whether the instance `value` conforms to the protocol type
-    /// `protocol`, by the annotated-local rule
-    /// ([`Self::conforms_structurally`]); a negation by its base. Without a
-    /// registry nothing can be judged, so it conforms (ADR 0100).
-    fn conforms_to_protocol(
-        value: &InferredType,
-        protocol: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
-    ) -> bool {
-        let Some(registry) = protocol_registry else {
-            return true;
-        };
-        let value = match value {
-            InferredType::Negation { base, .. } => base.as_ref(),
-            other => other,
-        };
-        Self::conforms_structurally(value, protocol, false, hierarchy, registry)
     }
 
     /// A spelled `A & B` or `A \ B` parameter the resolver collapsed to a
@@ -1320,11 +1227,22 @@ impl TypeChecker {
             {
                 Some(
                     fits_any
-                        || Self::fits_class_member(value, resolved, hierarchy, protocol_registry),
+                        || assignable_in(
+                            value,
+                            resolved,
+                            &Judge::new(hierarchy, protocol_registry),
+                            Mode::Lenient,
+                        ),
                 )
             }
             InferredType::Singleton { .. } => Some(
-                fits_any || Self::fits_class_member(value, resolved, hierarchy, protocol_registry),
+                fits_any
+                    || assignable_in(
+                        value,
+                        resolved,
+                        &Judge::new(hierarchy, protocol_registry),
+                        Mode::Lenient,
+                    ),
             ),
             // A spelled union whose `&` / `\` members all collapsed
             // (`(Animal & Dog) | Nil` to `Dog | Nil`, BT-5363).
@@ -1376,39 +1294,6 @@ impl TypeChecker {
         hierarchy.is_protocol_class(name)
             || protocol_registry
                 .is_some_and(|registry| Self::is_protocol_type(name, hierarchy, registry))
-    }
-
-    /// Whether every member of `value` is nominally a `class` (one class
-    /// member of a declared intersection; see [`Self::set_operator_accepts`]).
-    /// A negation is judged by its base (`Symbol \ #a` is a `Symbol`); a
-    /// stored intersection value fits when one of its class members does, or
-    /// when it has none (protocols only). A member the nominal rule cannot
-    /// judge (a class object, a shape) passes (open world, ADR 0100).
-    fn fits_class_member(
-        value: &InferredType,
-        class: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
-    ) -> bool {
-        match value {
-            InferredType::Known { .. } | InferredType::Singleton { .. } => rule_class_name(value)
-                .is_none_or(|name| {
-                    Self::is_type_compatible(&name, &class.display_name(), hierarchy)
-                }),
-            InferredType::Union { members, .. } => members
-                .iter()
-                .all(|m| Self::fits_class_member(m, class, hierarchy, protocol_registry)),
-            InferredType::Negation { base, .. } => {
-                Self::fits_class_member(base, class, hierarchy, protocol_registry)
-            }
-            InferredType::Intersection { members, .. } => {
-                let mut own =
-                    Self::intersection_classes(members, hierarchy, protocol_registry).peekable();
-                own.peek().is_none()
-                    || own.any(|m| Self::fits_class_member(m, class, hierarchy, protocol_registry))
-            }
-            _ => true,
-        }
     }
 
     // ── Renderers for facts `inference/` detects ──────────────
@@ -1510,12 +1395,15 @@ impl TypeChecker {
                 InferredType::Union { members, .. } => {
                     // Check all union members against the bound protocol.
                     let Some((compat, total, non_conforming)) =
-                        Self::classify_union_members(members, |m| {
-                            // Strip type args (`Array(Integer)` → `Array`);
-                            // conformance is checked on the base class.
-                            let base = type_resolver::base_name_of_string(m);
+                        Self::classify_union_members_with(members, |member, _| {
+                            // Conformance is checked on the member's class
+                            // (`Array(Integer)` → `Array`).
                             protocol_registry
-                                .check_conformance(base, bound_protocol, hierarchy)
+                                .check_conformance(
+                                    Self::conformance_class(member),
+                                    bound_protocol,
+                                    hierarchy,
+                                )
                                 .is_ok()
                         })
                     else {

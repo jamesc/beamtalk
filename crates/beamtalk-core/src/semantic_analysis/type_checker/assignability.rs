@@ -12,11 +12,11 @@
 //!
 //! The rule is the reference of the BT-6064 differential
 //! (`tests/bt6064_compat_differential.rs`) promoted, with the owner's
-//! decisions D1–D10 (ADR 0161 § Decision 5) applied. **Nothing outside tests
-//! calls it yet**: the string rules (`is_type_compatible`, `is_assignable_to`,
-//! …) keep answering every production question until the caller-migration
-//! steps 4a–4j move each caller over, so production output is unchanged. The
-//! snapshot test `bt6313_assignable_snapshot` pins how the two still differ.
+//! decisions D1–D10 (ADR 0161 § Decision 5) applied. Every production check
+//! asks it (steps 4a–4h); the string rules (`is_type_compatible`,
+//! `is_assignable_to`, …) have no production caller and stay `#[cfg(test)]` as
+//! the reference side of the snapshot test `bt6313_assignable_snapshot`, which
+//! pins how the two still differ, until step 5 deletes them.
 //!
 //! # Modes
 //!
@@ -50,9 +50,6 @@
 //! | D10 | `Never` as actual is assignable in both modes; `Dynamic` is assignable to and from everything, `Never` included |
 //!
 //! **DDD Context:** Semantic Analysis
-
-// Wired in piecemeal by ADR 0161 step 4: the rest is still called only by tests.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use ecow::EcoString;
 
@@ -351,6 +348,17 @@ fn arguments_assignable(
         })
 }
 
+/// `ty` judged by its class alone: a `Known` without its type arguments, any
+/// other type as it is. Argument and slot checks compare a bare value this way
+/// until BT-6349 decides whether its type arguments count (no D-row of ADR 0161
+/// approves comparing them), as the name-taking string rules did.
+pub(super) fn class_only(ty: &InferredType) -> InferredType {
+    match ty {
+        InferredType::Known { class_name, .. } => InferredType::known(class_name.clone()),
+        other => other.clone(),
+    }
+}
+
 /// The class slot of a shape judgement: is an instance of the class named
 /// `actual` accepted where the class named `expected` is declared, leniently?
 /// What `shape_assignable` asks for a `Known` pair and `Dictionary` against a
@@ -621,6 +629,16 @@ fn class_object_arm(
         }
     };
     match expected {
+        // `T class`, `T` a class type parameter: any class object fits, as for
+        // a bare type variable. The resolver decides what names one.
+        InferredType::Meta { class_name, .. }
+            if matches!(
+                type_resolver::resolve_bare_declared_name(class_name, hierarchy),
+                InferredType::TypeVar { .. }
+            ) =>
+        {
+            true
+        }
         InferredType::Meta { class_name, .. } => declared_class_object(class_name),
         InferredType::ProtocolMeta { protocol_name, .. } => declared_class_object(protocol_name),
         // A type variable accepts any class object.
