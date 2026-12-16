@@ -5155,7 +5155,7 @@
       {
         "selector": "new:",
         "signature": "new: elements",
-        "doc": "Create a List from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n```\nunchecked(elements): the parameter is `Dynamic`, as wide as `Value class>>new:`'s `Object`\n(BT-6377: an override may widen a parameter, not narrow it). `beamtalk_collection:listNew/1`\nmakes the list check itself rather than forwarding to `withAll:`, so the error names `new:`.\nIt stays a plain FFI forward, the shape that lets `new:` run in the caller (BT-4640).",
+        "doc": "Create a List from a collection: always answers a List (BT-6382). A List is answered as\nis; an Array, Set, Interval or any other collection is converted as `asList` does.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n(List new: (1 to: 3)) class      // => List\n```\nunchecked(elements): the parameter is `Dynamic`, as wide as `Value class>>new:`'s `Object`\n(BT-6377: an override may widen a parameter, not narrow it). `beamtalk_collection:listNew/1`\nmakes the list check itself rather than forwarding to `withAll:`, so the error names `new:`.\nIt stays a plain FFI forward, the shape that lets `new:` run in the caller (BT-4640).",
         "class_side": true
       }
     ],
