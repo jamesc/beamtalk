@@ -210,8 +210,8 @@ pub struct AnalysisResult {
     ///
     /// **Scope boundary:** only spans the annotation-resolution call sites
     /// that were switched to `resolve_type_annotation_with_alias_deps`
-    /// (method parameters, return types, local `::` assignments, generic
-    /// type-parameter bounds — every production caller that already threads
+    /// (method parameters, return types, local `::` assignments —
+    /// every production caller that already threads
     /// `alias_registry`). A `state:`/`field:` declared type does **not**
     /// currently flow through alias resolution at all (`check_state_defaults`
     /// compares against `type_annotation.type_name()`, the raw written name,

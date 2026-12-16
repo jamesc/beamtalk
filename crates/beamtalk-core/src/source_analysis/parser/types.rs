@@ -239,11 +239,13 @@ impl Parser {
     /// the offset after the closing `)`. Returns `None` if the sequence is
     /// malformed (e.g., missing closing paren or non-identifier content).
     ///
-    /// Also handles bounded type parameters: `(T :: Printable, E)` — skips the
-    /// `:: Bound` portion when present (ADR 0068 Phase 2d). Also handles `class`
-    /// metatype suffixes in type argument position: `List(Actor class)`.
+    /// Also tolerates the removed bounded form `(T :: Printable, E)` — skips the
+    /// `:: Bound` portion, so the declaration still looks like a class header
+    /// and the declaration parser reports the removal (BT-5347) instead of a
+    /// confusing follow-on error. Also handles `class` metatype suffixes in
+    /// type argument position: `List(Actor class)`.
     pub(super) fn skip_paren_type_params(&self, offset: usize) -> Option<usize> {
-        // Recursive through `skip_type_param`'s bounded-parameter branch
+        // Recursive through `skip_type_param`'s tolerated-bound branch
         // (`T :: P(T :: P(...`), which does not pass `skip_type_operand`.
         self.bounded_type_lookahead(offset, || self.skip_paren_type_params_unguarded(offset))
     }
@@ -273,14 +275,14 @@ impl Parser {
     /// Skips one type parameter/argument in lookahead context: a type
     /// operand (name with optional metatype/generics, or a parenthesised
     /// group — see [`skip_type_operand`](Self::skip_type_operand)), an
-    /// optional `:: Bound` (ADR 0068 Phase 2d), a nested generic parameter
+    /// tolerated `:: Bound` (removed, BT-5347), a nested generic parameter
     /// list after the bound, and any trailing `|`/`\`/`&` operator chain.
     ///
     /// Returns the offset after the parameter, or `None` if malformed.
     fn skip_type_param(&self, offset: usize) -> Option<usize> {
         let mut o = self.skip_type_operand(offset)?;
-        // Skip optional bound: `:: Protocol`
-        o = self.skip_optional_type_param_bound(o);
+        // Skip a removed bound: `:: Protocol` (the declaration parser reports it)
+        o = self.skip_removed_type_param_bound(o);
         // Nested generic after a bound: `T :: Printable(X)`
         if matches!(self.peek_at(o), Some(TokenKind::LeftParen)) {
             o = self.skip_paren_type_params(o)?;
@@ -293,17 +295,15 @@ impl Parser {
         Some(o)
     }
 
-    /// Skips an optional `:: Identifier` bound in lookahead context.
+    /// Skips a removed `:: Identifier` bound in lookahead context (BT-5347).
     ///
     /// If the token at `offset` is `::` (`TypeAnnotation`) followed by an identifier,
     /// returns the offset past both. Otherwise returns `offset` unchanged.
     ///
-    /// Only an identifier bound is accepted — a type parameter bound is a
-    /// protocol (e.g. `T :: Printable`), so a singleton `#foo` is intentionally
-    /// not a valid bound.
-    ///
-    /// **References:** ADR 0068 Phase 2d — type parameter bounds in lookahead
-    fn skip_optional_type_param_bound(&self, offset: usize) -> usize {
+    /// Only an identifier is skipped, so a singleton `#foo` after `::` is not
+    /// taken for a bound. Bounded type parameters are a parse error; lookahead
+    /// tolerates the form so the declaration parser can say so.
+    fn skip_removed_type_param_bound(&self, offset: usize) -> usize {
         if matches!(self.peek_at(offset), Some(TokenKind::DoubleColon))
             && matches!(self.peek_at(offset + 1), Some(TokenKind::Identifier(_)))
         {

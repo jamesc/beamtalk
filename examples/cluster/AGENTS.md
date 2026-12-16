@@ -327,15 +327,9 @@ Value subclass: Client
 ```
 
 `?#k` marks an optional key; a trailing `...` (`#{#kind => Symbol, ...}`) makes
-the shape open. Bound a type parameter with a protocol so the body may use it,
-and compose protocols with an intersection type (`P & Q`):
-
-```beamtalk
-Value subclass: Ranked(T :: Comparable)
-  field: items :: List(T) = #()
-
-  best -> T | Nil => self.items isEmpty ifTrue: [nil] ifFalse: [self.items max]
-```
+the shape open. A type parameter takes no bound: annotate the parameter or
+method argument with the protocol where the body needs it (`item :: Printable`),
+and compose protocols with an intersection type (`P & Q`).
 
 ```beamtalk
 Protocol define: Sortable

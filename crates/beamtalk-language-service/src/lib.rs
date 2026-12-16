@@ -314,7 +314,7 @@ impl Clone for AnalysisSlot {
 /// resolve to anything. `TypeReference` covers every AST position where the
 /// grammar guarantees a name can only denote a class, protocol, or alias: type
 /// annotations (state/param/return, alias RHS), superclass clauses,
-/// type-parameter bounds, and constructor/type-pattern
+/// and constructor/type-pattern
 /// class names. `Expression` covers everything else (locals, message args,
 /// fields, class-literal references, declaration names). This lets
 /// callers like [`SimpleLanguageService::unresolved_type_reference_at`] detect
@@ -889,7 +889,7 @@ impl SimpleLanguageService {
 
     /// Returns the name at `position` when the cursor sits on an identifier in
     /// a syntactic type-reference position (a type annotation, superclass
-    /// clause, type-param bound, or constructor/type
+    /// clause, or constructor/type
     /// pattern class name) that does **not** resolve to any known class,
     /// protocol, or alias.
     ///
@@ -1591,7 +1591,7 @@ impl LanguageService for SimpleLanguageService {
         //
         // Also route here when the cursor is in a syntactic
         // type-reference position (annotation, superclass,
-        // type-param bound, constructor/type pattern) even if the name
+        // constructor/type pattern) even if the name
         // *doesn't* resolve to a known class/protocol/alias yet — e.g. the
         // name's declaring file hasn't been indexed. `find_class_references`
         // matches by name text across every indexed file rather than

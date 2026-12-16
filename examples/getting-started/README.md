@@ -57,9 +57,10 @@ Result ok: 1500
 "rejected: weight must be positive"
 ```
 
-### report.bt — Bounded type parameter
+### report.bt — Generic value class
 
-`Report(T :: Printable)` declares that its elements answer `asString`.
+`Report(T)` is generic in its element type; `render` annotates its block
+parameter `:: Printable` because it sends `asString`.
 
 ## Running Tests
 

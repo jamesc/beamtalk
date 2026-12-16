@@ -45,8 +45,8 @@ fn test_meta_type_params_in_meta_map() {
     // Build a generic class and verify type_params appears in meta map
     let mut class = make_actor_class("Container");
     class.type_params = vec![
-        TypeParamDecl::unbounded(Identifier::new("T", s())),
-        TypeParamDecl::unbounded(Identifier::new("E", s())),
+        TypeParamDecl::new(Identifier::new("T", s())),
+        TypeParamDecl::new(Identifier::new("E", s())),
     ];
     let module = Module {
         pipeline_sends: beamtalk_core::ast::PipelineSends::default(),
@@ -537,8 +537,8 @@ fn test_type_annotation_to_meta_repr_simple_concrete() {
 fn test_type_annotation_to_meta_repr_simple_type_param() {
     let ta = TypeAnnotation::simple("T", s());
     let class_tp = vec![
-        TypeParamDecl::unbounded(Identifier::new("T", s())),
-        TypeParamDecl::unbounded(Identifier::new("E", s())),
+        TypeParamDecl::new(Identifier::new("T", s())),
+        TypeParamDecl::new(Identifier::new("E", s())),
     ];
     let repr = CoreErlangGenerator::type_annotation_to_meta_repr(&ta, &class_tp);
     assert_eq!(
@@ -554,7 +554,7 @@ fn test_type_annotation_to_meta_repr_simple_type_param() {
 fn test_type_annotation_to_meta_repr_method_local_type_param() {
     // 'R' is a single uppercase letter not in class type_params → method-local
     let ta = TypeAnnotation::simple("R", s());
-    let class_tp = vec![TypeParamDecl::unbounded(Identifier::new("T", s()))];
+    let class_tp = vec![TypeParamDecl::new(Identifier::new("T", s()))];
     let repr = CoreErlangGenerator::type_annotation_to_meta_repr(&ta, &class_tp);
     assert_eq!(
         repr,
@@ -577,8 +577,8 @@ fn test_type_annotation_to_meta_repr_generic_with_type_params() {
         s(),
     );
     let class_tp = vec![
-        TypeParamDecl::unbounded(Identifier::new("T", s())),
-        TypeParamDecl::unbounded(Identifier::new("E", s())),
+        TypeParamDecl::new(Identifier::new("T", s())),
+        TypeParamDecl::new(Identifier::new("E", s())),
     ];
     let repr = CoreErlangGenerator::type_annotation_to_meta_repr(&ta, &class_tp);
     assert_eq!(

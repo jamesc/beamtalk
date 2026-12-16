@@ -143,34 +143,9 @@ fn protocol_visible_cross_file_in_project_index() {
 // -----------------------------------------------------------------------
 
 #[test]
-fn goto_definition_protocol_from_class_type_param_bound() {
-    // Click on `Printable` inside `Logger(T :: Printable)` in another file.
-    let mut service = SimpleLanguageService::new();
-    let file_a = Utf8PathBuf::from("printable.bt");
-    let file_b = Utf8PathBuf::from("logger.bt");
-
-    service.update_file(
-        file_a.clone(),
-        "Protocol define: Printable\n  asString -> String".to_string(),
-    );
-    service.update_file(
-        file_b.clone(),
-        "Actor subclass: Logger(T :: Printable)\n  log: msg => self".to_string(),
-    );
-
-    // `Actor subclass: Logger(T :: Printable)`
-    //  0         1         2         3
-    //  0123456789012345678901234567890123456789
-    // "Printable" starts at column 29; click at column 32.
-    let def = service.goto_definition(&file_b, Position::new(0, 32));
-    let loc = def.expect("goto-def should navigate to protocol declaration");
-    assert_eq!(loc.file, file_a);
-}
-
-#[test]
 fn find_references_protocol_from_definition_site() {
     // Click on the protocol definition name and find: the definition itself
-    // plus all usages (type-param bounds).
+    // plus all usages (parameter annotations).
     let mut service = SimpleLanguageService::new();
     let file_proto = Utf8PathBuf::from("printable.bt");
     let file_logger = Utf8PathBuf::from("logger.bt");
@@ -182,16 +157,16 @@ fn find_references_protocol_from_definition_site() {
     );
     service.update_file(
         file_logger.clone(),
-        "Actor subclass: Logger(T :: Printable)\n  log: msg => self".to_string(),
+        "Actor subclass: Logger(T)\n  log: msg :: Printable => self".to_string(),
     );
     service.update_file(
         file_sortable.clone(),
-        "Protocol define: Mapper(T :: Printable)\n  map: x :: T -> Object".to_string(),
+        "Protocol define: Mapper(T)\n  map: x :: Printable -> Object".to_string(),
     );
 
     // "Protocol define: Printable" — `Printable` starts at column 17.
     let refs = service.find_references(&file_proto, Position::new(0, 20));
-    // Expect: definition (file_proto) + bound (file_logger) + bound (file_sortable) = 3.
+    // Expect: definition (file_proto) + annotation (file_logger) + annotation (file_sortable) = 3.
     assert_eq!(
         refs.len(),
         3,

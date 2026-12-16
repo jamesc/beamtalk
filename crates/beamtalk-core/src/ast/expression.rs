@@ -775,49 +775,25 @@ impl Identifier {
     }
 }
 
-/// A type parameter declaration with an optional protocol bound (ADR 0068 Phase 2d).
+/// A type parameter declaration (`T` in `Result(T, E)`).
 ///
-/// In class/protocol definitions, type parameters may be bounded by a protocol:
-/// `T :: Printable` means "T must conform to Printable". Unbounded parameters
-/// accept any type.
-///
-/// Examples:
-/// - `Result(T, E)` — unbounded: `T` and `E` accept any type
-/// - `Logger(T :: Printable)` — bounded: `T` must conform to `Printable`
-/// - `SortedSet(E :: Comparable)` — bounded: `E` must conform to `Comparable`
+/// A type parameter accepts any type. A protocol bound (`T :: Printable`) was
+/// removed from the language (BT-5347, ADR 0068 Phase 2d amendment): annotate
+/// the parameter or method argument with the protocol instead.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeParamDecl {
     /// The type parameter name (e.g., `T`, `E`, `K`, `V`).
     pub name: Identifier,
-    /// Optional protocol bound (e.g., `Printable` in `T :: Printable`).
-    ///
-    /// When present, the type checker verifies that concrete type arguments
-    /// conform to this protocol. When absent, any type is accepted.
-    pub bound: Option<Identifier>,
-    /// Source location spanning the entire declaration (name through bound).
+    /// Source location of the declaration.
     pub span: Span,
 }
 
 impl TypeParamDecl {
-    /// Creates an unbounded type parameter declaration.
+    /// Creates a type parameter declaration.
     #[must_use]
-    pub fn unbounded(name: Identifier) -> Self {
+    pub fn new(name: Identifier) -> Self {
         let span = name.span;
-        Self {
-            name,
-            bound: None,
-            span,
-        }
-    }
-
-    /// Creates a bounded type parameter declaration.
-    #[must_use]
-    pub fn bounded(name: Identifier, bound: Identifier, span: Span) -> Self {
-        Self {
-            name,
-            bound: Some(bound),
-            span,
-        }
+        Self { name, span }
     }
 }
 

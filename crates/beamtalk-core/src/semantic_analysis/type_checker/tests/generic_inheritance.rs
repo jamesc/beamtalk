@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Generic inheritance, type-param bounds, variance, and generic param detection.
+//! Generic inheritance, variance, and generic param detection.
 
 use super::super::*;
 use super::common::*;
@@ -72,7 +72,6 @@ fn add_generic_collection_hierarchy(hierarchy: &mut ClassHierarchy) {
             },
         ],
         type_params: vec![eco_string("E")],
-        type_param_bounds: vec![None],
         ..ClassInfo::test("GenCollection", Some("Object"))
     };
 
@@ -96,7 +95,6 @@ fn add_generic_collection_hierarchy(hierarchy: &mut ClassHierarchy) {
             unchecked_params: std::collections::BTreeSet::new(),
         }],
         type_params: vec![eco_string("E")],
-        type_param_bounds: vec![None],
         superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
         ..ClassInfo::test("GenArray", Some("GenCollection"))
     };
@@ -244,7 +242,6 @@ fn generic_inheritance_multi_level_composition() {
     // SortedArray(E) extends GenArray(E)
     let sorted_info = ClassInfo {
         type_params: vec![eco_string("E")],
-        type_param_bounds: vec![None],
         superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
         ..ClassInfo::test("SortedArray", Some("GenArray"))
     };
@@ -298,165 +295,6 @@ fn generic_inheritance_own_method_uses_direct_substitution() {
         result_ty.as_known().map(EcoString::as_str),
         Some("Integer"),
         "unwrap on GenResult(Integer, IOError) should still return Integer, got: {result_ty:?}"
-    );
-}
-
-// --- ADR 0068 Phase 2d: Type parameter bounds tests ---
-
-#[test]
-fn type_param_bounds_conforming_type_no_warning() {
-    // Logger(T :: Printable) where Integer conforms to Printable → no warning
-    use crate::semantic_analysis::class_hierarchy::ClassInfo;
-    let mut hierarchy = ClassHierarchy::with_builtins();
-    hierarchy.add_from_beam_meta(vec![ClassInfo {
-        type_params: vec!["T".into()],
-        type_param_bounds: vec![Some("Printable".into())],
-        ..ClassInfo::test("BoundedLogger", Some("Actor"))
-    }]);
-
-    let mut registry = ProtocolRegistry::new();
-    // Define Printable protocol requiring asString
-    let proto_module = Module {
-        protocols: vec![crate::ast::ProtocolDefinition {
-            name: crate::ast::Identifier::new("Printable", span()),
-            type_params: vec![],
-            method_signatures: vec![crate::ast::ProtocolMethodSignature {
-                selector: crate::ast::MessageSelector::Unary("asString".into()),
-                parameters: vec![],
-                return_type: Some(crate::ast::TypeAnnotation::simple("String", span())),
-                comments: crate::ast::CommentAttachment::default(),
-                doc_comment: None,
-                span: span(),
-            }],
-            class_method_signatures: vec![],
-            provided_methods: vec![],
-            package: None,
-            comments: crate::ast::CommentAttachment::default(),
-            doc_comment: None,
-            span: span(),
-        }],
-        ..Module::new(vec![], span())
-    };
-    registry.register_module(&proto_module, &hierarchy);
-
-    let checker = check_bounds(
-        "BoundedLogger",
-        &[InferredType::known("Integer")],
-        &hierarchy,
-        &registry,
-    );
-
-    // Integer has asString (built-in) → should conform → no warning
-    assert!(
-        checker.diagnostics().is_empty(),
-        "Integer conforms to Printable, expected no warnings, got: {:?}",
-        checker.diagnostics()
-    );
-}
-
-#[test]
-fn type_param_bounds_non_conforming_type_warns() {
-    // Logger(T :: HasSortKey) where Integer does NOT have sortKey → warning
-    use crate::semantic_analysis::class_hierarchy::ClassInfo;
-    let mut hierarchy = ClassHierarchy::with_builtins();
-    hierarchy.add_from_beam_meta(vec![ClassInfo {
-        type_params: vec!["T".into()],
-        type_param_bounds: vec![Some("HasSortKey".into())],
-        ..ClassInfo::test("BoundedLogger", Some("Actor"))
-    }]);
-
-    let mut registry = ProtocolRegistry::new();
-    let proto_module = Module {
-        protocols: vec![crate::ast::ProtocolDefinition {
-            name: crate::ast::Identifier::new("HasSortKey", span()),
-            type_params: vec![],
-            method_signatures: vec![crate::ast::ProtocolMethodSignature {
-                selector: crate::ast::MessageSelector::Unary("sortKey".into()),
-                parameters: vec![],
-                return_type: None,
-                comments: crate::ast::CommentAttachment::default(),
-                doc_comment: None,
-                span: span(),
-            }],
-            class_method_signatures: vec![],
-            provided_methods: vec![],
-            package: None,
-            comments: crate::ast::CommentAttachment::default(),
-            doc_comment: None,
-            span: span(),
-        }],
-        ..Module::new(vec![], span())
-    };
-    registry.register_module(&proto_module, &hierarchy);
-
-    let checker = check_bounds(
-        "BoundedLogger",
-        &[InferredType::known("Integer")],
-        &hierarchy,
-        &registry,
-    );
-
-    // Integer does NOT have sortKey → should warn
-    assert_eq!(
-        checker.diagnostics().len(),
-        1,
-        "Expected 1 bound violation warning, got: {:?}",
-        checker.diagnostics()
-    );
-    assert!(
-        checker.diagnostics()[0]
-            .message
-            .contains("does not conform to HasSortKey")
-    );
-}
-
-#[test]
-fn type_param_bounds_unbounded_param_no_check() {
-    // Result(T, E) with no bounds → no warnings for any type args
-    let mut hierarchy = ClassHierarchy::with_builtins();
-    add_generic_result_class(&mut hierarchy);
-
-    let registry = ProtocolRegistry::new();
-    let checker = check_bounds(
-        "GenResult",
-        &[
-            InferredType::known("Integer"),
-            InferredType::known("String"),
-        ],
-        &hierarchy,
-        &registry,
-    );
-
-    assert!(
-        checker.diagnostics().is_empty(),
-        "Unbounded params should not warn, got: {:?}",
-        checker.diagnostics()
-    );
-}
-
-#[test]
-fn type_param_bounds_dynamic_skipped() {
-    // Logger(T :: Printable) where T is Dynamic → no warning (conservative)
-    use crate::semantic_analysis::class_hierarchy::ClassInfo;
-    let mut hierarchy = ClassHierarchy::with_builtins();
-    hierarchy.add_from_beam_meta(vec![ClassInfo {
-        type_params: vec!["T".into()],
-        type_param_bounds: vec![Some("Printable".into())],
-        ..ClassInfo::test("BoundedLogger", Some("Actor"))
-    }]);
-
-    let registry = ProtocolRegistry::new();
-    let checker = check_bounds(
-        "BoundedLogger",
-        &[InferredType::Dynamic(DynamicReason::Unknown)],
-        &hierarchy,
-        &registry,
-    );
-
-    assert!(
-        checker.diagnostics().is_empty(),
-        "Dynamic type arg should not trigger bound check, got: {:?}",
-        checker.diagnostics()
     );
 }
 
@@ -518,7 +356,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
             unchecked_params: std::collections::BTreeSet::new(),
         }],
         type_params: vec![eco_string("T")],
-        type_param_bounds: vec![None],
         ..ClassInfo::test("SealedBox", Some("Value"))
     };
 
@@ -569,7 +406,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
             },
         ],
         type_params: vec![eco_string("T")],
-        type_param_bounds: vec![None],
         ..ClassInfo::test("ActorBox", Some("Actor"))
     };
 
@@ -578,7 +414,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
         is_value: true,
         state: vec![eco_string("value")],
         type_params: vec![eco_string("T")],
-        type_param_bounds: vec![None],
         ..ClassInfo::test("OpenBox", Some("Value"))
     };
 
@@ -632,7 +467,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
     let printable = ProtocolInfo {
         name: eco_string("Printable"),
         type_params: vec![],
-        type_param_bounds: vec![],
         methods: vec![ProtocolMethodRequirement {
             selector: eco_string("asString"),
             arity: 0,

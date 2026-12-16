@@ -442,12 +442,6 @@ pub struct ClassInfo {
     ///
     /// Empty for non-generic classes.
     pub type_params: Vec<EcoString>,
-    /// Protocol bounds for each type parameter (ADR 0068 Phase 2d).
-    ///
-    /// Parallel to `type_params`: `type_param_bounds[i]` is the bound for `type_params[i]`.
-    /// `None` means the parameter is unbounded (accepts any type).
-    /// `Some("Printable")` means the concrete type arg must conform to that protocol.
-    pub type_param_bounds: Vec<Option<EcoString>>,
     /// How this class's type params (or concrete types) map to the superclass's type params.
     ///
     /// Empty when the superclass is not generic or no type args are applied.
@@ -562,7 +556,6 @@ impl ClassInfo {
             methods: Vec::new(),
             class_methods: Vec::new(),
             type_params: Vec::new(),
-            type_param_bounds: Vec::new(),
             superclass_type_args: Vec::new(),
         }
     }
@@ -680,11 +673,6 @@ impl ClassInfo {
                 .type_params
                 .iter()
                 .map(|tp| tp.name.name.clone())
-                .collect(),
-            type_param_bounds: class
-                .type_params
-                .iter()
-                .map(|tp| tp.bound.as_ref().map(|b| b.name.clone()))
                 .collect(),
             superclass_type_args: {
                 let own_params: Vec<EcoString> = class

@@ -2935,19 +2935,18 @@ Value subclass: Socket
 - `P class` flows into `:: Class`, `:: Behaviour` and `:: Object`; the reverse is a narrowing and warns. `P class | Nil` narrows after `isNil` checks, `P class & Q class` requires both, and `P class` flows into `Q class` when every selector in `Q`'s type (required and provided on the instance side, required on the class side) is also in `P`'s.
 - Like every metatype, `P class` is name-only: `Collection class` is valid, `Collection(E) class` is not. The type is erased at run time; class-side sends through it stay dynamic sends.
 
-### Type Parameter Bounds
+### Type Parameters Take No Bound
 
-Type parameters can be bounded by protocols:
+A type parameter (`Logger(T)`) accepts any type argument. A protocol bound on the parameter (`Logger(T :: Printable)`) was removed (BT-5347) and is a parse error: *bounded type parameters were removed (BT-5347); annotate the parameter or method argument with the protocol instead*. Put the protocol on the value that needs it:
 
 <!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
-// T must conform to Printable
-Actor subclass: Logger(T :: Printable)
-  log: item :: T =>
-    Transcript show: item asString    // Guaranteed by Printable bound
+Actor subclass: Logger(T)
+  log: item :: Printable =>
+    Transcript show: item asString
 ```
 
-A type argument that does not conform to its bound warns (`Type argument Integer for T in Boxed does not conform to Frob`). The check runs at these annotation sites: field types, method parameter and return types, superclass type arguments, local annotations (`b :: Boxed(Integer) := ...`), and typed block parameters, in method bodies, nested blocks, match-arm bodies, state-field default expressions and top-level script statements. A typed pattern binding (`b :: T`) names a bare class (generic arguments there are a parse error), so it carries no type argument to check. A bound may name a protocol of the package, of a dependency, or a stdlib protocol (`Comparable`, `Enumerable`, `JsonMappable`, `Printable`, `JsonRepresentable`); a package's own protocol of the same name wins. A type argument the checker cannot see completely (`Dynamic`, a class with a `doesNotUnderstand:args:` override, a cross-file superclass) conforms. There is no separate construction site: type arguments appear only in annotations.
+Giving type arguments to a class or protocol that has no type parameters (`Integer(String)`) still warns.
 
 ### Runtime Protocol Queries
 

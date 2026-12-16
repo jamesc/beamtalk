@@ -205,11 +205,7 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let param_doc = if let Some(ref bound) = p.bound {
-                    docvec![leaf::ident(&p.name.name), " :: ", leaf::ident(&bound.name)]
-                } else {
-                    leaf::ident(&p.name.name)
-                };
+                let param_doc = leaf::ident(&p.name.name);
                 if i == 0 {
                     param_doc
                 } else {
