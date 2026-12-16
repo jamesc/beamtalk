@@ -1,0 +1,135 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-6371: a method's block parameter typed with an alias (or a `Block(...)`
+//! whose type arguments are aliases) must expand before the call site's block
+//! literal parameters are inferred, so `[:x | x + 1]` is typed like it is for
+//! the spelled-out `Block(Integer, Integer)`.
+
+use super::common::*;
+
+fn unannotated(source: &str) -> Vec<String> {
+    analyse_diags(source)
+        .iter()
+        .filter(|d| d.message.contains("unannotated parameter"))
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+#[test]
+fn direct_block_type_is_clean() {
+    let src = r"
+type Step = Block(Integer, Integer)
+
+typed Object subclass: Walker
+  class direct: n :: Integer do: aBlock :: Block(Integer, Integer) -> Integer =>
+    aBlock value: n
+
+  class callDirect -> Integer =>
+    self direct: 3 do: [:x | x + 1]
+";
+    assert_eq!(unannotated(src), Vec::<String>::new());
+}
+
+#[test]
+fn alias_of_block_type_infers_block_params() {
+    let src = r"
+type Step = Block(Integer, Integer)
+
+typed Object subclass: Walker
+  class viaAlias: n :: Integer do: aBlock :: Step -> Integer =>
+    aBlock value: n
+
+  class callViaAlias -> Integer =>
+    self viaAlias: 3 do: [:x | x + 1]
+";
+    assert_eq!(unannotated(src), Vec::<String>::new());
+}
+
+#[test]
+fn alias_as_block_type_argument_infers_block_params() {
+    let src = r"
+type Rows = List(Integer)
+
+typed Object subclass: Walker2
+  class viaArgAlias: rows :: Rows do: aBlock :: Block(Rows, Integer, Rows) -> Rows =>
+    aBlock value: rows value: 1
+
+  class callViaArgAlias -> Rows =>
+    self viaArgAlias: #(1, 2) do: [:acc :n | acc add: n]
+";
+    assert_eq!(unannotated(src), Vec::<String>::new());
+}
+
+/// Smoke check that both aliases are reported. The callee signatures already
+/// reference them, so this does not isolate the call-site expansion's own
+/// recording; the pushdown tests above are what prove the expansion.
+#[test]
+fn expansion_records_the_aliases_it_touched() {
+    let src = r"
+type Step = Block(Integer, Integer)
+type Rows = List(Integer)
+
+typed Object subclass: Walker
+  class viaAlias: n :: Integer do: aBlock :: Step -> Integer =>
+    aBlock value: n
+
+  class viaArg: rows :: Integer do: aBlock :: Block(Rows, Integer) -> Integer =>
+    aBlock value: #()
+
+  class a -> Integer =>
+    self viaAlias: 3 do: [:x | x + 1]
+
+  class b -> Integer =>
+    self viaArg: 3 do: [:r | r size]
+";
+    let tokens = crate::source_analysis::lex_with_eof(src);
+    let (module, _) = crate::source_analysis::parse(tokens);
+    let got: Vec<String> = crate::semantic_analysis::analyse(&module)
+        .referenced_aliases
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert!(got.contains(&"Step".to_string()), "got {got:?}");
+    assert!(got.contains(&"Rows".to_string()), "got {got:?}");
+}
+
+/// The parser rejects `type E = …` (single-letter names are reserved), but a
+/// registry can still be built another way; the expansion must leave a
+/// callee's type variable alone, since substitution outranks the alias table.
+#[test]
+fn alias_named_like_a_type_variable_is_not_expanded() {
+    use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
+    let mut registry = AliasRegistry::new();
+    registry.register_test_alias(AliasInfo {
+        name: "E".into(),
+        annotation: crate::ast::TypeAnnotation::simple(
+            "String",
+            crate::source_analysis::Span::default(),
+        ),
+        is_internal: false,
+        package: None,
+        span: crate::source_analysis::Span::default(),
+        file: None,
+    });
+    let hierarchy = ClassHierarchy::build(&make_module(vec![])).0;
+    let mut checker = TypeChecker::new();
+    checker.set_alias_registry(std::sync::Arc::new(registry));
+    let dt = DeclaredType::parse("Block(E, E, Boolean)");
+    assert_eq!(checker.expand_declared_aliases(&dt, &hierarchy), dt);
+}
+
+#[test]
+fn union_alias_inside_a_union_still_pushes_block_params_down() {
+    let src = r"
+type Handler = Block(Integer, Integer) | Symbol
+
+typed Object subclass: Walker
+  class run: n :: Integer with: h :: Handler | Nil -> Integer =>
+    n
+
+  class call -> Integer =>
+    self run: 3 with: [:x | x + 1]
+";
+    assert_eq!(unannotated(src), Vec::<String>::new());
+}
