@@ -113,3 +113,20 @@ fn nil_in_a_type_argument_warns_once_on_an_instance_side_call() {
     );
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
 }
+
+/// A protocol in a type argument is judged structurally (the registry-aware
+/// judgment), on the class side and the instance side: `Box` conforms to
+/// `Sized`, so a `List(Box)` variable fits a `List(Sized)` parameter.
+#[test]
+fn a_protocol_type_argument_is_judged_structurally() {
+    let msgs = type_messages(
+        "Protocol define: Sized\n  size -> Integer\n\n\
+         Object subclass: Box\n  size -> Integer => 1\n\
+         Object subclass: Taker\n  \
+           class sized: xs :: List(Sized) -> Integer => 1\n  \
+           class run: l :: List(Box) -> Integer => self sized: l\n  \
+           takeSized: xs :: List(Sized) -> Integer => 1\n  \
+           runInstance: l :: List(Box) -> Integer => self takeSized: l\n",
+    );
+    assert_eq!(msgs, Vec::<String>::new());
+}

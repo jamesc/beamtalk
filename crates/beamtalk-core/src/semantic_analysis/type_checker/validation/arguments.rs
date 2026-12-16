@@ -15,7 +15,8 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_oper
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Judge, Mode, assignable, class_only, classify_union_arg_assignable, resolve_declared_boundary,
+    Judge, Mode, assignable, assignable_in, class_only, classify_union_arg_assignable,
+    resolve_declared_boundary,
 };
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
@@ -1066,8 +1067,23 @@ impl TypeChecker {
         } else {
             arg_ty.clone()
         };
-        let instance_compat = assignable(&judged, expected, hierarchy, Mode::Lenient);
-        if !site.elementwise
+        // A protocol in a type argument is judged structurally, with the registry.
+        // A bare argument against a protocol parameter is judged by
+        // `check_protocol_argument_conformance`, so the registry only joins in
+        // when the argument carries type arguments.
+        let has_type_args = matches!(
+            arg_ty,
+            InferredType::Known { type_args, .. } if !type_args.is_empty()
+        );
+        let judge = Judge::new(
+            hierarchy,
+            self.protocol_registry.as_deref().filter(|_| has_type_args),
+        );
+        let instance_compat = assignable_in(&judged, expected, &judge, Mode::Lenient);
+        // Spans judged while a loop head speculates are discarded with its
+        // diagnostics; the real pass records them again.
+        if !self.speculating
+            && !site.elementwise
             && let Some(arg) = site.arg_exprs.and_then(|exprs| exprs.get(i))
         {
             self.judged_type_arg_spans.insert(arg.span());
@@ -1096,7 +1112,7 @@ impl TypeChecker {
             let expected_display = expected_display.clone();
             // A mismatch only in the type arguments points at the argument
             // itself, where the receiver-side variance pass puts it.
-            let span = if assignable(&class_only(arg_ty), expected, hierarchy, Mode::Lenient) {
+            let span = if assignable_in(&class_only(arg_ty), expected, &judge, Mode::Lenient) {
                 site.arg_exprs
                     .and_then(|exprs| exprs.get(i))
                     .map_or(span, Expression::span)

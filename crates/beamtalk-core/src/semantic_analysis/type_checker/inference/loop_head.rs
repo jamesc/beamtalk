@@ -72,7 +72,6 @@ struct SpeculationSnapshot {
     known_remote_spans: HashMap<Span, KnownRemote>,
     block_param_pushdown: HashMap<Span, Vec<InferredType>>,
     unresolved_selector_sends: HashSet<Span>,
-    judged_type_arg_spans: HashSet<Span>,
 }
 
 /// Whether every block literal argument of a send of `selector` runs at most
@@ -412,7 +411,6 @@ impl TypeChecker {
             known_remote_spans: self.known_remote_spans.clone(),
             block_param_pushdown: self.block_param_pushdown.clone(),
             unresolved_selector_sends: self.unresolved_selector_sends.clone(),
-            judged_type_arg_spans: self.judged_type_arg_spans.clone(),
         };
         let outer_speculating = std::mem::replace(&mut self.speculating, true);
         self.type_map.begin_journal();
@@ -427,7 +425,6 @@ impl TypeChecker {
         self.known_remote_spans = snapshot.known_remote_spans;
         self.block_param_pushdown = snapshot.block_param_pushdown;
         self.unresolved_selector_sends = snapshot.unresolved_selector_sends;
-        self.judged_type_arg_spans = snapshot.judged_type_arg_spans;
     }
 }
 
