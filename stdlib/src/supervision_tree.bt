@@ -144,7 +144,7 @@ typed Value subclass: SupervisionTree
   /// tree detect: [:n | n isSupervisor] ifNone: [nil]
   /// ```
   detect: aBlock :: Block(SupervisionNode, Boolean)
-    ifNone: noneBlock :: Block(T) -> SupervisionNode | T =>
+      ifNone: noneBlock :: Block(T) -> SupervisionNode | T =>
     self nodes detect: aBlock ifNone: noneBlock
 
   /// Collect the result of applying `aBlock` to every node.

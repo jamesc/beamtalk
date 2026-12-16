@@ -68,8 +68,8 @@ sealed typed Object subclass: Tls
   /// // => 6
   /// ```
   class clientOptions: host :: String
-    alpn: protos :: List(String)
-    verify: mode :: TlsVerify -> List(Object) =>
+      alpn: protos :: List(String)
+      verify: mode :: TlsVerify -> List(Object) =>
     alpn := protos collect: [:proto | Binary fromIolist: proto]
     base :: List(Object) := #(#binary, {#packet, #raw}, {#active, false}, {#verify, mode})
     mode =:= #verify_peer

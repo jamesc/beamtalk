@@ -146,8 +146,8 @@ typed Value subclass: SupervisionSpec
 
   /// Return a new spec with id, restart, and args all overridden.
   withId: anId :: Symbol | Integer
-    withRestart: policy :: RestartStrategy
-    withArgs: someArgs :: Object -> SupervisionSpec =>
+      withRestart: policy :: RestartStrategy
+      withArgs: someArgs :: Object -> SupervisionSpec =>
     ((self withId: anId) withRestart: policy) withArgs: someArgs
 
   /// Return a new spec with name and restart overridden.
@@ -160,8 +160,8 @@ typed Value subclass: SupervisionSpec
 
   /// Return a new spec with name, restart, and args all overridden.
   withName: aName :: Symbol
-    withRestart: policy :: RestartStrategy
-    withArgs: someArgs :: Object -> SupervisionSpec =>
+      withRestart: policy :: RestartStrategy
+      withArgs: someArgs :: Object -> SupervisionSpec =>
     ((self withName: aName) withRestart: policy) withArgs: someArgs
 
   /// Return a new spec with name and cluster scope overridden (ADR 0126 §4,

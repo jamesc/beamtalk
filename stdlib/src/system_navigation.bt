@@ -72,8 +72,8 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation liveClassesIn: #(Integer) inject: 0 into: [:n :c | n + 1]  // => 1
   /// ```
   class liveClassesIn: aScope :: List(Behaviour)
-    inject: initial :: A
-    into: aBlock :: Block(A, Behaviour, A) -> A =>
+      inject: initial :: A
+      into: aBlock :: Block(A, Behaviour, A) -> A =>
     aScope
       inject: initial
       into: [:acc :cls |
@@ -94,7 +94,7 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation liveClassesIn: #(Integer) select: [:c | true]  // => #(Integer)
   /// ```
   class liveClassesIn: aScope :: List(Behaviour)
-    select: aBlock :: Block(Behaviour, Boolean) -> List(Behaviour) =>
+      select: aBlock :: Block(Behaviour, Boolean) -> List(Behaviour) =>
     self
       liveClassesIn: aScope
       inject: List new
@@ -456,7 +456,7 @@ sealed typed Object subclass: SystemNavigation
   /// `-> List(Dictionary)` return anchors element-type inference for the
   /// accumulator.
   class indexedSiteRecordsFrom: indexedRows :: List(Dictionary)
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     indexedRows
       inject: result
       into: [:acc :row |
@@ -475,7 +475,7 @@ sealed typed Object subclass: SystemNavigation
   /// `indexedSiteRecordsFrom:into:`), keeping `acc` strongly typed rather than
   /// `Dynamic` (BT-2302).
   class indexedSelectorsFrom: indexedRows :: List(Dictionary)
-    into: result :: List(Symbol) -> List(Symbol) =>
+      into: result :: List(Symbol) -> List(Symbol) =>
     indexedRows inject: result into: [:acc :row | acc add: (row at: #selector)]
 
   /// The one per-class method walk shared by every `collect*For:in:into:` scan.
@@ -489,8 +489,8 @@ sealed typed Object subclass: SystemNavigation
   /// no method object contributes nothing; `aBlock` only sees real methods and
   /// decides itself what a `nil` `source` means.
   class internal walkMethodsOf: aScope :: Behaviour
-    do: aBlock :: Block(List(Dictionary), CompiledMethod, Symbol, List(Dictionary))
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      do: aBlock :: Block(List(Dictionary), CompiledMethod, Symbol, List(Dictionary))
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     aScope methods
       inject: result
       into: [:acc :methodSel |
@@ -594,7 +594,7 @@ sealed typed Object subclass: SystemNavigation
   /// registry entries) is silently skipped, and a `nil` source (a primitive
   /// registered without source text) contributes nothing.
   class collectAnnounceSitesIn: aScope :: Behaviour
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
       do: [:acc :method :methodSel |
@@ -621,9 +621,9 @@ sealed typed Object subclass: SystemNavigation
   /// `Announcement` subclass — unresolvable arguments and non-announcement
   /// receivers (a misclassified constructor send) are both skipped.
   class appendAnnounceSitesIn: methodSource :: String
-    class: aClass :: Object
-    methodSelector: methodSel :: Symbol
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      class: aClass :: Object
+      methodSelector: methodSel :: Symbol
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     sites := MethodSourceScan announceSitesIn: methodSource
     sites
       inject: result
@@ -815,8 +815,8 @@ sealed typed Object subclass: SystemNavigation
   /// (`allFieldNames`, inherited included). An undeclared name raises a typed
   /// error (typo guard); a real-but-untouched slot returns `#()`.
   class collectFieldAccessesOf: aSym :: Symbol
-    in: aClass :: Behaviour
-    readers: wantReaders :: Boolean -> List(Dictionary) =>
+      in: aClass :: Behaviour
+      readers: wantReaders :: Boolean -> List(Dictionary) =>
     selector := wantReaders ifTrue: ["fieldReadersOf:in:"] ifFalse: ["fieldWritersOf:in:"]
     (aSym isKindOf: Symbol) ifFalse: [
       self error: "SystemNavigation " ++ selector ++ " requires a Symbol naming the field."
@@ -848,9 +848,9 @@ sealed typed Object subclass: SystemNavigation
   /// (e.g. metaclass-shaped registry entries) is silently skipped rather than
   /// aborting the whole walk — mirrors `walkMethodsOf:do:into:`.
   class collectFieldAccessesFor: aSym :: Symbol
-    in: aScope :: Behaviour
-    readers: wantReaders :: Boolean
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      in: aScope :: Behaviour
+      readers: wantReaders :: Boolean
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
       do: [:acc :method :methodSel |
@@ -872,11 +872,11 @@ sealed typed Object subclass: SystemNavigation
   /// single expression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.
   /// `wantReaders` picks the reader vs writer FFI entry point.
   class appendFieldAccessesIn: methodSource :: String
-    field: aSym :: Symbol
-    owner: ownerClass :: Behaviour
-    methodSelector: methodSel :: Symbol
-    readers: wantReaders :: Boolean
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      field: aSym :: Symbol
+      owner: ownerClass :: Behaviour
+      methodSelector: methodSel :: Symbol
+      readers: wantReaders :: Boolean
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     lines := wantReaders
       ifTrue: [MethodSourceScan findFieldReadersIn: methodSource field: aSym]
       ifFalse: [MethodSourceScan findFieldWritersIn: methodSource field: aSym]
@@ -1018,8 +1018,8 @@ sealed typed Object subclass: SystemNavigation
   /// whose method is not in `aScope methods` are dropped. Internal helper for
   /// `ffiSitesFor:`.
   class ffiRecordsFrom: rows :: List(Dictionary)
-    in: aScope :: Behaviour
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      in: aScope :: Behaviour
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     rows isEmpty
       ifTrue: [result]
       ifFalse: [
@@ -1104,8 +1104,8 @@ sealed typed Object subclass: SystemNavigation
   /// (e.g. metaclass-shaped registry entries; see `sendersOf:`) — are
   /// skipped silently.
   class collectMethodsMatching: aRegex :: Regex
-    in: aScope :: Behaviour
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      in: aScope :: Behaviour
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
       do: [:acc :method :methodSel |
