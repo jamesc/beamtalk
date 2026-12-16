@@ -985,8 +985,6 @@ impl TypeChecker {
     ) -> InferredType {
         let SendCtx {
             selector,
-            selector_name,
-            arguments,
             span,
             hierarchy,
             ..
@@ -1031,6 +1029,29 @@ impl TypeChecker {
         // Class protocol selector or dynamic module: fall through to
         // normal class-side dispatch.
 
+        self.check_class_side_call(ctx, class_name, arg_types, env)
+    }
+
+    /// The checks a class-side send to `class_name` runs, once its receiver is
+    /// resolved: the argument types, the ADR 0104 `spawnWith: #{...}` literal-map
+    /// keys, the ADR 0124 Value (`new`, `new: #{...}`) and Actor (`spawn`,
+    /// `spawnWith: #{...}`) construction-site definite-assignment checks, then
+    /// the class-side lookup that types the send. Shared by a class reference,
+    /// a `Meta{C}`-typed receiver and a class-method `self`.
+    fn check_class_side_call(
+        &mut self,
+        ctx: &SendCtx<'_>,
+        class_name: &EcoString,
+        arg_types: &[InferredType],
+        env: &mut TypeEnv,
+    ) -> InferredType {
+        let SendCtx {
+            selector_name,
+            arguments,
+            span,
+            hierarchy,
+            ..
+        } = *ctx;
         self.check_argument_types(
             class_name,
             selector_name,
@@ -1042,10 +1063,7 @@ impl TypeChecker {
             Some(env),
             &[],
         );
-        // ADR 0104 Phase 2: `C spawnWith: #{...}` literal-map key check.
         self.check_spawn_with_map_keys(class_name, selector_name, arguments, hierarchy);
-        // ADR 0124 §6/§7 (A3+A4): `C new` / `C new: #{...}` Value
-        // construction-site definite-assignment check.
         self.check_value_construction_definite_assignment(
             class_name,
             selector_name,
@@ -1053,8 +1071,6 @@ impl TypeChecker {
             span,
             hierarchy,
         );
-        // ADR 0124 §6 (A2b, BT-1948): `C spawn` / `C spawnWith: #{...}`
-        // Actor construction-site definite-assignment check.
         self.check_actor_construction_definite_assignment(
             class_name,
             selector_name,
@@ -1078,8 +1094,6 @@ impl TypeChecker {
         let SendCtx {
             selector,
             selector_name,
-            arguments,
-            span,
             hierarchy,
             ..
         } = *ctx;
@@ -1106,41 +1120,7 @@ impl TypeChecker {
         if selector.well_known() == Some(WellKnownSelector::Class) {
             return InferredType::known("Metaclass");
         }
-        self.check_argument_types(
-            meta_class,
-            selector_name,
-            arg_types,
-            span,
-            hierarchy,
-            true,
-            Some(arguments),
-            Some(env),
-            &[],
-        );
-        // ADR 0104 Phase 2: type-driven `cls spawnWith: #{...}`
-        // (receiver typed `Meta{C}`) literal-map key check.
-        self.check_spawn_with_map_keys(meta_class, selector_name, arguments, hierarchy);
-        // ADR 0124 §6/§7 (A3+A4): type-driven `cls new`/`cls new:
-        // #{...}` Value construction-site definite-assignment check.
-        self.check_value_construction_definite_assignment(
-            meta_class,
-            selector_name,
-            arguments,
-            span,
-            hierarchy,
-        );
-        // ADR 0124 §6 (A2b, BT-1948): type-driven `cls spawn`/`cls
-        // spawnWith: #{...}` Actor construction-site
-        // definite-assignment check.
-        self.check_actor_construction_definite_assignment(
-            meta_class,
-            selector_name,
-            arguments,
-            span,
-            hierarchy,
-        );
-        let class_side =
-            self.check_class_side_send(meta_class, selector_name, span, hierarchy, arg_types);
+        let class_side = self.check_class_side_call(ctx, meta_class, arg_types, env);
         // ADR 0083: when no class-side method on `C` defined the result, a
         // class object still responds to its metaclass-tower *instance*
         // protocol (`Metaclass → Class → Behaviour → Object → ProtoObject`)
@@ -1210,60 +1190,10 @@ impl TypeChecker {
         env: &mut TypeEnv,
     ) -> InferredType {
         let SendCtx {
-            selector_name,
-            arguments,
-            span,
-            hierarchy,
-            in_abstract_method,
-            ..
+            in_abstract_method, ..
         } = *ctx;
         if !in_abstract_method {
-            self.check_argument_types(
-                class_name,
-                selector_name,
-                arg_types,
-                span,
-                hierarchy,
-                true,
-                Some(arguments),
-                Some(env),
-                &[],
-            );
-            // ADR 0104 Phase 2: `self spawnWith: #{...}`
-            // literal-map key check — the class-reference and
-            // Meta-typed-receiver branches above already run this;
-            // unifying the cascade continuation loop onto
-            // this shared path surfaced that this branch was
-            // the one class-side shape missing it.
-            self.check_spawn_with_map_keys(class_name, selector_name, arguments, hierarchy);
-            // ADR 0124 §6/§7 (A3+A4): `self new`/`self new: #{...}`
-            // Value construction-site definite-assignment check —
-            // the canonical class-method factory site (e.g.
-            // `WorkflowHandle class for:client:`).
-            self.check_value_construction_definite_assignment(
-                class_name,
-                selector_name,
-                arguments,
-                span,
-                hierarchy,
-            );
-            // ADR 0124 §6 (A2b, BT-1948): `self spawn` Actor
-            // construction-site definite-assignment check — spawning
-            // a sibling actor from a class-method factory.
-            self.check_actor_construction_definite_assignment(
-                class_name,
-                selector_name,
-                arguments,
-                span,
-                hierarchy,
-            );
-            return self.check_class_side_send(
-                class_name,
-                selector_name,
-                span,
-                hierarchy,
-                arg_types,
-            );
+            return self.check_class_side_call(ctx, class_name, arg_types, env);
         }
         InferredType::Dynamic(DynamicReason::DynamicReceiver)
     }
