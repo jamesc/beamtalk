@@ -4,7 +4,7 @@
 //! Expression unparsing: statements, literals, message sends, pipeline re-sugaring, blocks, cascades, match arms and collection literals.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::{render, render_flat};
+use super::layout::{line_width, render, render_flat};
 use super::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, BlockParameter,
     CascadeMessage, CommentAttachment, CommentKind, Document, Expression, ExpressionStatement,
@@ -1740,6 +1740,10 @@ fn unparse_match(
     }
 }
 
+/// Columns an arm's own indent is assumed to take when deciding whether its
+/// pattern and guard fit on a line (BT-6375).
+const ARM_INDENT_SLACK: isize = 8;
+
 fn unparse_match_arm(arm: &MatchArm) -> Document<'static> {
     let mut docs: Vec<Document<'static>> = Vec::new();
 
@@ -1756,7 +1760,25 @@ fn unparse_match_arm(arm: &MatchArm) -> Document<'static> {
         nil()
     };
     let body = unparse_expression(&arm.body);
-    docs.push(docvec![pat, guard, " -> ", body]);
+    // BT-6375: when the arm does not fit, the body moves after the `->` and
+    // the pattern stays whole; the pattern and guard are their own group, so
+    // they break only when they cannot fit on a line by themselves. A body
+    // that already holds a newline of its own (a multi-line block) hugs the
+    // arrow as before.
+    let head = group(docvec![pat, guard, " ->"]);
+    // A head that cannot fit on a line of its own (the arm's indent is not
+    // known here, so a few columns of slack stand for it) breaks itself, and
+    // the body then follows the `->` as it always has.
+    let head_cannot_fit = isize::try_from(render_flat(&head).chars().count())
+        .map_or(true, |width| width + ARM_INDENT_SLACK > line_width());
+    if body.contains_hard_line() || head_cannot_fit {
+        docs.push(docvec![head, " ", body]);
+    } else {
+        docs.push(group(docvec![
+            head,
+            nest(2, docvec![break_("", " "), body])
+        ]));
+    }
     concat(docs)
 }
 
