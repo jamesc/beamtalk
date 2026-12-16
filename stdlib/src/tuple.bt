@@ -58,13 +58,15 @@ sealed typed Collection subclass: Tuple
   /// ```
   class withAll: list :: List -> Tuple => @primitive
 
+  // BT-6377: parameter List narrows Object
+
   /// Create a Tuple from a list. Convenience alias for `withAll:`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// Tuple new: #(1, 2, 3)            // => {1, 2, 3}
   /// ```
-  @expect type // BT-6377: parameter List narrows Object
+  @expect type
   class new: elements :: List -> Tuple => self withAll: elements
 
   // === Accessing ===

@@ -34,6 +34,8 @@ sealed typed Collection(E) subclass: List(E)
   /// checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.
   class withAll: list :: List(E) -> List(E) @unchecked(list) => @primitive
 
+  // BT-6377: parameter List(E) narrows Object
+
   /// Create a List from a list. Convenience alias for `withAll:`.
   ///
   /// ## Examples
@@ -44,7 +46,7 @@ sealed typed Collection(E) subclass: List(E)
   /// `beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`,
   /// so the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the
   /// caller (BT-4640).
-  @expect type // BT-6377: parameter List(E) narrows Object
+  @expect type
   class new: elements :: List(E) -> List(E) @unchecked(elements) =>
     (Erlang beamtalk_collection) listNew: elements
 
