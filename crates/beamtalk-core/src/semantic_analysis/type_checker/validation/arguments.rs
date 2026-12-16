@@ -1113,6 +1113,14 @@ impl TypeChecker {
             self.protocol_registry.as_deref(),
             Mode::Lenient,
         );
+        // A class whose superclass chain leaves the hierarchy (a parent in a
+        // separately compiled file) cannot be shown to miss the metatype.
+        let compat = compat
+            || matches!(
+                arg_ty,
+                InferredType::Meta { class_name, .. }
+                    if hierarchy.has_class(class_name) && hierarchy.has_cross_file_parent(class_name)
+            );
         if !compat {
             let param_pos = i + 1;
             let expected_display = expected_display.clone();

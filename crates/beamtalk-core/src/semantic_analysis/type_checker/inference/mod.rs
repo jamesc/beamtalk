@@ -750,9 +750,19 @@ impl TypeChecker {
                 match name {
                     "true" | "false" => InferredType::known(WellKnownClass::Boolean.as_str()),
                     "nil" => InferredType::known(WellKnownClass::UndefinedObject.as_str()),
-                    "self" => env
-                        .get_local("self")
-                        .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown)),
+                    // In a class method `self` is the class object: a bare
+                    // `self` is `Meta` like a class literal (BT-6318 review).
+                    "self" => match env.get_local("self") {
+                        Some(InferredType::Known {
+                            class_name,
+                            type_args,
+                            ..
+                        }) if env.in_class_method && type_args.is_empty() => {
+                            InferredType::meta(class_name)
+                        }
+                        Some(other) => other,
+                        None => InferredType::Dynamic(DynamicReason::Unknown),
+                    },
                     _ => {
                         // First check environment for local variables or parameters
                         if let Some(ty) = env.get_local(name) {

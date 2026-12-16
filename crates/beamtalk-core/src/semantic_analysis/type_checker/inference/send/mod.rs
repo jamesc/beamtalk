@@ -66,7 +66,15 @@ impl TypeChecker {
         let outer_defer = std::mem::take(&mut self.defer_block_widening);
         let ty = self.infer_expr(receiver, hierarchy, env, in_abstract_method);
         self.defer_block_widening = outer_defer;
-        ty
+        // A bare `self` in a class method is `Meta` as a value, but a send to
+        // it resolves against the class-side methods of the instance type
+        // (`Self::is_class_method_self_or_super`), as before.
+        match ty {
+            InferredType::Meta { class_name, .. } if env.in_class_method && receiver.is_self() => {
+                InferredType::known(class_name)
+            }
+            ty => ty,
+        }
     }
 
     /// Infer argument types via the generic block-context path (class-side

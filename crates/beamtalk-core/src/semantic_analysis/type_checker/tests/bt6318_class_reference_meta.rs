@@ -61,3 +61,47 @@ fn every_class_reference_in_the_corpus_infers_meta() {
             .join("\n")
     );
 }
+
+fn type_messages(source: &str) -> Vec<String> {
+    let module = super::common::parse_ok(source);
+    crate::semantic_analysis::analyse(&module)
+        .result
+        .diagnostics
+        .into_iter()
+        .filter(|d| {
+            matches!(
+                d.category,
+                Some(crate::source_analysis::DiagnosticCategory::Type)
+            )
+        })
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+/// A bare `self` in a class method is the class object, so it is a `Class`
+/// wherever one is declared: a return, a union return, a typed local and an
+/// argument (BT-6318 review: the Class shortcut used to accept the instance).
+#[test]
+fn class_method_self_is_a_class() {
+    let msgs = type_messages(
+        "Object subclass: Foo\n  \
+           class current -> Class => self\n  \
+           class maybe: flag :: Boolean -> Class | Nil => flag ifTrue: [self] ifFalse: [nil]\n  \
+           class held -> Class =>\n    \
+             k :: Class := self\n    \
+             k\n  \
+           class take: c :: Class => c\n  \
+           class pass => self take: self\n",
+    );
+    assert!(msgs.is_empty(), "got: {msgs:#?}");
+}
+
+/// An instance `self` in an instance method is still not a `Class`.
+#[test]
+fn instance_method_self_is_not_a_class() {
+    let msgs = type_messages(
+        "Object subclass: Foo\n  \
+           me -> Class => self\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+}
