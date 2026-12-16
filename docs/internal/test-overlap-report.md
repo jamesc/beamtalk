@@ -3,7 +3,8 @@
 Research report for BT-6068. Measured on `main` at `7412750`, 2026-12-12, on a
 4-core Linux container with OTP 28 and a debug build.
 
-The tool is in [`scripts/test-overlap/`](../../scripts/test-overlap/README.md).
+The tool was `scripts/test-overlap/` (removed in BT-6342; the last commit that
+held it is `d76e321`; checking that out and running `just test-overlap all` regenerates the numbers below, and "What was run" says how they were produced).
 Its full output for this run, with every table quoted here and a sample of 40
 named pairs, is in
 [`test-overlap-report-generated.md`](test-overlap-report-generated.md).
