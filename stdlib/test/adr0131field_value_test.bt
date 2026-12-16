@@ -13,7 +13,8 @@ TestCase subclass: Adr0131FieldValueTest
 
   answersOf: selector => (Adr0131FieldValueActor spawn) perform: selector
 
-  assertBoth: selector equal: expected => self assert: (self answersOf: selector) equals: expected
+  assertBoth: selector equal: expected =>
+    self assert: (self answersOf: selector) equals: expected
 
   testCollectSize => self assertBoth: #collectSize equal: #[2, 3]
 

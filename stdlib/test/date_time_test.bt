@@ -73,7 +73,9 @@ TestCase subclass: DateTimeTest
 
   testConversionAsstring =>
     // Date-only formats with zero time
-    self assert: (DateTime year: 2026 month: 2 day: 18) asString equals: "2026-02-18T00:00:00Z"
+    self
+      assert: (DateTime year: 2026 month: 2 day: 18) asString
+      equals: "2026-02-18T00:00:00Z"
     // Full datetime format
     self
       assert: (DateTime year: 2026 month: 2 day: 18 hour: 10 minute: 30 second: 0) asString
@@ -86,7 +88,9 @@ TestCase subclass: DateTimeTest
 
   testArithmeticAddseconds =>
     // Add one hour
-    self assert: ((DateTime year: 2026 month: 1 day: 1) addSeconds: 3600) hour equals: 1
+    self
+      assert: ((DateTime year: 2026 month: 1 day: 1) addSeconds: 3600) hour
+      equals: 1
     // Add negative seconds (subtract)
     self
       assert: ((DateTime year: 2026 month: 1 day: 1 hour: 1 minute: 0 second: 0) addSeconds: -3600
@@ -145,13 +149,17 @@ TestCase subclass: DateTimeTest
 
   testErrorHandling =>
     // Invalid date raises error
-    self should: [DateTime year: 2026 month: 13 day: 1] raise: #type_error
+    self
+      should: [DateTime year: 2026 month: 13 day: 1]
+      raise: #type_error
     // Invalid time raises error
     self
       should: [DateTime year: 2026 month: 1 day: 1 hour: 25 minute: 0 second: 0]
       raise: #type_error
     // Invalid string format raises error
-    self should: [DateTime fromString: "not-a-date"] raise: #type_error
+    self
+      should: [DateTime fromString: "not-a-date"]
+      raise: #type_error
     // Non-integer argument raises error
     @expect type
     self should: [DateTime fromTimestamp: "hello"] raise: #type_error
@@ -391,11 +399,15 @@ TestCase subclass: DateTimeTest
 
   // BT-5030: instants before year 0 raise a Beamtalk error, not function_clause.
   testOutOfRangeInstantsRaiseStructuredError =>
-    self should: [DateTime fromTimestamp: -99999999999999] raise: #type_error
+    self
+      should: [DateTime fromTimestamp: -99999999999999]
+      raise: #type_error
     self
       should: [(DateTime year: 2026 month: 1 day: 1) addSeconds: -99999999999999]
       raise: #type_error
-    self should: [(DateTime year: 2026 month: 1 day: 1) addDays: -99999999999] raise: #type_error
+    self
+      should: [(DateTime year: 2026 month: 1 day: 1) addDays: -99999999999]
+      raise: #type_error
     // The first instant of year 0 is still representable.
     self assert: (DateTime fromTimestamp: -62167219200) year equals: 0
 

@@ -83,7 +83,8 @@ TestCase subclass: JsonMappingTest
     self assert: base entries size equals: 0
     self assert: more entries size equals: 1
 
-  testJsonMappableIsProtocol => self assert: (Protocol isProtocol: #JsonMappable)
+  testJsonMappableIsProtocol =>
+    self assert: (Protocol isProtocol: #JsonMappable)
 
   testDuplicateWireKeyRaises =>
     self

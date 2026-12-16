@@ -11,9 +11,11 @@
 
 TestCase subclass: Bt4017FoldBodyBlockArgTest
 
-  testRepro => self assert: (Bt4017FoldBodyBlockArgActor spawn fold: [nil]) equals: 2
+  testRepro =>
+    self assert: (Bt4017FoldBodyBlockArgActor spawn fold: [nil]) equals: 2
 
-  testDoLast => self assert: (Bt4017FoldBodyBlockArgActor spawn doLast: [nil]) equals: 3
+  testDoLast =>
+    self assert: (Bt4017FoldBodyBlockArgActor spawn doLast: [nil]) equals: 3
 
   testDoBeforeTail =>
     self assert: (Bt4017FoldBodyBlockArgActor spawn doBeforeTail: [nil]) equals: #[6, 3]
@@ -33,7 +35,8 @@ TestCase subclass: Bt4017FoldBodyBlockArgTest
   testCollectPlainArm =>
     self assert: Bt4017FoldBodyBlockArgActor spawn collectPlainArm equals: #[5, 5]
 
-  testDoMatch => self assert: Bt4017FoldBodyBlockArgActor spawn doMatch equals: 10
+  testDoMatch =>
+    self assert: Bt4017FoldBodyBlockArgActor spawn doMatch equals: 10
 
   testSelectFieldArm =>
     self assert: Bt4017FoldBodyBlockArgActor spawn selectFieldArm equals: #[2, 2, 3]
@@ -44,9 +47,11 @@ TestCase subclass: Bt4017FoldBodyBlockArgTest
   testInjectBeforeTail =>
     self assert: (Bt4017FoldBodyBlockArgActor spawn injectBeforeTail: [nil]) equals: #[6, 3]
 
-  testSelect => self assert: (Bt4017FoldBodyBlockArgActor spawn selectRow: [nil]) equals: #[2, 3]
+  testSelect =>
+    self assert: (Bt4017FoldBodyBlockArgActor spawn selectRow: [nil]) equals: #[2, 3]
 
-  testReject => self assert: (Bt4017FoldBodyBlockArgActor spawn rejectRow: [nil]) equals: #[2, 3]
+  testReject =>
+    self assert: (Bt4017FoldBodyBlockArgActor spawn rejectRow: [nil]) equals: #[2, 3]
 
   testAnySatisfy =>
     self assert: (Bt4017FoldBodyBlockArgActor spawn anySatisfyRow: [true]) equals: #[true, true]
@@ -60,7 +65,8 @@ TestCase subclass: Bt4017FoldBodyBlockArgTest
   testDetectIfNone =>
     self assert: (Bt4017FoldBodyBlockArgActor spawn detectIfNone: [nil]) equals: #[0, 3]
 
-  testCount => self assert: (Bt4017FoldBodyBlockArgActor spawn countRow: [true]) equals: #[2, 3]
+  testCount =>
+    self assert: (Bt4017FoldBodyBlockArgActor spawn countRow: [true]) equals: #[2, 3]
 
   testTakeWhile =>
     self assert: (Bt4017FoldBodyBlockArgActor spawn takeWhileRow: [nil]) equals: #[2, true]
@@ -68,8 +74,11 @@ TestCase subclass: Bt4017FoldBodyBlockArgTest
   testDropWhile =>
     self assert: (Bt4017FoldBodyBlockArgActor spawn dropWhileRow: [nil]) equals: #[2, true]
 
-  testPartition => self assert: (Bt4017FoldBodyBlockArgActor spawn partitionRow: [nil]) equals: 3
+  testPartition =>
+    self assert: (Bt4017FoldBodyBlockArgActor spawn partitionRow: [nil]) equals: 3
 
-  testGroupBy => self assert: (Bt4017FoldBodyBlockArgActor spawn groupByRow: [nil]) equals: 3
+  testGroupBy =>
+    self assert: (Bt4017FoldBodyBlockArgActor spawn groupByRow: [nil]) equals: 3
 
-  testSort => self assert: (Bt4017FoldBodyBlockArgActor spawn sortRow: [nil]) equals: #[1, true]
+  testSort =>
+    self assert: (Bt4017FoldBodyBlockArgActor spawn sortRow: [nil]) equals: #[1, true]

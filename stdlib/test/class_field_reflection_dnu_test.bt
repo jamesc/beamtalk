@@ -37,7 +37,9 @@ TestCase subclass: ClassFieldReflectionDnuTest
         GuardedDiffClassRoot fieldAt: #x put: 1
       ]
       raise: #does_not_understand
-    self should: [self dynamicClass fieldAt: #x put: 1] raise: #does_not_understand
+    self
+      should: [self dynamicClass fieldAt: #x put: 1]
+      raise: #does_not_understand
 
   testHasFieldOnAClassIsDoesNotUnderstand =>
     @expect dnu
@@ -51,7 +53,9 @@ TestCase subclass: ClassFieldReflectionDnuTest
         GuardedDiffClassRoot clearField: #x
       ]
       raise: #does_not_understand
-    self should: [self dynamicClass clearField: #x] raise: #does_not_understand
+    self
+      should: [self dynamicClass clearField: #x]
+      raise: #does_not_understand
 
   // From inside a class method: a `self` send compiles as an ordinary
   // class-side send (no class-variable lowering), in a block too, and a send
@@ -128,8 +132,12 @@ TestCase subclass: ClassFieldReflectionDnuTest
 
   testPerformWithArgumentsStillWorksOnAClass =>
     cls := self dynamicClass
-    self assert: (cls perform: #rootName withArguments: #()) equals: #root
-    self assert: (cls perform: #add:and: withArguments: #(2, 3)) equals: 5
+    self
+      assert: (cls perform: #rootName withArguments: #())
+      equals: #root
+    self
+      assert: (cls perform: #add:and: withArguments: #(2, 3))
+      equals: 5
     self
       assert: (GuardedDiffClassLeaf perform: #receiverName withArguments: #())
       equals: #GuardedDiffClassLeaf

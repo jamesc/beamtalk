@@ -11,12 +11,14 @@ Server subclass: Bt4208Server
 
   caught => [self error: "x"] on: Error do: [:e | e message]
 
-  caughtInDo => [#(1, 2) do: [:_ | self error: "x"]] on: Error do: [:e | e message]
+  caughtInDo =>
+    [#(1, 2) do: [:_ | self error: "x"]] on: Error do: [:e | e message]
 
   uncaughtInDo => #(1, 2) do: [:_ | self error: "x"]
 
   castCaught => self.last := [self error: "x"] on: Error do: [:e | e message]
 
-  handleInfo: _msg => self.last := [self error: "x"] on: Error do: [:e | e message]
+  handleInfo: _msg =>
+    self.last := [self error: "x"] on: Error do: [:e | e message]
 
   last => self.last

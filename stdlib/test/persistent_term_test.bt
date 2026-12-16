@@ -29,7 +29,9 @@ TestCase subclass: PersistentTermTest
     self
       assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: [(1 to: 5) collect: [:n | n * n]])
       equals: #(1, 4, 9, 16, 25)
-    self assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: [#(0)]) equals: #(1, 4, 9, 16, 25)
+    self
+      assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: [#(0)])
+      equals: #(1, 4, 9, 16, 25)
 
   testBlockNotRunOnHit =>
     PersistentTerm at: #ptTestHit ifAbsentPut: [1]

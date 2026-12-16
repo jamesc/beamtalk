@@ -151,7 +151,8 @@ abstract Object subclass: Behaviour
   /// Counter inheritsFrom: Actor    // => true
   /// Counter inheritsFrom: Counter  // => false
   /// ```
-  sealed inheritsFrom: aClass :: Behaviour -> Boolean => self allSuperclasses includes: aClass
+  sealed inheritsFrom: aClass :: Behaviour -> Boolean =>
+    self allSuperclasses includes: aClass
 
   /// Test whether aBehaviour is the receiver or one of its ancestors.
   ///
@@ -198,7 +199,8 @@ abstract Object subclass: Behaviour
   /// Counter canUnderstand: #class      // => true  // inherited from Object
   /// Counter canUnderstand: #bogus      // => false
   /// ```
-  sealed canUnderstand: selector :: Symbol -> Boolean => self allMethods includes: selector
+  sealed canUnderstand: selector :: Symbol -> Boolean =>
+    self allMethods includes: selector
 
   /// Test whether the selector is defined locally in this class
   /// (does not check superclasses).

@@ -202,7 +202,8 @@ TestCase subclass: MutationMatrixTest
   // made the fold consult its found flag and raise like every other receiver.
   // With no match every element is visited (counter 3); with a match the fold
   // stops there (BT-3805, testDetectMutation above).
-  testDetectMutationNoMatch => self should: [self.a detectMutation: #(1, 2, 3)] raise: #not_found
+  testDetectMutationNoMatch =>
+    self should: [self.a detectMutation: #(1, 2, 3)] raise: #not_found
 
   // BT-3028: the mutation path has no `is_list` guard — a non-List receiver is
   // folded over `beamtalk_collection:to_list/1` instead of being re-dispatched,
@@ -289,46 +290,82 @@ TestCase subclass: MutationMatrixTest
   // `MutationMatrixTally` counts the evaluations from outside the method too.
   testClassTakeWhileOuterLocalMutation =>
     tally := MutationMatrixTally spawn
-    self assert: (MutationMatrixClass takeWhileLocalMutation: #(1, 2, 30, 4) tally: tally) equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: (MutationMatrixClass takeWhileLocalMutation: #(1, 2, 30, 4) tally: tally)
+      equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass takeWhileLocalMutationResult: #(1, 2, 30, 4) tally: tally)
       equals: #(1, 2)
-    self assert: tally count equals: 6
-    self assert: (MutationMatrixClass takeWhileLocalMutation: #(1, 2) tally: tally) equals: 2
-    self assert: tally count equals: 8
+    self
+      assert: tally count
+      equals: 6
+    self
+      assert: (MutationMatrixClass takeWhileLocalMutation: #(1, 2) tally: tally)
+      equals: 2
+    self
+      assert: tally count
+      equals: 8
     self
       assert: (MutationMatrixClass takeWhileLocalMutationResult: #(1, 2) tally: tally)
       equals: #(1, 2)
-    self assert: tally count equals: 10
-    self assert: (MutationMatrixClass takeWhileLocalMutation: #(30, 1, 2) tally: tally) equals: 1
-    self assert: tally count equals: 11
+    self
+      assert: tally count
+      equals: 10
+    self
+      assert: (MutationMatrixClass takeWhileLocalMutation: #(30, 1, 2) tally: tally)
+      equals: 1
+    self
+      assert: tally count
+      equals: 11
     self
       assert: (MutationMatrixClass takeWhileLocalMutationResult: #(30, 1, 2) tally: tally)
       equals: #()
-    self assert: tally count equals: 12
+    self
+      assert: tally count
+      equals: 12
     tally stop
 
   testClassDropWhileOuterLocalMutation =>
     tally := MutationMatrixTally spawn
-    self assert: (MutationMatrixClass dropWhileLocalMutation: #(1, 2, 30, 4) tally: tally) equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: (MutationMatrixClass dropWhileLocalMutation: #(1, 2, 30, 4) tally: tally)
+      equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass dropWhileLocalMutationResult: #(1, 2, 30, 4) tally: tally)
       equals: #(30, 4)
-    self assert: tally count equals: 6
-    self assert: (MutationMatrixClass dropWhileLocalMutation: #(1, 2) tally: tally) equals: 2
-    self assert: tally count equals: 8
+    self
+      assert: tally count
+      equals: 6
+    self
+      assert: (MutationMatrixClass dropWhileLocalMutation: #(1, 2) tally: tally)
+      equals: 2
+    self
+      assert: tally count
+      equals: 8
     self
       assert: (MutationMatrixClass dropWhileLocalMutationResult: #(1, 2) tally: tally)
       equals: #()
-    self assert: tally count equals: 10
-    self assert: (MutationMatrixClass dropWhileLocalMutation: #(30, 1, 2) tally: tally) equals: 1
-    self assert: tally count equals: 11
+    self
+      assert: tally count
+      equals: 10
+    self
+      assert: (MutationMatrixClass dropWhileLocalMutation: #(30, 1, 2) tally: tally)
+      equals: 1
+    self
+      assert: tally count
+      equals: 11
     self
       assert: (MutationMatrixClass dropWhileLocalMutationResult: #(30, 1, 2) tally: tally)
       equals: #(30, 1, 2)
-    self assert: tally count equals: 12
+    self
+      assert: tally count
+      equals: 12
     tally stop
 
   testClassPartitionOuterLocalMutation =>
@@ -345,12 +382,18 @@ TestCase subclass: MutationMatrixTest
 
   testClassFlatMapOuterLocalMutation =>
     tally := MutationMatrixTally spawn
-    self assert: (MutationMatrixClass flatMapLocalMutation: #(1, 2, 3) tally: tally) equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: (MutationMatrixClass flatMapLocalMutation: #(1, 2, 3) tally: tally)
+      equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass flatMapLocalMutationResult: #(1, 2, 3) tally: tally)
       equals: #(1, 1, 2, 2, 3, 3)
-    self assert: tally count equals: 6
+    self
+      assert: tally count
+      equals: 6
     tally stop
 
   testValueTypeTakeWhileOuterLocalMutation =>
@@ -490,11 +533,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass takeWhileInIfTrue: #(1, 2, 30, 4) flag: true tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass takeWhileInIfTrue: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassTakeWhileInIfFalse =>
@@ -502,11 +549,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass takeWhileInIfFalse: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass takeWhileInIfFalse: #(1, 2, 30, 4) flag: true tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassTakeWhileInIfElse =>
@@ -514,11 +565,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass takeWhileInIfElse: #(1, 2, 30, 4) flag: true tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass takeWhileInIfElse: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 3
-    self assert: tally count equals: 6
+    self
+      assert: tally count
+      equals: 6
     tally stop
 
   testClassTakeWhileInIfNil =>
@@ -526,11 +581,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass takeWhileInIfNil: #(1, 2, 30, 4) flag: nil tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass takeWhileInIfNil: #(1, 2, 30, 4) flag: 7 tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassTakeWhileInIfNotNil =>
@@ -538,11 +597,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass takeWhileInIfNotNil: #(1, 2, 30, 4) flag: 7 tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass takeWhileInIfNotNil: #(1, 2, 30, 4) flag: nil tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassDropWhileInIfTrue =>
@@ -550,11 +613,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass dropWhileInIfTrue: #(1, 2, 30, 4) flag: true tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass dropWhileInIfTrue: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassDropWhileInIfFalse =>
@@ -562,11 +629,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass dropWhileInIfFalse: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass dropWhileInIfFalse: #(1, 2, 30, 4) flag: true tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassDropWhileInIfElse =>
@@ -574,11 +645,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass dropWhileInIfElse: #(1, 2, 30, 4) flag: true tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass dropWhileInIfElse: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 3
-    self assert: tally count equals: 6
+    self
+      assert: tally count
+      equals: 6
     tally stop
 
   testClassDropWhileInIfNil =>
@@ -586,11 +661,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass dropWhileInIfNil: #(1, 2, 30, 4) flag: nil tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass dropWhileInIfNil: #(1, 2, 30, 4) flag: 7 tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassDropWhileInIfNotNil =>
@@ -598,11 +677,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass dropWhileInIfNotNil: #(1, 2, 30, 4) flag: 7 tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass dropWhileInIfNotNil: #(1, 2, 30, 4) flag: nil tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassPartitionInIfTrue =>
@@ -610,11 +693,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass partitionInIfTrue: #(1, -2, 3) flag: true tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass partitionInIfTrue: #(1, -2, 3) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassPartitionInIfFalse =>
@@ -622,11 +709,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass partitionInIfFalse: #(1, -2, 3) flag: false tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass partitionInIfFalse: #(1, -2, 3) flag: true tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassPartitionInIfElse =>
@@ -634,11 +725,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass partitionInIfElse: #(1, -2, 3) flag: true tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass partitionInIfElse: #(1, -2, 3) flag: false tally: tally)
       equals: 3
-    self assert: tally count equals: 6
+    self
+      assert: tally count
+      equals: 6
     tally stop
 
   testClassPartitionInIfNil =>
@@ -646,9 +741,15 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass partitionInIfNil: #(1, -2, 3) flag: nil tally: tally)
       equals: 3
-    self assert: tally count equals: 3
-    self assert: (MutationMatrixClass partitionInIfNil: #(1, -2, 3) flag: 7 tally: tally) equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
+    self
+      assert: (MutationMatrixClass partitionInIfNil: #(1, -2, 3) flag: 7 tally: tally)
+      equals: 0
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassPartitionInIfNotNil =>
@@ -656,21 +757,31 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass partitionInIfNotNil: #(1, -2, 3) flag: 7 tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass partitionInIfNotNil: #(1, -2, 3) flag: nil tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassFlatMapInIfTrue =>
     tally := MutationMatrixTally spawn
-    self assert: (MutationMatrixClass flatMapInIfTrue: #(1, 2, 3) flag: true tally: tally) equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: (MutationMatrixClass flatMapInIfTrue: #(1, 2, 3) flag: true tally: tally)
+      equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass flatMapInIfTrue: #(1, 2, 3) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassFlatMapInIfFalse =>
@@ -678,21 +789,31 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass flatMapInIfFalse: #(1, 2, 3) flag: false tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass flatMapInIfFalse: #(1, 2, 3) flag: true tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   testClassFlatMapInIfElse =>
     tally := MutationMatrixTally spawn
-    self assert: (MutationMatrixClass flatMapInIfElse: #(1, 2, 3) flag: true tally: tally) equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: (MutationMatrixClass flatMapInIfElse: #(1, 2, 3) flag: true tally: tally)
+      equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass flatMapInIfElse: #(1, 2, 3) flag: false tally: tally)
       equals: 3
-    self assert: tally count equals: 6
+    self
+      assert: tally count
+      equals: 6
     tally stop
 
   testClassFlatMapInIfNil =>
@@ -705,12 +826,18 @@ TestCase subclass: MutationMatrixTest
 
   testClassFlatMapInIfNotNil =>
     tally := MutationMatrixTally spawn
-    self assert: (MutationMatrixClass flatMapInIfNotNil: #(1, 2, 3) flag: 7 tally: tally) equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: (MutationMatrixClass flatMapInIfNotNil: #(1, 2, 3) flag: 7 tally: tally)
+      equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass flatMapInIfNotNil: #(1, 2, 3) flag: nil tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   // BT-6020: an outer-local write in a list-op block inside a conditional arm
@@ -990,7 +1117,9 @@ TestCase subclass: MutationMatrixTest
         tally: tally
       )
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (MutationMatrixClass
         takeWhileInNestedIfs: #(1, 2, 30, 4)
@@ -1007,7 +1136,9 @@ TestCase subclass: MutationMatrixTest
         tally: tally
       )
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   // BT-6020: a list op two conditional arms deep.
@@ -1017,14 +1148,18 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (v takeWhileInNestedIfs: #(1, 2, 30, 4) flag: true inner: true tally: tally)
       equals: 3
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     self
       assert: (v takeWhileInNestedIfs: #(1, 2, 30, 4) flag: true inner: false tally: tally)
       equals: 0
     self
       assert: (v takeWhileInNestedIfs: #(1, 2, 30, 4) flag: false inner: true tally: tally)
       equals: 0
-    self assert: tally count equals: 3
+    self
+      assert: tally count
+      equals: 3
     tally stop
 
   // BT-6020: a list op two conditional arms deep.
@@ -1039,11 +1174,15 @@ TestCase subclass: MutationMatrixTest
       assert: (MutationMatrixClass takeWhileResultInIfTrue: #(1, 2, 30, 4) flag: true tally: tally)
       equals: #(1, 2)
     n := tally count
-    self assert: n equals: 3
+    self
+      assert: n
+      equals: 3
     self
       assert: (MutationMatrixClass takeWhileResultInIfTrue: #(1, 2, 30, 4) flag: false tally: tally)
       equals: false
-    self assert: tally count equals: n
+    self
+      assert: tally count
+      equals: n
     tally stop
 
   testClassDropWhileResultInIfTrue =>
@@ -1052,11 +1191,15 @@ TestCase subclass: MutationMatrixTest
       assert: (MutationMatrixClass dropWhileResultInIfTrue: #(1, 2, 30, 4) flag: true tally: tally)
       equals: #(30, 4)
     n := tally count
-    self assert: n equals: 3
+    self
+      assert: n
+      equals: 3
     self
       assert: (MutationMatrixClass dropWhileResultInIfTrue: #(1, 2, 30, 4) flag: false tally: tally)
       equals: false
-    self assert: tally count equals: n
+    self
+      assert: tally count
+      equals: n
     tally stop
 
   testClassFlatMapResultInIfTrue =>
@@ -1065,11 +1208,15 @@ TestCase subclass: MutationMatrixTest
       assert: (MutationMatrixClass flatMapResultInIfTrue: #(1, 2, 3) flag: true tally: tally)
       equals: #(1, 1, 2, 2, 3, 3)
     n := tally count
-    self assert: n equals: 3
+    self
+      assert: n
+      equals: 3
     self
       assert: (MutationMatrixClass flatMapResultInIfTrue: #(1, 2, 3) flag: false tally: tally)
       equals: false
-    self assert: tally count equals: n
+    self
+      assert: tally count
+      equals: n
     tally stop
 
   testClassPartitionResultInIfTrue =>
@@ -1078,11 +1225,15 @@ TestCase subclass: MutationMatrixTest
     self assert: (r at: "matching") equals: #(1, 3)
     self assert: (r at: "nonMatching") equals: #(-2)
     n := tally count
-    self assert: n equals: 3
+    self
+      assert: n
+      equals: 3
     self
       assert: (MutationMatrixClass partitionResultInIfTrue: #(1, -2, 3) flag: false tally: tally)
       equals: false
-    self assert: tally count equals: n
+    self
+      assert: tally count
+      equals: n
     tally stop
 
   testValueTakeWhileResultInIfTrue =>
@@ -1169,7 +1320,9 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass takeWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: c
+    self
+      assert: tally count
+      equals: c
     tally stop
 
   testClassTakeWhileInTryDo =>
@@ -1189,7 +1342,9 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass takeWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: c
+    self
+      assert: tally count
+      equals: c
     tally stop
 
   testClassDropWhileInOnDo =>
@@ -1209,7 +1364,9 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass dropWhileInIfTrueOnDo: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: c
+    self
+      assert: tally count
+      equals: c
     tally stop
 
   testClassDropWhileInTryDo =>
@@ -1229,7 +1386,9 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass dropWhileInIfTrueTryDo: #(1, 2, 30, 4) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: c
+    self
+      assert: tally count
+      equals: c
     tally stop
 
   testClassPartitionInOnDo =>
@@ -1249,7 +1408,9 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass partitionInIfTrueOnDo: #(1, -2, 3) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: c
+    self
+      assert: tally count
+      equals: c
     tally stop
 
   testClassPartitionInTryDo =>
@@ -1269,7 +1430,9 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass partitionInIfTrueTryDo: #(1, -2, 3) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: c
+    self
+      assert: tally count
+      equals: c
     tally stop
 
   testClassFlatMapInOnDo =>
@@ -1289,7 +1452,9 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass flatMapInIfTrueOnDo: #(1, 2, 3) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: c
+    self
+      assert: tally count
+      equals: c
     tally stop
 
   testClassFlatMapInTryDo =>
@@ -1309,7 +1474,9 @@ TestCase subclass: MutationMatrixTest
     self
       assert: (MutationMatrixClass flatMapInIfTrueTryDo: #(1, 2, 3) flag: false tally: tally)
       equals: 0
-    self assert: tally count equals: c
+    self
+      assert: tally count
+      equals: c
     tally stop
 
   testValueTakeWhileInOnDo =>

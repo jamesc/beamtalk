@@ -91,7 +91,8 @@ TestCase subclass: InspectTest
     c := Counter spawn
     self assert: c inspect kind equals: #actor
 
-  testInspectOnPrimitiveClassifiesAsValue => self assert: 42 inspect kind equals: #value
+  testInspectOnPrimitiveClassifiesAsValue =>
+    self assert: 42 inspect kind equals: #value
 
   testInspectOnCollectionClassifiesAsCollection =>
     self assert: #(1, 2, 3) inspect kind equals: #collection

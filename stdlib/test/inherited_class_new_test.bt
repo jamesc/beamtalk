@@ -14,9 +14,11 @@ TestCase subclass: InheritedClassNewTest
 
   lookUp: name :: Symbol -> Dynamic => Beamtalk classNamed: name
 
-  testBaseRunsItsOwnNew => self assert: InheritedNewBase new equals: #{#viaBase => true}
+  testBaseRunsItsOwnNew =>
+    self assert: InheritedNewBase new equals: #{#viaBase => true}
 
-  testChildInheritsNewStatic => self assert: InheritedNewChild new equals: #{#viaBase => true}
+  testChildInheritsNewStatic =>
+    self assert: InheritedNewChild new equals: #{#viaBase => true}
 
   testChildInheritsNewDynamic =>
     self assert: (self lookUp: #InheritedNewChild) new equals: #{#viaBase => true}
@@ -48,7 +50,8 @@ TestCase subclass: InheritedClassNewTest
     self assert: a class equals: InheritedNewAnnouncer
     self assert: (a when: TestEvent do: [:e | nil]) isActive equals: true
 
-  testAnnouncerStillBuildsAnnouncer => self assert: Announcer new class equals: Announcer
+  testAnnouncerStillBuildsAnnouncer =>
+    self assert: Announcer new class equals: Announcer
 
   // The singleton system bus is reached only through `current`; it must not
   // inherit Announcer's constructor and mint a private-ref lookalike.
@@ -58,7 +61,8 @@ TestCase subclass: InheritedClassNewTest
 
   // BT-4738: a class-side `self new` honours an inherited user `class new`,
   // for the class defining the factory and for subclasses inheriting it.
-  testSelfNewInFactoryRunsOwnNew => self assert: InheritedNewBase make equals: #{#viaBase => true}
+  testSelfNewInFactoryRunsOwnNew =>
+    self assert: InheritedNewBase make equals: #{#viaBase => true}
 
   testInheritedFactorySelfNewRunsInheritedNew =>
     self assert: InheritedNewChild make equals: #{#viaBase => true}

@@ -22,8 +22,12 @@ TestCase subclass: ListDynamicSendTest
     self
       assert: (#(2, 3) perform: #allSatisfy: withArguments: #([:x | x isEven]))
       equals: (#(2, 3) allSatisfy: [:x | x isEven])
-    self assert: (#(2, 4) perform: #allSatisfy: withArguments: #([:x | x isEven])) equals: true
-    self assert: (#(2, 3) perform: #allSatisfy: withArguments: #([:x | x isEven])) equals: false
+    self
+      assert: (#(2, 4) perform: #allSatisfy: withArguments: #([:x | x isEven]))
+      equals: true
+    self
+      assert: (#(2, 3) perform: #allSatisfy: withArguments: #([:x | x isEven]))
+      equals: false
 
   testAnySatisfyDynamic =>
     self
@@ -32,33 +36,47 @@ TestCase subclass: ListDynamicSendTest
     self
       assert: (#(1, 3) perform: #anySatisfy: withArguments: #([:x | x isEven]))
       equals: (#(1, 3) anySatisfy: [:x | x isEven])
-    self assert: (#(1, 2) perform: #anySatisfy: withArguments: #([:x | x isEven])) equals: true
-    self assert: (#(1, 3) perform: #anySatisfy: withArguments: #([:x | x isEven])) equals: false
+    self
+      assert: (#(1, 2) perform: #anySatisfy: withArguments: #([:x | x isEven]))
+      equals: true
+    self
+      assert: (#(1, 3) perform: #anySatisfy: withArguments: #([:x | x isEven]))
+      equals: false
 
   testCountDynamic =>
     self
       assert: (#(1, 2, 3, 4) perform: #count: withArguments: #([:x | x isEven]))
       equals: (#(1, 2, 3, 4) count: [:x | x isEven])
-    self assert: (#(1, 2, 3, 4) perform: #count: withArguments: #([:x | x isEven])) equals: 2
-    self assert: (#() perform: #count: withArguments: #([:x | x isEven])) equals: 0
+    self
+      assert: (#(1, 2, 3, 4) perform: #count: withArguments: #([:x | x isEven]))
+      equals: 2
+    self
+      assert: (#() perform: #count: withArguments: #([:x | x isEven]))
+      equals: 0
 
   testDetectDynamic =>
     self
       assert: (#(1, 2, 3, 4) perform: #detect: withArguments: #([:x | x > 2]))
       equals: (#(1, 2, 3, 4) detect: [:x | x > 2])
-    self assert: (#(1, 2, 3, 4) perform: #detect: withArguments: #([:x | x > 2])) equals: 3
+    self
+      assert: (#(1, 2, 3, 4) perform: #detect: withArguments: #([:x | x > 2]))
+      equals: 3
 
   testDropWhileDynamic =>
     self
       assert: (#(1, 2, 3, 1) perform: #dropWhile: withArguments: #([:x | x < 3]))
       equals: (#(1, 2, 3, 1) dropWhile: [:x | x < 3])
-    self assert: (#(1, 2, 3, 1) perform: #dropWhile: withArguments: #([:x | x < 3])) equals: #(3, 1)
+    self
+      assert: (#(1, 2, 3, 1) perform: #dropWhile: withArguments: #([:x | x < 3]))
+      equals: #(3, 1)
 
   testFlatMapDynamic =>
     self
       assert: (#(1, 2) perform: #flatMap: withArguments: #([:x | #(x, x)]))
       equals: (#(1, 2) flatMap: [:x | #(x, x)])
-    self assert: (#(1, 2) perform: #flatMap: withArguments: #([:x | #(x, x)])) equals: #(1, 1, 2, 2)
+    self
+      assert: (#(1, 2) perform: #flatMap: withArguments: #([:x | #(x, x)]))
+      equals: #(1, 1, 2, 2)
 
   testGroupByDynamic =>
     dynamic := #(1, 2, 3, 4, 5, 6) perform: #groupBy: withArguments: #([:x | x isEven])
@@ -79,11 +97,17 @@ TestCase subclass: ListDynamicSendTest
     self
       assert: (#(3, 1, 2) perform: #sort: withArguments: #([:a :b | a >= b]))
       equals: (#(3, 1, 2) sort: [:a :b | a >= b])
-    self assert: (#(3, 1, 2) perform: #sort: withArguments: #([:a :b | a >= b])) equals: #(3, 2, 1)
-    self assert: (#(3, 1, 2) perform: #sort: withArguments: #([:a :b | a <= b])) equals: #(1, 2, 3)
+    self
+      assert: (#(3, 1, 2) perform: #sort: withArguments: #([:a :b | a >= b]))
+      equals: #(3, 2, 1)
+    self
+      assert: (#(3, 1, 2) perform: #sort: withArguments: #([:a :b | a <= b]))
+      equals: #(1, 2, 3)
 
   testTakeWhileDynamic =>
     self
       assert: (#(1, 2, 3, 1) perform: #takeWhile: withArguments: #([:x | x < 3]))
       equals: (#(1, 2, 3, 1) takeWhile: [:x | x < 3])
-    self assert: (#(1, 2, 3, 1) perform: #takeWhile: withArguments: #([:x | x < 3])) equals: #(1, 2)
+    self
+      assert: (#(1, 2, 3, 1) perform: #takeWhile: withArguments: #([:x | x < 3]))
+      equals: #(1, 2)

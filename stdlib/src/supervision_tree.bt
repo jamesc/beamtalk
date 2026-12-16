@@ -51,7 +51,8 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree nodes   // => #(#SupervisionNode<...>, ...)
   /// ```
-  nodes -> List(SupervisionNode) => (Erlang beamtalk_process_navigation) enrich: self flatNodes
+  nodes -> List(SupervisionNode) =>
+    (Erlang beamtalk_process_navigation) enrich: self flatNodes
 
   /// The snapshot root — the first node with no parent — or `nil` for an empty
   /// snapshot.
@@ -66,7 +67,8 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree root   // => #SupervisionNode<...> | nil
   /// ```
-  root -> SupervisionNode | Nil => (Erlang beamtalk_process_navigation) rootOf: self flatNodes
+  root -> SupervisionNode | Nil =>
+    (Erlang beamtalk_process_navigation) rootOf: self flatNodes
 
   // === Enumerable (ADR 0127 §9) ===
 
@@ -129,7 +131,8 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree detect: [:node | node registeredName == #DatabasePool]
   /// ```
-  detect: aBlock :: Block(SupervisionNode, Boolean) -> SupervisionNode => self nodes detect: aBlock
+  detect: aBlock :: Block(SupervisionNode, Boolean) -> SupervisionNode =>
+    self nodes detect: aBlock
 
   /// The first node for which `aBlock` answers `true`, or the value of
   /// `noneBlock` if none match.
@@ -153,7 +156,8 @@ typed Value subclass: SupervisionTree
   /// ```beamtalk
   /// tree collect: [:node | node registeredName]
   /// ```
-  collect: aBlock :: Block(SupervisionNode, Object) -> List => self nodes collect: aBlock
+  collect: aBlock :: Block(SupervisionNode, Object) -> List =>
+    self nodes collect: aBlock
 
   /// The nodes whose `kind` equals `aKind` (e.g. `#beamtalkActor`,
   /// `#otpProcess`).

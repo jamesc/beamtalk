@@ -27,7 +27,8 @@ TestCase subclass: Adr0131LoopMatrixTest
   testClassDoToDoAfterReadPlain =>
     self assert: Adr0131LoopMatrixClass do_toDo_afterRead_plain equals: #[6, #[3, nil, 6], 0]
 
-  testClassDoDoBarePlain => self assert: Adr0131LoopMatrixClass do_do_bare_plain equals: #[6, 0, 0]
+  testClassDoDoBarePlain =>
+    self assert: Adr0131LoopMatrixClass do_do_bare_plain equals: #[6, 0, 0]
 
   testClassDoDoAssignPlain =>
     self assert: Adr0131LoopMatrixClass do_do_assign_plain equals: #[6, nil, 0]

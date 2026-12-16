@@ -122,7 +122,8 @@ abstract Object subclass: Supervisor
   /// including an `initialize` that raises and a call that waited too long
   /// behind a concurrent `supervise` of the same class (concurrent calls are
   /// served in arrival order).
-  class sealed supervise -> Result(Self, Error) => (Erlang beamtalk_supervisor) startLink: self
+  class sealed supervise -> Result(Self, Error) =>
+    (Erlang beamtalk_supervisor) startLink: self
 
   /// Start a new, anonymous instance of this supervisor with `nil` args.
   ///
@@ -463,7 +464,8 @@ abstract Object subclass: Supervisor
 
   /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped `stop/1`
   /// call. Keeps `stop` pure Beamtalk.
-  internal stopResult -> Result(Nil, Error) => (Erlang beamtalk_supervisor) stop: self
+  internal stopResult -> Result(Nil, Error) =>
+    (Erlang beamtalk_supervisor) stop: self
 
   /// Stop this supervisor and all its children, waiting up to `ms`
   /// milliseconds (or `#infinity`) for the shutdown to finish

@@ -34,7 +34,8 @@ Actor subclass: SelfSendPositionsReplActor
 
   // Conditional as a self-send argument: the conditional's own VALUE
   // (whichever branch runs) becomes the argument to `record:`.
-  conditionalArgSelfSend: flag => self record: (flag ifTrue: [self bumpCount] ifFalse: [0])
+  conditionalArgSelfSend: flag =>
+    self record: (flag ifTrue: [self bumpCount] ifFalse: [0])
 
   // Self-send as a binary-op operand inside a whileTrue: CONDITION block.
   whileTrueConditionSelfSend =>
@@ -47,4 +48,5 @@ Actor subclass: SelfSendPositionsReplActor
   // index raises before `bumpCount` ever runs, so no mutation lands — the
   // behavioural half of the evaluation-order guarantee, not just the
   // arithmetic half.
-  orderSensitiveBinaryOperandSelfSend: idx => (self.items at: idx) + (self bumpCount)
+  orderSensitiveBinaryOperandSelfSend: idx =>
+    (self.items at: idx) + (self bumpCount)

@@ -25,7 +25,8 @@
 TestCase subclass: RenameToTest
   field: renamedClass = nil
 
-  tearDown => self.renamedClass isNil ifFalse: [self.renamedClass removeFromSystem]
+  tearDown =>
+    self.renamedClass isNil ifFalse: [self.renamedClass removeFromSystem]
 
   // Dynamic-class success path: re-registers under the new name, and the
   // old name no longer resolves.
@@ -49,9 +50,11 @@ TestCase subclass: RenameToTest
 
   // Stdlib refusal (ADR 0114 § Refusal vs flushability): refused before any
   // memory mutation, unlike removeSelector:'s "flushable, not refusal" rule.
-  testRenameRefusesStdlibClass => self should: [Integer renameTo: #Whole] raise: #runtime_error
+  testRenameRefusesStdlibClass =>
+    self should: [Integer renameTo: #Whole] raise: #runtime_error
 
-  testRenameRefusesStdlibClassObject => self should: [Object renameTo: #Thing] raise: #runtime_error
+  testRenameRefusesStdlibClassObject =>
+    self should: [Object renameTo: #Thing] raise: #runtime_error
 
   // Dependency-class refusal (ADR 0114 § Refusal vs flushability): a compiled
   // .bt fixture class has its source file recorded but no project_path is

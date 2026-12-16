@@ -3500,6 +3500,12 @@ type JsonKey = String | Symbol
 type Timeout = Integer | #infinity
 type PublicTag = Symbol \ (#reserved | #internal)
 type PrintableInt = Integer & Printable
+
+// A union too long for one line may lead with its own `|`, which is how
+// `beamtalk fmt` writes it: `type Kind =` alone, then `| member` lines.
+type Kind =
+  | #does_not_understand | #arity_mismatch | #immutable_value | #runtime_error
+  | #index_out_of_bounds | #empty_collection | #empty_queue | #not_found
 ```
 
 **Transparent, not nominal.** `RestartStrategy` and `#temporary | #transient | #permanent` are the same type — a reference to the alias expands to its right-hand-side annotation everywhere type annotations are resolved: parameter types, return types, typed locals, both sides of `|`/`\`/`&`, [narrowing](#control-flow-narrowing), and `match:`/`matchExhaustive:` exhaustiveness. Two aliases with the same expansion are interchangeable, and there is no runtime tag distinguishing them — a `RestartStrategy` value *is* the atom `temporary`, exactly the value a hand-written union annotation would carry. A `type` declaration is erased entirely at compile time: no BEAM module, no runtime object, no live process.

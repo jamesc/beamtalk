@@ -29,6 +29,7 @@ Object subclass: InCallerProbe
   // rule 3), whatever class defines it: it keeps the class process.
   class run: aBlock => aBlock value
 
-  class each: items :: List do: aBlock :: Block -> List => items collect: [:x | aBlock value: x]
+  class each: items :: List do: aBlock :: Block -> List =>
+    items collect: [:x | aBlock value: x]
 
   class boom -> Integer => self error: "in-caller boom"

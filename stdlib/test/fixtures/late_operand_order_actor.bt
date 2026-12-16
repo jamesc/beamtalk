@@ -23,7 +23,8 @@ typed Actor subclass: LateOperandOrderActor
 
   listOfBoth -> List => #(self.first, self.second)
 
-  sendOfBoth: peer :: EvalOrderActor -> Object => peer pair: self.first with: self.second
+  sendOfBoth: peer :: EvalOrderActor -> Object =>
+    peer pair: self.first with: self.second
 
   selfSendOfBoth -> List => self pair: self.first with: self.second
 

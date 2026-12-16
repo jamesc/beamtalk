@@ -34,9 +34,8 @@ Actor subclass: SchemeEnv
   lookup: name => self lookup: name depth: 0
 
   lookup: name depth: depth =>
-    (depth > 1000) ifTrue: [
-      ^self error: "Environment chain exceeded maximum depth (cycle detected?)"
-    ]
+    (depth > 1000)
+      ifTrue: [^self error: "Environment chain exceeded maximum depth (cycle detected?)"]
     (self.bindings includesKey: name) ifTrue: [^self.bindings at: name]
     self.parent notNil ifTrue: [^(self.parent lookup: name depth: depth + 1)]
     self error: "Unbound variable: " ++ name

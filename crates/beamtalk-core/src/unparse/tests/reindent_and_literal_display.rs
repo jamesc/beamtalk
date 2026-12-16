@@ -74,16 +74,16 @@ fn reindent_preserves_relative_indentation() {
 #[test]
 fn reindent_rebreaks_line_too_wide_at_indent() {
     // The core re-layout property. A single-expression body that
-    // fits inline at column 0 (exactly 100 cols) must break to its own line
+    // fits inline at column 0 (79 cols, under the joined limit of 80) must break to its own line
     // once indented, because the indent steals from the width budget — a pure
     // whitespace shift could not do this.
-    let src = "compute => self firstThing + self secondThing + self thirdThing + moreStuffHereX + self fourthThing\n";
+    let src = "compute => self firstThing + self secondThing + self thirdThing + self xxxxxxxx\n";
     // At column 0 it fits and stays inline.
     assert_eq!(reindent_method_source("", src), src);
     // Indented two spaces, the same body must break to the next line.
     assert_eq!(
         reindent_method_source("  ", src),
-        "  compute =>\n    self firstThing + self secondThing + self thirdThing + moreStuffHereX + self fourthThing\n"
+        "  compute =>\n    self firstThing + self secondThing + self thirdThing + self xxxxxxxx\n"
     );
 }
 

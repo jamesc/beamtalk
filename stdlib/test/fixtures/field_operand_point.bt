@@ -19,10 +19,12 @@ Value subclass: FieldOperandPoint
     FieldOperandPoint x: self.x - other x y: self.y - other y
 
   /// Scale by an integer factor.
-  * k :: Integer -> FieldOperandPoint => FieldOperandPoint x: self.x * k y: self.y * k
+  * k :: Integer -> FieldOperandPoint =>
+    FieldOperandPoint x: self.x * k y: self.y * k
 
   /// Integer-divide each component by `k`.
-  / k :: Integer -> FieldOperandPoint => FieldOperandPoint x: (self.x div: k) y: (self.y div: k)
+  / k :: Integer -> FieldOperandPoint =>
+    FieldOperandPoint x: (self.x div: k) y: (self.y div: k)
 
   /// Manhattan magnitude, the order the comparison operators use.
   magnitude -> Integer => self.x + self.y

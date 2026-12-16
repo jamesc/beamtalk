@@ -11,7 +11,8 @@ TestCase subclass: BitstringTest
   tail => (Binary fromBytes: #(234)) match: [<<_:3, rest/bitstring>> -> rest]
 
   // 255 split as 1 bit + 7 bits: <<1:1>> and <<127:7>>.
-  oneBit => (Binary fromBytes: #(255)) match: [<<a:1/bitstring, _/bitstring>> -> a]
+  oneBit =>
+    (Binary fromBytes: #(255)) match: [<<a:1/bitstring, _/bitstring>> -> a]
 
   sevenBits => (Binary fromBytes: #(255)) match: [<<_:1, b:7/bitstring>> -> b]
 
@@ -78,7 +79,8 @@ TestCase subclass: BitstringTest
     self assert: joined class equals: Bitstring
     self assert: joined toBits equals: #(0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1)
 
-  testConcatWithANonBitstringIsATypeError => self should: [self tail concat: 42] raise: #type_error
+  testConcatWithANonBitstringIsATypeError =>
+    self should: [self tail concat: 42] raise: #type_error
 
   testAsBinaryIsAlwaysAnError =>
     result := self tail asBinary
@@ -129,28 +131,13 @@ TestCase subclass: BitstringTest
   // === Rejected byte protocol ===
   rejectedUnary =>
     #(
-      #size,
-      #toBytes,
-      #asString,
-      #asStringUnchecked,
-      #asBase64,
-      #asBase64Url,
-      #asHex,
-      #isEmpty,
+      #size, #toBytes, #asString, #asStringUnchecked, #asBase64, #asBase64Url, #asHex, #isEmpty,
       #notEmpty
     )
 
   rejectedOneArg =>
     #(
-      #do:,
-      #at:,
-      #byteAt:,
-      #includesSubstring:,
-      #indexOf:,
-      #collect:,
-      #select:,
-      #reject:,
-      #detect:,
+      #do:, #at:, #byteAt:, #includesSubstring:, #indexOf:, #collect:, #select:, #reject:, #detect:,
       #includes:
     )
 
@@ -179,9 +166,7 @@ TestCase subclass: BitstringTest
 
   testProtocolSelectorsAreUnderstood =>
     #(#bitSize, #toBits, #concat:, #asBinary, #printString, #displayString, #class, #hash)
-      do: [:sel |
-        self assert: (self tail respondsTo: sel)
-      ]
+      do: [:sel | self assert: (self tail respondsTo: sel)]
 
   // === Patterns ===
   testTypePatterns =>

@@ -76,10 +76,13 @@ TestCase subclass: ReflectionBasicTest
     self should: ["hello" fieldAt: #x put: "world"] raise: #immutable_value
 
   // BT-1324: self fieldAt:put: must thread state so subsequent reads see the update
-  testSelfFieldAtPutThreadsState => self assert: self.a mutateAndReadReflective equals: 42
+  testSelfFieldAtPutThreadsState =>
+    self assert: self.a mutateAndReadReflective equals: 42
 
-  testSelfFieldAtPutThreadsStateDirect => self assert: self.a mutateAndReadDirect equals: 99
+  testSelfFieldAtPutThreadsStateDirect =>
+    self assert: self.a mutateAndReadDirect equals: 99
 
   testSelfFieldAtPutTwoFields => self assert: self.a mutateTwoFields equals: 30
 
-  testAssignThenReflectiveRead => self assert: self.a assignAndReadReflective equals: 77
+  testAssignThenReflectiveRead =>
+    self assert: self.a assignAndReadReflective equals: 77

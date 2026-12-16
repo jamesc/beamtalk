@@ -148,13 +148,21 @@ TestCase subclass: CollectionsTest
     // BIF-lowered bodies (unlike Block's value* structural intrinsics fixed
     // by BT-2812) — a Tier 1 (pure) block reached via perform: already
     // worked correctly before this issue; pinned here as a baseline.
-    self assert: (#(1, 2, 3) perform: #collect: withArguments: #([:x | x * 2])) equals: #(2, 4, 6)
-    self assert: (#(1, 2, 3, 4) perform: #select: withArguments: #([:x | x > 2])) equals: #(3, 4)
-    self assert: (#(1, 2, 3, 4) perform: #reject: withArguments: #([:x | x > 2])) equals: #(1, 2)
+    self
+      assert: (#(1, 2, 3) perform: #collect: withArguments: #([:x | x * 2]))
+      equals: #(2, 4, 6)
+    self
+      assert: (#(1, 2, 3, 4) perform: #select: withArguments: #([:x | x > 2]))
+      equals: #(3, 4)
+    self
+      assert: (#(1, 2, 3, 4) perform: #reject: withArguments: #([:x | x > 2]))
+      equals: #(1, 2)
     self
       assert: (#(1, 2, 3) perform: #inject:into: withArguments: #(0, [:acc :x | acc + x]))
       equals: 6
-    self assert: (#(1, 2, 3) perform: #do: withArguments: #([:x | x + 1])) equals: nil
+    self
+      assert: (#(1, 2, 3) perform: #do: withArguments: #([:x | x + 1]))
+      equals: nil
 
   testPerformOnStatefulIterationBlockRaisesClearErrorInsteadOfCrashing =>
     // BT-2888: a stored (Tier 2) block mutates captured state via a threaded
@@ -259,14 +267,22 @@ TestCase subclass: CollectionsTest
   // BT-4306: order-preserving dedupe by key, Elixir's Enum.uniq_by/2.
   testWithoutDuplicatesByKeepsFirstInOrder =>
     // Identity key: same elements as `unique`, but in first-occurrence order.
-    self assert: (#(3, 1, 2, 1, 3) withoutDuplicatesBy: [:x | x]) equals: #(3, 1, 2)
+    self
+      assert: (#(3, 1, 2, 1, 3) withoutDuplicatesBy: [:x | x])
+      equals: #(3, 1, 2)
     self
       assert: (#(3, 1, 2, 1, 3) withoutDuplicatesBy: [:x | x]) sort
       equals: #(3, 1, 2, 1, 3) unique
     // The first element for each key wins.
-    self assert: (#("bb", "a", "cc", "d") withoutDuplicatesBy: [:s | s size]) equals: #("bb", "a")
-    self assert: (#() withoutDuplicatesBy: [:x | x]) equals: #()
-    self assert: (#(7) withoutDuplicatesBy: [:x | x]) equals: #(7)
+    self
+      assert: (#("bb", "a", "cc", "d") withoutDuplicatesBy: [:s | s size])
+      equals: #("bb", "a")
+    self
+      assert: (#() withoutDuplicatesBy: [:x | x])
+      equals: #()
+    self
+      assert: (#(7) withoutDuplicatesBy: [:x | x])
+      equals: #(7)
 
   testWithoutDuplicatesByIsStrict =>
     // Keys compare with =:=, like `unique`: 1 and 1.0 are distinct keys.

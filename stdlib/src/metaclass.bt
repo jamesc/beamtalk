@@ -158,7 +158,8 @@ sealed typed Class subclass: Metaclass
   /// ```beamtalk
   /// Integer class packageName   // => "stdlib"
   /// ```
-  packageName -> String | Nil => (Erlang beamtalk_package) packageNameFor: self thisClass name
+  packageName -> String | Nil =>
+    (Erlang beamtalk_package) packageNameFor: self thisClass name
 
   /// Return the Package that owns the described class.
   ///

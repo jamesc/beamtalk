@@ -30,7 +30,8 @@ TestCase subclass: Adr0131DetectHandlerTest
 
   testHandlerOtherLocal => self assertAll: #handlerOtherLocal equal: #[0, 2, 10]
 
-  testHandlerOtherLocalFound => self assertAll: #handlerOtherLocalFound equal: #[2, 2, 0]
+  testHandlerOtherLocalFound =>
+    self assertAll: #handlerOtherLocalFound equal: #[2, 2, 0]
 
   testHandlerTwoLocals => self assertAll: #handlerTwoLocals equal: #[0, 1, 2]
 

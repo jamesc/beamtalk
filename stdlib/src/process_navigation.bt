@@ -47,7 +47,8 @@ typed Value subclass: ProcessNavigation
   /// ```beamtalk
   /// ProcessNavigation default tree root
   /// ```
-  class default -> ProcessNavigation => ProcessNavigation nodes: self defaultSnapshot
+  class default -> ProcessNavigation =>
+    ProcessNavigation nodes: self defaultSnapshot
 
   /// Internal FFI seam (ADR 0101 Part 4): the default-scope snapshot. Keeps
   /// `default` pure Beamtalk.
@@ -61,7 +62,8 @@ typed Value subclass: ProcessNavigation
   /// ```beamtalk
   /// ProcessNavigation system tree size
   /// ```
-  class system -> ProcessNavigation => ProcessNavigation nodes: self systemSnapshot
+  class system -> ProcessNavigation =>
+    ProcessNavigation nodes: self systemSnapshot
 
   /// Internal FFI seam (ADR 0101 Part 4): the privileged system-scope
   /// snapshot. Keeps `system` pure Beamtalk.

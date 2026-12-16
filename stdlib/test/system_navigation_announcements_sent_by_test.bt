@@ -62,7 +62,8 @@ TestCase subclass: SystemNavigationAnnouncementsSentByTest
   testIsAnnouncementClassRejectsNonAnnouncement =>
     self deny: (self.nav isAnnouncementClass: Integer)
 
-  testIsAnnouncementClassRejectsNil => self deny: (self.nav isAnnouncementClass: nil)
+  testIsAnnouncementClassRejectsNil =>
+    self deny: (self.nav isAnnouncementClass: nil)
 
   // --- argument type guard (parity with sendersOf: / referencesTo:) ---
   //

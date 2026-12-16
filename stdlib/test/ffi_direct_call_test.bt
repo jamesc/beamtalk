@@ -24,7 +24,9 @@ TestCase subclass: FfiDirectCallTest
     self assert: (Erlang beamtalk_character to_uppercase: 97) equals: 65
 
   testBooleanResult =>
-    self assert: (Erlang beamtalk_character is_digit: 55) equals: true
+    self
+      assert: (Erlang beamtalk_character is_digit: 55)
+      equals: true
     self
       assert: (Erlang beamtalk_character is_digit: 55)
       equals: (self proxy: #is_digit args: #(55))

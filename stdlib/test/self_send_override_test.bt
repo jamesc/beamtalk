@@ -44,14 +44,16 @@ TestCase subclass: SelfSendOverrideTest
     self assert: a bar equals: "bar:base"
     a stop
 
-  testValueInheritedSelfSendReachesOverride => self assert: SsoValueSub new bar equals: "bar:sub"
+  testValueInheritedSelfSendReachesOverride =>
+    self assert: SsoValueSub new bar equals: "bar:sub"
 
   testValueBaseUnchanged => self assert: SsoValueBase new bar equals: "bar:base"
 
   testClassSideInheritedSelfSendReachesOverride =>
     self assert: SsoClassSideSub bar equals: "bar:sub"
 
-  testClassSideBaseUnchanged => self assert: SsoClassSideBase bar equals: "bar:base"
+  testClassSideBaseUnchanged =>
+    self assert: SsoClassSideBase bar equals: "bar:base"
 
   // Naming the class explicitly binds statically: no late binding.
   testClassSideExplicitClassReferenceDoesNotLateBind =>
@@ -70,14 +72,17 @@ TestCase subclass: SelfSendOverrideTest
     self assert: a bar equals: "bar:base"
     a stop
 
-  testFlattenedTraitValueReachesOverride => self assert: SsoTraitValueSub new bar equals: "bar:sub"
+  testFlattenedTraitValueReachesOverride =>
+    self assert: SsoTraitValueSub new bar equals: "bar:sub"
 
-  testFlattenedTraitValueBase => self assert: SsoTraitValueBase new bar equals: "bar:base"
+  testFlattenedTraitValueBase =>
+    self assert: SsoTraitValueBase new bar equals: "bar:base"
 
   testValueClassSideInheritedSelfSendReachesOverride =>
     self assert: SsoValueSub make equals: "make:sub"
 
-  testValueClassSideBaseUnchanged => self assert: SsoValueBase make equals: "make:base"
+  testValueClassSideBaseUnchanged =>
+    self assert: SsoValueBase make equals: "make:base"
 
   // Guarded fast path: a defining-class receiver takes the direct call, a
   // subclass receiver still takes the walk and reaches its override.

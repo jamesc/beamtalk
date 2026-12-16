@@ -7,7 +7,8 @@
 TestCase subclass: BinaryEncodingTest
 
   // ===== asBase64 (RFC 4648 §10 test vectors) =====
-  testAsBase64EmptyString => self assert: (Binary fromBytes: #()) asBase64 equals: ""
+  testAsBase64EmptyString =>
+    self assert: (Binary fromBytes: #()) asBase64 equals: ""
 
   testAsBase64F => self assert: "f" asBase64 equals: "Zg=="
 
@@ -25,7 +26,8 @@ TestCase subclass: BinaryEncodingTest
   testFromBase64RoundTrip =>
     self assert: (Binary fromBase64: "Zm9vYmFy") unwrap asStringUnchecked equals: "foobar"
 
-  testFromBase64IsOkOnValidInput => self assert: (Binary fromBase64: "aGVsbG8=") isOk
+  testFromBase64IsOkOnValidInput =>
+    self assert: (Binary fromBase64: "aGVsbG8=") isOk
 
   testFromBase64IsErrorOnMalformedInput =>
     self assert: (Binary fromBase64: "not valid base64!!") isError
@@ -74,7 +76,8 @@ TestCase subclass: BinaryEncodingTest
 
   testFromHexIsErrorOnOddLength => self assert: (Binary fromHex: "abc") isError
 
-  testFromHexIsErrorOnNonHexCharacters => self assert: (Binary fromHex: "zz") isError
+  testFromHexIsErrorOnNonHexCharacters =>
+    self assert: (Binary fromHex: "zz") isError
 
   // ===== String inherits Binary's encoding methods =====
   testStringInheritsAsBase64 => self assert: "hello" asBase64 equals: "aGVsbG8="

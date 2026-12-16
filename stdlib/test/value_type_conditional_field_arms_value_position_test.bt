@@ -176,7 +176,8 @@ TestCase subclass: ValueTypeConditionalFieldArmsValuePositionTest
 
   testReturnedValueAndWrite => self assert: self returned equals: 1
 
-  testReturnedAfterEarlyExitBlock => self assert: self returnedAfterEarlyExit equals: 7
+  testReturnedAfterEarlyExitBlock =>
+    self assert: self returnedAfterEarlyExit equals: 7
 
   testEarlyExitInsideAnArm =>
     self.n := 9

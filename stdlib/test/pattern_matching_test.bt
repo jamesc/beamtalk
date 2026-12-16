@@ -7,7 +7,9 @@
 TestCase subclass: PatternMatchingTest
 
   testPatternMatchingWithGuards =>
-    self assert: (42 match: [_ -> "matched"]) equals: "matched"
+    self
+      assert: (42 match: [_ -> "matched"])
+      equals: "matched"
     // Match integer literal — first arm
     self
       assert: (1 match: [
@@ -62,7 +64,9 @@ TestCase subclass: PatternMatchingTest
       )
       equals: "greeting"
     // Variable captures the matched value
-    self assert: (42 match: [x -> x + 1]) equals: 43
+    self
+      assert: (42 match: [x -> x + 1])
+      equals: 43
     // Match with guard — positive
     self
       assert: (10 match: [

@@ -66,21 +66,29 @@ sealed ClosureSelfSendSuperBase subclass: ClosureSelfSendSuperMatrixSealed
     blk := [:x | super - x]
     self.items collect: blk
 
-  nestedSuperUnaryChanging => self.items collect: [:x | #(1) collect: [:y | super bump]]
+  nestedSuperUnaryChanging =>
+    self.items collect: [:x | #(1) collect: [:y | super bump]]
 
-  nestedSuperUnaryReadOnly => self.items collect: [:x | #(1) collect: [:y | super peek]]
+  nestedSuperUnaryReadOnly =>
+    self.items collect: [:x | #(1) collect: [:y | super peek]]
 
-  nestedSuperKeywordChanging => self.items collect: [:x | #(1) collect: [:y | super bump: x]]
+  nestedSuperKeywordChanging =>
+    self.items collect: [:x | #(1) collect: [:y | super bump: x]]
 
-  nestedSuperKeywordReadOnly => self.items collect: [:x | #(1) collect: [:y | super peek: x]]
+  nestedSuperKeywordReadOnly =>
+    self.items collect: [:x | #(1) collect: [:y | super peek: x]]
 
-  nestedSuperBinaryChanging => self.items collect: [:x | #(1) collect: [:y | super + x]]
+  nestedSuperBinaryChanging =>
+    self.items collect: [:x | #(1) collect: [:y | super + x]]
 
-  nestedSuperBinaryReadOnly => self.items collect: [:x | #(1) collect: [:y | super - x]]
+  nestedSuperBinaryReadOnly =>
+    self.items collect: [:x | #(1) collect: [:y | super - x]]
 
-  branchSuperUnaryChanging => self.items collect: [:x | x > 0 ifTrue: [super bump] ifFalse: [0]]
+  branchSuperUnaryChanging =>
+    self.items collect: [:x | x > 0 ifTrue: [super bump] ifFalse: [0]]
 
-  branchSuperUnaryReadOnly => self.items collect: [:x | x > 0 ifTrue: [super peek] ifFalse: [0]]
+  branchSuperUnaryReadOnly =>
+    self.items collect: [:x | x > 0 ifTrue: [super peek] ifFalse: [0]]
 
   branchSuperKeywordChanging =>
     self.items collect: [:x | x > 0 ifTrue: [super bump: x] ifFalse: [0]]
@@ -88,9 +96,11 @@ sealed ClosureSelfSendSuperBase subclass: ClosureSelfSendSuperMatrixSealed
   branchSuperKeywordReadOnly =>
     self.items collect: [:x | x > 0 ifTrue: [super peek: x] ifFalse: [0]]
 
-  branchSuperBinaryChanging => self.items collect: [:x | x > 0 ifTrue: [super + x] ifFalse: [0]]
+  branchSuperBinaryChanging =>
+    self.items collect: [:x | x > 0 ifTrue: [super + x] ifFalse: [0]]
 
-  branchSuperBinaryReadOnly => self.items collect: [:x | x > 0 ifTrue: [super - x] ifFalse: [0]]
+  branchSuperBinaryReadOnly =>
+    self.items collect: [:x | x > 0 ifTrue: [super - x] ifFalse: [0]]
 
   inlineDoSuper =>
     self.items do: [:x | super bump: x]
@@ -100,4 +110,5 @@ sealed ClosureSelfSendSuperBase subclass: ClosureSelfSendSuperMatrixSealed
     self.items isEmpty ifFalse: [super bump: 5]
     self.total
 
-  caughtSuperInClosure => self each: [:x | [super bump] on: Error do: [:e | e kind]]
+  caughtSuperInClosure =>
+    self each: [:x | [super bump] on: Error do: [:e | e kind]]

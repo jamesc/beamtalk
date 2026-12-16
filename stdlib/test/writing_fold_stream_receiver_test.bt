@@ -126,6 +126,8 @@ TestCase subclass: WritingFoldStreamReceiverTest
     self assert: e selector equals: #select:
 
   // A Collection is still folded in place.
-  testListCollectStillFolds => self assert: (self writingCollect: #(1, 2, 3)) equals: #(1, 2, 3)
+  testListCollectStillFolds =>
+    self assert: (self writingCollect: #(1, 2, 3)) equals: #(1, 2, 3)
 
-  testListDetectStillFolds => self assert: (self writingDetect: #(1, 2, 3, 4)) equals: 3
+  testListDetectStillFolds =>
+    self assert: (self writingDetect: #(1, 2, 3, 4)) equals: 3

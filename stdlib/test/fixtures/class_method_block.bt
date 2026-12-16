@@ -24,7 +24,8 @@ Object subclass: ClassMethodBlock
     items
 
   // inject:into: block calling class method
-  class sumAll: items => items inject: 0 into: [:acc :item | self add: acc to: item]
+  class sumAll: items =>
+    items inject: 0 into: [:acc :item | self add: acc to: item]
 
   // Multiple statements in block: self-send not last
   class doubleAndSort: items =>

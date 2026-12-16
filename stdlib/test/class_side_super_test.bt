@@ -11,12 +11,14 @@
 
 TestCase subclass: ClassSideSuperTest
 
-  testActorClassMethodSuper => self assert: Bt4001ClassSuperActorChild run equals: 101
+  testActorClassMethodSuper =>
+    self assert: Bt4001ClassSuperActorChild run equals: 101
 
   testActorClassMethodSuperInClosure =>
     self assert: Bt4001ClassSuperActorChild runAll equals: #(101, 102)
 
-  testObjectClassMethodSuper => self assert: Bt4001ClassSuperObjectChild run equals: 101
+  testObjectClassMethodSuper =>
+    self assert: Bt4001ClassSuperObjectChild run equals: 101
 
   testObjectClassMethodSuperInClosure =>
     self assert: Bt4001ClassSuperObjectChild runAll equals: #(101, 102)
@@ -27,7 +29,8 @@ TestCase subclass: ClassSideSuperTest
   testInheritedClassMethodSuperInClosure =>
     self assert: Bt4001ClassSuperObjectGrandchild runAll equals: #(101, 102)
 
-  testSealedDirectCalledClassMethodSuper => self assert: Bt4001ClassSuperSealed run equals: 101
+  testSealedDirectCalledClassMethodSuper =>
+    self assert: Bt4001ClassSuperSealed run equals: 101
 
   testValueClassSideSuperNew =>
     v := Bt4001ClassSuperValue make

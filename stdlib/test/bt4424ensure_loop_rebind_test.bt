@@ -10,17 +10,20 @@
 
 TestCase subclass: Bt4424EnsureLoopRebindTest
 
-  testValueMethodCleanupWrites => self assert: Bt4424EnsureLoopValue new cleanupWrites equals: 306
+  testValueMethodCleanupWrites =>
+    self assert: Bt4424EnsureLoopValue new cleanupWrites equals: 306
 
   testValueMethodProtectedAndCleanupWrite =>
     self assert: Bt4424EnsureLoopValue new protectedAndCleanupWrite equals: 722
 
-  testClassMethodCleanupWrites => self assert: Bt4424EnsureLoopValue cleanupWrites equals: 306
+  testClassMethodCleanupWrites =>
+    self assert: Bt4424EnsureLoopValue cleanupWrites equals: 306
 
   testClassMethodProtectedAndCleanupWrite =>
     self assert: Bt4424EnsureLoopValue protectedAndCleanupWrite equals: 722
 
-  testActorMethodCleanupWrites => self assert: Bt4424EnsureLoopActor spawn cleanupWrites equals: 306
+  testActorMethodCleanupWrites =>
+    self assert: Bt4424EnsureLoopActor spawn cleanupWrites equals: 306
 
   testActorMethodProtectedAndCleanupWrite =>
     self assert: Bt4424EnsureLoopActor spawn protectedAndCleanupWrite equals: 722

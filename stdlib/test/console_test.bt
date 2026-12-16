@@ -14,13 +14,17 @@
 
 TestCase subclass: ConsoleTest
 
-  testPrintLineReturnsNil => self assert: (Console printLine: "console_test: printLine") equals: nil
+  testPrintLineReturnsNil =>
+    self assert: (Console printLine: "console_test: printLine") equals: nil
 
-  testPrintReturnsNil => self assert: (Console print: "console_test: print\n") equals: nil
+  testPrintReturnsNil =>
+    self assert: (Console print: "console_test: print\n") equals: nil
 
-  testErrorLineReturnsNil => self assert: (Console errorLine: "console_test: errorLine") equals: nil
+  testErrorLineReturnsNil =>
+    self assert: (Console errorLine: "console_test: errorLine") equals: nil
 
-  testErrorReturnsNil => self assert: (Console error: "console_test: error\n") equals: nil
+  testErrorReturnsNil =>
+    self assert: (Console error: "console_test: error\n") equals: nil
 
   testFlushReturnsNil => self assert: Console flush equals: nil
 
@@ -28,10 +32,12 @@ TestCase subclass: ConsoleTest
     // Integers render via displayString (no quotes / no #() wrapping).
     self assert: (Console printLine: 42) equals: nil
 
-  testPrintLineRendersBoolean => self assert: (Console printLine: true) equals: nil
+  testPrintLineRendersBoolean =>
+    self assert: (Console printLine: true) equals: nil
 
   testPrintLineRendersNil => self assert: (Console printLine: nil) equals: nil
 
-  testPrintLineRendersList => self assert: (Console printLine: #(1, 2, 3)) equals: nil
+  testPrintLineRendersList =>
+    self assert: (Console printLine: #(1, 2, 3)) equals: nil
 
   testPrintLineRendersFloat => self assert: (Console printLine: 3.5) equals: nil

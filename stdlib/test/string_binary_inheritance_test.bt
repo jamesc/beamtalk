@@ -21,11 +21,14 @@ TestCase subclass: StringBinaryInheritanceTest
     self assert: "hello" size equals: 5
     self assert: "café" size equals: 4
 
-  testCollectOperatesOnGraphemes => self assert: ("hi" collect: [:ch | ch uppercase]) equals: "HI"
+  testCollectOperatesOnGraphemes =>
+    self assert: ("hi" collect: [:ch | ch uppercase]) equals: "HI"
 
-  testSelectOperatesOnGraphemes => self assert: ("hello" select: [:ch | ch /= "l"]) equals: "heo"
+  testSelectOperatesOnGraphemes =>
+    self assert: ("hello" select: [:ch | ch /= "l"]) equals: "heo"
 
-  testRejectOperatesOnGraphemes => self assert: ("hello" reject: [:ch | ch =:= "l"]) equals: "heo"
+  testRejectOperatesOnGraphemes =>
+    self assert: ("hello" reject: [:ch | ch =:= "l"]) equals: "heo"
 
   // ═══════════════════════════════════════════════════════════════════
   // Byte-level methods inherited from Binary

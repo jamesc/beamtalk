@@ -16,7 +16,8 @@ TestCase subclass: PrintableProtocolTest
     self assert: (methods includes: #asString)
     self assert: (methods includes: #printString)
 
-  testAllProtocolsIncludesPrintable => self assert: (Protocol allProtocols includes: #Printable)
+  testAllProtocolsIncludesPrintable =>
+    self assert: (Protocol allProtocols includes: #Printable)
 
   // --- Conforming classes (have both asString and printString) ---
   testIntegerConforms => self assert: (Integer conformsTo: #Printable)
@@ -51,21 +52,25 @@ TestCase subclass: PrintableProtocolTest
 
   testReferenceConforms => self assert: (Reference conformsTo: #Printable)
 
-  testCompiledMethodConforms => self assert: (CompiledMethod conformsTo: #Printable)
+  testCompiledMethodConforms =>
+    self assert: (CompiledMethod conformsTo: #Printable)
 
   testCollectionConforms => self assert: (Collection conformsTo: #Printable)
 
   // --- Conformance via protocols method ---
-  testIntegerProtocolsIncludesPrintable => self assert: (Integer protocols includes: #Printable)
+  testIntegerProtocolsIncludesPrintable =>
+    self assert: (Integer protocols includes: #Printable)
 
-  testStringProtocolsIncludesPrintable => self assert: (String protocols includes: #Printable)
+  testStringProtocolsIncludesPrintable =>
+    self assert: (String protocols includes: #Printable)
 
   // --- Classes with stdlib-defined asString (Boolean / UndefinedObject, BT-4716) ---
   testTrueConforms => self assert: (True conformsTo: #Printable)
 
   testFalseConforms => self assert: (False conformsTo: #Printable)
 
-  testUndefinedObjectConforms => self assert: (UndefinedObject conformsTo: #Printable)
+  testUndefinedObjectConforms =>
+    self assert: (UndefinedObject conformsTo: #Printable)
 
   // --- Boolean (BT-4716: defines asString; printString inherited from Object) ---
   testBooleanConforms => self assert: (Boolean conformsTo: #Printable)

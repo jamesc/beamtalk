@@ -55,15 +55,18 @@ TestCase subclass: StringSymbolComparisonTest
   performGe: a with: x => a perform: #'>=' withArguments: #(x)
 
   /// Right operands that are not a `String`.
-  notStrings => #[nil, 5, 1.5, $a, #sym, #(1, 2), true, (Widget new) withSize: 1]
+  notStrings =>
+    #[nil, 5, 1.5, $a, #sym, #(1, 2), true, (Widget new) withSize: 1]
 
   /// Right operands that are not a `Symbol` (`nil`, `true` and `false` are
   /// atoms at run time, but not Symbols).
-  notSymbols => #[nil, true, false, 5, "str", $a, #(1, 2), (Widget new) withSize: 1]
+  notSymbols =>
+    #[nil, true, false, 5, "str", $a, #(1, 2), (Widget new) withSize: 1]
 
   errorOf: aBlock => aBlock on: Exception do: [:e | e]
 
-  outcomeOf: aBlock => [aBlock value] on: Exception do: [:e | #[e kind, e selector]]
+  outcomeOf: aBlock =>
+    [aBlock value] on: Exception do: [:e | #[e kind, e selector]]
 
   /// `aBlock` raises a `type_error` for the operator `op` on a receiver of
   /// class `name`.

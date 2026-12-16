@@ -341,7 +341,8 @@ TestCase subclass: ActorSelfSendPositionMatrixTest
   // `do:` loop body) — not gated. Per-iteration, `count` is read BEFORE
   // `bumpCount` runs (evaluation order), then reassigned to
   // read-value + bumpCount's return: 0+1=1, then 1+2=3, then 3+4=7.
-  testDoLoopFieldAssignRhsSelfSend => self assert: self.c doLoopFieldAssignRhsSelfSend equals: 7
+  testDoLoopFieldAssignRhsSelfSend =>
+    self assert: self.c doLoopFieldAssignRhsSelfSend equals: 7
 
   // ADR 0118 phase 2b (BT-3418): loop-body local-assignment RHS —
   // `generate_local_var_assignment_in_loop` now threads a nested self-send

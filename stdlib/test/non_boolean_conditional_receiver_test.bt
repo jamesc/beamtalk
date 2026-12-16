@@ -56,13 +56,8 @@ TestCase subclass: NonBooleanConditionalReceiverTest
 
   fieldSelectors =>
     #(
-      #fieldIfTrue:,
-      #fieldIfFalse:,
-      #fieldIfTrueIfFalse:,
-      #fieldTailIfTrue:,
-      #fieldDoIfTrue:,
-      #loopReturnIfTrue:,
-      #returnIfTrue:
+      #fieldIfTrue:, #fieldIfFalse:, #fieldIfTrueIfFalse:, #fieldTailIfTrue:, #fieldDoIfTrue:,
+      #loopReturnIfTrue:, #returnIfTrue:
     )
 
   vtFieldSelectors =>
@@ -78,7 +73,8 @@ TestCase subclass: NonBooleanConditionalReceiverTest
     self fieldSelectors do: [:sel | aBlock value: #[actor, sel]]
     self vtFieldSelectors do: [:sel | aBlock value: #[self, sel]]
 
-  run: cell with: receiver => (cell at: 1) perform: (cell at: 2) withArguments: #(receiver)
+  run: cell with: receiver =>
+    (cell at: 1) perform: (cell at: 2) withArguments: #(receiver)
 
   // Asserts `target sel: receiver` answers `expected`; the selector is in the
   // compared arrays so a failure names the cell.

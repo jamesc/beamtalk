@@ -88,9 +88,8 @@ Object subclass: Adr0131KeyedDoClass
 
   class nested =>
     t := 0
-    #{#x => 10} keysAndValuesDo: [:k2 :v2 |
-      #{#a => 1, #b => 2} keysAndValuesDo: [:k :v | t := t + v + v2]
-    ]
+    #{#x => 10}
+      keysAndValuesDo: [:k2 :v2 | #{#a => 1, #b => 2} keysAndValuesDo: [:k :v | t := t + v + v2]]
     t
 
   class inArmInDo: c =>

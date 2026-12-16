@@ -192,7 +192,8 @@ sealed typed Object subclass: SystemNavigation
   /// ```beamtalk
   /// SystemNavigation usersOf: #Comparable   // => #(DateTime, Money, ...)
   /// ```
-  class usersOf: aProtocolName :: Symbol -> List(Behaviour) => Protocol usersOf: aProtocolName
+  class usersOf: aProtocolName :: Symbol -> List(Behaviour) =>
+    Protocol usersOf: aProtocolName
 
   /// Validate that `aClass` is a class/metaclass object and return its name
   /// Symbol, raising a typed error otherwise. `aSelector` names the calling
@@ -297,9 +298,8 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation implementorsOf: #nonExistent // => #()
   /// ```
   class implementorsOf: aSelector :: Symbol -> List(Behaviour) =>
-    (aSelector isKindOf: Symbol) ifFalse: [
-      self error: "SystemNavigation implementorsOf: requires a Symbol argument"
-    ]
+    (aSelector isKindOf: Symbol)
+      ifFalse: [self error: "SystemNavigation implementorsOf: requires a Symbol argument"]
     self indexedImplementorsFrom: (XrefIndex implementorsOf: aSelector)
 
   /// Map indexed implementor rows (`#{#owner, #class_side}`) to the class
@@ -409,9 +409,8 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation sendersOf: #neverCalledXyzzy  // => #()
   /// ```
   class sendersOf: aSelector :: Symbol -> List(Dictionary) =>
-    (aSelector isKindOf: Symbol) ifFalse: [
-      self error: "SystemNavigation sendersOf: requires a Symbol argument"
-    ]
+    (aSelector isKindOf: Symbol)
+      ifFalse: [self error: "SystemNavigation sendersOf: requires a Symbol argument"]
     // Plain index rows in ETS bag order; a row whose owner class was removed
     // since the read is dropped by the mapper (BT-4111).
     self indexedSiteRecordsFrom: (XrefIndex sendersOf: aSelector) into: List new
@@ -715,17 +714,15 @@ sealed typed Object subclass: SystemNavigation
     // Behaviour, so `Integer isKindOf: Behaviour` is false at runtime.
     // `respondsTo:` is the reliable test that admits Class and Metaclass
     // (and any other Behaviour subclass) while rejecting ordinary values.
-    (aClass respondsTo: #subclasses) ifFalse: [
-      self error: "SystemNavigation referencesTo: requires a class/metaclass object."
-    ]
+    (aClass respondsTo: #subclasses)
+      ifFalse: [self error: "SystemNavigation referencesTo: requires a class/metaclass object."]
     // Resolve the class name once, up front, rather than on every method.
     // Defensive runtime guard: a registry-shaped value that responds to
     // `subclasses` but not `name` (no known case today — every real
     // `Behaviour` answers `name`) is rejected with the same error path rather
     // than crashing on the downstream `aClass name` send.
-    (aClass respondsTo: #name) ifFalse: [
-      self error: "SystemNavigation referencesTo: requires a class/metaclass object."
-    ]
+    (aClass respondsTo: #name)
+      ifFalse: [self error: "SystemNavigation referencesTo: requires a class/metaclass object."]
     // `name` is a Symbol for both Class and Metaclass. The xref index is keyed
     // by the class-name atom, so the Symbol drives the index read directly.
     targetSymbol := aClass name
@@ -1011,9 +1008,8 @@ sealed typed Object subclass: SystemNavigation
         aScope methods
           inject: result
           into: [:acc :methodSel |
-            mine := (rows select: [:r | (r at: #method) == methodSel]) sort: [:x :y |
-              (x at: #line) <= (y at: #line)
-            ]
+            mine := (rows select: [:r | (r at: #method) == methodSel])
+              sort: [:x :y | (x at: #line) <= (y at: #line)]
             mine
               inject: acc
               into: [:inner :row |
@@ -1065,9 +1061,8 @@ sealed typed Object subclass: SystemNavigation
   ///   // => #()
   /// ```
   class methodsMatching: aRegex :: Regex -> List(Dictionary) =>
-    (aRegex isKindOf: Regex) ifFalse: [
-      self error: "SystemNavigation methodsMatching: requires a Regex argument"
-    ]
+    (aRegex isKindOf: Regex)
+      ifFalse: [self error: "SystemNavigation methodsMatching: requires a Regex argument"]
     self
       liveClassesIn: self allClasses
       inject: List new
@@ -1148,9 +1143,8 @@ sealed typed Object subclass: SystemNavigation
   ///   // => #()
   /// ```
   class selectorsMatching: aPattern :: String -> List(Symbol) =>
-    (aPattern isKindOf: String) ifFalse: [
-      self error: "SystemNavigation selectorsMatching: requires a String argument"
-    ]
+    (aPattern isKindOf: String)
+      ifFalse: [self error: "SystemNavigation selectorsMatching: requires a String argument"]
     aPattern isEmpty ifTrue: [
       self error: "SystemNavigation selectorsMatching: requires a non-empty pattern (empty would match every selector)"
     ]

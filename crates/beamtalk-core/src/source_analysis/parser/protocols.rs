@@ -78,6 +78,11 @@ impl Parser {
         }
         self.advance(); // consume `=`
 
+        // A union may lead with its own `|`, which is how a union too long for
+        // one line is written: `type Kind =` alone, then `| #a` lines
+        // (BT-6375). The bar is not part of the type.
+        self.match_token(&TokenKind::Pipe);
+
         let annotation = self.parse_type_annotation();
         let span = start.merge(annotation.span());
 

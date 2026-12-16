@@ -53,7 +53,8 @@ TestCase subclass: Adr0131LookupLoopTest
 
   testIfPresentInDo => self assertAll: #ifPresentInDo equal: 40
 
-  testIfPresentIfAbsentInDo => self assertAll: #ifPresentIfAbsentInDo equal: #[10, 2]
+  testIfPresentIfAbsentInDo =>
+    self assertAll: #ifPresentIfAbsentInDo equal: #[10, 2]
 
   testTwoLocalsInDo => self assertAll: #twoLocalsInDo equal: #[2, 4]
 

@@ -180,9 +180,15 @@ TestCase subclass: ServerDeferredReplyTest
   // === invalid_defer ===
   testDeferReplyFromAnotherProcessRaises =>
     server := DeferredReplyServer spawn
-    self should: [server deferReply] raise: #invalid_defer
-    self should: [server perform: #deferReply] raise: #invalid_defer
-    self should: [server perform: #deferReply withArguments: #()] raise: #invalid_defer
+    self
+      should: [server deferReply]
+      raise: #invalid_defer
+    self
+      should: [server perform: #deferReply]
+      raise: #invalid_defer
+    self
+      should: [server perform: #deferReply withArguments: #()]
+      raise: #invalid_defer
     self
       should: [server perform: #deferReply withArguments: #() timeout: 1000]
       raise: #invalid_defer

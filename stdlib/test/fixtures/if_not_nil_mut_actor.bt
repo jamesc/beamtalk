@@ -11,9 +11,8 @@ Actor subclass: IfNotNilMutActor
 
   // Exact issue pattern: receiver reads state, block mutates state
   update: id =>
-    (self.running at: id ifAbsent: [nil]) ifNotNil: [:entry |
-      self.running := self.running at: id put: (entry + 1)
-    ]
+    (self.running at: id ifAbsent: [nil])
+      ifNotNil: [:entry | self.running := self.running at: id put: (entry + 1)]
     self.running
 
   // 0-arg ifNotNil: block with state mutation

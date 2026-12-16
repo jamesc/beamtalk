@@ -62,7 +62,7 @@ fn a_collection_that_fits_stays_on_one_line_and_one_more_column_wraps_it() {
 }
 
 #[test]
-fn a_wrapped_collection_has_one_element_per_line_and_the_closer_alone() {
+fn a_wrapped_collection_of_atoms_fills_its_lines_and_the_closer_is_alone() {
     let src = method(
         "    wide := #(#alphaaaaaaaaaaaaa, #betaaaaaaaaaaaaaaa, #gammaaaaaaaaaaaaaa, #deltaaaaaaaaaaaaaa, #epsilonnnnnnnnnnnn, #zetaaaaaaaaaaaaaaaa)",
     );
@@ -72,12 +72,8 @@ fn a_wrapped_collection_has_one_element_per_line_and_the_closer_alone() {
 
   run: x =>
     wide := #(
-      #alphaaaaaaaaaaaaa,
-      #betaaaaaaaaaaaaaaa,
-      #gammaaaaaaaaaaaaaa,
-      #deltaaaaaaaaaaaaaa,
-      #epsilonnnnnnnnnnnn,
-      #zetaaaaaaaaaaaaaaaa
+      #alphaaaaaaaaaaaaa, #betaaaaaaaaaaaaaaa, #gammaaaaaaaaaaaaaa, #deltaaaaaaaaaaaaaa,
+      #epsilonnnnnnnnnnnn, #zetaaaaaaaaaaaaaaaa
     )
 "
     );
@@ -221,7 +217,10 @@ fn a_collection_argument_wraps_inside_its_send() {
     );
     let out = next(&src);
     assert!(out.lines().all(|l| l.len() <= 100), "{out}");
-    assert!(out.contains("      #alphaaaaaaaaaaaaa,\n"), "{out}");
+    assert!(
+        out.contains("(\n      #alphaaaaaaaaaaaaa, #betaaaaaaaaaaaaaaa,"),
+        "{out}"
+    );
 }
 
 #[test]

@@ -14,7 +14,8 @@ TestCase subclass: RetryPolicyTest
     [(AtomicCounter named: #retryPolicyBUnitTestCounter) delete] on: Error do: [:e | nil]
     self withCounter: (AtomicCounter new: #retryPolicyBUnitTestCounter)
 
-  tearDown => self.counter isNil ifFalse: [[self.counter delete] on: Error do: [:e | nil]]
+  tearDown =>
+    self.counter isNil ifFalse: [[self.counter delete] on: Error do: [:e | nil]]
 
   // ===== Construction & Defaults =====
   testDefaultConstruction =>

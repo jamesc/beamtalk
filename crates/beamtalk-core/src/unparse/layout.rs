@@ -86,6 +86,22 @@ impl std::error::Error for LineLengthError {}
 
 thread_local! {
     static CURRENT: Cell<LineLength> = Cell::new(LineLength::default());
+    /// Columns the unparse's column 0 stands in from the real line start: the
+    /// indent a method is re-laid for (`reindent_method_source`), 0 otherwise.
+    static BASE_INDENT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Runs `f` for a document that will be indented by `indent` columns, so
+/// limits measured from column 0 allow for them.
+pub(crate) fn with_base_indent<T>(indent: usize, f: impl FnOnce() -> T) -> T {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BASE_INDENT.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(BASE_INDENT.with(|c| c.replace(indent)));
+    f()
 }
 
 /// The line length in force on this thread: the innermost [`with_line_length`]
@@ -111,6 +127,13 @@ pub fn with_line_length<T>(length: LineLength, f: impl FnOnce() -> T) -> T {
 /// The columns a line may fill, as the pretty-printer takes them.
 pub(crate) fn line_width() -> isize {
     isize::try_from(current_line_length().get()).unwrap_or(isize::MAX)
+}
+
+/// The widest a `header => body` line may be to share one line with a body
+/// that is not atomic (BT-6375 rule 8): four fifths of the line length, 80
+/// columns at the default 100.
+pub(crate) fn joined_body_limit() -> usize {
+    (current_line_length().get() * 4 / 5).saturating_sub(BASE_INDENT.with(Cell::get))
 }
 
 /// `doc` rendered at [`line_width`].
@@ -186,14 +209,15 @@ mod tests {
     }
 
     #[test]
-    fn at_100_only_the_longer_body_breaks() {
+    fn at_100_a_body_over_80_columns_leaves_its_header_and_the_longer_one_breaks() {
         let out = format_source_at(SOURCE, len(100)).expect("formats");
         assert_eq!(out, format_source(SOURCE).expect("default"));
         assert_eq!(
             out,
             concat!(
                 "Object subclass: Greeter\n\n",
-                "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n\n",
+                "  short =>\n",
+                "    self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n\n",
                 "  long =>\n",
                 "    self\n",
                 "      say: \"hello\"\n",
@@ -207,14 +231,15 @@ mod tests {
     }
 
     #[test]
-    fn at_120_both_stay_on_one_line() {
+    fn at_120_the_joined_limit_is_96_and_the_longer_body_leaves_its_header() {
         let out = format_source_at(SOURCE, len(120)).expect("formats");
         assert_eq!(
             out,
             concat!(
                 "Object subclass: Greeter\n\n",
                 "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n\n",
-                "  long => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"done\" andMore: \"extra\"\n",
+                "  long =>\n",
+                "    self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"done\" andMore: \"extra\"\n",
             )
         );
     }

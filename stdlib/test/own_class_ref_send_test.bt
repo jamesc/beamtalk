@@ -23,4 +23,5 @@ TestCase subclass: OwnClassRefSendTest
     self assert: OwnClassRefSendHost runBinaryIn equals: #(1, 2)
     self assert: OwnClassRefSendActor runBinaryIn equals: #(101, 102)
 
-  testMixedShapesNestedAsArguments => self assert: OwnClassRefSendHost runNested equals: 7
+  testMixedShapesNestedAsArguments =>
+    self assert: OwnClassRefSendHost runNested equals: 7

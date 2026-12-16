@@ -183,7 +183,8 @@ sealed typed Value subclass: Node native: beamtalk_node
   /// ```beamtalk
   /// Node current processes isOk                  // => true
   /// ```
-  processes -> Result(SupervisionTree, Error) => (ProcessNavigation on: self) map: [:nav | nav tree]
+  processes -> Result(SupervisionTree, Error) =>
+    (ProcessNavigation on: self) map: [:nav | nav tree]
 
   /// Supervisors visible on this node: the running application's root
   /// supervisor (if any) plus those attached to a workspace with

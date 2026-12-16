@@ -8,25 +8,29 @@ TestCase subclass: EtsTest
 
   setUp => self withTable: (Ets new: #etsTest type: #set)
 
-  tearDown => self.table isNil ifFalse: [[self.table delete] on: Error do: [:e | nil]]
+  tearDown =>
+    self.table isNil ifFalse: [[self.table delete] on: Error do: [:e | nil]]
 
   testInsertAndLookup =>
     self.table at: "key" put: "value"
     self assert: (self.table at: "key") equals: "value"
 
-  testLookupMissingKeyReturnsNil => self assert: (self.table at: "missing") equals: nil
+  testLookupMissingKeyReturnsNil =>
+    self assert: (self.table at: "missing") equals: nil
 
   testLookupIfAbsentWhenPresent =>
     self.table at: "key" put: 42
     self assert: (self.table at: "key" ifAbsent: [0]) equals: 42
 
-  testLookupIfAbsentWhenMissing => self assert: (self.table at: "missing" ifAbsent: [99]) equals: 99
+  testLookupIfAbsentWhenMissing =>
+    self assert: (self.table at: "missing" ifAbsent: [99]) equals: 99
 
   testIncludesKeyWhenPresent =>
     self.table at: "key" put: "val"
     self assert: (self.table includesKey: "key")
 
-  testIncludesKeyWhenAbsent => self deny: (self.table includesKey: "no_such_key")
+  testIncludesKeyWhenAbsent =>
+    self deny: (self.table includesKey: "no_such_key")
 
   testRemoveKey =>
     self.table at: "key" put: "val"
@@ -162,9 +166,8 @@ TestCase subclass: EtsTest
     ordered delete
 
   testConcurrentIncrementIsAtomic =>
-    blocks := (1 to: 20) asList collect: [:i |
-      [1 to: 50 do: [:j | (Ets named: #etsTest) at: "n" increment: 1]]
-    ]
+    blocks := (1 to: 20) asList
+      collect: [:i | [1 to: 50 do: [:j | (Ets named: #etsTest) at: "n" increment: 1]]]
     Parallel all: blocks
     self assert: (self.table at: "n") equals: 1000
 
@@ -347,7 +350,9 @@ TestCase subclass: EtsTest
     self
       assert: (self.table at: "k" ifPresent: [:v | #present] ifAbsent: [#absent])
       equals: #present
-    self assert: (self.table at: "k") equals: nil
+    self
+      assert: (self.table at: "k")
+      equals: nil
 
   testDoWithKeyMatchesKeysAndValuesDo =>
     self.table at: "a" put: 1

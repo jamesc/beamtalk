@@ -70,7 +70,8 @@ TestCase subclass: ActorLocalMutationsTest
     self assert: (r at: #log) equals: 5
     self assert: self.a getLog equals: 5
 
-  testBlockLocalVarInDoBody => self assert: (self.a doubleAndSum: #(1, 2, 3)) equals: 12
+  testBlockLocalVarInDoBody =>
+    self assert: (self.a doubleAndSum: #(1, 2, 3)) equals: 12
 
   // BT-1276: select:/reject: with local mutation should use tuple-acc and return correct results.
   testSelectWithLocalMutation =>

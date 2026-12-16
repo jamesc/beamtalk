@@ -211,7 +211,8 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// ```beamtalk
   /// cache at: "counter" put: 1
   /// ```
-  at: key :: K put: value :: V -> Nil => (Erlang beamtalk_ets) insert: self key: key value: value
+  at: key :: K put: value :: V -> Nil =>
+    (Erlang beamtalk_ets) insert: self key: key value: value
 
   /// Look up a key; if absent, evaluate the block and return its result.
   ///

@@ -26,7 +26,8 @@ Actor subclass: Bt3982EvalblockActor
 
   arrayElement => #([:y | self.count := y] value: 5, self.count)
 
-  keywordArguments => self pair: ([:y | self.count := y] value: 5) with: self.count
+  keywordArguments =>
+    self pair: ([:y | self.count := y] value: 5) with: self.count
 
   keywordArgument => self take: ([:y | self.count := y] value: 5)
 
@@ -34,7 +35,8 @@ Actor subclass: Bt3982EvalblockActor
 
   twoArguments => {[:y :z | self.count := y + z] value: 2 value: 3, self.count}
 
-  threeArguments => {[:a :b :c | self.count := a + b + c] value: 1 value: 2 value: 2, self.count}
+  threeArguments =>
+    {[:a :b :c | self.count := a + b + c] value: 1 value: 2 value: 2, self.count}
 
   statementThenRead =>
     [:y | self.count := y] value: 5
@@ -48,7 +50,8 @@ Actor subclass: Bt3982EvalblockActor
 
   lastExpression => [:y | self.count := y] value: 5
 
-  argumentWritesField => {[:y | self.m := y] value: (self.count := 5), self.count, self.m}
+  argumentWritesField =>
+    {[:y | self.m := y] value: (self.count := 5), self.count, self.m}
 
   argumentsInOrder =>
     {
@@ -222,9 +225,11 @@ Actor subclass: Bt3982EvalblockActor
     flag := true
     flag ifTrue: [{[:y | self.count := y] value: 5, self.count}] ifFalse: [0]
 
-  collectTuple => #(5) collect: [:z | {[:y | self.count := y] value: z, self.count}]
+  collectTuple =>
+    #(5) collect: [:z | {[:y | self.count := y] value: z, self.count}]
 
-  protectedTuple => [{[:y | self.count := y] value: 5, self.count}] on: Error do: [:e | 0]
+  protectedTuple =>
+    [{[:y | self.count := y] value: 5, self.count}] on: Error do: [:e | 0]
 
   protectedLastField => [[:y | self.count := y] value: 5] on: Error do: [:e | 0]
 
@@ -334,7 +339,8 @@ Actor subclass: Bt3982EvalblockActor
     ]
     {t, self.m}
 
-  selfSendInCollect => #(1, 2) collect: [:i | ([:z | self peek: z] value: i) + 1]
+  selfSendInCollect =>
+    #(1, 2) collect: [:i | ([:z | self peek: z] value: i) + 1]
 
   nestedArgumentFieldWrite =>
     {

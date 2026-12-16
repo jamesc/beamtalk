@@ -36,9 +36,11 @@ TestCase subclass: CountedLoopNonNumberStartTest
     self assert: writing message equals: pure message
 
   // --- to:do: ---
-  testPureToDoNilStartRaises => self should: [self pureToDo: nil] raise: #does_not_understand
+  testPureToDoNilStartRaises =>
+    self should: [self pureToDo: nil] raise: #does_not_understand
 
-  testWritingToDoNilStartRaises => self should: [self writingToDo: nil] raise: #does_not_understand
+  testWritingToDoNilStartRaises =>
+    self should: [self writingToDo: nil] raise: #does_not_understand
 
   testWritingToDoSymbolStartRaises =>
     self should: [self writingToDo: #foo] raise: #does_not_understand
@@ -70,10 +72,12 @@ TestCase subclass: CountedLoopNonNumberStartTest
     e := self errorOf: [self writingToDo: nil limit: nil]
     self assert: e kind equals: #does_not_understand
 
-  testWritingToDoIntegerStartStillRuns => self assert: (self writingToDo: 1) equals: 6
+  testWritingToDoIntegerStartStillRuns =>
+    self assert: (self writingToDo: 1) equals: 6
 
   // --- to:by:do: ---
-  testPureToByDoNilStartRaises => self should: [self pureToByDo: nil] raise: #does_not_understand
+  testPureToByDoNilStartRaises =>
+    self should: [self pureToByDo: nil] raise: #does_not_understand
 
   testWritingToByDoNilStartRaises =>
     self should: [self writingToByDo: nil] raise: #does_not_understand
@@ -97,7 +101,8 @@ TestCase subclass: CountedLoopNonNumberStartTest
     e := self errorOf: [self writingToByDo: nil]
     self assert: e selector equals: #to:by:do:
 
-  testWritingToByDoIntegerStartStillRuns => self assert: (self writingToByDo: 1) equals: 6
+  testWritingToByDoIntegerStartStillRuns =>
+    self assert: (self writingToByDo: 1) equals: 6
 
   // --- Float start: only Integer defines to:do: / to:by:do: ---
   testToDoFloatStartPathsAgree =>

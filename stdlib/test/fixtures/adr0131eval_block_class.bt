@@ -500,9 +500,8 @@ Object subclass: Adr0131EvalBlockClass
 
   class argThreeDeepHandler =>
     t := 0
-    #(1, 2) do: [:z |
-      [Error signal: "x"] on: Error do: [:e | 4 > 3 ifTrue: [[:v | t := t + v] value: 1]]
-    ]
+    #(1, 2)
+      do: [:z | [Error signal: "x"] on: Error do: [:e | 4 > 3 ifTrue: [[:v | t := t + v] value: 1]]]
     t
 
   class argParamShadows =>

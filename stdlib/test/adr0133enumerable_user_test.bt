@@ -50,7 +50,8 @@ TestCase subclass: Adr0133EnumerableUserTest
     ] ensure: [table delete]
 
   // --- `do:` forwarding to the inner List ---
-  testForwardingDoWrite => self assert: (Adr0133EnumerableUser doWrite: self forwarding) equals: 6
+  testForwardingDoWrite =>
+    self assert: (Adr0133EnumerableUser doWrite: self forwarding) equals: 6
 
   testForwardingInjectWrite =>
     self
@@ -89,7 +90,8 @@ TestCase subclass: Adr0133EnumerableUserTest
     self assert: (Adr0133EnumerableUser anySatisfyPure: self forwarding)
 
   // --- `do:` by hand (a `whileTrue:` over an index) ---
-  testHandWalkDoWrite => self assert: (Adr0133EnumerableUser doWrite: self handWalk) equals: 6
+  testHandWalkDoWrite =>
+    self assert: (Adr0133EnumerableUser doWrite: self handWalk) equals: 6
 
   testHandWalkInjectWrite =>
     self should: [Adr0133EnumerableUser injectWrite: self handWalk] raise: #stateful_block_dispatch
@@ -101,7 +103,9 @@ TestCase subclass: Adr0133EnumerableUserTest
     self should: [Adr0133EnumerableUser selectWrite: self handWalk] raise: #stateful_block_dispatch
 
   testHandWalkDetectWrite =>
-    self should: [Adr0133EnumerableUser detectWrite: self handWalk] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser detectWrite: self handWalk]
+      raise: #stateful_block_dispatch
     self
       should: [Adr0133EnumerableUser detectNoneWrite: self handWalk]
       raise: #stateful_block_dispatch

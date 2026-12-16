@@ -15,10 +15,12 @@ TestCase subclass: FutureAutoAwaitTest
   tearDown => self.a isNil ifFalse: [self.a stop]
 
   // Equality: actor method result used in == comparison
-  testEqualityWithActorMethod => self assert: (self.a getValue == 0) equals: true
+  testEqualityWithActorMethod =>
+    self assert: (self.a getValue == 0) equals: true
 
   // Arithmetic: actor method result used in + operation
-  testArithmeticAddWithActorMethod => self assert: (self.a getValue + 1) equals: 1
+  testArithmeticAddWithActorMethod =>
+    self assert: (self.a getValue + 1) equals: 1
 
   // Comparison: actor method result used in > comparison
   testGreaterThanWithActorMethod =>
@@ -26,7 +28,8 @@ TestCase subclass: FutureAutoAwaitTest
     self assert: (self.a getValue > 0) equals: true
 
   // Comparison: actor method result used in < comparison
-  testLessThanWithActorMethod => self assert: (self.a getValue < 10) equals: true
+  testLessThanWithActorMethod =>
+    self assert: (self.a getValue < 10) equals: true
 
   // Arithmetic: actor method result used in * operation
   testArithmeticAfterIncrement =>

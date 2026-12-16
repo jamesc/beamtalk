@@ -6,7 +6,8 @@
 TestCase subclass: StringUrlEncodingTest
 
   // ===== urlEncoded =====
-  testUrlEncodedEncodesSpace => self assert: "hello world" urlEncoded equals: "hello%20world"
+  testUrlEncodedEncodesSpace =>
+    self assert: "hello world" urlEncoded equals: "hello%20world"
 
   testUrlEncodedEncodesReservedCharacters =>
     self assert: "a/b+c" urlEncoded equals: "a%2Fb%2Bc"

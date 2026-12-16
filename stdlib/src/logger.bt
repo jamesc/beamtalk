@@ -136,7 +136,8 @@ sealed typed Object subclass: Logger
   /// ```beamtalk
   /// Logger logLevel
   /// ```
-  class logLevel -> LogLevel | #all | #none => (Erlang beamtalk_logging_config) logLevel
+  class logLevel -> LogLevel | #all | #none =>
+    (Erlang beamtalk_logging_config) logLevel
 
   /// Set the OTP primary log level. Accepts every value `logLevel` can return
   /// (including `#all`/`#none`), so `Logger logLevel: Logger logLevel` is a no-op.
@@ -163,7 +164,8 @@ sealed typed Object subclass: Logger
   /// Logger logFormat: #json
   /// Logger logFormat: #text
   /// ```
-  class logFormat: format :: LogFormat -> Nil => (Erlang beamtalk_logging_config) logFormat: format
+  class logFormat: format :: LogFormat -> Nil =>
+    (Erlang beamtalk_logging_config) logFormat: format
 
   /// Return the list of available debug target symbols.
   ///
@@ -171,7 +173,8 @@ sealed typed Object subclass: Logger
   /// ```beamtalk
   /// Logger debugTargets
   /// ```
-  class debugTargets -> List(Symbol) => (Erlang beamtalk_logging_config) debugTargets
+  class debugTargets -> List(Symbol) =>
+    (Erlang beamtalk_logging_config) debugTargets
 
   /// Enable debug logging for a subsystem, class, or actor instance.
   ///
@@ -184,7 +187,8 @@ sealed typed Object subclass: Logger
   /// Logger enableDebug: Counter
   /// Logger enableDebug: myCounter
   /// ```
-  class enableDebug: target :: Object -> Nil => (Erlang beamtalk_logging_config) enableDebug: target
+  class enableDebug: target :: Object -> Nil =>
+    (Erlang beamtalk_logging_config) enableDebug: target
 
   /// Disable debug logging for a subsystem, class, or actor instance.
   ///
@@ -206,7 +210,8 @@ sealed typed Object subclass: Logger
   /// ```beamtalk
   /// Logger activeDebugTargets
   /// ```
-  class activeDebugTargets -> List(Symbol) => (Erlang beamtalk_logging_config) activeDebugTargets
+  class activeDebugTargets -> List(Symbol) =>
+    (Erlang beamtalk_logging_config) activeDebugTargets
 
   /// Disable all debug targets.
   ///
@@ -214,7 +219,8 @@ sealed typed Object subclass: Logger
   /// ```beamtalk
   /// Logger disableAllDebug
   /// ```
-  class disableAllDebug -> Nil => (Erlang beamtalk_logging_config) disableAllDebug
+  class disableAllDebug -> Nil =>
+    (Erlang beamtalk_logging_config) disableAllDebug
 
   /// Return a formatted description of the current logger state.
   ///

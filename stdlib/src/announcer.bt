@@ -158,7 +158,8 @@ typed Object subclass: Announcer
   /// announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
   /// announcer subscriptions size   // => 1
   /// ```
-  subscriptions -> List(SubscriptionNode) => (Erlang beamtalk_announcements) subscriptionNodes: self
+  subscriptions -> List(SubscriptionNode) =>
+    (Erlang beamtalk_announcements) subscriptionNodes: self
 
   /// A read-only snapshot of the subscriptions to exactly `aClass` on this
   /// announcer, as `SubscriptionNode` records (ADR 0093 §7). Matches exactly
@@ -183,4 +184,5 @@ typed Object subclass: Announcer
   /// announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
   /// announcer subscriptionCount   // => 1
   /// ```
-  subscriptionCount -> Integer => (Erlang beamtalk_announcements) subscriptionCountOn: self
+  subscriptionCount -> Integer =>
+    (Erlang beamtalk_announcements) subscriptionCountOn: self

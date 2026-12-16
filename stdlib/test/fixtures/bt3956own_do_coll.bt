@@ -18,7 +18,8 @@ Value subclass: Bt3956OwnDoColl
 
   collect: aBlock => #(1, 2, 3) collect: [:x | aBlock value: x]
 
-  inject: acc into: aBlock => #(1, 2, 3) inject: acc into: [:a :x | aBlock value: a value: x]
+  inject: acc into: aBlock =>
+    #(1, 2, 3) inject: acc into: [:a :x | aBlock value: a value: x]
 
   selfDo =>
     total := 0

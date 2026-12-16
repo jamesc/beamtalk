@@ -14,7 +14,8 @@ Value subclass: CollectionProbe
 
   // The accumulating process is CollectionProbe's class process; the iteration
   // block then hops on to CollectionDriver's.
-  class asListOf: aList :: List -> List => (ClassDrivenCollection of: aList) asList
+  class asListOf: aList :: List -> List =>
+    (ClassDrivenCollection of: aList) asList
 
   class sumOf: aList :: List -> Number => (ClassDrivenCollection of: aList) sum
 

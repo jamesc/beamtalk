@@ -10,7 +10,8 @@
 
 TestCase subclass: JsonRepresentableProtocolTest
 
-  testJsonRepresentableIsRegistered => self assert: (Protocol isProtocol: #JsonRepresentable)
+  testJsonRepresentableIsRegistered =>
+    self assert: (Protocol isProtocol: #JsonRepresentable)
 
   testRequiredMethods =>
     methods := Protocol requiredMethods: #JsonRepresentable
@@ -27,4 +28,5 @@ TestCase subclass: JsonRepresentableProtocolTest
     self assert: (JsonUser protocols includes: #JsonRepresentable)
 
   // --- Non-conforming class (no asJson) ---
-  testValuePointDoesNotConform => self deny: (ValuePoint conformsTo: #JsonRepresentable)
+  testValuePointDoesNotConform =>
+    self deny: (ValuePoint conformsTo: #JsonRepresentable)

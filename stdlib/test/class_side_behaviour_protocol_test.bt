@@ -107,13 +107,17 @@ TestCase subclass: ClassSideBehaviourProtocolTest
   // class method running in the class process, and from a block of it run
   // while the class waits on another class.
   testActorClassMethodSelfDocInClassProcess =>
-    self assert: Bt4252ClassProtocolActorChild selfDoc equals: Bt4252ClassProtocolActorChild doc
+    self
+      assert: Bt4252ClassProtocolActorChild selfDoc
+      equals: Bt4252ClassProtocolActorChild doc
     self
       assert: Bt4252ClassProtocolActorChild selfDoc
       equals: "The actor child of the BT-4252 class-protocol fixtures."
 
   testObjectClassMethodSelfDocInClassProcess =>
-    self assert: Bt4252ClassProtocolObjectChild selfDoc equals: Bt4252ClassProtocolObjectChild doc
+    self
+      assert: Bt4252ClassProtocolObjectChild selfDoc
+      equals: Bt4252ClassProtocolObjectChild doc
     self
       assert: Bt4252ClassProtocolObjectChild selfDoc
       equals: "The object child of the BT-4252 class-protocol fixtures."

@@ -77,9 +77,15 @@ TestCase subclass: BlocksTest
     // perform:withArguments: (bypassing the call-site interception) used to
     // resolve to the wrong internal intrinsic name and raise a confusing
     // does_not_understand. Pure (Tier 1) blocks now get a real fix.
-    self assert: ([42] perform: #value withArguments: #()) equals: 42
-    self assert: ([:x | x + 1] perform: #value: withArguments: #(3)) equals: 4
-    self assert: ([:x :y | x + y] perform: #value:value: withArguments: #(3, 4)) equals: 7
+    self
+      assert: ([42] perform: #value withArguments: #())
+      equals: 42
+    self
+      assert: ([:x | x + 1] perform: #value: withArguments: #(3))
+      equals: 4
+    self
+      assert: ([:x :y | x + y] perform: #value:value: withArguments: #(3, 4))
+      equals: 7
     self
       assert: ([:x :y :z | x + y + z] perform: #value:value:value: withArguments: #(1, 2, 3))
       equals: 6
@@ -155,7 +161,9 @@ TestCase subclass: BlocksTest
     self
       assert: ([1 / 0] perform: #on:do: withArguments: #(Error, [:e | "caught"]))
       equals: "caught"
-    self assert: ([42] perform: #on:do: withArguments: #(Error, [:e | "unused"])) equals: 42
+    self
+      assert: ([42] perform: #on:do: withArguments: #(Error, [:e | "unused"]))
+      equals: 42
     self
       assert: ([1 / 0] perform: #on:do: withArguments: #(Error, ["zero-arg handler"]))
       equals: "zero-arg handler"

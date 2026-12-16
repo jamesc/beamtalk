@@ -27,9 +27,11 @@ TestCase subclass: Adr0131SatisfyTest
 
   testClassInOnDoAny => self assert: (Adr0131SatisfyClass inOnDoAny) equals: 3
 
-  testClassInEnsureAny => self assert: (Adr0131SatisfyClass inEnsureAny) equals: 3
+  testClassInEnsureAny =>
+    self assert: (Adr0131SatisfyClass inEnsureAny) equals: 3
 
-  testClassInHandlerAny => self assert: (Adr0131SatisfyClass inHandlerAny) equals: 3
+  testClassInHandlerAny =>
+    self assert: (Adr0131SatisfyClass inHandlerAny) equals: 3
 
   testClassInArmInDoAny =>
     self assert: (Adr0131SatisfyClass inArmInDoAny: true) equals: 6
@@ -39,7 +41,8 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: (Adr0131SatisfyClass returnInArmAny: true) equals: false
     self assert: (Adr0131SatisfyClass returnInArmAny: false) equals: 0
 
-  testClassAssignedAny => self assert: (Adr0131SatisfyClass assignedAny) equals: #[false, 3]
+  testClassAssignedAny =>
+    self assert: (Adr0131SatisfyClass assignedAny) equals: #[false, 3]
 
   testClassTopAll => self assert: (Adr0131SatisfyClass topAll) equals: 3
 
@@ -61,9 +64,11 @@ TestCase subclass: Adr0131SatisfyTest
 
   testClassInOnDoAll => self assert: (Adr0131SatisfyClass inOnDoAll) equals: 3
 
-  testClassInEnsureAll => self assert: (Adr0131SatisfyClass inEnsureAll) equals: 3
+  testClassInEnsureAll =>
+    self assert: (Adr0131SatisfyClass inEnsureAll) equals: 3
 
-  testClassInHandlerAll => self assert: (Adr0131SatisfyClass inHandlerAll) equals: 3
+  testClassInHandlerAll =>
+    self assert: (Adr0131SatisfyClass inHandlerAll) equals: 3
 
   testClassInArmInDoAll =>
     self assert: (Adr0131SatisfyClass inArmInDoAll: true) equals: 6
@@ -73,7 +78,8 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: (Adr0131SatisfyClass returnInArmAll: true) equals: true
     self assert: (Adr0131SatisfyClass returnInArmAll: false) equals: 0
 
-  testClassAssignedAll => self assert: (Adr0131SatisfyClass assignedAll) equals: #[true, 3]
+  testClassAssignedAll =>
+    self assert: (Adr0131SatisfyClass assignedAll) equals: #[true, 3]
 
   testClassTopAnyHit => self assert: (Adr0131SatisfyClass topAnyHit) equals: 1
 
@@ -87,17 +93,23 @@ TestCase subclass: Adr0131SatisfyTest
 
   testClassInDoAnyHit => self assert: (Adr0131SatisfyClass inDoAnyHit) equals: 2
 
-  testClassInToDoAnyHit => self assert: (Adr0131SatisfyClass inToDoAnyHit) equals: 2
+  testClassInToDoAnyHit =>
+    self assert: (Adr0131SatisfyClass inToDoAnyHit) equals: 2
 
-  testClassInTimesAnyHit => self assert: (Adr0131SatisfyClass inTimesAnyHit) equals: 2
+  testClassInTimesAnyHit =>
+    self assert: (Adr0131SatisfyClass inTimesAnyHit) equals: 2
 
-  testClassInWhileAnyHit => self assert: (Adr0131SatisfyClass inWhileAnyHit) equals: 2
+  testClassInWhileAnyHit =>
+    self assert: (Adr0131SatisfyClass inWhileAnyHit) equals: 2
 
-  testClassInOnDoAnyHit => self assert: (Adr0131SatisfyClass inOnDoAnyHit) equals: 1
+  testClassInOnDoAnyHit =>
+    self assert: (Adr0131SatisfyClass inOnDoAnyHit) equals: 1
 
-  testClassInEnsureAnyHit => self assert: (Adr0131SatisfyClass inEnsureAnyHit) equals: 1
+  testClassInEnsureAnyHit =>
+    self assert: (Adr0131SatisfyClass inEnsureAnyHit) equals: 1
 
-  testClassInHandlerAnyHit => self assert: (Adr0131SatisfyClass inHandlerAnyHit) equals: 1
+  testClassInHandlerAnyHit =>
+    self assert: (Adr0131SatisfyClass inHandlerAnyHit) equals: 1
 
   testClassInArmInDoAnyHit =>
     self assert: (Adr0131SatisfyClass inArmInDoAnyHit: true) equals: 2
@@ -107,7 +119,8 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: (Adr0131SatisfyClass returnInArmAnyHit: true) equals: true
     self assert: (Adr0131SatisfyClass returnInArmAnyHit: false) equals: 0
 
-  testClassAssignedAnyHit => self assert: (Adr0131SatisfyClass assignedAnyHit) equals: #[true, 1]
+  testClassAssignedAnyHit =>
+    self assert: (Adr0131SatisfyClass assignedAnyHit) equals: #[true, 1]
 
   testClassTopAllMiss => self assert: (Adr0131SatisfyClass topAllMiss) equals: 1
 
@@ -119,19 +132,26 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: (Adr0131SatisfyClass inArmElseAllMiss: true) equals: 100
     self assert: (Adr0131SatisfyClass inArmElseAllMiss: false) equals: 1
 
-  testClassInDoAllMiss => self assert: (Adr0131SatisfyClass inDoAllMiss) equals: 2
+  testClassInDoAllMiss =>
+    self assert: (Adr0131SatisfyClass inDoAllMiss) equals: 2
 
-  testClassInToDoAllMiss => self assert: (Adr0131SatisfyClass inToDoAllMiss) equals: 2
+  testClassInToDoAllMiss =>
+    self assert: (Adr0131SatisfyClass inToDoAllMiss) equals: 2
 
-  testClassInTimesAllMiss => self assert: (Adr0131SatisfyClass inTimesAllMiss) equals: 2
+  testClassInTimesAllMiss =>
+    self assert: (Adr0131SatisfyClass inTimesAllMiss) equals: 2
 
-  testClassInWhileAllMiss => self assert: (Adr0131SatisfyClass inWhileAllMiss) equals: 2
+  testClassInWhileAllMiss =>
+    self assert: (Adr0131SatisfyClass inWhileAllMiss) equals: 2
 
-  testClassInOnDoAllMiss => self assert: (Adr0131SatisfyClass inOnDoAllMiss) equals: 1
+  testClassInOnDoAllMiss =>
+    self assert: (Adr0131SatisfyClass inOnDoAllMiss) equals: 1
 
-  testClassInEnsureAllMiss => self assert: (Adr0131SatisfyClass inEnsureAllMiss) equals: 1
+  testClassInEnsureAllMiss =>
+    self assert: (Adr0131SatisfyClass inEnsureAllMiss) equals: 1
 
-  testClassInHandlerAllMiss => self assert: (Adr0131SatisfyClass inHandlerAllMiss) equals: 1
+  testClassInHandlerAllMiss =>
+    self assert: (Adr0131SatisfyClass inHandlerAllMiss) equals: 1
 
   testClassInArmInDoAllMiss =>
     self assert: (Adr0131SatisfyClass inArmInDoAllMiss: true) equals: 2
@@ -141,7 +161,8 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: (Adr0131SatisfyClass returnInArmAllMiss: true) equals: false
     self assert: (Adr0131SatisfyClass returnInArmAllMiss: false) equals: 0
 
-  testClassAssignedAllMiss => self assert: (Adr0131SatisfyClass assignedAllMiss) equals: #[false, 1]
+  testClassAssignedAllMiss =>
+    self assert: (Adr0131SatisfyClass assignedAllMiss) equals: #[false, 1]
 
   testValueTopAny => self assert: ((Adr0131SatisfyValue new) topAny) equals: 3
 
@@ -155,17 +176,23 @@ TestCase subclass: Adr0131SatisfyTest
 
   testValueInDoAny => self assert: ((Adr0131SatisfyValue new) inDoAny) equals: 6
 
-  testValueInToDoAny => self assert: ((Adr0131SatisfyValue new) inToDoAny) equals: 6
+  testValueInToDoAny =>
+    self assert: ((Adr0131SatisfyValue new) inToDoAny) equals: 6
 
-  testValueInTimesAny => self assert: ((Adr0131SatisfyValue new) inTimesAny) equals: 6
+  testValueInTimesAny =>
+    self assert: ((Adr0131SatisfyValue new) inTimesAny) equals: 6
 
-  testValueInWhileAny => self assert: ((Adr0131SatisfyValue new) inWhileAny) equals: 6
+  testValueInWhileAny =>
+    self assert: ((Adr0131SatisfyValue new) inWhileAny) equals: 6
 
-  testValueInOnDoAny => self assert: ((Adr0131SatisfyValue new) inOnDoAny) equals: 3
+  testValueInOnDoAny =>
+    self assert: ((Adr0131SatisfyValue new) inOnDoAny) equals: 3
 
-  testValueInEnsureAny => self assert: ((Adr0131SatisfyValue new) inEnsureAny) equals: 3
+  testValueInEnsureAny =>
+    self assert: ((Adr0131SatisfyValue new) inEnsureAny) equals: 3
 
-  testValueInHandlerAny => self assert: ((Adr0131SatisfyValue new) inHandlerAny) equals: 3
+  testValueInHandlerAny =>
+    self assert: ((Adr0131SatisfyValue new) inHandlerAny) equals: 3
 
   testValueInArmInDoAny =>
     self assert: ((Adr0131SatisfyValue new) inArmInDoAny: true) equals: 6
@@ -175,7 +202,8 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyValue new) returnInArmAny: true) equals: false
     self assert: ((Adr0131SatisfyValue new) returnInArmAny: false) equals: 0
 
-  testValueAssignedAny => self assert: ((Adr0131SatisfyValue new) assignedAny) equals: #[false, 3]
+  testValueAssignedAny =>
+    self assert: ((Adr0131SatisfyValue new) assignedAny) equals: #[false, 3]
 
   testValueTopAll => self assert: ((Adr0131SatisfyValue new) topAll) equals: 3
 
@@ -189,17 +217,23 @@ TestCase subclass: Adr0131SatisfyTest
 
   testValueInDoAll => self assert: ((Adr0131SatisfyValue new) inDoAll) equals: 6
 
-  testValueInToDoAll => self assert: ((Adr0131SatisfyValue new) inToDoAll) equals: 6
+  testValueInToDoAll =>
+    self assert: ((Adr0131SatisfyValue new) inToDoAll) equals: 6
 
-  testValueInTimesAll => self assert: ((Adr0131SatisfyValue new) inTimesAll) equals: 6
+  testValueInTimesAll =>
+    self assert: ((Adr0131SatisfyValue new) inTimesAll) equals: 6
 
-  testValueInWhileAll => self assert: ((Adr0131SatisfyValue new) inWhileAll) equals: 6
+  testValueInWhileAll =>
+    self assert: ((Adr0131SatisfyValue new) inWhileAll) equals: 6
 
-  testValueInOnDoAll => self assert: ((Adr0131SatisfyValue new) inOnDoAll) equals: 3
+  testValueInOnDoAll =>
+    self assert: ((Adr0131SatisfyValue new) inOnDoAll) equals: 3
 
-  testValueInEnsureAll => self assert: ((Adr0131SatisfyValue new) inEnsureAll) equals: 3
+  testValueInEnsureAll =>
+    self assert: ((Adr0131SatisfyValue new) inEnsureAll) equals: 3
 
-  testValueInHandlerAll => self assert: ((Adr0131SatisfyValue new) inHandlerAll) equals: 3
+  testValueInHandlerAll =>
+    self assert: ((Adr0131SatisfyValue new) inHandlerAll) equals: 3
 
   testValueInArmInDoAll =>
     self assert: ((Adr0131SatisfyValue new) inArmInDoAll: true) equals: 6
@@ -209,9 +243,11 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyValue new) returnInArmAll: true) equals: true
     self assert: ((Adr0131SatisfyValue new) returnInArmAll: false) equals: 0
 
-  testValueAssignedAll => self assert: ((Adr0131SatisfyValue new) assignedAll) equals: #[true, 3]
+  testValueAssignedAll =>
+    self assert: ((Adr0131SatisfyValue new) assignedAll) equals: #[true, 3]
 
-  testValueTopAnyHit => self assert: ((Adr0131SatisfyValue new) topAnyHit) equals: 1
+  testValueTopAnyHit =>
+    self assert: ((Adr0131SatisfyValue new) topAnyHit) equals: 1
 
   testValueInArmAnyHit =>
     self assert: ((Adr0131SatisfyValue new) inArmAnyHit: true) equals: 1
@@ -221,19 +257,26 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyValue new) inArmElseAnyHit: true) equals: 100
     self assert: ((Adr0131SatisfyValue new) inArmElseAnyHit: false) equals: 1
 
-  testValueInDoAnyHit => self assert: ((Adr0131SatisfyValue new) inDoAnyHit) equals: 2
+  testValueInDoAnyHit =>
+    self assert: ((Adr0131SatisfyValue new) inDoAnyHit) equals: 2
 
-  testValueInToDoAnyHit => self assert: ((Adr0131SatisfyValue new) inToDoAnyHit) equals: 2
+  testValueInToDoAnyHit =>
+    self assert: ((Adr0131SatisfyValue new) inToDoAnyHit) equals: 2
 
-  testValueInTimesAnyHit => self assert: ((Adr0131SatisfyValue new) inTimesAnyHit) equals: 2
+  testValueInTimesAnyHit =>
+    self assert: ((Adr0131SatisfyValue new) inTimesAnyHit) equals: 2
 
-  testValueInWhileAnyHit => self assert: ((Adr0131SatisfyValue new) inWhileAnyHit) equals: 2
+  testValueInWhileAnyHit =>
+    self assert: ((Adr0131SatisfyValue new) inWhileAnyHit) equals: 2
 
-  testValueInOnDoAnyHit => self assert: ((Adr0131SatisfyValue new) inOnDoAnyHit) equals: 1
+  testValueInOnDoAnyHit =>
+    self assert: ((Adr0131SatisfyValue new) inOnDoAnyHit) equals: 1
 
-  testValueInEnsureAnyHit => self assert: ((Adr0131SatisfyValue new) inEnsureAnyHit) equals: 1
+  testValueInEnsureAnyHit =>
+    self assert: ((Adr0131SatisfyValue new) inEnsureAnyHit) equals: 1
 
-  testValueInHandlerAnyHit => self assert: ((Adr0131SatisfyValue new) inHandlerAnyHit) equals: 1
+  testValueInHandlerAnyHit =>
+    self assert: ((Adr0131SatisfyValue new) inHandlerAnyHit) equals: 1
 
   testValueInArmInDoAnyHit =>
     self assert: ((Adr0131SatisfyValue new) inArmInDoAnyHit: true) equals: 2
@@ -246,7 +289,8 @@ TestCase subclass: Adr0131SatisfyTest
   testValueAssignedAnyHit =>
     self assert: ((Adr0131SatisfyValue new) assignedAnyHit) equals: #[true, 1]
 
-  testValueTopAllMiss => self assert: ((Adr0131SatisfyValue new) topAllMiss) equals: 1
+  testValueTopAllMiss =>
+    self assert: ((Adr0131SatisfyValue new) topAllMiss) equals: 1
 
   testValueInArmAllMiss =>
     self assert: ((Adr0131SatisfyValue new) inArmAllMiss: true) equals: 1
@@ -256,19 +300,26 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyValue new) inArmElseAllMiss: true) equals: 100
     self assert: ((Adr0131SatisfyValue new) inArmElseAllMiss: false) equals: 1
 
-  testValueInDoAllMiss => self assert: ((Adr0131SatisfyValue new) inDoAllMiss) equals: 2
+  testValueInDoAllMiss =>
+    self assert: ((Adr0131SatisfyValue new) inDoAllMiss) equals: 2
 
-  testValueInToDoAllMiss => self assert: ((Adr0131SatisfyValue new) inToDoAllMiss) equals: 2
+  testValueInToDoAllMiss =>
+    self assert: ((Adr0131SatisfyValue new) inToDoAllMiss) equals: 2
 
-  testValueInTimesAllMiss => self assert: ((Adr0131SatisfyValue new) inTimesAllMiss) equals: 2
+  testValueInTimesAllMiss =>
+    self assert: ((Adr0131SatisfyValue new) inTimesAllMiss) equals: 2
 
-  testValueInWhileAllMiss => self assert: ((Adr0131SatisfyValue new) inWhileAllMiss) equals: 2
+  testValueInWhileAllMiss =>
+    self assert: ((Adr0131SatisfyValue new) inWhileAllMiss) equals: 2
 
-  testValueInOnDoAllMiss => self assert: ((Adr0131SatisfyValue new) inOnDoAllMiss) equals: 1
+  testValueInOnDoAllMiss =>
+    self assert: ((Adr0131SatisfyValue new) inOnDoAllMiss) equals: 1
 
-  testValueInEnsureAllMiss => self assert: ((Adr0131SatisfyValue new) inEnsureAllMiss) equals: 1
+  testValueInEnsureAllMiss =>
+    self assert: ((Adr0131SatisfyValue new) inEnsureAllMiss) equals: 1
 
-  testValueInHandlerAllMiss => self assert: ((Adr0131SatisfyValue new) inHandlerAllMiss) equals: 1
+  testValueInHandlerAllMiss =>
+    self assert: ((Adr0131SatisfyValue new) inHandlerAllMiss) equals: 1
 
   testValueInArmInDoAllMiss =>
     self assert: ((Adr0131SatisfyValue new) inArmInDoAllMiss: true) equals: 2
@@ -291,19 +342,26 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyActor spawn) inArmElseAny: true) equals: 100
     self assert: ((Adr0131SatisfyActor spawn) inArmElseAny: false) equals: 3
 
-  testActorInDoAny => self assert: ((Adr0131SatisfyActor spawn) inDoAny) equals: 6
+  testActorInDoAny =>
+    self assert: ((Adr0131SatisfyActor spawn) inDoAny) equals: 6
 
-  testActorInToDoAny => self assert: ((Adr0131SatisfyActor spawn) inToDoAny) equals: 6
+  testActorInToDoAny =>
+    self assert: ((Adr0131SatisfyActor spawn) inToDoAny) equals: 6
 
-  testActorInTimesAny => self assert: ((Adr0131SatisfyActor spawn) inTimesAny) equals: 6
+  testActorInTimesAny =>
+    self assert: ((Adr0131SatisfyActor spawn) inTimesAny) equals: 6
 
-  testActorInWhileAny => self assert: ((Adr0131SatisfyActor spawn) inWhileAny) equals: 6
+  testActorInWhileAny =>
+    self assert: ((Adr0131SatisfyActor spawn) inWhileAny) equals: 6
 
-  testActorInOnDoAny => self assert: ((Adr0131SatisfyActor spawn) inOnDoAny) equals: 3
+  testActorInOnDoAny =>
+    self assert: ((Adr0131SatisfyActor spawn) inOnDoAny) equals: 3
 
-  testActorInEnsureAny => self assert: ((Adr0131SatisfyActor spawn) inEnsureAny) equals: 3
+  testActorInEnsureAny =>
+    self assert: ((Adr0131SatisfyActor spawn) inEnsureAny) equals: 3
 
-  testActorInHandlerAny => self assert: ((Adr0131SatisfyActor spawn) inHandlerAny) equals: 3
+  testActorInHandlerAny =>
+    self assert: ((Adr0131SatisfyActor spawn) inHandlerAny) equals: 3
 
   testActorInArmInDoAny =>
     self assert: ((Adr0131SatisfyActor spawn) inArmInDoAny: true) equals: 6
@@ -313,7 +371,8 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyActor spawn) returnInArmAny: true) equals: false
     self assert: ((Adr0131SatisfyActor spawn) returnInArmAny: false) equals: 0
 
-  testActorAssignedAny => self assert: ((Adr0131SatisfyActor spawn) assignedAny) equals: #[false, 3]
+  testActorAssignedAny =>
+    self assert: ((Adr0131SatisfyActor spawn) assignedAny) equals: #[false, 3]
 
   testActorTopAll => self assert: ((Adr0131SatisfyActor spawn) topAll) equals: 3
 
@@ -325,19 +384,26 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyActor spawn) inArmElseAll: true) equals: 100
     self assert: ((Adr0131SatisfyActor spawn) inArmElseAll: false) equals: 3
 
-  testActorInDoAll => self assert: ((Adr0131SatisfyActor spawn) inDoAll) equals: 6
+  testActorInDoAll =>
+    self assert: ((Adr0131SatisfyActor spawn) inDoAll) equals: 6
 
-  testActorInToDoAll => self assert: ((Adr0131SatisfyActor spawn) inToDoAll) equals: 6
+  testActorInToDoAll =>
+    self assert: ((Adr0131SatisfyActor spawn) inToDoAll) equals: 6
 
-  testActorInTimesAll => self assert: ((Adr0131SatisfyActor spawn) inTimesAll) equals: 6
+  testActorInTimesAll =>
+    self assert: ((Adr0131SatisfyActor spawn) inTimesAll) equals: 6
 
-  testActorInWhileAll => self assert: ((Adr0131SatisfyActor spawn) inWhileAll) equals: 6
+  testActorInWhileAll =>
+    self assert: ((Adr0131SatisfyActor spawn) inWhileAll) equals: 6
 
-  testActorInOnDoAll => self assert: ((Adr0131SatisfyActor spawn) inOnDoAll) equals: 3
+  testActorInOnDoAll =>
+    self assert: ((Adr0131SatisfyActor spawn) inOnDoAll) equals: 3
 
-  testActorInEnsureAll => self assert: ((Adr0131SatisfyActor spawn) inEnsureAll) equals: 3
+  testActorInEnsureAll =>
+    self assert: ((Adr0131SatisfyActor spawn) inEnsureAll) equals: 3
 
-  testActorInHandlerAll => self assert: ((Adr0131SatisfyActor spawn) inHandlerAll) equals: 3
+  testActorInHandlerAll =>
+    self assert: ((Adr0131SatisfyActor spawn) inHandlerAll) equals: 3
 
   testActorInArmInDoAll =>
     self assert: ((Adr0131SatisfyActor spawn) inArmInDoAll: true) equals: 6
@@ -347,9 +413,11 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyActor spawn) returnInArmAll: true) equals: true
     self assert: ((Adr0131SatisfyActor spawn) returnInArmAll: false) equals: 0
 
-  testActorAssignedAll => self assert: ((Adr0131SatisfyActor spawn) assignedAll) equals: #[true, 3]
+  testActorAssignedAll =>
+    self assert: ((Adr0131SatisfyActor spawn) assignedAll) equals: #[true, 3]
 
-  testActorTopAnyHit => self assert: ((Adr0131SatisfyActor spawn) topAnyHit) equals: 1
+  testActorTopAnyHit =>
+    self assert: ((Adr0131SatisfyActor spawn) topAnyHit) equals: 1
 
   testActorInArmAnyHit =>
     self assert: ((Adr0131SatisfyActor spawn) inArmAnyHit: true) equals: 1
@@ -359,19 +427,26 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyActor spawn) inArmElseAnyHit: true) equals: 100
     self assert: ((Adr0131SatisfyActor spawn) inArmElseAnyHit: false) equals: 1
 
-  testActorInDoAnyHit => self assert: ((Adr0131SatisfyActor spawn) inDoAnyHit) equals: 2
+  testActorInDoAnyHit =>
+    self assert: ((Adr0131SatisfyActor spawn) inDoAnyHit) equals: 2
 
-  testActorInToDoAnyHit => self assert: ((Adr0131SatisfyActor spawn) inToDoAnyHit) equals: 2
+  testActorInToDoAnyHit =>
+    self assert: ((Adr0131SatisfyActor spawn) inToDoAnyHit) equals: 2
 
-  testActorInTimesAnyHit => self assert: ((Adr0131SatisfyActor spawn) inTimesAnyHit) equals: 2
+  testActorInTimesAnyHit =>
+    self assert: ((Adr0131SatisfyActor spawn) inTimesAnyHit) equals: 2
 
-  testActorInWhileAnyHit => self assert: ((Adr0131SatisfyActor spawn) inWhileAnyHit) equals: 2
+  testActorInWhileAnyHit =>
+    self assert: ((Adr0131SatisfyActor spawn) inWhileAnyHit) equals: 2
 
-  testActorInOnDoAnyHit => self assert: ((Adr0131SatisfyActor spawn) inOnDoAnyHit) equals: 1
+  testActorInOnDoAnyHit =>
+    self assert: ((Adr0131SatisfyActor spawn) inOnDoAnyHit) equals: 1
 
-  testActorInEnsureAnyHit => self assert: ((Adr0131SatisfyActor spawn) inEnsureAnyHit) equals: 1
+  testActorInEnsureAnyHit =>
+    self assert: ((Adr0131SatisfyActor spawn) inEnsureAnyHit) equals: 1
 
-  testActorInHandlerAnyHit => self assert: ((Adr0131SatisfyActor spawn) inHandlerAnyHit) equals: 1
+  testActorInHandlerAnyHit =>
+    self assert: ((Adr0131SatisfyActor spawn) inHandlerAnyHit) equals: 1
 
   testActorInArmInDoAnyHit =>
     self assert: ((Adr0131SatisfyActor spawn) inArmInDoAnyHit: true) equals: 2
@@ -384,7 +459,8 @@ TestCase subclass: Adr0131SatisfyTest
   testActorAssignedAnyHit =>
     self assert: ((Adr0131SatisfyActor spawn) assignedAnyHit) equals: #[true, 1]
 
-  testActorTopAllMiss => self assert: ((Adr0131SatisfyActor spawn) topAllMiss) equals: 1
+  testActorTopAllMiss =>
+    self assert: ((Adr0131SatisfyActor spawn) topAllMiss) equals: 1
 
   testActorInArmAllMiss =>
     self assert: ((Adr0131SatisfyActor spawn) inArmAllMiss: true) equals: 1
@@ -394,19 +470,26 @@ TestCase subclass: Adr0131SatisfyTest
     self assert: ((Adr0131SatisfyActor spawn) inArmElseAllMiss: true) equals: 100
     self assert: ((Adr0131SatisfyActor spawn) inArmElseAllMiss: false) equals: 1
 
-  testActorInDoAllMiss => self assert: ((Adr0131SatisfyActor spawn) inDoAllMiss) equals: 2
+  testActorInDoAllMiss =>
+    self assert: ((Adr0131SatisfyActor spawn) inDoAllMiss) equals: 2
 
-  testActorInToDoAllMiss => self assert: ((Adr0131SatisfyActor spawn) inToDoAllMiss) equals: 2
+  testActorInToDoAllMiss =>
+    self assert: ((Adr0131SatisfyActor spawn) inToDoAllMiss) equals: 2
 
-  testActorInTimesAllMiss => self assert: ((Adr0131SatisfyActor spawn) inTimesAllMiss) equals: 2
+  testActorInTimesAllMiss =>
+    self assert: ((Adr0131SatisfyActor spawn) inTimesAllMiss) equals: 2
 
-  testActorInWhileAllMiss => self assert: ((Adr0131SatisfyActor spawn) inWhileAllMiss) equals: 2
+  testActorInWhileAllMiss =>
+    self assert: ((Adr0131SatisfyActor spawn) inWhileAllMiss) equals: 2
 
-  testActorInOnDoAllMiss => self assert: ((Adr0131SatisfyActor spawn) inOnDoAllMiss) equals: 1
+  testActorInOnDoAllMiss =>
+    self assert: ((Adr0131SatisfyActor spawn) inOnDoAllMiss) equals: 1
 
-  testActorInEnsureAllMiss => self assert: ((Adr0131SatisfyActor spawn) inEnsureAllMiss) equals: 1
+  testActorInEnsureAllMiss =>
+    self assert: ((Adr0131SatisfyActor spawn) inEnsureAllMiss) equals: 1
 
-  testActorInHandlerAllMiss => self assert: ((Adr0131SatisfyActor spawn) inHandlerAllMiss) equals: 1
+  testActorInHandlerAllMiss =>
+    self assert: ((Adr0131SatisfyActor spawn) inHandlerAllMiss) equals: 1
 
   testActorInArmInDoAllMiss =>
     self assert: ((Adr0131SatisfyActor spawn) inArmInDoAllMiss: true) equals: 2

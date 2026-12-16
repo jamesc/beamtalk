@@ -88,6 +88,8 @@ TestCase subclass: HasClearFieldTest
     self should: [p clearField: #x] raise: #immutable_value
 
   // === Primitive: `hasField:` never raises ===
-  testHasFieldOnPrimitiveIntegerAnswersFalse => self deny: (42 hasField: #anything)
+  testHasFieldOnPrimitiveIntegerAnswersFalse =>
+    self deny: (42 hasField: #anything)
 
-  testHasFieldOnPrimitiveStringAnswersFalse => self deny: ("hello" hasField: #anything)
+  testHasFieldOnPrimitiveStringAnswersFalse =>
+    self deny: ("hello" hasField: #anything)

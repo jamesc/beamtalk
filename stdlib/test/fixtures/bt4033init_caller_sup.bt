@@ -6,4 +6,5 @@
 
 Supervisor subclass: Bt4033InitCallerSup
 
-  childSpecs => #((Bt4033InitParentCaller supervisionSpec withArgs: #{#parent => self}))
+  childSpecs =>
+    #((Bt4033InitParentCaller supervisionSpec withArgs: #{#parent => self}))

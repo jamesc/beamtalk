@@ -30,7 +30,9 @@ TestCase subclass: ClassMethodCallableTest
     self
       assert: (ClassMethodCallableFixture collectIn: d with: [:x | x])
       equals: (d collect: [:x | x])
-    self assert: (ClassMethodCallableFixture each: d do: [:x | x]) equals: (d do: [:x | x])
+    self
+      assert: (ClassMethodCallableFixture each: d do: [:x | x])
+      equals: (d do: [:x | x])
 
   testACollectionMessageOnAStreamStaysLazy =>
     s := ClassMethodCallableFixture collectIn: (Stream on: #(1, 2, 3)) with: [:x | x * 2]

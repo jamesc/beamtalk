@@ -89,9 +89,11 @@ TestCase subclass: TimerMessageTest
     Timer sleep: 100
     self deny: t isActive
 
-  testErrorNegativeDelay => self should: [Timer send: #tick to: self.s after: -1] raise: #type_error
+  testErrorNegativeDelay =>
+    self should: [Timer send: #tick to: self.s after: -1] raise: #type_error
 
-  testErrorZeroInterval => self should: [Timer send: #tick to: self.s every: 0] raise: #type_error
+  testErrorZeroInterval =>
+    self should: [Timer send: #tick to: self.s every: 0] raise: #type_error
 
   testErrorDelayTooLarge =>
     // erlang:send_after/3 caps delays at 2^32 - 1 ms

@@ -27,9 +27,7 @@ TestCase subclass: ActorNlrCastDispatchTest
     self
       assert: self.sender debugLog
       equals: #(
-        "configureVictim start",
-        "configureVictim end",
-        "configureVictim start",
+        "configureVictim start", "configureVictim end", "configureVictim start",
         "configureVictim end"
       )
 
@@ -42,9 +40,7 @@ TestCase subclass: ActorNlrCastDispatchTest
     self
       assert: self.sender debugLog
       equals: #(
-        "configureVictim start",
-        "configureVictim end",
-        "configureVictim start",
+        "configureVictim start", "configureVictim end", "configureVictim start",
         "configureVictim end"
       )
 
@@ -61,9 +57,6 @@ TestCase subclass: ActorNlrCastDispatchTest
     self
       assert: self.sender debugLog
       equals: #(
-        "configureVictim start",
-        "configureVictim end",
-        "marker",
-        "configureVictim start",
+        "configureVictim start", "configureVictim end", "marker", "configureVictim start",
         "configureVictim end"
       )

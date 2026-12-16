@@ -17,7 +17,8 @@ TestCase subclass: CustomCollectionTest
     // Non-commutative: verifies block arg order is (accumulator, element)
     self assert: (self.col inject: #() into: [:acc :x | acc addFirst: x]) equals: #(3, 2, 1)
 
-  testInheritedCollect => self assert: (self.col collect: [:x | x * 2]) equals: #(2, 4, 6)
+  testInheritedCollect =>
+    self assert: (self.col collect: [:x | x * 2]) equals: #(2, 4, 6)
 
   testInheritedSelect =>
     col := NumberList new: #{#items => #(1, 2, 3, 4)}
@@ -40,7 +41,8 @@ TestCase subclass: CustomCollectionTest
 
   testInheritedDetect => self assert: (self.col detect: [:x | x > 1]) equals: 2
 
-  testInheritedDetectIfNone => self assert: (self.col detect: [:x | x > 10] ifNone: [0]) equals: 0
+  testInheritedDetectIfNone =>
+    self assert: (self.col detect: [:x | x > 10] ifNone: [0]) equals: 0
 
   // BT-3028: the inherited `detect:` raises on a no-match, and the error names
   // the *receiver's* class rather than the abstract `Collection` the method is

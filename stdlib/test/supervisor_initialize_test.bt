@@ -35,4 +35,5 @@ TestCase subclass: SupervisorInitializeTest
     self assert: sup strategy equals: #oneForOne
 
   // SupWithInitialize responds to isSupervisor
-  testSupWithInitializeIsSupervisor => self assert: SupWithInitialize isSupervisor equals: true
+  testSupWithInitializeIsSupervisor =>
+    self assert: SupWithInitialize isSupervisor equals: true

@@ -228,29 +228,41 @@ sealed Actor subclass: ClosureSelfSendMatrixSealed
     blk := [:x | self - x]
     self.items collect: blk
 
-  nestedUnaryChanging => self.items collect: [:x | #(1) collect: [:y | self bump]]
+  nestedUnaryChanging =>
+    self.items collect: [:x | #(1) collect: [:y | self bump]]
 
-  nestedUnaryReadOnly => self.items collect: [:x | #(1) collect: [:y | self peek]]
+  nestedUnaryReadOnly =>
+    self.items collect: [:x | #(1) collect: [:y | self peek]]
 
-  nestedKeywordChanging => self.items collect: [:x | #(1) collect: [:y | self bump: x]]
+  nestedKeywordChanging =>
+    self.items collect: [:x | #(1) collect: [:y | self bump: x]]
 
-  nestedKeywordReadOnly => self.items collect: [:x | #(1) collect: [:y | self peek: x]]
+  nestedKeywordReadOnly =>
+    self.items collect: [:x | #(1) collect: [:y | self peek: x]]
 
-  nestedBinaryChanging => self.items collect: [:x | #(1) collect: [:y | self + x]]
+  nestedBinaryChanging =>
+    self.items collect: [:x | #(1) collect: [:y | self + x]]
 
-  nestedBinaryReadOnly => self.items collect: [:x | #(1) collect: [:y | self - x]]
+  nestedBinaryReadOnly =>
+    self.items collect: [:x | #(1) collect: [:y | self - x]]
 
-  branchUnaryChanging => self.items collect: [:x | x > 0 ifTrue: [self bump] ifFalse: [0]]
+  branchUnaryChanging =>
+    self.items collect: [:x | x > 0 ifTrue: [self bump] ifFalse: [0]]
 
-  branchUnaryReadOnly => self.items collect: [:x | x > 0 ifTrue: [self peek] ifFalse: [0]]
+  branchUnaryReadOnly =>
+    self.items collect: [:x | x > 0 ifTrue: [self peek] ifFalse: [0]]
 
-  branchKeywordChanging => self.items collect: [:x | x > 0 ifTrue: [self bump: x] ifFalse: [0]]
+  branchKeywordChanging =>
+    self.items collect: [:x | x > 0 ifTrue: [self bump: x] ifFalse: [0]]
 
-  branchKeywordReadOnly => self.items collect: [:x | x > 0 ifTrue: [self peek: x] ifFalse: [0]]
+  branchKeywordReadOnly =>
+    self.items collect: [:x | x > 0 ifTrue: [self peek: x] ifFalse: [0]]
 
-  branchBinaryChanging => self.items collect: [:x | x > 0 ifTrue: [self + x] ifFalse: [0]]
+  branchBinaryChanging =>
+    self.items collect: [:x | x > 0 ifTrue: [self + x] ifFalse: [0]]
 
-  branchBinaryReadOnly => self.items collect: [:x | x > 0 ifTrue: [self - x] ifFalse: [0]]
+  branchBinaryReadOnly =>
+    self.items collect: [:x | x > 0 ifTrue: [self - x] ifFalse: [0]]
 
   localCondInClosure => self each: [:x | self peekCond: x]
 
@@ -269,7 +281,8 @@ sealed Actor subclass: ClosureSelfSendMatrixSealed
 
   caughtInClosure => self each: [:x | [self bump] on: Error do: [:e | 0]]
 
-  caughtInClosureSelector => self each: [:x | [self bump] on: Error do: [:e | e kind]]
+  caughtInClosureSelector =>
+    self each: [:x | [self bump] on: Error do: [:e | e kind]]
 
   inlineDoKeyword =>
     self.items do: [:x | self bump: x]
