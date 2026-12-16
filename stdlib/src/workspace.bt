@@ -276,7 +276,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Workspace flush: Counter confirmDestructive: true   // => _
   /// ```
   class flush: filter :: Behaviour | Symbol | Dictionary
-    confirmDestructive: confirmDestructive :: Boolean -> Dictionary =>
+      confirmDestructive: confirmDestructive :: Boolean -> Dictionary =>
     self delegate
 
   /// Flush every pending durable+flushable ChangeEntry, Tier 1 *and* Tier 2

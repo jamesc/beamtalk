@@ -163,7 +163,7 @@ sealed typed Object subclass: SelectorAudit
   /// (mirrors `indexedSelectorsFrom:into:`), keeping `acc` strongly typed rather
   /// than `Dynamic` (BT-2303).
   class definedSetFromIndex: definedRows :: List(Dictionary)
-    into: result :: Set(Symbol) -> Set(Symbol) =>
+      into: result :: Set(Symbol) -> Set(Symbol) =>
     definedRows inject: result into: [:acc :row | acc add: (row at: #selector)]
 
   /// Build the set of scope keys (`ownerName` for an instance-side scope,
@@ -178,7 +178,7 @@ sealed typed Object subclass: SelectorAudit
   /// owner + side keeps the side-specific semantics: instance-side DNU
   /// suppresses instance-side sends, class-side DNU suppresses class-side sends.
   class dnuHandlerScopesFrom: definedRows :: List(Dictionary)
-    into: result :: Set(String) -> Set(String) =>
+      into: result :: Set(String) -> Set(String) =>
     definedRows
       inject: result
       into: [:acc :row |
@@ -209,9 +209,9 @@ sealed typed Object subclass: SelectorAudit
   /// `#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer
   /// resolves (class removed since the rows were read) is dropped too (BT-4111).
   class groupIndexedSends: sendRows :: List(Dictionary)
-    excluding: excluded :: Set(Symbol)
-    dnuScopes: dnuScopes :: Set(String)
-    into: result :: Dictionary -> Dictionary =>
+      excluding: excluded :: Set(Symbol)
+      dnuScopes: dnuScopes :: Set(String)
+      into: result :: Dictionary -> Dictionary =>
     sendRows
       inject: result
       into: [:acc :row |
@@ -472,10 +472,10 @@ sealed typed Object subclass: SelectorAudit
   /// invokes reflectively just like on a subclass, so they must be excluded on
   /// the base class too.
   class collectUnusedFor: aScope :: Behaviour
-    owner: owner :: Object
-    sent: sent :: Set(Symbol)
-    excluded: excluded :: Set(Symbol)
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      owner: owner :: Object
+      sent: sent :: Set(Symbol)
+      excluded: excluded :: Set(Symbol)
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     isTestCase := (aScope respondsTo: #includesBehaviour:) and: [aScope includesBehaviour: TestCase]
     aScope methods
       inject: result
@@ -500,12 +500,12 @@ sealed typed Object subclass: SelectorAudit
   /// runtime-called override, is a TestCase test-runner method, or is a
   /// primitive / intrinsic (see `unusedSelectors`).
   class recordUnused: methodSel :: Symbol
-    scope: aScope :: Behaviour
-    owner: owner :: Object
-    isTestCase: isTestCase :: Boolean
-    sent: sent :: Set(Symbol)
-    excluded: excluded :: Set(Symbol)
-    into: result :: List(Dictionary) -> List(Dictionary) =>
+      scope: aScope :: Behaviour
+      owner: owner :: Object
+      isTestCase: isTestCase :: Boolean
+      sent: sent :: Set(Symbol)
+      excluded: excluded :: Set(Symbol)
+      into: result :: List(Dictionary) -> List(Dictionary) =>
     skipForTest := isTestCase and: [self isTestRunnerSelector: methodSel]
     ((sent includes: methodSel) or: [
       (excluded includes: methodSel) or: [

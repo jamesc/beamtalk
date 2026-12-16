@@ -82,11 +82,11 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// // => DateTime(2026-02-18T10:30:00Z)
   /// ```
   class year: y :: Integer
-    month: m :: Integer
-    day: d :: Integer
-    hour: h :: Integer
-    minute: mi :: Integer
-    second: s :: Integer -> DateTime =>
+      month: m :: Integer
+      day: d :: Integer
+      hour: h :: Integer
+      minute: mi :: Integer
+      second: s :: Integer -> DateTime =>
     self delegate
 
   /// Construct from year, month, day, hour, minute, second, and a fixed
@@ -101,12 +101,12 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// // => DateTime(2026-07-25T14:30:00+02:00)
   /// ```
   class year: y :: Integer
-    month: m :: Integer
-    day: d :: Integer
-    hour: h :: Integer
-    minute: mi :: Integer
-    second: s :: Integer
-    offsetMinutes: off :: Integer -> DateTime =>
+      month: m :: Integer
+      day: d :: Integer
+      hour: h :: Integer
+      minute: mi :: Integer
+      second: s :: Integer
+      offsetMinutes: off :: Integer -> DateTime =>
     self delegate
 
   /// Construct from Unix epoch timestamp (seconds). Result is UTC (offsetMinutes 0).
@@ -146,7 +146,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// // => false
   /// ```
   class parse: str :: String | Binary
-    format: pattern :: String | Binary -> Result(DateTime, Error) =>
+      format: pattern :: String | Binary -> Result(DateTime, Error) =>
     self delegate
 
   // ===== Instance Methods — Accessors =====

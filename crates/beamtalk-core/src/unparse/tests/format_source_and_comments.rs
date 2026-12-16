@@ -614,11 +614,11 @@ fn long_shape_type_breaks_one_field_per_line() {
     let source = "Object subclass: Foo\n  bar -> #{#firstName => String, #lastName => String, ?#emailAddress => String, ?#phoneNumber => Integer, ...} => nil\n";
     let formatted = format_source(source).expect("should format");
     assert!(
-        formatted.contains("#{\n      #firstName => String,\n"),
+        formatted.contains("#{\n        #firstName => String,\n"),
         "got: {formatted}"
     );
     assert!(
-        formatted.contains("      ...\n    } =>"),
+        formatted.contains("        ...\n      } =>"),
         "got: {formatted}"
     );
     assert_idempotent(&formatted);

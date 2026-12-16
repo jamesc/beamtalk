@@ -195,8 +195,8 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ]) unwrap
   /// ```
   class open: path :: String
-    mode: mode :: FileMode
-    do: block :: Block(FileHandle, R) -> Result(R, Error) =>
+      mode: mode :: FileMode
+      do: block :: Block(FileHandle, R) -> Result(R, Error) =>
     self delegate
 
   // === Metadata ===

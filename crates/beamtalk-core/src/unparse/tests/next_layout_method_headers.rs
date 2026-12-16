@@ -41,8 +41,8 @@ fn a_header_one_column_too_wide_wraps_one_keyword_per_line() {
             "Object subclass: Foo
 
   fetch: aKey
-    from: aSource
-    timeout: tx{} =>
+      from: aSource
+      timeout: tx{} =>
     aSource at: aKey
 ",
             "x".repeat(98 - "fetch: aKey from: aSource timeout: t =>".len())
@@ -64,18 +64,18 @@ fn a_header_that_fits_keeps_its_line_when_only_the_body_does_not_fit() {
 }
 
 #[test]
-fn a_wrapped_header_ends_in_the_arrow_and_indents_one_level() {
+fn a_wrapped_header_ends_in_the_arrow_and_indents_two_levels() {
     let src = in_class(LONG_HEADER_TAIL, "aSource at: aKey");
     assert_eq!(
         next(&src),
         "Object subclass: Foo
 
   fetch: aKey
-    from: aSource
-    timeout: aTimeout
-    retries: aCount
-    onFailure: aHandler
-    logging: aLogger =>
+      from: aSource
+      timeout: aTimeout
+      retries: aCount
+      onFailure: aHandler
+      logging: aLogger =>
     aSource at: aKey
 "
     );
@@ -89,11 +89,11 @@ fn wrapped_headers_keep_their_prefixes_and_suffixes() {
             "Object subclass: Foo
 
   {prefix}fetch: aKey
-    from: aSource
-    timeout: aTimeout
-    retries: aCount
-    onFailure: aHandler
-    logging: aLogger =>
+      from: aSource
+      timeout: aTimeout
+      retries: aCount
+      onFailure: aHandler
+      logging: aLogger =>
     aSource at: aKey
 "
         );
@@ -113,8 +113,8 @@ fn a_wrapped_header_keeps_types_unchecked_markers_and_a_long_return_type() {
         "Object subclass: Foo
 
   fetch: aKey :: String
-    from: aSource :: Dictionary
-    timeout: aTimeout :: Integer -> Result(Dictionary, String) @unchecked(aTimeout) =>
+      from: aSource :: Dictionary
+      timeout: aTimeout :: Integer -> Result(Dictionary, String) @unchecked(aTimeout) =>
     aSource at: aKey
 "
     );
@@ -124,7 +124,7 @@ fn a_wrapped_header_keeps_types_unchecked_markers_and_a_long_return_type() {
     );
     let out = next(&src);
     assert!(
-        out.contains("  fetch: aKey :: String\n    from: aSource :: Dictionary -> Result(Dictionary, String) | Nil @unchecked(aKey) @unchecked(aSource) =>\n"),
+        out.contains("  fetch: aKey :: String\n      from: aSource :: Dictionary -> Result(Dictionary, String) | Nil @unchecked(aKey) @unchecked(aSource) =>\n"),
         "{out}"
     );
 }
@@ -159,9 +159,9 @@ fn a_standalone_method_header_measures_from_column_0() {
         next(&wide),
         format!(
             "Foo >> fetch: aKey
-  from: aSource
-  timeout: t{}
-  retries: r =>
+    from: aSource
+    timeout: t{}
+    retries: r =>
   aSource at: aKey
 ",
             "t".repeat(101 - "Foo >> fetch: aKey from: aSource timeout: t retries: r =>".len())
@@ -207,4 +207,45 @@ fn the_display_signature_stays_on_one_line_under_next() {
         shown,
         "fetch: aKey from: aSource timeout: aTimeout retries: aCount onFailure: aHandler logging: aLogger"
     );
+}
+
+/// BT-6374: the later keyword parts of a wrapped header sit one level deeper
+/// than the body, so the header and the body read as separate.
+#[test]
+fn wrapped_continuation_lines_sit_two_levels_under_the_method() {
+    let class_side = in_class(&format!("class {LONG_HEADER_TAIL}"), "aSource at: aKey");
+    let out = next(&class_side);
+    assert!(
+        out.contains("\n  class fetch: aKey\n      from: aSource\n"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with("      logging: aLogger =>\n    aSource at: aKey\n"),
+        "{out}"
+    );
+    // A header that fits is unchanged.
+    let short = in_class("fetch: aKey from: aSource =>", "aSource at: aKey");
+    assert_eq!(
+        next(&short),
+        "Object subclass: Foo\n\n  fetch: aKey from: aSource => aSource at: aKey\n"
+    );
+}
+
+#[test]
+fn a_wrapped_header_parses_to_the_same_program_and_is_stable() {
+    use super::super::round_trip::ast_fingerprint;
+    for prefix in ["", "class ", "sealed "] {
+        let src = in_class(&format!("{prefix}{LONG_HEADER_TAIL}"), "aSource at: aKey");
+        let once = next(&src);
+        assert_eq!(
+            next(&once),
+            once,
+            "prefix {prefix:?}: second pass changed it"
+        );
+        assert_eq!(
+            ast_fingerprint(&parse_source(&src)),
+            ast_fingerprint(&parse_source(&once)),
+            "prefix {prefix:?}: wrapped text is a different program"
+        );
+    }
 }

@@ -371,7 +371,7 @@ sealed typed Number subclass: Integer
   /// unchecked(block): `to:do:` already checked its block at entry, so a guard here would name
   /// `runTo:do:`, a selector the caller never sent (ADR 0160 decision 9).
   internal runTo: end :: Number
-    do: block :: Block(Integer, Object) -> Nil @unchecked(end) @unchecked(block) =>
+      do: block :: Block(Integer, Object) -> Nil @unchecked(end) @unchecked(block) =>
     self <= end
       ifTrue: [
         block value: self
@@ -406,8 +406,8 @@ sealed typed Number subclass: Integer
   /// unchecked(step): the same shared `isKindOf: Number` check as the limit; the inlined counted
   /// loop emits its own copy and the two are pinned equal.
   to: end :: Integer
-    by: step :: Number
-    do: block :: Block(Number, Object) -> Nil @unchecked(end) @unchecked(step) =>
+      by: step :: Number
+      do: block :: Block(Number, Object) -> Nil @unchecked(end) @unchecked(step) =>
     (step isKindOf: Number) ifFalse: [^TypeError signal: "Interval step must be a number"]
     (end isKindOf: Number) ifFalse: [^TypeError signal: "Interval limit must be a number"]
     step == 0 ifTrue: [self error: "Interval step cannot be zero"]

@@ -296,8 +296,8 @@ Object subclass: Actor
   /// c := (Counter spawnWith: #{#count => 10} as: #counter scope: #global) unwrap
   /// ```
   class sealed spawnWith: initArgs :: Object
-    as: name :: Symbol
-    scope: scope :: Symbol -> Result(Self, Error) =>
+      as: name :: Symbol
+      scope: scope :: Symbol -> Result(Self, Error) =>
     (Erlang beamtalk_actor_ffi) doSpawnWithAsScope: self args: initArgs name: name scope: scope
 
   /// Look up an actor by name in the requested cluster scope, checked
@@ -442,8 +442,8 @@ Object subclass: Actor
   /// (Counter spawnWith: #{#count => 10} as: #hits on: worker) unwrap
   /// ```
   class sealed spawnWith: initArgs :: Object
-    as: name :: Symbol
-    on: node :: Node -> Result(Self, Error) =>
+      as: name :: Symbol
+      on: node :: Node -> Result(Self, Error) =>
     (Erlang beamtalk_actor_ffi) doSpawnWithAsOn: self args: initArgs withName: name on: node
 
   /// Look up a registered actor by name on `node`, checked against the

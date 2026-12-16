@@ -31,8 +31,8 @@ internal sealed typed Object subclass: XrefIndex native: beamtalk_xref
 
   /// FFI call-site rows of `aModule`:`aFunction` (`anArity` an Integer or `#any`).
   class ffiSites: aModule :: String
-    function: aFunction :: String
-    arity: anArity :: Object -> List(Dictionary) =>
+      function: aFunction :: String
+      arity: anArity :: Object -> List(Dictionary) =>
     self delegate
 
   /// Defined-selector rows (`#{#owner, #class_side, #selector}`).
