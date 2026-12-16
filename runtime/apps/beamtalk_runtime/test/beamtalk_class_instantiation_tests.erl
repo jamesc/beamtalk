@@ -1272,20 +1272,18 @@ test_generic_new_ancestor_gone() ->
 %% Fun-backed instance dispatch from inside the class process
 %%====================================================================
 
-%% White-box: reads the `beamtalk_class_name` / `beamtalk_class_module` process-dictionary keys that class-side `new` seeds for the instance's init.
 test_self_new_instance_method_dispatch() ->
     %% A fun-backed class method that does `self new` then sends an
     %% instance-method message runs entirely inside the class gen_server. Before
     %% The `Pid =/= self()` guard reported `none` for the self case and
     %% dispatch fell through to does_not_understand; now the local instance-method
-    %% cache resolves the block fun deadlock-free.
+    %% record in the row resolves the block fun deadlock-free.
     GetA = fun(Self) -> maps:get(a, Self) end,
     %% Class method `makeAndGetA` (arity selector_arity+1 = 1): build an instance
     %% via the self-instantiation path, then send it `getA` while inside the
     %% class process.
     MakeAndGetA = fun(_ClassSelf) ->
-        ClassName = get(beamtalk_class_name),
-        Module = get(beamtalk_class_module),
+        {ClassName, Module, _} = beamtalk_object_class_read:own_class_facts(),
         Inst = beamtalk_class_instantiation:class_self_new(ClassName, Module, []),
         beamtalk_message_dispatch:send(Inst, 'getA', [])
     end,
@@ -1307,7 +1305,6 @@ test_self_new_instance_method_dispatch() ->
         gen_server:stop(Pid, normal, 5000)
     end.
 
-%% White-box: reads the `beamtalk_class_name` / `beamtalk_class_module` process-dictionary keys that class-side `new` seeds for the instance's init.
 test_self_new_inherited_instance_method_dispatch() ->
     %% The self-dispatch path also resolves *inherited* fun-backed instance
     %% methods: the child class process consults its local cache, misses, then
@@ -1317,8 +1314,7 @@ test_self_new_inherited_instance_method_dispatch() ->
         'BT2277SelfParent', 'Object', #{p => 7}, #{'getP' => GetP}
     ),
     MakeAndGetP = fun(_ClassSelf) ->
-        ClassName = get(beamtalk_class_name),
-        Module = get(beamtalk_class_module),
+        {ClassName, Module, _} = beamtalk_object_class_read:own_class_facts(),
         Inst = beamtalk_class_instantiation:class_self_new(ClassName, Module, []),
         beamtalk_message_dispatch:send(Inst, 'getP', [])
     end,
@@ -1381,11 +1377,10 @@ test_generic_new_metadata_miss_rejects() ->
 %% class is called with a non-empty args list (as opposed to [] → 'new').
 %% is_abstract is resolved by class name via
 %% `beamtalk_class_metadata:lookup_is_abstract/1`, not the
-%% `beamtalk_class_is_abstract` process-dictionary flag (which resolved
-%% against the wrong class when `self new` runs somewhere other than the
-%% owning class's own gen_server — see `beamtalk_supervisor_tests`'s
+%% process identity (which names the wrong class when `self new` runs somewhere
+%% other than the owning class's own gen_server — see `beamtalk_supervisor_tests`'s
 %% `start_child_via_class_method_rejects_abstract_class_test`) — so we
-%% register real metadata here instead of seeding the process dictionary.
+%% register real metadata here.
 test_generic_new_abstract_with_args() ->
     beamtalk_test_class_row:insert(
         'AbstractShape', nonexistent_module_xyz, undefined, undefined, true

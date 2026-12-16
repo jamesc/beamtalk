@@ -1160,19 +1160,18 @@ class_method_self_call_spawn_with_test() ->
     ).
 
 -doc """
-Verify the error names the class from the class process's dictionary.
+Verify the error names the class the pid reverse index holds for the process.
 
-`beamtalk_object_class:init/1` stores `beamtalk_class_name` in the process
-dictionary; `handle_metaclass_self_call/2` and the self-instantiation fallback
-read it (BT-4892: the registered-name parse was removed). Exercise the error
-path from a process that carries that entry.
+`beamtalk_object_class:init/1` records the class process in the reverse index;
+`handle_metaclass_self_call/2` and the self-instantiation fallback read it
+(BT-4892: the registered-name parse was removed). Exercise the error path from
+a process that carries that entry.
 """.
-%% White-box: plants the `beamtalk_class_name` process-dictionary key that a class process's `self` call reads for its error.
 class_method_self_call_class_name_in_error_test() ->
     TestClassName = 'SelfCallNameTestClass',
     Parent = self(),
-    spawn(fun() ->
-        put(beamtalk_class_name, TestClassName),
+    Pid = spawn(fun() ->
+        beamtalk_test_class_row:as_class_process(TestClassName),
         try
             beamtalk_class_dispatch:class_send(self(), spawn, [])
         catch
@@ -1181,6 +1180,7 @@ class_method_self_call_class_name_in_error_test() ->
         end
     end),
     ?awaitMessage({self_call_error, ErrorMap}, 2000),
+    ok = beamtalk_class_registry:forget_class_pids(Pid, TestClassName),
     ?assertBtErrorValue(instantiation_error, TestClassName, spawn, ErrorMap).
 
 %%====================================================================

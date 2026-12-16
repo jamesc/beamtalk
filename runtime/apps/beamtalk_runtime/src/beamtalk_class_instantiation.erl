@@ -267,10 +267,8 @@ pattern.
 Abstract classes are screened twice: the external `X new` path is rejected by
 the gen_server `{new, _}` handler before reaching here, and the `self new` path
 (`class_self_new`, which does not pre-screen) is caught here via a name-keyed
-`beamtalk_class_metadata:lookup_is_abstract/1` lookup — not the
-`beamtalk_class_is_abstract` process-dictionary flag, which only reflects the
-*executing process's* class identity and resolves against the wrong class when
-`class_self_new` runs somewhere other than the owning class's own gen_server
+`beamtalk_class_metadata:lookup_is_abstract/1` lookup, which stays correct
+when `class_self_new` runs somewhere other than the owning class's own gen_server
 (e.g. `beamtalk_supervisor:start_child_via_class_method/4`, which runs the
 class method in the supervisor process). Both produce the same
 `instantiation_error`.
@@ -549,12 +547,11 @@ compiled_meta_fields(Class) ->
 -doc """
 Collect field defaults for a module-less class, including inherited fields.
 
-The current class's own defaults come from the process dictionary cache set in
-`beamtalk_object_class:init/1` when this runs inside the class's own gen_server
-(the external `X new` handler). Anywhere else (a `self new` in a class method
-running in the caller, ADR 0153 §5, BT-5161) they are read from the class's
-metadata row, which the class process mirrors them into: no process hop, and
-never a silently empty answer from a busy class. Inherited fields
+The current class's own defaults are read from the class's metadata row, which
+the class process publishes them into (ADR 0158), whether this runs inside the
+class's own gen_server (the external `X new` handler) or in the caller (a
+`self new` in a class method, ADR 0153 §5, BT-5161): no process hop, and never
+a silently empty answer from a busy class. Inherited fields
 are gathered by walking the superclass chain via the registry: a compiled
 ancestor with `new/0` contributes its instance map's user fields; a module-less
 ancestor contributes its own cached field defaults. Own fields shadow inherited
@@ -562,11 +559,7 @@ ones, mirroring the compiled value-type `maps:merge(ParentState, Own)` order.
 """.
 -spec generic_field_defaults(class_name()) -> map().
 generic_field_defaults(ClassName) ->
-    Own =
-        case {get(beamtalk_class_name), get(beamtalk_class_field_defaults)} of
-            {ClassName, M} when is_map(M) -> M;
-            _ -> beamtalk_class_metadata:lookup_field_defaults(ClassName)
-        end,
+    Own = beamtalk_class_metadata:lookup_field_defaults(ClassName),
     Inherited = inherited_field_defaults(ClassName),
     maps:merge(Inherited, Own).
 
@@ -942,8 +935,7 @@ class_self_spawn(ClassName, Module, Args) ->
 -doc """
 Spawn with explicit abstract class flag (used by runtime self-instantiation).
 
-The IsAbstract parameter may come from erlang:get(beamtalk_class_is_abstract)
-in codegen-generated class methods. Normalize to boolean defensively — undefined or
+The IsAbstract parameter may come from codegen-generated class methods. Normalize to boolean defensively — undefined or
 any non-true value is treated as false (non-abstract).
 """.
 -spec class_self_spawn(class_name(), atom(), boolean() | term(), list()) -> term().
@@ -996,7 +988,7 @@ class_self_spawn_variant(Variant, ClassName, Module, IsAbstract0, Args) ->
 Spawn a named actor from within a class method (bypasses gen_server).
 
 When a class method calls `self spawnAs: name`, the codegen routes
-here so that ClassName/Module come from the process dictionary rather than a
+here so that ClassName/Module come from the class row rather than a
 gen_server:call on the current class — which would deadlock.
 
 Returns a Beamtalk `Result` directly (matching `Actor>>spawnAs:` which has
@@ -1332,8 +1324,7 @@ Resolve a class's `is_abstract` flag for a class-method self-send
 Codegen calls this from `self spawn`/`self spawnWith:`/`self spawnAs:`/
 `self spawnWith:as:` with a `ClassName` derived from `ClassSelf` (closure-
 captured, correct even inside a block executing in a foreign class's process)
-rather than the `beamtalk_class_is_abstract` process-dictionary flag, which
-resolves against the wrong class in that case.
+rather than the identity of the executing process.
 
 Raises a structured `internal_error` (`class_metadata_missing_error/2`) — not
 `abstract_class_error/2`, which would misleadingly claim the class *is*

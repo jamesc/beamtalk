@@ -2189,17 +2189,12 @@ the supervisor process — not the class gen_server. Running via `class_send`
 would execute inside the class gen_server, linking the child there instead,
 breaking OTP supervision semantics (supervisor would not detect child exits).
 
-Process dictionary entries `beamtalk_class_name` / `beamtalk_class_module` are
-set temporarily as a defensive fallback for call sites that still read class
-identity from the process dictionary (e.g. `handle_class_self_call/1`'s
-deadlock-diagnostic hint) when the class method runs correctly in the
-supervisor process instead of the class's own gen_server.
+No class identity is seeded into the supervisor's process dictionary: class
+identity is read from the class row (ADR 0158), and the supervisor is not a
+class process.
 
 `?BT_SUPERVISOR_SPAWN_CONTEXT_KEY` is
-also set here (and only here). Unlike `beamtalk_class_name`/
-`beamtalk_class_module` — which `beamtalk_object_class`'s `init/1` *also*
-sets, in the class's own gen_server process — this key is exclusive to this
-function, so `beamtalk_actor:safe_spawn/2` and
+set here (and only here), so `beamtalk_actor:safe_spawn/2` and
 `beamtalk_class_instantiation:do_class_self_named_spawn/6` can check it to
 tell "running a supervised child's factory in the real supervisor process"
 (stay linked — that link is the restart mechanism) apart from "running a
@@ -2213,18 +2208,6 @@ reaches `safe_spawn/2` via further direct calls
 spawn, Args)` → the generated `spawn/1` wrapper) — all synchronous, same
 process, so the key set here is still visible when `safe_spawn/2` checks it.
 
-`beamtalk_class_is_abstract` is deliberately **not** seeded here.
-`self spawnWith:`/`self spawnAs:`/`self spawnWith:as:` in a compiled class
-method resolve `is_abstract` by class name via
-`beamtalk_class_instantiation:resolve_is_abstract_or_raise/2` (ADR
-0109 amendment), and `self new`/`self new:` resolve it via a name-keyed
-`beamtalk_class_metadata:lookup_is_abstract/1` lookup inside
-`beamtalk_class_instantiation:handle_new_generic/2` — neither reads this PD
-entry. Seeding a hard-coded `false` here previously fabricated a cache value
-that could let an abstract class bypass the abstract-instantiation guard on
-any PD-reading path added in the future; name-keyed metadata is the single
-source of truth instead.
-
 The MFA stored in the OTP child spec is:
   {beamtalk_supervisor, start_child_via_class_method, [ClassName, Module, Selector, Args]}
 All terms are atoms/lists (no pids), so the MFA survives class object restarts.
@@ -2233,13 +2216,6 @@ Selector is in compiled form (e.g., `class_create:value:`).
 -spec start_child_via_class_method(atom(), module(), atom(), [term()]) ->
     {ok, pid()} | {error, term()}.
 start_child_via_class_method(ClassName, Module, Selector, Args) ->
-    %% Set process dictionary entries needed by legacy PD-reading fallbacks.
-    %% These are normally set by the class gen_server during init;
-    %% we replicate them here so the class method runs correctly
-    %% in the supervisor process. `beamtalk_class_is_abstract` is intentionally
-    %% excluded — see the doc comment above.
-    put(beamtalk_class_name, ClassName),
-    put(beamtalk_class_module, Module),
     %% Mark this process as running a
     %% withClassMethod: child's factory directly in the real OTP supervisor
     %% process, so that any `self spawn`/`self spawnWith:`/`self spawnAs:`/
@@ -2271,8 +2247,6 @@ start_child_via_class_method(ClassName, Module, Selector, Args) ->
                 {error, beamtalk_exception_handler:ensure_wrapped(Error)}
         end
     after
-        erase(beamtalk_class_name),
-        erase(beamtalk_class_module),
         erase(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY)
     end.
 

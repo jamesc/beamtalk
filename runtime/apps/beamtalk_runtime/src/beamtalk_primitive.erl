@@ -1472,8 +1472,7 @@ Calling `self()` there would deadlock.
 Rather than reporting `none` in that case (which would make self-dispatch
 silently diverge from external dispatch, a pre/post-flush hazard), the
 `Pid =:= self()` branch resolves deadlock-free. It consults the local
-instance-method cache kept in the process dictionary by
-`beamtalk_object_class` (`beamtalk_class_instance_methods`), then walks the
+instance-method record the class published in its row, then walks the
 superclass chain — superclasses are *other* processes, so the normal
 `gen_server:call` resolution is safe for them.
 """.
@@ -1485,7 +1484,7 @@ runtime_instance_method(Class, Selector) ->
         Pid when is_pid(Pid) ->
             %% Dispatch is running inside this class gen_server: resolve without a
             %% deadlocking call to self().
-            runtime_instance_method_self(Selector);
+            runtime_instance_method_self(Class, Selector);
         _ ->
             none
     end.
@@ -1494,29 +1493,25 @@ runtime_instance_method(Class, Selector) ->
 Deadlock-free resolution of a fun-backed instance method from inside the class
 gen_server.
 
-Reads the local class's instance methods from the process-dictionary cache
-seeded by `beamtalk_object_class:init/1` (and kept current by hot reload). On a miss, walks the superclass chain — those are distinct
-processes, so the ordinary `gen_server:call`-based resolution is safe.
+Reads the local class's instance-method record from its row (published on
+`init/1` and on every hot reload). On a miss, walks the superclass chain — those
+are distinct processes, so the ordinary `gen_server:call`-based resolution is
+safe.
 """.
--spec runtime_instance_method_self(atom()) -> {ok, fun()} | none.
-runtime_instance_method_self(Selector) ->
-    LocalMethods =
-        case get(beamtalk_class_instance_methods) of
-            M when is_map(M) -> M;
-            _ -> #{}
-        end,
-    case maps:find(Selector, LocalMethods) of
-        {ok, #{block := Fun}} when is_function(Fun) ->
+-spec runtime_instance_method_self(atom(), atom()) -> {ok, fun()} | none.
+runtime_instance_method_self(Class, Selector) ->
+    case beamtalk_class_metadata:lookup_method_record(Class, instance, Selector) of
+        {ok, #{info := #{block := Fun}}} when is_function(Fun) ->
             {ok, Fun};
         _ ->
-            runtime_instance_method_in_super(Selector)
+            runtime_instance_method_in_super(Class, Selector)
     end.
 
 -doc "Resolve a fun-backed instance method on the superclass chain.".
--spec runtime_instance_method_in_super(atom()) -> {ok, fun()} | none.
-runtime_instance_method_in_super(Selector) ->
-    case get(beamtalk_class_superclass) of
-        Super when is_atom(Super), Super =/= none, Super =/= nil ->
+-spec runtime_instance_method_in_super(atom(), atom()) -> {ok, fun()} | none.
+runtime_instance_method_in_super(Class, Selector) ->
+    case beamtalk_class_metadata:lookup_superclass(Class) of
+        {ok, Super} when is_atom(Super), Super =/= none, Super =/= nil ->
             case beamtalk_class_registry:whereis_class(Super) of
                 SuperPid when is_pid(SuperPid), SuperPid =/= self() ->
                     runtime_instance_method_external(Super, SuperPid, Selector);

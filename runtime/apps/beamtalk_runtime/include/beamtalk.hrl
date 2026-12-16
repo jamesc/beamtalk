@@ -248,11 +248,9 @@
 %% unlinked (key absent — the more common case of a class method running
 %% inside the class's own gen_server, or a plain unsupervised spawn, where a
 %% link would incorrectly tie the new actor's lifetime to the caller).
-%% Deliberately a *dedicated* key, not `beamtalk_class_name` /
-%% `beamtalk_class_module` (also set by `start_child_via_class_method/4`,
-%% but *also* set by every class gen_server's own `init/1` via
-%% `beamtalk_object_class.erl` — so their presence alone cannot distinguish
-%% "inside a real supervisor" from "inside a class's own gen_server").
+%% A *dedicated* key: nothing else marks "inside a real supervisor" as opposed to
+%% "inside a class's own gen_server" (a class process is told apart by the pid
+%% reverse index, `beamtalk_class_registry:in_class_process/0`).
 -define(BT_SUPERVISOR_SPAWN_CONTEXT_KEY, '$bt_supervisor_spawn_context').
 
 %% BT-5213: the head of the raw error term a `String` or `Symbol` ordering

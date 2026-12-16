@@ -168,13 +168,12 @@ owner_alive(ClassName) ->
         not_found -> false
     end.
 
-%% Only a class gen_server seeds `beamtalk_class_instance_methods` (in `init/1`).
-%% A supervisor running a `withClassMethod:` factory sets `beamtalk_class_name`
-%% and `beamtalk_class_module` for legacy lookups, but it is not a class process
+%% Only a class gen_server is in the pid reverse index (`init/1` records it).
+%% A supervisor running a `withClassMethod:` factory is not a class process
 %% and may restart a class like any caller.
 -spec in_class_process() -> boolean().
 in_class_process() ->
-    get(beamtalk_class_instance_methods) =/= undefined.
+    class_name_for_pid(self()) =/= not_found.
 
 -doc """
 Get all class processes on this node.

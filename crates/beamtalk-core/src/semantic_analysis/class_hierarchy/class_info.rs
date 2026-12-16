@@ -510,8 +510,8 @@ pub struct InitializeAssignsSummary {
 /// `beamtalk_process_bound_selectors_tests`).
 ///
 /// - `new`, `new:`, `startLink`, `startLink:`: process-state constructors
-///   (ADR 0129); `basicNew`/`basicNewWith` read `beamtalk_class_name` /
-///   `beamtalk_class_module` from the class process's dictionary.
+///   (ADR 0129); `basicNew`/`basicNewWith` pass the class name and
+///   module their compiled bodies captured.
 /// - `spawn`, `spawnWith:`: actor instantiation, with dedicated
 ///   `beamtalk_class_dispatch:class_send_plain/3` clauses.
 /// - `supervise`, `spawnAs:`, `spawnWith:as:` (with `spawn`, `spawnWith:`

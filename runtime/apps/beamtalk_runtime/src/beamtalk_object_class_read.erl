@@ -33,6 +33,8 @@ Callers outside the class process call this module directly.
     local_instance_method_infos_safe/1,
     published_compiled_method/3,
     read_published/3,
+    own_class_facts/0,
+    own_class_name/0,
     reflection_class_name/1,
     superclass_safe/1
 ]).
@@ -57,8 +59,6 @@ Callers acting by *name* in that window (`classRemoveFromSystem`,
 Callers needing a liveness guarantee must check `is_process_alive/1`.
 """.
 -spec class_name_safe(pid()) -> beamtalk_object_class:class_name().
-class_name_safe(ClassPid) when ClassPid =:= self() ->
-    get(beamtalk_class_name);
 class_name_safe(ClassPid) ->
     case beamtalk_class_registry:class_name_for_pid(ClassPid) of
         {ok, ClassName} -> ClassName;
@@ -75,8 +75,6 @@ module, so a miss falls back to the plain `code:ensure_loaded/1` probe
 (BT-4627).
 """.
 -spec class_name_or_undefined(pid()) -> beamtalk_object_class:class_name() | undefined.
-class_name_or_undefined(ClassPid) when ClassPid =:= self() ->
-    get(beamtalk_class_name);
 class_name_or_undefined(ClassPid) ->
     case beamtalk_class_registry:class_name_for_pid(ClassPid) of
         {ok, ClassName} -> ClassName;
@@ -98,13 +96,53 @@ live_name(ClassPid) ->
     end.
 
 -doc """
+The registered name of the class whose process the caller is, or `undefined`
+for a process that is not a class process. Read from the pid reverse index (no
+message, so it is safe inside the class's own process, where a call to itself
+would exit `calling_self`).
+""".
+-spec own_class_name() -> beamtalk_object_class:class_name() | undefined.
+own_class_name() ->
+    case beamtalk_class_registry:class_name_for_pid(self()) of
+        {ok, ClassName} -> ClassName;
+        not_found -> undefined
+    end.
+
+-doc """
+`{Name, Module, IsAbstract}` of the class whose process the caller is, read from
+its row (ADR 0158): the self-view `new`/`spawn` from inside a class method needs.
+A fact the row does not hold (no module, as for a ClassBuilder class) is
+`undefined`, and so is every one of the three for a process that is not a class
+process; so is a non-boolean `IsAbstract`, which only a corrupt row holds.
+""".
+-spec own_class_facts() ->
+    {beamtalk_object_class:class_name() | undefined, atom() | undefined, boolean() | undefined}.
+own_class_facts() ->
+    case own_class_name() of
+        undefined ->
+            {undefined, undefined, undefined};
+        ClassName ->
+            Module =
+                case beamtalk_class_metadata:lookup_module(ClassName) of
+                    {ok, M} -> M;
+                    not_found -> undefined
+                end,
+            IsAbstract =
+                case beamtalk_class_metadata:lookup_is_abstract(ClassName) of
+                    {ok, B} when is_boolean(B) -> B;
+                    _ -> undefined
+                end,
+            {ClassName, Module, IsAbstract}
+    end.
+
+-doc """
 Get the superclass, preferring a deadlock-safe metadata lookup.
 
 Mirrors `beamtalk_object_class:module_name_safe/1`: resolves via
 `beamtalk_class_registry:class_name_for_pid/1` (a pure ETS reverse lookup, no
 message send) followed by `beamtalk_class_metadata:lookup_superclass/1` — the
 same ETS row `beamtalk_class_dispatch` reads on the dispatch hot path, kept in
-sync with the process dictionary by `beamtalk_class_publish:publish_class/5` at
+published by `beamtalk_class_publish:publish_class/5` at
 every `init/1` and `beamtalk_object_class:apply_class_info/2`. The row is the
 only source: a pid with no row exits `noproc` (`row_missing/2`).
 
@@ -113,8 +151,6 @@ source for the superclass that could disagree with the one dispatch uses
 mid-reload (ADR 0057).
 """.
 -spec superclass_safe(pid()) -> beamtalk_object_class:class_name() | none.
-superclass_safe(ClassPid) when ClassPid =:= self() ->
-    get(beamtalk_class_superclass);
 superclass_safe(ClassPid) ->
     read_published(
         ClassPid,
@@ -152,8 +188,6 @@ ClassBuilder class), which the row stores as an unset module.
 A pid with no row exits `noproc`, as for `instance_methods_safe/1`.
 """.
 -spec module_safe(pid()) -> atom().
-module_safe(ClassPid) when ClassPid =:= self() ->
-    get(beamtalk_class_module);
 module_safe(ClassPid) ->
     read_published(
         ClassPid,
@@ -469,12 +503,6 @@ compiled_method_map(ClassName, Side, Selector, Info, Source, Sig, Doc) ->
     }.
 
 %% The class name for a pid, from the node-local reverse index (no message).
-%% `self()` reads the process dictionary, like `class_name_safe/1`.
 -spec reflection_class_name(pid()) -> {ok, beamtalk_object_class:class_name()} | not_found.
-reflection_class_name(ClassPid) when ClassPid =:= self() ->
-    case get(beamtalk_class_name) of
-        undefined -> not_found;
-        Name -> {ok, Name}
-    end;
 reflection_class_name(ClassPid) ->
     beamtalk_class_registry:class_name_for_pid(ClassPid).

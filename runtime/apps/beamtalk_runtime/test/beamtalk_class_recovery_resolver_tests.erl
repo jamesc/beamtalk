@@ -161,9 +161,7 @@ recovery_test_() ->
             Parent = self(),
             _ = spawn_link(fun() ->
                 %% What `beamtalk_supervisor:start_child_via_class_method/4` sets: the
-                %% class's name and module, but no class gen_server state.
-                put(beamtalk_class_name, Name),
-                put(beamtalk_class_module, ?MOD),
+                %% spawn-context key, but no class identity (it is no class process).
                 put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
                 Parent ! {factory, beamtalk_class_registry:ensure_class(Name)}
             end),
@@ -209,13 +207,15 @@ recovery_test_() ->
             _ = crashed_class(Name),
             Parent = self(),
             Inside = spawn_link(fun() ->
-                put(beamtalk_class_instance_methods, #{}),
+                %% A class process is in the pid reverse index, as `init/1` leaves it.
+                beamtalk_test_class_row:as_class_process(Name),
                 Parent ! {inside, beamtalk_class_registry:recover_class(Name)}
             end),
             receive
                 {inside, Result} -> ?assertEqual({error, in_class_process}, Result)
             after 5000 -> error({timeout, Inside})
             end,
+            ok = beamtalk_class_registry:forget_class_pids(Inside, Name),
             ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name))
         end}
     ]}.
