@@ -1,9 +1,9 @@
 # Type compatibility on a structured type, not on type-name strings (BT-6064 spec)
 
-**Status:** implemented (ADR 0161, 2026-12-16). The string rules, the `#[ignore]`d differential and cost tests and the `COMPAT_HOOK` described below are deleted (BT-6319); the structured reference stays as the oracle for `bt6313_assignable_snapshot.rs`, and the reproduction commands below ran at `5802aa8`. Owner decisions 1–12 made 2026-12-15 (all recommended answers accepted). Revised after the independent review of #6542. No behaviour change: this
-document, [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md) (Accepted), and one `#[ignore]`d test
+**Status:** implemented (ADR 0161, 2026-12-16). The string rules, the `#[ignore]`d differential and cost tests and the `COMPAT_HOOK` described below are deleted (BT-6319); the structured reference stays in `bt6064_compat_differential.rs` as the oracle for `bt6313_assignable_snapshot.rs`, and the reproduction commands below ran at `5802aa8`. Owner decisions 1–12 made 2026-12-15 (all recommended answers accepted). Revised after the independent review of #6542. As first written (at `5802aa8`) the spec changed no behaviour: it added this
+document, [ADR 0161](../ADR/0161-type-compatibility-on-structured-types.md), and one `#[ignore]`d test
 module (`crates/beamtalk-core/src/semantic_analysis/type_checker/tests/bt6064_compat_differential.rs`) plus a
-`cfg(test)`-only hook in `compat.rs` that is unset by default.
+`cfg(test)`-only hook in `compat.rs` that was unset by default.
 **Base:** `main` at `5802aa8`; line numbers below are at that commit.
 **Owner direction (2026-12-15):** *types are compared only as structured types.* The string rules are deleted at
 the end, never kept as a fallback, and every text source is parsed once at the boundary.

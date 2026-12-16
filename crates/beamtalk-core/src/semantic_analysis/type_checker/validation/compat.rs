@@ -70,31 +70,42 @@ impl TypeChecker {
     /// hierarchy cannot show it: the class's superclass chain leaves the
     /// hierarchy (a parent in a separately compiled file), and `expected` is a
     /// type a class object can have, so the unknown parent might supply it. That is
-    /// a class-object type (`X class`, a protocol metatype), or a class of the
-    /// metaclass tower (`Class`, `Behaviour`, `Object`, `ProtoObject`), alone or
-    /// as a union member. An instance class such as `Integer` is never a class
+    /// a class-object type (`X class`, a protocol metatype), a class of the
+    /// metaclass tower (`Class`, `Behaviour`, `Object`, `ProtoObject`) or a
+    /// protocol (judged structurally), alone or as a union member. An instance class such as `Integer` is never a class
     /// object's class, whoever the parent is.
     pub(in super::super) fn class_object_fits_through_unknown_parent(
         class_name: &str,
         expected: &InferredType,
         hierarchy: &ClassHierarchy,
+        protocols: Option<&ProtocolRegistry>,
     ) -> bool {
-        fn class_object_type(expected: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+        fn class_object_type(
+            expected: &InferredType,
+            hierarchy: &ClassHierarchy,
+            protocols: Option<&ProtocolRegistry>,
+        ) -> bool {
             match expected {
                 InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => true,
+                // A protocol member is judged structurally, and an unknown parent
+                // may supply the class side that satisfies it.
                 InferredType::Known { class_name, .. } => {
                     hierarchy.is_subclass_of("Class", class_name)
+                        || hierarchy.is_protocol_class(class_name)
+                        || protocols.is_some_and(|registry| {
+                            TypeChecker::is_protocol_type(class_name, hierarchy, registry)
+                        })
                 }
-                InferredType::Union { members, .. } => {
-                    members.iter().any(|m| class_object_type(m, hierarchy))
-                }
+                InferredType::Union { members, .. } => members
+                    .iter()
+                    .any(|m| class_object_type(m, hierarchy, protocols)),
                 _ => false,
             }
         }
         if !hierarchy.has_class(class_name) || !hierarchy.has_cross_file_parent(class_name) {
             return false;
         }
-        class_object_type(expected, hierarchy)
+        class_object_type(expected, hierarchy, protocols)
     }
 
     /// Whether a class object `value` — `C class` (`Meta{C}`) or a protocol
@@ -330,9 +341,9 @@ impl TypeChecker {
     /// these same call sites (`declared_display`/`expected_display`) is not enough
     /// on its own — the string handed to the structural
     /// comparison functions must also be resolved, not left as the bare alias
-    /// name ("display-only" would leave a gap): `assignable` has no "unknown class" escape
+    /// name ("display-only" would leave a gap): `assignable` in `Mode::Strict` has no "unknown class" escape
     /// hatch, so an unresolved alias name would produce false-positive "Type
-    /// mismatch" warnings even for valid union members; `assignable`
+    /// mismatch" warnings even for valid union members; `Mode::Lenient`
     /// has one, so an unresolved alias name would make argument-type checking a
     /// silent no-op instead.
     ///

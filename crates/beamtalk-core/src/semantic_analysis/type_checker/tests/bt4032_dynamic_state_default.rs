@@ -8,7 +8,7 @@
 //! documented way to opt a slot out of checking in a `typed` class
 //! (ADR 0077). `check_state_defaults` compared the default's inferred
 //! type against the declared type with `assignable`, which has
-//! no unknown-class escape hatch (unlike `assignable`), so a
+//! no unknown-class escape hatch (unlike its lenient mode), so a
 //! declared `Dynamic` rejected every `Known` literal default while a
 //! class-reference default (inferred `Meta`, skipped conservatively)
 //! stayed silent.

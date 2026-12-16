@@ -1052,13 +1052,17 @@ impl TypeChecker {
         let class_literal_compat = !instance_compat
             && is_class_ref_arg
             && hierarchy.has_class(actual_ty)
-            && (Self::class_object_fits_through_unknown_parent(actual_ty, expected, hierarchy)
-                || assignable(
-                    &InferredType::meta(actual_ty.clone()),
-                    expected,
-                    hierarchy,
-                    Mode::Lenient,
-                ));
+            && (Self::class_object_fits_through_unknown_parent(
+                actual_ty,
+                expected,
+                hierarchy,
+                self.protocol_registry.as_deref(),
+            ) || assignable(
+                &InferredType::meta(actual_ty.clone()),
+                expected,
+                hierarchy,
+                Mode::Lenient,
+            ));
         if !instance_compat && !class_literal_compat {
             let param_pos = i + 1;
             // Render `UndefinedObject` as `Nil` in user-facing messages.
@@ -1126,7 +1130,12 @@ impl TypeChecker {
             || matches!(
                 arg_ty,
                 InferredType::Meta { class_name, .. }
-                    if Self::class_object_fits_through_unknown_parent(class_name, expected, hierarchy)
+                    if Self::class_object_fits_through_unknown_parent(
+                        class_name,
+                        expected,
+                        hierarchy,
+                        self.protocol_registry.as_deref(),
+                    )
             );
         if !compat {
             let param_pos = i + 1;

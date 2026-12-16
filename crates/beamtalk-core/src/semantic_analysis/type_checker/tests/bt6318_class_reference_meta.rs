@@ -196,9 +196,14 @@ fn a_send_through_a_local_bound_to_class_method_self_is_accepted() {
 #[test]
 fn an_unknown_parent_excuses_a_class_object_parameter_only() {
     let msgs = type_messages(
-        "OtherFile subclass: Child\n  \
+        "Protocol define: Pingable\n  ping -> Integer\n\n\
+         OtherFile subclass: Child\n  \
            ping => 1\n\
+         OtherFile subclass: Silent\n  \
+           other => 1\n\
          Object subclass: Probe\n  \
+           takeProto: p :: Pingable | Nil => p\n  \
+           okProto => self takeProto: Silent\n  \
            takeClass: c :: Class => c\n  \
            takeMeta: c :: Child class => c\n  \
            takeInt: i :: Integer => i\n  \

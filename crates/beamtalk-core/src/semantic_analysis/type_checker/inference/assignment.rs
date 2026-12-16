@@ -528,8 +528,8 @@ impl TypeChecker {
 
     /// One value member against one declared member of
     /// [`Self::members_conform_structurally`]. `union`: the declared member
-    /// is one of several, where `assignable` judges a
-    /// non-protocol member by `assignable` (unknown classes
+    /// is one of several, where the lenient rule judges a
+    /// non-protocol member (`assignable` in `Mode::Lenient`: unknown classes
     /// accepted) — kept so a protocol in the union changes nothing else.
     pub(in crate::semantic_analysis::type_checker) fn conforms_structurally(
         value: &InferredType,
