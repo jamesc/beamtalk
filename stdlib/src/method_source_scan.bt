@@ -10,10 +10,8 @@
 /// which does not start it either; the scans are exercised end to end by the
 /// REPL protocol suite.
 ///
-/// The class is declared `internal`, but the stdlib builtin metadata does not carry
-/// that modifier yet, so the compiler does not refuse a use from another package
-/// (the generator writes `is_internal: false` for every class). Treat it as private
-/// to `SystemNavigation`.
+/// The class is declared `internal`: package-private to the stdlib, so the compiler
+/// refuses a use from another package (E0401). It is private to `SystemNavigation`.
 ///
 /// These are the queries that stay scans (D16): they are asked per method or
 /// per hierarchy, not system-wide, so the index does not carry them.

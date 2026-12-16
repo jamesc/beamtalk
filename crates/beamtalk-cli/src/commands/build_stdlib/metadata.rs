@@ -68,7 +68,7 @@ pub(super) fn mark_actor_subclasses(class_metadata: &mut [ClassMeta]) {
 /// Class modifier flags from class hierarchy analysis.
 ///
 /// Groups the boolean modifiers that describe a class's constraints (sealed,
-/// abstract, typed, native). Extracted from `ClassMeta` to keep that struct
+/// abstract, typed, native, internal). Extracted from `ClassMeta` to keep that struct
 /// focused on identity and structure.
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)] // these 5 bools are orthogonal class modifier flags
@@ -95,7 +95,7 @@ pub(super) struct ClassMeta {
     pub(super) class_name: String,
     /// Name of the superclass, or `"none"` for root classes.
     pub(super) superclass_name: String,
-    /// Class modifier flags (sealed, abstract, typed, native).
+    /// Class modifier flags (sealed, abstract, typed, native, internal).
     pub(super) modifiers: ClassModifiers,
     /// Class kind: object, value, or actor (ADR 0067/0070).
     pub(super) class_kind: beamtalk_core::ast::ClassKind,
