@@ -288,16 +288,17 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
 /// and the accumulating `referenced_aliases` dependency set (ADR 0108
 /// hot-reload re-check trigger) — as one value.
 ///
-/// Every call site that needs *both* fields previously reached
-/// `self.alias_registry.as_deref()` and `&mut self.referenced_aliases` (or
-/// `self.referenced_aliases.extend(deps)`) as two separate `TypeChecker`
-/// field accesses; `TypeChecker::resolution_context` hands back one value
-/// instead, and [`Self::resolve_type_annotation`] collapses the
-/// "resolve, then extend" two-step into a single call. Kept to the sites
-/// that pair the two fields together (`inference/`'s `Simple` annotation +
-/// declared-state-type resolution sites); the many call sites that only
-/// ever needed `alias_registry` alone (never tracking deps) are unaffected
-/// and keep passing `Option<&AliasRegistry>` directly.
+/// The dependency set is an interior-mutable [`AliasDeps`] held by shared
+/// reference, so a context records through `&self` and several can coexist.
+/// `TypeChecker::resolution_context` builds one over the checker's own fields;
+/// a pass outside the checker (sendability tiering, nil admission, alias
+/// tooling) builds one over an [`AliasDeps`] of its own and hands the recorded
+/// set back through its result (BT-6367). [`Self::resolve_type_annotation`]
+/// and [`Self::resolve_declared_type`] resolve and record in one call, so no
+/// resolution here can expand an alias and forget to report it. Code that
+/// only ever needs `alias_registry` and never tracks dependencies keeps
+/// passing `Option<&AliasRegistry>` to the plain `resolve_type_annotation*`
+/// entry points.
 pub(in crate::semantic_analysis) struct ResolutionContext<'a> {
     alias_registry: Option<&'a AliasRegistry>,
     referenced_aliases: &'a AliasDeps,
@@ -341,9 +342,11 @@ impl AliasDeps {
 }
 
 impl<'a> ResolutionContext<'a> {
-    /// Constructs a context from disjoint borrows of the fields it bundles.
-    /// Callers reach this through `TypeChecker::resolution_context`, not
-    /// directly.
+    /// Constructs a context over a registry, a hierarchy and the dependency
+    /// set to record into. Inside the checker, reach this through
+    /// `TypeChecker::resolution_context`; a pass outside the checker builds
+    /// one over its own [`AliasDeps`] and carries that set out through its
+    /// result (BT-6367).
     pub(in crate::semantic_analysis) fn new(
         alias_registry: Option<&'a AliasRegistry>,
         referenced_aliases: &'a AliasDeps,
@@ -439,9 +442,10 @@ impl<'a> ResolutionContext<'a> {
 /// nothing, so a production call site that used it could expand an alias
 /// without the dependency reaching `referenced_aliases` (ADR 0108's
 /// hot-reload re-check trigger). Production code resolves through
-/// [`resolve_declared_type_in_with_alias_deps`] (via
-/// `TypeChecker::resolve_declared_recording` inside the checker) or, where no
-/// alias registry can exist, [`resolve_declared_type_without_aliases`].
+/// [`ResolutionContext::resolve_declared_type`] (built by
+/// `TypeChecker::resolution_context` inside the checker, or over a pass's own
+/// [`AliasDeps`] outside it) or, where no alias registry can exist,
+/// [`resolve_declared_type_without_aliases`].
 #[cfg(test)]
 pub(in crate::semantic_analysis) fn resolve_declared_type(
     dt: &DeclaredType,
@@ -489,28 +493,6 @@ fn resolve_declared_type_in(
         &mut expanding,
         &mut memo,
     )
-}
-
-/// [`resolve_declared_type_in`] for a pass that is **not** part of the type
-/// checker and has no `referenced_aliases` accumulator to record into: the
-/// definite-assignment nil-admission check, the sendability validator's field
-/// tiering and `AliasRegistry`'s own tooling entry points.
-///
-/// It expands aliases and records nothing, so its name says so. A call site
-/// inside the checker must use `TypeChecker::resolution_context` /
-/// [`ResolutionContext::resolve_declared_type`] instead, which cannot forget
-/// the recording (BT-6330). Recording for the passes above is tracked
-/// separately: each would need its dependencies carried out through its own
-/// result.
-pub(in crate::semantic_analysis) fn resolve_declared_type_untracked(
-    dt: &DeclaredType,
-    subst: &SubstitutionMap,
-    protocol_registry: Option<&ProtocolRegistry>,
-    alias_registry: Option<&AliasRegistry>,
-    ctx: TypeStringContext,
-    hierarchy: Option<&ClassHierarchy>,
-) -> InferredType {
-    resolve_declared_type_in(dt, subst, protocol_registry, alias_registry, ctx, hierarchy)
 }
 
 /// [`resolve_declared_type_in`] for a call site that has no alias registry

@@ -65,8 +65,7 @@ use crate::semantic_analysis::namespace_collision::{
 };
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::{
-    InferredType, resolve_bare_declared_name, resolve_declared_type_untracked,
-    resolve_type_annotation,
+    AliasDeps, InferredType, ResolutionContext, resolve_bare_declared_name, resolve_type_annotation,
 };
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
@@ -842,14 +841,32 @@ impl AliasRegistry {
     /// [`resolve_display_name`](Self::resolve_display_name) makes.
     #[must_use]
     pub fn resolve_declared(&self, declared: &DeclaredType) -> InferredType {
-        resolve_declared_type_untracked(
+        self.resolve_declared_with_deps(declared).0
+    }
+
+    /// [`resolve_declared`](Self::resolve_declared), also returning every alias
+    /// name the expansion touched (sorted, deduplicated; transitive, so
+    /// resolving `Outer` where `type Outer = Inner` yields both).
+    ///
+    /// The one resolution this registry offers, so a tooling caller that
+    /// caches a result can key it by the aliases it depends on (BT-6367);
+    /// `resolve_declared` drops them for callers, like the language service's
+    /// completion, that recompute on every request.
+    #[must_use]
+    pub fn resolve_declared_with_deps(
+        &self,
+        declared: &DeclaredType,
+    ) -> (InferredType, Vec<EcoString>) {
+        let deps = AliasDeps::default();
+        let resolved = ResolutionContext::new(Some(self), &deps, None).resolve_declared_type(
             declared,
             &HashMap::new(),
             None,
-            Some(self),
             crate::semantic_analysis::type_checker::TypeStringContext::Declared,
-            None,
-        )
+        );
+        let mut names: Vec<EcoString> = deps.take().into_iter().collect();
+        names.sort();
+        (resolved, names)
     }
 
     /// Checks if an alias exists in the registry.

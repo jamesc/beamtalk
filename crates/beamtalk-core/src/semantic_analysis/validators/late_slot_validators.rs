@@ -22,19 +22,26 @@
 
 use crate::ast::{ClassKind, DeclaredKeyword, Module, SlotKind, StateDeclaration};
 use crate::semantic_analysis::ClassHierarchy;
-use crate::semantic_analysis::definite_assignment::admits_nil_type_annotation;
+use crate::semantic_analysis::definite_assignment::admits_nil_type_annotation_recording;
 use crate::semantic_analysis::{AliasRegistry, ProtocolRegistry};
 use crate::source_analysis::Diagnostic;
+use ecow::EcoString;
 
 /// Runs every `late`-declaration check (ADR 0124 §1, §5) over a module's
 /// instance (`state`/`field`) declarations.
+///
+/// Returns every alias name the nil-admission check expanded, for the caller to
+/// merge into `referenced_aliases` (ADR 0108's hot-reload re-check trigger,
+/// BT-6367): a class whose only use of an alias is a `late` slot's annotation
+/// must be rechecked when the alias is redefined.
 pub(crate) fn check_late_slot_declarations(
     module: &Module,
     hierarchy: &ClassHierarchy,
     protocols: &ProtocolRegistry,
     aliases: &AliasRegistry,
     diagnostics: &mut Vec<Diagnostic>,
-) {
+) -> Vec<EcoString> {
+    let mut alias_deps = Vec::new();
     for class in &module.classes {
         let resolved_kind = hierarchy.resolve_class_kind(class.name.name.as_str());
         for decl in &class.state {
@@ -45,9 +52,11 @@ pub(crate) fn check_late_slot_declarations(
                 protocols,
                 aliases,
                 diagnostics,
+                &mut alias_deps,
             );
         }
     }
+    alias_deps
 }
 
 /// Runs the four checks against a single `late`-declared slot; a no-op for
@@ -59,6 +68,7 @@ fn check_late_slot_declaration(
     protocols: &ProtocolRegistry,
     aliases: &AliasRegistry,
     diagnostics: &mut Vec<Diagnostic>,
+    alias_deps: &mut Vec<EcoString>,
 ) {
     if decl.slot_kind != SlotKind::Late {
         return;
@@ -112,7 +122,13 @@ fn check_late_slot_declaration(
             );
         }
         Some(type_annotation)
-            if admits_nil_type_annotation(type_annotation, aliases, hierarchy, protocols) =>
+            if admits_nil_type_annotation_recording(
+                type_annotation,
+                aliases,
+                hierarchy,
+                protocols,
+                alias_deps,
+            ) =>
         {
             let field_name = decl.name.name.as_str();
             diagnostics.push(

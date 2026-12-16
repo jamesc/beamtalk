@@ -654,12 +654,16 @@ impl TypeChecker {
             };
             let has_default = hierarchy.state_field_has_default(class_name, &field_name);
             let slot_kind = hierarchy.state_field_kind(class_name, &field_name);
-            if !crate::semantic_analysis::requires_definite_assignment_for_declared_type(
+            let mut alias_deps = Vec::new();
+            let requires = crate::semantic_analysis::definite_assignment::requires_definite_assignment_for_declared_type_recording(
                 &ty,
                 has_default,
                 slot_kind,
                 aliases,
-            ) {
+                &mut alias_deps,
+            );
+            self.referenced_aliases.extend(alias_deps);
+            if !requires {
                 continue;
             }
             let (message, hint) = describe(&field_name, &ty.to_string());

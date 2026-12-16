@@ -72,8 +72,9 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
-    InferredType, TypeStringContext, resolve_declared_type_untracked,
+    AliasDeps, InferredType, ResolutionContext, TypeStringContext,
 };
+use ecow::EcoString;
 use std::collections::HashMap;
 
 /// `true` if `decl` must be definitely assigned before `initialize` returns
@@ -112,6 +113,10 @@ pub fn requires_definite_assignment(decl: &StateDeclaration, aliases: &AliasRegi
 /// so the construction-site check and the declaration-site
 /// [`requires_definite_assignment`] share one predicate rather than
 /// re-deriving the same "no default, not late, not nilable" rule twice.
+///
+/// Discards the aliases it expanded: for a caller whose result no live alias
+/// redefinition can invalidate. The type checker's construction-site check
+/// uses [`requires_definite_assignment_for_declared_type_recording`] instead.
 #[must_use]
 pub fn requires_definite_assignment_for_declared_type(
     ty: &DeclaredType,
@@ -119,17 +124,47 @@ pub fn requires_definite_assignment_for_declared_type(
     slot_kind: SlotKind,
     aliases: &AliasRegistry,
 ) -> bool {
+    requires_definite_assignment_for_declared_type_recording(
+        ty,
+        has_default,
+        slot_kind,
+        aliases,
+        &mut Vec::new(),
+    )
+}
+
+/// [`requires_definite_assignment_for_declared_type`] that appends every alias
+/// name its resolution expanded to `alias_deps` (ADR 0108's hot-reload
+/// re-check trigger, BT-6367): a class whose only use of an alias is this
+/// check must still be rechecked when the alias is redefined.
+pub(in crate::semantic_analysis) fn requires_definite_assignment_for_declared_type_recording(
+    ty: &DeclaredType,
+    has_default: bool,
+    slot_kind: SlotKind,
+    aliases: &AliasRegistry,
+    alias_deps: &mut Vec<EcoString>,
+) -> bool {
     if slot_kind == SlotKind::Late || has_default {
         return false;
     }
-    !is_nilable_declared_type(ty, aliases)
+    let deps = AliasDeps::default();
+    let nilable = is_nilable_declared_type(ty, aliases, &deps);
+    alias_deps.extend(deps.take());
+    !nilable
 }
 
 /// `true` if `annotation` admits `nil` once ADR 0108 aliases and ADR 0102
 /// intersection/negation operators are resolved — see the module doc.
 #[must_use]
+///
+/// Discards the aliases it expanded (codegen's init-time nil check: no live
+/// alias redefinition has a result to recheck there).
 pub fn is_nilable_type_annotation(annotation: &TypeAnnotation, aliases: &AliasRegistry) -> bool {
-    is_nilable_declared_type(&DeclaredType::from(annotation), aliases)
+    is_nilable_declared_type(
+        &DeclaredType::from(annotation),
+        aliases,
+        &AliasDeps::default(),
+    )
 }
 
 /// [`is_nilable_type_annotation`] for a flattened type-name string (e.g.
@@ -144,8 +179,10 @@ pub fn is_nilable_type_annotation(annotation: &TypeAnnotation, aliases: &AliasRe
 /// chain mixing `&` and `\` without parentheses) degrades to an opaque
 /// non-nilable class name.
 #[must_use]
+///
+/// Discards the aliases it expanded, like [`is_nilable_type_annotation`].
 pub fn is_nilable_type_name(name: &str, aliases: &AliasRegistry) -> bool {
-    is_nilable_declared_type(&DeclaredType::parse(name), aliases)
+    is_nilable_declared_type(&DeclaredType::parse(name), aliases, &AliasDeps::default())
 }
 
 /// Shared resolution step for [`is_nilable_type_annotation`],
@@ -157,22 +194,21 @@ fn resolve_for_nil_admission(
     dt: &DeclaredType,
     aliases: &AliasRegistry,
     protocols: Option<&ProtocolRegistry>,
+    deps: &AliasDeps,
 ) -> InferredType {
-    resolve_declared_type_untracked(
+    ResolutionContext::new(Some(aliases), deps, None).resolve_declared_type(
         dt,
         &HashMap::new(),
         protocols,
-        Some(aliases),
         TypeStringContext::Declared,
-        None,
     )
 }
 
 /// Shared resolution step for both [`is_nilable_type_annotation`] and
 /// [`is_nilable_type_name`]: resolve `dt` to an [`InferredType`] (expanding
 /// aliases through `aliases`) and check the result for nil-admission.
-fn is_nilable_declared_type(dt: &DeclaredType, aliases: &AliasRegistry) -> bool {
-    let resolved = resolve_for_nil_admission(dt, aliases, None);
+fn is_nilable_declared_type(dt: &DeclaredType, aliases: &AliasRegistry, deps: &AliasDeps) -> bool {
+    let resolved = resolve_for_nil_admission(dt, aliases, None, deps);
     is_nilable_inferred(&resolved)
 }
 
@@ -181,6 +217,10 @@ fn is_nilable_declared_type(dt: &DeclaredType, aliases: &AliasRegistry) -> bool 
 /// already has a value for the unassigned state. See the module doc for how
 /// this wide reading differs from [`is_nilable_type_annotation`]'s narrow
 /// one, and why.
+///
+/// Discards the aliases it expanded; the `late`-slot validator uses
+/// [`admits_nil_type_annotation_recording`] so its aliases reach
+/// `referenced_aliases`.
 #[must_use]
 pub fn admits_nil_type_annotation(
     annotation: &TypeAnnotation,
@@ -188,8 +228,27 @@ pub fn admits_nil_type_annotation(
     hierarchy: &ClassHierarchy,
     protocols: &ProtocolRegistry,
 ) -> bool {
-    let resolved =
-        resolve_for_nil_admission(&DeclaredType::from(annotation), aliases, Some(protocols));
+    admits_nil_type_annotation_recording(annotation, aliases, hierarchy, protocols, &mut Vec::new())
+}
+
+/// [`admits_nil_type_annotation`] that appends every alias name its
+/// resolution expanded to `alias_deps` (ADR 0108's hot-reload re-check
+/// trigger, BT-6367).
+pub(in crate::semantic_analysis) fn admits_nil_type_annotation_recording(
+    annotation: &TypeAnnotation,
+    aliases: &AliasRegistry,
+    hierarchy: &ClassHierarchy,
+    protocols: &ProtocolRegistry,
+    alias_deps: &mut Vec<EcoString>,
+) -> bool {
+    let deps = AliasDeps::default();
+    let resolved = resolve_for_nil_admission(
+        &DeclaredType::from(annotation),
+        aliases,
+        Some(protocols),
+        &deps,
+    );
+    alias_deps.extend(deps.take());
     inferred_admits_nil(
         &resolved,
         &|class_name| admits_nil_known_class(class_name, hierarchy, protocols),

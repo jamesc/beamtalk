@@ -35,8 +35,8 @@ use crate::ast::ClassKind;
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 
-use super::InferredType;
 use super::type_resolver;
+use super::{AliasDeps, InferredType, ResolutionContext};
 
 /// The scope over which a `HandleScoped` value's backing handle stays valid.
 ///
@@ -205,13 +205,30 @@ const MAX_COMPOSE_DEPTH: u8 = 12;
 /// `Tier::Unknown` for the opaque alias name. Pass `None` when no registry
 /// is available, in which case an alias-typed field falls back to
 /// `Tier::Unknown` for the opaque alias name.
+///
+/// **Alias dependencies (BT-6367).** Expanding an alias-typed field reads the
+/// alias, so every alias name expanded is recorded into `alias_deps`; the
+/// caller carries that set into `referenced_aliases` (ADR 0108's hot-reload
+/// re-check trigger). Without it a class whose only use of an alias is this
+/// tiering is not rechecked when the alias is redefined.
 #[must_use]
-pub(crate) fn tier_of(
+pub(in crate::semantic_analysis) fn tier_of_recording(
+    ty: &InferredType,
+    hierarchy: &ClassHierarchy,
+    alias_registry: Option<&AliasRegistry>,
+    alias_deps: &AliasDeps,
+) -> Tier {
+    tier_of_depth(ty, hierarchy, 0, alias_registry, alias_deps)
+}
+
+/// [`tier_of_recording`] for a test that has no dependency set to carry out.
+#[cfg(test)]
+fn tier_of(
     ty: &InferredType,
     hierarchy: &ClassHierarchy,
     alias_registry: Option<&AliasRegistry>,
 ) -> Tier {
-    tier_of_depth(ty, hierarchy, 0, alias_registry)
+    tier_of_recording(ty, hierarchy, alias_registry, &AliasDeps::default())
 }
 
 // `Never` and `Meta` coincide at `Sendable` but describe distinct cases.
@@ -221,6 +238,7 @@ fn tier_of_depth(
     hierarchy: &ClassHierarchy,
     depth: u8,
     alias_registry: Option<&AliasRegistry>,
+    alias_deps: &AliasDeps,
 ) -> Tier {
     if depth >= MAX_COMPOSE_DEPTH {
         return Tier::Sendable;
@@ -240,12 +258,19 @@ fn tier_of_depth(
             class_name,
             type_args,
             ..
-        } => tier_of_known(class_name, type_args, hierarchy, depth, alias_registry),
+        } => tier_of_known(
+            class_name,
+            type_args,
+            hierarchy,
+            depth,
+            alias_registry,
+            alias_deps,
+        ),
         // A union value may be *any* member — take the weakest so a hazardous
         // member is not masked by a sendable one.
         InferredType::Union { members, .. } => members
             .iter()
-            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry))
+            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry, alias_deps))
             .reduce(Tier::join)
             .unwrap_or(Tier::Unknown),
         // An intersection value satisfies *every* member at once, so its
@@ -254,18 +279,18 @@ fn tier_of_depth(
         // safer co-member. Same weakest-wins rule as a union.
         InferredType::Intersection { members, .. } => members
             .iter()
-            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry))
+            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry, alias_deps))
             .reduce(Tier::join)
             .unwrap_or(Tier::Unknown),
         // A map shape (ADR 0147) is a dictionary at runtime: grade it as the
         // `Dictionary(K, V)` it behaves as, so its field values (or `Object`
         // when open) decide the tier exactly as a plain dictionary's would.
         InferredType::Shape { .. } => ty.dictionary_view().map_or(Tier::Unknown, |view| {
-            tier_of_depth(&view, hierarchy, depth, alias_registry)
+            tier_of_depth(&view, hierarchy, depth, alias_registry, alias_deps)
         }),
         // `A \ B` is still an `A`.
         InferredType::Negation { base, .. } => {
-            tier_of_depth(base, hierarchy, depth, alias_registry)
+            tier_of_depth(base, hierarchy, depth, alias_registry, alias_deps)
         }
     }
 }
@@ -276,6 +301,7 @@ fn tier_of_known(
     hierarchy: &ClassHierarchy,
     depth: u8,
     alias_registry: Option<&AliasRegistry>,
+    alias_deps: &AliasDeps,
 ) -> Tier {
     let name = class_name.as_str();
     // The builtin hazard table takes precedence over class kind: `Pid` is
@@ -309,7 +335,13 @@ fn tier_of_known(
     // Generic composition (ADR 0102 `type_args`): a container is as weak as its
     // weakest element — `List(Port)` (a `Collection` → `Value`) → `HandleScoped`.
     for arg in type_args {
-        tier = tier.join(tier_of_depth(arg, hierarchy, depth + 1, alias_registry));
+        tier = tier.join(tier_of_depth(
+            arg,
+            hierarchy,
+            depth + 1,
+            alias_registry,
+            alias_deps,
+        ));
     }
 
     // `Value` structural composition: a Value inherits the weakest tier of its
@@ -332,15 +364,21 @@ fn tier_of_known(
                 // to its declared type before tiering, instead of treating
                 // the alias name as an unresolved nominal class.
                 Some(field_ty) => {
-                    let field_type = type_resolver::resolve_declared_type_untracked(
-                        &field_ty,
-                        &type_resolver::SubstitutionMap::new(),
-                        None,
+                    let field_type =
+                        ResolutionContext::new(alias_registry, alias_deps, Some(hierarchy))
+                            .resolve_declared_type(
+                                &field_ty,
+                                &type_resolver::SubstitutionMap::new(),
+                                None,
+                                super::TypeStringContext::Declared,
+                            );
+                    tier_of_depth(
+                        &field_type,
+                        hierarchy,
+                        depth + 1,
                         alias_registry,
-                        super::TypeStringContext::Declared,
-                        Some(hierarchy),
-                    );
-                    tier_of_depth(&field_type, hierarchy, depth + 1, alias_registry)
+                        alias_deps,
+                    )
                 }
                 // An untyped field carries no static tier — treat as Unknown.
                 None => Tier::Unknown,
@@ -371,7 +409,9 @@ pub fn hover_tier_label(
     hierarchy: &ClassHierarchy,
     alias_registry: Option<&AliasRegistry>,
 ) -> Option<String> {
-    match tier_of(ty, hierarchy, alias_registry) {
+    // Hover is tooling: nothing is rechecked from it, so the aliases the
+    // tiering expands are not carried anywhere.
+    match tier_of_recording(ty, hierarchy, alias_registry, &AliasDeps::default()) {
         Tier::SendableRef => Some("SendableRef".to_string()),
         Tier::HandleScoped(scope) => Some(format!("HandleScoped(#{})", scope.as_atom())),
         Tier::Sendable | Tier::Unknown => None,
