@@ -175,3 +175,21 @@ fn a_shape_slot_is_unchanged() {
         "got: {msgs:#?}"
     );
 }
+
+/// D13 reaches a nullable parameter and a nested slot too, not only a top-level
+/// `Known` parameter (BT-6320 review).
+#[test]
+fn a_symbol_slot_fits_through_a_union_parameter_and_a_nested_slot() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  \
+           takeMaybe: xs :: List(Opt) | Nil -> Integer => 1\n  \
+           runMaybe: ys :: List(Symbol) -> Integer => self takeMaybe: ys\n  \
+           takeNested: xs :: List(List(Opt)) -> Integer => 1\n  \
+           runNested: ys :: List(List(Symbol)) -> Integer => self takeNested: ys\n  \
+           class takeMaybeC: xs :: List(Opt) | Nil -> Integer => 1\n  \
+           class runMaybeC: ys :: List(Symbol) -> Integer => self takeMaybeC: ys\n  \
+           takeList: xs :: List(Opt) -> Integer => 1\n  \
+           runUnion: ys :: List(Symbol) | List(Symbol) -> Integer => self takeList: ys\n"
+    ));
+    assert_eq!(msgs, Vec::<String>::new());
+}

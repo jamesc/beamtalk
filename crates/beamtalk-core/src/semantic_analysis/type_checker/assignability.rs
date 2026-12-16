@@ -416,27 +416,37 @@ pub(super) fn widen_symbol_literal_slots(expected: &InferredType) -> InferredTyp
             _ => false,
         }
     }
-    match expected {
-        InferredType::Known {
-            class_name,
-            type_args,
-            provenance,
-        } if type_args.iter().any(is_symbol_literal_type) => InferredType::Known {
-            class_name: class_name.clone(),
-            type_args: type_args
-                .iter()
-                .map(|arg| {
-                    if is_symbol_literal_type(arg) {
-                        InferredType::known("Symbol")
-                    } else {
-                        arg.clone()
-                    }
-                })
-                .collect(),
-            provenance: provenance.clone(),
-        },
-        other => other.clone(),
+    // A type argument: a symbol-literal slot becomes `Symbol`, any other is
+    // searched in turn (a nested slot, a union's members).
+    fn widen_slot(arg: &InferredType) -> InferredType {
+        if is_symbol_literal_type(arg) {
+            InferredType::known("Symbol")
+        } else {
+            widen(arg)
+        }
     }
+    fn widen(ty: &InferredType) -> InferredType {
+        match ty {
+            InferredType::Known {
+                class_name,
+                type_args,
+                provenance,
+            } if !type_args.is_empty() => InferredType::Known {
+                class_name: class_name.clone(),
+                type_args: type_args.iter().map(widen_slot).collect(),
+                provenance: provenance.clone(),
+            },
+            InferredType::Union {
+                members,
+                provenance,
+            } => InferredType::Union {
+                members: members.iter().map(widen).collect(),
+                provenance: provenance.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    widen(expected)
 }
 
 /// `ty` with each union type argument replaced by `Dynamic`.

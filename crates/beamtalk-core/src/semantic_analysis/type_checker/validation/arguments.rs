@@ -1264,9 +1264,11 @@ impl TypeChecker {
         // Check every other union member against the
         // expected type via the shared classification.
         let instance_members = Self::non_class_object_members(members);
+        // D13 applies to a union argument's members too.
+        let expected_args_widened = widen_symbol_literal_slots(expected);
         let (compat, incompatible) = match classify_union_arg_assignable(
             &instance_members,
-            expected,
+            &expected_args_widened,
             &Judge::new(hierarchy, None),
         ) {
             UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => return,
