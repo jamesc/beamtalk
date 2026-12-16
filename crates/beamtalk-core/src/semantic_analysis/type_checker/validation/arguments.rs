@@ -551,9 +551,9 @@ impl TypeChecker {
                     ),
                 });
             self.referenced_aliases.extend(alias_deps);
-            // A class literal, or `self` in a class method, is a class object
-            // that inference types as its instance (BT-6316: until class
-            // references infer `Meta`, ADR 0161 step 4j).
+            // `self` in a class method is a class object that inference types
+            // as its instance; a class literal infers `Meta` and takes the
+            // metatype path.
             let is_class_ref_arg = arg_exprs.and_then(|exprs| exprs.get(i)).is_some_and(|e| {
                 matches!(e, Expression::ClassReference { .. })
                     || (e.is_self() && env.is_some_and(|env| env.in_class_method))
@@ -1027,30 +1027,11 @@ impl TypeChecker {
         // instance-side chain fails, re-check via `Metaclass` so parameters
         // declared `:: Behaviour` / `:: Class` / `:: Object` / `:: ProtoObject`
         // accept any class literal.
-        // Short-circuit: only consult the metaclass chain when the
-        // instance-side check fails. Keeps the hot path at one
-        // `is_type_compatible` call per argument.
-        //
-        // `is_type_compatible` has a shortcut where
-        // `expected == "Class"` accepts any known class name
-        // unconditionally. With the metaclass-tower check
-        // handling class literals properly, that shortcut must be
-        // scoped to class-literal arguments here so a plain
-        // `TestCase` instance does not satisfy a `:: Class`
-        // parameter.
-        //
-        // This guard must
-        // check `expected_structural`, not the bare `expected_ty`
-        // — otherwise `type MyAlias = Class` would resolve to
-        // `expected_structural == "Class"` while `expected_ty`
-        // still names the alias, silently skipping the guard and
-        // letting `is_type_compatible`'s shortcut accept
-        // any known class instance against a `:: MyAlias` param.
-        //
-        // With the shortcut suppressed, a value whose own type is
-        // `Class` or a subclass of it (e.g. a forwarded `:: Class`
-        // parameter, BT-4599) is still compatible: check that by
-        // the nominal chain directly, bypassing the shortcut.
+        // A plain instance does not satisfy a `:: Class` parameter (ADR 0161
+        // step 4j: class literals infer `Meta`, so the old "any known class is
+        // a `Class`" shortcut is gone); a value whose own type is `Class` or a
+        // subclass of it (a forwarded `:: Class` parameter, BT-4599) is
+        // compatible nominally.
         let Some(actual_ty) = rule_class_name(arg_ty) else {
             return;
         };
@@ -1058,16 +1039,7 @@ impl TypeChecker {
         // A bare argument is judged by its class alone (`class_only`).
         let bare_arg = class_only(arg_ty);
         let arg_ty = &bare_arg;
-        let class_shortcut_applies = matches!(
-            expected,
-            InferredType::Known { class_name, type_args, .. }
-                if class_name.as_str() == "Class" && type_args.is_empty()
-        ) && !is_class_ref_arg;
-        let instance_compat = if class_shortcut_applies {
-            hierarchy.is_subclass_of(actual_ty, "Class")
-        } else {
-            assignable(arg_ty, expected, hierarchy, Mode::Lenient)
-        };
+        let instance_compat = assignable(arg_ty, expected, hierarchy, Mode::Lenient);
         // A class whose superclass chain leaves the hierarchy (a parent in a
         // separately compiled file) cannot be shown to miss the metatype.
         let class_literal_compat = !instance_compat

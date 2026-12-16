@@ -748,11 +748,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         0,
     ),
     (
-        "A [classify_union_arg_compat] union->class | rule=(2, 1) assignable=(0, 0)",
-        4,
-        1,
-    ),
-    (
         "A [classify_union_arg_compat] union->metatype | rule=(0, 0) assignable=(2, 0)",
         414,
         0,
@@ -783,18 +778,13 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         27,
     ),
     (
-        "A [classify_union_arg_compat] union->union | rule=(2, 1) assignable=(0, 0)",
-        4,
-        1,
-    ),
-    (
         "A [is_assignable_to] D1 | string=false assignable=true",
-        717,
+        707,
         0,
     ),
     (
         "A [is_assignable_to] D1 | string=true assignable=false",
-        1395,
+        1407,
         0,
     ),
     (
@@ -839,8 +829,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to] D5 | string=true assignable=false",
-        22,
-        20,
+        18,
+        16,
     ),
     (
         "A [is_assignable_to] D6 | string=false assignable=true",
@@ -859,13 +849,13 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to] D7 | string=true assignable=false",
-        222,
-        164,
+        179,
+        132,
     ),
     (
         "A [is_assignable_to] D8 | string=true assignable=false",
-        1391,
-        962,
+        1320,
+        900,
     ),
     (
         "A [is_assignable_to] D9 | string=false assignable=true",
@@ -874,12 +864,12 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to_with_variance] D1 | string=false assignable=true",
-        717,
+        707,
         0,
     ),
     (
         "A [is_assignable_to_with_variance] D1 | string=true assignable=false",
-        1395,
+        1407,
         0,
     ),
     (
@@ -934,8 +924,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to_with_variance] D5 | string=true assignable=false",
-        22,
-        20,
+        18,
+        16,
     ),
     (
         "A [is_assignable_to_with_variance] D6 | string=false assignable=true",
@@ -954,8 +944,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to_with_variance] D7 | string=true assignable=false",
-        221,
-        164,
+        178,
+        132,
     ),
     (
         "A [is_assignable_to_with_variance] D8 | string=false assignable=true",
@@ -964,22 +954,17 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_assignable_to_with_variance] D8 | string=true assignable=false",
-        1376,
-        962,
+        1305,
+        900,
     ),
     (
         "A [is_assignable_to_with_variance] D9 | string=false assignable=true",
-        5,
-        5,
-    ),
-    (
-        "A [is_type_compatible] D1 | string=false assignable=true",
-        2,
-        0,
+        4,
+        4,
     ),
     (
         "A [is_type_compatible] D1 | string=true assignable=false",
-        6633,
+        6657,
         0,
     ),
     (
@@ -989,13 +974,13 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_type_compatible] D2 | string=true assignable=false",
-        6873,
-        439,
+        6876,
+        440,
     ),
     (
         "A [is_type_compatible] D3 | string=false assignable=true",
-        14,
-        5,
+        12,
+        3,
     ),
     (
         "A [is_type_compatible] D3 | string=true assignable=false",
@@ -1004,7 +989,7 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_type_compatible] D4 | string=true assignable=false",
-        1504,
+        1509,
         0,
     ),
     (
@@ -1014,13 +999,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "A [is_type_compatible] D5 | string=true assignable=false",
-        1640,
-        1238,
-    ),
-    (
-        "A [is_type_compatible] D6 | string=false assignable=true",
-        8,
-        4,
+        1651,
+        1248,
     ),
     (
         "A [is_type_compatible] D6 | string=true assignable=false",
@@ -1028,24 +1008,9 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         68,
     ),
     (
-        "A [is_type_compatible] D7 | string=false assignable=true",
-        6,
-        2,
-    ),
-    (
         "A [is_type_compatible] D7 | string=true assignable=false",
-        10868,
-        7140,
-    ),
-    (
-        "A [is_type_compatible] D8 | string=false assignable=true",
-        132,
-        120,
-    ),
-    (
-        "A [is_type_compatible] D9 | string=false assignable=true",
-        132,
-        120,
+        10956,
+        7206,
     ),
     (
         "A [known_type_compatible_with_expected] class->metatype | rule=true assignable=false",
@@ -1193,11 +1158,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         11,
     ),
     (
-        "B [classify_union_arg_compat] union->class | rule=(2, 1) assignable=(0, 0)",
-        4,
-        1,
-    ),
-    (
         "B [classify_union_arg_compat] union->metatype | rule=(0, 0) assignable=(2, 0)",
         414,
         0,
@@ -1228,18 +1188,13 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         27,
     ),
     (
-        "B [classify_union_arg_compat] union->union | rule=(2, 1) assignable=(0, 0)",
-        4,
-        1,
-    ),
-    (
         "B [is_assignable_to] D1 | string=false assignable=true",
-        572,
+        562,
         0,
     ),
     (
         "B [is_assignable_to] D1 | string=true assignable=false",
-        1664,
+        1676,
         0,
     ),
     (
@@ -1264,8 +1219,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to] D5 | string=true assignable=false",
-        22,
-        20,
+        18,
+        16,
     ),
     (
         "B [is_assignable_to] D6 | string=false assignable=true",
@@ -1284,13 +1239,13 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to] D7 | string=true assignable=false",
-        222,
-        164,
+        179,
+        132,
     ),
     (
         "B [is_assignable_to] D8 | string=true assignable=false",
-        1241,
-        967,
+        1170,
+        905,
     ),
     (
         "B [is_assignable_to] D9 | string=false assignable=true",
@@ -1299,12 +1254,12 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to_with_variance] D1 | string=false assignable=true",
-        572,
+        562,
         0,
     ),
     (
         "B [is_assignable_to_with_variance] D1 | string=true assignable=false",
-        1664,
+        1676,
         0,
     ),
     (
@@ -1339,8 +1294,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to_with_variance] D5 | string=true assignable=false",
-        22,
-        20,
+        18,
+        16,
     ),
     (
         "B [is_assignable_to_with_variance] D6 | string=false assignable=true",
@@ -1359,8 +1314,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to_with_variance] D7 | string=true assignable=false",
-        221,
-        164,
+        178,
+        132,
     ),
     (
         "B [is_assignable_to_with_variance] D8 | string=false assignable=true",
@@ -1369,22 +1324,17 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_assignable_to_with_variance] D8 | string=true assignable=false",
-        1229,
-        967,
+        1158,
+        905,
     ),
     (
         "B [is_assignable_to_with_variance] D9 | string=false assignable=true",
-        5,
-        5,
-    ),
-    (
-        "B [is_type_compatible] D1 | string=false assignable=true",
-        2,
-        0,
+        4,
+        4,
     ),
     (
         "B [is_type_compatible] D1 | string=true assignable=false",
-        6527,
+        6551,
         0,
     ),
     (
@@ -1394,8 +1344,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_type_compatible] D2 | string=true assignable=false",
-        6762,
-        439,
+        6765,
+        440,
     ),
     (
         "B [is_type_compatible] D5 | string=false assignable=true",
@@ -1404,13 +1354,8 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     ),
     (
         "B [is_type_compatible] D5 | string=true assignable=false",
-        1636,
-        1244,
-    ),
-    (
-        "B [is_type_compatible] D6 | string=false assignable=true",
-        8,
-        4,
+        1647,
+        1254,
     ),
     (
         "B [is_type_compatible] D6 | string=true assignable=false",
@@ -1418,24 +1363,9 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         68,
     ),
     (
-        "B [is_type_compatible] D7 | string=false assignable=true",
-        6,
-        2,
-    ),
-    (
         "B [is_type_compatible] D7 | string=true assignable=false",
-        10823,
-        7174,
-    ),
-    (
-        "B [is_type_compatible] D8 | string=false assignable=true",
-        133,
-        121,
-    ),
-    (
-        "B [is_type_compatible] D9 | string=false assignable=true",
-        133,
-        121,
+        10911,
+        7240,
     ),
     (
         "B [known_type_compatible_with_expected] class->metatype | rule=true assignable=false",

@@ -161,13 +161,6 @@ impl TypeChecker {
             let symbol: EcoString = "Symbol".into();
             return Self::is_type_compatible(&symbol, expected, hierarchy);
         }
-        // `Class` is a meta-type — any class reference is an instance of
-        // Class.  Since class references are currently inferred as their concrete
-        // class name (e.g. `Supervisor`), we treat `Class` as compatible with any
-        // known class to avoid false positives on `Class | Nil` parameters.
-        if expected.as_str() == "Class" && hierarchy.has_class(actual) {
-            return true;
-        }
         // Strip type arguments before the hierarchy lookup so generic
         // annotations like `Block(T, R)` or `Array(Integer)` resolve to their
         // base class. Without stripping, `hierarchy.has_class("Block(T, R)")`

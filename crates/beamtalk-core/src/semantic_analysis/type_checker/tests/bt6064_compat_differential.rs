@@ -181,9 +181,6 @@ fn ref_known(
     if a == e {
         return ref_args(a, a_args, e_args, h);
     }
-    if e == "Class" && h.has_class(a) && lenient {
-        return true;
-    }
     if !h.has_class(a) || !h.has_class(e) {
         return lenient;
     }
