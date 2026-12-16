@@ -1635,24 +1635,23 @@ raised_beamtalk_error(Fun) ->
         error:#beamtalk_error{} = E -> E
     end.
 
-%% White-box: the test is that `start_child_via_class_method` leaves the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys cleared.
+%% White-box: the test is that `start_child_via_class_method` leaves no class identity (the pid reverse index) and no supervisor-spawn context key in the calling process.
 start_child_via_class_method_cleans_process_dict_test() ->
-    %% Process dictionary entries are cleaned up even on success.
+    %% The process dictionary is cleaned up even on success.
     FakeClassPid = setup_fake_class('BT1875Cleanup'),
     try
         {ok, ChildPid} = beamtalk_supervisor:start_child_via_class_method(
             'BT1875Cleanup', ?MODULE, 'class_create:value:', [a, b]
         ),
         gen_server:stop(ChildPid),
-        %% Verify process dictionary is clean after the call.
-        ?assertEqual(undefined, get(beamtalk_class_name)),
-        ?assertEqual(undefined, get(beamtalk_class_module)),
-        ?assertEqual(undefined, get(beamtalk_class_is_abstract))
+        %% Verify the process is clean after the call.
+        ?assertEqual(undefined, beamtalk_object_class_read:own_class_name()),
+        ?assertEqual(undefined, get(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY))
     after
         cleanup_fake_class('BT1875Cleanup', FakeClassPid)
     end.
 
-%% White-box: the test is that `start_child_via_class_method` leaves the `beamtalk_class_name` / `beamtalk_class_module` / `beamtalk_class_is_abstract` process-dictionary keys cleared on error.
+%% White-box: the test is that `start_child_via_class_method` leaves no class identity (the pid reverse index) and no supervisor-spawn context key in the calling process on error.
 start_child_via_class_method_cleans_process_dict_on_error_test() ->
     %% Process dictionary entries are cleaned up even when the class method
     %% returns an invalid value.
@@ -1661,9 +1660,8 @@ start_child_via_class_method_cleans_process_dict_on_error_test() ->
         _ = beamtalk_supervisor:start_child_via_class_method(
             'BT1875CleanupErr', ?MODULE, class_returnInvalid, []
         ),
-        ?assertEqual(undefined, get(beamtalk_class_name)),
-        ?assertEqual(undefined, get(beamtalk_class_module)),
-        ?assertEqual(undefined, get(beamtalk_class_is_abstract))
+        ?assertEqual(undefined, beamtalk_object_class_read:own_class_name()),
+        ?assertEqual(undefined, get(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY))
     after
         cleanup_fake_class('BT1875CleanupErr', FakeClassPid)
     end.
@@ -1867,7 +1865,7 @@ start_child_via_class_method_returns_supervisor_tuple_test() ->
         cleanup_fake_class('BT1960SupReturn', FakeClassPid)
     end.
 
-%% White-box: reads the `beamtalk_class_is_abstract` process-dictionary key to check it is cleared after the abstract-class refusal.
+%% White-box: reads the calling process's class identity to check none lingers after the abstract-class refusal.
 start_child_via_class_method_rejects_abstract_class_test() ->
     %% an abstract class's `self new` — dispatched, via a class method
     %% run through start_child_via_class_method/4, in the SUPERVISOR process
@@ -1876,7 +1874,8 @@ start_child_via_class_method_rejects_abstract_class_test() ->
     %% seeded a hard-coded `beamtalk_class_is_abstract = false` into the
     %% supervisor's process dictionary, and the generic `new` path
     %% (`handle_new_generic/2`) trusted that PD flag, so a genuinely abstract
-    %% class would have instantiated successfully instead of raising.
+    %% class would have instantiated successfully instead of raising. The key
+    %% is gone (BT-6240); the class's abstractness is read from its row.
     FakeClassPid = setup_fake_class('BT3106Abstract', true),
     try
         ?assertBtError(
@@ -1885,8 +1884,8 @@ start_child_via_class_method_rejects_abstract_class_test() ->
                 'BT3106Abstract', ?MODULE, class_selfNew, []
             )
         ),
-        %% The fabricated PD entry must not linger either way.
-        ?assertEqual(undefined, get(beamtalk_class_is_abstract))
+        %% No class identity must linger in the supervisor process either way.
+        ?assertEqual(undefined, beamtalk_object_class_read:own_class_name())
     after
         cleanup_fake_class('BT3106Abstract', FakeClassPid)
     end.
