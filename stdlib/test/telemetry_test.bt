@@ -31,7 +31,8 @@ TestCase subclass: TelemetryTest
     (Telemetry
       attach: #telemetryTest
       toAll: names
-      do: [:event :measurements :metadata | t at: event last put: #(measurements, metadata)]) unwrap
+      do: [:event :measurements :metadata | t at: event last put: #(measurements, metadata)]
+    ) unwrap
 
   // === execute:measurements:metadata: ===
   testErlangHandlerReceivesExactNameAndMaps =>
@@ -41,7 +42,8 @@ TestCase subclass: TelemetryTest
       assert: (Telemetry
         execute: #(#bt4025, #erl)
         measurements: #{#count => 3}
-        metadata: #{#key => "k", "str" => 1})
+        metadata: #{#key => "k", "str" => 1}
+      )
       equals: nil
     msgs := collector received
     self assert: msgs size equals: 1
@@ -57,9 +59,8 @@ TestCase subclass: TelemetryTest
     (Telemetry
       attach: #telemetryTest
       to: #(#bt4025, #bt)
-      do: [:event :measurements :metadata |
-        t at: #got put: #(event, measurements, metadata)
-      ]) unwrap
+      do: [:event :measurements :metadata | t at: #got put: #(event, measurements, metadata)]
+    ) unwrap
     Telemetry execute: #(#bt4025, #bt) measurements: #{#n => 1} metadata: #{#who => "me"}
     got := t at: #got
     self assert: (got at: 1) equals: #(#bt4025, #bt)
@@ -102,9 +103,7 @@ TestCase subclass: TelemetryTest
     self recordSpan: #(#bt4025, #boom)
     text := [
       Telemetry span: #(#bt4025, #boom) metadata: #{#job => 2} do: [Error signal: "span boom"]
-    ]
-      on: Error
-      do: [:e | e message]
+    ] on: Error do: [:e | e message]
     self assert: text equals: "span boom"
     exception := self.table at: #exception
     self assert: ((exception at: 1) at: #duration) >= 0
@@ -153,11 +152,11 @@ TestCase subclass: TelemetryTest
     self assert: second error kind equals: #handler_exists
 
   testStringHandlerId =>
-    self
-      assert: (Telemetry
-        attach: "telemetry-test-string"
-        to: #(#bt4025, #str)
-        do: [:e :m :md | nil]) isOk
+    self assert: (Telemetry
+      attach: "telemetry-test-string"
+      to: #(#bt4025, #str)
+      do: [:e :m :md | nil]
+    ) isOk
     self assert: (Telemetry detach: "telemetry-test-string") equals: nil
 
   testDetachIsIdempotent =>
@@ -212,10 +211,8 @@ TestCase subclass: TelemetryTest
 
   testDetachedHandlerNoLongerRuns =>
     t := self.table
-    (Telemetry
-      attach: #telemetryTest
-      to: #(#bt4025, #off)
-      do: [:e :m :md | t at: #ran put: true]) unwrap
+    (Telemetry attach: #telemetryTest to: #(#bt4025, #off) do: [:e :m :md | t at: #ran put: true]
+    ) unwrap
     Telemetry detach: #telemetryTest
     Telemetry execute: #(#bt4025, #off) measurements: #{} metadata: #{}
     self assert: (t at: #ran) equals: nil
@@ -228,7 +225,8 @@ TestCase subclass: TelemetryTest
       do: [:e :m :md |
         t at: #calls increment: 1
         Error signal: "handler boom"
-      ]) unwrap
+      ]
+    ) unwrap
     self assert: (Telemetry execute: #(#bt4025, #bad) measurements: #{} metadata: #{}) equals: nil
     self assert: (Telemetry execute: #(#bt4025, #bad) measurements: #{} metadata: #{}) equals: nil
     // telemetry detached it after the first raise

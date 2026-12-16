@@ -15,7 +15,8 @@ TestCase subclass: HandWrittenNameShadowingTest
         @expect lint "the discarded `+ 1` is the block-discard shape under test"
         y + 1
         _Unit
-      ] value: 5)
+      ] value: 5
+      )
       equals: 5
 
   testBlockDiscardDoesNotShadowOtherNames =>
@@ -25,7 +26,8 @@ TestCase subclass: HandWrittenNameShadowingTest
         @expect lint "the discarded `+ 1` is the block-discard shape under test"
         y + 1
         _Result
-      ] value: 6)
+      ] value: 6
+      )
       equals: 6
     self
       assert: ([:y |
@@ -33,7 +35,8 @@ TestCase subclass: HandWrittenNameShadowingTest
         @expect lint "the discarded `+ 1` is the block-discard shape under test"
         y + 1
         _ExtArgs
-      ] value: 7)
+      ] value: 7
+      )
       equals: 7
     self
       assert: ([:y |
@@ -41,7 +44,8 @@ TestCase subclass: HandWrittenNameShadowingTest
         @expect lint "the discarded `+ 1` is the block-discard shape under test"
         y + 1
         _Unit0
-      ] value: 8)
+      ] value: 8
+      )
       equals: 8
 
   testUserUnitInsideOnDo =>
@@ -51,7 +55,8 @@ TestCase subclass: HandWrittenNameShadowingTest
         @expect lint "the discarded `+ 1` is the block-discard shape under test"
         4 + 1
         _Unit
-      ] on: Error do: [:e | 0])
+      ] on: Error do: [:e | 0]
+      )
       equals: 3
 
   testUserUnitInsideEnsure =>
@@ -61,7 +66,8 @@ TestCase subclass: HandWrittenNameShadowingTest
         @expect lint "the discarded `+ 1` is the block-discard shape under test"
         4 + 1
         _Unit
-      ] ensure: [1 + 1])
+      ] ensure: [1 + 1]
+      )
       equals: 9
 
   testUserUnitInMethodBody =>

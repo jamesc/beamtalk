@@ -50,7 +50,8 @@ Actor subclass: Adr0131EvalBlockActor
     r := t + ([
       t := t + 1
       5
-    ] value)
+    ] value
+    )
     #[r, t]
 
   arm =>
@@ -264,7 +265,8 @@ Actor subclass: Adr0131EvalBlockActor
     r := t + ([:k |
       t := t + k
       5
-    ] value: 1)
+    ] value: 1
+    )
     #[r, t]
 
   argTuple =>
@@ -475,7 +477,8 @@ Actor subclass: Adr0131EvalBlockActor
           w := z
           t := t + w
           w
-        ] value: i)
+        ] value: i
+        )
       ]
     t
 

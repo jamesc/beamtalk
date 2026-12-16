@@ -70,10 +70,5 @@ sealed typed Value subclass: SubscriptionNode
       ifTrue: ["?"]
       ifFalse: [self announcementClass name asString]
     subscriberPart := self subscriber isNil ifTrue: ["?"] ifFalse: [self subscriber printString]
-    "#SubscriptionNode<"
-      ++ classPart
-      ++ " "
-      ++ self handlerKind printString
-      ++ " "
-      ++ subscriberPart
-      ++ ">"
+    "#SubscriptionNode<" ++ classPart ++ " " ++ self handlerKind printString ++ " "
+      ++ subscriberPart ++ ">"

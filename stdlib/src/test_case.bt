@@ -294,7 +294,6 @@ Value subclass: TestCase
   assertError: result :: Result(T, E) equals: expected :: E -> Nil =>
     result isError ifFalse: [self fail: "Expected Result error: but got {result printString}"]
     ((Erlang beamtalk_equality) eq: result error with: expected) ifFalse: [
-      self
-        fail: "Expected Result error: {expected printString}, got Result error: {result error printString}"
+      self fail: "Expected Result error: {expected printString}, got Result error: {result error printString}"
     ]
     nil

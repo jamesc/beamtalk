@@ -39,7 +39,8 @@ Actor subclass: Bt5996FoldReceiversActor
       into: [:acc :x |
         u := u + 1
         acc at: x put: x
-      ])
+      ]
+    )
       inject: 0
       into: [:a :v |
         t := t + 1

@@ -34,7 +34,8 @@ Value subclass: Adr0131LookupLoopValue
           ifAbsent: [
             t := t + 1
             1
-          ])
+          ]
+        )
       ]
     #[r, t]
 
@@ -119,7 +120,8 @@ Value subclass: Adr0131LookupLoopValue
           ifAbsent: [
             t := t + 1
             1
-          ])
+          ]
+        )
       ]
     #[r, t]
 

@@ -59,8 +59,8 @@ TestCase subclass: SupervisorStartArgsTest
     outer := Bt3963PoolOfPools supervise unwrap
     self assert: outer args equals: nil
     p1 := (outer startChild: #{#handler => Bt3963Worker, #max => 1, #shutdown => 100}) unwrap
-    p2 := (outer
-      startChild: #{#handler => Bt3963Worker, #max => 2, #shutdown => #brutalKill}) unwrap
+    p2 := (outer startChild: #{#handler => Bt3963Worker, #max => 2, #shutdown => #brutalKill}
+    ) unwrap
     self assert: (p1 args at: #max) equals: 1
     self assert: p1 maxChildren equals: 1
     self assert: p2 maxChildren equals: 2

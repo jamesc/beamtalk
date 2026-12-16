@@ -206,7 +206,8 @@ Value subclass: MutationCorpusValue
       into: [:a :b |
         total := total + b
         a + b
-      ])
+      ]
+    )
     total
 
   // ── detect: ─────────────────────────────────────────────────────────────────

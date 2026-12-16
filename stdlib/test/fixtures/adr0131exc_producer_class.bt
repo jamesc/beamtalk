@@ -99,7 +99,8 @@ Object subclass: Adr0131ExcProducerClass
     r := ([
       t := t + 1
       2
-    ] on: Error do: [:e | 0]) + 1
+    ] on: Error do: [:e | 0]
+    ) + 1
     #[r, t]
 
   class operandRight =>
@@ -107,7 +108,8 @@ Object subclass: Adr0131ExcProducerClass
     r := 10 + ([
       t := t + 1
       2
-    ] on: Error do: [:e | 0])
+    ] on: Error do: [:e | 0]
+    )
     #[r, t]
 
   class operandEnsure =>
@@ -115,7 +117,8 @@ Object subclass: Adr0131ExcProducerClass
     r := ([
       t := t + 1
       2
-    ] ensure: [t := t + 10]) + 1
+    ] ensure: [t := t + 10]
+    ) + 1
     #[r, t]
 
   class seqRead =>
@@ -123,7 +126,8 @@ Object subclass: Adr0131ExcProducerClass
     r := t + ([
       t := t + 1
       2
-    ] on: Error do: [:e | 0])
+    ] on: Error do: [:e | 0]
+    )
     #[r, t]
 
   class seqTwo =>
@@ -131,10 +135,12 @@ Object subclass: Adr0131ExcProducerClass
     r := ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0]) + ([
+    ] on: Error do: [:e | 0]
+    ) + ([
       t := t + 10
       2
-    ] on: Error do: [:e | 0])
+    ] on: Error do: [:e | 0]
+    )
     #[r, t]
 
   class nestedBody =>
@@ -156,7 +162,8 @@ Object subclass: Adr0131ExcProducerClass
       ([
         t := t + 1
         1
-      ] on: Error do: [:e | 0]) + 1
+      ] on: Error do: [:e | 0]
+      ) + 1
     ] on: Error do: [:e | 9]
     #[r, t]
 
@@ -221,7 +228,8 @@ Object subclass: Adr0131ExcProducerClass
       t := t + ([
         t := t + x
         x
-      ] on: Error do: [:e | 0])
+      ] on: Error do: [:e | 0]
+      )
     ]
     t
 
@@ -273,7 +281,8 @@ Object subclass: Adr0131ExcProducerClass
         a + ([
           t := t + x
           x
-        ] on: Error do: [:e | 0])
+        ] on: Error do: [:e | 0]
+        )
       ]
     #[r, t]
 
@@ -298,7 +307,8 @@ Object subclass: Adr0131ExcProducerClass
       t := ([
         t := t + 1
         5
-      ] on: Error do: [:e | 0]) + t
+      ] on: Error do: [:e | 0]
+      ) + t
     ]
     t
 
@@ -337,7 +347,8 @@ Object subclass: Adr0131ExcProducerClass
       ^([
         t := t + 1
         7
-      ] on: Error do: [:e | 0]) + t
+      ] on: Error do: [:e | 0]
+      ) + t
     ]
     t
 

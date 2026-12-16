@@ -151,7 +151,8 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
       into: [:a :e |
         super bump
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ifTrueSUPStmt =>
@@ -186,7 +187,8 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
         super bump
         self.n
       ]
-      ifFalse: [0])
+      ifFalse: [0]
+    )
     r * 10000 + (self.n * 100)
 
   onDoSUPStmt =>
@@ -213,7 +215,8 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
     r := 1 + ([
       super bump
       self.n
-    ] on: Error do: [:x | -1])
+    ] on: Error do: [:x | -1]
+    )
     r * 10000 + (self.n * 100)
 
   ensureSUPStmt =>
@@ -240,7 +243,8 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
     r := 1 + ([
       super bump
       self.n
-    ] ensure: [self.n])
+    ] ensure: [self.n]
+    )
     r * 10000 + (self.n * 100)
 
   storedSUPStmt =>
@@ -390,7 +394,8 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
       do: [:x |
         self.n := self.n + 50
         self.n
-      ])
+      ]
+    )
     r * 10000 + (self.n * 100)
 
   ensureRaiseSUPRaise =>

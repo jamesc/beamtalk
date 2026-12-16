@@ -88,13 +88,15 @@ TestCase subclass: Bt5855NestedTuplePatternTest
       assert: ({1, {2, 3}} match: [
         {_, {_, _}} -> #nested;
         _ -> #other
-      ])
+      ]
+      )
       equals: #nested
     self
       assert: (#({4, 5}) match: [
         #({a, b}) -> a + b;
         _ -> 0
-      ])
+      ]
+      )
       equals: 9
 
   testNestedTupleWithOkHeadStillMatches =>
@@ -102,7 +104,8 @@ TestCase subclass: Bt5855NestedTuplePatternTest
       assert: ({1, {#ok, 2}} match: [
         {_, {#ok, v}} -> v;
         _ -> 0
-      ])
+      ]
+      )
       equals: 2
 
   testListDestructureStillBindsNestedPlainTuple =>

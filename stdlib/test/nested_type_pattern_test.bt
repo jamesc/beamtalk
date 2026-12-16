@@ -146,7 +146,8 @@ TestCase subclass: NestedTypePatternTest
       assert: (r match: [
         Result ok: {#id, n :: Integer} -> n;
         _ -> 0
-      ])
+      ]
+      )
       equals: 42
 
   testMapValueTypePattern =>

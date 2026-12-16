@@ -40,7 +40,8 @@ Actor subclass: Bt3912MatchActor
     r := 1 + (x match: [
       1 -> (t := 5);
       _ -> 0
-    ])
+    ]
+    )
     #[r, t]
 
   notTaken: x =>
@@ -106,7 +107,8 @@ Actor subclass: Bt3912MatchActor
       1 -> (y match: [
         1 -> (t := 11);
         _ -> (t := 12)
-      ]);
+      ]
+      );
       _ -> (t := 20)
     ]
     t
@@ -142,7 +144,8 @@ Actor subclass: Bt3912MatchActor
       1 -> ([
         t := t + 1
         2
-      ] value);
+      ] value
+      );
       _ -> 0
     ]
     #[r, t]

@@ -39,7 +39,8 @@ TestCase subclass: PersistentTermTest
     self
       assert: ([PersistentTerm at: #ptTestRaise ifAbsentPut: [Error signal: "boom"]]
         on: Error
-        do: [:e | #failed])
+        do: [:e | #failed]
+      )
       equals: #failed
     self deny: (PersistentTerm includesKey: #ptTestRaise)
     self assert: (PersistentTerm at: #ptTestRaise ifAbsentPut: [7]) equals: 7

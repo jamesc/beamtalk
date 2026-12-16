@@ -46,7 +46,8 @@ TestCase subclass: InjectIntoPureBtTest
     self
       assert: (#(1, 2, 3, 4, 5)
         inject: 0
-        into: [:count :x | x > 2 ifTrue: [count + 1] ifFalse: [count]])
+        into: [:count :x | x > 2 ifTrue: [count + 1] ifFalse: [count]]
+      )
       equals: 3
 
   // =========================================================================

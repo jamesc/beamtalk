@@ -100,7 +100,8 @@ Value subclass: Adr0131DetectHandlerValue
       ifNone: [
         t := t + 1
         5
-      ]) + t
+      ]
+    ) + t
 
   // A handler-writing `detect:ifNone:` as a binary operand after a read of `t`.
   handlerLeftRead =>
@@ -110,7 +111,8 @@ Value subclass: Adr0131DetectHandlerValue
       ifNone: [
         t := t + 1
         5
-      ])
+      ]
+    )
     #[r, t]
 
   // A handler-writing `detect:ifNone:` as the method's last expression.
@@ -178,5 +180,6 @@ Value subclass: Adr0131DetectHandlerValue
         ifNone: [
           t := t + 4
           3
-        ])
+        ]
+      )
     #[r, t]

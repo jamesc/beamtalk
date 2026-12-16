@@ -987,7 +987,8 @@ TestCase subclass: MutationMatrixTest
         takeWhileInNestedIfs: #(1, 2, 30, 4)
         flag: true
         inner: true
-        tally: tally)
+        tally: tally
+      )
       equals: 3
     self assert: tally count equals: 3
     self
@@ -995,14 +996,16 @@ TestCase subclass: MutationMatrixTest
         takeWhileInNestedIfs: #(1, 2, 30, 4)
         flag: true
         inner: false
-        tally: tally)
+        tally: tally
+      )
       equals: 0
     self
       assert: (MutationMatrixClass
         takeWhileInNestedIfs: #(1, 2, 30, 4)
         flag: false
         inner: true
-        tally: tally)
+        tally: tally
+      )
       equals: 0
     self assert: tally count equals: 3
     tally stop

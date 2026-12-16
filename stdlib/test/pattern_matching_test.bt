@@ -14,7 +14,8 @@ TestCase subclass: PatternMatchingTest
         1 -> "one";
         2 -> "two";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "one"
     // Match integer literal — second arm
     self
@@ -22,7 +23,8 @@ TestCase subclass: PatternMatchingTest
         1 -> "one";
         2 -> "two";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "two"
     // Match integer literal — fallthrough to wildcard
     self
@@ -30,7 +32,8 @@ TestCase subclass: PatternMatchingTest
         1 -> "one";
         2 -> "two";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "other"
     // Match symbol literal
     self
@@ -38,7 +41,8 @@ TestCase subclass: PatternMatchingTest
         #ok -> "success";
         #error -> "failure";
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "success"
     // ═══════════════════════════════════════════════════════════════════════════
     self
@@ -46,14 +50,16 @@ TestCase subclass: PatternMatchingTest
         #ok -> "success";
         #error -> "failure";
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "failure"
     // Match string literal
     self
       assert: ("hello" match: [
         "hello" -> "greeting";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "greeting"
     // Variable captures the matched value
     self assert: (42 match: [x -> x + 1]) equals: 43
@@ -62,14 +68,16 @@ TestCase subclass: PatternMatchingTest
       assert: (10 match: [
         x when: [x > 0] -> "positive";
         _ -> "non-positive"
-      ])
+      ]
+      )
       equals: "positive"
     // Match with guard — non-positive
     self
       assert: (-5 match: [
         x when: [x > 0] -> "positive";
         _ -> "non-positive"
-      ])
+      ]
+      )
       equals: "non-positive"
     // Guard with arithmetic comparison
     self
@@ -77,7 +85,8 @@ TestCase subclass: PatternMatchingTest
         x when: [x > 100] -> "big";
         x when: [x > 10] -> "medium";
         _ -> "small"
-      ])
+      ]
+      )
       equals: "medium"
     // Guard with parenthesized arithmetic (BT-4097: parens are transparent)
     self
@@ -85,14 +94,16 @@ TestCase subclass: PatternMatchingTest
         x when: [(x + 1) > 100] -> "big";
         x when: [(x + 1) > 10] -> "medium";
         _ -> "small"
-      ])
+      ]
+      )
       equals: "medium"
     // Match on expression result
     self
       assert: ((3 + 4) match: [
         7 -> "correct";
         _ -> "wrong"
-      ])
+      ]
+      )
       equals: "correct"
     // Match negative integer
     self
@@ -100,7 +111,8 @@ TestCase subclass: PatternMatchingTest
         -1 -> "minus one";
         0 -> "zero";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "minus one"
     // ═══════════════════════════════════════════════════════════════════════════
     self
@@ -108,7 +120,8 @@ TestCase subclass: PatternMatchingTest
         -1 -> "minus one";
         0 -> "zero";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "zero"
 
   testArrayPatternInMatchArm =>
@@ -118,35 +131,40 @@ TestCase subclass: PatternMatchingTest
       assert: (arr match: [
         #[h, t] -> h + t;
         _ -> 0
-      ])
+      ]
+      )
       equals: 30
     // Array arm fallthrough: subject is not an array
     self
       assert: (42 match: [
         #[a, b] -> a + b;
         _ -> 0
-      ])
+      ]
+      )
       equals: 0
     // Array arm fallthrough: subject is a dict (plain map — must not crash on missing key)
     self
       assert: (#{#x => 1} match: [
         #[a, b] -> a + b;
         _ -> 0
-      ])
+      ]
+      )
       equals: 0
     // Array arm fallthrough: wrong size
     self
       assert: (#[1, 2, 3] match: [
         #[a, b] -> a + b;
         _ -> 0
-      ])
+      ]
+      )
       equals: 0
     // Wildcard elements in array pattern
     self
       assert: (#[1, 2, 3] match: [
         #[_, v, _] -> v;
         _ -> 0
-      ])
+      ]
+      )
       equals: 2
     // Multiple array arms with different sizes
     self
@@ -155,21 +173,24 @@ TestCase subclass: PatternMatchingTest
         #[x, y] -> "two";
         #[x, y, z] -> "three";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "three"
     // Array arm with guard — positive (exercises guard-success branch)
     self
       assert: (#[1, 2] match: [
         #[x, y] when: [x < y] -> "ascending";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "ascending"
     // Array arm with guard — negative (exercises guard-fail fallthrough)
     self
       assert: (#[2, 1] match: [
         #[x, y] when: [x < y] -> "ascending";
         _ -> "other"
-      ])
+      ]
+      )
       equals: "other"
 
   testMapPatternInMatchArm =>
@@ -179,7 +200,8 @@ TestCase subclass: PatternMatchingTest
       assert: (d match: [
         #{#event => evName} -> evName;
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "click"
     // Dict arm fallthrough: key missing
     @expect type
@@ -187,21 +209,24 @@ TestCase subclass: PatternMatchingTest
       assert: (#{#kind => "x"} match: [
         #{#event => evName} -> evName;
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "unknown"
     // Dict arm fallthrough: subject is not a map
     self
       assert: (42 match: [
         #{#event => evName} -> evName;
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "unknown"
     // Multiple key bindings
     self
       assert: (#{#a => 1, #b => 2} match: [
         #{#a => x, #b => y} -> x + y;
         _ -> 0
-      ])
+      ]
+      )
       equals: 3
 
   testNestedArrayPatternInMatchArm =>
@@ -211,14 +236,16 @@ TestCase subclass: PatternMatchingTest
       assert: (nested match: [
         #[#[a, b], c] -> a + b + c;
         _ -> 0
-      ])
+      ]
+      )
       equals: 6
     // Nested array fallthrough: inner wrong size
     self
       assert: (#[#[1, 2, 3], 4] match: [
         #[#[a, b], c] -> a + b + c;
         _ -> 0
-      ])
+      ]
+      )
       equals: 0
 
   testDuplicateVariableInArrayMatchArm =>
@@ -228,35 +255,40 @@ TestCase subclass: PatternMatchingTest
       assert: (#[3, 3] match: [
         #[x, x] -> "equal";
         _ -> "differ"
-      ])
+      ]
+      )
       equals: "equal"
     // Adjacent duplicate — unequal values
     self
       assert: (#[1, 2] match: [
         #[x, x] -> "equal";
         _ -> "differ"
-      ])
+      ]
+      )
       equals: "differ"
     // Non-adjacent duplicate — equal values
     self
       assert: (#[5, 9, 5] match: [
         #[x, y, x] -> "match";
         _ -> "no match"
-      ])
+      ]
+      )
       equals: "match"
     // Non-adjacent duplicate — unequal values
     self
       assert: (#[5, 9, 7] match: [
         #[x, y, x] -> "match";
         _ -> "no match"
-      ])
+      ]
+      )
       equals: "no match"
     // Duplicate mixed with non-duplicate; body uses bound variable
     self
       assert: (#[4, 4, 10] match: [
         #[x, x, z] -> z;
         _ -> 0
-      ])
+      ]
+      )
       equals: 10
 
   // BT-1297: Constructor patterns for sealed types (Result ok: / Result error:)
@@ -266,7 +298,8 @@ TestCase subclass: PatternMatchingTest
       assert: ((Result ok: 42) match: [
         Result ok: v -> v;
         Result error: _ -> 0
-      ])
+      ]
+      )
       equals: 42
 
   testConstructorPatternErrorArm =>
@@ -275,7 +308,8 @@ TestCase subclass: PatternMatchingTest
       assert: ((Result error: #oops) match: [
         Result ok: _ -> #none;
         Result error: e -> e
-      ])
+      ]
+      )
       equals: #oops
 
   testConstructorPatternWildcardBinding =>
@@ -284,7 +318,8 @@ TestCase subclass: PatternMatchingTest
       assert: ((Result ok: 99) match: [
         Result ok: _ -> "any ok";
         Result error: _ -> "any error"
-      ])
+      ]
+      )
       equals: "any ok"
 
   testConstructorPatternLiteralBinding =>
@@ -294,14 +329,16 @@ TestCase subclass: PatternMatchingTest
         Result ok: 0 -> "zero";
         Result ok: _ -> "other";
         Result error: _ -> "err"
-      ])
+      ]
+      )
       equals: "zero"
     self
       assert: ((Result ok: 1) match: [
         Result ok: 0 -> "zero";
         Result ok: _ -> "other";
         Result error: _ -> "err"
-      ])
+      ]
+      )
       equals: "other"
 
   testConstructorPatternWithGuard =>
@@ -311,14 +348,16 @@ TestCase subclass: PatternMatchingTest
         Result ok: v when: [v > 3] -> "big";
         Result ok: _ -> "small";
         Result error: _ -> "err"
-      ])
+      ]
+      )
       equals: "big"
     self
       assert: ((Result ok: 1) match: [
         Result ok: v when: [v > 3] -> "big";
         Result ok: _ -> "small";
         Result error: _ -> "err"
-      ])
+      ]
+      )
       equals: "small"
 
   testConstructorPatternNegativeLiteral =>
@@ -328,7 +367,8 @@ TestCase subclass: PatternMatchingTest
         Result ok: -1 -> "neg one";
         Result ok: _ -> "other";
         Result error: _ -> "err"
-      ])
+      ]
+      )
       equals: "neg one"
 
   testConstructorPatternNilBinding =>
@@ -339,14 +379,16 @@ TestCase subclass: PatternMatchingTest
         Result ok: nil -> "explicit nil";
         Result ok: _ -> "other";
         Result error: _ -> "err"
-      ])
+      ]
+      )
       equals: "explicit nil"
     self
       assert: ((Result ok: 1) match: [
         Result ok: nil -> "explicit nil";
         Result ok: _ -> "other";
         Result error: _ -> "err"
-      ])
+      ]
+      )
       equals: "other"
 
   testStringKeyDictPattern =>
@@ -356,21 +398,24 @@ TestCase subclass: PatternMatchingTest
       assert: (d match: [
         #{"event" => evName} -> evName;
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "click"
     // String-key dict arm fallthrough: key missing
     self
       assert: (#{"kind" => "x"} match: [
         #{"event" => evName} -> evName;
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "unknown"
     // String-key dict arm fallthrough: subject is not a map
     self
       assert: (42 match: [
         #{"event" => evName} -> evName;
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "unknown"
     // String-key value equality check
     self
@@ -378,7 +423,8 @@ TestCase subclass: PatternMatchingTest
         #{"event" => "click"} -> "got click";
         #{"event" => _} -> "other event";
         _ -> "no event"
-      ])
+      ]
+      )
       equals: "got click"
     // Mixed symbol and string keys in one pattern
     mixed := #{#id => 42, "name" => "alice"}
@@ -386,7 +432,8 @@ TestCase subclass: PatternMatchingTest
       assert: (mixed match: [
         #{#id => id, "name" => name} -> name;
         _ -> "no match"
-      ])
+      ]
+      )
       equals: "alice"
     // Multiple string-key bindings
     resp := #{"status" => "ok", "data" => 99}
@@ -394,7 +441,8 @@ TestCase subclass: PatternMatchingTest
       assert: (resp match: [
         #{"status" => status, "data" => data} -> data;
         _ -> 0
-      ])
+      ]
+      )
       equals: 99
     // Negative integer literal value equality check
     neg := #{"score" => -1}
@@ -403,7 +451,8 @@ TestCase subclass: PatternMatchingTest
         #{"score" => -1} -> "neg one";
         #{"score" => _} -> "other";
         _ -> "no score"
-      ])
+      ]
+      )
       equals: "neg one"
 
   testTuplePatternInMatchArm =>
@@ -414,7 +463,8 @@ TestCase subclass: PatternMatchingTest
         {#ok, v} -> v;
         {#error, _} -> 0;
         _ -> -1
-      ])
+      ]
+      )
       equals: 42
     // Tuple arm fallthrough: tag doesn't match
     t2 := {#error, "oops"}
@@ -423,14 +473,16 @@ TestCase subclass: PatternMatchingTest
         {#ok, v} -> v;
         {#error, msg} -> msg;
         _ -> "unknown"
-      ])
+      ]
+      )
       equals: "oops"
     // Tuple arm fallthrough: subject is not a tuple
     self
       assert: (42 match: [
         {a, b} -> a + b;
         _ -> 0
-      ])
+      ]
+      )
       equals: 0
     // Tuple arm with variable binding
     t3 := Erlang erlang list_to_tuple: #(10, 20)
@@ -438,7 +490,8 @@ TestCase subclass: PatternMatchingTest
       assert: (t3 match: [
         {a, b} -> a + b;
         _ -> 0
-      ])
+      ]
+      )
       equals: 30
 
   testMultipleWildcardsInTuplePattern =>
@@ -447,7 +500,8 @@ TestCase subclass: PatternMatchingTest
       assert: ({#a, 1, 2, 3} match: [
         {#a, _, x, _} -> x;
         _ -> 0
-      ])
+      ]
+      )
       equals: 2
 
   testMultipleWildcardsNested =>
@@ -456,7 +510,8 @@ TestCase subclass: PatternMatchingTest
       assert: ({#ok, {#a, 1, 2, 3}, 99} match: [
         {#ok, {#a, _, x, _}, r} -> x + r;
         _ -> 0
-      ])
+      ]
+      )
       equals: 101
 
   testUserWildcardNamesAreNotCompilerTemps =>
@@ -466,13 +521,15 @@ TestCase subclass: PatternMatchingTest
       assert: ({1, 2} match: [
         {_Wildcard1, _} -> _Wildcard1;
         _ -> 0
-      ])
+      ]
+      )
       equals: 1
     self
       assert: ({1, 2, 3, 4} match: [
         {_, _Wildcard2, _, _Wildcard4} -> _Wildcard2 + _Wildcard4;
         _ -> 0
-      ])
+      ]
+      )
       equals: 6
     _Wildcard3 := 100
     _Wildcard5 := 200
@@ -481,7 +538,8 @@ TestCase subclass: PatternMatchingTest
       assert: ({7, 8} match: [
         {_, _} -> _Wildcard3 + _Wildcard5 + _Wildcard6;
         _ -> 0
-      ])
+      ]
+      )
       equals: 600
 
   testMultipleWildcardsInMapPattern =>
@@ -490,5 +548,6 @@ TestCase subclass: PatternMatchingTest
       assert: (#{#a => 1, #b => 2, #c => 3} match: [
         #{#a => _, #b => x, #c => _} -> x;
         _ -> 0
-      ])
+      ]
+      )
       equals: 2

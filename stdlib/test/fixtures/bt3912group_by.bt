@@ -15,13 +15,15 @@ Actor subclass: Bt3912GroupBy
     (#(1, 3) groupBy: [:x |
       k := x > 2
       k
-    ]) at: true
+    ]
+    ) at: true
 
   fieldBlock =>
     (#(1, 3) groupBy: [:x |
       self.n := self.n + 1
       x > 2
-    ]) at: true
+    ]
+    ) at: true
 
   collectBody =>
     (#(1) collect: [:z |
@@ -29,14 +31,16 @@ Actor subclass: Bt3912GroupBy
         k := x > 2
         k
       ]
-    ]) first at: true
+    ]
+    ) first at: true
 
   returnedInDo =>
     #(1) do: [:z |
       ^(#(1, 3) groupBy: [:x |
         k := x > 2
         k
-      ]) at: true
+      ]
+      ) at: true
     ]
     nil
 

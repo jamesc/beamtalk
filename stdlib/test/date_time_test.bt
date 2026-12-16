@@ -89,8 +89,8 @@ TestCase subclass: DateTimeTest
     self assert: ((DateTime year: 2026 month: 1 day: 1) addSeconds: 3600) hour equals: 1
     // Add negative seconds (subtract)
     self
-      assert: ((DateTime year: 2026 month: 1 day: 1 hour: 1 minute: 0 second: 0)
-        addSeconds: -3600) hour
+      assert: ((DateTime year: 2026 month: 1 day: 1 hour: 1 minute: 0 second: 0) addSeconds: -3600
+      ) hour
       equals: 0
 
   testArithmeticAdddays =>
@@ -421,7 +421,6 @@ TestCase subclass: DateTimeTest
   testAddDurationOutOfRangeNamesSelector =>
     dt := DateTime year: 2026 month: 1 day: 1
     self
-      assert: ([dt addDuration: (Duration seconds: -99999999999999)]
-        on: Error
-        do: [:e | e selector])
+      assert: ([dt addDuration: (Duration seconds: -99999999999999)] on: Error do: [:e | e selector]
+      )
       equals: #addDuration:

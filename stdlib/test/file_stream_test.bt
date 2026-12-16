@@ -27,33 +27,32 @@ TestCase subclass: FileStreamTest
   testFileOpenDoBlockScopedHandle =>
     // Read lines through handle
     self
-      assert: (File
-        open: "test/fixtures/stream_test.txt"
-        do: [:handle | handle lines asList]) unwrap
+      assert: (File open: "test/fixtures/stream_test.txt" do: [:handle | handle lines asList]
+      ) unwrap
       equals: #("line one", "line two", "line three")
     // Take lines through handle
     self
-      assert: (File
-        open: "test/fixtures/stream_test.txt"
-        do: [:handle | handle lines take: 1]) unwrap
+      assert: (File open: "test/fixtures/stream_test.txt" do: [:handle | handle lines take: 1]
+      ) unwrap
       equals: #("line one")
     // Pipeline through handle
     self
       assert: (File
         open: "test/fixtures/stream_test.txt"
-        do: [:handle | (handle lines select: [:l | l includesSubstring: "two"]) asList]) unwrap
+        do: [:handle | (handle lines select: [:l | l includesSubstring: "two"]) asList]
+      ) unwrap
       equals: #("line two")
     // Block returns result
     self
       assert: (File
         open: "test/fixtures/stream_test.txt"
-        do: [:handle | handle lines inject: 0 into: [:count :line | count + 1]]) unwrap
+        do: [:handle | handle lines inject: 0 into: [:count :line | count + 1]]
+      ) unwrap
       equals: 3
     // Empty file through handle
     self
-      assert: (File
-        open: "test/fixtures/stream_empty.txt"
-        do: [:handle | handle lines asList]) unwrap
+      assert: (File open: "test/fixtures/stream_empty.txt" do: [:handle | handle lines asList]
+      ) unwrap
       equals: #()
 
   testLazyEvaluationConstantMemory =>
@@ -61,7 +60,8 @@ TestCase subclass: FileStreamTest
     self
       assert: (File
         open: "test/fixtures/stream_large.txt"
-        do: [:h | (h lines take: 3) inject: 0 into: [:count :_ | count + 1]]) unwrap
+        do: [:h | (h lines take: 3) inject: 0 into: [:count :_ | count + 1]]
+      ) unwrap
       equals: 3
 
   testDoSideEffects =>
@@ -69,7 +69,8 @@ TestCase subclass: FileStreamTest
     self
       assert: (File
         open: "test/fixtures/stream_test.txt"
-        do: [:h | h lines inject: 0 into: [:count :line | count + 1]]) unwrap
+        do: [:h | h lines inject: 0 into: [:count :line | count + 1]]
+      ) unwrap
       equals: 3
 
   testPrintstringStreamDescription =>
@@ -116,7 +117,6 @@ TestCase subclass: FileStreamTest
     // BT-1273: File open:do: returns Result; unwrap gives the block value.
     // BT-1576: With generic Result(T, E), unwrap returns Dynamic for
     // unparameterized Results — no DNU hint, no @expect type needed.
-    result := (File
-      open: "test/fixtures/stream_test.txt"
-      do: [:handle | handle lines asList]) unwrap
+    result := (File open: "test/fixtures/stream_test.txt" do: [:handle | handle lines asList]
+    ) unwrap
     self assert: result size equals: 3

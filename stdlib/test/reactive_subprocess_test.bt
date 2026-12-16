@@ -59,7 +59,8 @@ TestCase subclass: ReactiveSubprocessTest
     proc := (ReactiveSubprocess
       open: self shellExe
       args: (self shellArgs: self multilineScript)
-      notify: delegate) unwrap
+      notify: delegate
+    ) unwrap
     // Wait for exit
     self waitForExit: delegate from: proc
     self assert: delegate stdoutLines equals: #("alpha", "beta", "gamma")
@@ -71,7 +72,8 @@ TestCase subclass: ReactiveSubprocessTest
     proc := (ReactiveSubprocess
       open: self shellExe
       args: (self shellArgs: self stderrMultilineScript)
-      notify: delegate) unwrap
+      notify: delegate
+    ) unwrap
     self waitForExit: delegate from: proc
     self assert: delegate stderrLines equals: #("x", "y", "z")
     self assert: delegate stdoutLines equals: #()
@@ -91,7 +93,8 @@ TestCase subclass: ReactiveSubprocessTest
     proc := (ReactiveSubprocess
       open: self shellExe
       args: (self shellArgs: self partialLineScript)
-      notify: delegate) unwrap
+      notify: delegate
+    ) unwrap
     self waitForExit: delegate from: proc
     self assert: delegate stdoutLines equals: #("hello")
     self assert: delegate stop equals: #ok
@@ -102,7 +105,8 @@ TestCase subclass: ReactiveSubprocessTest
     proc := (ReactiveSubprocess
       open: self shellExe
       args: (self shellArgs: self stdoutStderrScript)
-      notify: delegate) unwrap
+      notify: delegate
+    ) unwrap
     self waitForExit: delegate from: proc
     self assert: delegate stdoutLines equals: #("out")
     self assert: delegate stderrLines equals: #("err")
@@ -146,7 +150,8 @@ TestCase subclass: ReactiveSubprocessTest
       args: (self shellArgs: self envScript)
       env: #{"BT_TEST_SEED" => "hello1187"}
       dir: self envDir
-      notify: delegate) unwrap
+      notify: delegate
+    ) unwrap
     self waitForExit: delegate from: proc
     self assert: (delegate stdoutLines includes: "hello1187")
     // On Windows, cd prints path with drive letter; on Unix, pwd prints the dir.
@@ -167,7 +172,8 @@ TestCase subclass: ReactiveSubprocessTest
     proc := (ReactiveSubprocess
       open: self shellExe
       args: (self shellArgs: self partialStderrScript)
-      notify: delegate) unwrap
+      notify: delegate
+    ) unwrap
     self waitForExit: delegate from: proc
     self assert: delegate stderrLines equals: #("hello")
     self assert: delegate stop equals: #ok

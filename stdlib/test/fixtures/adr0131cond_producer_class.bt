@@ -73,7 +73,8 @@ Object subclass: Adr0131CondProducerClass
         t := t + 1
         2
       ]
-      ifFalse: [3]) + 1
+      ifFalse: [3]
+    ) + 1
     #[r, t]
 
   class ret: c =>
@@ -83,7 +84,8 @@ Object subclass: Adr0131CondProducerClass
         t := t + 1
         2
       ]
-      ifFalse: [3]) + 1
+      ifFalse: [3]
+    ) + 1
 
   class retDirect: c =>
     t := 0
@@ -101,7 +103,8 @@ Object subclass: Adr0131CondProducerClass
         t := t + 1
         2
       ]
-      ifNotNil: [:v | v]) + 1
+      ifNotNil: [:v | v]
+    ) + 1
     #[r, t]
 
   class andOperand: c =>
@@ -109,7 +112,8 @@ Object subclass: Adr0131CondProducerClass
     r := (c and: [
       t := t + 1
       true
-    ]) printString size
+    ]
+    ) printString size
     #[r, t]
 
   class orOperand: c =>
@@ -117,7 +121,8 @@ Object subclass: Adr0131CondProducerClass
     r := (c or: [
       t := t + 1
       true
-    ]) printString size
+    ]
+    ) printString size
     #[r, t]
 
   class writeOnlyOperand: c =>
@@ -127,7 +132,8 @@ Object subclass: Adr0131CondProducerClass
         t := 9
         2
       ]
-      ifFalse: [3]) + 1
+      ifFalse: [3]
+    ) + 1
     #[r, t]
 
   class twoLocals: c =>
@@ -142,7 +148,8 @@ Object subclass: Adr0131CondProducerClass
       ifFalse: [
         u := 6
         3
-      ]) + 1
+      ]
+    ) + 1
     #[r, t, u]
 
   class seqRead: c =>
@@ -152,7 +159,8 @@ Object subclass: Adr0131CondProducerClass
         t := t + 1
         2
       ]
-      ifFalse: [3])
+      ifFalse: [3]
+    )
     #[r, t]
 
   class stmtOperand: c =>
@@ -162,7 +170,9 @@ Object subclass: Adr0131CondProducerClass
         t := t + 1
         2
       ]
-      ifFalse: [3]) printString)
+      ifFalse: [3]
+    ) printString
+    )
     #[r, t]
 
   class nested: c =>
@@ -174,9 +184,11 @@ Object subclass: Adr0131CondProducerClass
             t := t + 1
             1
           ]
-          ifFalse: [2]) + 1
+          ifFalse: [2]
+        ) + 1
       ]
-      ifFalse: [3]) + 1
+      ifFalse: [3]
+    ) + 1
     #[r, t]
 
   class emptyArm: c =>
@@ -191,7 +203,8 @@ Object subclass: Adr0131CondProducerClass
         t := t + 1
         self plain
       ]
-      ifFalse: [1]) + 1
+      ifFalse: [1]
+    ) + 1
     #[r, t]
 
   class armDo: c =>

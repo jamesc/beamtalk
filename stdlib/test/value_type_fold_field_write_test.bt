@@ -127,7 +127,8 @@ TestCase subclass: ValueTypeFoldFieldWriteTest
       take: (#(1, 2) collect: [:e |
         self.m := self.m + e
         e
-      ])
+      ]
+      )
     self assert: r equals: #(1, 2)
     self assert: self.m equals: 3
 
@@ -157,7 +158,8 @@ TestCase subclass: ValueTypeFoldFieldWriteTest
       into: [:a :e |
         self.m := e
         a + e
-      ]) + 1
+      ]
+    ) + 1
     self assert: r equals: 7
     self assert: self.m equals: 3
 

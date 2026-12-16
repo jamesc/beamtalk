@@ -164,7 +164,8 @@ Object subclass: Adr0131LoopBodyProducerClass
       u := u + (#(1, 2, 3) count: [:x |
         t := t + 1
         x > 1
-      ])
+      ]
+      )
     ]
     #[t, u]
 

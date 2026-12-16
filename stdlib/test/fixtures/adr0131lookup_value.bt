@@ -106,7 +106,8 @@ Value subclass: Adr0131LookupValue
       ifAbsent: [
         t := t + 4
         5
-      ])
+      ]
+    )
     #[r, t]
 
   // A handler-writing lookup as a binary operand after a read of `t`: the read sees the old value.
@@ -118,7 +119,8 @@ Value subclass: Adr0131LookupValue
       ifAbsent: [
         t := t + 1
         5
-      ])
+      ]
+    )
     #[r, t]
 
   // A handler-writing lookup as the left operand of a `^` value that reads `t` afterwards.
@@ -130,7 +132,8 @@ Value subclass: Adr0131LookupValue
       ifAbsent: [
         t := t + 1
         5
-      ]) + t
+      ]
+    ) + t
 
   // A handler-writing lookup as the last expression of the method.
   last =>
@@ -179,12 +182,14 @@ Value subclass: Adr0131LookupValue
       ifAbsent: [
         t := t + 1
         1
-      ]) + (d
+      ]
+    ) + (d
       at: #j
       ifAbsent: [
         t := t + 10
         2
-      ])
+      ]
+    )
     #[r, t]
 
   // The key is read before the handler runs and writes the local it reads.
@@ -372,7 +377,8 @@ Value subclass: Adr0131LookupValue
         t := t + v
         5
       ]
-      ifAbsent: [0])
+      ifAbsent: [0]
+    )
     #[r, t]
 
   // `at:ifPresent:ifAbsent:` with both handlers writing, key present.

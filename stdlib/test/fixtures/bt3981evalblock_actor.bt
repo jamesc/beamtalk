@@ -558,7 +558,8 @@ Actor subclass: Bt3981EvalblockActor
         n
       ] value
       true
-    ]) size
+    ]
+    ) size
 
   selectLastValue =>
     (#(1) select: [:z |
@@ -566,7 +567,8 @@ Actor subclass: Bt3981EvalblockActor
         n := 3
         n =:= 3
       ] value
-    ]) size
+    ]
+    ) size
 
   detectNonLastValue =>
     #(1)
@@ -697,7 +699,8 @@ Actor subclass: Bt3981EvalblockActor
           ] value
         ] value
       ] value
-    ]) first
+    ]
+    ) first
 
   storedArmLast =>
     flag := true
@@ -741,7 +744,8 @@ Actor subclass: Bt3981EvalblockActor
           ]
           ifFalse: [0]
       ]
-      with: #(1)) first
+      with: #(1)
+    ) first
 
   userArmLast =>
     flag := true

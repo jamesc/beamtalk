@@ -201,16 +201,12 @@ sealed typed Object subclass: SystemNavigation
   /// method for why `isKindOf: Behaviour` is not).
   class requireClassName: aClass :: Behaviour selector: aSelector :: String -> Symbol =>
     (aClass isKindOf: Symbol) ifTrue: [
-      self
-        error: "SystemNavigation "
-          ++ aSelector
-          ++ " requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
+      self error: "SystemNavigation " ++ aSelector
+        ++ " requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
     ]
     (aClass isKindOf: String) ifTrue: [
-      self
-        error: "SystemNavigation "
-          ++ aSelector
-          ++ " requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
+      self error: "SystemNavigation " ++ aSelector
+        ++ " requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
     ]
     (aClass respondsTo: #subclasses) ifFalse: [
       self error: "SystemNavigation " ++ aSelector ++ " requires a class/metaclass object."
@@ -361,8 +357,7 @@ sealed typed Object subclass: SystemNavigation
   /// ```
   class messagesSentBy: aMethod :: CompiledMethod -> List(Dictionary) =>
     (aMethod isKindOf: CompiledMethod) ifFalse: [
-      self
-        error: "SystemNavigation messagesSentBy: requires a CompiledMethod argument (the value of `aClass >> #selector`)."
+      self error: "SystemNavigation messagesSentBy: requires a CompiledMethod argument (the value of `aClass >> #selector`)."
     ]
     src := aMethod source
     src isNil ifTrue: [^List new]
@@ -633,13 +628,12 @@ sealed typed Object subclass: SystemNavigation
         isAnnouncement := self isAnnouncementClass: cls
         isAnnouncement
           ifTrue: [
-            acc
-              add: #{
-                #class => aClass,
-                #selector => methodSel,
-                #line => line,
-                #announcementClass => cls
-              }
+            acc add: #{
+              #class => aClass,
+              #selector => methodSel,
+              #line => line,
+              #announcementClass => cls
+            }
           ]
           ifFalse: [acc]
       ]
@@ -710,12 +704,10 @@ sealed typed Object subclass: SystemNavigation
   /// ```
   class referencesTo: aClass :: Behaviour -> List(Dictionary) =>
     (aClass isKindOf: Symbol) ifTrue: [
-      self
-        error: "SystemNavigation referencesTo: requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
+      self error: "SystemNavigation referencesTo: requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
     ]
     (aClass isKindOf: String) ifTrue: [
-      self
-        error: "SystemNavigation referencesTo: requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
+      self error: "SystemNavigation referencesTo: requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
     ]
     // Duck-type check: a class object responds to `subclasses` (declared on
     // Behaviour). `isKindOf: Behaviour` is not the right gate because the
@@ -826,13 +818,8 @@ sealed typed Object subclass: SystemNavigation
     // Validation is declaration-based against `aClass` itself: a slot
     // declared only on a *subclass* must NOT satisfy a query against `aClass`.
     (aClass allFieldNames includes: aSym) ifFalse: [
-      self
-        error: "SystemNavigation "
-          ++ selector
-          ++ " "
-          ++ aSym asString
-          ++ " is not a field declared on "
-          ++ aClass name asString
+      self error: "SystemNavigation " ++ selector ++ " " ++ aSym asString
+        ++ " is not a field declared on " ++ aClass name asString
     ]
     scopes
       inject: List new
@@ -924,8 +911,7 @@ sealed typed Object subclass: SystemNavigation
   /// ```
   class ffiSitesFor: aSpec :: String -> List(Dictionary) =>
     (aSpec isKindOf: String) ifFalse: [
-      self
-        error: "SystemNavigation ffiSitesFor: requires a String argument of the form ""module:function"" or ""module:function/arity"""
+      self error: "SystemNavigation ffiSitesFor: requires a String argument of the form ""module:function"" or ""module:function/arity"""
     ]
     parsed := self parseFfiSpec: aSpec
     // ADR 0087 / BT-6297: FFI call sites are `erlang_ffi` send rows in the xref
@@ -992,9 +978,8 @@ sealed typed Object subclass: SystemNavigation
   /// Always raises (kind `#user_error`); declared `-> Never` so `^self
   /// raiseFfiSpecError:` in `parseFfiSpec:` is not an `Object` return.
   class raiseFfiSpecError: aSpec :: String -> Never =>
-    self
-      error: "SystemNavigation ffiSitesFor: expects a spec of the form ""module:function"" or ""module:function/arity"", got: "
-        ++ aSpec
+    self error: "SystemNavigation ffiSitesFor: expects a spec of the form ""module:function"" or ""module:function/arity"", got: "
+      ++ aSpec
 
   /// Group xref FFI `bt_row()`s by owning class name, keeping only the rows of
   /// one side (`classSide` true = class-side methods). Internal helper for
@@ -1167,8 +1152,7 @@ sealed typed Object subclass: SystemNavigation
       self error: "SystemNavigation selectorsMatching: requires a String argument"
     ]
     aPattern isEmpty ifTrue: [
-      self
-        error: "SystemNavigation selectorsMatching: requires a non-empty pattern (empty would match every selector)"
+      self error: "SystemNavigation selectorsMatching: requires a non-empty pattern (empty would match every selector)"
     ]
     needle := aPattern lowercase
     allSels := self indexedSelectorsFrom: XrefIndex definedSelectors into: List new

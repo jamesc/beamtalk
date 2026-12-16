@@ -88,15 +88,10 @@ Value subclass: JsonMapping
     (definer =:= aClass) ifTrue: [^nil]
     extra := aClass allFieldNames reject: [:f | definer allFieldNames includes: f]
     extra isEmpty ifTrue: [^nil]
-    self
-      error: "JsonMapping: "
-        ++ aClass name asString
-        ++ " inherits class jsonMapping from "
-        ++ definer name asString
-        ++ " but adds fields "
-        ++ extra printString
-        ++ " that it does not map. Override class jsonMapping, e.g. super jsonMapping |> mapField: "
-        ++ extra first printString
+    self error: "JsonMapping: " ++ aClass name asString ++ " inherits class jsonMapping from "
+      ++ definer name asString ++ " but adds fields " ++ extra printString
+      ++ " that it does not map. Override class jsonMapping, e.g. super jsonMapping |> mapField: "
+      ++ extra first printString
 
   /// A mapping with the given entry list (kept for callers of the keyword
   /// constructor from before `omitNil` existed). The entries are validated
@@ -126,10 +121,8 @@ Value subclass: JsonMapping
       inject: Set new
       into: [:seen :entry |
         (self isWellFormedEntry: entry) ifFalse: [
-          self
-            error: "JsonMapping: malformed entry "
-              ++ entry printString
-              ++ " (expected #field Symbol, #key String or Symbol, #using Block or nil)"
+          self error: "JsonMapping: malformed entry " ++ entry printString
+            ++ " (expected #field Symbol, #key String or Symbol, #using Block or nil)"
         ]
         // Compare by wire name: #id and "id" are written as the same key.
         key := (entry at: #key) asString
@@ -205,11 +198,8 @@ Value subclass: JsonMapping
         name := entry at: #field
         key := entry at: #key
         (anObject perform: #hasField: withArguments: (#() add: name)) ifFalse: [
-          self
-            error: "JsonMapping: "
-              ++ anObject class name asString
-              ++ " has no assigned field "
-              ++ name printString
+          self error: "JsonMapping: " ++ anObject class name asString ++ " has no assigned field "
+            ++ name printString
         ]
         raw := anObject perform: #fieldAt: withArguments: (#() add: name)
         converter := entry at: #using ifAbsent: [nil]
@@ -226,13 +216,9 @@ Value subclass: JsonMapping
                 // Re-signal the same exception (same class and kind) with
                 // the field and key prepended, so handlers still match.
                 cause :: Dynamic := e message
-                e
-                  signal: "JsonMapping: converter for field "
-                    ++ name printString
-                    ++ " (key "
-                    ++ key printString
-                    ++ ") raised: "
-                    ++ (cause isNil ifTrue: [e printString] ifFalse: [cause])
+                e signal: "JsonMapping: converter for field " ++ name printString ++ " (key "
+                  ++ key printString ++ ") raised: "
+                  ++ (cause isNil ifTrue: [e printString] ifFalse: [cause])
               ]
           ]
         (value isNil and: [self.omitNil]) ifTrue: [acc] ifFalse: [acc at: key put: value]

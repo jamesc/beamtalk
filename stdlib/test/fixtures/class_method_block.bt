@@ -120,7 +120,8 @@ Object subclass: ClassMethodBlock
     ^(items collect: [:x |
       n := n + 1
       x * 2
-    ])
+    ]
+    )
 
   // BT-2358: explicit `^` return of a foldl list-op WITHOUT parens — returns the
   // folded accumulator, threading the captured local.
