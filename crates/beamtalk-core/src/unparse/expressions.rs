@@ -2189,13 +2189,26 @@ fn unparse_string_interpolation(segments: &[StringSegment]) -> Document<'static>
                 inner.push(leaf::string_content(s));
             }
             StringSegment::Interpolation(expr) => {
+                // The expression is laid out flat and never broken (BT-6364):
+                // a break would split the string literal across lines. A
+                // too-long line is left alone (string literals are exempt
+                // from the long-line lint, BT-6344). Only an expression with
+                // a forced break (a multi-statement block, a comment) keeps
+                // its layout, since it has no flat form.
+                let doc = unparse_expression(expr);
+                let flat = render_flat(&doc);
+                let body = if flat.contains('\n') {
+                    doc
+                } else {
+                    leaf::raw_text(flat)
+                };
                 if starts_with_open_brace(expr) {
                     inner.push(Document::Str("{ "));
-                    inner.push(unparse_expression(expr));
+                    inner.push(body);
                     inner.push(Document::Str(" }"));
                 } else {
                     inner.push(Document::Str("{"));
-                    inner.push(unparse_expression(expr));
+                    inner.push(body);
                     inner.push(Document::Str("}"));
                 }
             }
