@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Package releases use the `## <version>` section of the package's `CHANGELOG.md` as release notes (BT-6384).** `package-release.yml` now takes the text of that section instead of `--generate-notes`, falls back to generated notes with a `::notice::` when there is none, and `dry-run` prints the notes. Documented in `docs/beamtalk-packages.md` § Publishing. After merge, the `package-release-v1` tag must move to the merge commit.
+
 - **Fix: a misspelt class in a `state:` default or an unused protocol provided method is now an unresolved-class error (BT-6333, #6577).** `state: items = Lsit new` and the same typo inside a protocol method no class uses gave no diagnostic and failed at runtime. The check now visits state defaults (with the class's type parameters in scope) and those provided-method bodies.
 
 - **Fix: rename and find-references see later cascade messages and destructuring patterns (BT-6332, #6574).** Renaming a selector left `oldSel` in `self foo; oldSel` untouched, and references to a class written in a destructuring pattern (`{a :: Foo, _} := x`) were missed.

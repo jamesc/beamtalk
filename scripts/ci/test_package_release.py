@@ -38,6 +38,101 @@ def run_cli(*argv):
     return code, out.getvalue()
 
 
+CHANGELOG = """# Changelog
+
+## Unreleased
+
+Work in progress.
+
+## 0.1.10
+
+Ten.
+
+## 0.1.1
+
+One: first line.
+
+```
+## not a heading
+```
+
+Last line.
+
+
+## 0.1.0
+
+Zero.
+"""
+
+
+class ChangelogNotesTests(unittest.TestCase):
+    def test_exact_heading_match_excludes_the_heading_and_stops_at_the_next(self):
+        self.assertEqual(pr.changelog_section(CHANGELOG, "0.1.0"), "Zero.")
+
+    def test_prefix_version_does_not_match_a_longer_one(self):
+        self.assertEqual(pr.changelog_section(CHANGELOG, "0.1.10"), "Ten.")
+        self.assertTrue(pr.changelog_section(CHANGELOG, "0.1.1").startswith("One:"))
+        self.assertIsNone(pr.changelog_section("## 0.1.10\nTen.\n", "0.1.1"))
+
+    def test_last_section_runs_to_the_end_of_the_file(self):
+        self.assertEqual(pr.changelog_section("## 1.0.0\nOnly.\nTwo lines.", "1.0.0"), "Only.\nTwo lines.")
+
+    def test_trailing_blank_lines_are_trimmed(self):
+        body = pr.changelog_section(CHANGELOG, "0.1.1")
+        self.assertTrue(body.endswith("Last line."))
+        self.assertEqual(pr.changelog_section("## 1.0.0\n\n\nText\n\n\n", "1.0.0"), "Text")
+
+    def test_fenced_hashes_are_not_a_heading(self):
+        self.assertIn("## not a heading", pr.changelog_section(CHANGELOG, "0.1.1"))
+
+    def test_unreleased_is_ignored(self):
+        self.assertIsNone(pr.changelog_section("## Unreleased\nSoon.\n", "0.1.0"))
+        self.assertEqual(pr.changelog_section("## Unreleased\nSoon.\n## 0.1.0\nDone.\n", "0.1.0"), "Done.")
+        self.assertEqual(pr.changelog_section(CHANGELOG, "0.1.0"), "Zero.")
+
+    def test_missing_or_empty_section_is_none(self):
+        self.assertIsNone(pr.changelog_section(CHANGELOG, "9.9.9"))
+        self.assertIsNone(pr.changelog_section("## 1.0.0\n\n## 0.9.0\nx\n", "1.0.0"))
+
+
+class NotesCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.log = self.tmp / "CHANGELOG.md"
+        self.out = self.tmp / "notes.md"
+
+    def notes(self, version, *extra):
+        return run_cli("notes", "--version", version, "--changelog", str(self.log),
+                       "--out", str(self.out), *extra)
+
+    def test_section_is_written_for_notes_file(self):
+        self.log.write_text(CHANGELOG)
+        code, out = self.notes("0.1.0")
+        self.assertEqual(code, 0)
+        self.assertIn("source=changelog", out)
+        self.assertEqual(self.out.read_text(), "Zero.\n")
+
+    def test_no_section_falls_back_with_a_notice(self):
+        self.log.write_text(CHANGELOG)
+        code, out = self.notes("2.0.0")
+        self.assertEqual(code, 0)
+        self.assertIn("source=generated", out)
+        self.assertIn("::notice::", out)
+        self.assertFalse(self.out.exists())
+
+    def test_missing_changelog_falls_back(self):
+        code, out = self.notes("1.0.0")
+        self.assertEqual(code, 0)
+        self.assertIn("source=generated", out)
+
+    def test_dry_run_prints_the_notes(self):
+        self.log.write_text(CHANGELOG)
+        _, out = self.notes("0.1.0", "--dry-run")
+        self.assertIn("DRY RUN", out)
+        self.assertIn("Zero.", out)
+
+
 class Scratch(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
