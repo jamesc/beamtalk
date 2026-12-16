@@ -10,7 +10,7 @@
 //! * **Block-capture check (Phase 2):** a Phase 3 validator that joins
 //!   the semantic-analysis `CapturedVar` set (name-only, computed after type
 //!   checking) with the type checker's `type_map` to recover each captured
-//!   variable's inferred type, then applies the shared [`sendability::tier_of`]
+//!   variable's inferred type, then applies the shared [`sendability::tier_of_recording`]
 //!   core. This is genuinely new analysis — there is no closure-conversion pass
 //!   and the existing capture datasets are invisible to the type checker
 //!   (ADR 0103 §Checked boundaries #2).

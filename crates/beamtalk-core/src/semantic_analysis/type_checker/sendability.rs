@@ -15,7 +15,7 @@
 //!
 //! This module is the **single source of truth** for tier derivation — the
 //! Phase 2 message-argument / `spawnWith:` / Announcement checks and the
-//! Phase 3 block-capture validator all call [`tier_of`], so the tiers cannot
+//! Phase 3 block-capture validator all call [`tier_of_recording`], so the tiers cannot
 //! drift between boundaries (ADR 0103 Negative consequences).
 //!
 //! ## Phasing

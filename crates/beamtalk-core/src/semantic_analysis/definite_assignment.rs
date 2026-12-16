@@ -37,7 +37,7 @@
 //!   an unresolvable/dynamic type has never been treated as an implicit
 //!   escape hatch from the definite-assignment check.
 //!
-//! [`admits_nil_type_annotation`] (ADR 0124 B1, BT-4061) answers the same
+//! `admits_nil_type_annotation` (ADR 0124 B1, BT-4061) answers the same
 //! question a second way — subtype-style rather than explicit-member-style:
 //! `nil` (a value of `UndefinedObject`) is assignable to the type, so a
 //! `late` slot declaring it already has a value for the unassigned state.
@@ -66,7 +66,7 @@
 //! every surface reaches the same predicate `beamtalk-core` already owns
 //! every input for (`AliasRegistry`, `WellKnownClass`).
 
-use crate::ast::{SlotKind, StateDeclaration, TypeAnnotation};
+use crate::ast::{Module, SlotKind, StateDeclaration, TypeAnnotation};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -85,18 +85,82 @@ use std::collections::HashMap;
 /// (e.g. `state: v :: JsonValue` where `type JsonValue = Nil | …`) before
 /// deciding nilability — see the module doc for the full resolution and
 /// set-operator rules.
+///
+/// Discards the aliases it expanded; the module-level pass
+/// [`init_nil_check_alias_deps`] reports them for codegen's use of this
+/// predicate (BT-6370).
 #[must_use]
 pub fn requires_definite_assignment(decl: &StateDeclaration, aliases: &AliasRegistry) -> bool {
-    if decl.slot_kind == SlotKind::Late {
-        return false;
-    }
-    if decl.default_value.is_some() {
+    requires_definite_assignment_recording(decl, aliases, &mut Vec::new())
+}
+
+/// [`requires_definite_assignment`] that appends every alias name its
+/// resolution expanded to `alias_deps` (ADR 0108's hot-reload re-check
+/// trigger, BT-6370). A slot the predicate rejects before reading its type
+/// (`late`, has a default, untyped) expands nothing.
+pub(in crate::semantic_analysis) fn requires_definite_assignment_recording(
+    decl: &StateDeclaration,
+    aliases: &AliasRegistry,
+    alias_deps: &mut Vec<EcoString>,
+) -> bool {
+    if decl.slot_kind == SlotKind::Late || decl.default_value.is_some() {
         return false;
     }
     match decl.type_annotation.as_ref() {
         None => false,
-        Some(annotation) => !is_nilable_type_annotation(annotation, aliases),
+        Some(annotation) => {
+            let deps = AliasDeps::default();
+            let nilable = is_nilable_declared_type(&DeclaredType::from(annotation), aliases, &deps);
+            alias_deps.extend(deps.take());
+            !nilable
+        }
     }
+}
+
+/// The aliases codegen's init-time nil check expands for the classes of
+/// `module` (BT-6370): for each class, every state slot along its superclass
+/// chain that [`requires_definite_assignment`] (own-file ancestors, from the
+/// AST) or [`is_nilable_type_name`] (cross-file ancestors, from
+/// `ClassInfo::state_types`) resolves. The caller merges the result into
+/// `referenced_aliases`, so redefining an alias a field's type uses rechecks
+/// the class and regenerates its `init`.
+pub(in crate::semantic_analysis) fn init_nil_check_alias_deps(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    aliases: &AliasRegistry,
+) -> Vec<EcoString> {
+    let mut alias_deps = Vec::new();
+    for leaf in &module.classes {
+        let mut chain: Vec<EcoString> = hierarchy
+            .superclass_chain(leaf.name.name.as_str())
+            .into_iter()
+            .rev()
+            .collect();
+        chain.push(leaf.name.name.clone());
+        for name in chain {
+            if let Some(class) = module.classes.iter().find(|c| c.name.name == name) {
+                for decl in &class.state {
+                    requires_definite_assignment_recording(decl, aliases, &mut alias_deps);
+                }
+            } else if let Some(info) = hierarchy.get_class(&name) {
+                for field in &info.state {
+                    let Some(type_name) = info.state_types.get(field) else {
+                        continue;
+                    };
+                    requires_definite_assignment_for_declared_type_recording(
+                        type_name,
+                        hierarchy.state_field_has_default(&name, field),
+                        hierarchy.state_field_kind(&name, field),
+                        aliases,
+                        &mut alias_deps,
+                    );
+                }
+            }
+        }
+    }
+    alias_deps.sort();
+    alias_deps.dedup();
+    alias_deps
 }
 
 /// [`requires_definite_assignment`] for a caller that only has
@@ -117,8 +181,9 @@ pub fn requires_definite_assignment(decl: &StateDeclaration, aliases: &AliasRegi
 /// Discards the aliases it expanded: for a caller whose result no live alias
 /// redefinition can invalidate. The type checker's construction-site check
 /// uses [`requires_definite_assignment_for_declared_type_recording`] instead.
+#[cfg(test)]
 #[must_use]
-pub fn requires_definite_assignment_for_declared_type(
+pub(crate) fn requires_definite_assignment_for_declared_type(
     ty: &DeclaredType,
     has_default: bool,
     slot_kind: SlotKind,
@@ -133,7 +198,7 @@ pub fn requires_definite_assignment_for_declared_type(
     )
 }
 
-/// [`requires_definite_assignment_for_declared_type`] that appends every alias
+/// `requires_definite_assignment_for_declared_type` that appends every alias
 /// name its resolution expanded to `alias_deps` (ADR 0108's hot-reload
 /// re-check trigger, BT-6367): a class whose only use of an alias is this
 /// check must still be rechecked when the alias is redefined.
@@ -179,14 +244,15 @@ pub fn is_nilable_type_annotation(annotation: &TypeAnnotation, aliases: &AliasRe
 /// chain mixing `&` and `\` without parentheses) degrades to an opaque
 /// non-nilable class name.
 ///
-/// Discards the aliases it expanded, like [`is_nilable_type_annotation`].
+/// Discards the aliases it expanded, like [`is_nilable_type_annotation`];
+/// [`init_nil_check_alias_deps`] reports them for codegen's use (BT-6370).
 #[must_use]
 pub fn is_nilable_type_name(name: &str, aliases: &AliasRegistry) -> bool {
     is_nilable_declared_type(&DeclaredType::parse(name), aliases, &AliasDeps::default())
 }
 
 /// Shared resolution step for [`is_nilable_type_annotation`],
-/// [`is_nilable_type_name`] and [`admits_nil_type_annotation`]: resolve `dt`
+/// [`is_nilable_type_name`] and `admits_nil_type_annotation`: resolve `dt`
 /// to an [`InferredType`], expanding aliases through `aliases` (and, when
 /// given, keeping class ∩ protocol intersections irreducible instead of
 /// collapsing them to `Never`).
@@ -221,8 +287,9 @@ fn is_nilable_declared_type(dt: &DeclaredType, aliases: &AliasRegistry, deps: &A
 /// Discards the aliases it expanded; the `late`-slot validator uses
 /// [`admits_nil_type_annotation_recording`] so its aliases reach
 /// `referenced_aliases`.
+#[cfg(test)]
 #[must_use]
-pub fn admits_nil_type_annotation(
+pub(crate) fn admits_nil_type_annotation(
     annotation: &TypeAnnotation,
     aliases: &AliasRegistry,
     hierarchy: &ClassHierarchy,
@@ -231,7 +298,7 @@ pub fn admits_nil_type_annotation(
     admits_nil_type_annotation_recording(annotation, aliases, hierarchy, protocols, &mut Vec::new())
 }
 
-/// [`admits_nil_type_annotation`] that appends every alias name its
+/// `admits_nil_type_annotation` that appends every alias name its
 /// resolution expanded to `alias_deps` (ADR 0108's hot-reload re-check
 /// trigger, BT-6367).
 pub(in crate::semantic_analysis) fn admits_nil_type_annotation_recording(
@@ -256,7 +323,7 @@ pub(in crate::semantic_analysis) fn admits_nil_type_annotation_recording(
     )
 }
 
-/// The nominal leaf of [`admits_nil_type_annotation`]: `true` when `nil` is
+/// The nominal leaf of `admits_nil_type_annotation`: `true` when `nil` is
 /// a value of the named class-or-protocol — the nil class itself, a nominal
 /// superclass of it, or a protocol it provably satisfies. Anything else
 /// (ordinary classes, unknown names) admits nothing.

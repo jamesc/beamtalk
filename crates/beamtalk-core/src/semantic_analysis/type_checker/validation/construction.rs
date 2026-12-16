@@ -383,7 +383,7 @@ impl TypeChecker {
     /// `generate_handle_continue` (Actor-only) — so this static check is the
     /// *only* one a Value's typed-no-default fields ever get. Reuses the A1
     /// predicate via
-    /// [`crate::semantic_analysis::requires_definite_assignment_for_declared_type`]
+    /// `requires_definite_assignment_for_declared_type_recording`
     /// (the `ClassHierarchy`-level sibling of
     /// [`crate::semantic_analysis::requires_definite_assignment`]) over
     /// [`ClassHierarchy::all_state`], so an inherited unassigned field is
