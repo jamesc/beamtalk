@@ -17,7 +17,8 @@
 // its receiver), so futures are compared against the send only.
 //
 // `stdlib/test/is_kind_of_inline_matrix_test.bt` must name every class the
-// lowering handles: `residual_dynamic_sends::is_kind_of_inline_classes_are_covered_by_the_runtime_matrix`
+// lowering handles:
+// `residual_dynamic_sends::is_kind_of_inline_classes_are_covered_by_the_runtime_matrix`
 // (beamtalk-codegen) derives that set from the routing fixture and fails on a
 // missing class. The override case cannot run here (installing an
 // `isKindOf:` override turns the fast path off node-wide); it is covered by

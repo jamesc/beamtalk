@@ -42,7 +42,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Returns `Result ok: contents` on success, or `Result error: err` on failure.
   ///
   /// ## Examples
-  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
+  /// <!-- btskip: needs an existing file (`test.txt`, `image.png`); the value is illustrative -->
   /// ```beamtalk
   /// File readAll: "test.txt"  // => Result ok: "file contents..."
   /// ```
@@ -64,7 +64,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Unlike `readAll:`, this does not assume the contents are a UTF-8 string.
   ///
   /// ## Examples
-  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
+  /// <!-- btskip: needs an existing file (`test.txt`, `image.png`); the value is illustrative -->
   /// ```beamtalk
   /// File readBinary: "image.png"  // => Result ok: <<...>>
   /// ```
@@ -207,7 +207,7 @@ sealed typed Object subclass: File native: beamtalk_file
   /// file does not exist.
   ///
   /// ## Examples
-  /// <!-- btskip: needs a file that exists (`test.txt`/`image.png`); the expected value is illustrative -->
+  /// <!-- btskip: needs an existing file (`test.txt`, `image.png`); the value is illustrative -->
   /// ```beamtalk
   /// File lastModified: "test.txt"  // => Result ok: DateTime(2026-12-14T08:58:50Z)
   /// ```

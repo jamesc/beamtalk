@@ -48,7 +48,7 @@ TestCase subclass: SystemNavigationSendersTest
   // `SystemNavigation class methods` returns class-side selectors (via
   // `classLocalMethods`'s `'Metaclass'` clause), and the metaclass
   // receiver responds to `>>` (so the `respondsTo:` guard in
-  // `walkMethodsOf:into:do:` does not skip class-side scopes).
+  // `walkMethodsOf:do:into:` does not skip class-side scopes).
   testMetaclassScopePrimitivesPresent =>
     self assert: ((SystemNavigation class) methods includes: #allClasses)
     self assert: ((SystemNavigation class) respondsTo: #'>>')

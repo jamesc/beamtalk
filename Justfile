@@ -1008,6 +1008,7 @@ lint-repo: \
     lint-duplicate-erlang-modules \
     lint-duplicate-tests \
     lint-eunit-timeouts \
+    lint-long-lines \
     lint-test-hygiene \
     lint-unchecked-params \
     lint-arg-ratchet \
@@ -1389,6 +1390,14 @@ lint-beamtalk-stdlib:
     @cargo run --bin beamtalk --quiet -- lint stdlib/src
     @cargo run --bin beamtalk --quiet -- lint stdlib/test
     @echo "✅ Beamtalk stdlib lint passed"
+
+# `long-line` (BT-6344) on the repository's own Beamtalk sources: stdlib/ and examples/ stay at
+# zero findings (`beamtalk lint` exits 0 on a warning, so scripts/ci/check_long_lines.py reads its
+# JSON). Fix a finding by hand: rewrap the comment, reword the doc paragraph, restructure the line;
+# never exempt it. The self-test first proves a finding is caught.
+lint-long-lines:
+    @{{py}} -I scripts/ci/check_long_lines.py --self-test
+    @{{py}} -I scripts/ci/check_long_lines.py
 
 # Lint Rust: clippy + formatting check (stamped for the pre-push hook, see lint-elixir)
 lint-rust: clippy fmt-check-rust

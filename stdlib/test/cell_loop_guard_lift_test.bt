@@ -4,8 +4,9 @@
 // BT-6013: a loop in a cell scope (actor method, actor closure, class method)
 // whose body sends to `self`, writes a field or mutates in control flow
 // carries only its threaded locals. Every answer is an exact value; the
-// fixtures are stdlib/test/fixtures/cell_loop_guard_lift_{actor,class,value}.bt. Items are #(1, 2, 3)
-// and `weigh: x` answers `x + 1`.
+// fixtures are
+// stdlib/test/fixtures/cell_loop_guard_lift_{actor,class,value}.bt. Items are
+// #(1, 2, 3) and `weigh: x` answers `x + 1`.
 
 TestCase subclass: CellLoopGuardLiftTest
 

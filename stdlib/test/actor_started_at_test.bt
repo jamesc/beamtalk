@@ -81,7 +81,8 @@ TestCase subclass: ActorStartedAtTest
       pid1: low
       pid2: high
     self assert: winner equals: low
-    // The loser is stopped by the conflict resolver (asynchronously); stopping it here would race that.
+    // The loser is stopped by the conflict resolver (asynchronously);
+    // stopping it here would race that.
     (a pid =:= low) ifTrue: [a stop] ifFalse: [b stop]
 
   testResolveGlobalConflictKeepsLowerPidWhenLowerIsSecond =>
@@ -94,5 +95,6 @@ TestCase subclass: ActorStartedAtTest
       pid1: high
       pid2: low
     self assert: winner equals: low
-    // The loser is stopped by the conflict resolver (asynchronously); stopping it here would race that.
+    // The loser is stopped by the conflict resolver (asynchronously);
+    // stopping it here would race that.
     (a pid =:= low) ifTrue: [a stop] ifFalse: [b stop]

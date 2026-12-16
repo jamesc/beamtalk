@@ -9,7 +9,7 @@
 /// programmatically.
 ///
 /// ## Examples
-/// <!-- btskip: illustrative: the expected value is prose, and `runAll` runs every loaded test class -->
+/// <!-- btskip: illustrative: prose expected value; `runAll` runs every loaded test class -->
 /// ```beamtalk
 /// TestRunner runAll                           // => TestResult for all classes
 /// TestRunner run: CounterTest                 // => TestResult for one class
@@ -44,7 +44,7 @@ typed Object subclass: TestRunner native: beamtalk_test_runner
   /// Returns a TestResult for that class.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `CounterTest` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `CounterTest` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// result := TestRunner run: CounterTest
   /// result summary         // => "3 tests, 3 passed (0.0s)"
@@ -55,7 +55,7 @@ typed Object subclass: TestRunner native: beamtalk_test_runner
   /// Returns a TestResult containing just that method's outcome.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `CounterTest` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `CounterTest` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// result := TestRunner run: CounterTest method: #testIncrement
   /// result hasPassed       // => true

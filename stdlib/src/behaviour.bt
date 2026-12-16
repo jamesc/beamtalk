@@ -378,7 +378,7 @@ abstract Object subclass: Behaviour
   /// `allSuperclasses`.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `AuditRecord` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `AuditRecord` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// AuditRecord allUsedProtocols   // => #(#Describable, #Comparable)
   /// ```
@@ -442,7 +442,7 @@ abstract Object subclass: Behaviour
   /// implicitly at version 1).
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `Cart` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `Cart` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// Cart shapeVersion    // => 2 (if `shapeVersion: 2` is declared)
   /// Counter shapeVersion // => 1 (no shapeVersion: clause)
@@ -456,7 +456,7 @@ abstract Object subclass: Behaviour
   /// is testable at the REPL before any live instance depends on it.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: `Cart` is a placeholder class, not defined in the example -->
+  /// <!-- btskip: illustrative: `Cart` is a placeholder class, not defined here -->
   /// ```beamtalk
   /// Cart migrateShape: #{#items => #(3, 4)} from: 1
   ///   // => #{#items => #(3, 4), #total => 7}
@@ -645,7 +645,7 @@ abstract Object subclass: Behaviour
   /// it has no external file-based referents beyond what's already indexed.
   ///
   /// ## Examples
-  /// <!-- btskip: illustrative: a loaded fixture class is a dependency class and cannot be renamed -->
+  /// <!-- btskip: illustrative: a loaded fixture class is a dependency and cannot be renamed -->
   /// ```beamtalk
   /// Counter renameTo: #Accumulator   // => Accumulator (Counter's old name is gone)
   /// Counter renameTo: #Existing

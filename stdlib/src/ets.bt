@@ -52,7 +52,7 @@ type EtsTableType = #set | #orderedSet | #bag | #duplicateBag
 /// | `#duplicateBag` | Multiple identical entries per key allowed   |
 ///
 /// ## Examples
-/// <!-- btskip: the table is owned by the evaluating process, which ends with each REPL evaluation -->
+/// <!-- btskip: the table is owned by the process that ends with each REPL evaluation -->
 /// ```beamtalk
 /// cache := Ets new: #myCache type: #set
 /// cache at: "key" put: 42
@@ -163,7 +163,7 @@ typed Object subclass: Ets(K, V) native: beamtalk_ets
   /// Returns `true` if a table with the given name exists, `false` otherwise.
   ///
   /// ## Examples
-  /// <!-- btskip: the table is owned by the evaluating process, which ends with each REPL evaluation -->
+  /// <!-- btskip: the table is owned by the process that ends with each REPL evaluation -->
   /// ```beamtalk
   /// Ets exists: #myCache    // => false
   /// Ets new: #myCache type: #set

@@ -38,7 +38,7 @@
 ///   `keys includes:` for a membership test, not `at:ifAbsent:`.
 ///
 /// ## Examples
-/// <!-- btskip: the process dictionary does not carry between REPL evaluations: each runs in its own process -->
+/// <!-- btskip: the process dictionary does not carry between REPL evaluations -->
 /// ```beamtalk
 /// ProcessDictionary at: #requestId put: 42     // => nil
 /// ProcessDictionary at: #requestId             // => 42
@@ -80,7 +80,7 @@ sealed typed Object subclass: ProcessDictionary
   /// none.
   ///
   /// ## Examples
-  /// <!-- btskip: the process dictionary does not carry between REPL evaluations: each runs in its own process -->
+  /// <!-- btskip: the process dictionary does not carry between REPL evaluations -->
   /// ```beamtalk
   /// ProcessDictionary at: #mark put: 1   // => nil
   /// ProcessDictionary at: #mark put: 2   // => 1
@@ -95,7 +95,7 @@ sealed typed Object subclass: ProcessDictionary
   /// that was stored under it, or `nil` if there was none.
   ///
   /// ## Examples
-  /// <!-- btskip: the process dictionary does not carry between REPL evaluations: each runs in its own process -->
+  /// <!-- btskip: the process dictionary does not carry between REPL evaluations -->
   /// ```beamtalk
   /// ProcessDictionary at: #mark put: 1
   /// ProcessDictionary erase: #mark       // => 1
@@ -112,7 +112,7 @@ sealed typed Object subclass: ProcessDictionary
   /// assume an otherwise-idle process answers `#()`.
   ///
   /// ## Examples
-  /// <!-- btskip: the process dictionary does not carry between REPL evaluations: each runs in its own process -->
+  /// <!-- btskip: the process dictionary does not carry between REPL evaluations -->
   /// ```beamtalk
   /// ProcessDictionary at: #mark put: 1
   /// ProcessDictionary keys includes: #mark   // => true
