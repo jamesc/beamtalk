@@ -659,7 +659,7 @@ fn test_override_compatible_param_type_no_warning() {
 fn test_override_parametric_incompatible_param_type_warns() {
     // Child overrides parent with a parameterized type annotation
     // (`Array(Integer)`) that is not compatible with the parent's type
-    // (`Number`). Previously `is_type_compatible` only normalized the
+    // (`Number`). Previously `assignable` only normalized the
     // expected side, so `hierarchy.has_class("Array(Integer)")` on the
     // actual side hit the conservative "unknown → compatible" escape hatch
     // and the override warning was silently suppressed.

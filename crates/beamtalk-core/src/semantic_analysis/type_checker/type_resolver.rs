@@ -1101,41 +1101,6 @@ fn resolve_type_keyword(name: &EcoString) -> EcoString {
     }
 }
 
-/// Split a stored-string type name into `(base, args_slice)`.
-///
-/// Given `"Array(Integer)"` returns `("Array", Some("Integer"))`.
-/// Given `"Result(Integer, Error)"` returns `("Result", Some("Integer, Error"))`.
-/// Given `"Integer"` (no parentheses) returns `("Integer", None)`.
-/// Given `"Array(Integer)extra"` (not terminated by `)`) falls back to
-/// `("Array(Integer)extra", None)` — the caller should treat the string as an
-/// opaque class name.
-///
-/// Used by the remaining string-form parsers (`parse_generic_type_string`,
-/// `infer_method_local_params`'s param-type matching, etc.) in place of
-/// manual `.find('(')` slicing. Centralising this keeps the
-/// parenthesis-parsing logic in one place and lets the
-/// `no .find('(')` grep check stay clean.
-///
-/// Re-exported from [`string_utils`](crate::semantic_analysis::string_utils)
-/// — the shared implementation, below both `type_checker` and
-/// `class_hierarchy` — so existing call sites that spell this as
-/// `type_resolver::split_generic_base` keep working unchanged.
-pub(in crate::semantic_analysis) use crate::semantic_analysis::string_utils::split_generic_base;
-
-/// Extract the base class-name portion of a stored-string type name.
-///
-/// `"Array(Integer)"` → `"Array"`. `"Integer"` → `"Integer"`.
-///
-/// Convenience wrapper around [`split_generic_base`] for callers that only
-/// need the base name and discard the args slice. Used in `validation/`
-/// where only the base name participates in the comparison
-/// (`is_assignable_to`, protocol-conformance checks). Callers that also need
-/// the args should use [`split_generic_base`] directly to avoid re-parsing.
-#[must_use]
-pub(in crate::semantic_analysis) fn base_name_of_string(type_name: &str) -> &str {
-    split_generic_base(type_name).0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2287,17 +2252,6 @@ mod tests {
         );
         let expected = receiver_type_for_class(&"Base".into(), &hierarchy);
         assert_eq!(result, expected);
-    }
-
-    // ---- base_name_of_string ----
-    //
-    // `split_generic_base` itself is tested once, at its definition site in
-    // `string_utils` — no need to re-test it by proxy here.
-
-    #[test]
-    fn base_name_of_string_discards_args() {
-        assert_eq!(base_name_of_string("Dictionary(K, V)"), "Dictionary");
-        assert_eq!(base_name_of_string("Integer"), "Integer");
     }
 
     // ---- resolve_declared_type ----

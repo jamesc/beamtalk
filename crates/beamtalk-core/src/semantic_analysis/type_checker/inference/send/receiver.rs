@@ -23,7 +23,6 @@ use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts,
 use crate::semantic_analysis::type_checker::narrowing::visitors::expr_contains_returning_self_send;
 use crate::semantic_analysis::type_checker::type_resolver;
 use crate::semantic_analysis::type_checker::validation::ProtocolSendResolution;
-use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
     DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv, TypeStringContext, narrowing,
@@ -259,7 +258,7 @@ impl TypeChecker {
         // For instance-side sends on known types. A symbol singleton sends as
         // the type the user wrote (`#ok`): the send machinery below takes the
         // receiver's name as text and resolves it through `Symbol`
-        // (`method_resolution_class`).
+        // (`selector_class`).
         if let Some((class_name, type_args)) = Self::instance_receiver(&receiver_ty) {
             match self.infer_known_receiver_send(
                 &ctx,
@@ -339,7 +338,7 @@ impl TypeChecker {
 
     /// The name and type arguments an instance-side send to `ty` dispatches
     /// on: a `Known` class, or a symbol singleton under the name the user
-    /// wrote (`#ok`), which `method_resolution_class` resolves through `Symbol`.
+    /// wrote (`#ok`), which `selector_class` resolves through `Symbol`.
     fn instance_receiver(ty: &InferredType) -> Option<(EcoString, &[InferredType])> {
         match ty {
             InferredType::Known {
@@ -385,14 +384,13 @@ impl TypeChecker {
                 .is_some_and(|n| Self::names_protocol(n, hierarchy, protocol_registry))
         };
         let answers = |this: &Self, m: &InferredType| {
-            let Some(name) = &rule_class_name(m) else {
+            let Some(name) = m.selector_class() else {
                 return false;
             };
             match this.protocol_send_resolution(name, selector, hierarchy) {
                 Some(ProtocolSendResolution::Protocol | ProtocolSendResolution::Object) => true,
                 Some(ProtocolSendResolution::Unknown) => false,
-                None => hierarchy
-                    .resolves_selector(super::super::method_resolution_class(name), selector),
+                None => hierarchy.resolves_selector(name, selector),
             }
         };
         let target = members
@@ -408,7 +406,7 @@ impl TypeChecker {
                     .find(|m| !is_protocol(m))
                     .or_else(|| members.iter().find(named))
             })?;
-        let class_name = rule_class_name(target)?;
+        let class_name = target.source_name()?;
         let type_args: &[InferredType] = match target {
             InferredType::Known { type_args, .. } => type_args,
             _ => &[],
@@ -916,21 +914,17 @@ impl TypeChecker {
         let mut binary_operand_check_ran = false;
         if let MessageSelector::Binary(op) = selector {
             if let (
-                Some(recv_ty),
+                Some(recv_class),
                 Some(
                     arg @ (InferredType::Known { .. }
                     | InferredType::Singleton { .. }
                     | InferredType::TypeVar { .. }),
                 ),
-            ) = (rule_class_name(receiver_ty), arg_types.first())
+            ) = (receiver_ty.selector_class(), arg_types.first())
             {
-                let recv_ty = &recv_ty;
                 // A symbol-literal receiver is typed as the singleton `#name`;
                 // its operators resolve on `Symbol` (BT-3928).
-                if hierarchy.resolves_selector(
-                    super::super::method_resolution_class(recv_ty),
-                    selector_name,
-                ) {
+                if hierarchy.resolves_selector(recv_class, selector_name) {
                     // Collect origin info for the argument expression
                     let arg_origin = arguments.first().and_then(|arg_expr| {
                         if let Expression::Identifier(ident) = arg_expr {
@@ -941,7 +935,7 @@ impl TypeChecker {
                         }
                     });
                     binary_operand_check_ran = self.check_binary_operand_types(
-                        recv_ty,
+                        receiver_ty,
                         op,
                         arg,
                         span,
@@ -2028,7 +2022,7 @@ impl TypeChecker {
         } else {
             members
         };
-        let mut missing_names: Vec<EcoString> = Vec::new();
+        let mut missing_members: Vec<&InferredType> = Vec::new();
         let mut return_types: Vec<InferredType> = Vec::new();
         let mut responding_count: usize = 0;
         let mut uncertain_member_count: usize = 0;
@@ -2070,7 +2064,7 @@ impl TypeChecker {
             // Dynamic members: no warning, contribute Dynamic to return type.
             // A symbol singleton member is judged as the type the user wrote
             // (`#foo`), resolved through `Symbol` below.
-            let Some(member_name) = &rule_class_name(member) else {
+            let Some(member_name) = &member.source_name() else {
                 // Dynamic member — handled above, but nested unions could
                 // still reach here; treat conservatively.
                 return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));
@@ -2114,12 +2108,12 @@ impl TypeChecker {
                     // and, like every other uncertain member, widens the
                     // send's type with `Dynamic`.
                     uncertain_member_count += 1;
-                    missing_names.push(member_name.clone());
+                    missing_members.push(member);
                     return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));
                     continue;
                 }
                 Some(ProtocolSendResolution::Object) => WellKnownClass::Object.as_str(),
-                None => super::super::method_resolution_class(member_name),
+                None => member.selector_class().unwrap_or(member_name),
             };
             // ADR 0100 Rule 1: route this member's completeness
             // classification through the shared classifier instead of
@@ -2152,7 +2146,7 @@ impl TypeChecker {
                     hierarchy,
                 ));
             } else {
-                missing_names.push(member_name.clone());
+                missing_members.push(member);
                 // Do NOT push Dynamic here — a non-responding member
                 // should not widen the return type.  If *no* members respond,
                 // `union_of(&[])` returns Dynamic as a fallback.
@@ -2184,7 +2178,7 @@ impl TypeChecker {
 
         // Suppress DNU warnings when Dynamic is in the union —
         // Dynamic accepts any message, so we can't know the full method set.
-        if !missing_names.is_empty() && !has_dynamic {
+        if !missing_members.is_empty() && !has_dynamic {
             // ADR 0100 Rule 1: severity falls straight out of the
             // classify_receiver-derived counts above — "every non-nil member
             // is ClosedComplete and none responds" is the ADR's "provably
@@ -2200,7 +2194,14 @@ impl TypeChecker {
             } else {
                 Severity::Hint
             };
-            self.report_union_dnu(members, &missing_names, severity, selector, span, hierarchy);
+            self.report_union_dnu(
+                members,
+                &missing_members,
+                severity,
+                selector,
+                span,
+                hierarchy,
+            );
         }
 
         // If the union had Nil but all non-Nil members responded,
@@ -2298,13 +2299,13 @@ impl TypeChecker {
         )
     }
 
-    /// Reports the union DNU for `missing_names`: the one-culprit shape
+    /// Reports the union DNU for `missing_members`: the one-culprit shape
     /// reuses the bare receiver's diagnostic, several culprits a combined
     /// message. `severity` comes from the per-member classification counts.
     fn report_union_dnu(
         &mut self,
         members: &[InferredType],
-        missing_names: &[EcoString],
+        missing_members: &[&InferredType],
         severity: Severity,
         selector: &str,
         span: Span,
@@ -2320,7 +2321,7 @@ impl TypeChecker {
             .collect();
         let union_display = member_names.join(" | ");
 
-        if let [only_missing] = missing_names {
+        if let [only_missing] = missing_members {
             // The common one-culprit shape reuses the same
             // diagnostic builder a bare receiver's DNU uses
             // (`emit_unknown_selector_warning`) — identical message
@@ -2331,12 +2332,10 @@ impl TypeChecker {
             // same singleton-as-Symbol convention `resolve_name` above
             // (and `resolve_class` elsewhere in this file) applies.
             let suggestion_class =
-                if crate::semantic_analysis::string_utils::is_symbol_singleton_name(only_missing) {
-                    EcoString::from("Symbol")
-                } else {
-                    only_missing.clone()
-                };
-            let display_name = InferredType::class_name_for_diagnostic(only_missing.as_str());
+                EcoString::from(only_missing.selector_class().unwrap_or_default());
+            let display_name = InferredType::class_name_for_diagnostic(
+                only_missing.source_name().unwrap_or_default().as_str(),
+            );
             // Every DNU shape carries actionable advice, so pass the
             // same generic hint the multi-culprit branch below always
             // attaches — it's used only when no "did you mean"
@@ -2359,9 +2358,13 @@ impl TypeChecker {
             // so this stays its own combined-message construction.
             // Map the missing list through the same diagnostic
             // rewriter as the union display above.
-            let missing_display: Vec<EcoString> = missing_names
+            let missing_display: Vec<EcoString> = missing_members
                 .iter()
-                .map(|n| InferredType::class_name_for_diagnostic(n.as_str()))
+                .map(|m| {
+                    InferredType::class_name_for_diagnostic(
+                        m.source_name().unwrap_or_default().as_str(),
+                    )
+                })
                 .collect();
             let message = format!(
                 "{} do not understand '{selector}' (in union {union_display})",

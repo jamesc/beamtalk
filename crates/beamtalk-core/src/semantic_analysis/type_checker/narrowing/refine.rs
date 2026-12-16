@@ -410,7 +410,7 @@ impl TypeChecker {
     /// `isKindOf: C` is a positive **runtime** proof that the value literally
     /// is a `C` (or subclass), which is strictly stronger. The true branch
     /// collapses that `Intersection` down to the bare `C` so downstream
-    /// assignability (`is_assignable_to`, which has no notion of `&`) and DNU
+    /// assignability (`assignable`, which has no notion of `&`) and DNU
     /// checks see a plain nominal type instead of a compound one they don't
     /// otherwise understand — this is what lets a `Printable`-declared local
     /// satisfy a `List`-typed assignment after `(x isKindOf: List) ifTrue:
@@ -458,7 +458,7 @@ impl TypeChecker {
     /// — shared by `isKindOf:`/`class =` guard narrowing (above) and
     /// `Pattern::Type` match-arm binding narrowing (ADR 0107), both
     /// of which need the same "this value literally is `class_name`"
-    /// true-branch collapse so downstream `is_assignable_to`/DNU checks see
+    /// true-branch collapse so downstream `assignable`/DNU checks see
     /// a plain nominal type rather than an `Intersection` they don't
     /// otherwise understand.
     pub(in crate::semantic_analysis::type_checker) fn intersect_with_class(

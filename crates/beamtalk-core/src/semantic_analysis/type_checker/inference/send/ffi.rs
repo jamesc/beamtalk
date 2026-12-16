@@ -21,7 +21,6 @@ use crate::semantic_analysis::type_checker::assignability::{
     Judge, Mode, assignable, classify_union_arg_assignable, erase_union_type_args,
 };
 use crate::semantic_analysis::type_checker::validation::UnionArgCompat;
-use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType, TypeChecker};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
@@ -324,7 +323,7 @@ impl TypeChecker {
             let (InferredType::Known { .. } | InferredType::Singleton { .. }) = &param.type_ else {
                 continue;
             };
-            let Some(expected) = &rule_class_name(&param.type_) else {
+            let Some(expected) = &param.type_.source_name() else {
                 continue;
             };
 
@@ -348,7 +347,7 @@ impl TypeChecker {
 
             match arg_ty {
                 InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                    let Some(actual) = &rule_class_name(arg_ty) else {
+                    let Some(actual) = &arg_ty.source_name() else {
                         continue;
                     };
                     // Use the same subtyping rule the `Union` arm

@@ -46,7 +46,7 @@ use beamtalk_core::semantic_analysis::PackageContext;
 /// another file reaches `analyse_full` only as a zero-method `ClassInfo` in
 /// `class_hierarchy` (the image's `beamtalk_object_class`/class-registration
 /// path has no concept of "this class is actually a protocol"), which
-/// defeats `is_type_compatible`'s nominal-mismatch escape hatch and makes
+/// defeats `assignable`'s nominal-mismatch escape hatch and makes
 /// every selector on a protocol-typed receiver look unresolved. Supplying
 /// the real protocol names (and their required selectors) lets the existing
 /// filter in `analyse_full` drop the synthetic class entry

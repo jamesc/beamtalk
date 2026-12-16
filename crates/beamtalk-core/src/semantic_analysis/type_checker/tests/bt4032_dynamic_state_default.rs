@@ -7,8 +7,8 @@
 //! An explicit `Dynamic` annotation accepts any default — it is the
 //! documented way to opt a slot out of checking in a `typed` class
 //! (ADR 0077). `check_state_defaults` compared the default's inferred
-//! type against the declared type with `is_assignable_to`, which has
-//! no unknown-class escape hatch (unlike `is_type_compatible`), so a
+//! type against the declared type with `assignable`, which has
+//! no unknown-class escape hatch (unlike `assignable`), so a
 //! declared `Dynamic` rejected every `Known` literal default while a
 //! class-reference default (inferred `Meta`, skipped conservatively)
 //! stayed silent.

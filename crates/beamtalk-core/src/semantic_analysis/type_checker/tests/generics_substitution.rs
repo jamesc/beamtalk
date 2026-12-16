@@ -217,14 +217,14 @@ fn check_return_type_handles_generic_declared_type() {
     );
 }
 
-/// `is_assignable_to` handles generic declared types structurally.
+/// `assignable` handles generic declared types structurally.
 #[test]
 fn is_assignable_to_generic_declared_type() {
     let hierarchy = ClassHierarchy::with_builtins();
 
     // Result is assignable to Result(Integer, Error) — base type matches
     assert!(
-        TypeChecker::is_assignable_to(
+        strict_text(
             &eco_string("Result"),
             &eco_string("Result(Integer, Error)"),
             &hierarchy,
@@ -234,7 +234,7 @@ fn is_assignable_to_generic_declared_type() {
 
     // Integer is NOT assignable to Result(Integer, Error) — base types differ
     assert!(
-        !TypeChecker::is_assignable_to(
+        !strict_text(
             &eco_string("Integer"),
             &eco_string("Result(Integer, Error)"),
             &hierarchy,
@@ -252,12 +252,12 @@ fn is_assignable_to_map_shape_strings_are_not_singletons() {
 
     // Not a singleton: a Symbol is not exactly-equal to it, and the shape is
     // not treated as a Symbol subtype.
-    assert!(!TypeChecker::is_assignable_to(
+    assert!(!strict_text(
         &eco_string("Symbol"),
         &eco_string("#{#a => Integer}"),
         &hierarchy,
     ));
-    assert!(!TypeChecker::is_assignable_to(
+    assert!(!strict_text(
         &eco_string("#{#a => Integer}"),
         &eco_string("Symbol"),
         &hierarchy,
@@ -265,19 +265,15 @@ fn is_assignable_to_map_shape_strings_are_not_singletons() {
 
     // Union members are found at the top level, not inside the braces.
     let union = eco_string("#{#a => Integer | String, #b => Float} | nil");
-    assert!(TypeChecker::is_assignable_to(
-        &eco_string("nil"),
-        &union,
-        &hierarchy
-    ));
-    assert!(TypeChecker::is_assignable_to(&shape, &union, &hierarchy));
+    assert!(strict_text(&eco_string("nil"), &union, &hierarchy));
+    assert!(strict_text(&shape, &union, &hierarchy));
 }
 
 #[test]
 fn is_type_compatible_does_not_split_inside_shape() {
     let hierarchy = ClassHierarchy::with_builtins();
     // Union members are found at the top level; the shape stays one member.
-    assert!(TypeChecker::is_type_compatible(
+    assert!(lenient_text(
         &eco_string("nil"),
         &eco_string("#{#a => Integer | String} | nil"),
         &hierarchy,

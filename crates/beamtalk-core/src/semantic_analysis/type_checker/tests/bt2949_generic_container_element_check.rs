@@ -7,7 +7,7 @@
 //! Before this fix, `check_argument_types` never substituted a class-level
 //! generic type-param name (`K`/`V`/`E`) in a declared parameter type with
 //! the receiver's concrete type args — `at:put:`'s declared param type `V`
-//! is never a registered hierarchy class, so `is_type_compatible`'s
+//! is never a registered hierarchy class, so `assignable`'s
 //! "unknown declared class -> conservatively compatible" escape hatch fired
 //! unconditionally, and every element/value argument to a generic
 //! collection mutator passed regardless of its real type.
@@ -412,7 +412,7 @@ Object subclass: Probe
     );
 }
 
-/// `is_type_compatible`'s singleton branch must treat
+/// `assignable`'s singleton branch must treat
 /// an unresolved `Dynamic` actual as compatible with any expected singleton,
 /// same as every other branch in this function already does via the
 /// "unknown class -> conservatively compatible" fallback (`Dynamic` is never
@@ -422,7 +422,7 @@ Object subclass: Probe
 #[test]
 fn is_type_compatible_treats_dynamic_actual_as_compatible_with_singleton() {
     let hierarchy = ClassHierarchy::with_builtins();
-    assert!(TypeChecker::is_type_compatible(
+    assert!(lenient_text(
         &eco_string("Dynamic"),
         &eco_string("#x"),
         &hierarchy

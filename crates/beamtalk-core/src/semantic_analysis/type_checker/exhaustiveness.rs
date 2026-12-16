@@ -21,7 +21,6 @@ use crate::semantic_analysis::validators::is_concrete_leaf_class;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
-use super::validation::compat::rule_class_name;
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, narrowing};
 
@@ -934,15 +933,14 @@ impl TypeChecker {
         let missing: Vec<EcoString> = match residual {
             InferredType::Union { members, .. } => members
                 .iter()
-                .filter_map(rule_class_name)
+                .filter_map(InferredType::source_name)
                 .map(|name| InferredType::class_name_for_diagnostic(&name))
                 .collect(),
-            InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                rule_class_name(residual)
-                    .map(|name| InferredType::class_name_for_diagnostic(&name))
-                    .into_iter()
-                    .collect()
-            }
+            InferredType::Known { .. } | InferredType::Singleton { .. } => residual
+                .source_name()
+                .map(|name| InferredType::class_name_for_diagnostic(&name))
+                .into_iter()
+                .collect(),
             // Not reachable in practice: `difference` over a union of bare
             // singletons or concrete classes only ever normalises to `Never`,
             // a single `Known`, or a `Union` of `Known`s — but stay

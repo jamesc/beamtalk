@@ -48,20 +48,6 @@ mod send;
 
 pub use cascade::cascade_drops_update;
 
-/// The class whose method table answers for a `Known` type name.
-///
-/// A symbol singleton (`#foo`) is a subtype of `Symbol` and has no method
-/// table of its own, so its selectors resolve through `Symbol`; every other
-/// name resolves through itself. Callers keep the original name for
-/// user-facing messages and `Self`-typed returns.
-pub(super) fn method_resolution_class(name: &str) -> &str {
-    if crate::semantic_analysis::string_utils::is_symbol_singleton_name(name) {
-        "Symbol"
-    } else {
-        name
-    }
-}
-
 /// How [`type_resolver::resolve_declared_type`] treats constructs that
 /// only make sense in a particular resolution setting.
 ///
@@ -602,7 +588,7 @@ impl TypeChecker {
         // (`receiver_type_for_class`) resolve to, so `E` flows between them
         // without a warning, and it never collapses to `Dynamic`. Mismatch
         // checks treat the placeholder as compatible with anything
-        // (`detect_assignment_type_mismatch`, `type_args_compatible`).
+        // (`detect_assignment_type_mismatch`, `assignable`).
         // Block parameter annotations share this rule
         // (`resolve_block_param_types`).
         let subst = type_resolver::SubstitutionMap::new();

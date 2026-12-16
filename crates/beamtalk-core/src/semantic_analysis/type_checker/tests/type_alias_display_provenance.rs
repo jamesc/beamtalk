@@ -216,14 +216,14 @@ fn argument_mismatch_on_alias_typed_parameter_names_the_alias() {
     // be exercised through the *full* compile pipeline: an alias name is
     // never registered as a class in `ClassHierarchy`
     // (`hierarchy.has_class("RestartStrategy")` is always `false`), and
-    // `is_type_compatible`'s "unknown declared class → conservatively
+    // `assignable`'s "unknown declared class → conservatively
     // compatible" fallback (validation/, the
     // `!hierarchy.has_class(actual_base) || !hierarchy.has_class(expected_base)`
     // check) absorbed *every* argument against a bare alias-typed parameter
     // as compatible, so the mismatch branch this test targets never ran
     // end-to-end. Resolving `expected_ty` to its
     // structural expansion (`expand_alias_structural`) before it ever
-    // reaches `is_type_compatible`, so the scenario is now also reachable
+    // reaches `assignable`, so the scenario is now also reachable
     // through the full pipeline — see
     // `argument_of_an_invalid_alias_member_type_is_flagged` below for that
     // version.
@@ -231,7 +231,7 @@ fn argument_mismatch_on_alias_typed_parameter_names_the_alias() {
     // This test keeps calling `check_argument_types` directly (mirroring
     // `local_annotations.rs`'s `register_test_alias` pattern) with a
     // hierarchy where a `RestartStrategy` *class* happens to also exist —
-    // purely to satisfy `is_type_compatible`'s `has_class` guard and reach
+    // purely to satisfy `assignable`'s `has_class` guard and reach
     // the mismatch branch — while the `AliasRegistry` alias of the same
     // name is seeded independently via `register_test_alias`, bypassing
     // `AliasRegistry::register_module`'s namespace-collision check (which
@@ -312,16 +312,16 @@ Object subclass: Widget
 #[test]
 fn field_assignment_of_a_valid_alias_member_is_not_flagged() {
     // Positive case: `check_field_assignment` must not call
-    // `is_assignable_to` (validation/) with the *bare* alias name
+    // `assignable` (validation/) with the *bare* alias name
     // (`"RestartStrategy"`, never expanded — `ClassHierarchy` predates ADR
-    // 0108 and has no `AliasRegistry` access). `is_assignable_to` has no
+    // 0108 and has no `AliasRegistry` access). `assignable` has no
     // "unknown declared class" escape hatch, so a bare alias name that never
     // matched any registered class would fall through to a superclass-chain walk
     // that always returns `false` — reporting EVERY value as incompatible
     // with an alias-typed field, including values that ARE valid members of
     // the alias (like `#transient` here). Resolving
     // the declared field type to its structural expansion
-    // (`expand_alias_structural`) before it reaches `is_assignable_to` means
+    // (`expand_alias_structural`) before it reaches `assignable` means
     // a valid member does not produce a false "Type mismatch" warning.
     //
     // `just build-stdlib` hit this exact false
@@ -351,7 +351,7 @@ Actor subclass: Supervisor
 fn spawn_with_value_of_a_valid_alias_member_is_not_flagged() {
     // Positive case, sibling to the field-assignment case above:
     // `check_spawn_with_value` resolves the declared slot's alias type to
-    // its structural expansion before `is_assignable_to`, so a `spawnWith:`
+    // its structural expansion before `assignable`, so a `spawnWith:`
     // value that IS a member of the alias's union is not flagged.
     let source = r"
 type RestartStrategy = #temporary | #transient | #permanent
@@ -377,7 +377,7 @@ fn argument_of_a_valid_alias_member_type_is_not_flagged() {
     // Positive case: an alias-typed parameter accepts a valid
     // member of its union without a false "expects ... got ..." diagnostic,
     // now that `check_argument_types` resolves `expected_ty` through the
-    // alias registry before `is_type_compatible`.
+    // alias registry before `assignable`.
     let source = r"
 type RestartStrategy = #temporary | #transient | #permanent
 
@@ -400,7 +400,7 @@ Widget new restart: #temporary
 #[test]
 fn argument_of_an_invalid_alias_member_type_is_flagged() {
     // Negative case, reachable through the full pipeline.
-    // Without structural resolution, `is_type_compatible`'s "unknown declared class"
+    // Without structural resolution, `assignable`'s "unknown declared class"
     // escape hatch would absorb every argument against a bare alias-typed
     // parameter as compatible, so this scenario could only be reached via
     // the synthetic direct-call setup in
@@ -514,7 +514,7 @@ fn instance_arg_rejected_for_class_typed_alias_parameter() {
     // not the bare `expected_ty`. For `type ClassAlias = Class`,
     // `expected_ty` is `"ClassAlias"` (never `"Class"`) while
     // `expected_structural` resolves to `"Class"` — gating on `expected_ty`
-    // would leave the guard never firing, so `is_type_compatible`'s own `expected == "Class"` shortcut
+    // would leave the guard never firing, so `assignable`'s own `expected == "Class"` shortcut
     // would absorb *any* known class instance unconditionally, and a plain
     // `TestCase` instance (not a class literal) would wrongly satisfy a `::
     // ClassAlias` parameter. Sibling to `unions_checking`'s

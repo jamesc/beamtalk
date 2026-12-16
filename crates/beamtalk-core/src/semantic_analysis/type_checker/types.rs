@@ -700,6 +700,36 @@ impl InferredType {
         Self::union_of(&members)
     }
 
+    /// The type's name as the user wrote it, for a user-facing message: a
+    /// `Known` class, a type variable's name, or a symbol singleton in its
+    /// source spelling (`#ok`). `None` for every other variant. A name to
+    /// show, never a key to decide on: decisions read the variant
+    /// ([`Self::selector_class`], a `match`).
+    #[must_use]
+    pub fn source_name(&self) -> Option<EcoString> {
+        match self {
+            Self::Known { class_name, .. } => Some(class_name.clone()),
+            Self::TypeVar { name, .. } => Some(name.clone()),
+            Self::Singleton { name, .. } => Some(eco_format!("#{name}")),
+            _ => None,
+        }
+    }
+
+    /// The class whose method table answers a send to a value of this type: a
+    /// `Known` class, a type variable's name, or `Symbol` for a symbol
+    /// singleton (`#foo` is a `Symbol` and has no method table of its own).
+    /// `None` for every other variant. Callers keep the type itself for
+    /// user-facing names and `Self`-typed returns.
+    #[must_use]
+    pub fn selector_class(&self) -> Option<&str> {
+        match self {
+            Self::Known { class_name, .. } => Some(class_name),
+            Self::TypeVar { name, .. } => Some(name),
+            Self::Singleton { .. } => Some("Symbol"),
+            _ => None,
+        }
+    }
+
     /// Returns the class name if this is a known single type.
     ///
     /// Returns `None` for `Dynamic` and `Union` variants. LSP providers that
@@ -976,7 +1006,7 @@ impl InferredType {
     /// such as code actions: this form truncates long map shapes — use
     /// [`display_annotation`](Self::display_annotation) there.) Keep
     /// [`display_name`](Self::display_name) for internal bookkeeping where the
-    /// canonical name is required (e.g., `is_assignable_to` lookups).
+    /// canonical name is required (e.g., `assignable` lookups).
     ///
     /// **ADR 0108:** when this type's top-level provenance is
     /// [`TypeProvenance::Aliased`], the rendered string is prefixed with the

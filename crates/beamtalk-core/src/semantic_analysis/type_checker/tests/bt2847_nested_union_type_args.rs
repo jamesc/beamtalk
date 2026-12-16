@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! `type_args_compatible` must not treat a nested `Union` type-arg as
+//! `assignable` must not treat a nested `Union` type-arg as
 //! automatically compatible.
 //!
 //! A non-`Known` shape (`Dynamic`, `Union`, `Never`) nested inside a

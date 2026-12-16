@@ -14,8 +14,6 @@ use super::super::assignability::{Mode, assignable};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{DynamicReason, InferredType, TypeChecker};
-#[cfg(test)]
-use super::compat::rule_class_name;
 
 /// Where a checked return value comes from: the method's tail expression
 /// (anchored on the method, "body returns") or an early `^` (BT-5292:
@@ -103,7 +101,7 @@ impl TypeChecker {
         // specially via `receiver_type_for_class`. `-> Self class` returns a
         // class object whose class depends on the receiver — skip. A
         // `-> C class` / `-> P class` return resolves like any annotation;
-        // a class-object body is then judged by `metatype_assignable_to`
+        // a class-object body is then judged by `metatype_assignable`
         // below (BT-4440), and any other body against it is skipped.
         //
         // All other arms — including `Generic` — go through the
@@ -135,7 +133,7 @@ impl TypeChecker {
         };
 
         // BT-4440: a class-object body (`C class` / `P class`) meets the
-        // declared return type under the same `metatype_assignable_to` rule
+        // declared return type under the same `metatype_assignable` rule
         // arguments, slots and locals use (ADR 0083 tower, ADR 0144
         // conformance). `-> Self` depends on the receiver side, so skip it.
         if ClassObjectType::of(body_type).is_some() {
@@ -265,7 +263,7 @@ impl TypeChecker {
             }
             InferredType::Union { members, .. } => {
                 // Body type must be compatible with at least one union member.
-                // Delegates to `known_type_compatible_with_union_member`,
+                // Delegates to `assignable`,
                 // which also compares generic type args — otherwise a body like
                 // `Result(Integer, Error)` is wrongly treated as compatible with
                 // a declared `Result(String, Error) | Nil` just because the
@@ -385,8 +383,8 @@ impl TypeChecker {
 
     /// BT-4440: warn when a method whose body is a class object (`C class` /
     /// `P class`) declares a return type that class object does not fit,
-    /// judged by [`Self::metatype_assignable_to`] with the
-    /// [`Self::is_type_compatible`] tower (the same rule as an argument,
+    /// judged by `metatype_assignable` with the
+    /// `assignable` tower (the same rule as an argument,
     /// which keeps return checking's unknown-class escape). A declared
     /// `P class` the class misses gets the ADR 0144 conformance wording with
     /// the missing selectors. A `Dynamic` declared return accepts anything.
@@ -487,116 +485,6 @@ impl TypeChecker {
         }
     }
 
-    /// The string rule `body_fits_expected` replaces, kept as the reference side of
-    /// the BT-6313 snapshot until the string rules go (ADR 0161 step 5).
-    #[cfg(test)]
-    /// Returns whether a `Known` type — either a method body's whole inferred
-    /// type or one member of a `Union` body (Part A) — is compatible
-    /// with an `expected` (resolved declared) return type.
-    ///
-    /// Mirrors the comparison rules `check_return_type`'s `Known` body arm
-    /// applies against `expected`: base-class compatibility via
-    /// [`Self::is_type_compatible`], plus a recursive type-args check
-    /// when both sides carry generic arguments and the arities
-    /// match. `expected == Never` is always a mismatch for a concrete `Known`
-    /// value (a divergent declaration requires a divergent body). `Meta` /
-    /// `Dynamic` / `Negation` / `Intersection` expected types have no
-    /// reliable `Known`-vs-`expected` comparison, so — like the `Known` body
-    /// arm's own fallthrough for those — they're treated as compatible
-    /// (conservative skip, not a false positive).
-    pub(in crate::semantic_analysis::type_checker) fn known_type_compatible_with_expected(
-        actual_ty: &EcoString,
-        actual_args: &[InferredType],
-        expected: &InferredType,
-        hierarchy: &ClassHierarchy,
-    ) -> bool {
-        match expected {
-            InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                let Some(expected_ty) = rule_class_name(expected) else {
-                    return true;
-                };
-                let expected_args: &[InferredType] = match expected {
-                    InferredType::Known { type_args, .. } => type_args,
-                    _ => &[],
-                };
-                Self::is_type_compatible(actual_ty, &expected_ty, hierarchy)
-                    && Self::same_base_type_args_compatible(
-                        &expected_ty,
-                        expected_args,
-                        actual_args,
-                        hierarchy,
-                    )
-            }
-            // Delegate to `known_type_compatible_with_union_member`,
-            // which also compares generic type args instead of stopping at
-            // base-class compatibility — otherwise a union body member like
-            // `Result(Integer, Error)` is wrongly treated as compatible with
-            // a declared `Result(String, Error) | Nil` just because the
-            // `Result` base class matches.
-            InferredType::Union { members, .. } => members.iter().any(|member| {
-                Self::known_type_compatible_with_union_member(
-                    actual_ty,
-                    actual_args,
-                    member,
-                    hierarchy,
-                )
-            }),
-            InferredType::Never => false,
-            InferredType::TypeVar { .. }
-            | InferredType::Meta { .. }
-            | InferredType::ProtocolMeta { .. }
-            | InferredType::Dynamic(_)
-            | InferredType::Negation { .. }
-            | InferredType::Intersection { .. }
-            // A shape is judged by `shape_assignable` (ADR 0147).
-            | InferredType::Shape { .. } => true,
-        }
-    }
-
-    /// Compare a body's `Known` type against one member of a
-    /// `Union` expected/declared return type.
-    ///
-    /// Shared by both `Union`-arm sites in this file — `check_return_type`'s
-    /// own dispatch (declared type is directly a `Union`) and
-    /// [`Self::known_type_compatible_with_expected`] (declared type is a
-    /// `Union` reached via `check_union_body_return_type`'s per-member
-    /// check) — so this comparison lives in one place.
-    ///
-    /// Mirrors the `Known`-vs-`Known` comparison in
-    /// [`Self::known_type_compatible_with_expected`]: base-class
-    /// compatibility via [`Self::is_type_compatible`], plus a recursive
-    /// type-args check via [`Self::type_args_compatible`] when both the
-    /// actual type and the member carry generic arguments of matching
-    /// arity — not just the base class (via `member.as_known()`), so a
-    /// body like `Result(Integer, Error)` is not
-    /// wrongly treated as compatible with a declared `Result(String,
-    /// Error) | Nil` merely because the `Result` base class matches.
-    ///
-    /// Stays conservative (returns `true`) for any non-`Known` member
-    /// (`Dynamic`/`Union`/`Meta`/`Never`) — those can't be reasoned about
-    /// precisely enough to warn without risking a false positive, matching
-    /// the previous `member.as_known().is_none_or(...)` behavior.
-    #[cfg(test)]
-    fn known_type_compatible_with_union_member(
-        actual_ty: &EcoString,
-        actual_args: &[InferredType],
-        member: &InferredType,
-        hierarchy: &ClassHierarchy,
-    ) -> bool {
-        let (InferredType::Known { .. } | InferredType::Singleton { .. }) = member else {
-            return true;
-        };
-        let Some(member_ty) = rule_class_name(member) else {
-            return true;
-        };
-        let member_args: &[InferredType] = match member {
-            InferredType::Known { type_args, .. } => type_args,
-            _ => &[],
-        };
-        Self::is_type_compatible(actual_ty, &member_ty, hierarchy)
-            && Self::same_base_type_args_compatible(&member_ty, member_args, actual_args, hierarchy)
-    }
-
     /// Part A: validate a `Union` method body against the declared
     /// return type.
     ///
@@ -606,7 +494,7 @@ impl TypeChecker {
     /// zero diagnostics despite `Integer` never satisfying `-> String`.
     ///
     /// Every member is checked with
-    /// [`Self::known_type_compatible_with_expected`] — the same rules the
+    /// `assignable` — the same rules the
     /// `Known` body arm applies — and a single incompatible member raises the
     /// same `DiagnosticCategory::Type` mismatch diagnostic the `Known` arm
     /// produces (same severity: this is a real bug, not a new lint class). A

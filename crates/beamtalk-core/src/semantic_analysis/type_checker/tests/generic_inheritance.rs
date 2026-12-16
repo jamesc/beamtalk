@@ -532,7 +532,7 @@ fn variance_covariant_sealed_value_protocol_typed() {
     let (hierarchy, registry) = setup_variance_test_env();
 
     assert!(
-        TypeChecker::is_assignable_to_with_variance(
+        variance_text(
             &eco_string("SealedBox(Integer)"),
             &eco_string("SealedBox(Printable)"),
             &hierarchy,
@@ -548,7 +548,7 @@ fn variance_covariant_same_type_args() {
     let (hierarchy, registry) = setup_variance_test_env();
 
     assert!(
-        TypeChecker::is_assignable_to_with_variance(
+        variance_text(
             &eco_string("SealedBox(Integer)"),
             &eco_string("SealedBox(Integer)"),
             &hierarchy,
@@ -574,7 +574,7 @@ fn variance_covariant_non_conforming_rejected() {
     }]);
 
     assert!(
-        !TypeChecker::is_assignable_to_with_variance(
+        !variance_text(
             &eco_string("SealedBox(OpaqueType)"),
             &eco_string("SealedBox(Printable)"),
             &hierarchy,
@@ -591,9 +591,9 @@ fn variance_covariant_non_conforming_rejected() {
 fn variance_invariant_actor_state() {
     let (hierarchy, _registry) = setup_variance_test_env();
 
-    // ActorBox is invariant — the base-name-only check in is_assignable_to is permissive,
+    // ActorBox is invariant — the base-name-only check in assignable is permissive,
     // but the variance-aware method should recognize it's invariant.
-    // Note: The current string-based approach falls back to is_assignable_to for invariant
+    // Note: The current string-based approach falls back to assignable for invariant
     // classes, which checks base names only. For the invariant case with different type args,
     // the type args differ but the base names match — so the old behaviour (permissive) is
     // preserved. The test validates that the actor class is recognized as invariant.
@@ -610,7 +610,7 @@ fn variance_non_generic_falls_back() {
 
     // Integer is assignable to Number (subclass relationship)
     assert!(
-        TypeChecker::is_assignable_to_with_variance(
+        variance_text(
             &eco_string("Integer"),
             &eco_string("Number"),
             &hierarchy,
@@ -621,7 +621,7 @@ fn variance_non_generic_falls_back() {
 
     // String is NOT assignable to Integer
     assert!(
-        !TypeChecker::is_assignable_to_with_variance(
+        !variance_text(
             &eco_string("String"),
             &eco_string("Integer"),
             &hierarchy,
@@ -639,7 +639,7 @@ fn variance_covariant_class_subtyping() {
     // SealedBox(Integer) should be assignable to SealedBox(Number)
     // because Integer is a subclass of Number and SealedBox is covariant
     assert!(
-        TypeChecker::is_assignable_to_with_variance(
+        variance_text(
             &eco_string("SealedBox(Integer)"),
             &eco_string("SealedBox(Number)"),
             &hierarchy,
@@ -650,7 +650,7 @@ fn variance_covariant_class_subtyping() {
 }
 
 /// `DeclaredType::parse` — the one reader of type text since BT-6316 step 4g
-/// removed `parse_generic_type_string` — reads generic type strings.
+/// removed `DeclaredType::parse` — reads generic type strings.
 #[test]
 fn declared_type_parse_generic_basic() {
     let parts = |text: &str| match DeclaredType::parse(text) {
@@ -708,7 +708,7 @@ fn test_generic_type_param_binary_operand_hint_severity() {
 
     // "hello" ++ V — V is generic, should produce Hint not Warning
     checker.check_binary_operand_types(
-        &"String".into(),
+        &InferredType::known("String"),
         "++",
         &InferredType::type_var("V"),
         span(),
@@ -731,7 +731,7 @@ fn test_generic_type_param_binary_operand_hint_severity() {
     // "hello" ++ Integer — concrete type, should produce Warning
     let mut checker2 = TypeChecker::new();
     checker2.check_binary_operand_types(
-        &"String".into(),
+        &InferredType::known("String"),
         "++",
         &InferredType::known("Integer"),
         span(),
@@ -808,7 +808,7 @@ fn test_binary_operand_with_origin_note() {
         Some(Span::new(50, 80)),
     );
     checker.check_binary_operand_types(
-        &"String".into(),
+        &InferredType::known("String"),
         "++",
         &InferredType::type_var("V"),
         span(),
