@@ -8745,7 +8745,7 @@
       {
         "selector": "classesNamed:",
         "signature": "classesNamed: names",
-        "doc": "Resolve class names to the classes still registered, dropping any name\nthat is no longer registered. Order follows `names`.\n\nA loop over `Beamtalk classNamed:`. A class still inside `init/1` answers\n`nil` after a short delay (the call to its process times out) and is\ndropped, like an unknown name.\n\n## Examples\n```beamtalk\nSystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)\n```",
+        "doc": "Resolve class names to the classes still registered, dropping any name\nthat is no longer registered. Order follows `names`.\n\nA loop over `Beamtalk classNamed:`. A class still inside `init/1` answers\n`nil` once the call to its process times out (5 s, paid per such name)\nand is dropped, like an unknown name.\n\n## Examples\n```beamtalk\nSystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)\n```",
         "class_side": true
       },
       {

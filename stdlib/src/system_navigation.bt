@@ -41,8 +41,8 @@ sealed typed Object subclass: SystemNavigation
   /// that is no longer registered. Order follows `names`.
   ///
   /// A loop over `Beamtalk classNamed:`. A class still inside `init/1` answers
-  /// `nil` after a short delay (the call to its process times out) and is
-  /// dropped, like an unknown name.
+  /// `nil` once the call to its process times out (5 s, paid per such name)
+  /// and is dropped, like an unknown name.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -235,13 +235,7 @@ sealed typed Object subclass: SystemNavigation
   /// ```
   class classesInPackage: aPackageName :: Symbol | String -> List(Behaviour) =>
     pkgName := self requirePackage: aPackageName
-    names := Package classes: pkgName
-    names
-      inject: List new
-      into: [:acc :sym |
-        cls := Beamtalk classNamed: sym
-        cls isNil ifTrue: [acc] ifFalse: [acc add: cls]
-      ]
+    self classesNamed: (Package classes: pkgName)
 
   /// Return the subclasses of `aClass` that live in package `aPackageName`
   /// (ADR 0070) — `allSubclasses` filtered by package.
