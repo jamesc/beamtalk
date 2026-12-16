@@ -164,7 +164,9 @@ find_references_to_in_returns_list_test() ->
 
 find_senders_in_rejects_bad_args_test() ->
     ?assertBtError(
-        type_error, 'MethodSourceScan', beamtalk_method_source_scan:findSendersIn(not_a_binary, ifTrue)
+        type_error,
+        'MethodSourceScan',
+        beamtalk_method_source_scan:findSendersIn(not_a_binary, ifTrue)
     ).
 
 all_sends_in_returns_list_test() ->
@@ -180,7 +182,9 @@ all_sends_in_rejects_bad_args_test() ->
 
 find_references_to_in_rejects_bad_args_test() ->
     ?assertBtError(
-        type_error, 'MethodSourceScan', beamtalk_method_source_scan:findReferencesToIn(123, 'Integer')
+        type_error,
+        'MethodSourceScan',
+        beamtalk_method_source_scan:findReferencesToIn(123, 'Integer')
     ).
 
 find_field_readers_in_returns_list_test() ->
