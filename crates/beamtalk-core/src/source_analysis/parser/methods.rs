@@ -290,13 +290,15 @@ impl Parser {
                 let mut parameters = Vec::new();
 
                 while let TokenKind::Keyword(keyword) = self.current_kind() {
-                    // In protocol bodies, keywords on a new line are separate
-                    // signatures. Only continue if the keyword is on the same
-                    // line as the previous one (i.e., a multi-keyword selector
-                    // like `at: key put: value`).
+                    // In protocol bodies, a keyword on a new line starts a
+                    // separate signature, unless it is indented deeper than
+                    // the line the signature started on: that is a wrapped
+                    // signature, one keyword part per line (BT-6372). On the
+                    // same line it continues, as in `at: key put: value`.
                     if in_protocol
                         && !keywords.is_empty()
                         && self.current_token().has_leading_newline()
+                        && !self.continues_protocol_signature()
                     {
                         break;
                     }
@@ -315,6 +317,19 @@ impl Parser {
                 }
                 None
             }
+        }
+    }
+
+    /// Whether the keyword at the cursor, on a new line, continues the protocol
+    /// signature being parsed: it is indented deeper than that signature's
+    /// first line (BT-6372).
+    fn continues_protocol_signature(&self) -> bool {
+        match (
+            self.protocol_signature_indent,
+            self.current_token().indentation_after_newline(),
+        ) {
+            (Some(signature), Some(keyword)) => keyword > signature,
+            _ => false,
         }
     }
 

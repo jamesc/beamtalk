@@ -13,7 +13,7 @@ use super::{
     leading_ends_with_orphaned_doc_comment, leaf, line, nest, nil, unparse_comment,
     unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
     unparse_expression_statement, unparse_literal, unparse_literal_at,
-    unparse_method_signature_doc_with, unparse_selector_and_params, unparse_type_annotation,
+    unparse_method_signature_doc_with, unparse_selector_and_params_with, unparse_type_annotation,
     unparse_type_annotation_wrapping, value_with_separator,
 };
 
@@ -630,21 +630,22 @@ fn unparse_protocol_method_signature(
         docs.extend(unparse_doc_comment(doc, 2));
     }
 
-    // Optional prefix (e.g. `class `) appears on the signature line, after doc comments
-    if let Some(p) = prefix {
-        docs.push(Document::Str(p));
-    }
-
-    // Selector and parameters (shared with method signatures via
-    // `unparse_selector_and_params`, rather than an independent copy of the
-    // same keyword/parameter interleaving loop).
-    docs.push(unparse_selector_and_params(&sig.selector, &sig.parameters));
-
-    // Return type
-    if let Some(ref ret) = sig.return_type {
-        docs.push(Document::Str(" -> "));
-        docs.push(unparse_type_annotation(ret));
-    }
+    // The signature itself (BT-6372): like a method header, the keyword parts
+    // are separated by a break and the later ones are indented one level, so a
+    // signature that does not fit puts each part on its own line with the
+    // return type after the last. The optional prefix (e.g. `class `) appears
+    // on the signature line, after doc comments, and counts toward the width.
+    let prefix_doc = prefix.map_or_else(nil, Document::Str);
+    let selector_and_params =
+        unparse_selector_and_params_with(&sig.selector, &sig.parameters, &break_("", " "));
+    let return_type = sig
+        .return_type
+        .as_ref()
+        .map_or_else(nil, |ret| docvec![" -> ", unparse_type_annotation(ret)]);
+    docs.push(group(docvec![
+        prefix_doc,
+        nest(2, docvec![selector_and_params, return_type])
+    ]));
 
     concat(docs)
 }

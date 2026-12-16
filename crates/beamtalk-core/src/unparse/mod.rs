@@ -521,15 +521,10 @@ fn unparse_method_signature_doc_with(
 /// hand-constructed/synthesized one) degrades to the bare operator rather
 /// than panicking, matching protocol signatures' existing behaviour and
 /// AGENTS.md's "never panic on user input" rule.
-fn unparse_selector_and_params(
-    selector: &MessageSelector,
-    parameters: &[ParameterDefinition],
-) -> Document<'static> {
-    unparse_selector_and_params_with(selector, parameters, &Document::Str(" "))
-}
-
-/// [`unparse_selector_and_params`] with `keyword_separator` between the
-/// keyword parts of a keyword selector (and nowhere else).
+///
+/// `keyword_separator` goes between the keyword parts of a keyword selector
+/// (and nowhere else): a plain space, or a break so that a signature that
+/// does not fit puts each part on its own line.
 fn unparse_selector_and_params_with(
     selector: &MessageSelector,
     parameters: &[ParameterDefinition],
