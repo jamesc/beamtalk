@@ -789,6 +789,9 @@ fn test_alias_source_texts_sorted_by_name_sorts_by_alias_name_not_raw_text() {
 /// from the first `//` on is a comment (`///` doc comments included) and is
 /// ignored. The token must start a word (`Erlang` after a letter is a longer
 /// name) and be followed by a space and a lowercase module name.
+///
+/// Limitation: the cut at `//` also cuts inside a string literal, so an FFI call
+/// later on a line that holds `"http://…"` goes unchecked. Neither file has one.
 fn has_erlang_code_expression(line: &str) -> bool {
     let code = line.find("//").map_or(line, |at| &line[..at]);
     code.match_indices("Erlang ").any(|(at, token)| {

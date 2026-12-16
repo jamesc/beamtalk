@@ -3,12 +3,17 @@
 
 /// MethodSourceScan — per-method source scans through the compiler port.
 ///
-/// A package-private wrapper over `beamtalk_method_source_scan` (ADR 0101 Part 4;
+/// An internal wrapper over `beamtalk_method_source_scan` (ADR 0101 Part 4;
 /// `docs/development/system-navigation-native-wrappers.md` D4). Each method scans
 /// one method's source and answers the sites it found. A release does not start
 /// the compiler port, so every scan answers an empty list there, and under BUnit,
 /// which does not start it either; the scans are exercised end to end by the
 /// REPL protocol suite.
+///
+/// The class is declared `internal`, but the stdlib builtin metadata does not carry
+/// that modifier yet, so the compiler does not refuse a use from another package
+/// (the generator writes `is_internal: false` for every class). Treat it as private
+/// to `SystemNavigation`.
 ///
 /// These are the queries that stay scans (D16): they are asked per method or
 /// per hierarchy, not system-wide, so the index does not carry them.
