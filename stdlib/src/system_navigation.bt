@@ -297,8 +297,8 @@ sealed typed Object subclass: SystemNavigation
   /// selector}` definition. This is a sub-millisecond ETS read in place of the
   /// former `includesSelector:` probe over every class in the scope.
   ///
-  /// Rows whose class is no longer loaded are dropped by the runtime. The rows
-  /// come from `beamtalk_xref:implementorsOf/1`.
+  /// A class's rows are purged when it is removed, and the runtime drops rows of
+  /// a stale generation. The rows come from `beamtalk_xref:implementorsOf/1`.
   ///
   /// Raises an error if the argument is not a Symbol.
   ///
@@ -411,8 +411,9 @@ sealed typed Object subclass: SystemNavigation
   /// the former per-call walk over every method source — see
   /// `docs/development/benchmarks.md`.
   ///
-  /// Rows whose owning class is no longer loaded are dropped silently (stale),
-  /// including a class removed after the rows were read (BT-4111).
+  /// A class's rows are purged when it is removed; an owner that no longer
+  /// resolves is dropped on the Beamtalk side, including a class removed after
+  /// the rows were read (BT-4111).
   ///
   /// Raises an error if the argument is not a Symbol. Returns an empty
   /// collection if no senders are found (not an error).
@@ -716,7 +717,8 @@ sealed typed Object subclass: SystemNavigation
   /// the former per-call walk over every method source — same envelope as
   /// `sendersOf:`, see `docs/development/benchmarks.md`.
   ///
-  /// Rows whose owning class is no longer loaded are dropped silently (stale).
+  /// A class's rows are purged when it is removed; an owner that no longer
+  /// resolves is dropped on the Beamtalk side.
   ///
   /// Argument must be a class object (a `Behaviour`). Passing a Symbol or
   /// String — the most common mistake, since `sendersOf:` takes a Symbol —
@@ -1181,8 +1183,10 @@ sealed typed Object subclass: SystemNavigation
   /// selector}` definition. This is a sub-millisecond ETS read in place of the
   /// former `methods` / `class methods` probe over every class in the scope.
   ///
-  /// Rows whose class is no longer loaded are dropped by the runtime. The rows
-  /// come from `beamtalk_xref:definedSelectors/0`.
+  /// A class's rows are purged when it is removed, and the runtime drops rows of
+  /// a stale generation. A class that crashed and awaits a restart still
+  /// contributes its selectors: the class still exists. The rows come from
+  /// `beamtalk_xref:definedSelectors/0`.
   ///
   /// Raises an error if the argument is not a String, or if the pattern is
   /// empty (an empty pattern would match every selector and is almost

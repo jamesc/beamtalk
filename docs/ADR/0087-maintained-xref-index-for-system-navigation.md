@@ -300,9 +300,10 @@ caught where it is made:
 1. Step 0's invariant test: `beamtalk_xref:loaded_unindexed_classes/0` is `[]`
    after stdlib boot, after loading each example package, and after the
    audit-vs-`removeFromSystem` case.
-2. The restart rebuild (BT-6346): `beamtalk_xref:init/1` rebuilds every indexed
-   class from the class rows before it registers, so a crash of the index
-   process does not leave a gap.
+2. The restart rebuild (BT-6346): `beamtalk_xref:init/1` replays the stored xref
+   inputs (`beamtalk_class_xref_inputs`) of every loaded class before `init/1`
+   returns (writers queue behind it), so a crash of the index process does not
+   leave a gap.
 
 `loaded_unindexed_classes/0` stays for those tests and for `doctor`. The
 queries read the index rows only; they have no fallback scan and no

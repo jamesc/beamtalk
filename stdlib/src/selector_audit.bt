@@ -139,10 +139,10 @@ sealed typed Object subclass: SelectorAudit
   /// `Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of
   /// its rows are discarded. Row order is preserved.
   ///
-  /// This is the audits' own liveness guard. The runtime readers still apply a
-  /// loaded-class filter until step 2d of
-  /// `docs/development/system-navigation-native-wrappers.md`; this check does
-  /// not rely on it. The readers (`beamtalk_xref:allSends/0`,
+  /// This is the audits' own liveness guard. The runtime readers apply no
+  /// loaded-class filter (step 2d of
+  /// `docs/development/system-navigation-native-wrappers.md`), so this check is
+  /// the only one. The readers (`beamtalk_xref:allSends/0`,
   /// `beamtalk_xref:definedSelectors/0`) answer rows for the classes loaded
   /// when they ran, and a class can be removed after that. For send rows,
   /// `groupIndexedSends:` also drops an owner that no longer resolves.

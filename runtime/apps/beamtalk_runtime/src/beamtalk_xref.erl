@@ -996,7 +996,8 @@ this returns the whole senders universe (not a single key's lookup).
 Each row carries the `sent` selector (the table key), the containing method's
 `owner` / `class_side` / `method` / `line`, and the `recv` tag (mapped to the
 `#self` / `#super` / `#erlang_ffi` / `#other` spelling) so the Beamtalk side can
-apply the FFI and `doesNotUnderstand:` exclusions. Rows whose `gen` is stale, are dropped; the audit re-checks each
+apply the FFI and `doesNotUnderstand:` exclusions. Rows whose `gen` is stale are
+dropped; the audit re-checks each
 owner's liveness itself, so a class removed after this read is dropped there.
 Rows keep ETS bag order.
 """.
@@ -1311,7 +1312,7 @@ class-side). Used so empty base/protocol classes are not flagged as unindexed
 (they have nothing to index).
 
 A dead or unresponsive class process counts as "no methods" — a class we cannot
-interrogate is not a useful source-scan target.
+interrogate has no methods we can count.
 """.
 -spec class_defines_methods(pid()) -> boolean().
 class_defines_methods(Pid) ->
