@@ -732,7 +732,7 @@ impl TypeChecker {
             // Narrowing uses the unified refinement API; the layers are
             // block-scoped because the child env is dropped on return.
             for (var_key, narrowed_type) in narrowings {
-                block_env.push_refinement(RefinementLayer::block_scope(
+                block_env.push_refinement(RefinementLayer::new(
                     (*var_key).clone(),
                     (*narrowed_type).clone(),
                 ));

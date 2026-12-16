@@ -47,15 +47,10 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
 /// rule ([`super::nil_eq`], BT-4712) so both spellings stay identical.
 pub(super) fn nil_check_info(variable: EnvKey) -> NarrowingInfo {
     NarrowingInfo {
-        variable,
-        true_type: InferredType::known(WellKnownClass::UndefinedObject.as_str()),
-        false_type: None,
         is_nil_check: true,
-        nil_test_negated: false,
-        is_result_ok_check: false,
-        is_result_error_check: false,
-        responded_selector: None,
-        singleton_eq: None,
-        class_test: None,
+        ..NarrowingInfo::new(
+            variable,
+            InferredType::known(WellKnownClass::UndefinedObject.as_str()),
+        )
     }
 }

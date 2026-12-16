@@ -94,6 +94,27 @@ pub(crate) struct NarrowingInfo {
     pub(crate) class_test: Option<ClassTestInfo>,
 }
 
+impl NarrowingInfo {
+    /// A narrowing of `variable` to `true_type` in the true branch, with every
+    /// other field at its "not this test shape" default; a detector sets the
+    /// fields of its own shape with struct update (`NarrowingInfo { is_nil_check:
+    /// true, ..NarrowingInfo::new(variable, ty) }`).
+    pub(crate) fn new(variable: EnvKey, true_type: InferredType) -> Self {
+        Self {
+            variable,
+            true_type,
+            false_type: None,
+            is_nil_check: false,
+            nil_test_negated: false,
+            is_result_ok_check: false,
+            is_result_error_check: false,
+            responded_selector: None,
+            singleton_eq: None,
+            class_test: None,
+        }
+    }
+}
+
 /// Details of a `x class = ClassName` / `x isKindOf: ClassName` narrowing
 /// (ADR 0102 §2 group 2, §5).
 #[derive(Debug, Clone)]

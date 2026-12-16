@@ -1261,27 +1261,17 @@ impl TypeEnv {
 
     /// Push a narrowing refinement into this environment.
     ///
-    /// Semantically this writes the refined type to the variable binding. The
-    /// [`Scope`](narrowing::refinement::Scope) on the layer describes how
-    /// long the refinement survives — block-scope refinements are applied to
-    /// a child env and dropped when the child goes out of scope;
-    /// method-remainder refinements are applied to the method's own env so
-    /// they outlive the guard statement. Both cases resolve to the same
-    /// underlying `set` because the env's lifetime matches the scope the
-    /// caller chose.
+    /// Semantically this writes the refined type to the variable binding. How
+    /// long the refinement survives is the caller's choice of environment —
+    /// block-scope refinements are applied to a child env and dropped when the
+    /// child goes out of scope; method-remainder refinements are applied to
+    /// the method's own env so they outlive the guard statement — and both
+    /// resolve to the same underlying `set`.
     ///
     /// Unifying both paths through this method makes the rule API symmetric
     /// and lets a future rule request method-remainder scope without editing
     /// `inference.rs` at every call site.
     fn push_refinement(&mut self, layer: narrowing::refinement::RefinementLayer) {
-        // The scope is metadata carried with the layer so rule authors and
-        // future readers can see at a glance whether a refinement is
-        // block-scoped or survives into the method remainder. The env itself
-        // doesn't need to branch on it today because the caller already chose
-        // the right env (child for block, method env for remainder); reading
-        // the field here keeps the intent visible and silences dead-code
-        // warnings without an `#[allow]`.
-        let _scope = layer.scope;
         // BT-5290: a narrowing of a local `Result(T, E)` to its error variant
         // (`Result(Never, E)`, from `refine_result_narrowing` or
         // `infer_args_for_result_branches`) is kept as a flow fact, not

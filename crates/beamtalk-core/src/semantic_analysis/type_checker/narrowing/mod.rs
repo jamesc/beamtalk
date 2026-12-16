@@ -9,8 +9,9 @@
 //! `ifTrue:` / `ifFalse:` / `ifTrue:ifFalse:`. The detection table lives in
 //! [`rules`]; the shared detection entry point is [`detect`].
 //!
-//! Refinement scope is described by [`refinement::Scope`] — block-local
-//! (today's default) or method-remainder (post-guard narrowing).
+//! A detected refinement is pushed as a [`refinement::RefinementLayer`]; its scope
+//! (block-local, or method-remainder for post-guard narrowing) is the env it is
+//! pushed onto.
 //!
 //! AST visitors used by the narrowing machinery (divergence checks,
 //! reassignment scans) live in [`visitors`]. Variable-name extraction

@@ -805,7 +805,7 @@ impl TypeChecker {
     /// the refinement outlives the guard send.
     fn push_method_remainder(facts: &Facts, env: &mut TypeEnv) {
         for (key, ty) in facts.iter() {
-            env.push_refinement(RefinementLayer::method_remainder(key.clone(), ty.clone()));
+            env.push_refinement(RefinementLayer::new(key.clone(), ty.clone()));
         }
     }
 

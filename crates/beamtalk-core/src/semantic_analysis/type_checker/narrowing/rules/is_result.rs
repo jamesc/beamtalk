@@ -69,17 +69,10 @@ fn detect_is_error(receiver: &Expression) -> Option<NarrowingInfo> {
 fn build_info(inner_recv: &Expression, is_error: bool) -> Option<NarrowingInfo> {
     let var_name = extract_variable_name(inner_recv)?;
     Some(NarrowingInfo {
-        variable: var_name,
-        // Placeholder — refined by `refine_result_narrowing` once we know
-        // the variable's actual type from the env.
-        true_type: InferredType::Dynamic(DynamicReason::Unknown),
-        false_type: None,
-        is_nil_check: false,
-        nil_test_negated: false,
         is_result_ok_check: !is_error,
         is_result_error_check: is_error,
-        responded_selector: None,
-        singleton_eq: None,
-        class_test: None,
+        // Placeholder — refined by `refine_result_narrowing` once we know
+        // the variable's actual type from the env.
+        ..NarrowingInfo::new(var_name, InferredType::Dynamic(DynamicReason::Unknown))
     })
 }

@@ -30,23 +30,15 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
         return None;
     };
     Some(NarrowingInfo {
-        variable: var_name,
-        // Provisional — `refine_class_narrowing` overwrites `true_type` with
-        // `intersect(current, name)` once the variable's current type is
-        // known (ADR 0102 §2 group 2).
-        true_type: InferredType::Dynamic(DynamicReason::Unknown),
-        false_type: None,
-        is_nil_check: false,
-        nil_test_negated: false,
-        is_result_ok_check: false,
-        is_result_error_check: false,
-        responded_selector: None,
-        singleton_eq: None,
         // Subclass-inclusive — the false branch narrows via nominal-class
         // `difference` (see `ClassTestKind`).
         class_test: Some(ClassTestInfo {
             class_name: name.name.clone(),
             kind: ClassTestKind::KindOf,
         }),
+        // Provisional — `refine_class_narrowing` overwrites `true_type` with
+        // `intersect(current, name)` once the variable's current type is
+        // known (ADR 0102 §2 group 2).
+        ..NarrowingInfo::new(var_name, InferredType::Dynamic(DynamicReason::Unknown))
     })
 }
