@@ -39,6 +39,10 @@ struct ArgSite<'a> {
     span: Span,
     arg_exprs: Option<&'a [Expression]>,
     env: Option<&'a super::super::TypeEnv>,
+    /// A list literal judged element by element (BT-4385): the whole-argument
+    /// check then compares its class only, since each element was compared
+    /// on its own.
+    elementwise: bool,
 }
 
 /// The one compile-time wording of a wrong-typed argument (ADR 0160 decision
@@ -424,15 +428,7 @@ impl TypeChecker {
             let Some(expected_declared) = expected else {
                 continue;
             };
-            let site = ArgSite {
-                class_name,
-                selector,
-                index: i,
-                span,
-                arg_exprs,
-                env,
-            };
-            if let Some(arg) = arg_exprs.and_then(|exprs| exprs.get(i)) {
+            let elementwise = arg_exprs.and_then(|exprs| exprs.get(i)).is_some_and(|arg| {
                 self.check_list_literal_elements(
                     class_name,
                     selector,
@@ -440,8 +436,17 @@ impl TypeChecker {
                     arg,
                     expected_declared,
                     hierarchy,
-                );
-            }
+                )
+            });
+            let site = ArgSite {
+                class_name,
+                selector,
+                index: i,
+                span,
+                arg_exprs,
+                env,
+                elementwise,
+            };
             // Resolve a declared parameter type that names one of
             // the receiver's own generic type params — bare (`V`) or nested
             // (`List(E)`, `Dictionary(K, V)`) — to its concrete substituted
@@ -1053,10 +1058,15 @@ impl TypeChecker {
             return;
         };
         let actual_ty = &actual_ty;
-        // A bare argument is judged by its class alone (`class_only`).
-        let bare_arg = class_only(arg_ty);
-        let arg_ty = &bare_arg;
-        let instance_compat = assignable(arg_ty, expected, hierarchy, Mode::Lenient);
+        // The argument's type arguments count (BT-6350): a bare `List(Integer)`
+        // is not a `List(String)`. A bare side (`List`) stays gradual.
+        // A list literal was judged element by element: its class alone here.
+        let judged = if site.elementwise {
+            class_only(arg_ty)
+        } else {
+            arg_ty.clone()
+        };
+        let instance_compat = assignable(&judged, expected, hierarchy, Mode::Lenient);
         // A class whose superclass chain leaves the hierarchy (a parent in a
         // separately compiled file) cannot be shown to miss the metatype.
         let class_literal_compat = !instance_compat
@@ -1076,8 +1086,18 @@ impl TypeChecker {
         if !instance_compat && !class_literal_compat {
             let param_pos = i + 1;
             // Render `UndefinedObject` as `Nil` in user-facing messages.
-            let actual_display = InferredType::class_name_for_diagnostic(actual_ty.as_str());
+            let actual_display =
+                InferredType::class_name_for_diagnostic(arg_ty.display_annotation().as_str());
             let expected_display = expected_display.clone();
+            // A mismatch only in the type arguments points at the argument
+            // itself, where the receiver-side variance pass puts it.
+            let span = if assignable(&class_only(arg_ty), expected, hierarchy, Mode::Lenient) {
+                site.arg_exprs
+                    .and_then(|exprs| exprs.get(i))
+                    .map_or(span, Expression::span)
+            } else {
+                span
+            };
             let mut diag = Diagnostic::warning(
                 argument_type_message(
                     param_pos,
@@ -1406,14 +1426,14 @@ impl TypeChecker {
         arg: &Expression,
         expected_declared: &DeclaredType,
         hierarchy: &ClassHierarchy,
-    ) {
+    ) -> bool {
         let Some(ListLiteralElements {
             elements,
             tail,
             element: element_declared,
         }) = self.list_literal_element_expectation(arg, expected_declared, class_name, hierarchy)
         else {
-            return;
+            return false;
         };
         let element_declared = &element_declared;
         // Each head, then the tail's element type (`E'` of its `List(E')`).
@@ -1469,6 +1489,7 @@ impl TypeChecker {
             };
             self.diagnostics.push(diag);
         }
+        true
     }
 
     /// BT-4090: whether `expr` contains a `self deferReply` send (descending

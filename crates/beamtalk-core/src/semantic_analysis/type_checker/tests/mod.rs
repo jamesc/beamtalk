@@ -110,6 +110,7 @@ mod bt6328_literal_arg_mismatch;
 mod bt6330_alias_deps_all_sites;
 mod bt6331_narrowed_block_param_annotations;
 mod bt6331_union_method_local_params;
+mod bt6350_bare_argument_type_args;
 mod bt6351_alias_deps;
 mod bt6355_package_regressions;
 mod cast_and_sync_send;

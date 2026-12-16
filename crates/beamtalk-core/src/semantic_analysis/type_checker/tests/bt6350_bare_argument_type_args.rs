@@ -1,0 +1,102 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-6350 (ADR 0161 follow-up): a bare argument's type arguments are compared
+//! with the parameter's, not only its class name. Phase 4 kept the argument path
+//! name-only (`class_only`), so `List(Integer)` passed where `List(String)` is
+//! declared went unreported.
+
+use super::common::*;
+
+fn type_messages(source: &str) -> Vec<String> {
+    let module = parse_ok(source);
+    crate::semantic_analysis::analyse(&module)
+        .result
+        .diagnostics
+        .into_iter()
+        .filter(|d| matches!(d.category, Some(DiagnosticCategory::Type)))
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+const PROBE: &str = "Value subclass: Probe\n  \
+    takeStrings: l :: List(String) -> Integer => 1\n  \
+    takeNumbers: l :: List(Number) -> Integer => 1\n  \
+    takeAny: l :: List -> Integer => 1\n  \
+    takePairs: d :: Dictionary(Symbol, Integer) -> Integer => 1\n";
+
+#[test]
+fn a_mismatched_type_argument_is_reported() {
+    let msgs = type_messages(&format!(
+        "{PROBE}  bad: l :: List(Integer) -> Integer => self takeStrings: l\n"
+    ));
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("takeStrings:"), "got: {msgs:#?}");
+}
+
+#[test]
+fn a_matching_type_argument_is_accepted() {
+    let msgs = type_messages(&format!(
+        "{PROBE}  ok: l :: List(String) -> Integer => self takeStrings: l\n"
+    ));
+    assert!(msgs.is_empty(), "got: {msgs:#?}");
+}
+
+#[test]
+fn a_subclass_type_argument_is_accepted_and_a_bare_side_is_gradual() {
+    let msgs = type_messages(&format!(
+        "{PROBE}  sub: l :: List(Integer) -> Integer => self takeNumbers: l\n  \
+           bareActual: l :: List -> Integer => self takeStrings: l\n  \
+           bareExpected: l :: List(Integer) -> Integer => self takeAny: l\n"
+    ));
+    assert!(msgs.is_empty(), "got: {msgs:#?}");
+}
+
+#[test]
+fn a_dictionary_value_type_argument_is_compared() {
+    let msgs = type_messages(&format!(
+        "{PROBE}  bad: d :: Dictionary(Symbol, String) -> Integer => self takePairs: d\n  \
+           ok: d :: Dictionary(Symbol, Integer) -> Integer => self takePairs: d\n"
+    ));
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("takePairs:"), "got: {msgs:#?}");
+}
+
+/// The class side is where the argument path alone decides: the variance pass
+/// (`check_variance_in_expr`) reads an *instance* receiver's class, so a
+/// class-method call's `List(Integer)` argument was compared by name only.
+const CLASS_SIDE: &str = "Value subclass: Probe\n  \
+    class takeStrings: l :: List(String) -> Integer => 1\n  \
+    class takeNumbers: l :: List(Number) -> Integer => 1\n  \
+    class takeAny: l :: List -> Integer => 1\n";
+
+#[test]
+fn a_class_side_call_with_a_mismatched_type_argument_is_reported() {
+    let msgs = type_messages(&format!(
+        "{CLASS_SIDE}  class bad: l :: List(Integer) -> Integer => self takeStrings: l\n"
+    ));
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("takeStrings:"), "got: {msgs:#?}");
+}
+
+#[test]
+fn a_class_side_call_with_matching_gradual_or_wider_type_arguments_is_accepted() {
+    let msgs = type_messages(&format!(
+        "{CLASS_SIDE}  class ok: l :: List(String) -> Integer => self takeStrings: l\n  \
+           class sub: l :: List(Integer) -> Integer => self takeNumbers: l\n  \
+           class bareActual: l :: List -> Integer => self takeStrings: l\n  \
+           class bareExpected: l :: List(Integer) -> Integer => self takeAny: l\n"
+    ));
+    assert!(msgs.is_empty(), "got: {msgs:#?}");
+}
+
+#[test]
+fn a_class_literal_receiver_compares_the_type_argument_too() {
+    let msgs = type_messages(&format!(
+        "{CLASS_SIDE}Value subclass: Caller\n  \
+           bad: l :: List(Integer) -> Integer => Probe takeStrings: l\n  \
+           ok: l :: List(String) -> Integer => Probe takeStrings: l\n"
+    ));
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("takeStrings:"), "got: {msgs:#?}");
+}
