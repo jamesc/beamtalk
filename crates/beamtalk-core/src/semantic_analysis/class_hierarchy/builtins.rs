@@ -202,7 +202,9 @@ mod tests {
     fn generated_builtins_carry_internal_modifier() {
         let classes = super::generated::generated_builtin_classes();
         for name in ["XrefIndex", "MethodSourceScan"] {
-            let info = classes.get(name).unwrap_or_else(|| panic!("{name} missing"));
+            let info = classes
+                .get(name)
+                .unwrap_or_else(|| panic!("{name} missing"));
             assert!(info.is_internal, "{name} is declared internal");
             assert_eq!(info.package.as_deref(), Some("stdlib"));
         }
