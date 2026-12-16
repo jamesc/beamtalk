@@ -14,7 +14,6 @@
 use crate::ast::{
     Expression, MapPatternDefault, MatchArm, MessageSelector, Pattern, WellKnownSelector,
 };
-use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::narrowing::NarrowingInfo;
@@ -213,7 +212,7 @@ impl TypeChecker {
     ) -> InferredType {
         super::super::type_resolver::ResolutionContext::new(
             self.alias_registry.as_deref(),
-            &mut self.referenced_aliases,
+            &self.referenced_aliases,
             Some(hierarchy),
         )
         .resolve_type_annotation(
@@ -674,7 +673,7 @@ impl TypeChecker {
             var_key,
             env,
             hierarchy,
-            self.alias_registry.as_deref(),
+            &self.resolution_context(hierarchy),
             self.protocol_registry.as_deref(),
         )
     }
@@ -695,7 +694,7 @@ impl TypeChecker {
         var_key: &EnvKey,
         env: &TypeEnv,
         hierarchy: &ClassHierarchy,
-        alias_registry: Option<&AliasRegistry>,
+        aliases: &type_resolver::ResolutionContext<'_>,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> InferredType {
         // Regular env lookup first (handles locals and previously-narrowed fields).
@@ -708,13 +707,11 @@ impl TypeChecker {
             && let Some(InferredType::Known { class_name, .. }) = env.get_local("self")
             && let Some(field_type) = hierarchy.state_field_type(&class_name, field_name)
         {
-            return type_resolver::resolve_declared_type_in(
+            return aliases.resolve_declared_type(
                 &field_type,
                 &type_resolver::SubstitutionMap::new(),
                 protocol_registry,
-                alias_registry,
                 TypeStringContext::Declared,
-                Some(hierarchy),
             );
         }
         InferredType::Dynamic(DynamicReason::Unknown)
@@ -868,7 +865,7 @@ impl TypeChecker {
         info: &NarrowingInfo,
         env: &TypeEnv,
         hierarchy: &ClassHierarchy,
-        alias_registry: Option<&AliasRegistry>,
+        aliases: &type_resolver::ResolutionContext<'_>,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<InferredType> {
         if let Some(ref false_ty) = info.false_type {
@@ -878,7 +875,7 @@ impl TypeChecker {
                 &info.variable,
                 env,
                 hierarchy,
-                alias_registry,
+                aliases,
                 protocol_registry,
             );
             Some(Self::non_nil_type(&current_ty))

@@ -250,10 +250,9 @@ pub(super) fn to_structured(text: &str, h: &ClassHierarchy) -> InferredType {
 }
 
 fn resolve_declared_type_in_test(dt: &DeclaredType, h: &ClassHierarchy) -> InferredType {
-    type_resolver::resolve_declared_type_in(
+    type_resolver::resolve_declared_type_without_aliases(
         dt,
         &type_resolver::SubstitutionMap::new(),
-        None,
         None,
         TypeStringContext::Declared,
         Some(h),

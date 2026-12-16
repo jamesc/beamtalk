@@ -97,7 +97,7 @@ fn method_param_type_variable_resolves_to_placeholder_not_dynamic() {
         None,
         &mut type_resolver::ResolutionContext::new(
             None,
-            &mut std::collections::HashSet::new(),
+            &type_resolver::AliasDeps::default(),
             None,
         ),
     );

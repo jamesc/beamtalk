@@ -182,7 +182,7 @@ impl TypeChecker {
                     // `SelfType` arm) so nested `Self` in the return type
                     // resolves the same way the old `self_type` parameter
                     // did.
-                    return type_resolver::resolve_declared_type_in(
+                    return self.resolution_context(hierarchy).resolve_declared_type(
                         ret_ty,
                         &type_resolver::merge_substitutions(
                             &class_subst,
@@ -190,9 +190,7 @@ impl TypeChecker {
                             Some(&self_type),
                         ),
                         self.protocol_registry.as_deref(),
-                        self.alias_registry.as_deref(),
                         super::super::TypeStringContext::Substitution,
-                        Some(hierarchy),
                     );
                 }
                 // Fall back to return types inferred earlier in this pass.

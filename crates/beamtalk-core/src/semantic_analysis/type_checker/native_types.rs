@@ -89,12 +89,12 @@ const SPECS_MODULE_PREFIX: &str = "beamtalk-specs-module:";
 #[must_use]
 pub fn map_type_name(type_name: &str) -> InferredType {
     let declared = DeclaredType::parse(type_name.trim());
-    type_resolver::resolve_declared_type(
+    type_resolver::resolve_declared_type_without_aliases(
         &declared,
         &type_resolver::SubstitutionMap::new(),
         None,
-        None,
         super::TypeStringContext::Extracted,
+        None,
     )
 }
 

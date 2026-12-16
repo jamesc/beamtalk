@@ -16,7 +16,6 @@
 //! narrowing-specific refinement, not general expression type inference.
 
 use crate::ast::Expression;
-use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
@@ -56,7 +55,7 @@ impl TypeChecker {
                     info,
                     env,
                     hierarchy,
-                    self.alias_registry.as_deref(),
+                    &self.resolution_context(hierarchy),
                     self.protocol_registry.as_deref(),
                 )
             })
@@ -65,7 +64,7 @@ impl TypeChecker {
                     info,
                     env,
                     hierarchy,
-                    self.alias_registry.as_deref(),
+                    &self.resolution_context(hierarchy),
                     self.protocol_registry.as_deref(),
                 )
             })
@@ -98,7 +97,7 @@ impl TypeChecker {
         mut info: NarrowingInfo,
         env: &TypeEnv,
         hierarchy: &ClassHierarchy,
-        alias_registry: Option<&AliasRegistry>,
+        aliases: &super::super::type_resolver::ResolutionContext<'_>,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> NarrowingInfo {
         if !(info.is_nil_check && info.nil_test_negated) || info.false_type.is_some() {
@@ -108,7 +107,7 @@ impl TypeChecker {
             &info.variable,
             env,
             hierarchy,
-            alias_registry,
+            aliases,
             protocol_registry,
         );
         info.false_type = Some(std::mem::replace(
@@ -130,7 +129,7 @@ impl TypeChecker {
             info,
             env,
             hierarchy,
-            self.alias_registry.as_deref(),
+            &self.resolution_context(hierarchy),
             self.protocol_registry.as_deref(),
         )
     }
@@ -175,7 +174,7 @@ impl TypeChecker {
         mut info: NarrowingInfo,
         env: &TypeEnv,
         hierarchy: &ClassHierarchy,
-        alias_registry: Option<&AliasRegistry>,
+        aliases: &super::super::type_resolver::ResolutionContext<'_>,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> NarrowingInfo {
         if !info.is_result_ok_check && !info.is_result_error_check {
@@ -185,7 +184,7 @@ impl TypeChecker {
             &info.variable,
             env,
             hierarchy,
-            alias_registry,
+            aliases,
             protocol_registry,
         );
         let is_result = matches!(
@@ -299,7 +298,7 @@ impl TypeChecker {
         mut info: NarrowingInfo,
         env: &TypeEnv,
         hierarchy: &ClassHierarchy,
-        alias_registry: Option<&AliasRegistry>,
+        aliases: &super::super::type_resolver::ResolutionContext<'_>,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> NarrowingInfo {
         let Some(eq) = info.singleton_eq.clone() else {
@@ -309,7 +308,7 @@ impl TypeChecker {
             &info.variable,
             env,
             hierarchy,
-            alias_registry,
+            aliases,
             protocol_registry,
         );
 
