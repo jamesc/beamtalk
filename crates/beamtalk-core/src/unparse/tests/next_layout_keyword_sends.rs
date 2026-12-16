@@ -62,8 +62,7 @@ fn one_and_two_keyword_sends_break_one_keyword_per_line_when_they_do_not_fit() {
         "Object subclass: Foo
 
   run: x =>
-    self items
-      at: \"a long key that goes on and on and on and on and on and on and on and on and on and on and on and on and on\"
+    self items at: \"a long key that goes on and on and on and on and on and on and on and on and on and on and on and on and on\"
 "
     );
 }

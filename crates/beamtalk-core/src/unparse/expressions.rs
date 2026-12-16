@@ -11,9 +11,9 @@ use super::{
     GapComments, GapSlot, Identifier, KeywordPart, Literal, LiteralCommentSlots, LiteralComments,
     MapPair, MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern, PipelineSends,
     Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, fill, fits,
-    group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil, unparse_comment,
-    unparse_comment_attachment_leading, unparse_expect_categories, unparse_keyword_part,
-    unparse_type_annotation,
+    fits_after_break, group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil,
+    unparse_comment, unparse_comment_attachment_leading, unparse_expect_categories,
+    unparse_keyword_part, unparse_type_annotation,
 };
 use crate::source_analysis::{TokenKind, is_binary_selector, lex_with_eof, parse_integer_literal};
 
@@ -377,6 +377,22 @@ fn before_comma(doc: Document<'static>) -> Document<'static> {
         }
         Document::Nest(indent, inner) => Document::Nest(indent, Box::new(before_comma(*inner))),
         Document::Group(inner) => Document::Group(Box::new(before_comma(*inner))),
+        // A choice by fit prints one of two documents, each ending in the
+        // token. Its probes only measure, and may be a few columns wide of
+        // the printed text.
+        Document::Fits {
+            probes,
+            restart,
+            cap,
+            yes,
+            no,
+        } => Document::Fits {
+            probes,
+            restart,
+            cap,
+            yes: Box::new(before_comma(*yes)),
+            no: Box::new(before_comma(*no)),
+        },
         other => other,
     }
 }
@@ -715,6 +731,76 @@ fn keyword_send_group(
     }
 }
 
+/// A one-keyword send laid out by where it stands (BT-6375 rule 3), or `None`
+/// to leave it to the general layout.
+///
+/// - A collection literal argument hugs the keyword like a block does
+///   (`acc add: #{` ... `}`), and a `++` chain argument keeps `self error:
+///   "head"` together and breaks before its own `++`.
+/// - Any other argument: the send stays on one line when it fits; else the
+///   keyword goes under the receiver when `keyword: argument` fits there;
+///   else it stays beside the receiver, since breaking would not help.
+fn single_keyword_send(
+    recv_doc: &Document<'static>,
+    parts: &[KeywordPart],
+    arguments: &[Expression],
+    arg_docs: &[Document<'static>],
+    gaps: &[Option<GapComments>],
+    broken_keywords: BrokenKeywords,
+) -> Option<Document<'static>> {
+    let ([part], [argument], [arg_doc]) = (parts, arguments, arg_docs) else {
+        return None;
+    };
+    if broken_keywords != BrokenKeywords::UnderReceiver
+        || recv_doc.contains_hard_line()
+        || gaps.iter().any(Option::is_some)
+        || gap_comments(argument.span().start(), GapSlot::AfterKeyword).is_some()
+    {
+        return None;
+    }
+    let keyword_and_argument = docvec![
+        unparse_keyword_part(part),
+        argument_separator(argument),
+        arg_doc.clone()
+    ];
+    let hugs = matches!(
+        argument,
+        Expression::MapLiteral { .. }
+            | Expression::ListLiteral { .. }
+            | Expression::ArrayLiteral { .. }
+            | Expression::TupleLiteral { .. }
+    ) || matches!(
+        argument,
+        Expression::MessageSend {
+            selector: MessageSelector::Binary(op),
+            ..
+        } if op.as_str() == "++"
+    );
+    if hugs {
+        return Some(docvec![recv_doc.clone(), " ", keyword_and_argument]);
+    }
+    if arg_doc.contains_hard_line() {
+        return None;
+    }
+    // The probes are the flat text, so the layouts below do not each carry a
+    // copy of the argument to measure.
+    let flat = leaf::raw_text(render_flat(&keyword_and_argument));
+    let beside = docvec![" ", keyword_and_argument.clone()];
+    Some(docvec![
+        recv_doc.clone(),
+        fits(
+            docvec![" ", flat.clone()],
+            beside.clone(),
+            fits_after_break(
+                2,
+                flat,
+                nest(2, docvec![line(), keyword_and_argument]),
+                beside
+            )
+        )
+    ])
+}
+
 /// A receiver followed by its keywords, as one group.
 ///
 /// The receiver sits inside the group so that, when the send does not fit,
@@ -864,6 +950,18 @@ fn unparse_message_laid_out(
                     .iter()
                     .any(|a| gap_comments(a.span().start(), GapSlot::AfterKeyword).is_some())
                 || arg_docs.iter().any(Document::contains_hard_line);
+            // BT-6375 rule 3: a send of one keyword stays together unless
+            // breaking before the keyword makes it fit.
+            if let Some(single) = single_keyword_send(
+                &recv_doc,
+                parts,
+                arguments,
+                &arg_docs,
+                &gaps,
+                broken_keywords,
+            ) {
+                return docvec![single, cast_suffix];
+            }
             let mut arg_docs = arg_docs.into_iter();
 
             if forced_break {

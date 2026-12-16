@@ -35,6 +35,7 @@ mod protocol_signature_wrap;
 mod reindent_and_literal_display;
 mod round_trip_and_idempotency;
 mod rule_concat_fill;
+mod rule_keyword_together;
 mod rule_match_arm;
 mod statements_and_class_formatting;
 mod traits_round_trip;
