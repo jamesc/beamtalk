@@ -21,7 +21,7 @@ status=0
 for repo in "${REPOS[@]}"; do
   dir="$WORK/beamtalk-$repo"
   if [ -d "$dir/.git" ]; then
-    git -C "$dir" pull -q --ff-only || true
+    git -C "$dir" pull -q --ff-only || echo "$repo: warning: could not fast-forward, building the cached checkout" >&2
   else
     GIT_LFS_SKIP_SMUDGE=1 git clone -q --depth 1 "https://github.com/jamesc/beamtalk-$repo" "$dir" || { echo "$repo: clone failed"; status=1; continue; }
   fi
