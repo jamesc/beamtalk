@@ -769,6 +769,36 @@ class_definition_repl_inline_registers_alias_dependency_test_() ->
             end)
         ]}}.
 
+%% BT-6367: a class whose only use of an alias is one the type checker never
+%% resolves itself (a `late` slot's nil-admission check) is still registered as
+%% a dependent, so a live redefinition of the alias rechecks it.
+late_slot_only_alias_use_registers_alias_dependency_test_() ->
+    {timeout, 30,
+        {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [
+            ?_test(begin
+                State0 = beamtalk_repl_state:new(),
+                State1 = declare_alias(
+                    <<"AliasChangeLateSlotKind">>,
+                    <<"Integer | String">>,
+                    State0
+                ),
+                ClassSource =
+                    "Actor subclass: AliasChangeLateSlotHolder\n"
+                    "  late state: kind :: AliasChangeLateSlotKind\n",
+                ExprResult = beamtalk_repl_compiler:compile_expression(
+                    ClassSource,
+                    alias_recheck_late_slot_expr,
+                    #{},
+                    beamtalk_repl_state:known_type_alias_sources(State1)
+                ),
+                ?assertMatch({ok, class_definition, _, _}, ExprResult),
+                ?assertEqual(
+                    [<<"AliasChangeLateSlotHolder">>],
+                    beamtalk_alias_xref:dependents_of(<<"AliasChangeLateSlotKind">>)
+                )
+            end)
+        ]}}.
+
 protocol_definition_repl_inline_registers_alias_dependency_test_() ->
     {timeout, 30,
         {foreach, fun alias_recheck_setup/0, fun alias_recheck_teardown/1, [

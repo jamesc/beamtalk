@@ -11,10 +11,9 @@
 /// class-side flags are class names and booleans, not class objects, so the
 /// caller decides whether a row's owner still resolves.
 ///
-/// The class is declared `internal`, but the stdlib builtin metadata does not carry
-/// that modifier yet, so the compiler does not refuse a use from another package
-/// (the generator writes `is_internal: false` for every class). Treat it as private
-/// to `SystemNavigation` and `SelectorAudit`.
+/// The class is declared `internal`: package-private to the stdlib, so the
+/// compiler refuses a use from another package (E0401). It is private to
+/// `SystemNavigation` and `SelectorAudit`.
 ///
 /// The index is authoritative: a method the index lacks is a defect, caught by
 /// `beamtalk_xref:loaded_unindexed_classes/0`, never patched at read time.

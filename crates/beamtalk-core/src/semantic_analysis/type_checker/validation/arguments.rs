@@ -83,7 +83,12 @@ impl TypeChecker {
                 continue;
             };
             let sendability::Tier::HandleScoped(sendability::HandleScope::Process) =
-                sendability::tier_of(value_ty, hierarchy, self.alias_registry.as_deref())
+                sendability::tier_of_recording(
+                    value_ty,
+                    hierarchy,
+                    self.alias_registry.as_deref(),
+                    &self.referenced_aliases,
+                )
             else {
                 continue;
             };
@@ -158,7 +163,12 @@ impl TypeChecker {
         // payload (there is no "receiver" in the remote sense there).
         let node_upgrade_applies = is_actor_message && receiver_known_remote.is_some();
         for (i, arg_ty) in arg_types.iter().enumerate() {
-            let tier = sendability::tier_of(arg_ty, hierarchy, self.alias_registry.as_deref());
+            let tier = sendability::tier_of_recording(
+                arg_ty,
+                hierarchy,
+                self.alias_registry.as_deref(),
+                &self.referenced_aliases,
+            );
             let scope = match tier {
                 sendability::Tier::HandleScoped(sendability::HandleScope::Process) => {
                     sendability::HandleScope::Process

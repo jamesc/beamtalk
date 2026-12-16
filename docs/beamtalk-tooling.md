@@ -295,6 +295,7 @@ Module:'__beamtalk_meta'() ->
         is_typed              => false,
         is_internal           => false,
         type_params           => [],
+        superclass_type_args  => [],
         uses                  => [],
         fields                => [value],
         field_types           => #{value => 'Integer'},

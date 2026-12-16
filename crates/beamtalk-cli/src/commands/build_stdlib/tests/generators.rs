@@ -248,6 +248,34 @@ fn test_generate_class_entry_root_class() {
 }
 
 #[test]
+fn test_generate_class_entry_propagates_internal_modifier() {
+    // BT-6365: a stdlib class declared `internal` must be emitted as
+    // package-private, or E0401 never fires for it from another package.
+    let internal = ClassMeta {
+        modifiers: ClassModifiers {
+            is_internal: true,
+            ..ClassModifiers::default()
+        },
+        ..ClassMeta::test("bt@stdlib@xref_index", "XrefIndex", "Object")
+    };
+    let mut code = String::new();
+    generate_class_entry(&mut code, &internal);
+    assert!(
+        code.contains("is_internal: true,"),
+        "an internal class must emit is_internal: true. Got:\n{code}"
+    );
+    assert!(!code.contains("is_internal: false,"), "Got:\n{code}");
+
+    let public = ClassMeta::test("bt@stdlib@plain", "Plain", "Object");
+    let mut code = String::new();
+    generate_class_entry(&mut code, &public);
+    assert!(
+        code.contains("is_internal: false,"),
+        "a public class stays public. Got:\n{code}"
+    );
+}
+
+#[test]
 fn test_generate_method_list_empty() {
     let mut code = String::new();
     generate_method_list(&mut code, "methods", &[], "Test");
