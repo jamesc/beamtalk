@@ -146,7 +146,11 @@ fn fill(words: &[String], first: &str, rest: &str, width: usize) -> Vec<String> 
             continue;
         }
         let joined = format!("{current} {word}");
-        let fits = joined.chars().count() <= width;
+        // The word after `unchecked(x):` stays on its line: the lint wants
+        // reason text there, however long the word is.
+        let after_marker =
+            current.trim_start().starts_with("unchecked(") && !current.trim().contains(' ');
+        let fits = after_marker || joined.chars().count() <= width;
         let makes_example = joined.contains("// =>") && !current.contains("// =>");
         if (fits && !makes_example) || would_start_syntax(word) {
             current = joined;
@@ -276,6 +280,13 @@ mod tests {
         );
         // A second pass changes nothing.
         assert_eq!(run(&run(text, 40), 40), run(text, 40));
+    }
+
+    #[test]
+    fn the_first_reason_word_stays_on_the_marker_line() {
+        let text = "unchecked(x): `a_very_long_backtick_span_that_cannot_fit_on_the_line` and more";
+        let out = run(text, 20);
+        assert!(out.starts_with("unchecked(x): `a_very_long"), "got: {out}");
     }
 
     #[test]

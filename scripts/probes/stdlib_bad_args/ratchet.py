@@ -278,6 +278,10 @@ def test_method(name, c, doc, final):
         assert len(ln) <= LINE_WIDTH, f"generated line over the formatter width: {ln}"
     # `beamtalk fmt` reflows a `///` comment to LINE_WIDTH, so write it wrapped.
     doc_lines = textwrap.wrap(doc, LINE_WIDTH - len("  /// "), break_long_words=False, break_on_hyphens=False)
+    # The wrap matches the formatter's reflow only while no word is wider than a line and no
+    # continuation line starts a list item, heading or table row; `fmt-check` would catch a miss.
+    assert doc and all(len(ln) <= LINE_WIDTH - len("  /// ") for ln in doc_lines), doc
+    assert not any(ln[:1] in "-*#|" or re.match(r"\d+\. ", ln) for ln in doc_lines[1:]), doc
     doc_block = "".join(f"  /// {ln}\n" for ln in doc_lines)
     return f"{doc_block}  test{name} =>\n" + "\n".join(body) + "\n"
 
