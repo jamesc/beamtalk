@@ -385,7 +385,9 @@ ws_conn_cap_acquire_release_test() ->
         ?assertEqual({ok, {error, at_capacity}}, held(H)),
         H ! stop,
         ok = beamtalk_ws_conn_cap:release(),
-        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end),
+        %% `H` exits after its own `release/0`, before the table is deleted.
+        ok = beamtalk_test_wait:dead([H])
     end).
 
 %% BT-5185: idle unauthenticated sockets cannot lock a client out. With the
@@ -446,7 +448,10 @@ ws_conn_cap_eviction_follows_acquisition_not_pid_order_test() ->
         ),
         ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
         [P ! stop || P <- Acquired],
-        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+        %% Every holder (evicted ones too) has exited before `with_conn_cap/2`
+        %% deletes the table: a linked holder still in `release/0` would
+        %% crash on the deleted table and take the test with it.
+        ok = beamtalk_test_wait:dead(Acquired)
     end).
 
 %% `holder/2` that takes its slot only when sent `acquire`, so the test
@@ -482,7 +487,10 @@ ws_conn_cap_promote_after_eviction_admits_test() ->
         ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
         %% Every count is given back: nothing leaked or double-counted.
         [P ! stop || P <- [Client | Flood]],
-        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+        %% Every holder (evicted ones too) has exited before `with_conn_cap/2`
+        %% deletes the table: a linked holder still in `release/0` would
+        %% crash on the deleted table and take the test with it.
+        ok = beamtalk_test_wait:dead([Client | Flood])
     end).
 
 %% BT-5744: under a flood several times the pre-auth budget arriving during
@@ -499,7 +507,10 @@ ws_conn_cap_flood_does_not_refuse_an_authenticating_client_test() ->
         ?assertEqual(ok, held(Client)),
         ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
         [P ! stop || P <- [Client | Flood]],
-        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+        %% Every holder (evicted ones too) has exited before `with_conn_cap/2`
+        %% deletes the table: a linked holder still in `release/0` would
+        %% crash on the deleted table and take the test with it.
+        ok = beamtalk_test_wait:dead([Client | Flood])
     end).
 
 %% A process that takes a pre-auth slot, then promotes when told to (its auth
