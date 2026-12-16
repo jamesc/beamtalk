@@ -4,7 +4,7 @@
 //! Expression unparsing: statements, literals, message sends, pipeline re-sugaring, blocks, cascades, match arms and collection literals.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::render;
+use super::layout::{render, render_flat};
 use super::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, BlockParameter,
     CascadeMessage, CommentAttachment, CommentKind, Document, Expression, ExpressionStatement,
@@ -785,7 +785,7 @@ fn hug_lone_block(
             // Everything on one line when it fits (rendered to a string, so
             // the body is not written twice), else the block breaks as in
             // `Forced`.
-            let flat = docvec![
+            let flat = render_flat(&docvec![
                 recv_doc.clone(),
                 " ",
                 unparse_keyword_part(part),
@@ -793,8 +793,7 @@ fn hug_lone_block(
                 open.clone(),
                 body.clone(),
                 "]"
-            ]
-            .to_pretty_string_width(FLAT_WIDTH);
+            ]);
             let broken = receiver_part(
                 recv_doc,
                 open,
@@ -804,9 +803,6 @@ fn hug_lone_block(
         }
     }
 }
-
-/// A width no line reaches: renders a document with every group flat.
-const FLAT_WIDTH: isize = 1_000_000;
 
 /// [`unparse_message`] with the layout of a keyword message that breaks.
 fn unparse_message_laid_out(

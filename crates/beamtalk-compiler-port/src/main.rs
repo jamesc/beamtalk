@@ -20,11 +20,13 @@ mod respond;
 
 use std::io;
 
-use beamtalk_etf::{self as etf, map_get};
+use beamtalk_core::compilation::format_settings::load_line_length_for_root;
+use beamtalk_core::unparse::{LineLength, with_line_length};
+use beamtalk_etf::{self as etf, map_get, term_to_bool, term_to_string};
 use clap::{ArgAction, Parser};
 use tracing_subscriber::{self, EnvFilter};
 
-use eetf::Term;
+use eetf::{Map, Term};
 
 use handlers::{
     handle_build_class_module_index_in_source, handle_categorize_methods,
@@ -70,6 +72,29 @@ fn handle_request(request_term: &Term) -> Term {
     // API (one command per corpus entry) and asserts each one dispatches
     // successfully — so a command missing on either side fails a build-time
     // test instead of surfacing only at runtime.
+    // BT-6344: every unparse underneath this request (the recorded method
+    // source, the merged class source, the reindented body, codegen's
+    // reflected source) lays out to the `[format] line-length` of the project
+    // of the request's `source_path`, so it matches what `beamtalk fmt`
+    // writes to that file. A request with no path (a REPL expression, a
+    // scratch buffer) and a stdlib compile use the default.
+    with_line_length(request_line_length(map), || dispatch_command(command, map))
+}
+
+/// The line length for a request: its `source_path`'s project's `[format]
+/// line-length`, the default when it names no project or is a stdlib compile.
+fn request_line_length(request: &Map) -> LineLength {
+    let stdlib_mode = map_get(request, "stdlib_mode")
+        .and_then(term_to_bool)
+        .unwrap_or(false);
+    map_get(request, "source_path")
+        .and_then(term_to_string)
+        .filter(|_| !stdlib_mode)
+        .and_then(|path| beamtalk_project::package::find_package_root(std::path::Path::new(&path)))
+        .map_or_else(LineLength::default, |root| load_line_length_for_root(&root))
+}
+
+fn dispatch_command(command: &str, map: &Map) -> Term {
     match command {
         "compile_expression" => handle_compile_expression(map),
         "compile_expression_trace" => handle_compile_expression_trace(map),

@@ -62,6 +62,10 @@ pub struct ProjectDiagnosticContext<'a> {
     /// can never disagree about the resulting severity — see
     /// `crate::compilation::diagnostics_policy::apply_diagnostics_table`.
     pub diagnostics_overrides: crate::compilation::diagnostics_policy::DiagnosticsTable,
+    /// The package's `[format] line-length` (BT-6344): what the `long-line`
+    /// lint checks lines against, and what `beamtalk fmt` lays out to. The
+    /// default (100) with no manifest.
+    pub line_length: crate::unparse::LineLength,
     /// Whether the file being analysed lives under a project's `stubs/`
     /// directory (ADR 0075) — `declare native:` is only
     /// legal there. Callers derive this from the file path they're about to

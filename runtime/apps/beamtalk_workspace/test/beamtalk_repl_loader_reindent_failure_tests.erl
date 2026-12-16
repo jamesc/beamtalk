@@ -96,6 +96,11 @@ setup_with_fault() ->
     meck:expect(beamtalk_compiler, reindent_method_source, fun(_Source, _BaseIndent) ->
         {error, injected_reindent_fault, <<"injected by BT-3335 fault-injection test">>}
     end),
+    %% BT-6344: the loader passes the source file, so the file-aware arity is the
+    %% one it calls; both fail the same way.
+    meck:expect(beamtalk_compiler, reindent_method_source, fun(_Source, _BaseIndent, _SourceFile) ->
+        {error, injected_reindent_fault, <<"injected by BT-3335 fault-injection test">>}
+    end),
     Fixture.
 
 teardown_with_fault(Fixture) ->

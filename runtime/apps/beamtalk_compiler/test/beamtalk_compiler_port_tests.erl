@@ -984,6 +984,28 @@ reindent_method_source_invalid_args_test() ->
     Result = beamtalk_compiler_port:reindent_method_source(fake_port, not_a_binary, <<"  ">>),
     ?assertMatch({error, bad_argument, _}, Result).
 
+%% BT-6344: the file-aware arity lays the body out to the width of the file's
+%% project; a file outside any project (or none) uses the default width.
+reindent_method_source_with_source_file_test() ->
+    with_port(fun(Port) ->
+        Body = <<"increment =>\n  self.value := self.value + 1">>,
+        {ok, Default} = beamtalk_compiler_port:reindent_method_source(Port, Body, <<"  ">>),
+        {ok, Loose} = beamtalk_compiler_port:reindent_method_source(
+            Port, Body, <<"  ">>, <<"/nonexistent/no_project/foo.bt">>
+        ),
+        ?assertEqual(Default, Loose),
+        {ok, Undefined} = beamtalk_compiler_port:reindent_method_source(
+            Port, Body, <<"  ">>, undefined
+        ),
+        ?assertEqual(Default, Undefined)
+    end).
+
+reindent_method_source_with_source_file_invalid_args_test() ->
+    ?assertMatch(
+        {error, bad_argument, _},
+        beamtalk_compiler_port:reindent_method_source(fake_port, <<"a => 1">>, <<"  ">>, 42)
+    ).
+
 reindent_method_source_on_closed_port_test() ->
     with_closed_port(fun(Port) ->
         ?assertMatch(
