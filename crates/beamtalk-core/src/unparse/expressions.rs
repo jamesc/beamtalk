@@ -1246,12 +1246,14 @@ fn unparse_concat_chain(expr: &Expression) -> Option<Document<'static>> {
     if gaps.iter().all(Option::is_none) {
         // BT-6305: one group, so the printer asks "does it fit?" at the
         // chain's real column and indentation, not at column 0.
+        // BT-6375: the chain fills like prose. Each `++ operand` is its own
+        // group with the break in front of it, so a line breaks before a
+        // `++` only when that operand would overflow it.
         let mut rest: Vec<Document<'static>> = Vec::new();
         for seg_doc in &seg_docs[1..] {
-            rest.push(break_("", " "));
-            rest.push(docvec!["++ ", seg_doc.clone()]);
+            rest.push(group(docvec![break_("", " "), "++ ", seg_doc.clone()]));
         }
-        return Some(group(docvec![seg_docs[0].clone(), nest(2, concat(rest))]));
+        return Some(docvec![seg_docs[0].clone(), nest(2, concat(rest))]);
     }
     // One segment per line, continuation lines start with "++ "
     let first = seg_docs[0].clone();

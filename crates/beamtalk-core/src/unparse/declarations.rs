@@ -631,9 +631,9 @@ fn unparse_protocol_method_signature(
     }
 
     // The signature itself (BT-6372): like a method header, the keyword parts
-    // are separated by a break and the later ones are indented one level, so a
-    // signature that does not fit puts each part on its own line with the
-    // return type after the last. The optional prefix (e.g. `class `) appears
+    // are separated by a break and the later ones are indented two levels
+    // (BT-6374), so a signature that does not fit puts each part on its own
+    // line with the return type after the last. The optional prefix (e.g. `class `) appears
     // on the signature line, after doc comments, and counts toward the width.
     let prefix_doc = prefix.map_or_else(nil, Document::Str);
     let selector_and_params =
@@ -845,7 +845,7 @@ fn unparse_method_signature(method: &MethodDefinition) -> Document<'static> {
     };
 
     // BT-6288: the keyword parts are separated by a break, and the later
-    // parts are indented one level under the method, so a header that does
+    // parts are indented two levels under the method, so a header that does
     // not fit puts each part on its own line, `=>` ending the last. The
     // enclosing group (see `unparse_method_definition_inner`) decides.
     let signature = nest(

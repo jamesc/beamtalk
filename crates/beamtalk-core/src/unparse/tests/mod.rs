@@ -32,6 +32,7 @@ mod next_layout_method_headers;
 mod pipeline_round_trip;
 mod property_tests;
 mod protocol_signature_wrap;
+mod rule_concat_fill;
 mod reindent_and_literal_display;
 mod round_trip_and_idempotency;
 mod statements_and_class_formatting;

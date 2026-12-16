@@ -62,9 +62,7 @@ fn a_concat_chain_breaks_when_it_does_not_fit_at_its_real_column() {
     [:a |
       [:a |
         \"alpha alpha alpha alpha alpha alpha\"
-          ++ a printString
-          ++ \"beta beta beta...\"
-          ++ b printString
+          ++ a printString ++ \"beta beta beta...\" ++ b printString
       ]
     ]
 "
@@ -80,9 +78,7 @@ fn a_concat_chain_breaks_when_it_does_not_fit_at_its_real_column() {
       [:a |
         [:a |
           \"alpha alpha alpha alpha alpha alpha\"
-            ++ a printString
-            ++ \"beta beta beta...\"
-            ++ b printString
+            ++ a printString ++ \"beta beta beta...\" ++ b printString
         ]
       ]
     ]
@@ -100,9 +96,7 @@ fn a_concat_chain_in_a_statement_breaks_by_its_real_column() {
 
   run: a and: b =>
     x := \"alpha alpha alpha alpha alpha alpha\"
-      ++ a printString
-      ++ \"beta beta beta...\"
-      ++ b printString
+      ++ a printString ++ \"beta beta beta...\" ++ b printString
     x
 "
     );
