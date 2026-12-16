@@ -113,6 +113,7 @@ mod bt6331_union_method_local_params;
 mod bt6350_bare_argument_type_args;
 mod bt6351_alias_deps;
 mod bt6355_package_regressions;
+mod bt6371_alias_block_param_pushdown;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;
