@@ -817,4 +817,15 @@ fn generic_class_params_and_superclass_args_survive_etf_meta() {
         get("Fwd").superclass_type_args,
         vec![SuperclassTypeArg::ParamRef { param_index: 0 }]
     );
+
+    // Positional list: one undecodable element drops the whole list.
+    let bad = Term::from(Map::from([(
+        atom("Bad"),
+        meta("Box", vec![], vec![atom("Integer"), atom("none")]),
+    )]));
+    assert!(
+        parse_class_hierarchy_from_term(&bad)[0]
+            .superclass_type_args
+            .is_empty()
+    );
 }

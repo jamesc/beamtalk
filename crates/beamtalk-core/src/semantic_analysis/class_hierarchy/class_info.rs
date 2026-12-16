@@ -246,6 +246,22 @@ pub enum SuperclassTypeArg {
     },
 }
 
+impl SuperclassTypeArg {
+    /// Classify a declared superclass type argument against the class's own
+    /// type parameters: a bare name of one of them forwards it (`ParamRef`),
+    /// anything else is fixed (`Concrete`). The one rule shared by the AST
+    /// builder and the BEAM-metadata decoder (BT-6368).
+    #[must_use]
+    pub fn from_declared(declared: DeclaredType, own_params: &[EcoString]) -> Self {
+        if let DeclaredType::Simple(name) = &declared
+            && let Some(param_index) = own_params.iter().position(|p| p == name)
+        {
+            return Self::ParamRef { param_index };
+        }
+        Self::Concrete { declared }
+    }
+}
+
 /// Information about a class in the hierarchy.
 ///
 /// **DDD Context:** Semantic Analysis — Value Object
@@ -683,15 +699,7 @@ impl ClassInfo {
                 class
                     .superclass_type_args
                     .iter()
-                    .map(|ta| {
-                        let declared = DeclaredType::from(ta);
-                        if let DeclaredType::Simple(name) = &declared
-                            && let Some(idx) = own_params.iter().position(|p| p == name)
-                        {
-                            return SuperclassTypeArg::ParamRef { param_index: idx };
-                        }
-                        SuperclassTypeArg::Concrete { declared }
-                    })
+                    .map(|ta| SuperclassTypeArg::from_declared(DeclaredType::from(ta), &own_params))
                     .collect()
             },
         };

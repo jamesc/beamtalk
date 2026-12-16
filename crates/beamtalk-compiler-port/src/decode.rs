@@ -118,30 +118,26 @@ pub(crate) fn term_to_declared_type(
     }
 }
 
-/// Deserializes `superclass_type_args`: a `{'type_param', Name, Index}` naming
-/// one of the class's own parameters becomes `ParamRef`, anything else
-/// `Concrete` (BT-6368). Malformed elements are dropped.
+/// Deserializes `superclass_type_args` via
+/// `SuperclassTypeArg::from_declared` (the AST builder's rule, BT-6368).
+/// The list is positional (element *i* is the argument for the superclass's
+/// *i*-th parameter), so if any element fails to decode the whole list is
+/// dropped and the class decodes as having no superclass arguments, rather
+/// than shifting the later ones.
 fn term_to_superclass_type_args(
     term: &Term,
     own_params: &[ecow::EcoString],
 ) -> Vec<beamtalk_core::semantic_analysis::class_hierarchy::SuperclassTypeArg> {
-    use beamtalk_core::semantic_analysis::class_hierarchy::{DeclaredType, SuperclassTypeArg};
+    use beamtalk_core::semantic_analysis::class_hierarchy::SuperclassTypeArg;
 
     let Term::List(list) = term else {
         return vec![];
     };
     list.elements
         .iter()
-        .filter_map(term_to_declared_type)
-        .map(|declared| {
-            if let DeclaredType::Simple(name) = &declared
-                && let Some(param_index) = own_params.iter().position(|p| p == name)
-            {
-                return SuperclassTypeArg::ParamRef { param_index };
-            }
-            SuperclassTypeArg::Concrete { declared }
-        })
-        .collect()
+        .map(|t| term_to_declared_type(t).map(|d| SuperclassTypeArg::from_declared(d, own_params)))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 /// Deserializes a `[MetaTypeRepr, ...]` ETF list — each element via
