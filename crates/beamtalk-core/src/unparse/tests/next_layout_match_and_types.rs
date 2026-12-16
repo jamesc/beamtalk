@@ -115,7 +115,7 @@ fn bit_syntax_wraps_at_its_commas() {
         method("    x match: [<<header:8, length:16/big, payload:length/binary>> -> payload]");
     assert!(
         next(&fits).contains(
-            "run: x => x match: [<<header:8, length:16/big, payload:length/binary>> -> payload]"
+            "run: x =>\n    x match: [<<header:8, length:16/big, payload:length/binary>> -> payload]"
         ),
         "{}",
         next(&fits)

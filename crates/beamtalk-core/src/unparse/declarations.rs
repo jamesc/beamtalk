@@ -4,15 +4,15 @@
 //! Declaration unparsing: classes, methods, protocols, type aliases, native declarations and `@expect` categories.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::render;
+use super::layout::{joined_body_limit, render, render_flat};
 use super::{
     ClassDefinition, Document, ExpectCategory, Identifier, KeywordPart, Literal,
     LiteralCommentScope, MethodDefinition, Module, NativeDeclaration, PipelineScope,
     ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind, StandaloneMethodDefinition,
-    StateDeclaration, TypeAliasDefinition, TypeAnnotation, break_, concat, docvec, fill, group,
-    if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf, line, nest, nil,
-    unparse_comment, unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
-    unparse_expression_statement, unparse_literal, unparse_literal_at,
+    StateDeclaration, TypeAliasDefinition, TypeAnnotation, break_, concat, docvec, fill,
+    fits_within, group, if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf, line,
+    nest, nil, unparse_comment, unparse_comment_attachment_leading, unparse_doc_comment,
+    unparse_expression, unparse_expression_statement, unparse_literal, unparse_literal_at,
     unparse_method_signature_doc_with, unparse_selector_and_params_with, unparse_type_annotation,
     unparse_type_annotation_wrapping, value_with_separator,
 };
@@ -812,10 +812,34 @@ pub(super) fn unparse_method_definition_inner(
             let body_str = render(&body);
             if body_str.contains('\n') {
                 header_and_body.push(nest(2, docvec![line(), body, trail_doc]));
-            } else {
+            } else if is_atomic_body(&single.expression) {
                 // The break belongs to the method's own group, so the header
                 // is measured on its own (see above).
                 header_and_body.push(nest(2, docvec![break_("", " "), body, trail_doc]));
+            } else {
+                // BT-6375 rule 8: `header => body` shares a line only when the
+                // whole joined line fits within four fifths of the line
+                // length (80 columns at the default), measured from where the
+                // method starts. A header that wraps puts its body below.
+                let signature = group(unparse_method_signature(method));
+                let prefix = header_and_body.remove(0);
+                header_and_body.clear();
+                let joined = render_flat(&docvec![
+                    prefix.clone(),
+                    signature.clone(),
+                    " ",
+                    body.clone()
+                ]);
+                header_and_body.push(fits_within(
+                    isize::try_from(joined_body_limit()).unwrap_or(isize::MAX),
+                    leaf::raw_text(joined),
+                    docvec![
+                        prefix.clone(),
+                        signature.clone(),
+                        nest(2, docvec![" ", body.clone(), trail_doc.clone()])
+                    ],
+                    docvec![prefix, signature, nest(2, docvec![line(), body, trail_doc])],
+                ));
             }
         }
         stmts => {
@@ -848,6 +872,22 @@ pub(super) fn unparse_method_definition_inner(
     docs.push(group(header_and_body));
 
     concat(docs)
+}
+
+/// A body that never reads badly beside its header: `@primitive`, a name, a
+/// literal, or a unary send to `self` (`self delegate`) (BT-6375 rule 8).
+fn is_atomic_body(expr: &crate::ast::Expression) -> bool {
+    use crate::ast::{Expression, MessageSelector};
+    match expr {
+        Expression::Primitive { .. } | Expression::Identifier(..) | Expression::Literal(..) => true,
+        Expression::MessageSend {
+            receiver,
+            selector: MessageSelector::Unary(_),
+            is_cast: false,
+            ..
+        } => matches!(&**receiver, Expression::Identifier(id) if id.name == "self"),
+        _ => false,
+    }
 }
 
 /// Indent of a wrapped method header's or protocol signature's later keyword

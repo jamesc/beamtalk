@@ -113,17 +113,16 @@ pub(crate) fn line_width() -> isize {
     isize::try_from(current_line_length().get()).unwrap_or(isize::MAX)
 }
 
+/// The widest a `header => body` line may be to share one line with a body
+/// that is not atomic (BT-6375 rule 8): four fifths of the line length, 80
+/// columns at the default 100.
+pub(crate) fn joined_body_limit() -> usize {
+    current_line_length().get() * 4 / 5
+}
+
 /// `doc` rendered at [`line_width`].
 pub(crate) fn render(doc: &Document<'_>) -> String {
     doc.to_pretty_string_width(line_width())
-}
-
-/// `doc` rendered for a column `indent_cols` in: the budget is the line width
-/// less the indent, so every break decision is the one a render at that
-/// indentation makes.
-pub(crate) fn render_indented(doc: &Document<'_>, indent_cols: usize) -> String {
-    let indent = isize::try_from(indent_cols).unwrap_or(isize::MAX);
-    doc.to_pretty_string_width(line_width().saturating_sub(indent).max(0))
 }
 
 /// `doc` rendered with every group flat: a width no line reaches.
@@ -186,14 +185,15 @@ mod tests {
     }
 
     #[test]
-    fn at_100_only_the_longer_body_breaks() {
+    fn at_100_a_body_over_80_columns_leaves_its_header_and_the_longer_one_breaks() {
         let out = format_source_at(SOURCE, len(100)).expect("formats");
         assert_eq!(out, format_source(SOURCE).expect("default"));
         assert_eq!(
             out,
             concat!(
                 "Object subclass: Greeter\n\n",
-                "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n\n",
+                "  short =>\n",
+                "    self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n\n",
                 "  long =>\n",
                 "    self\n",
                 "      say: \"hello\"\n",
@@ -207,14 +207,15 @@ mod tests {
     }
 
     #[test]
-    fn at_120_both_stay_on_one_line() {
+    fn at_120_the_joined_limit_is_96_and_the_longer_body_leaves_its_header() {
         let out = format_source_at(SOURCE, len(120)).expect("formats");
         assert_eq!(
             out,
             concat!(
                 "Object subclass: Greeter\n\n",
                 "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n\n",
-                "  long => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"done\" andMore: \"extra\"\n",
+                "  long =>\n",
+                "    self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"done\" andMore: \"extra\"\n",
             )
         );
     }

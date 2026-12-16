@@ -85,7 +85,7 @@ fn three_keywords_break_one_per_line_when_they_do_not_fit() {
 
 #[test]
 fn three_keywords_stay_on_one_line_when_they_fit() {
-    let source = "Object subclass: A\n\n  m => CandidateFilter filterEligible: c config: self.config running: self.running\n";
+    let source = "Object subclass: A\n\n  m => CandidateFilter filterEligible: c config: self.config running: run\n";
     assert_identity(source);
 }
 
@@ -186,7 +186,8 @@ fn class_side_four_keyword_body_identity() {
         "  class open: command args: args env: env dir: dir -> Result =>\n",
         "    (Erlang beamtalk_subprocess) open: command args: args env: env dir: dir\n",
         "\n",
-        "  writeLine: data -> Nil => (Erlang beamtalk_subprocess) writeLine: self data: data\n",
+        "  writeLine: data -> Nil =>\n",
+        "    (Erlang beamtalk_subprocess) writeLine: self data: data\n",
     );
     assert_identity(source);
 }
