@@ -25,17 +25,18 @@ TestCase subclass: JsonMappingTest
     self assert: d size equals: 5
 
   testEncodeAnswersDictionary =>
-    self assert: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2) asJson equals: #{
-      "input_tokens" => 1,
-      "output_tokens" => 2
-    }
+    self
+      assert: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2) asJson
+      equals: #{"input_tokens" => 1, "output_tokens" => 2}
 
   testTypedCallerGetsDictionaryWithoutOverride =>
-    self assert: (JsonMappedTypedCaller encode: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2)) equals: #{
-      "input_tokens" => 1,
-      "output_tokens" => 2
-    }
-    self assert: (JsonMappedTypedCaller keyCount: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2)) equals: 2
+    self
+      assert: (JsonMappedTypedCaller encode: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2))
+      equals: #{"input_tokens" => 1, "output_tokens" => 2}
+    self
+      assert: (JsonMappedTypedCaller
+        keyCount: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2))
+      equals: 2
 
   testRunningEntryMatchesHandWrittenJson =>
     hand := JsonHandRunningEntry
@@ -55,16 +56,19 @@ TestCase subclass: JsonMappingTest
     self assert: (Json prettyPrint: mapped) equals: (Json prettyPrint: hand)
 
   testConverterMatchesHandWrittenJson =>
-    self assert: (Json generate: (JsonMappedEvent eventType: #completed seq: 7)) equals: (Json generate: (JsonHandEvent eventType: #completed seq: 7))
+    self
+      assert: (Json generate: (JsonMappedEvent eventType: #completed seq: 7))
+      equals: (Json generate: (JsonHandEvent eventType: #completed seq: 7))
 
   testMappedObjectsInsideCollections =>
     xs := #((JsonMappedEvent eventType: #a seq: 1), (JsonMappedEvent eventType: #b seq: 2))
-    self assert: (Json generate: xs) equals: (Json generate: #((JsonHandEvent eventType: #a seq: 1), (JsonHandEvent eventType: #b seq: 2)))
+    self
+      assert: (Json generate: xs)
+      equals: (Json
+        generate: #((JsonHandEvent eventType: #a seq: 1), (JsonHandEvent eventType: #b seq: 2)))
 
   testHandWrittenAsJsonWins =>
-    self assert: (JsonOverridingMapped name: "n") asJson equals: #{
-      "custom" => "n"
-    }
+    self assert: (JsonOverridingMapped name: "n") asJson equals: #{"custom" => "n"}
 
   testConformance =>
     self assert: (JsonMappedEvent conformsTo: #JsonRepresentable)
@@ -76,26 +80,20 @@ TestCase subclass: JsonMappingTest
     self assert: base entries size equals: 0
     self assert: more entries size equals: 1
 
-  testJsonMappableIsProtocol =>
-    self assert: (Protocol isProtocol: #JsonMappable)
+  testJsonMappableIsProtocol => self assert: (Protocol isProtocol: #JsonMappable)
 
   testDuplicateWireKeyRaises =>
-    self should: [
-      JsonMapping new |> mapField: #a to: "id" |> mapField: #b to: "id"
-    ] raise: #user_error
+    self
+      should: [JsonMapping new |> mapField: #a to: "id" |> mapField: #b to: "id"]
+      raise: #user_error
 
   testSameFieldTwiceUnderDifferentKeysIsAllowed =>
     m := JsonMapping new |> mapField: #seq to: "a" |> mapField: #seq to: "b"
-    self assert: (m encode: (JsonMappedEvent eventType: #x seq: 4)) equals: #{
-      "a" => 4,
-      "b" => 4
-    }
+    self assert: (m encode: (JsonMappedEvent eventType: #x seq: 4)) equals: #{"a" => 4, "b" => 4}
 
   testMissingFieldRaises =>
     self
-      should: [
-        (JsonMapping new mapField: #nope) encode: (JsonMappedEvent eventType: #x seq: 1)
-      ]
+      should: [(JsonMapping new mapField: #nope) encode: (JsonMappedEvent eventType: #x seq: 1)]
       raise: #user_error
 
   testActorUsingJsonMappable =>
@@ -115,11 +113,7 @@ TestCase subclass: JsonMappingTest
     self assert: (d at: "turn_count") equals: 0
 
   testOmittingNilAppliesToConvertedValue =>
-    m := JsonMapping new
-      |> mapField: #seq
-         to: "seq"
-         using: [:v | nil]
-      |> omittingNil
+    m := JsonMapping new |> mapField: #seq to: "seq" using: [:v | nil] |> omittingNil
     self assert: (m encode: (JsonMappedEvent eventType: #x seq: 1)) equals: #{}
 
   testMappingIsBuiltOncePerClass =>
@@ -134,55 +128,33 @@ TestCase subclass: JsonMappingTest
 
   testSubclassAddingFieldsMustOverrideMapping =>
     self
-      should: [
-        (JsonMappedEventChild new: #{
-          #eventType => #a,
-          #seq => 1,
-          #extra => "x"
-        }) asJson
-      ]
+      should: [(JsonMappedEventChild new: #{#eventType => #a, #seq => 1, #extra => "x"}) asJson]
       raise: #user_error
-    msg := [
-      (JsonMappedEventChild new: #{
-        #eventType => #a,
-        #seq => 1,
-        #extra => "x"
-      }) asJson
-    ] on: Error do: [:e | e message]
+    msg := [(JsonMappedEventChild new: #{#eventType => #a, #seq => 1, #extra => "x"}) asJson]
+      on: Error
+      do: [:e | e message]
     self assert: (msg includesSubstring: "JsonMappedEventChild")
     self assert: (msg includesSubstring: "extra")
 
   testSubclassExtendingParentMapping =>
     self
-      assert: (JsonMappedEventExtended new: #{
-        #eventType => #a,
-        #seq => 1,
-        #extra => "x"
-      }) asJson
+      assert: (JsonMappedEventExtended new: #{#eventType => #a, #seq => 1, #extra => "x"}) asJson
       equals: #{"event_type" => "a", "seq" => 1, "extra" => "x"}
 
   testSubclassWithoutNewFieldsInheritsMapping =>
-    self assert: (JsonMappedEventAlias new: #{
-      #eventType => #a,
-      #seq => 2
-    }) asJson equals: #{"event_type" => "a", "seq" => 2}
+    self
+      assert: (JsonMappedEventAlias new: #{#eventType => #a, #seq => 2}) asJson
+      equals: #{"event_type" => "a", "seq" => 2}
 
   testSecretSlotIsRedacted =>
     a := JsonMappedSecretActor spawn
-    self assert: a asJson equals: #{
-      "token" => "[redacted]",
-      "label" => "public"
-    }
+    self assert: a asJson equals: #{"token" => "[redacted]", "label" => "public"}
     self deny: ((Json generate: a) includesSubstring: "zqxv-json-secret-marker")
     a stop
 
   testInheritedSecretSlotIsRedacted =>
     a := JsonMappedSecretChildActor spawn
-    self assert: a asJson equals: #{
-      "token" => "[redacted]",
-      "label" => "public",
-      "note" => "n"
-    }
+    self assert: a asJson equals: #{"token" => "[redacted]", "label" => "public", "note" => "n"}
     a stop
 
   testConverterOnSecretSlotSeesValue =>
@@ -192,33 +164,19 @@ TestCase subclass: JsonMappingTest
 
   testWithEntriesCannotBypassDuplicateCheck =>
     m := JsonMapping new
-      withEntries: #(#{
-        #field => #seq,
-        #key => "id",
-        #using => nil
-      }, #{#field => #eventType, #key => "id", #using => nil})
-    self should: [
-      m encode: (JsonMappedEvent eventType: #x seq: 1)
-    ] raise: #user_error
+      withEntries: #(
+        #{#field => #seq, #key => "id", #using => nil},
+        #{#field => #eventType, #key => "id", #using => nil}
+      )
+    self should: [m encode: (JsonMappedEvent eventType: #x seq: 1)] raise: #user_error
 
   testMalformedEntryRaises =>
-    m := JsonMapping new withEntries: #(#{
-      #field => "notASymbol",
-      #key => "k",
-      #using => nil
-    })
-    self should: [
-      m encode: (JsonMappedEvent eventType: #x seq: 1)
-    ] raise: #user_error
+    m := JsonMapping new withEntries: #(#{#field => "notASymbol", #key => "k", #using => nil})
+    self should: [m encode: (JsonMappedEvent eventType: #x seq: 1)] raise: #user_error
 
   testConverterErrorNamesField =>
-    m := JsonMapping new
-      |> mapField: #seq
-         to: "n"
-         using: [:v | v / 0]
-    msg := [
-      m encode: (JsonMappedEvent eventType: #x seq: 1)
-    ] on: Error do: [:e | e message]
+    m := JsonMapping new |> mapField: #seq to: "n" using: [:v | v / 0]
+    msg := [m encode: (JsonMappedEvent eventType: #x seq: 1)] on: Error do: [:e | e message]
     self assert: (msg includesSubstring: "#seq")
     self assert: (msg includesSubstring: "converter")
 
@@ -233,74 +191,49 @@ TestCase subclass: JsonMappingTest
 
   testConverterErrorKeepsItsKind =>
     rawKind := [1 / 0] on: Error do: [:e | e kind]
-    m := JsonMapping new
-      |> mapField: #seq
-         to: "n"
-         using: [:v | v / 0]
-    kind := [
-      m encode: (JsonMappedEvent eventType: #x seq: 1)
-    ] on: Error do: [:e | e kind]
+    m := JsonMapping new |> mapField: #seq to: "n" using: [:v | v / 0]
+    kind := [m encode: (JsonMappedEvent eventType: #x seq: 1)] on: Error do: [:e | e kind]
     self assert: kind equals: rawKind
 
   // BT-6198: `self error:` is a `user_error`, which the runtime cannot derive
   // from the class name alone; re-signalling must keep the caught kind.
   testConverterErrorKeepsUserErrorKind =>
     rawKind := [self error: "boom"] on: Error do: [:e | e kind]
-    m := JsonMapping new
-      |> mapField: #seq
-         to: "n"
-         using: [:v | self error: "boom"]
-    kind := [
-      m encode: (JsonMappedEvent eventType: #x seq: 1)
-    ] on: Error do: [:e | e kind]
+    m := JsonMapping new |> mapField: #seq to: "n" using: [:v | self error: "boom"]
+    kind := [m encode: (JsonMappedEvent eventType: #x seq: 1)] on: Error do: [:e | e kind]
     self assert: kind equals: rawKind
     self assert: kind equals: #user_error
 
   testConverterErrorKeepsCustomErrorClassAndKind =>
-    rawKind := [
-      JsonMappedConverterError signal: "bad"
-    ] on: Error do: [:e | e kind]
+    rawKind := [JsonMappedConverterError signal: "bad"] on: Error do: [:e | e kind]
     m := JsonMapping new
-      |> mapField: #seq
-         to: "n"
-         using: [:v | JsonMappedConverterError signal: "bad"]
-    caught := [
-      m encode: (JsonMappedEvent eventType: #x seq: 1)
-    ] on: JsonMappedConverterError do: [:e | e]
+      |> mapField: #seq to: "n" using: [:v | JsonMappedConverterError signal: "bad"]
+    caught := [m encode: (JsonMappedEvent eventType: #x seq: 1)]
+      on: JsonMappedConverterError
+      do: [:e | e]
     self assert: caught class equals: JsonMappedConverterError
     self assert: caught kind equals: rawKind
     self assert: (caught message includesSubstring: "bad") equals: true
     self assert: (caught message includesSubstring: "converter for field") equals: true
 
   testSymbolWireKeyStillEncodes =>
-    m := JsonMapping new withEntries: #(#{
-      #field => #seq,
-      #key => #n,
-      #using => nil
-    })
-    self assert: (Json generate: (m encode: (JsonMappedEvent eventType: #x seq: 3))) equals: (Json generate: #{
-      "n" => 3
-    })
+    m := JsonMapping new withEntries: #(#{#field => #seq, #key => #n, #using => nil})
+    self
+      assert: (Json generate: (m encode: (JsonMappedEvent eventType: #x seq: 3)))
+      equals: (Json generate: #{"n" => 3})
 
   testEntriesConstructorStillWorks =>
     m := JsonMapping entries: #(#{#field => #seq, #key => "n", #using => nil})
-    self assert: (m encode: (JsonMappedEvent eventType: #x seq: 3)) equals: #{
-      "n" => 3
-    }
+    self assert: (m encode: (JsonMappedEvent eventType: #x seq: 3)) equals: #{"n" => 3}
 
   testEntryWithoutUsingMeansNoConverter =>
     m := JsonMapping new withEntries: #(#{#field => #seq, #key => "n"})
-    self assert: (m encode: (JsonMappedEvent eventType: #x seq: 5)) equals: #{
-      "n" => 5
-    }
+    self assert: (m encode: (JsonMappedEvent eventType: #x seq: 5)) equals: #{"n" => 5}
 
   testStringAndSymbolKeyWithSameNameAreDuplicates =>
     m := JsonMapping new
-      withEntries: #(#{
-        #field => #seq,
-        #key => "id",
-        #using => nil
-      }, #{#field => #eventType, #key => #id, #using => nil})
-    self should: [
-      m encode: (JsonMappedEvent eventType: #x seq: 1)
-    ] raise: #user_error
+      withEntries: #(
+        #{#field => #seq, #key => "id", #using => nil},
+        #{#field => #eventType, #key => #id, #using => nil}
+      )
+    self should: [m encode: (JsonMappedEvent eventType: #x seq: 1)] raise: #user_error

@@ -53,12 +53,11 @@ Actor subclass: ParenTransparencyActor
 
   countLocal: items when: flag =>
     localCount := 0
-    flag
-      ifTrue: [
-        items
-          collect: ([:item |
-            localCount := localCount + 1
-            item * 2
-          ])
-      ]
+    flag ifTrue: [
+      items
+        collect: ([:item |
+          localCount := localCount + 1
+          item * 2
+        ])
+    ]
     localCount

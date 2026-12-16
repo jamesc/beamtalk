@@ -6,11 +6,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 fn method(body: &str) -> String {
@@ -40,8 +36,6 @@ fn a_lone_block_argument_hugs_its_keyword() {
     ]
 "
     );
-    // `current` puts the keyword on its own line.
-    assert!(current(&src).contains("    xs\n      do: [:x |\n"));
 }
 
 #[test]
@@ -85,7 +79,7 @@ fn a_lone_block_that_fits_stays_on_the_line() {
         "x ifTrue: [self go]",
         "x ifTrue: []",
     ] {
-        assert_eq!(next(&method(body)), current(&method(body)), "{body}");
+        assert!(next(&method(body)).contains(body), "{body}");
     }
 }
 
@@ -162,15 +156,17 @@ fn several_blocks_break_with_each_keyword_on_its_own_line() {
     // No `] ifFalse: [`: a closing bracket never shares a line with the
     // next keyword.
     assert!(!out.contains("] if"), "{out}");
-    // `current` has that shape when only one block is short.
     let short = method(
         r#"x > 3 ifTrue: [#running] ifFalse: [self log: "something went quite wrong here, and then some more" level: #error]"#,
     );
-    assert!(current(&short).contains("] ifFalse:"));
     assert!(!next(&short).contains("] if"), "{}", next(&short));
     // When it fits on one line it stays on one line.
     let fits = method("x > 3 ifTrue: [#running] ifFalse: [#stopped]");
-    assert_eq!(next(&fits), current(&fits));
+    assert!(
+        next(&fits).contains("x > 3 ifTrue: [#running] ifFalse: [#stopped]"),
+        "{}",
+        next(&fits)
+    );
 }
 
 #[test]

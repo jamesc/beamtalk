@@ -23,5 +23,4 @@ Object subclass: CascadeOrderPreserved
     b add: (log record: #plainFirst) value: (CascadeOrderPreserved noteViaSelfSend: log); noop
     log
 
-  class noteViaSelfSend: log :: CascadeOrderLog -> Symbol =>
-    log record: #selfSendSecond
+  class noteViaSelfSend: log :: CascadeOrderLog -> Symbol => log record: #selfSendSecond

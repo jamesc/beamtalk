@@ -28,10 +28,7 @@ Actor subclass: Worker
   /// that cross the wire by copy.
   process: job =>
     self.done := self.done + 1
-    JobResult
-      jobId: job id
-      value: job square
-      node: Node current name
+    JobResult jobId: job id value: job square node: Node current name
 
   /// A slow job: gives a caller time to be mid-call when something goes wrong.
   processSlowly: job =>

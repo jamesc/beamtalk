@@ -193,11 +193,10 @@ Value subclass: Adr0131ExcProducerValue
   raiseInDo =>
     t := 0
     [
-      #(1, 2)
-        do: [:x |
-          t := t + x
-          x > 1 ifTrue: [Error signal: "x"]
-        ]
+      #(1, 2) do: [:x |
+        t := t + x
+        x > 1 ifTrue: [Error signal: "x"]
+      ]
     ] on: Error do: [:e | t := t + 100]
     t
 
@@ -208,9 +207,7 @@ Value subclass: Adr0131ExcProducerValue
 
   condInHandler: c =>
     t := 0
-    [
-      Error signal: "x"
-    ] on: Error do: [:e | c ifTrue: [t := t + 1] ifFalse: [t := t + 2]]
+    [Error signal: "x"] on: Error do: [:e | c ifTrue: [t := t + 1] ifFalse: [t := t + 2]]
     t
 
   inLoopBody =>
@@ -220,25 +217,23 @@ Value subclass: Adr0131ExcProducerValue
 
   inLoopOperand =>
     t := 0
-    #(1, 2)
-      do: [:x |
-        t := t + ([
-          t := t + x
-          x
-        ] on: Error do: [:e | 0])
-      ]
+    #(1, 2) do: [:x |
+      t := t + ([
+        t := t + x
+        x
+      ] on: Error do: [:e | 0])
+    ]
     t
 
   inLoopAssign =>
     t := 0
-    #(1, 2)
-      do: [:x |
-        y := [
-          t := t + x
-          x
-        ] on: Error do: [:e | 0]
-        t := t + y
-      ]
+    #(1, 2) do: [:x |
+      y := [
+        t := t + x
+        x
+      ] on: Error do: [:e | 0]
+      t := t + y
+    ]
     t
 
   inToDo =>
@@ -249,11 +244,10 @@ Value subclass: Adr0131ExcProducerValue
   inWhile =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        [t := t + 1] on: Error do: [:e | nil]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      [t := t + 1] on: Error do: [:e | nil]
+    ]
     t
 
   inTimes =>
@@ -263,13 +257,12 @@ Value subclass: Adr0131ExcProducerValue
 
   inCollect =>
     t := 0
-    r := #(1, 2)
-      collect: [:x |
-        [
-          t := t + x
-          x * 2
-        ] on: Error do: [:e | 0]
-      ]
+    r := #(1, 2) collect: [:x |
+      [
+        t := t + x
+        x * 2
+      ] on: Error do: [:e | 0]
+    ]
     #[r, t]
 
   inInject =>
@@ -286,13 +279,12 @@ Value subclass: Adr0131ExcProducerValue
 
   raiseInLoop =>
     t := 0
-    #(1, 2)
-      do: [:x |
-        [
-          t := t + x
-          Error signal: "x"
-        ] on: Error do: [:e | t := t + 10]
-      ]
+    #(1, 2) do: [:x |
+      [
+        t := t + x
+        Error signal: "x"
+      ] on: Error do: [:e | t := t + 10]
+    ]
     t
 
   inArm: c =>
@@ -302,25 +294,23 @@ Value subclass: Adr0131ExcProducerValue
 
   armOperand: c =>
     t := 0
-    c
-      ifTrue: [
-        t := ([
-          t := t + 1
-          5
-        ] on: Error do: [:e | 0]) + t
-      ]
+    c ifTrue: [
+      t := ([
+        t := t + 1
+        5
+      ] on: Error do: [:e | 0]) + t
+    ]
     t
 
   armEnsure: c =>
     t := 0
-    c
-      ifTrue: [
-        r := [
-          t := t + 1
-          3
-        ] ensure: [t := t + 10]
-        t := t + r
-      ]
+    c ifTrue: [
+      r := [
+        t := t + 1
+        3
+      ] ensure: [t := t + 10]
+      t := t + r
+    ]
     t
 
   returnInBody =>
@@ -333,24 +323,22 @@ Value subclass: Adr0131ExcProducerValue
 
   returnInArm: c =>
     t := 0
-    c
-      ifTrue: [
-        ^[
-          t := t + 1
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      ^[
+        t := t + 1
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   returnOperandInArm: c =>
     t := 0
-    c
-      ifTrue: [
-        ^([
-          t := t + 1
-          7
-        ] on: Error do: [:e | 0]) + t
-      ]
+    c ifTrue: [
+      ^([
+        t := t + 1
+        7
+      ] on: Error do: [:e | 0]) + t
+    ]
     t
 
   writeOnlyOnDo =>

@@ -24,14 +24,10 @@ TestCase subclass: SupervisorConfigTest
     self assert: sup restartWindow equals: 60
     self assert: sup count equals: 2
 
-  testAppSupervisorIsSupervisor =>
-    self assert: AppSupervisor isSupervisor equals: true
+  testAppSupervisorIsSupervisor => self assert: AppSupervisor isSupervisor equals: true
 
-  testWorkerPoolIsSupervisor =>
-    self assert: WorkerPool isSupervisor equals: true
+  testWorkerPoolIsSupervisor => self assert: WorkerPool isSupervisor equals: true
 
-  testEventLoggerSupervisionPolicy =>
-    self assert: EventLogger supervisionPolicy equals: #permanent
+  testEventLoggerSupervisionPolicy => self assert: EventLogger supervisionPolicy equals: #permanent
 
-  testTaskWorkerSupervisionPolicy =>
-    self assert: TaskWorker supervisionPolicy equals: #transient
+  testTaskWorkerSupervisionPolicy => self assert: TaskWorker supervisionPolicy equals: #transient

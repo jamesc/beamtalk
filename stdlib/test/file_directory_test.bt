@@ -20,8 +20,7 @@ TestCase subclass: FileDirectoryTest
       (File deleteAll: "target/bt-test-tmp/fdt") unwrap
     ]
 
-  testIsDirectoryOnExistingDirectory =>
-    self assert: (File isDirectory: "target/bt-test-tmp/fdt")
+  testIsDirectoryOnExistingDirectory => self assert: (File isDirectory: "target/bt-test-tmp/fdt")
 
   testIsDirectoryOnFile =>
     self assert: (File writeAll: "target/bt-test-tmp/fdt/isdir_file.txt" contents: "hello") isOk
@@ -40,8 +39,7 @@ TestCase subclass: FileDirectoryTest
 
   testIsFileOnDirectory => self deny: (File isFile: "target/bt-test-tmp/fdt")
 
-  testIsFileOnMissingPath =>
-    self deny: (File isFile: "target/bt-test-tmp/fdt/no_such_file.txt")
+  testIsFileOnMissingPath => self deny: (File isFile: "target/bt-test-tmp/fdt/no_such_file.txt")
 
   testIsFileAbsolutePath =>
     // Absolute paths now work (ADR 0063) — tempDirectory is a directory, not a file
@@ -118,7 +116,8 @@ TestCase subclass: FileDirectoryTest
   testListDirectoryEnotdir =>
     // A path whose parent component is a regular file hits the enotdir branch
     // of file:list_dir (distinct from the filelib:is_regular fast path).
-    self assert: (File writeAll: "target/bt-test-tmp/fdt/not_a_dir_component.txt" contents: "x") isOk
+    self
+      assert: (File writeAll: "target/bt-test-tmp/fdt/not_a_dir_component.txt" contents: "x") isOk
     self assert: (File listDirectory: "target/bt-test-tmp/fdt/not_a_dir_component.txt/sub") isError
 
   testListDirectoryAbsolutePath =>
@@ -182,19 +181,28 @@ TestCase subclass: FileDirectoryTest
 
   testRename =>
     self assert: (File writeAll: "target/bt-test-tmp/fdt/src.txt" contents: "content") isOk
-    self assert: (File rename: "target/bt-test-tmp/fdt/src.txt" to: "target/bt-test-tmp/fdt/dst.txt") isOk
+    self
+      assert: (File
+        rename: "target/bt-test-tmp/fdt/src.txt"
+        to: "target/bt-test-tmp/fdt/dst.txt") isOk
     self deny: (File exists: "target/bt-test-tmp/fdt/src.txt")
     self assert: (File exists: "target/bt-test-tmp/fdt/dst.txt")
     self assert: (File readAll: "target/bt-test-tmp/fdt/dst.txt") unwrap equals: "content"
 
   testRenameDirectory =>
     self assert: (File mkdir: "target/bt-test-tmp/fdt/dir_src") isOk
-    self assert: (File rename: "target/bt-test-tmp/fdt/dir_src" to: "target/bt-test-tmp/fdt/dir_dst") isOk
+    self
+      assert: (File
+        rename: "target/bt-test-tmp/fdt/dir_src"
+        to: "target/bt-test-tmp/fdt/dir_dst") isOk
     self deny: (File isDirectory: "target/bt-test-tmp/fdt/dir_src")
     self assert: (File isDirectory: "target/bt-test-tmp/fdt/dir_dst")
 
   testRenameNonExistentRaisesError =>
-    self assert: (File rename: "target/bt-test-tmp/fdt/no_such_file.txt" to: "target/bt-test-tmp/fdt/dst.txt") isError
+    self
+      assert: (File
+        rename: "target/bt-test-tmp/fdt/no_such_file.txt"
+        to: "target/bt-test-tmp/fdt/dst.txt") isError
 
   testRenameAbsolutePaths =>
     // Absolute paths now accepted (ADR 0063) — rename to/from temp dir
@@ -209,9 +217,7 @@ TestCase subclass: FileDirectoryTest
 
   testRenameTypeErrorRaisesError =>
     @expect type
-    self should: [
-      File rename: 42 to: "target/bt-test-tmp/fdt/dst.txt"
-    ] raise: #type_error
+    self should: [File rename: 42 to: "target/bt-test-tmp/fdt/dst.txt"] raise: #type_error
 
   testAbsolutePath =>
     result := File absolutePath: "target/bt-test-tmp/fdt"
@@ -222,9 +228,9 @@ TestCase subclass: FileDirectoryTest
     result := File absolutePath: "target/bt-test-tmp/fdt"
     self assert: result isOk
     // Absolute path must contain the OS path separator
-    System osFamily == "unix" ifTrue: [
-      self assert: (result unwrap includesSubstring: "/")
-    ] ifFalse: [self assert: (result unwrap includesSubstring: ":")]
+    System osFamily == "unix"
+      ifTrue: [self assert: (result unwrap includesSubstring: "/")]
+      ifFalse: [self assert: (result unwrap includesSubstring: ":")]
 
   testAbsolutePathOnAbsoluteInput =>
     // absolutePath: on an already-absolute path returns it unchanged (ADR 0063)
@@ -248,9 +254,9 @@ TestCase subclass: FileDirectoryTest
   testCwdIsAbsolute =>
     // Cross-platform: Unix starts with '/', Windows cwd from Erlang has ':' (e.g. c:/Users)
     cwd := File cwd
-    isAbsolute := System osFamily == "unix" ifTrue: [
-      cwd includesSubstring: "/"
-    ] ifFalse: [cwd includesSubstring: ":"]
+    isAbsolute := System osFamily == "unix"
+      ifTrue: [cwd includesSubstring: "/"]
+      ifFalse: [cwd includesSubstring: ":"]
     self assert: isAbsolute
 
   testTempDirectory =>

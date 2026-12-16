@@ -43,7 +43,14 @@ TestCase subclass: ConstantClassMethodTest
 
   // The constant-value key of `cls`'s class-side `fun` answering `value`.
   keyOf: cls value: value fun: fun :: Symbol =>
-    Erlang erlang list_to_tuple: #(#constant_value, value, (Erlang beamtalk_class_object module: cls), fun, (Erlang beamtalk_class_registry class_object_tag: cls name))
+    Erlang erlang
+      list_to_tuple: #(
+        #constant_value,
+        value,
+        (Erlang beamtalk_class_object module: cls),
+        fun,
+        (Erlang beamtalk_class_registry class_object_tag: cls name)
+      )
 
   testConstantSendsAnswerTheirLiteral =>
     self assert: Bt4363ConstKey answer equals: 42
@@ -57,11 +64,10 @@ TestCase subclass: ConstantClassMethodTest
   // installed, holding the class's reference.
   testWarmedSendInstallsItsKey =>
     self assert: Bt4363ConstKey answer equals: 42
-    key := self
-      keyOf: Bt4363ConstKey
-      value: 42
-      fun: #class_answer
-    self assert: (Erlang beamtalk_class_shadow_flags static_call_key_value: key) equals: Bt4363ConstKey
+    key := self keyOf: Bt4363ConstKey value: 42 fun: #class_answer
+    self
+      assert: (Erlang beamtalk_class_shadow_flags static_call_key_value: key)
+      equals: Bt4363ConstKey
 
   // A keyword constant still evaluates its argument, exactly once.
   testKeywordConstantEvaluatesItsArgument =>
@@ -75,10 +81,7 @@ TestCase subclass: ConstantClassMethodTest
   // gives `literal` back.
   assertRuntimeFunWinsOver: send on: cls literal: literal =>
     self assert: send value equals: literal
-    RuntimeFunShadow
-      install: cls name
-      selector: #answer
-      fun: [:classSelf | #fromRuntimeFun]
+    RuntimeFunShadow install: cls name selector: #answer fun: [:classSelf | #fromRuntimeFun]
     [
       self assert: send value equals: #fromRuntimeFun
       self assert: (self lookUp: cls name) answer equals: #fromRuntimeFun
@@ -89,10 +92,7 @@ TestCase subclass: ConstantClassMethodTest
   // A runtime class-method fun (`RuntimeFunShadow`) installed after warm-up
   // wins, and its removal gives the literal back.
   testRuntimeClassMethodAfterWarmUpWins =>
-    self
-      assertRuntimeFunWinsOver: [Bt4363ConstFun answer]
-      on: Bt4363ConstFun
-      literal: 1
+    self assertRuntimeFunWinsOver: [Bt4363ConstFun answer] on: Bt4363ConstFun literal: 1
 
   testRuntimeClassMethodAfterWarmUpWinsOverAString =>
     self
@@ -131,16 +131,14 @@ TestCase subclass: ConstantClassMethodTest
   testWarmedStringAndSymbolSendsInstallTheirKeys =>
     self assert: Bt4504ConstKinds text equals: "hi"
     self assert: Bt4504ConstKinds symbolic equals: #one
-    textKey := self
-      keyOf: Bt4504ConstKinds
-      value: "hi"
-      fun: #class_text
-    symbolKey := self
-      keyOf: Bt4504ConstKinds
-      value: #one
-      fun: #class_symbolic
-    self assert: (Erlang beamtalk_class_shadow_flags static_call_key_value: textKey) equals: Bt4504ConstKinds
-    self assert: (Erlang beamtalk_class_shadow_flags static_call_key_value: symbolKey) equals: Bt4504ConstKinds
+    textKey := self keyOf: Bt4504ConstKinds value: "hi" fun: #class_text
+    symbolKey := self keyOf: Bt4504ConstKinds value: #one fun: #class_symbolic
+    self
+      assert: (Erlang beamtalk_class_shadow_flags static_call_key_value: textKey)
+      equals: Bt4504ConstKinds
+    self
+      assert: (Erlang beamtalk_class_shadow_flags static_call_key_value: symbolKey)
+      equals: Bt4504ConstKinds
 
   // Conformance: for every loaded class, each unary class-side selector its
   // published row certifies (`constant_class_methods`, what the hit arm
@@ -159,10 +157,7 @@ TestCase subclass: ConstantClassMethodTest
         (constants keys reject: [:sel | sel asString includesSubstring: ":"])
           inject: count
           into: [:n :sel |
-            (self
-              folds: sel
-              of: cls
-              value: (constants at: sel))
+            (self folds: sel of: cls value: (constants at: sel))
               ifTrue: [
                 self assert: (cls perform: sel) =:= (constants at: sel)
                 n + 1
@@ -176,11 +171,6 @@ TestCase subclass: ConstantClassMethodTest
     // test shadows, folds and so was checked above.
     kinds := Erlang beamtalk_class_metadata lookup_constant_class_methods: #Bt4504ConstKinds
     self assert: kinds size equals: 7
-    kinds keys
-      do: [:sel |
-        self
-          assert: (self
-            folds: sel
-            of: Bt4504ConstKinds
-            value: (kinds at: sel))
-      ]
+    kinds keys do: [:sel |
+      self assert: (self folds: sel of: Bt4504ConstKinds value: (kinds at: sel))
+    ]

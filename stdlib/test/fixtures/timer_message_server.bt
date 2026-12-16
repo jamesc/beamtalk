@@ -19,21 +19,11 @@ Server subclass: TimerMessageServer
     ]
 
   // Self-rescheduling one-shot timer (the PeriodicWorker pattern).
-  startPeriodic =>
-    self.timer := Timer
-      send: #periodic
-      to: self
-      after: 10
+  startPeriodic => self.timer := Timer send: #periodic to: self after: 10
 
   periodic =>
     self.ticks := self.ticks + 1
-    self.ticks < 3
-      ifTrue: [
-        self.timer := Timer
-          send: #periodic
-          to: self
-          after: 10
-      ]
+    self.ticks < 3 ifTrue: [self.timer := Timer send: #periodic to: self after: 10]
 
   ticks => self.ticks
 

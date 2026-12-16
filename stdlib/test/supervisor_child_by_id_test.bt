@@ -17,9 +17,7 @@ TestCase subclass: SupervisorChildByIdTest
     self assert: (infos collect: [:c | c id]) equals: #(#a1, #a2, #a3, #t1)
     self assert: (infos allSatisfy: [:c | c status == #running]) equals: true
     self assert: (infos allSatisfy: [:c | c isRunning]) equals: true
-    self assert: (infos allSatisfy: [:c |
-      c childClass == Bt3966Worker
-    ]) equals: true
+    self assert: (infos allSatisfy: [:c | c childClass == Bt3966Worker]) equals: true
     self assert: (infos allSatisfy: [:c | c type == #worker]) equals: true
     self assert: (infos anySatisfy: [:c | c isSupervisor]) equals: false
     sup stop
@@ -29,9 +27,7 @@ TestCase subclass: SupervisorChildByIdTest
     (sup terminateChild: #a2) unwrap
     infos := sup whichChildren
     self assert: (infos collect: [:c | c id]) equals: #(#a1, #a2, #a3, #t1)
-    self assert: (infos collect: [:c |
-      c status
-    ]) equals: #(#running, #stopped, #running, #running)
+    self assert: (infos collect: [:c | c status]) equals: #(#running, #stopped, #running, #running)
     a2 := infos detect: [:c | c id == #a2]
     self assert: a2 child equals: nil
     self assert: a2 isRunning equals: false
@@ -124,9 +120,7 @@ TestCase subclass: SupervisorChildByIdTest
     (sup terminateChild: #t1) unwrap
     self assert: (sup restartChild: #t1) error kind equals: #child_not_found
     self assert: (sup terminateChild: #t1) isOk equals: true
-    self assert: (sup whichChildren collect: [:c |
-      c id
-    ]) equals: #(#a1, #a2, #a3)
+    self assert: (sup whichChildren collect: [:c | c id]) equals: #(#a1, #a2, #a3)
     sup stop
 
   // === deleteChild: ===
@@ -134,9 +128,7 @@ TestCase subclass: SupervisorChildByIdTest
     sup := Bt3966PoolSup spawn
     (sup terminateChild: #a3) unwrap
     self assert: (sup deleteChild: #a3) isOk equals: true
-    self assert: (sup whichChildren collect: [:c |
-      c id
-    ]) equals: #(#a1, #a2, #t1)
+    self assert: (sup whichChildren collect: [:c | c id]) equals: #(#a1, #a2, #t1)
     self assert: (sup deleteChild: #a3) error kind equals: #child_not_found
     sup stop
 
@@ -168,9 +160,7 @@ TestCase subclass: SupervisorChildByIdTest
   testTerminateTerminatesSingleChildDeclaredWithId =>
     sup := Bt3966NestSup spawn
     self assert: (sup terminate: Bt3966Worker) isOk equals: true
-    self assert: ((sup whichChildren detect: [:c |
-      c id == #solo
-    ]) status) equals: #stopped
+    self assert: ((sup whichChildren detect: [:c | c id == #solo]) status) equals: #stopped
     self assert: sup count equals: 1
     sup stop
 

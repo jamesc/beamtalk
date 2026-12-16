@@ -381,10 +381,9 @@ TestCase subclass: TypePatternMatchTest
     invalid := Erlang erlang list_to_binary: #(99, 233)
     valid := Erlang erlang list_to_binary: #(116, 101)
     values := #("te", "", invalid, valid, Binary fromBytes: #(), #te, 42, nil)
-    values
-      do: [:each |
-        self assert: ((self classifyText: each) =:= #string) equals: (each isKindOf: String)
-      ]
+    values do: [:each |
+      self assert: ((self classifyText: each) =:= #string) equals: (each isKindOf: String)
+    ]
 
   // BT-4228: `b :: Binary` is subclass-aware — it matches a bare binary
   // (valid UTF-8 or not) or a String, agreeing with `isKindOf: Binary`.
@@ -441,7 +440,8 @@ TestCase subclass: TypePatternMatchTest
     invalid := Erlang erlang list_to_binary: #(99, 233)
     valid := Erlang erlang list_to_binary: #(116, 101)
     values := #("te", "", invalid, valid, Binary fromBytes: #(), #te, 42, 1.5, nil, true, #(1, 2))
-    values
-      do: [:each |
-        self assert: ((self classifyBytesBinaryFirst: each) =:= #binary) equals: (each isKindOf: Binary)
-      ]
+    values do: [:each |
+      self
+        assert: ((self classifyBytesBinaryFirst: each) =:= #binary)
+        equals: (each isKindOf: Binary)
+    ]

@@ -45,12 +45,11 @@ Object subclass: Tier2ValueCallLiftClass
   class whileAssigned =>
     acc := 0
     i := 0
-    [i < 3]
-      whileTrue: [
-        i := i + 1
-        acc := [
-          acc := acc + i
-          acc
-        ] value
-      ]
+    [i < 3] whileTrue: [
+      i := i + 1
+      acc := [
+        acc := acc + i
+        acc
+      ] value
+    ]
     acc

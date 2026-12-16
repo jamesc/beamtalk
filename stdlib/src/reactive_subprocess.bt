@@ -61,11 +61,10 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
   /// ```beamtalk
   /// proc := (ReactiveSubprocess open: "echo" args: #("hello") notify: delegate) unwrap
   /// ```
-  class open: command :: String args: args :: List(String) notify: notify :: Actor -> Result(ReactiveSubprocess, Error) =>
-    (Erlang beamtalk_reactive_subprocess)
-      open: command
-      args: args
-      notify: notify
+  class open: command :: String
+    args: args :: List(String)
+    notify: notify :: Actor -> Result(ReactiveSubprocess, Error) =>
+    (Erlang beamtalk_reactive_subprocess) open: command args: args notify: notify
 
   /// Open a subprocess with environment and working directory, delivering lines to `notify`.
   ///
@@ -76,13 +75,12 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
   ///   env: #{#"CI" => #"true"} dir: "/tmp"
   ///   notify: delegate) unwrap
   /// ```
-  class open: command :: String args: args :: List(String) env: env :: Dictionary dir: dir :: String notify: notify :: Actor -> Result(ReactiveSubprocess, Error) =>
-    (Erlang beamtalk_reactive_subprocess)
-      open: command
-      args: args
-      env: env
-      dir: dir
-      notify: notify
+  class open: command :: String
+    args: args :: List(String)
+    env: env :: Dictionary
+    dir: dir :: String
+    notify: notify :: Actor -> Result(ReactiveSubprocess, Error) =>
+    (Erlang beamtalk_reactive_subprocess) open: command args: args env: env dir: dir notify: notify
 
   // === Instance Protocol ===
 

@@ -33,31 +33,23 @@ TestCase subclass: NonTypedTypedNoDefaultTest
   // supply/default/widen/`late` are the only accepted fixes for real code).
   testUninitializedFieldRaisesErrorWithoutTypedKeyword =>
     @expect all
-    self should: [
-      NonTypedUninitializedStateActor spawn
-    ] raise: #instantiation_error
+    self should: [NonTypedUninitializedStateActor spawn] raise: #instantiation_error
 
   testUninitializedErrorContainsClassName =>
     @expect all
-    result := [
-      NonTypedUninitializedStateActor spawn
-    ] on: Exception do: [:e | e message]
+    result := [NonTypedUninitializedStateActor spawn] on: Exception do: [:e | e message]
     self assert: (result includesSubstring: "NonTypedUninitializedStateActor")
 
   testUninitializedErrorHintContainsFieldName =>
     @expect all
-    result := [
-      NonTypedUninitializedStateActor spawn
-    ] on: Exception do: [:e | e hint]
+    result := [NonTypedUninitializedStateActor spawn] on: Exception do: [:e | e hint]
     (result includesSubstring: "count") ifFalse: [
       self fail: "expected hint to include 'count', got hint: {result}"
     ]
 
   testUninitializedErrorHintContainsTypeName =>
     @expect all
-    result := [
-      NonTypedUninitializedStateActor spawn
-    ] on: Exception do: [:e | e hint]
+    result := [NonTypedUninitializedStateActor spawn] on: Exception do: [:e | e hint]
     (result includesSubstring: "Integer") ifFalse: [
       self fail: "expected hint to include 'Integer', got hint: {result}"
     ]

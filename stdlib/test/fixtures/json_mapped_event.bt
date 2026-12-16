@@ -12,7 +12,5 @@ Value subclass: JsonMappedEvent
 
   class jsonMapping -> JsonMapping =>
     JsonMapping new
-      |> mapField: #eventType
-         to: "event_type"
-         using: [:v | v asString]
+      |> mapField: #eventType to: "event_type" using: [:v | v asString]
       |> mapField: #seq

@@ -60,27 +60,24 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
     r * 10000 + (self.n * 100)
 
   twiceSUPStmt =>
-    self
-      twice: [
-        super bump
-        self.n
-      ]
+    self twice: [
+      super bump
+      self.n
+    ]
     (self.n * 100)
 
   doListSUPStmt =>
-    #(1, 2, 3)
-      do: [:e |
-        super bump
-        self.n
-      ]
+    #(1, 2, 3) do: [:e |
+      super bump
+      self.n
+    ]
     (self.n * 100)
 
   timesRepeatSUPStmt =>
-    3
-      timesRepeat: [
-        super bump
-        self.n
-      ]
+    3 timesRepeat: [
+      super bump
+      self.n
+    ]
     (self.n * 100)
 
   toDoSUPStmt =>
@@ -94,37 +91,33 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
 
   whileLoopSUPStmt =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        super bump
-        self.n
-        i := i + 1
-      ]
+    [i < 3] whileTrue: [
+      super bump
+      self.n
+      i := i + 1
+    ]
     (self.n * 100)
 
   collectSUPStmt =>
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:e |
-        super bump
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      super bump
+      self.n
+    ]
     (self.n * 100)
 
   collectSUPAssign =>
-    r := #(1, 2, 3)
-      collect: [:e |
-        super bump
-        self.n
-      ]
+    r := #(1, 2, 3) collect: [:e |
+      super bump
+      self.n
+    ]
     (r inject: 0 into: [:s :x | s + x]) * 10000 + (self.n * 100)
 
   collectSUPReturn =>
-    #(1, 2, 3)
-      collect: [:e |
-        super bump
-        self.n
-      ]
+    #(1, 2, 3) collect: [:e |
+      super bump
+      self.n
+    ]
 
   injectSUPStmt =>
     #(1, 2, 3)
@@ -282,52 +275,45 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
     r * 10000 + (self.n * 100)
 
   nestedSUPStmt =>
-    #(1, 2)
-      do: [:e |
-        #(1, 2)
-          do: [:g |
-            super bump
-            self.n
-          ]
+    #(1, 2) do: [:e |
+      #(1, 2) do: [:g |
+        super bump
+        self.n
       ]
+    ]
     (self.n * 100)
 
   inCondSUPStmt =>
-    self.n >= 0
-      ifTrue: [
-        #(1, 2)
-          do: [:e |
-            super bump
-            self.n
-          ]
+    self.n >= 0 ifTrue: [
+      #(1, 2) do: [:e |
+        super bump
+        self.n
       ]
+    ]
     (self.n * 100)
 
   onDoInDoSUPStmt =>
-    #(1, 2)
-      do: [:e |
-        [
-          super bump
-          self.n
-        ] on: Error do: [:x | nil]
-      ]
+    #(1, 2) do: [:e |
+      [
+        super bump
+        self.n
+      ] on: Error do: [:x | nil]
+    ]
     (self.n * 100)
 
   passDoSUPStmt =>
-    self
-      runAll: [:e |
-        super bump
-        self.n
-      ]
+    self runAll: [:e |
+      super bump
+      self.n
+    ]
     (self.n * 100)
 
   nlrDoSUPEarly =>
-    #(1, 2, 3)
-      do: [:e |
-        super bump
-        self.n
-        e == 2 ifTrue: [^self.n]
-      ]
+    #(1, 2, 3) do: [:e |
+      super bump
+      self.n
+      e == 2 ifTrue: [^self.n]
+    ]
     0
 
   nlrOnDoSUPEarly =>
@@ -348,13 +334,12 @@ ClosureMatrixSubject subclass: ClosureMatrixSub
 
   nlrWhileSUPEarly =>
     i := 0
-    [i < 3]
-      whileTrue: [
-        super bump
-        self.n
-        i := i + 1
-        i == 2 ifTrue: [^self.n]
-      ]
+    [i < 3] whileTrue: [
+      super bump
+      self.n
+      i := i + 1
+      i == 2 ifTrue: [^self.n]
+    ]
     0
 
   onDoRaiseSUPStmt =>

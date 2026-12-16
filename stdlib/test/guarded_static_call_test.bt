@@ -25,13 +25,10 @@ TestCase subclass: GuardedStaticCallTest
   // callers compiled before the patch, and removing it restores them.
   testRuntimeFunPatchReachesStaticCallers =>
     self assert: GscPatched patchMe equals: #compiled
-    RuntimeFunShadow
-      install: #GscPatched
-      selector: #patchMe
-      fun: [:classSelf | #fromRuntimeFun]
-    [
-      self assert: GscPatched patchMe equals: #fromRuntimeFun
-    ] ensure: [GscPatched class removeSelector: #patchMe]
+    RuntimeFunShadow install: #GscPatched selector: #patchMe fun: [:classSelf | #fromRuntimeFun]
+    [self assert: GscPatched patchMe equals: #fromRuntimeFun] ensure: [
+      GscPatched class removeSelector: #patchMe
+    ]
     self assert: GscPatched patchMe equals: #compiled
 
   // The guarded direct call stays a tail call: a million-deep recursion
@@ -60,10 +57,7 @@ TestCase subclass: GuardedStaticCallTest
     self deny: warmed isNil
     key := Erlang erlang list_to_tuple: #(#class_ref, #'GscClassSelf class')
     self assert: (Erlang maps is_key: key with: warmed) equals: true
-    planted := Erlang maps
-      put: key
-      with: #planted
-      with: warmed
+    planted := Erlang maps put: key with: #planted with: warmed
     viaKey := [
       Erlang persistent_term put: mapKey with: planted
       GscClassSelf
@@ -90,10 +84,7 @@ TestCase subclass: GuardedStaticCallTest
   // removal (BT-4438) gives the compiled method back.
   testRuntimeClassMethodAfterWarmUpWins =>
     self assert: GscWarmPatched answer equals: #compiled
-    RuntimeFunShadow
-      install: #GscWarmPatched
-      selector: #answer
-      fun: [:classSelf | #fromRuntimeFun]
+    RuntimeFunShadow install: #GscWarmPatched selector: #answer fun: [:classSelf | #fromRuntimeFun]
     [
       self assert: GscWarmPatched answer equals: #fromRuntimeFun
       self assert: (self lookUp: #GscWarmPatched) answer equals: #fromRuntimeFun
@@ -111,10 +102,7 @@ TestCase subclass: GuardedStaticCallTest
     stale := self lookUp: #GscRestart
     self assert: (Erlang beamtalk_class_object pid: GscRestart me) equals: oldPid
     Erlang erlang exit: oldPid with: #kill
-    newPid := self
-      pidOf: #GscRestart
-      other: oldPid
-      tries: 500
+    newPid := self pidOf: #GscRestart other: oldPid tries: 500
     self deny: newPid =:= oldPid
     self assert: (Erlang beamtalk_class_object pid: GscRestart me) equals: newPid
     self assert: (Erlang beamtalk_class_object pid: (self lookUp: #GscRestart) me) equals: newPid
@@ -128,7 +116,4 @@ TestCase subclass: GuardedStaticCallTest
     ((Erlang erlang is_pid: pid) and: [pid =/= oldPid]) ifTrue: [^pid]
     tries =:= 0 ifTrue: [^pid]
     Erlang timer sleep: 10
-    self
-      pidOf: name
-      other: oldPid
-      tries: tries - 1
+    self pidOf: name other: oldPid tries: tries - 1

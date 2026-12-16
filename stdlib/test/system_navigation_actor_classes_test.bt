@@ -22,8 +22,7 @@ TestCase subclass: SystemNavigationActorClassesTest
     self assert: nav actorClasses equals: SystemNavigation actorClasses
 
   // Actor itself is included — the abstract root (callers can filter it out).
-  testIncludesActorRoot =>
-    self assert: ((SystemNavigation actorClasses) includes: Actor)
+  testIncludesActorRoot => self assert: ((SystemNavigation actorClasses) includes: Actor)
 
   // Known stdlib actor subclasses are included (ClassBuilder is `Actor
   // subclass: ClassBuilder`).

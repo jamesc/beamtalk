@@ -29,10 +29,7 @@ TestCase subclass: ActorGlobalScopeTest
 
   testSpawnWithAsScopeLocalMatchesUnscoped =>
     name := #bt3603_spawnwithas_local
-    result := NamedCounter
-      spawnWith: #{#value => 10}
-      as: name
-      scope: #local
+    result := NamedCounter spawnWith: #{#value => 10} as: name scope: #local
     self assert: result isOk
     actor := result unwrap
     self assert: actor getValue equals: 10
@@ -63,10 +60,7 @@ TestCase subclass: ActorGlobalScopeTest
 
   testSpawnWithAsScopeGlobalSuccess =>
     name := #bt3603_spawnwithas_global
-    result := NamedCounter
-      spawnWith: #{#value => 10}
-      as: name
-      scope: #global
+    result := NamedCounter spawnWith: #{#value => 10} as: name scope: #global
     self assert: result isOk
     actor := result unwrap
     self assert: actor getValue equals: 10
@@ -134,10 +128,7 @@ TestCase subclass: ActorGlobalScopeTest
     self assert: result error kind equals: #type_error
 
   testSpawnWithAsInvalidScopeRaisesTypeError =>
-    result := NamedCounter
-      spawnWith: #{}
-      as: #bt3603_bad_scope2
-      scope: #banana
+    result := NamedCounter spawnWith: #{} as: #bt3603_bad_scope2 scope: #banana
     self assert: result isError
     self assert: result error kind equals: #type_error
 

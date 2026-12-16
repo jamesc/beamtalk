@@ -26,24 +26,20 @@ TestCase subclass: PersistentTermTest
     PersistentTerm erase: "ptTestКлюч"
 
   testBuildsOnce =>
-    self assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: [
-      (1 to: 5) collect: [:n | n * n]
-    ]) equals: #(1, 4, 9, 16, 25)
-    self assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: [
-      #(0)
-    ]) equals: #(1, 4, 9, 16, 25)
+    self
+      assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: [(1 to: 5) collect: [:n | n * n]])
+      equals: #(1, 4, 9, 16, 25)
+    self assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: [#(0)]) equals: #(1, 4, 9, 16, 25)
 
   testBlockNotRunOnHit =>
     PersistentTerm at: #ptTestHit ifAbsentPut: [1]
-    self assert: (PersistentTerm at: #ptTestHit ifAbsentPut: [
-      Error signal: "not run"
-    ]) equals: 1
+    self assert: (PersistentTerm at: #ptTestHit ifAbsentPut: [Error signal: "not run"]) equals: 1
 
   testRaisingBlockStoresNothingAndIsRetried =>
     self
-      assert: ([
-        PersistentTerm at: #ptTestRaise ifAbsentPut: [Error signal: "boom"]
-      ] on: Error do: [:e | #failed])
+      assert: ([PersistentTerm at: #ptTestRaise ifAbsentPut: [Error signal: "boom"]]
+        on: Error
+        do: [:e | #failed])
       equals: #failed
     self deny: (PersistentTerm includesKey: #ptTestRaise)
     self assert: (PersistentTerm at: #ptTestRaise ifAbsentPut: [7]) equals: 7
@@ -62,9 +58,7 @@ TestCase subclass: PersistentTermTest
   testStoredNilCountsAsPresent =>
     self assert: (PersistentTerm at: #ptTestNil ifAbsentPut: [nil]) equals: nil
     self assert: (PersistentTerm includesKey: #ptTestNil)
-    self assert: (PersistentTerm at: #ptTestNil ifAbsentPut: [
-      Error signal: "not run"
-    ]) equals: nil
+    self assert: (PersistentTerm at: #ptTestNil ifAbsentPut: [Error signal: "not run"]) equals: nil
     self assert: (PersistentTerm at: #ptTestNil ifAbsent: [9]) equals: nil
 
   testAtIfAbsentStoresNothing =>
@@ -77,41 +71,33 @@ TestCase subclass: PersistentTermTest
   // the stored value (or answered its own) would show up as a mismatch.
   // The deterministic interleaving is in beamtalk_persistent_term_tests.erl.
   testProcessesMissingTogetherAgree =>
-    blocks := ((1 to: 8) asList) collect: [:i |
-      [PersistentTerm at: #ptTestRace ifAbsentPut: [i]]
-    ]
+    blocks := ((1 to: 8) asList) collect: [:i | [PersistentTerm at: #ptTestRace ifAbsentPut: [i]]]
     results := (Parallel all: blocks) collect: [:r | r unwrap]
     stored := PersistentTerm at: #ptTestRace ifAbsent: [nil]
     self assert: results size equals: 8
     self assert: (results allSatisfy: [:v | v =:= stored])
-    self assert: (PersistentTerm at: #ptTestRace ifAbsentPut: [
-      #other
-    ]) equals: stored
+    self assert: (PersistentTerm at: #ptTestRace ifAbsentPut: [#other]) equals: stored
 
   testRefusalWorksForUnicodeKey =>
-    self should: [
-      PersistentTerm at: "ptTestКлюч" ifAbsentPut: [Erlang erlang self]
-    ] raise: #type_error
+    self
+      should: [PersistentTerm at: "ptTestКлюч" ifAbsentPut: [Erlang erlang self]]
+      raise: #type_error
     self deny: (PersistentTerm includesKey: "ptTestКлюч")
 
   testRefusesPid =>
-    self should: [
-      PersistentTerm at: #ptTestPid ifAbsentPut: [Erlang erlang self]
-    ] raise: #type_error
+    self
+      should: [PersistentTerm at: #ptTestPid ifAbsentPut: [Erlang erlang self]]
+      raise: #type_error
     self deny: (PersistentTerm includesKey: #ptTestPid)
 
   testRefusesActor =>
     actor := PersistentTermProbeActor spawn
-    self should: [
-      PersistentTerm at: #ptTestActor ifAbsentPut: [actor]
-    ] raise: #type_error
+    self should: [PersistentTerm at: #ptTestActor ifAbsentPut: [actor]] raise: #type_error
     self deny: (PersistentTerm includesKey: #ptTestActor)
     actor stop
 
   testRefusesClass =>
-    self should: [
-      PersistentTerm at: #ptTestClass ifAbsentPut: [Integer]
-    ] raise: #type_error
+    self should: [PersistentTerm at: #ptTestClass ifAbsentPut: [Integer]] raise: #type_error
     self deny: (PersistentTerm includesKey: #ptTestClass)
 
   testTypedCallerAnswersBlockType =>

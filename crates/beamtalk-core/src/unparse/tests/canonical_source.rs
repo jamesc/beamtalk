@@ -300,10 +300,12 @@ Object subclass: Piper
 
   brokenKeywords: x =>
     x
-      |> at: 1
-         put: 2
-         ifAbsent: [0]
+      |> at: aVeryLongIndexExpressionHere
+         put: anotherVeryLongValueExpression
+         ifAbsent: [aDefaultValueThatIsLongEnough]
       |> size
+
+  fittingKeywords: x => x |> at: 1 put: 2 ifAbsent: [0] |> size
 
   commented: x =>
     x foo  // after foo
@@ -319,12 +321,11 @@ Object subclass: Piper
   inBlock: xs => xs collect: [:e | e foo |> bar: 1]
 
   inBlockBroken: xs =>
-    xs
-      do: [:e |
-        e foo  // why
-          |> bar
-        e baz
-      ]
+    xs do: [:e |
+      e foo  // why
+        |> bar
+      e baz
+    ]
 
   blockStage: xs =>
     xs

@@ -20,77 +20,56 @@ TestCase subclass: Bt3981EvalblockTest
   testActorMethodAssignedSend =>
     self assert: (Bt3981EvalblockActor spawn methodAssignedSend) equals: 3
 
-  testActorMethodLastSimple =>
-    self assert: (Bt3981EvalblockActor spawn methodLastSimple) equals: 3
+  testActorMethodLastSimple => self assert: (Bt3981EvalblockActor spawn methodLastSimple) equals: 3
 
-  testActorMethodLastLoop =>
-    self assert: (Bt3981EvalblockActor spawn methodLastLoop) equals: 3
+  testActorMethodLastLoop => self assert: (Bt3981EvalblockActor spawn methodLastLoop) equals: 3
 
-  testActorMethodLastSeq =>
-    self assert: (Bt3981EvalblockActor spawn methodLastSeq) equals: 3
+  testActorMethodLastSeq => self assert: (Bt3981EvalblockActor spawn methodLastSeq) equals: 3
 
-  testActorMethodLastSend =>
-    self assert: (Bt3981EvalblockActor spawn methodLastSend) equals: 3
+  testActorMethodLastSend => self assert: (Bt3981EvalblockActor spawn methodLastSend) equals: 3
 
   testActorMethodNestedSimple =>
     self assert: (Bt3981EvalblockActor spawn methodNestedSimple) equals: 3
 
-  testActorMethodNestedLoop =>
-    self assert: (Bt3981EvalblockActor spawn methodNestedLoop) equals: 3
+  testActorMethodNestedLoop => self assert: (Bt3981EvalblockActor spawn methodNestedLoop) equals: 3
 
-  testActorMethodNestedSeq =>
-    self assert: (Bt3981EvalblockActor spawn methodNestedSeq) equals: 3
+  testActorMethodNestedSeq => self assert: (Bt3981EvalblockActor spawn methodNestedSeq) equals: 3
 
-  testActorMethodNestedSend =>
-    self assert: (Bt3981EvalblockActor spawn methodNestedSend) equals: 3
+  testActorMethodNestedSend => self assert: (Bt3981EvalblockActor spawn methodNestedSend) equals: 3
 
   testActorMethodReturnSimple =>
     self assert: (Bt3981EvalblockActor spawn methodReturnSimple) equals: 3
 
-  testActorMethodReturnLoop =>
-    self assert: (Bt3981EvalblockActor spawn methodReturnLoop) equals: 3
+  testActorMethodReturnLoop => self assert: (Bt3981EvalblockActor spawn methodReturnLoop) equals: 3
 
-  testActorMethodReturnSeq =>
-    self assert: (Bt3981EvalblockActor spawn methodReturnSeq) equals: 3
+  testActorMethodReturnSeq => self assert: (Bt3981EvalblockActor spawn methodReturnSeq) equals: 3
 
-  testActorMethodReturnSend =>
-    self assert: (Bt3981EvalblockActor spawn methodReturnSend) equals: 3
+  testActorMethodReturnSend => self assert: (Bt3981EvalblockActor spawn methodReturnSend) equals: 3
 
   testActorArmAssignedSimple =>
     self assert: (Bt3981EvalblockActor spawn armAssignedSimple) equals: 3
 
-  testActorArmAssignedLoop =>
-    self assert: (Bt3981EvalblockActor spawn armAssignedLoop) equals: 3
+  testActorArmAssignedLoop => self assert: (Bt3981EvalblockActor spawn armAssignedLoop) equals: 3
 
-  testActorArmAssignedSeq =>
-    self assert: (Bt3981EvalblockActor spawn armAssignedSeq) equals: 3
+  testActorArmAssignedSeq => self assert: (Bt3981EvalblockActor spawn armAssignedSeq) equals: 3
 
-  testActorArmAssignedSend =>
-    self assert: (Bt3981EvalblockActor spawn armAssignedSend) equals: 3
+  testActorArmAssignedSend => self assert: (Bt3981EvalblockActor spawn armAssignedSend) equals: 3
 
-  testActorArmLastSimple =>
-    self assert: (Bt3981EvalblockActor spawn armLastSimple) equals: 3
+  testActorArmLastSimple => self assert: (Bt3981EvalblockActor spawn armLastSimple) equals: 3
 
-  testActorArmLastLoop =>
-    self assert: (Bt3981EvalblockActor spawn armLastLoop) equals: 3
+  testActorArmLastLoop => self assert: (Bt3981EvalblockActor spawn armLastLoop) equals: 3
 
-  testActorArmLastSeq =>
-    self assert: (Bt3981EvalblockActor spawn armLastSeq) equals: 3
+  testActorArmLastSeq => self assert: (Bt3981EvalblockActor spawn armLastSeq) equals: 3
 
-  testActorArmLastSend =>
-    self assert: (Bt3981EvalblockActor spawn armLastSend) equals: 3
+  testActorArmLastSend => self assert: (Bt3981EvalblockActor spawn armLastSend) equals: 3
 
-  testActorArmNestedSimple =>
-    self assert: (Bt3981EvalblockActor spawn armNestedSimple) equals: 3
+  testActorArmNestedSimple => self assert: (Bt3981EvalblockActor spawn armNestedSimple) equals: 3
 
-  testActorArmNestedLoop =>
-    self assert: (Bt3981EvalblockActor spawn armNestedLoop) equals: 3
+  testActorArmNestedLoop => self assert: (Bt3981EvalblockActor spawn armNestedLoop) equals: 3
 
-  testActorArmNestedSeq =>
-    self assert: (Bt3981EvalblockActor spawn armNestedSeq) equals: 3
+  testActorArmNestedSeq => self assert: (Bt3981EvalblockActor spawn armNestedSeq) equals: 3
 
-  testActorArmNestedSend =>
-    self assert: (Bt3981EvalblockActor spawn armNestedSend) equals: 3
+  testActorArmNestedSend => self assert: (Bt3981EvalblockActor spawn armNestedSend) equals: 3
 
   testActorCollectAssignedSimple =>
     self assert: (Bt3981EvalblockActor spawn collectAssignedSimple) equals: #(3)
@@ -107,14 +86,11 @@ TestCase subclass: Bt3981EvalblockTest
   testActorCollectLastSimple =>
     self assert: (Bt3981EvalblockActor spawn collectLastSimple) equals: #(3)
 
-  testActorCollectLastLoop =>
-    self assert: (Bt3981EvalblockActor spawn collectLastLoop) equals: #(3)
+  testActorCollectLastLoop => self assert: (Bt3981EvalblockActor spawn collectLastLoop) equals: #(3)
 
-  testActorCollectLastSeq =>
-    self assert: (Bt3981EvalblockActor spawn collectLastSeq) equals: #(3)
+  testActorCollectLastSeq => self assert: (Bt3981EvalblockActor spawn collectLastSeq) equals: #(3)
 
-  testActorCollectLastSend =>
-    self assert: (Bt3981EvalblockActor spawn collectLastSend) equals: #(3)
+  testActorCollectLastSend => self assert: (Bt3981EvalblockActor spawn collectLastSend) equals: #(3)
 
   testActorCollectNestedSimple =>
     self assert: (Bt3981EvalblockActor spawn collectNestedSimple) equals: #(3)
@@ -140,14 +116,11 @@ TestCase subclass: Bt3981EvalblockTest
   testActorProtectedAssignedSend =>
     self assert: (Bt3981EvalblockActor spawn protectedAssignedSend) equals: 3
 
-  testActorMatchArmSimple =>
-    self assert: (Bt3981EvalblockActor spawn matchArmSimple) equals: 3
+  testActorMatchArmSimple => self assert: (Bt3981EvalblockActor spawn matchArmSimple) equals: 3
 
-  testActorMatchArmAssigned =>
-    self assert: (Bt3981EvalblockActor spawn matchArmAssigned) equals: 3
+  testActorMatchArmAssigned => self assert: (Bt3981EvalblockActor spawn matchArmAssigned) equals: 3
 
-  testActorMatchArmSend =>
-    self assert: (Bt3981EvalblockActor spawn matchArmSend) equals: 3
+  testActorMatchArmSend => self assert: (Bt3981EvalblockActor spawn matchArmSend) equals: 3
 
   testValueMethodAssignedSimple =>
     self assert: (Bt3981EvalblockValue new methodAssignedSimple) equals: 3
@@ -155,47 +128,36 @@ TestCase subclass: Bt3981EvalblockTest
   testValueMethodAssignedLoop =>
     self assert: (Bt3981EvalblockValue new methodAssignedLoop) equals: 3
 
-  testValueMethodAssignedSeq =>
-    self assert: (Bt3981EvalblockValue new methodAssignedSeq) equals: 3
+  testValueMethodAssignedSeq => self assert: (Bt3981EvalblockValue new methodAssignedSeq) equals: 3
 
   testValueMethodAssignedSend =>
     self assert: (Bt3981EvalblockValue new methodAssignedSend) equals: 3
 
-  testValueMethodLastSimple =>
-    self assert: (Bt3981EvalblockValue new methodLastSimple) equals: 3
+  testValueMethodLastSimple => self assert: (Bt3981EvalblockValue new methodLastSimple) equals: 3
 
-  testValueMethodLastLoop =>
-    self assert: (Bt3981EvalblockValue new methodLastLoop) equals: 3
+  testValueMethodLastLoop => self assert: (Bt3981EvalblockValue new methodLastLoop) equals: 3
 
-  testValueMethodLastSeq =>
-    self assert: (Bt3981EvalblockValue new methodLastSeq) equals: 3
+  testValueMethodLastSeq => self assert: (Bt3981EvalblockValue new methodLastSeq) equals: 3
 
-  testValueMethodLastSend =>
-    self assert: (Bt3981EvalblockValue new methodLastSend) equals: 3
+  testValueMethodLastSend => self assert: (Bt3981EvalblockValue new methodLastSend) equals: 3
 
   testValueMethodNestedSimple =>
     self assert: (Bt3981EvalblockValue new methodNestedSimple) equals: 3
 
-  testValueMethodNestedLoop =>
-    self assert: (Bt3981EvalblockValue new methodNestedLoop) equals: 3
+  testValueMethodNestedLoop => self assert: (Bt3981EvalblockValue new methodNestedLoop) equals: 3
 
-  testValueMethodNestedSeq =>
-    self assert: (Bt3981EvalblockValue new methodNestedSeq) equals: 3
+  testValueMethodNestedSeq => self assert: (Bt3981EvalblockValue new methodNestedSeq) equals: 3
 
-  testValueMethodNestedSend =>
-    self assert: (Bt3981EvalblockValue new methodNestedSend) equals: 3
+  testValueMethodNestedSend => self assert: (Bt3981EvalblockValue new methodNestedSend) equals: 3
 
   testValueMethodReturnSimple =>
     self assert: (Bt3981EvalblockValue new methodReturnSimple) equals: 3
 
-  testValueMethodReturnLoop =>
-    self assert: (Bt3981EvalblockValue new methodReturnLoop) equals: 3
+  testValueMethodReturnLoop => self assert: (Bt3981EvalblockValue new methodReturnLoop) equals: 3
 
-  testValueMethodReturnSeq =>
-    self assert: (Bt3981EvalblockValue new methodReturnSeq) equals: 3
+  testValueMethodReturnSeq => self assert: (Bt3981EvalblockValue new methodReturnSeq) equals: 3
 
-  testValueMethodReturnSend =>
-    self assert: (Bt3981EvalblockValue new methodReturnSend) equals: 3
+  testValueMethodReturnSend => self assert: (Bt3981EvalblockValue new methodReturnSend) equals: 3
 
   testValueMethodArgumentSimple =>
     self assert: (Bt3981EvalblockValue new methodArgumentSimple) equals: true
@@ -209,65 +171,46 @@ TestCase subclass: Bt3981EvalblockTest
   testValueMethodArgumentSend =>
     self assert: (Bt3981EvalblockValue new methodArgumentSend) equals: true
 
-  testValueArmAssignedSimple =>
-    self assert: (Bt3981EvalblockValue new armAssignedSimple) equals: 3
+  testValueArmAssignedSimple => self assert: (Bt3981EvalblockValue new armAssignedSimple) equals: 3
 
-  testValueArmAssignedLoop =>
-    self assert: (Bt3981EvalblockValue new armAssignedLoop) equals: 3
+  testValueArmAssignedLoop => self assert: (Bt3981EvalblockValue new armAssignedLoop) equals: 3
 
-  testValueArmAssignedSeq =>
-    self assert: (Bt3981EvalblockValue new armAssignedSeq) equals: 3
+  testValueArmAssignedSeq => self assert: (Bt3981EvalblockValue new armAssignedSeq) equals: 3
 
-  testValueArmAssignedSend =>
-    self assert: (Bt3981EvalblockValue new armAssignedSend) equals: 3
+  testValueArmAssignedSend => self assert: (Bt3981EvalblockValue new armAssignedSend) equals: 3
 
-  testValueArmLastSimple =>
-    self assert: (Bt3981EvalblockValue new armLastSimple) equals: 3
+  testValueArmLastSimple => self assert: (Bt3981EvalblockValue new armLastSimple) equals: 3
 
-  testValueArmLastLoop =>
-    self assert: (Bt3981EvalblockValue new armLastLoop) equals: 3
+  testValueArmLastLoop => self assert: (Bt3981EvalblockValue new armLastLoop) equals: 3
 
-  testValueArmLastSeq =>
-    self assert: (Bt3981EvalblockValue new armLastSeq) equals: 3
+  testValueArmLastSeq => self assert: (Bt3981EvalblockValue new armLastSeq) equals: 3
 
-  testValueArmLastSend =>
-    self assert: (Bt3981EvalblockValue new armLastSend) equals: 3
+  testValueArmLastSend => self assert: (Bt3981EvalblockValue new armLastSend) equals: 3
 
-  testValueArmNestedSimple =>
-    self assert: (Bt3981EvalblockValue new armNestedSimple) equals: 3
+  testValueArmNestedSimple => self assert: (Bt3981EvalblockValue new armNestedSimple) equals: 3
 
-  testValueArmNestedLoop =>
-    self assert: (Bt3981EvalblockValue new armNestedLoop) equals: 3
+  testValueArmNestedLoop => self assert: (Bt3981EvalblockValue new armNestedLoop) equals: 3
 
-  testValueArmNestedSeq =>
-    self assert: (Bt3981EvalblockValue new armNestedSeq) equals: 3
+  testValueArmNestedSeq => self assert: (Bt3981EvalblockValue new armNestedSeq) equals: 3
 
-  testValueArmNestedSend =>
-    self assert: (Bt3981EvalblockValue new armNestedSend) equals: 3
+  testValueArmNestedSend => self assert: (Bt3981EvalblockValue new armNestedSend) equals: 3
 
-  testValueArmReturnSimple =>
-    self assert: (Bt3981EvalblockValue new armReturnSimple) equals: 3
+  testValueArmReturnSimple => self assert: (Bt3981EvalblockValue new armReturnSimple) equals: 3
 
-  testValueArmReturnLoop =>
-    self assert: (Bt3981EvalblockValue new armReturnLoop) equals: 3
+  testValueArmReturnLoop => self assert: (Bt3981EvalblockValue new armReturnLoop) equals: 3
 
-  testValueArmReturnSeq =>
-    self assert: (Bt3981EvalblockValue new armReturnSeq) equals: 3
+  testValueArmReturnSeq => self assert: (Bt3981EvalblockValue new armReturnSeq) equals: 3
 
-  testValueArmReturnSend =>
-    self assert: (Bt3981EvalblockValue new armReturnSend) equals: 3
+  testValueArmReturnSend => self assert: (Bt3981EvalblockValue new armReturnSend) equals: 3
 
   testValueArmArgumentSimple =>
     self assert: (Bt3981EvalblockValue new armArgumentSimple) equals: true
 
-  testValueArmArgumentLoop =>
-    self assert: (Bt3981EvalblockValue new armArgumentLoop) equals: true
+  testValueArmArgumentLoop => self assert: (Bt3981EvalblockValue new armArgumentLoop) equals: true
 
-  testValueArmArgumentSeq =>
-    self assert: (Bt3981EvalblockValue new armArgumentSeq) equals: true
+  testValueArmArgumentSeq => self assert: (Bt3981EvalblockValue new armArgumentSeq) equals: true
 
-  testValueArmArgumentSend =>
-    self assert: (Bt3981EvalblockValue new armArgumentSend) equals: true
+  testValueArmArgumentSend => self assert: (Bt3981EvalblockValue new armArgumentSend) equals: true
 
   testValueCollectAssignedSimple =>
     self assert: (Bt3981EvalblockValue new collectAssignedSimple) equals: #(3)
@@ -284,14 +227,11 @@ TestCase subclass: Bt3981EvalblockTest
   testValueCollectLastSimple =>
     self assert: (Bt3981EvalblockValue new collectLastSimple) equals: #(3)
 
-  testValueCollectLastLoop =>
-    self assert: (Bt3981EvalblockValue new collectLastLoop) equals: #(3)
+  testValueCollectLastLoop => self assert: (Bt3981EvalblockValue new collectLastLoop) equals: #(3)
 
-  testValueCollectLastSeq =>
-    self assert: (Bt3981EvalblockValue new collectLastSeq) equals: #(3)
+  testValueCollectLastSeq => self assert: (Bt3981EvalblockValue new collectLastSeq) equals: #(3)
 
-  testValueCollectLastSend =>
-    self assert: (Bt3981EvalblockValue new collectLastSend) equals: #(3)
+  testValueCollectLastSend => self assert: (Bt3981EvalblockValue new collectLastSend) equals: #(3)
 
   testValueCollectNestedSimple =>
     self assert: (Bt3981EvalblockValue new collectNestedSimple) equals: #(3)
@@ -299,8 +239,7 @@ TestCase subclass: Bt3981EvalblockTest
   testValueCollectNestedLoop =>
     self assert: (Bt3981EvalblockValue new collectNestedLoop) equals: #(3)
 
-  testValueCollectNestedSeq =>
-    self assert: (Bt3981EvalblockValue new collectNestedSeq) equals: #(3)
+  testValueCollectNestedSeq => self assert: (Bt3981EvalblockValue new collectNestedSeq) equals: #(3)
 
   testValueCollectNestedSend =>
     self assert: (Bt3981EvalblockValue new collectNestedSend) equals: #(3)
@@ -308,14 +247,11 @@ TestCase subclass: Bt3981EvalblockTest
   testValueCollectReturnSimple =>
     self assert: (Bt3981EvalblockValue new collectReturnSimple) equals: 3
 
-  testValueCollectReturnLoop =>
-    self assert: (Bt3981EvalblockValue new collectReturnLoop) equals: 3
+  testValueCollectReturnLoop => self assert: (Bt3981EvalblockValue new collectReturnLoop) equals: 3
 
-  testValueCollectReturnSeq =>
-    self assert: (Bt3981EvalblockValue new collectReturnSeq) equals: 3
+  testValueCollectReturnSeq => self assert: (Bt3981EvalblockValue new collectReturnSeq) equals: 3
 
-  testValueCollectReturnSend =>
-    self assert: (Bt3981EvalblockValue new collectReturnSend) equals: 3
+  testValueCollectReturnSend => self assert: (Bt3981EvalblockValue new collectReturnSend) equals: 3
 
   testValueCollectArgumentSimple =>
     self assert: (Bt3981EvalblockValue new collectArgumentSimple) equals: #(true)
@@ -344,14 +280,11 @@ TestCase subclass: Bt3981EvalblockTest
   testValueProtectedLastSimple =>
     self assert: (Bt3981EvalblockValue new protectedLastSimple) equals: 3
 
-  testValueProtectedLastLoop =>
-    self assert: (Bt3981EvalblockValue new protectedLastLoop) equals: 3
+  testValueProtectedLastLoop => self assert: (Bt3981EvalblockValue new protectedLastLoop) equals: 3
 
-  testValueProtectedLastSeq =>
-    self assert: (Bt3981EvalblockValue new protectedLastSeq) equals: 3
+  testValueProtectedLastSeq => self assert: (Bt3981EvalblockValue new protectedLastSeq) equals: 3
 
-  testValueProtectedLastSend =>
-    self assert: (Bt3981EvalblockValue new protectedLastSend) equals: 3
+  testValueProtectedLastSend => self assert: (Bt3981EvalblockValue new protectedLastSend) equals: 3
 
   testValueProtectedNestedSimple =>
     self assert: (Bt3981EvalblockValue new protectedNestedSimple) equals: 3
@@ -395,47 +328,36 @@ TestCase subclass: Bt3981EvalblockTest
   testValueStoredAssignedLoop =>
     self assert: (Bt3981EvalblockValue new storedAssignedLoop) equals: 3
 
-  testValueStoredAssignedSeq =>
-    self assert: (Bt3981EvalblockValue new storedAssignedSeq) equals: 3
+  testValueStoredAssignedSeq => self assert: (Bt3981EvalblockValue new storedAssignedSeq) equals: 3
 
   testValueStoredAssignedSend =>
     self assert: (Bt3981EvalblockValue new storedAssignedSend) equals: 3
 
-  testValueStoredLastSimple =>
-    self assert: (Bt3981EvalblockValue new storedLastSimple) equals: 3
+  testValueStoredLastSimple => self assert: (Bt3981EvalblockValue new storedLastSimple) equals: 3
 
-  testValueStoredLastLoop =>
-    self assert: (Bt3981EvalblockValue new storedLastLoop) equals: 3
+  testValueStoredLastLoop => self assert: (Bt3981EvalblockValue new storedLastLoop) equals: 3
 
-  testValueStoredLastSeq =>
-    self assert: (Bt3981EvalblockValue new storedLastSeq) equals: 3
+  testValueStoredLastSeq => self assert: (Bt3981EvalblockValue new storedLastSeq) equals: 3
 
-  testValueStoredLastSend =>
-    self assert: (Bt3981EvalblockValue new storedLastSend) equals: 3
+  testValueStoredLastSend => self assert: (Bt3981EvalblockValue new storedLastSend) equals: 3
 
   testValueStoredNestedSimple =>
     self assert: (Bt3981EvalblockValue new storedNestedSimple) equals: 3
 
-  testValueStoredNestedLoop =>
-    self assert: (Bt3981EvalblockValue new storedNestedLoop) equals: 3
+  testValueStoredNestedLoop => self assert: (Bt3981EvalblockValue new storedNestedLoop) equals: 3
 
-  testValueStoredNestedSeq =>
-    self assert: (Bt3981EvalblockValue new storedNestedSeq) equals: 3
+  testValueStoredNestedSeq => self assert: (Bt3981EvalblockValue new storedNestedSeq) equals: 3
 
-  testValueStoredNestedSend =>
-    self assert: (Bt3981EvalblockValue new storedNestedSend) equals: 3
+  testValueStoredNestedSend => self assert: (Bt3981EvalblockValue new storedNestedSend) equals: 3
 
   testValueStoredReturnSimple =>
     self assert: (Bt3981EvalblockValue new storedReturnSimple) equals: 3
 
-  testValueStoredReturnLoop =>
-    self assert: (Bt3981EvalblockValue new storedReturnLoop) equals: 3
+  testValueStoredReturnLoop => self assert: (Bt3981EvalblockValue new storedReturnLoop) equals: 3
 
-  testValueStoredReturnSeq =>
-    self assert: (Bt3981EvalblockValue new storedReturnSeq) equals: 3
+  testValueStoredReturnSeq => self assert: (Bt3981EvalblockValue new storedReturnSeq) equals: 3
 
-  testValueStoredReturnSend =>
-    self assert: (Bt3981EvalblockValue new storedReturnSend) equals: 3
+  testValueStoredReturnSend => self assert: (Bt3981EvalblockValue new storedReturnSend) equals: 3
 
   testValueStoredArgumentSimple =>
     self assert: (Bt3981EvalblockValue new storedArgumentSimple) equals: true
@@ -452,50 +374,35 @@ TestCase subclass: Bt3981EvalblockTest
   testValueFfiAssignedSimple =>
     self assert: (Bt3981EvalblockValue new ffiAssignedSimple) equals: #(3)
 
-  testValueFfiAssignedLoop =>
-    self assert: (Bt3981EvalblockValue new ffiAssignedLoop) equals: #(3)
+  testValueFfiAssignedLoop => self assert: (Bt3981EvalblockValue new ffiAssignedLoop) equals: #(3)
 
-  testValueFfiAssignedSeq =>
-    self assert: (Bt3981EvalblockValue new ffiAssignedSeq) equals: #(3)
+  testValueFfiAssignedSeq => self assert: (Bt3981EvalblockValue new ffiAssignedSeq) equals: #(3)
 
-  testValueFfiAssignedSend =>
-    self assert: (Bt3981EvalblockValue new ffiAssignedSend) equals: #(3)
+  testValueFfiAssignedSend => self assert: (Bt3981EvalblockValue new ffiAssignedSend) equals: #(3)
 
-  testValueFfiLastSimple =>
-    self assert: (Bt3981EvalblockValue new ffiLastSimple) equals: #(3)
+  testValueFfiLastSimple => self assert: (Bt3981EvalblockValue new ffiLastSimple) equals: #(3)
 
-  testValueFfiLastLoop =>
-    self assert: (Bt3981EvalblockValue new ffiLastLoop) equals: #(3)
+  testValueFfiLastLoop => self assert: (Bt3981EvalblockValue new ffiLastLoop) equals: #(3)
 
-  testValueFfiLastSeq =>
-    self assert: (Bt3981EvalblockValue new ffiLastSeq) equals: #(3)
+  testValueFfiLastSeq => self assert: (Bt3981EvalblockValue new ffiLastSeq) equals: #(3)
 
-  testValueFfiLastSend =>
-    self assert: (Bt3981EvalblockValue new ffiLastSend) equals: #(3)
+  testValueFfiLastSend => self assert: (Bt3981EvalblockValue new ffiLastSend) equals: #(3)
 
-  testValueFfiNestedSimple =>
-    self assert: (Bt3981EvalblockValue new ffiNestedSimple) equals: #(3)
+  testValueFfiNestedSimple => self assert: (Bt3981EvalblockValue new ffiNestedSimple) equals: #(3)
 
-  testValueFfiNestedLoop =>
-    self assert: (Bt3981EvalblockValue new ffiNestedLoop) equals: #(3)
+  testValueFfiNestedLoop => self assert: (Bt3981EvalblockValue new ffiNestedLoop) equals: #(3)
 
-  testValueFfiNestedSeq =>
-    self assert: (Bt3981EvalblockValue new ffiNestedSeq) equals: #(3)
+  testValueFfiNestedSeq => self assert: (Bt3981EvalblockValue new ffiNestedSeq) equals: #(3)
 
-  testValueFfiNestedSend =>
-    self assert: (Bt3981EvalblockValue new ffiNestedSend) equals: #(3)
+  testValueFfiNestedSend => self assert: (Bt3981EvalblockValue new ffiNestedSend) equals: #(3)
 
-  testValueFfiReturnSimple =>
-    self assert: (Bt3981EvalblockValue new ffiReturnSimple) equals: 3
+  testValueFfiReturnSimple => self assert: (Bt3981EvalblockValue new ffiReturnSimple) equals: 3
 
-  testValueFfiReturnLoop =>
-    self assert: (Bt3981EvalblockValue new ffiReturnLoop) equals: 3
+  testValueFfiReturnLoop => self assert: (Bt3981EvalblockValue new ffiReturnLoop) equals: 3
 
-  testValueFfiReturnSeq =>
-    self assert: (Bt3981EvalblockValue new ffiReturnSeq) equals: 3
+  testValueFfiReturnSeq => self assert: (Bt3981EvalblockValue new ffiReturnSeq) equals: 3
 
-  testValueFfiReturnSend =>
-    self assert: (Bt3981EvalblockValue new ffiReturnSend) equals: 3
+  testValueFfiReturnSend => self assert: (Bt3981EvalblockValue new ffiReturnSend) equals: 3
 
   testValueFfiArgumentSimple =>
     self assert: (Bt3981EvalblockValue new ffiArgumentSimple) equals: #(true)
@@ -503,8 +410,7 @@ TestCase subclass: Bt3981EvalblockTest
   testValueFfiArgumentLoop =>
     self assert: (Bt3981EvalblockValue new ffiArgumentLoop) equals: #(true)
 
-  testValueFfiArgumentSeq =>
-    self assert: (Bt3981EvalblockValue new ffiArgumentSeq) equals: #(true)
+  testValueFfiArgumentSeq => self assert: (Bt3981EvalblockValue new ffiArgumentSeq) equals: #(true)
 
   testValueFfiArgumentSend =>
     self assert: (Bt3981EvalblockValue new ffiArgumentSend) equals: #(true)
@@ -512,191 +418,132 @@ TestCase subclass: Bt3981EvalblockTest
   testValueUserAssignedSimple =>
     self assert: (Bt3981EvalblockValue new userAssignedSimple) equals: 3
 
-  testValueUserAssignedLoop =>
-    self assert: (Bt3981EvalblockValue new userAssignedLoop) equals: 3
+  testValueUserAssignedLoop => self assert: (Bt3981EvalblockValue new userAssignedLoop) equals: 3
 
-  testValueUserAssignedSeq =>
-    self assert: (Bt3981EvalblockValue new userAssignedSeq) equals: 3
+  testValueUserAssignedSeq => self assert: (Bt3981EvalblockValue new userAssignedSeq) equals: 3
 
-  testValueUserAssignedSend =>
-    self assert: (Bt3981EvalblockValue new userAssignedSend) equals: 3
+  testValueUserAssignedSend => self assert: (Bt3981EvalblockValue new userAssignedSend) equals: 3
 
-  testValueUserLastSimple =>
-    self assert: (Bt3981EvalblockValue new userLastSimple) equals: 3
+  testValueUserLastSimple => self assert: (Bt3981EvalblockValue new userLastSimple) equals: 3
 
-  testValueUserLastLoop =>
-    self assert: (Bt3981EvalblockValue new userLastLoop) equals: 3
+  testValueUserLastLoop => self assert: (Bt3981EvalblockValue new userLastLoop) equals: 3
 
-  testValueUserLastSeq =>
-    self assert: (Bt3981EvalblockValue new userLastSeq) equals: 3
+  testValueUserLastSeq => self assert: (Bt3981EvalblockValue new userLastSeq) equals: 3
 
-  testValueUserLastSend =>
-    self assert: (Bt3981EvalblockValue new userLastSend) equals: 3
+  testValueUserLastSend => self assert: (Bt3981EvalblockValue new userLastSend) equals: 3
 
-  testValueUserNestedSimple =>
-    self assert: (Bt3981EvalblockValue new userNestedSimple) equals: 3
+  testValueUserNestedSimple => self assert: (Bt3981EvalblockValue new userNestedSimple) equals: 3
 
-  testValueUserNestedLoop =>
-    self assert: (Bt3981EvalblockValue new userNestedLoop) equals: 3
+  testValueUserNestedLoop => self assert: (Bt3981EvalblockValue new userNestedLoop) equals: 3
 
-  testValueUserNestedSeq =>
-    self assert: (Bt3981EvalblockValue new userNestedSeq) equals: 3
+  testValueUserNestedSeq => self assert: (Bt3981EvalblockValue new userNestedSeq) equals: 3
 
-  testValueUserNestedSend =>
-    self assert: (Bt3981EvalblockValue new userNestedSend) equals: 3
+  testValueUserNestedSend => self assert: (Bt3981EvalblockValue new userNestedSend) equals: 3
 
-  testValueUserReturnSimple =>
-    self assert: (Bt3981EvalblockValue new userReturnSimple) equals: 3
+  testValueUserReturnSimple => self assert: (Bt3981EvalblockValue new userReturnSimple) equals: 3
 
-  testValueUserReturnLoop =>
-    self assert: (Bt3981EvalblockValue new userReturnLoop) equals: 3
+  testValueUserReturnLoop => self assert: (Bt3981EvalblockValue new userReturnLoop) equals: 3
 
-  testValueUserReturnSeq =>
-    self assert: (Bt3981EvalblockValue new userReturnSeq) equals: 3
+  testValueUserReturnSeq => self assert: (Bt3981EvalblockValue new userReturnSeq) equals: 3
 
-  testValueUserReturnSend =>
-    self assert: (Bt3981EvalblockValue new userReturnSend) equals: 3
+  testValueUserReturnSend => self assert: (Bt3981EvalblockValue new userReturnSend) equals: 3
 
   testValueUserArgumentSimple =>
     self assert: (Bt3981EvalblockValue new userArgumentSimple) equals: true
 
-  testValueUserArgumentLoop =>
-    self assert: (Bt3981EvalblockValue new userArgumentLoop) equals: true
+  testValueUserArgumentLoop => self assert: (Bt3981EvalblockValue new userArgumentLoop) equals: true
 
-  testValueUserArgumentSeq =>
-    self assert: (Bt3981EvalblockValue new userArgumentSeq) equals: true
+  testValueUserArgumentSeq => self assert: (Bt3981EvalblockValue new userArgumentSeq) equals: true
 
-  testValueUserArgumentSend =>
-    self assert: (Bt3981EvalblockValue new userArgumentSend) equals: true
+  testValueUserArgumentSend => self assert: (Bt3981EvalblockValue new userArgumentSend) equals: true
 
-  testValueMatchArmSimple =>
-    self assert: (Bt3981EvalblockValue new matchArmSimple) equals: 3
+  testValueMatchArmSimple => self assert: (Bt3981EvalblockValue new matchArmSimple) equals: 3
 
-  testValueMatchArmAssigned =>
-    self assert: (Bt3981EvalblockValue new matchArmAssigned) equals: 3
+  testValueMatchArmAssigned => self assert: (Bt3981EvalblockValue new matchArmAssigned) equals: 3
 
-  testValueMatchArmSend =>
-    self assert: (Bt3981EvalblockValue new matchArmSend) equals: 3
+  testValueMatchArmSend => self assert: (Bt3981EvalblockValue new matchArmSend) equals: 3
 
   testClassMethodAssignedSimple =>
     self assert: (Bt3981EvalblockClass methodAssignedSimple) equals: 3
 
-  testClassMethodAssignedLoop =>
-    self assert: (Bt3981EvalblockClass methodAssignedLoop) equals: 3
+  testClassMethodAssignedLoop => self assert: (Bt3981EvalblockClass methodAssignedLoop) equals: 3
 
-  testClassMethodAssignedSeq =>
-    self assert: (Bt3981EvalblockClass methodAssignedSeq) equals: 3
+  testClassMethodAssignedSeq => self assert: (Bt3981EvalblockClass methodAssignedSeq) equals: 3
 
-  testClassMethodAssignedSend =>
-    self assert: (Bt3981EvalblockClass methodAssignedSend) equals: 3
+  testClassMethodAssignedSend => self assert: (Bt3981EvalblockClass methodAssignedSend) equals: 3
 
-  testClassMethodLastSimple =>
-    self assert: (Bt3981EvalblockClass methodLastSimple) equals: 3
+  testClassMethodLastSimple => self assert: (Bt3981EvalblockClass methodLastSimple) equals: 3
 
-  testClassMethodLastLoop =>
-    self assert: (Bt3981EvalblockClass methodLastLoop) equals: 3
+  testClassMethodLastLoop => self assert: (Bt3981EvalblockClass methodLastLoop) equals: 3
 
-  testClassMethodLastSeq =>
-    self assert: (Bt3981EvalblockClass methodLastSeq) equals: 3
+  testClassMethodLastSeq => self assert: (Bt3981EvalblockClass methodLastSeq) equals: 3
 
-  testClassMethodLastSend =>
-    self assert: (Bt3981EvalblockClass methodLastSend) equals: 3
+  testClassMethodLastSend => self assert: (Bt3981EvalblockClass methodLastSend) equals: 3
 
-  testClassMethodNestedSimple =>
-    self assert: (Bt3981EvalblockClass methodNestedSimple) equals: 3
+  testClassMethodNestedSimple => self assert: (Bt3981EvalblockClass methodNestedSimple) equals: 3
 
-  testClassMethodNestedLoop =>
-    self assert: (Bt3981EvalblockClass methodNestedLoop) equals: 3
+  testClassMethodNestedLoop => self assert: (Bt3981EvalblockClass methodNestedLoop) equals: 3
 
-  testClassMethodNestedSeq =>
-    self assert: (Bt3981EvalblockClass methodNestedSeq) equals: 3
+  testClassMethodNestedSeq => self assert: (Bt3981EvalblockClass methodNestedSeq) equals: 3
 
-  testClassMethodNestedSend =>
-    self assert: (Bt3981EvalblockClass methodNestedSend) equals: 3
+  testClassMethodNestedSend => self assert: (Bt3981EvalblockClass methodNestedSend) equals: 3
 
-  testClassMethodReturnSimple =>
-    self assert: (Bt3981EvalblockClass methodReturnSimple) equals: 3
+  testClassMethodReturnSimple => self assert: (Bt3981EvalblockClass methodReturnSimple) equals: 3
 
-  testClassMethodReturnLoop =>
-    self assert: (Bt3981EvalblockClass methodReturnLoop) equals: 3
+  testClassMethodReturnLoop => self assert: (Bt3981EvalblockClass methodReturnLoop) equals: 3
 
-  testClassMethodReturnSeq =>
-    self assert: (Bt3981EvalblockClass methodReturnSeq) equals: 3
+  testClassMethodReturnSeq => self assert: (Bt3981EvalblockClass methodReturnSeq) equals: 3
 
-  testClassMethodReturnSend =>
-    self assert: (Bt3981EvalblockClass methodReturnSend) equals: 3
+  testClassMethodReturnSend => self assert: (Bt3981EvalblockClass methodReturnSend) equals: 3
 
   testClassMethodArgumentSimple =>
     self assert: (Bt3981EvalblockClass methodArgumentSimple) equals: true
 
-  testClassMethodArgumentLoop =>
-    self assert: (Bt3981EvalblockClass methodArgumentLoop) equals: true
+  testClassMethodArgumentLoop => self assert: (Bt3981EvalblockClass methodArgumentLoop) equals: true
 
-  testClassMethodArgumentSeq =>
-    self assert: (Bt3981EvalblockClass methodArgumentSeq) equals: true
+  testClassMethodArgumentSeq => self assert: (Bt3981EvalblockClass methodArgumentSeq) equals: true
 
-  testClassMethodArgumentSend =>
-    self assert: (Bt3981EvalblockClass methodArgumentSend) equals: true
+  testClassMethodArgumentSend => self assert: (Bt3981EvalblockClass methodArgumentSend) equals: true
 
-  testClassArmAssignedSimple =>
-    self assert: (Bt3981EvalblockClass armAssignedSimple) equals: 3
+  testClassArmAssignedSimple => self assert: (Bt3981EvalblockClass armAssignedSimple) equals: 3
 
-  testClassArmAssignedLoop =>
-    self assert: (Bt3981EvalblockClass armAssignedLoop) equals: 3
+  testClassArmAssignedLoop => self assert: (Bt3981EvalblockClass armAssignedLoop) equals: 3
 
-  testClassArmAssignedSeq =>
-    self assert: (Bt3981EvalblockClass armAssignedSeq) equals: 3
+  testClassArmAssignedSeq => self assert: (Bt3981EvalblockClass armAssignedSeq) equals: 3
 
-  testClassArmAssignedSend =>
-    self assert: (Bt3981EvalblockClass armAssignedSend) equals: 3
+  testClassArmAssignedSend => self assert: (Bt3981EvalblockClass armAssignedSend) equals: 3
 
-  testClassArmLastSimple =>
-    self assert: (Bt3981EvalblockClass armLastSimple) equals: 3
+  testClassArmLastSimple => self assert: (Bt3981EvalblockClass armLastSimple) equals: 3
 
-  testClassArmLastLoop =>
-    self assert: (Bt3981EvalblockClass armLastLoop) equals: 3
+  testClassArmLastLoop => self assert: (Bt3981EvalblockClass armLastLoop) equals: 3
 
-  testClassArmLastSeq =>
-    self assert: (Bt3981EvalblockClass armLastSeq) equals: 3
+  testClassArmLastSeq => self assert: (Bt3981EvalblockClass armLastSeq) equals: 3
 
-  testClassArmLastSend =>
-    self assert: (Bt3981EvalblockClass armLastSend) equals: 3
+  testClassArmLastSend => self assert: (Bt3981EvalblockClass armLastSend) equals: 3
 
-  testClassArmNestedSimple =>
-    self assert: (Bt3981EvalblockClass armNestedSimple) equals: 3
+  testClassArmNestedSimple => self assert: (Bt3981EvalblockClass armNestedSimple) equals: 3
 
-  testClassArmNestedLoop =>
-    self assert: (Bt3981EvalblockClass armNestedLoop) equals: 3
+  testClassArmNestedLoop => self assert: (Bt3981EvalblockClass armNestedLoop) equals: 3
 
-  testClassArmNestedSeq =>
-    self assert: (Bt3981EvalblockClass armNestedSeq) equals: 3
+  testClassArmNestedSeq => self assert: (Bt3981EvalblockClass armNestedSeq) equals: 3
 
-  testClassArmNestedSend =>
-    self assert: (Bt3981EvalblockClass armNestedSend) equals: 3
+  testClassArmNestedSend => self assert: (Bt3981EvalblockClass armNestedSend) equals: 3
 
-  testClassArmReturnSimple =>
-    self assert: (Bt3981EvalblockClass armReturnSimple) equals: 3
+  testClassArmReturnSimple => self assert: (Bt3981EvalblockClass armReturnSimple) equals: 3
 
-  testClassArmReturnLoop =>
-    self assert: (Bt3981EvalblockClass armReturnLoop) equals: 3
+  testClassArmReturnLoop => self assert: (Bt3981EvalblockClass armReturnLoop) equals: 3
 
-  testClassArmReturnSeq =>
-    self assert: (Bt3981EvalblockClass armReturnSeq) equals: 3
+  testClassArmReturnSeq => self assert: (Bt3981EvalblockClass armReturnSeq) equals: 3
 
-  testClassArmReturnSend =>
-    self assert: (Bt3981EvalblockClass armReturnSend) equals: 3
+  testClassArmReturnSend => self assert: (Bt3981EvalblockClass armReturnSend) equals: 3
 
-  testClassArmArgumentSimple =>
-    self assert: (Bt3981EvalblockClass armArgumentSimple) equals: true
+  testClassArmArgumentSimple => self assert: (Bt3981EvalblockClass armArgumentSimple) equals: true
 
-  testClassArmArgumentLoop =>
-    self assert: (Bt3981EvalblockClass armArgumentLoop) equals: true
+  testClassArmArgumentLoop => self assert: (Bt3981EvalblockClass armArgumentLoop) equals: true
 
-  testClassArmArgumentSeq =>
-    self assert: (Bt3981EvalblockClass armArgumentSeq) equals: true
+  testClassArmArgumentSeq => self assert: (Bt3981EvalblockClass armArgumentSeq) equals: true
 
-  testClassArmArgumentSend =>
-    self assert: (Bt3981EvalblockClass armArgumentSend) equals: true
+  testClassArmArgumentSend => self assert: (Bt3981EvalblockClass armArgumentSend) equals: true
 
   testClassCollectAssignedSimple =>
     self assert: (Bt3981EvalblockClass collectAssignedSimple) equals: #(3)
@@ -704,47 +551,35 @@ TestCase subclass: Bt3981EvalblockTest
   testClassCollectAssignedLoop =>
     self assert: (Bt3981EvalblockClass collectAssignedLoop) equals: #(3)
 
-  testClassCollectAssignedSeq =>
-    self assert: (Bt3981EvalblockClass collectAssignedSeq) equals: #(3)
+  testClassCollectAssignedSeq => self assert: (Bt3981EvalblockClass collectAssignedSeq) equals: #(3)
 
   testClassCollectAssignedSend =>
     self assert: (Bt3981EvalblockClass collectAssignedSend) equals: #(3)
 
-  testClassCollectLastSimple =>
-    self assert: (Bt3981EvalblockClass collectLastSimple) equals: #(3)
+  testClassCollectLastSimple => self assert: (Bt3981EvalblockClass collectLastSimple) equals: #(3)
 
-  testClassCollectLastLoop =>
-    self assert: (Bt3981EvalblockClass collectLastLoop) equals: #(3)
+  testClassCollectLastLoop => self assert: (Bt3981EvalblockClass collectLastLoop) equals: #(3)
 
-  testClassCollectLastSeq =>
-    self assert: (Bt3981EvalblockClass collectLastSeq) equals: #(3)
+  testClassCollectLastSeq => self assert: (Bt3981EvalblockClass collectLastSeq) equals: #(3)
 
-  testClassCollectLastSend =>
-    self assert: (Bt3981EvalblockClass collectLastSend) equals: #(3)
+  testClassCollectLastSend => self assert: (Bt3981EvalblockClass collectLastSend) equals: #(3)
 
   testClassCollectNestedSimple =>
     self assert: (Bt3981EvalblockClass collectNestedSimple) equals: #(3)
 
-  testClassCollectNestedLoop =>
-    self assert: (Bt3981EvalblockClass collectNestedLoop) equals: #(3)
+  testClassCollectNestedLoop => self assert: (Bt3981EvalblockClass collectNestedLoop) equals: #(3)
 
-  testClassCollectNestedSeq =>
-    self assert: (Bt3981EvalblockClass collectNestedSeq) equals: #(3)
+  testClassCollectNestedSeq => self assert: (Bt3981EvalblockClass collectNestedSeq) equals: #(3)
 
-  testClassCollectNestedSend =>
-    self assert: (Bt3981EvalblockClass collectNestedSend) equals: #(3)
+  testClassCollectNestedSend => self assert: (Bt3981EvalblockClass collectNestedSend) equals: #(3)
 
-  testClassCollectReturnSimple =>
-    self assert: (Bt3981EvalblockClass collectReturnSimple) equals: 3
+  testClassCollectReturnSimple => self assert: (Bt3981EvalblockClass collectReturnSimple) equals: 3
 
-  testClassCollectReturnLoop =>
-    self assert: (Bt3981EvalblockClass collectReturnLoop) equals: 3
+  testClassCollectReturnLoop => self assert: (Bt3981EvalblockClass collectReturnLoop) equals: 3
 
-  testClassCollectReturnSeq =>
-    self assert: (Bt3981EvalblockClass collectReturnSeq) equals: 3
+  testClassCollectReturnSeq => self assert: (Bt3981EvalblockClass collectReturnSeq) equals: 3
 
-  testClassCollectReturnSend =>
-    self assert: (Bt3981EvalblockClass collectReturnSend) equals: 3
+  testClassCollectReturnSend => self assert: (Bt3981EvalblockClass collectReturnSend) equals: 3
 
   testClassCollectArgumentSimple =>
     self assert: (Bt3981EvalblockClass collectArgumentSimple) equals: #(true)
@@ -770,41 +605,31 @@ TestCase subclass: Bt3981EvalblockTest
   testClassProtectedAssignedSend =>
     self assert: (Bt3981EvalblockClass protectedAssignedSend) equals: 3
 
-  testClassProtectedLastSimple =>
-    self assert: (Bt3981EvalblockClass protectedLastSimple) equals: 3
+  testClassProtectedLastSimple => self assert: (Bt3981EvalblockClass protectedLastSimple) equals: 3
 
-  testClassProtectedLastLoop =>
-    self assert: (Bt3981EvalblockClass protectedLastLoop) equals: 3
+  testClassProtectedLastLoop => self assert: (Bt3981EvalblockClass protectedLastLoop) equals: 3
 
-  testClassProtectedLastSeq =>
-    self assert: (Bt3981EvalblockClass protectedLastSeq) equals: 3
+  testClassProtectedLastSeq => self assert: (Bt3981EvalblockClass protectedLastSeq) equals: 3
 
-  testClassProtectedLastSend =>
-    self assert: (Bt3981EvalblockClass protectedLastSend) equals: 3
+  testClassProtectedLastSend => self assert: (Bt3981EvalblockClass protectedLastSend) equals: 3
 
   testClassProtectedNestedSimple =>
     self assert: (Bt3981EvalblockClass protectedNestedSimple) equals: 3
 
-  testClassProtectedNestedLoop =>
-    self assert: (Bt3981EvalblockClass protectedNestedLoop) equals: 3
+  testClassProtectedNestedLoop => self assert: (Bt3981EvalblockClass protectedNestedLoop) equals: 3
 
-  testClassProtectedNestedSeq =>
-    self assert: (Bt3981EvalblockClass protectedNestedSeq) equals: 3
+  testClassProtectedNestedSeq => self assert: (Bt3981EvalblockClass protectedNestedSeq) equals: 3
 
-  testClassProtectedNestedSend =>
-    self assert: (Bt3981EvalblockClass protectedNestedSend) equals: 3
+  testClassProtectedNestedSend => self assert: (Bt3981EvalblockClass protectedNestedSend) equals: 3
 
   testClassProtectedReturnSimple =>
     self assert: (Bt3981EvalblockClass protectedReturnSimple) equals: 3
 
-  testClassProtectedReturnLoop =>
-    self assert: (Bt3981EvalblockClass protectedReturnLoop) equals: 3
+  testClassProtectedReturnLoop => self assert: (Bt3981EvalblockClass protectedReturnLoop) equals: 3
 
-  testClassProtectedReturnSeq =>
-    self assert: (Bt3981EvalblockClass protectedReturnSeq) equals: 3
+  testClassProtectedReturnSeq => self assert: (Bt3981EvalblockClass protectedReturnSeq) equals: 3
 
-  testClassProtectedReturnSend =>
-    self assert: (Bt3981EvalblockClass protectedReturnSend) equals: 3
+  testClassProtectedReturnSend => self assert: (Bt3981EvalblockClass protectedReturnSend) equals: 3
 
   testClassProtectedArgumentSimple =>
     self assert: (Bt3981EvalblockClass protectedArgumentSimple) equals: true
@@ -821,194 +646,133 @@ TestCase subclass: Bt3981EvalblockTest
   testClassStoredAssignedSimple =>
     self assert: (Bt3981EvalblockClass storedAssignedSimple) equals: 3
 
-  testClassStoredAssignedLoop =>
-    self assert: (Bt3981EvalblockClass storedAssignedLoop) equals: 3
+  testClassStoredAssignedLoop => self assert: (Bt3981EvalblockClass storedAssignedLoop) equals: 3
 
-  testClassStoredAssignedSeq =>
-    self assert: (Bt3981EvalblockClass storedAssignedSeq) equals: 3
+  testClassStoredAssignedSeq => self assert: (Bt3981EvalblockClass storedAssignedSeq) equals: 3
 
-  testClassStoredAssignedSend =>
-    self assert: (Bt3981EvalblockClass storedAssignedSend) equals: 3
+  testClassStoredAssignedSend => self assert: (Bt3981EvalblockClass storedAssignedSend) equals: 3
 
-  testClassStoredLastSimple =>
-    self assert: (Bt3981EvalblockClass storedLastSimple) equals: 3
+  testClassStoredLastSimple => self assert: (Bt3981EvalblockClass storedLastSimple) equals: 3
 
-  testClassStoredLastLoop =>
-    self assert: (Bt3981EvalblockClass storedLastLoop) equals: 3
+  testClassStoredLastLoop => self assert: (Bt3981EvalblockClass storedLastLoop) equals: 3
 
-  testClassStoredLastSeq =>
-    self assert: (Bt3981EvalblockClass storedLastSeq) equals: 3
+  testClassStoredLastSeq => self assert: (Bt3981EvalblockClass storedLastSeq) equals: 3
 
-  testClassStoredLastSend =>
-    self assert: (Bt3981EvalblockClass storedLastSend) equals: 3
+  testClassStoredLastSend => self assert: (Bt3981EvalblockClass storedLastSend) equals: 3
 
-  testClassStoredNestedSimple =>
-    self assert: (Bt3981EvalblockClass storedNestedSimple) equals: 3
+  testClassStoredNestedSimple => self assert: (Bt3981EvalblockClass storedNestedSimple) equals: 3
 
-  testClassStoredNestedLoop =>
-    self assert: (Bt3981EvalblockClass storedNestedLoop) equals: 3
+  testClassStoredNestedLoop => self assert: (Bt3981EvalblockClass storedNestedLoop) equals: 3
 
-  testClassStoredNestedSeq =>
-    self assert: (Bt3981EvalblockClass storedNestedSeq) equals: 3
+  testClassStoredNestedSeq => self assert: (Bt3981EvalblockClass storedNestedSeq) equals: 3
 
-  testClassStoredNestedSend =>
-    self assert: (Bt3981EvalblockClass storedNestedSend) equals: 3
+  testClassStoredNestedSend => self assert: (Bt3981EvalblockClass storedNestedSend) equals: 3
 
-  testClassStoredReturnSimple =>
-    self assert: (Bt3981EvalblockClass storedReturnSimple) equals: 3
+  testClassStoredReturnSimple => self assert: (Bt3981EvalblockClass storedReturnSimple) equals: 3
 
-  testClassStoredReturnLoop =>
-    self assert: (Bt3981EvalblockClass storedReturnLoop) equals: 3
+  testClassStoredReturnLoop => self assert: (Bt3981EvalblockClass storedReturnLoop) equals: 3
 
-  testClassStoredReturnSeq =>
-    self assert: (Bt3981EvalblockClass storedReturnSeq) equals: 3
+  testClassStoredReturnSeq => self assert: (Bt3981EvalblockClass storedReturnSeq) equals: 3
 
-  testClassStoredReturnSend =>
-    self assert: (Bt3981EvalblockClass storedReturnSend) equals: 3
+  testClassStoredReturnSend => self assert: (Bt3981EvalblockClass storedReturnSend) equals: 3
 
   testClassStoredArgumentSimple =>
     self assert: (Bt3981EvalblockClass storedArgumentSimple) equals: true
 
-  testClassStoredArgumentLoop =>
-    self assert: (Bt3981EvalblockClass storedArgumentLoop) equals: true
+  testClassStoredArgumentLoop => self assert: (Bt3981EvalblockClass storedArgumentLoop) equals: true
 
-  testClassStoredArgumentSeq =>
-    self assert: (Bt3981EvalblockClass storedArgumentSeq) equals: true
+  testClassStoredArgumentSeq => self assert: (Bt3981EvalblockClass storedArgumentSeq) equals: true
 
-  testClassStoredArgumentSend =>
-    self assert: (Bt3981EvalblockClass storedArgumentSend) equals: true
+  testClassStoredArgumentSend => self assert: (Bt3981EvalblockClass storedArgumentSend) equals: true
 
-  testClassFfiAssignedSimple =>
-    self assert: (Bt3981EvalblockClass ffiAssignedSimple) equals: #(3)
+  testClassFfiAssignedSimple => self assert: (Bt3981EvalblockClass ffiAssignedSimple) equals: #(3)
 
-  testClassFfiAssignedLoop =>
-    self assert: (Bt3981EvalblockClass ffiAssignedLoop) equals: #(3)
+  testClassFfiAssignedLoop => self assert: (Bt3981EvalblockClass ffiAssignedLoop) equals: #(3)
 
-  testClassFfiAssignedSeq =>
-    self assert: (Bt3981EvalblockClass ffiAssignedSeq) equals: #(3)
+  testClassFfiAssignedSeq => self assert: (Bt3981EvalblockClass ffiAssignedSeq) equals: #(3)
 
-  testClassFfiAssignedSend =>
-    self assert: (Bt3981EvalblockClass ffiAssignedSend) equals: #(3)
+  testClassFfiAssignedSend => self assert: (Bt3981EvalblockClass ffiAssignedSend) equals: #(3)
 
-  testClassFfiLastSimple =>
-    self assert: (Bt3981EvalblockClass ffiLastSimple) equals: #(3)
+  testClassFfiLastSimple => self assert: (Bt3981EvalblockClass ffiLastSimple) equals: #(3)
 
-  testClassFfiLastLoop =>
-    self assert: (Bt3981EvalblockClass ffiLastLoop) equals: #(3)
+  testClassFfiLastLoop => self assert: (Bt3981EvalblockClass ffiLastLoop) equals: #(3)
 
-  testClassFfiLastSeq =>
-    self assert: (Bt3981EvalblockClass ffiLastSeq) equals: #(3)
+  testClassFfiLastSeq => self assert: (Bt3981EvalblockClass ffiLastSeq) equals: #(3)
 
-  testClassFfiLastSend =>
-    self assert: (Bt3981EvalblockClass ffiLastSend) equals: #(3)
+  testClassFfiLastSend => self assert: (Bt3981EvalblockClass ffiLastSend) equals: #(3)
 
-  testClassFfiNestedSimple =>
-    self assert: (Bt3981EvalblockClass ffiNestedSimple) equals: #(3)
+  testClassFfiNestedSimple => self assert: (Bt3981EvalblockClass ffiNestedSimple) equals: #(3)
 
-  testClassFfiNestedLoop =>
-    self assert: (Bt3981EvalblockClass ffiNestedLoop) equals: #(3)
+  testClassFfiNestedLoop => self assert: (Bt3981EvalblockClass ffiNestedLoop) equals: #(3)
 
-  testClassFfiNestedSeq =>
-    self assert: (Bt3981EvalblockClass ffiNestedSeq) equals: #(3)
+  testClassFfiNestedSeq => self assert: (Bt3981EvalblockClass ffiNestedSeq) equals: #(3)
 
-  testClassFfiNestedSend =>
-    self assert: (Bt3981EvalblockClass ffiNestedSend) equals: #(3)
+  testClassFfiNestedSend => self assert: (Bt3981EvalblockClass ffiNestedSend) equals: #(3)
 
-  testClassFfiReturnSimple =>
-    self assert: (Bt3981EvalblockClass ffiReturnSimple) equals: 3
+  testClassFfiReturnSimple => self assert: (Bt3981EvalblockClass ffiReturnSimple) equals: 3
 
-  testClassFfiReturnLoop =>
-    self assert: (Bt3981EvalblockClass ffiReturnLoop) equals: 3
+  testClassFfiReturnLoop => self assert: (Bt3981EvalblockClass ffiReturnLoop) equals: 3
 
-  testClassFfiReturnSeq =>
-    self assert: (Bt3981EvalblockClass ffiReturnSeq) equals: 3
+  testClassFfiReturnSeq => self assert: (Bt3981EvalblockClass ffiReturnSeq) equals: 3
 
-  testClassFfiReturnSend =>
-    self assert: (Bt3981EvalblockClass ffiReturnSend) equals: 3
+  testClassFfiReturnSend => self assert: (Bt3981EvalblockClass ffiReturnSend) equals: 3
 
   testClassFfiArgumentSimple =>
     self assert: (Bt3981EvalblockClass ffiArgumentSimple) equals: #(true)
 
-  testClassFfiArgumentLoop =>
-    self assert: (Bt3981EvalblockClass ffiArgumentLoop) equals: #(true)
+  testClassFfiArgumentLoop => self assert: (Bt3981EvalblockClass ffiArgumentLoop) equals: #(true)
 
-  testClassFfiArgumentSeq =>
-    self assert: (Bt3981EvalblockClass ffiArgumentSeq) equals: #(true)
+  testClassFfiArgumentSeq => self assert: (Bt3981EvalblockClass ffiArgumentSeq) equals: #(true)
 
-  testClassFfiArgumentSend =>
-    self assert: (Bt3981EvalblockClass ffiArgumentSend) equals: #(true)
+  testClassFfiArgumentSend => self assert: (Bt3981EvalblockClass ffiArgumentSend) equals: #(true)
 
-  testClassUserAssignedSimple =>
-    self assert: (Bt3981EvalblockClass userAssignedSimple) equals: 3
+  testClassUserAssignedSimple => self assert: (Bt3981EvalblockClass userAssignedSimple) equals: 3
 
-  testClassUserAssignedLoop =>
-    self assert: (Bt3981EvalblockClass userAssignedLoop) equals: 3
+  testClassUserAssignedLoop => self assert: (Bt3981EvalblockClass userAssignedLoop) equals: 3
 
-  testClassUserAssignedSeq =>
-    self assert: (Bt3981EvalblockClass userAssignedSeq) equals: 3
+  testClassUserAssignedSeq => self assert: (Bt3981EvalblockClass userAssignedSeq) equals: 3
 
-  testClassUserAssignedSend =>
-    self assert: (Bt3981EvalblockClass userAssignedSend) equals: 3
+  testClassUserAssignedSend => self assert: (Bt3981EvalblockClass userAssignedSend) equals: 3
 
-  testClassUserLastSimple =>
-    self assert: (Bt3981EvalblockClass userLastSimple) equals: 3
+  testClassUserLastSimple => self assert: (Bt3981EvalblockClass userLastSimple) equals: 3
 
-  testClassUserLastLoop =>
-    self assert: (Bt3981EvalblockClass userLastLoop) equals: 3
+  testClassUserLastLoop => self assert: (Bt3981EvalblockClass userLastLoop) equals: 3
 
-  testClassUserLastSeq =>
-    self assert: (Bt3981EvalblockClass userLastSeq) equals: 3
+  testClassUserLastSeq => self assert: (Bt3981EvalblockClass userLastSeq) equals: 3
 
-  testClassUserLastSend =>
-    self assert: (Bt3981EvalblockClass userLastSend) equals: 3
+  testClassUserLastSend => self assert: (Bt3981EvalblockClass userLastSend) equals: 3
 
-  testClassUserNestedSimple =>
-    self assert: (Bt3981EvalblockClass userNestedSimple) equals: 3
+  testClassUserNestedSimple => self assert: (Bt3981EvalblockClass userNestedSimple) equals: 3
 
-  testClassUserNestedLoop =>
-    self assert: (Bt3981EvalblockClass userNestedLoop) equals: 3
+  testClassUserNestedLoop => self assert: (Bt3981EvalblockClass userNestedLoop) equals: 3
 
-  testClassUserNestedSeq =>
-    self assert: (Bt3981EvalblockClass userNestedSeq) equals: 3
+  testClassUserNestedSeq => self assert: (Bt3981EvalblockClass userNestedSeq) equals: 3
 
-  testClassUserNestedSend =>
-    self assert: (Bt3981EvalblockClass userNestedSend) equals: 3
+  testClassUserNestedSend => self assert: (Bt3981EvalblockClass userNestedSend) equals: 3
 
-  testClassUserReturnSimple =>
-    self assert: (Bt3981EvalblockClass userReturnSimple) equals: 3
+  testClassUserReturnSimple => self assert: (Bt3981EvalblockClass userReturnSimple) equals: 3
 
-  testClassUserReturnLoop =>
-    self assert: (Bt3981EvalblockClass userReturnLoop) equals: 3
+  testClassUserReturnLoop => self assert: (Bt3981EvalblockClass userReturnLoop) equals: 3
 
-  testClassUserReturnSeq =>
-    self assert: (Bt3981EvalblockClass userReturnSeq) equals: 3
+  testClassUserReturnSeq => self assert: (Bt3981EvalblockClass userReturnSeq) equals: 3
 
-  testClassUserReturnSend =>
-    self assert: (Bt3981EvalblockClass userReturnSend) equals: 3
+  testClassUserReturnSend => self assert: (Bt3981EvalblockClass userReturnSend) equals: 3
 
-  testClassUserArgumentSimple =>
-    self assert: (Bt3981EvalblockClass userArgumentSimple) equals: true
+  testClassUserArgumentSimple => self assert: (Bt3981EvalblockClass userArgumentSimple) equals: true
 
-  testClassUserArgumentLoop =>
-    self assert: (Bt3981EvalblockClass userArgumentLoop) equals: true
+  testClassUserArgumentLoop => self assert: (Bt3981EvalblockClass userArgumentLoop) equals: true
 
-  testClassUserArgumentSeq =>
-    self assert: (Bt3981EvalblockClass userArgumentSeq) equals: true
+  testClassUserArgumentSeq => self assert: (Bt3981EvalblockClass userArgumentSeq) equals: true
 
-  testClassUserArgumentSend =>
-    self assert: (Bt3981EvalblockClass userArgumentSend) equals: true
+  testClassUserArgumentSend => self assert: (Bt3981EvalblockClass userArgumentSend) equals: true
 
-  testClassMatchArmSimple =>
-    self assert: (Bt3981EvalblockClass matchArmSimple) equals: 3
+  testClassMatchArmSimple => self assert: (Bt3981EvalblockClass matchArmSimple) equals: 3
 
-  testClassMatchArmAssigned =>
-    self assert: (Bt3981EvalblockClass matchArmAssigned) equals: 3
+  testClassMatchArmAssigned => self assert: (Bt3981EvalblockClass matchArmAssigned) equals: 3
 
-  testClassMatchArmSend =>
-    self assert: (Bt3981EvalblockClass matchArmSend) equals: 3
+  testClassMatchArmSend => self assert: (Bt3981EvalblockClass matchArmSend) equals: 3
 
-  testActorFoldAssignsOuter =>
-    self assert: (Bt3981EvalblockActor spawn foldAssignsOuter) equals: 3
+  testActorFoldAssignsOuter => self assert: (Bt3981EvalblockActor spawn foldAssignsOuter) equals: 3
 
   testActorFoldArmAssignsOuter =>
     self assert: (Bt3981EvalblockActor spawn foldArmAssignsOuter) equals: 3
@@ -1028,14 +792,11 @@ TestCase subclass: Bt3981EvalblockTest
   testActorDetectAssignsOuter =>
     self assert: (Bt3981EvalblockActor spawn detectAssignsOuter) equals: 3
 
-  testActorCollectArmE =>
-    self assert: (Bt3981EvalblockActor spawn collectArmE) equals: 3
+  testActorCollectArmE => self assert: (Bt3981EvalblockActor spawn collectArmE) equals: 3
 
-  testActorInjectArmAssign =>
-    self assert: (Bt3981EvalblockActor spawn injectArmAssign) equals: 3
+  testActorInjectArmAssign => self assert: (Bt3981EvalblockActor spawn injectArmAssign) equals: 3
 
-  testActorInjectLastValue =>
-    self assert: (Bt3981EvalblockActor spawn injectLastValue) equals: 3
+  testActorInjectLastValue => self assert: (Bt3981EvalblockActor spawn injectLastValue) equals: 3
 
   testActorInjectNonLastValue =>
     self assert: (Bt3981EvalblockActor spawn injectNonLastValue) equals: 1
@@ -1043,95 +804,69 @@ TestCase subclass: Bt3981EvalblockTest
   testActorSelectNonLastValue =>
     self assert: (Bt3981EvalblockActor spawn selectNonLastValue) equals: 1
 
-  testActorSelectLastValue =>
-    self assert: (Bt3981EvalblockActor spawn selectLastValue) equals: 1
+  testActorSelectLastValue => self assert: (Bt3981EvalblockActor spawn selectLastValue) equals: 1
 
   testActorDetectNonLastValue =>
     self assert: (Bt3981EvalblockActor spawn detectNonLastValue) equals: 1
 
-  testActorDetectLastValue =>
-    self assert: (Bt3981EvalblockActor spawn detectLastValue) equals: 1
+  testActorDetectLastValue => self assert: (Bt3981EvalblockActor spawn detectLastValue) equals: 1
 
   testActorDetectIfNoneBlock =>
     self assert: (Bt3981EvalblockActor spawn detectIfNoneBlock) equals: 3
 
-  testActorAndArm =>
-    self assert: (Bt3981EvalblockActor spawn andArm) equals: true
+  testActorAndArm => self assert: (Bt3981EvalblockActor spawn andArm) equals: true
 
-  testActorAndArmLast =>
-    self assert: (Bt3981EvalblockActor spawn andArmLast) equals: true
+  testActorAndArmLast => self assert: (Bt3981EvalblockActor spawn andArmLast) equals: true
 
-  testActorIfNilArm =>
-    self assert: (Bt3981EvalblockActor spawn ifNilArm) equals: 3
+  testActorIfNilArm => self assert: (Bt3981EvalblockActor spawn ifNilArm) equals: 3
 
-  testActorIfNotNilArm =>
-    self assert: (Bt3981EvalblockActor spawn ifNotNilArm) equals: 3
+  testActorIfNotNilArm => self assert: (Bt3981EvalblockActor spawn ifNotNilArm) equals: 3
 
-  testActorIfTrueOnlyArm =>
-    self assert: (Bt3981EvalblockActor spawn ifTrueOnlyArm) equals: 3
+  testActorIfTrueOnlyArm => self assert: (Bt3981EvalblockActor spawn ifTrueOnlyArm) equals: 3
 
-  testActorIfFalseArm =>
-    self assert: (Bt3981EvalblockActor spawn ifFalseArm) equals: 3
+  testActorIfFalseArm => self assert: (Bt3981EvalblockActor spawn ifFalseArm) equals: 3
 
-  testActorNested2Statement =>
-    self assert: (Bt3981EvalblockActor spawn nested2Statement) equals: 3
+  testActorNested2Statement => self assert: (Bt3981EvalblockActor spawn nested2Statement) equals: 3
 
-  testActorNested2Assigned =>
-    self assert: (Bt3981EvalblockActor spawn nested2Assigned) equals: 3
+  testActorNested2Assigned => self assert: (Bt3981EvalblockActor spawn nested2Assigned) equals: 3
 
-  testActorNested3Statement =>
-    self assert: (Bt3981EvalblockActor spawn nested3Statement) equals: 3
+  testActorNested3Statement => self assert: (Bt3981EvalblockActor spawn nested3Statement) equals: 3
 
-  testActorNested2InCollect =>
-    self assert: (Bt3981EvalblockActor spawn nested2InCollect) equals: 3
+  testActorNested2InCollect => self assert: (Bt3981EvalblockActor spawn nested2InCollect) equals: 3
 
-  testActorStoredArmLast =>
-    self assert: (Bt3981EvalblockActor spawn storedArmLast) equals: 3
+  testActorStoredArmLast => self assert: (Bt3981EvalblockActor spawn storedArmLast) equals: 3
 
   testActorStoredArmAssigned =>
     self assert: (Bt3981EvalblockActor spawn storedArmAssigned) equals: 3
 
-  testActorFfiArmLast =>
-    self assert: (Bt3981EvalblockActor spawn ffiArmLast) equals: 3
+  testActorFfiArmLast => self assert: (Bt3981EvalblockActor spawn ffiArmLast) equals: 3
 
-  testActorUserArmLast =>
-    self assert: (Bt3981EvalblockActor spawn userArmLast) equals: 3
+  testActorUserArmLast => self assert: (Bt3981EvalblockActor spawn userArmLast) equals: 3
 
-  testActorStoredNonLast =>
-    self assert: (Bt3981EvalblockActor spawn storedNonLast) equals: 7
+  testActorStoredNonLast => self assert: (Bt3981EvalblockActor spawn storedNonLast) equals: 7
 
-  testActorFfiNonLast =>
-    self assert: (Bt3981EvalblockActor spawn ffiNonLast) equals: #(7)
+  testActorFfiNonLast => self assert: (Bt3981EvalblockActor spawn ffiNonLast) equals: #(7)
 
-  testActorUserNonLast =>
-    self assert: (Bt3981EvalblockActor spawn userNonLast) equals: 7
+  testActorUserNonLast => self assert: (Bt3981EvalblockActor spawn userNonLast) equals: 7
 
-  testActorDoLastStatement =>
-    self assert: (Bt3981EvalblockActor spawn doLastStatement) equals: 3
+  testActorDoLastStatement => self assert: (Bt3981EvalblockActor spawn doLastStatement) equals: 3
 
-  testActorProtectedNonLast =>
-    self assert: (Bt3981EvalblockActor spawn protectedNonLast) equals: 7
+  testActorProtectedNonLast => self assert: (Bt3981EvalblockActor spawn protectedNonLast) equals: 7
 
-  testActorHandlerNonLast =>
-    self assert: (Bt3981EvalblockActor spawn handlerNonLast) equals: 7
+  testActorHandlerNonLast => self assert: (Bt3981EvalblockActor spawn handlerNonLast) equals: 7
 
-  testActorCleanupNonLast =>
-    self assert: (Bt3981EvalblockActor spawn cleanupNonLast) equals: 7
+  testActorCleanupNonLast => self assert: (Bt3981EvalblockActor spawn cleanupNonLast) equals: 7
 
-  testActorFoldArmNonLast =>
-    self assert: (Bt3981EvalblockActor spawn foldArmNonLast) equals: 3
+  testActorFoldArmNonLast => self assert: (Bt3981EvalblockActor spawn foldArmNonLast) equals: 3
 
-  testActorWhileBodyLast =>
-    self assert: (Bt3981EvalblockActor spawn whileBodyLast) equals: 1
+  testActorWhileBodyLast => self assert: (Bt3981EvalblockActor spawn whileBodyLast) equals: 1
 
-  testActorWhileBodyNonLast =>
-    self assert: (Bt3981EvalblockActor spawn whileBodyNonLast) equals: 1
+  testActorWhileBodyNonLast => self assert: (Bt3981EvalblockActor spawn whileBodyNonLast) equals: 1
 
   testActorWhileBodyAssigned =>
     self assert: (Bt3981EvalblockActor spawn whileBodyAssigned) equals: 1
 
-  testActorWhileCondNonLast =>
-    self assert: (Bt3981EvalblockActor spawn whileCondNonLast) equals: 1
+  testActorWhileCondNonLast => self assert: (Bt3981EvalblockActor spawn whileCondNonLast) equals: 1
 
   testActorCountedLastStatement =>
     self assert: (Bt3981EvalblockActor spawn countedLastStatement) equals: 3
@@ -1157,29 +892,22 @@ TestCase subclass: Bt3981EvalblockTest
   testActorMethodArgumentSend =>
     self assert: (Bt3981EvalblockActor spawn methodArgumentSend) equals: true
 
-  testActorArmReturnSimple =>
-    self assert: (Bt3981EvalblockActor spawn armReturnSimple) equals: 3
+  testActorArmReturnSimple => self assert: (Bt3981EvalblockActor spawn armReturnSimple) equals: 3
 
-  testActorArmReturnLoop =>
-    self assert: (Bt3981EvalblockActor spawn armReturnLoop) equals: 3
+  testActorArmReturnLoop => self assert: (Bt3981EvalblockActor spawn armReturnLoop) equals: 3
 
-  testActorArmReturnSeq =>
-    self assert: (Bt3981EvalblockActor spawn armReturnSeq) equals: 3
+  testActorArmReturnSeq => self assert: (Bt3981EvalblockActor spawn armReturnSeq) equals: 3
 
-  testActorArmReturnSend =>
-    self assert: (Bt3981EvalblockActor spawn armReturnSend) equals: 3
+  testActorArmReturnSend => self assert: (Bt3981EvalblockActor spawn armReturnSend) equals: 3
 
   testActorArmArgumentSimple =>
     self assert: (Bt3981EvalblockActor spawn armArgumentSimple) equals: true
 
-  testActorArmArgumentLoop =>
-    self assert: (Bt3981EvalblockActor spawn armArgumentLoop) equals: true
+  testActorArmArgumentLoop => self assert: (Bt3981EvalblockActor spawn armArgumentLoop) equals: true
 
-  testActorArmArgumentSeq =>
-    self assert: (Bt3981EvalblockActor spawn armArgumentSeq) equals: true
+  testActorArmArgumentSeq => self assert: (Bt3981EvalblockActor spawn armArgumentSeq) equals: true
 
-  testActorArmArgumentSend =>
-    self assert: (Bt3981EvalblockActor spawn armArgumentSend) equals: true
+  testActorArmArgumentSend => self assert: (Bt3981EvalblockActor spawn armArgumentSend) equals: true
 
   testActorCollectReturnSimple =>
     self assert: (Bt3981EvalblockActor spawn collectReturnSimple) equals: 3
@@ -1187,8 +915,7 @@ TestCase subclass: Bt3981EvalblockTest
   testActorCollectReturnLoop =>
     self assert: (Bt3981EvalblockActor spawn collectReturnLoop) equals: 3
 
-  testActorCollectReturnSeq =>
-    self assert: (Bt3981EvalblockActor spawn collectReturnSeq) equals: 3
+  testActorCollectReturnSeq => self assert: (Bt3981EvalblockActor spawn collectReturnSeq) equals: 3
 
   testActorCollectReturnSend =>
     self assert: (Bt3981EvalblockActor spawn collectReturnSend) equals: 3
@@ -1211,8 +938,7 @@ TestCase subclass: Bt3981EvalblockTest
   testActorProtectedLastLoop =>
     self assert: (Bt3981EvalblockActor spawn protectedLastLoop) equals: 3
 
-  testActorProtectedLastSeq =>
-    self assert: (Bt3981EvalblockActor spawn protectedLastSeq) equals: 3
+  testActorProtectedLastSeq => self assert: (Bt3981EvalblockActor spawn protectedLastSeq) equals: 3
 
   testActorProtectedLastSend =>
     self assert: (Bt3981EvalblockActor spawn protectedLastSend) equals: 3
@@ -1265,41 +991,31 @@ TestCase subclass: Bt3981EvalblockTest
   testActorStoredAssignedSend =>
     self assert: (Bt3981EvalblockActor spawn storedAssignedSend) equals: 3
 
-  testActorStoredLastSimple =>
-    self assert: (Bt3981EvalblockActor spawn storedLastSimple) equals: 3
+  testActorStoredLastSimple => self assert: (Bt3981EvalblockActor spawn storedLastSimple) equals: 3
 
-  testActorStoredLastLoop =>
-    self assert: (Bt3981EvalblockActor spawn storedLastLoop) equals: 3
+  testActorStoredLastLoop => self assert: (Bt3981EvalblockActor spawn storedLastLoop) equals: 3
 
-  testActorStoredLastSeq =>
-    self assert: (Bt3981EvalblockActor spawn storedLastSeq) equals: 3
+  testActorStoredLastSeq => self assert: (Bt3981EvalblockActor spawn storedLastSeq) equals: 3
 
-  testActorStoredLastSend =>
-    self assert: (Bt3981EvalblockActor spawn storedLastSend) equals: 3
+  testActorStoredLastSend => self assert: (Bt3981EvalblockActor spawn storedLastSend) equals: 3
 
   testActorStoredNestedSimple =>
     self assert: (Bt3981EvalblockActor spawn storedNestedSimple) equals: 3
 
-  testActorStoredNestedLoop =>
-    self assert: (Bt3981EvalblockActor spawn storedNestedLoop) equals: 3
+  testActorStoredNestedLoop => self assert: (Bt3981EvalblockActor spawn storedNestedLoop) equals: 3
 
-  testActorStoredNestedSeq =>
-    self assert: (Bt3981EvalblockActor spawn storedNestedSeq) equals: 3
+  testActorStoredNestedSeq => self assert: (Bt3981EvalblockActor spawn storedNestedSeq) equals: 3
 
-  testActorStoredNestedSend =>
-    self assert: (Bt3981EvalblockActor spawn storedNestedSend) equals: 3
+  testActorStoredNestedSend => self assert: (Bt3981EvalblockActor spawn storedNestedSend) equals: 3
 
   testActorStoredReturnSimple =>
     self assert: (Bt3981EvalblockActor spawn storedReturnSimple) equals: 3
 
-  testActorStoredReturnLoop =>
-    self assert: (Bt3981EvalblockActor spawn storedReturnLoop) equals: 3
+  testActorStoredReturnLoop => self assert: (Bt3981EvalblockActor spawn storedReturnLoop) equals: 3
 
-  testActorStoredReturnSeq =>
-    self assert: (Bt3981EvalblockActor spawn storedReturnSeq) equals: 3
+  testActorStoredReturnSeq => self assert: (Bt3981EvalblockActor spawn storedReturnSeq) equals: 3
 
-  testActorStoredReturnSend =>
-    self assert: (Bt3981EvalblockActor spawn storedReturnSend) equals: 3
+  testActorStoredReturnSend => self assert: (Bt3981EvalblockActor spawn storedReturnSend) equals: 3
 
   testActorStoredArgumentSimple =>
     self assert: (Bt3981EvalblockActor spawn storedArgumentSimple) equals: true
@@ -1316,50 +1032,35 @@ TestCase subclass: Bt3981EvalblockTest
   testActorFfiAssignedSimple =>
     self assert: (Bt3981EvalblockActor spawn ffiAssignedSimple) equals: #(3)
 
-  testActorFfiAssignedLoop =>
-    self assert: (Bt3981EvalblockActor spawn ffiAssignedLoop) equals: #(3)
+  testActorFfiAssignedLoop => self assert: (Bt3981EvalblockActor spawn ffiAssignedLoop) equals: #(3)
 
-  testActorFfiAssignedSeq =>
-    self assert: (Bt3981EvalblockActor spawn ffiAssignedSeq) equals: #(3)
+  testActorFfiAssignedSeq => self assert: (Bt3981EvalblockActor spawn ffiAssignedSeq) equals: #(3)
 
-  testActorFfiAssignedSend =>
-    self assert: (Bt3981EvalblockActor spawn ffiAssignedSend) equals: #(3)
+  testActorFfiAssignedSend => self assert: (Bt3981EvalblockActor spawn ffiAssignedSend) equals: #(3)
 
-  testActorFfiLastSimple =>
-    self assert: (Bt3981EvalblockActor spawn ffiLastSimple) equals: #(3)
+  testActorFfiLastSimple => self assert: (Bt3981EvalblockActor spawn ffiLastSimple) equals: #(3)
 
-  testActorFfiLastLoop =>
-    self assert: (Bt3981EvalblockActor spawn ffiLastLoop) equals: #(3)
+  testActorFfiLastLoop => self assert: (Bt3981EvalblockActor spawn ffiLastLoop) equals: #(3)
 
-  testActorFfiLastSeq =>
-    self assert: (Bt3981EvalblockActor spawn ffiLastSeq) equals: #(3)
+  testActorFfiLastSeq => self assert: (Bt3981EvalblockActor spawn ffiLastSeq) equals: #(3)
 
-  testActorFfiLastSend =>
-    self assert: (Bt3981EvalblockActor spawn ffiLastSend) equals: #(3)
+  testActorFfiLastSend => self assert: (Bt3981EvalblockActor spawn ffiLastSend) equals: #(3)
 
-  testActorFfiNestedSimple =>
-    self assert: (Bt3981EvalblockActor spawn ffiNestedSimple) equals: #(3)
+  testActorFfiNestedSimple => self assert: (Bt3981EvalblockActor spawn ffiNestedSimple) equals: #(3)
 
-  testActorFfiNestedLoop =>
-    self assert: (Bt3981EvalblockActor spawn ffiNestedLoop) equals: #(3)
+  testActorFfiNestedLoop => self assert: (Bt3981EvalblockActor spawn ffiNestedLoop) equals: #(3)
 
-  testActorFfiNestedSeq =>
-    self assert: (Bt3981EvalblockActor spawn ffiNestedSeq) equals: #(3)
+  testActorFfiNestedSeq => self assert: (Bt3981EvalblockActor spawn ffiNestedSeq) equals: #(3)
 
-  testActorFfiNestedSend =>
-    self assert: (Bt3981EvalblockActor spawn ffiNestedSend) equals: #(3)
+  testActorFfiNestedSend => self assert: (Bt3981EvalblockActor spawn ffiNestedSend) equals: #(3)
 
-  testActorFfiReturnSimple =>
-    self assert: (Bt3981EvalblockActor spawn ffiReturnSimple) equals: 3
+  testActorFfiReturnSimple => self assert: (Bt3981EvalblockActor spawn ffiReturnSimple) equals: 3
 
-  testActorFfiReturnLoop =>
-    self assert: (Bt3981EvalblockActor spawn ffiReturnLoop) equals: 3
+  testActorFfiReturnLoop => self assert: (Bt3981EvalblockActor spawn ffiReturnLoop) equals: 3
 
-  testActorFfiReturnSeq =>
-    self assert: (Bt3981EvalblockActor spawn ffiReturnSeq) equals: 3
+  testActorFfiReturnSeq => self assert: (Bt3981EvalblockActor spawn ffiReturnSeq) equals: 3
 
-  testActorFfiReturnSend =>
-    self assert: (Bt3981EvalblockActor spawn ffiReturnSend) equals: 3
+  testActorFfiReturnSend => self assert: (Bt3981EvalblockActor spawn ffiReturnSend) equals: 3
 
   testActorFfiArgumentSimple =>
     self assert: (Bt3981EvalblockActor spawn ffiArgumentSimple) equals: #(true)
@@ -1376,50 +1077,35 @@ TestCase subclass: Bt3981EvalblockTest
   testActorUserAssignedSimple =>
     self assert: (Bt3981EvalblockActor spawn userAssignedSimple) equals: 3
 
-  testActorUserAssignedLoop =>
-    self assert: (Bt3981EvalblockActor spawn userAssignedLoop) equals: 3
+  testActorUserAssignedLoop => self assert: (Bt3981EvalblockActor spawn userAssignedLoop) equals: 3
 
-  testActorUserAssignedSeq =>
-    self assert: (Bt3981EvalblockActor spawn userAssignedSeq) equals: 3
+  testActorUserAssignedSeq => self assert: (Bt3981EvalblockActor spawn userAssignedSeq) equals: 3
 
-  testActorUserAssignedSend =>
-    self assert: (Bt3981EvalblockActor spawn userAssignedSend) equals: 3
+  testActorUserAssignedSend => self assert: (Bt3981EvalblockActor spawn userAssignedSend) equals: 3
 
-  testActorUserLastSimple =>
-    self assert: (Bt3981EvalblockActor spawn userLastSimple) equals: 3
+  testActorUserLastSimple => self assert: (Bt3981EvalblockActor spawn userLastSimple) equals: 3
 
-  testActorUserLastLoop =>
-    self assert: (Bt3981EvalblockActor spawn userLastLoop) equals: 3
+  testActorUserLastLoop => self assert: (Bt3981EvalblockActor spawn userLastLoop) equals: 3
 
-  testActorUserLastSeq =>
-    self assert: (Bt3981EvalblockActor spawn userLastSeq) equals: 3
+  testActorUserLastSeq => self assert: (Bt3981EvalblockActor spawn userLastSeq) equals: 3
 
-  testActorUserLastSend =>
-    self assert: (Bt3981EvalblockActor spawn userLastSend) equals: 3
+  testActorUserLastSend => self assert: (Bt3981EvalblockActor spawn userLastSend) equals: 3
 
-  testActorUserNestedSimple =>
-    self assert: (Bt3981EvalblockActor spawn userNestedSimple) equals: 3
+  testActorUserNestedSimple => self assert: (Bt3981EvalblockActor spawn userNestedSimple) equals: 3
 
-  testActorUserNestedLoop =>
-    self assert: (Bt3981EvalblockActor spawn userNestedLoop) equals: 3
+  testActorUserNestedLoop => self assert: (Bt3981EvalblockActor spawn userNestedLoop) equals: 3
 
-  testActorUserNestedSeq =>
-    self assert: (Bt3981EvalblockActor spawn userNestedSeq) equals: 3
+  testActorUserNestedSeq => self assert: (Bt3981EvalblockActor spawn userNestedSeq) equals: 3
 
-  testActorUserNestedSend =>
-    self assert: (Bt3981EvalblockActor spawn userNestedSend) equals: 3
+  testActorUserNestedSend => self assert: (Bt3981EvalblockActor spawn userNestedSend) equals: 3
 
-  testActorUserReturnSimple =>
-    self assert: (Bt3981EvalblockActor spawn userReturnSimple) equals: 3
+  testActorUserReturnSimple => self assert: (Bt3981EvalblockActor spawn userReturnSimple) equals: 3
 
-  testActorUserReturnLoop =>
-    self assert: (Bt3981EvalblockActor spawn userReturnLoop) equals: 3
+  testActorUserReturnLoop => self assert: (Bt3981EvalblockActor spawn userReturnLoop) equals: 3
 
-  testActorUserReturnSeq =>
-    self assert: (Bt3981EvalblockActor spawn userReturnSeq) equals: 3
+  testActorUserReturnSeq => self assert: (Bt3981EvalblockActor spawn userReturnSeq) equals: 3
 
-  testActorUserReturnSend =>
-    self assert: (Bt3981EvalblockActor spawn userReturnSend) equals: 3
+  testActorUserReturnSend => self assert: (Bt3981EvalblockActor spawn userReturnSend) equals: 3
 
   testActorUserArgumentSimple =>
     self assert: (Bt3981EvalblockActor spawn userArgumentSimple) equals: true
@@ -1427,8 +1113,7 @@ TestCase subclass: Bt3981EvalblockTest
   testActorUserArgumentLoop =>
     self assert: (Bt3981EvalblockActor spawn userArgumentLoop) equals: true
 
-  testActorUserArgumentSeq =>
-    self assert: (Bt3981EvalblockActor spawn userArgumentSeq) equals: true
+  testActorUserArgumentSeq => self assert: (Bt3981EvalblockActor spawn userArgumentSeq) equals: true
 
   testActorUserArgumentSend =>
     self assert: (Bt3981EvalblockActor spawn userArgumentSend) equals: true

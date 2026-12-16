@@ -82,24 +82,22 @@ Actor subclass: Bt3912MatchActor
 
   loop: xs =>
     t := 0
-    xs
-      do: [:e |
-        e match: [
-          1 -> (t := t + 1);
-          _ -> (t := t + 10)
-        ]
+    xs do: [:e |
+      e match: [
+        1 -> (t := t + 1);
+        _ -> (t := t + 10)
       ]
+    ]
     t
 
   inArm: flag x: x =>
     t := 0
-    flag
-      ifTrue: [
-        x match: [
-          1 -> (t := 5);
-          _ -> 0
-        ]
+    flag ifTrue: [
+      x match: [
+        1 -> (t := 5);
+        _ -> 0
       ]
+    ]
     t
 
   nested: x y: y =>
@@ -151,16 +149,14 @@ Actor subclass: Bt3912MatchActor
 
   lastInLoop: xs =>
     t := 0
-    xs
-      do: [:e |
-        e > 1
-          ifTrue: [
-            e match: [
-              2 -> (t := t + 100);
-              _ -> (t := t + 1000)
-            ]
-          ]
+    xs do: [:e |
+      e > 1 ifTrue: [
+        e match: [
+          2 -> (t := t + 100);
+          _ -> (t := t + 1000)
+        ]
       ]
+    ]
     t
 
   readWrite: x =>

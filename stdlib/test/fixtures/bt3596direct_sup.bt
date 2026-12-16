@@ -10,7 +10,5 @@ Supervisor subclass: Bt3596DirectSup
   strategy -> #oneForOne | #oneForAll | #restForOne => #oneForOne
 
   childSpecs -> List =>
-    victimSpec := Bt3596DirectVictim supervisionSpec withArgs: #{
-      #tableName => #bt3596Direct
-    }
+    victimSpec := Bt3596DirectVictim supervisionSpec withArgs: #{#tableName => #bt3596Direct}
     #(victimSpec)

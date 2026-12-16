@@ -128,7 +128,8 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
     self.isOk
       ifTrue: [self.okValue]
       ifFalse: [
-        Exception signal: "Cannot access 'value' on Result error — use valueOr:, ifOk:ifError:, or unwrap"
+        Exception
+          signal: "Cannot access 'value' on Result error — use valueOr:, ifOk:ifError:, or unwrap"
       ]
 
   /// The error reason. Raises if this is an ok Result.
@@ -156,8 +157,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) valueOr: 0    // => 42
   /// (Result error: #x) valueOr: 0 // => 0
   /// ```
-  valueOr: default :: T -> T =>
-    self.isOk ifTrue: [self.okValue] ifFalse: [default]
+  valueOr: default :: T -> T => self.isOk ifTrue: [self.okValue] ifFalse: [default]
 
   /// Unwrap the success value, or evaluate a block with the error reason.
   ///
@@ -166,7 +166,9 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) valueOrDo: [:e | 0]       // => 42
   /// (Result error: #x) valueOrDo: [:e | -1]   // => -1
   /// ```
-  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) valueOrDo: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `valueOrDo:`.
+  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) valueOrDo: 42` stays
+  /// accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for
+  /// `valueOrDo:`.
   valueOrDo: block :: Block(E, T) -> T @unchecked(block) =>
     self.isOk
       ifTrue: [self.okValue]
@@ -192,8 +194,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) unwrap         // => 42
   /// (Result error: #x) unwrap      // => ERROR: unwrap called on Result error: #x
   /// ```
-  unwrap -> T =>
-    self.isOk ifTrue: [self.okValue] ifFalse: [self unwrapError: self.errReason]
+  unwrap -> T => self.isOk ifTrue: [self.okValue] ifFalse: [self unwrapError: self.errReason]
 
   /// Internal FFI seam (ADR 0101 Part 4): raise the appropriate exception for
   /// `unwrap` on a `Result error` (re-raising an `Exception` reason directly,
@@ -207,8 +208,7 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// Stays inline FFI (not `self delegate`): the backing function takes only
   /// `aReason`, not `self` — `self delegate` would wrongly thread `self` as
   /// an extra leading argument.
-  internal unwrapError: aReason :: E -> T =>
-    (Erlang beamtalk_result) unwrapError: aReason
+  internal unwrapError: aReason :: E -> T => (Erlang beamtalk_result) unwrapError: aReason
 
   // ===== Instance Methods — Transformers =====
 
@@ -243,7 +243,8 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   ///   // => Result error: "wrapped: #x"
   /// (Result ok: 42) mapError: [:e | "oops"]   // => Result ok: 42
   /// ```
-  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) mapError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `mapError:`.
+  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) mapError: 42` stays accepted
+  /// (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `mapError:`.
   mapError: block :: Block(E, F) -> Result(T, F) @unchecked(block) =>
     self.isOk
       ifTrue: [self]
@@ -271,7 +272,8 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// chain := (Result ok: 1) andThen: [:v | Result error: #fail].
   /// chain ifError: [:_ | "handled"]                // => "handled"
   /// ```
-  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) ifError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifError:`.
+  /// unchecked(block): evaluated only for an error, so `(Result ok: 1) ifError: 42` stays accepted
+  /// (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifError:`.
   ifError: block :: Block(E, Object) -> Object @unchecked(block) =>
     self.isOk
       ifTrue: [self]
@@ -296,7 +298,10 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) ifOk: [:v | v + 1] ifError: [:e | -1]    // => 43
   /// (Result error: #x) ifOk: [:v | v] ifError: [:e | 0]      // => 0
   /// ```
-  /// unchecked(errorBlock): evaluated only for an error, so `(Result ok: 1) ifOk: [...] ifError: 42` stays accepted (ADR 0160 decision 9). A non-block that is evaluated raises the `type_error` for `ifOk:ifError:`. `okBlock` stays checked at entry.
+  /// unchecked(errorBlock): evaluated only for an error, so
+  /// `(Result ok: 1) ifOk: [...] ifError: 42` stays accepted (ADR 0160 decision 9). A non-block
+  /// that is evaluated raises the `type_error` for `ifOk:ifError:`. `okBlock` stays checked at
+  /// entry.
   ifOk: okBlock :: Block(T, R) ifError: errorBlock :: Block(E, R) -> R @unchecked(errorBlock) =>
     self.isOk
       ifTrue: [okBlock value: self.okValue]
@@ -322,6 +327,6 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result error: #x) printString    // => "Result error: #x"
   /// ```
   printString -> String =>
-    self.isOk ifTrue: [
-      "Result ok: " ++ self.okValue printString
-    ] ifFalse: ["Result error: " ++ self.errReason printString]
+    self.isOk
+      ifTrue: ["Result ok: " ++ self.okValue printString]
+      ifFalse: ["Result error: " ++ self.errReason printString]

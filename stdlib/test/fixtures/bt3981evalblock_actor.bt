@@ -245,109 +245,99 @@ Actor subclass: Bt3981EvalblockActor
     flag ifTrue: [[[self peek: 3] value] value] ifFalse: [0]
 
   collectAssignedSimple =>
-    #(1)
-      collect: [:z |
-        r := [
-          n := 3
-          n
-        ] value
-        r
-      ]
+    #(1) collect: [:z |
+      r := [
+        n := 3
+        n
+      ] value
+      r
+    ]
 
   collectAssignedLoop =>
-    #(1)
-      collect: [:z |
-        r := [
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-        r
-      ]
+    #(1) collect: [:z |
+      r := [
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+      r
+    ]
 
   collectAssignedSeq =>
-    #(1)
-      collect: [:z |
-        r := [
-          n := 1
-          n := n + 2
-          n
-        ] value
-        r
-      ]
+    #(1) collect: [:z |
+      r := [
+        n := 1
+        n := n + 2
+        n
+      ] value
+      r
+    ]
 
   collectAssignedSend =>
-    #(1)
-      collect: [:z |
-        r := [self peek: 3] value
-        r
-      ]
+    #(1) collect: [:z |
+      r := [self peek: 3] value
+      r
+    ]
 
   collectLastSimple =>
-    #(1)
-      collect: [:z |
-        [
-          n := 3
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      [
+        n := 3
+        n
+      ] value
+    ]
 
   collectLastLoop =>
-    #(1)
-      collect: [:z |
-        [
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      [
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+    ]
 
   collectLastSeq =>
-    #(1)
-      collect: [:z |
-        [
-          n := 1
-          n := n + 2
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      [
+        n := 1
+        n := n + 2
+        n
+      ] value
+    ]
 
   collectLastSend => #(1) collect: [:z | [self peek: 3] value]
 
   collectNestedSimple =>
-    #(1)
-      collect: [:z |
+    #(1) collect: [:z |
+      [
         [
-          [
-            n := 3
-            n
-          ] value
+          n := 3
+          n
         ] value
-      ]
+      ] value
+    ]
 
   collectNestedLoop =>
-    #(1)
-      collect: [:z |
+    #(1) collect: [:z |
+      [
         [
-          [
-            n := 0
-            #(1, 2) do: [:y | n := n + y]
-            n
-          ] value
+          n := 0
+          #(1, 2) do: [:y | n := n + y]
+          n
         ] value
-      ]
+      ] value
+    ]
 
   collectNestedSeq =>
-    #(1)
-      collect: [:z |
+    #(1) collect: [:z |
+      [
         [
-          [
-            n := 1
-            n := n + 2
-            n
-          ] value
+          n := 1
+          n := n + 2
+          n
         ] value
-      ]
+      ] value
+    ]
 
   collectNestedSend => #(1) collect: [:z | [[self peek: 3] value] value]
 
@@ -416,58 +406,54 @@ Actor subclass: Bt3981EvalblockActor
   // or inside an arm of the body. As a statement it is a compile error.
   foldAssignsOuter =>
     r := 0
-    #(1)
-      do: [:z |
-        r := [
-          n := 3
-          n
-        ] value
-      ]
+    #(1) do: [:z |
+      r := [
+        n := 3
+        n
+      ] value
+    ]
     r
 
   foldArmAssignsOuter =>
     r := 0
     flag := true
-    #(1)
-      do: [:z |
-        flag
-          ifTrue: [
-            r := [
-              n := 3
-              n
-            ] value
-          ]
-          ifFalse: [0]
-      ]
+    #(1) do: [:z |
+      flag
+        ifTrue: [
+          r := [
+            n := 3
+            n
+          ] value
+        ]
+        ifFalse: [0]
+    ]
     r
 
   foldWritesThenArm =>
     r := 0
     flag := true
-    #(1)
-      do: [:z |
-        r := 3
-        flag
-          ifTrue: [
-            [
-              n := 4
-              n
-            ] value
-          ]
-          ifFalse: [0]
-      ]
+    #(1) do: [:z |
+      r := 3
+      flag
+        ifTrue: [
+          [
+            n := 4
+            n
+          ] value
+        ]
+        ifFalse: [0]
+    ]
     r
 
   collectAssignsOuter =>
     r := 0
     @expect discarded_update
-    #(1)
-      collect: [:z |
-        r := [
-          n := 3
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      r := [
+        n := 3
+        n
+      ] value
+    ]
     r
 
   injectAssignsOuter =>
@@ -485,14 +471,13 @@ Actor subclass: Bt3981EvalblockActor
   selectAssignsOuter =>
     r := 0
     @expect discarded_update
-    #(1)
-      select: [:z |
-        r := [
-          n := 3
-          n
-        ] value
-        true
-      ]
+    #(1) select: [:z |
+      r := [
+        n := 3
+        n
+      ] value
+      true
+    ]
     r
 
   detectAssignsOuter =>
@@ -512,18 +497,17 @@ Actor subclass: Bt3981EvalblockActor
     r := 0
     flag := true
     @expect discarded_update
-    #(1)
-      collect: [:z |
-        r := 3
-        flag
-          ifTrue: [
-            [
-              n := 4
-              n
-            ] value
-          ]
-          ifFalse: [0]
-      ]
+    #(1) collect: [:z |
+      r := 3
+      flag
+        ifTrue: [
+          [
+            n := 4
+            n
+          ] value
+        ]
+        ifFalse: [0]
+    ]
     r
 
   injectArmAssign =>
@@ -568,23 +552,21 @@ Actor subclass: Bt3981EvalblockActor
       ]
 
   selectNonLastValue =>
-    (#(1)
-      select: [:z |
-        [
-          n := 3
-          n
-        ] value
-        true
-      ]) size
+    (#(1) select: [:z |
+      [
+        n := 3
+        n
+      ] value
+      true
+    ]) size
 
   selectLastValue =>
-    (#(1)
-      select: [:z |
-        [
-          n := 3
-          n =:= 3
-        ] value
-      ]) size
+    (#(1) select: [:z |
+      [
+        n := 3
+        n =:= 3
+      ] value
+    ]) size
 
   detectNonLastValue =>
     #(1)
@@ -619,64 +601,58 @@ Actor subclass: Bt3981EvalblockActor
 
   andArm =>
     flag := true
-    flag
-      and: [
-        [
-          n := 3
-          n
-        ] value
-        true
-      ]
+    flag and: [
+      [
+        n := 3
+        n
+      ] value
+      true
+    ]
 
   andArmLast =>
     flag := true
-    flag
-      and: [
-        [
-          n := true
-          n
-        ] value
-      ]
+    flag and: [
+      [
+        n := true
+        n
+      ] value
+    ]
 
   ifNilArm =>
     x := nil
-    x
-      ifNil: [
-        [
-          n := 3
-          n
-        ] value
-      ]
+    x ifNil: [
+      [
+        n := 3
+        n
+      ] value
+    ]
 
   ifNotNilArm =>
     x := 1
-    x
-      ifNotNil: [:v |
-        [
-          n := 3
-          n
-        ] value
-      ]
+    x ifNotNil: [:v |
+      [
+        n := 3
+        n
+      ] value
+    ]
 
   ifTrueOnlyArm =>
     flag := true
-    flag
-      ifTrue: [
-        [
-          n := 3
-          n
-        ] value
-      ]
+    flag ifTrue: [
+      [
+        n := 3
+        n
+      ] value
+    ]
 
   ifFalseArm =>
     flag := false
-    flag
-      ifFalse: [
-        [
-          n := 3
-          n
-        ] value
-      ]
+    flag ifFalse: [
+      [
+        n := 3
+        n
+      ] value
+    ]
 
   nested2Statement =>
     [
@@ -712,17 +688,16 @@ Actor subclass: Bt3981EvalblockActor
     ] value
 
   nested2InCollect =>
-    (#(1)
-      collect: [:z |
+    (#(1) collect: [:z |
+      [
         [
           [
-            [
-              n := 3
-              n
-            ] value
+            n := 3
+            n
           ] value
         ] value
-      ]) first
+      ] value
+    ]) first
 
   storedArmLast =>
     flag := true
@@ -770,17 +745,16 @@ Actor subclass: Bt3981EvalblockActor
 
   userArmLast =>
     flag := true
-    self
-      ap: [
-        flag
-          ifTrue: [
-            [
-              n := 3
-              n
-            ] value
-          ]
-          ifFalse: [0]
-      ]
+    self ap: [
+      flag
+        ifTrue: [
+          [
+            n := 3
+            n
+          ] value
+        ]
+        ifFalse: [0]
+    ]
 
   storedNonLast =>
     b := [:z |
@@ -804,23 +778,21 @@ Actor subclass: Bt3981EvalblockActor
       with: #(1)
 
   userNonLast =>
-    self
-      ap: [
-        [
-          n := 3
-          n
-        ] value
-        7
-      ]
+    self ap: [
+      [
+        n := 3
+        n
+      ] value
+      7
+    ]
 
   doLastStatement =>
-    #(1)
-      do: [:z |
-        [
-          n := 3
-          n
-        ] value
-      ]
+    #(1) do: [:z |
+      [
+        n := 3
+        n
+      ] value
+    ]
     3
 
   protectedNonLast =>
@@ -844,68 +816,63 @@ Actor subclass: Bt3981EvalblockActor
       ]
 
   cleanupNonLast =>
-    [7]
-      ensure: [
-        [
-          n := 3
-          n
-        ] value
-        nil
-      ]
+    [7] ensure: [
+      [
+        n := 3
+        n
+      ] value
+      nil
+    ]
 
   foldArmNonLast =>
     r := 0
     flag := true
-    #(1)
-      do: [:z |
-        r := 3
-        flag
-          ifTrue: [
-            [
-              n := 4
-              n
-            ] value
-            5
-          ]
-          ifFalse: [0]
-      ]
+    #(1) do: [:z |
+      r := 3
+      flag
+        ifTrue: [
+          [
+            n := 4
+            n
+          ] value
+          5
+        ]
+        ifFalse: [0]
+    ]
     r
 
   // Loop bodies (BEAM-measured).
   whileBodyLast =>
     self.hits := 0
-    [self.hits < 1]
-      whileTrue: [
-        self.hits := self.hits + 1
-        [
-          n := 3
-          n
-        ] value
-      ]
+    [self.hits < 1] whileTrue: [
+      self.hits := self.hits + 1
+      [
+        n := 3
+        n
+      ] value
+    ]
     self.hits
 
   whileBodyNonLast =>
     self.hits := 0
-    [self.hits < 1]
-      whileTrue: [
-        [
-          n := 3
-          n
-        ] value
-        self.hits := self.hits + 1
-      ]
+    [self.hits < 1] whileTrue: [
+      [
+        n := 3
+        n
+      ] value
+      self.hits := self.hits + 1
+    ]
     self.hits
 
   whileBodyAssigned =>
     self.hits := 0
-    [self.hits < 1]
-      whileTrue: [
-        q := [
-          n := 3
-          n
-        ] value
-        self.hits := self.hits + q - 2
-      ]
+    [self.hits < 1] whileTrue: [
+      q := [
+        n := 3
+        n
+      ] value
+      self.hits := self.hits + q - 2
+    ]
     self.hits
 
   // A `whileTrue:` condition whose first statement is the block (BT-3948's
@@ -933,13 +900,12 @@ Actor subclass: Bt3981EvalblockActor
     3
 
   timesLastStatement =>
-    1
-      timesRepeat: [
-        [
-          n := 3
-          n
-        ] value
-      ]
+    1 timesRepeat: [
+      [
+        n := 3
+        n
+      ] value
+    ]
     3
 
   countedAssignsOuter =>
@@ -956,13 +922,12 @@ Actor subclass: Bt3981EvalblockActor
 
   timesAssignsOuter =>
     r := 0
-    1
-      timesRepeat: [
-        r := [
-          n := 3
-          n
-        ] value
-      ]
+    1 timesRepeat: [
+      r := [
+        n := 3
+        n
+      ] value
+    ]
     r
 
   methodArgumentSimple =>
@@ -1072,70 +1037,63 @@ Actor subclass: Bt3981EvalblockActor
     flag ifTrue: [#(3) includes: [self peek: 3] value] ifFalse: [0]
 
   collectReturnSimple =>
-    #(1)
-      collect: [:z |
-        ^[
-          n := 3
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      ^[
+        n := 3
+        n
+      ] value
+    ]
 
   collectReturnLoop =>
-    #(1)
-      collect: [:z |
-        ^[
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      ^[
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+    ]
 
   collectReturnSeq =>
-    #(1)
-      collect: [:z |
-        ^[
-          n := 1
-          n := n + 2
-          n
-        ] value
-      ]
+    #(1) collect: [:z |
+      ^[
+        n := 1
+        n := n + 2
+        n
+      ] value
+    ]
 
   collectReturnSend => #(1) collect: [:z | ^[self peek: 3] value]
 
   collectArgumentSimple =>
-    #(1)
-      collect: [:z |
-        #(3)
-          includes: [
-            n := 3
-            n
-          ] value
-      ]
+    #(1) collect: [:z |
+      #(3)
+        includes: [
+          n := 3
+          n
+        ] value
+    ]
 
   collectArgumentLoop =>
-    #(1)
-      collect: [:z |
-        #(3)
-          includes: [
-            n := 0
-            #(1, 2) do: [:y | n := n + y]
-            n
-          ] value
-      ]
+    #(1) collect: [:z |
+      #(3)
+        includes: [
+          n := 0
+          #(1, 2) do: [:y | n := n + y]
+          n
+        ] value
+    ]
 
   collectArgumentSeq =>
-    #(1)
-      collect: [:z |
-        #(3)
-          includes: [
-            n := 1
-            n := n + 2
-            n
-          ] value
-      ]
+    #(1) collect: [:z |
+      #(3)
+        includes: [
+          n := 1
+          n := n + 2
+          n
+        ] value
+    ]
 
-  collectArgumentSend =>
-    #(1) collect: [:z | #(3) includes: [self peek: 3] value]
+  collectArgumentSend => #(1) collect: [:z | #(3) includes: [self peek: 3] value]
 
   protectedLastSimple =>
     [
@@ -1256,8 +1214,7 @@ Actor subclass: Bt3981EvalblockActor
         ] value
     ] on: Error do: [:e | 0]
 
-  protectedArgumentSend =>
-    [#(3) includes: [self peek: 3] value] on: Error do: [:e | 0]
+  protectedArgumentSend => [#(3) includes: [self peek: 3] value] on: Error do: [:e | 0]
 
   storedAssignedSimple =>
     b := [:z |
@@ -1554,8 +1511,7 @@ Actor subclass: Bt3981EvalblockActor
       ]
       with: #(1)
 
-  ffiNestedSend =>
-    (Erlang lists) map: [:z | [[self peek: 3] value] value] with: #(1)
+  ffiNestedSend => (Erlang lists) map: [:z | [[self peek: 3] value] value] with: #(1)
 
   ffiReturnSimple =>
     (Erlang lists)
@@ -1626,177 +1582,160 @@ Actor subclass: Bt3981EvalblockActor
       ]
       with: #(1)
 
-  ffiArgumentSend =>
-    (Erlang lists) map: [:z | #(3) includes: [self peek: 3] value] with: #(1)
+  ffiArgumentSend => (Erlang lists) map: [:z | #(3) includes: [self peek: 3] value] with: #(1)
 
   userAssignedSimple =>
-    self
-      ap: [
-        r := [
-          n := 3
-          n
-        ] value
-        r
-      ]
+    self ap: [
+      r := [
+        n := 3
+        n
+      ] value
+      r
+    ]
 
   userAssignedLoop =>
-    self
-      ap: [
-        r := [
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-        r
-      ]
+    self ap: [
+      r := [
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+      r
+    ]
 
   userAssignedSeq =>
-    self
-      ap: [
-        r := [
-          n := 1
-          n := n + 2
-          n
-        ] value
-        r
-      ]
+    self ap: [
+      r := [
+        n := 1
+        n := n + 2
+        n
+      ] value
+      r
+    ]
 
   userAssignedSend =>
-    self
-      ap: [
-        r := [self peek: 3] value
-        r
-      ]
+    self ap: [
+      r := [self peek: 3] value
+      r
+    ]
 
   userLastSimple =>
-    self
-      ap: [
-        [
-          n := 3
-          n
-        ] value
-      ]
+    self ap: [
+      [
+        n := 3
+        n
+      ] value
+    ]
 
   userLastLoop =>
-    self
-      ap: [
-        [
-          n := 0
-          #(1, 2) do: [:y | n := n + y]
-          n
-        ] value
-      ]
+    self ap: [
+      [
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+    ]
 
   userLastSeq =>
-    self
-      ap: [
-        [
-          n := 1
-          n := n + 2
-          n
-        ] value
-      ]
+    self ap: [
+      [
+        n := 1
+        n := n + 2
+        n
+      ] value
+    ]
 
   userLastSend => self ap: [[self peek: 3] value]
 
   userNestedSimple =>
-    self
-      ap: [
+    self ap: [
+      [
         [
-          [
-            n := 3
-            n
-          ] value
-        ] value
-      ]
-
-  userNestedLoop =>
-    self
-      ap: [
-        [
-          [
-            n := 0
-            #(1, 2) do: [:y | n := n + y]
-            n
-          ] value
-        ] value
-      ]
-
-  userNestedSeq =>
-    self
-      ap: [
-        [
-          [
-            n := 1
-            n := n + 2
-            n
-          ] value
-        ] value
-      ]
-
-  userNestedSend => self ap: [[[self peek: 3] value] value]
-
-  userReturnSimple =>
-    self
-      ap: [
-        ^[
           n := 3
           n
         ] value
-      ]
+      ] value
+    ]
 
-  userReturnLoop =>
-    self
-      ap: [
-        ^[
+  userNestedLoop =>
+    self ap: [
+      [
+        [
           n := 0
           #(1, 2) do: [:y | n := n + y]
           n
         ] value
-      ]
+      ] value
+    ]
 
-  userReturnSeq =>
-    self
-      ap: [
-        ^[
+  userNestedSeq =>
+    self ap: [
+      [
+        [
           n := 1
           n := n + 2
           n
         ] value
-      ]
+      ] value
+    ]
+
+  userNestedSend => self ap: [[[self peek: 3] value] value]
+
+  userReturnSimple =>
+    self ap: [
+      ^[
+        n := 3
+        n
+      ] value
+    ]
+
+  userReturnLoop =>
+    self ap: [
+      ^[
+        n := 0
+        #(1, 2) do: [:y | n := n + y]
+        n
+      ] value
+    ]
+
+  userReturnSeq =>
+    self ap: [
+      ^[
+        n := 1
+        n := n + 2
+        n
+      ] value
+    ]
 
   userReturnSend => self ap: [^[self peek: 3] value]
 
   userArgumentSimple =>
-    self
-      ap: [
-        #(3)
-          includes: [
-            n := 3
-            n
-          ] value
-      ]
+    self ap: [
+      #(3)
+        includes: [
+          n := 3
+          n
+        ] value
+    ]
 
   userArgumentLoop =>
-    self
-      ap: [
-        #(3)
-          includes: [
-            n := 0
-            #(1, 2) do: [:y | n := n + y]
-            n
-          ] value
-      ]
+    self ap: [
+      #(3)
+        includes: [
+          n := 0
+          #(1, 2) do: [:y | n := n + y]
+          n
+        ] value
+    ]
 
   userArgumentSeq =>
-    self
-      ap: [
-        #(3)
-          includes: [
-            n := 1
-            n := n + 2
-            n
-          ] value
-      ]
+    self ap: [
+      #(3)
+        includes: [
+          n := 1
+          n := n + 2
+          n
+        ] value
+    ]
 
   userArgumentSend => self ap: [#(3) includes: [self peek: 3] value]

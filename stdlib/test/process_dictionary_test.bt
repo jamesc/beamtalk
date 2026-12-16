@@ -9,15 +9,13 @@ TestCase subclass: ProcessDictionaryTest
     ProcessDictionary erase: #pdTestA
     ProcessDictionary erase: #pdTestB
 
-  testMissingKeyAnswersNil =>
-    self assert: (ProcessDictionary at: #pdTestA) equals: nil
+  testMissingKeyAnswersNil => self assert: (ProcessDictionary at: #pdTestA) equals: nil
 
   testPutThenAt =>
     ProcessDictionary at: #pdTestA put: 42
     self assert: (ProcessDictionary at: #pdTestA) equals: 42
 
-  testPutAnswersNilWhenNew =>
-    self assert: (ProcessDictionary at: #pdTestA put: 1) equals: nil
+  testPutAnswersNilWhenNew => self assert: (ProcessDictionary at: #pdTestA put: 1) equals: nil
 
   testPutAnswersPreviousValue =>
     ProcessDictionary at: #pdTestA put: 1
@@ -36,8 +34,7 @@ TestCase subclass: ProcessDictionaryTest
     self assert: (ProcessDictionary erase: #pdTestA) equals: 5
     self assert: (ProcessDictionary at: #pdTestA) equals: nil
 
-  testEraseMissingAnswersNil =>
-    self assert: (ProcessDictionary erase: #pdTestB) equals: nil
+  testEraseMissingAnswersNil => self assert: (ProcessDictionary erase: #pdTestB) equals: nil
 
   testKeysListsStoredKeys =>
     ProcessDictionary at: #pdTestA put: 1

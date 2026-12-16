@@ -6,11 +6,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 fn method(body: &str) -> String {
@@ -27,8 +23,6 @@ fn a_send_with_three_or_more_keywords_that_fits_stays_on_one_line() {
         next(&src),
         method(EMIT).replace("run: x =>\n    ", "run: x => ")
     );
-    // `current` always breaks 3+ keywords.
-    assert!(current(&src).contains("self\n      emit: x\n"));
 }
 
 #[test]
@@ -61,8 +55,6 @@ fn one_and_two_keyword_sends_break_one_keyword_per_line_when_they_do_not_fit() {
       level: #info
 "
     );
-    // `current` leaves the 2-keyword send on one line, past the limit.
-    assert!(current(&method(two)).lines().any(|l| l.len() > 100));
 
     let one = r#"self items at: "a long key that goes on and on and on and on and on and on and on and on and on and on and on and on and on""#;
     assert_eq!(
@@ -84,7 +76,7 @@ fn short_one_and_two_keyword_sends_are_unchanged() {
         "x at: 1 ifAbsent: [nil]",
         "self assert: x equals: 3",
     ] {
-        assert_eq!(next(&method(body)), current(&method(body)), "{body}");
+        assert!(next(&method(body)).contains(body), "{body}");
     }
 }
 
@@ -149,7 +141,19 @@ fn a_pipeline_stage_breaks_its_keywords_under_the_first() {
 #[test]
 fn an_argument_that_holds_a_newline_still_breaks_every_keyword() {
     let src = "Object subclass: Foo\n\n  run: a =>\n    a at: 1 ifAbsent: [\n      self log\n      0\n    ]\n";
-    assert_eq!(next(src), current(src));
+    assert_eq!(
+        next(src),
+        "Object subclass: Foo
+
+  run: a =>
+    a
+      at: 1
+      ifAbsent: [
+        self log
+        0
+      ]
+"
+    );
 }
 
 #[test]

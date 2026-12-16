@@ -60,25 +60,19 @@ TestCase subclass: CallNodeLineTest
     x + 1
 
   testIfNotNilFrameReportsItsLine =>
-    trace := [
-      self notNil: 1 block: [:x | x / 0]
-    ] on: Exception do: [:e | e stackTrace]
+    trace := [self notNil: 1 block: [:x | x / 0]] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #notNil:block: in: trace
     self assert: frame line equals: 15
     self assert: (frame file endsWith: "call_node_line_test.bt")
 
   testEnsureFrameReportsItsLine =>
-    trace := [
-      self ensure: [1 / 0] cleanup: [nil]
-    ] on: Exception do: [:e | e stackTrace]
+    trace := [self ensure: [1 / 0] cleanup: [nil]] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #ensure:cleanup: in: trace
     self assert: frame line equals: 19
     self assert: (frame file endsWith: "call_node_line_test.bt")
 
   testWhileTrueFrameReportsItsLine =>
-    trace := [
-      self loop: [true] body: [1 / 0]
-    ] on: Exception do: [:e | e stackTrace]
+    trace := [self loop: [true] body: [1 / 0]] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #loop:body: in: trace
     self assert: frame line equals: 23
     self assert: (frame file endsWith: "call_node_line_test.bt")
@@ -108,9 +102,7 @@ TestCase subclass: CallNodeLineTest
     self assert: (frame file endsWith: "call_node_line_test.bt")
 
   testConcatDynamicFrameReportsItsLine =>
-    trace := [
-      self concatDynamic: "a" with: 1
-    ] on: Exception do: [:e | e stackTrace]
+    trace := [self concatDynamic: "a" with: 1] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #concatDynamic:with: in: trace
     self assert: frame line equals: 47
     self assert: (frame file endsWith: "call_node_line_test.bt")

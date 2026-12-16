@@ -14,30 +14,22 @@ TestCase subclass: InheritedClassNewTest
 
   lookUp: name :: Symbol -> Dynamic => Beamtalk classNamed: name
 
-  testBaseRunsItsOwnNew =>
-    self assert: InheritedNewBase new equals: #{#viaBase => true}
+  testBaseRunsItsOwnNew => self assert: InheritedNewBase new equals: #{#viaBase => true}
 
-  testChildInheritsNewStatic =>
-    self assert: InheritedNewChild new equals: #{#viaBase => true}
+  testChildInheritsNewStatic => self assert: InheritedNewChild new equals: #{#viaBase => true}
 
   testChildInheritsNewDynamic =>
-    self assert: (self lookUp: #InheritedNewChild) new equals: #{
-      #viaBase => true
-    }
+    self assert: (self lookUp: #InheritedNewChild) new equals: #{#viaBase => true}
 
   testGrandchildInheritsNewStatic =>
     self assert: InheritedNewGrandchild new equals: #{#viaBase => true}
 
   testGrandchildInheritsNewDynamic =>
-    self assert: (self lookUp: #InheritedNewGrandchild) new equals: #{
-      #viaBase => true
-    }
+    self assert: (self lookUp: #InheritedNewGrandchild) new equals: #{#viaBase => true}
 
   testOwnNewStillWins =>
     self assert: InheritedNewOverride new equals: #{#viaOverride => true}
-    self assert: (self lookUp: #InheritedNewOverride) new equals: #{
-      #viaOverride => true
-    }
+    self assert: (self lookUp: #InheritedNewOverride) new equals: #{#viaOverride => true}
 
   // The Announcer case from the issue: the inherited constructor mints the
   // `ref`, and the instance carries the subclass name.
@@ -56,28 +48,22 @@ TestCase subclass: InheritedClassNewTest
     self assert: a class equals: InheritedNewAnnouncer
     self assert: (a when: TestEvent do: [:e | nil]) isActive equals: true
 
-  testAnnouncerStillBuildsAnnouncer =>
-    self assert: Announcer new class equals: Announcer
+  testAnnouncerStillBuildsAnnouncer => self assert: Announcer new class equals: Announcer
 
   // The singleton system bus is reached only through `current`; it must not
   // inherit Announcer's constructor and mint a private-ref lookalike.
   testSystemAnnouncerNewRaises =>
-    self should: [
-      (self lookUp: #SystemAnnouncer) new
-    ] raise: #instantiation_error
+    self should: [(self lookUp: #SystemAnnouncer) new] raise: #instantiation_error
     self assert: SystemAnnouncer current class equals: SystemAnnouncer
 
   // BT-4738: a class-side `self new` honours an inherited user `class new`,
   // for the class defining the factory and for subclasses inheriting it.
-  testSelfNewInFactoryRunsOwnNew =>
-    self assert: InheritedNewBase make equals: #{#viaBase => true}
+  testSelfNewInFactoryRunsOwnNew => self assert: InheritedNewBase make equals: #{#viaBase => true}
 
   testInheritedFactorySelfNewRunsInheritedNew =>
     self assert: InheritedNewChild make equals: #{#viaBase => true}
     self assert: InheritedNewGrandchild make equals: #{#viaBase => true}
-    self assert: (self lookUp: #InheritedNewGrandchild) make equals: #{
-      #viaBase => true
-    }
+    self assert: (self lookUp: #InheritedNewGrandchild) make equals: #{#viaBase => true}
 
   testSelfNewInFactoryOwnNewStillWins =>
     self assert: InheritedNewOverride make equals: #{#viaOverride => true}

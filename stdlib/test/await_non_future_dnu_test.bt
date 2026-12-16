@@ -12,5 +12,4 @@ TestCase subclass: AwaitNonFutureDnuTest
   testAwaitForeverOnStringIsDoesNotUnderstand =>
     self should: ["s" perform: #awaitForever] raise: #does_not_understand
 
-  testObjectDoesNotRespondToAwait =>
-    self assert: (3 respondsTo: #await) equals: false
+  testObjectDoesNotRespondToAwait => self assert: (3 respondsTo: #await) equals: false

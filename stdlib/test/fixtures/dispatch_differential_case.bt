@@ -16,29 +16,21 @@ abstract TestCase subclass: DispatchDifferentialCase
 
   // `beamtalk_message_dispatch:send/3`, called explicitly: the dynamic path.
   dynamic: selector :: Symbol args: args :: List to: receiver =>
-    Erlang erlang
-      apply: #beamtalk_message_dispatch
-      module: #send
-      args: #(receiver, selector, args)
+    Erlang erlang apply: #beamtalk_message_dispatch module: #send args: #(receiver, selector, args)
 
   // `Module:dispatch/3`, called explicitly: exactly the call the tag-matched
   // arm of a guarded direct call emits. The module is a method argument, not
   // a literal at the `apply` site, so erlc cannot fold it into a static remote
   // call (BT-4150 reads its test module's import table).
   rawDispatch: selector :: Symbol args: args :: List to: receiver in: module :: Symbol =>
-    Erlang erlang
-      apply: module
-      module: #dispatch
-      args: #(selector, args, receiver)
+    Erlang erlang apply: module module: #dispatch args: #(selector, args, receiver)
 
   // The observable outcome of a block: its value, or the full structured
   // shape of the error it raised.
   outcomeOf: aBlock :: Block -> List =>
     [#(#returned, aBlock value)]
       on: Exception
-      do: [:e |
-        #(#raised, e class name, e kind, e selector, e errorClass, e message, e hint)
-      ]
+      do: [:e | #(#raised, e class name, e kind, e selector, e errorClass, e message, e hint)]
 
   // Runs `directBlock` and `dynBlock`, asserts they agree, and answers the
   // shared outcome so callers can also pin what it is.
@@ -51,19 +43,8 @@ abstract TestCase subclass: DispatchDifferentialCase
   // through the dynamic send, asserts they agree, and answers the outcome.
   armOutcome: selector :: Symbol args: args :: List on: receiver in: module :: Symbol -> List =>
     self
-      assertSameOutcome: [
-        self
-          rawDispatch: selector
-          args: args
-          to: receiver
-          in: module
-      ]
-      as: [
-        self
-          dynamic: selector
-          args: args
-          to: receiver
-      ]
+      assertSameOutcome: [self rawDispatch: selector args: args to: receiver in: module]
+      as: [self dynamic: selector args: args to: receiver]
 
   // One send row: `typed` is a one-argument block whose parameter is
   // annotated, so the send in it compiles with that static receiver type (a
@@ -72,9 +53,7 @@ abstract TestCase subclass: DispatchDifferentialCase
   // along in the comparison, so a failure names its row. Answers the outcome.
   send: label :: Symbol typed: typed :: Block dynamic: dynamic :: Block on: receiver -> List =>
     direct := self outcomeOf: [typed value: receiver]
-    self assert: #(label, direct) equals: #(label, self outcomeOf: [
-      dynamic value: receiver
-    ])
+    self assert: #(label, direct) equals: #(label, self outcomeOf: [dynamic value: receiver])
     direct
 
   // One class-side row (BT-4298, ADR 0142): `literal` is a zero-argument
@@ -84,7 +63,5 @@ abstract TestCase subclass: DispatchDifferentialCase
   // give the same outcome; `label` names the row. Answers the outcome.
   classSend: label :: Symbol literal: literal :: Block dynamic: dynamic :: Block on: cls -> List =>
     direct := self outcomeOf: literal
-    self assert: #(label, direct) equals: #(label, self outcomeOf: [
-      dynamic value: cls
-    ])
+    self assert: #(label, direct) equals: #(label, self outcomeOf: [dynamic value: cls])
     direct

@@ -7,4 +7,7 @@
 Supervisor subclass: Bt3966NestSup
 
   childSpecs =>
-    #((Bt3966Worker supervisionSpec withId: #solo withRestart: #permanent), (Bt3966WorkerPool supervisionSpec withId: #pool))
+    #(
+      (Bt3966Worker supervisionSpec withId: #solo withRestart: #permanent),
+      (Bt3966WorkerPool supervisionSpec withId: #pool)
+    )

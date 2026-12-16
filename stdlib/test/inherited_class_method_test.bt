@@ -20,20 +20,16 @@
 
 TestCase subclass: InheritedClassMethodTest
 
-  testInheritedUnaryViaSelf =>
-    self assert: InheritedChild tagViaSelf equals: #parent
+  testInheritedUnaryViaSelf => self assert: InheritedChild tagViaSelf equals: #parent
 
-  testInheritedUnaryViaExplicitParent =>
-    self assert: InheritedChild tagViaParent equals: #parent
+  testInheritedUnaryViaExplicitParent => self assert: InheritedChild tagViaParent equals: #parent
 
-  testInheritedKeywordViaSelf =>
-    self assert: (InheritedChild doubleViaSelf: 7) equals: 14
+  testInheritedKeywordViaSelf => self assert: (InheritedChild doubleViaSelf: 7) equals: 14
 
   testInheritedKeywordViaExplicitParent =>
     self assert: (InheritedChild doubleViaParent: 7) equals: 14
 
-  testInheritedKeywordWithTwoPartsViaSelf =>
-    self assert: (InheritedChild addViaSelf: 4) equals: 7
+  testInheritedKeywordWithTwoPartsViaSelf => self assert: (InheritedChild addViaSelf: 4) equals: 7
 
   testChainedInheritedCallsInOneMethodBody =>
     // Two inherited self-sends in one class method body: the second must
@@ -46,7 +42,5 @@ TestCase subclass: InheritedClassMethodTest
     // of a selector that doesn't exist on any ancestor must surface as
     // does_not_understand, never badarg.
     self
-      assert: (TestCase new should: [
-        InheritedChild callNonExistent
-      ] raise: #does_not_understand)
+      assert: (TestCase new should: [InheritedChild callNonExistent] raise: #does_not_understand)
       equals: nil

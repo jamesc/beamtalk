@@ -48,36 +48,35 @@ TestCase subclass: Adr0133EnumerableUserTest
     ] ensure: [table delete]
 
   // --- `do:` forwarding to the inner List ---
-  testForwardingDoWrite =>
-    self assert: (Adr0133EnumerableUser doWrite: self forwarding) equals: 6
+  testForwardingDoWrite => self assert: (Adr0133EnumerableUser doWrite: self forwarding) equals: 6
 
   testForwardingInjectWrite =>
-    self should: [
-      Adr0133EnumerableUser injectWrite: self forwarding
-    ] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser injectWrite: self forwarding]
+      raise: #stateful_block_dispatch
 
   testForwardingCollectWrite =>
-    self should: [
-      Adr0133EnumerableUser collectWrite: self forwarding
-    ] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser collectWrite: self forwarding]
+      raise: #stateful_block_dispatch
 
   testForwardingSelectWrite =>
-    self should: [
-      Adr0133EnumerableUser selectWrite: self forwarding
-    ] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser selectWrite: self forwarding]
+      raise: #stateful_block_dispatch
 
   testForwardingDetectWrite =>
-    self should: [
-      Adr0133EnumerableUser detectWrite: self forwarding
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser detectNoneWrite: self forwarding
-    ] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser detectWrite: self forwarding]
+      raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser detectNoneWrite: self forwarding]
+      raise: #stateful_block_dispatch
 
   testForwardingAnySatisfyWrite =>
-    self should: [
-      Adr0133EnumerableUser anySatisfyWrite: self forwarding
-    ] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser anySatisfyWrite: self forwarding]
+      raise: #stateful_block_dispatch
 
   testForwardingPure =>
     self assert: (Adr0133EnumerableUser injectPure: self forwarding) equals: 6
@@ -88,36 +87,27 @@ TestCase subclass: Adr0133EnumerableUserTest
     self assert: (Adr0133EnumerableUser anySatisfyPure: self forwarding)
 
   // --- `do:` by hand (a `whileTrue:` over an index) ---
-  testHandWalkDoWrite =>
-    self assert: (Adr0133EnumerableUser doWrite: self handWalk) equals: 6
+  testHandWalkDoWrite => self assert: (Adr0133EnumerableUser doWrite: self handWalk) equals: 6
 
   testHandWalkInjectWrite =>
-    self should: [
-      Adr0133EnumerableUser injectWrite: self handWalk
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser injectWrite: self handWalk] raise: #stateful_block_dispatch
 
   testHandWalkCollectWrite =>
-    self should: [
-      Adr0133EnumerableUser collectWrite: self handWalk
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser collectWrite: self handWalk] raise: #stateful_block_dispatch
 
   testHandWalkSelectWrite =>
-    self should: [
-      Adr0133EnumerableUser selectWrite: self handWalk
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser selectWrite: self handWalk] raise: #stateful_block_dispatch
 
   testHandWalkDetectWrite =>
-    self should: [
-      Adr0133EnumerableUser detectWrite: self handWalk
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser detectNoneWrite: self handWalk
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser detectWrite: self handWalk] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser detectNoneWrite: self handWalk]
+      raise: #stateful_block_dispatch
 
   testHandWalkAnySatisfyWrite =>
-    self should: [
-      Adr0133EnumerableUser anySatisfyWrite: self handWalk
-    ] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser anySatisfyWrite: self handWalk]
+      raise: #stateful_block_dispatch
 
   testHandWalkPure =>
     self assert: (Adr0133EnumerableUser injectPure: self handWalk) equals: 6
@@ -169,44 +159,24 @@ TestCase subclass: Adr0133EnumerableUserTest
   // `inject:into:`, but the guard asks about the selector the user sent).
   testOwnEachWithIndexRaises =>
     c := Adr0133EnumerableOwnEach new: #{#items => #(1, 2, 3)}
-    self should: [
-      Adr0133EnumerableUser eachWithIndexWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser separatedByWrite: c
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser eachWithIndexWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser separatedByWrite: c] raise: #stateful_block_dispatch
 
   testOwnInjectRefusesEverythingThatRunsThroughIt =>
     c := Adr0133EnumerableOwnInject new: #{#items => #(1, 2, 3)}
-    self should: [
-      Adr0133EnumerableUser injectWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser eachWithIndexWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser separatedByWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser collectWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser selectWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser countWrite: c
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser injectWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser eachWithIndexWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser separatedByWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser collectWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser selectWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser countWrite: c] raise: #stateful_block_dispatch
     // `do:` is the fold's own source and is never refused.
     self assert: (Adr0133EnumerableUser doWrite: c) equals: 6
 
   testOwnSelectRefusesReject =>
     c := Adr0133EnumerableOwnSelect new: #{#items => #(1, 2, 3)}
-    self should: [
-      Adr0133EnumerableUser selectWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser rejectWrite: c
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser selectWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser rejectWrite: c] raise: #stateful_block_dispatch
 
   // `uses: Enumerable` with no override of its own folds every message it
   // provides (`size`, `isEmpty`, ... are not collection messages).
@@ -219,15 +189,9 @@ TestCase subclass: Adr0133EnumerableUserTest
   testStdlibEnumerableOwnAnySatisfy =>
     c := Adr0133EnumerableStdlibOwnAny new: #{#items => #(1, 2, 3)}
     self deny: (Adr0133EnumerableUser anySatisfyPure: c)
-    self should: [
-      Adr0133EnumerableUser anySatisfyWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser injectWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser collectWrite: c
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser anySatisfyWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser injectWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser collectWrite: c] raise: #stateful_block_dispatch
     self assert: (Adr0133EnumerableUser doWrite: c) equals: 6
 
   // --- BT-3951: `species`, the pure send runs through ---
@@ -235,15 +199,9 @@ TestCase subclass: Adr0133EnumerableUserTest
   // class-side `withAll:` the stdlib's `collect:`/`select:` end in.
   testOwnClassSideWithAllRefusesCollectWrite =>
     c := Adr0133EnumerableOwnWithAll new: #{#items => #(1, 2, 3)}
-    self should: [
-      Adr0133EnumerableUser collectWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser selectWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser rejectWrite: c
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser collectWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser selectWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser rejectWrite: c] raise: #stateful_block_dispatch
     // Only `collect:`/`select:`/`reject:` end in `species withAll:`; the rest
     // of the collection messages still fold.
     self assert: (Adr0133EnumerableUser doWrite: c) equals: 6
@@ -265,36 +223,30 @@ TestCase subclass: Adr0133EnumerableUserTest
 
   testOwnSpeciesRefusesCollectWrite =>
     c := Adr0133EnumerableOwnSpecies new: #{#items => #(1, 2, 3)}
-    self should: [
-      Adr0133EnumerableUser collectWrite: c
-    ] raise: #stateful_block_dispatch
-    self should: [
-      Adr0133EnumerableUser selectWrite: c
-    ] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser collectWrite: c] raise: #stateful_block_dispatch
+    self should: [Adr0133EnumerableUser selectWrite: c] raise: #stateful_block_dispatch
 
   // --- The stdlib's own `uses: Enumerable(V)` (`Ets`) ---
   testEtsWrite =>
-    self
-      withEts: [:t |
-        self assert: (Adr0133EnumerableUser doWrite: t) equals: 6
-        self assert: (Adr0133EnumerableUser injectWrite: t) equals: #[6, 3]
-        self assert: (Adr0133EnumerableUser collectWrite: t) equals: #[#(10, 20, 30), 3]
-        self assert: (Adr0133EnumerableUser selectWrite: t) equals: #[#(2, 3), 3]
-        self assert: (Adr0133EnumerableUser detectWrite: t) equals: #[2, 2]
-        self assert: (Adr0133EnumerableUser detectNoneWrite: t) equals: #[#none, 3]
-        self assert: (Adr0133EnumerableUser anySatisfyWrite: t) equals: #[true, 3]
-      ]
+    self withEts: [:t |
+      self assert: (Adr0133EnumerableUser doWrite: t) equals: 6
+      self assert: (Adr0133EnumerableUser injectWrite: t) equals: #[6, 3]
+      self assert: (Adr0133EnumerableUser collectWrite: t) equals: #[#(10, 20, 30), 3]
+      self assert: (Adr0133EnumerableUser selectWrite: t) equals: #[#(2, 3), 3]
+      self assert: (Adr0133EnumerableUser detectWrite: t) equals: #[2, 2]
+      self assert: (Adr0133EnumerableUser detectNoneWrite: t) equals: #[#none, 3]
+      self assert: (Adr0133EnumerableUser anySatisfyWrite: t) equals: #[true, 3]
+    ]
 
   testEtsPure =>
-    self
-      withEts: [:t |
-        self assert: (Adr0133EnumerableUser injectPure: t) equals: 6
-        self assert: (Adr0133EnumerableUser collectPure: t) equals: #(10, 20, 30)
-        self assert: (Adr0133EnumerableUser selectPure: t) equals: #(2, 3)
-        self assert: (Adr0133EnumerableUser detectPure: t) equals: 2
-        self assert: (Adr0133EnumerableUser detectNonePure: t) equals: #none
-        self assert: (Adr0133EnumerableUser anySatisfyPure: t)
-      ]
+    self withEts: [:t |
+      self assert: (Adr0133EnumerableUser injectPure: t) equals: 6
+      self assert: (Adr0133EnumerableUser collectPure: t) equals: #(10, 20, 30)
+      self assert: (Adr0133EnumerableUser selectPure: t) equals: #(2, 3)
+      self assert: (Adr0133EnumerableUser detectPure: t) equals: 2
+      self assert: (Adr0133EnumerableUser detectNonePure: t) equals: #none
+      self assert: (Adr0133EnumerableUser anySatisfyPure: t)
+    ]
 
   // --- An actor with only `do:`, from another process ---
   // `do:` folds over the actor's own `do:`. The other messages are not
@@ -304,21 +256,11 @@ TestCase subclass: Adr0133EnumerableUserTest
     a := Adr0133EnumerableActor spawnWith: #{#items => #(1, 2, 3)}
     [
       self assert: (Adr0133EnumerableUser doWrite: a) equals: 6
-      self should: [
-        Adr0133EnumerableUser injectWrite: a
-      ] raise: #does_not_understand
-      self should: [
-        Adr0133EnumerableUser collectWrite: a
-      ] raise: #does_not_understand
-      self should: [
-        Adr0133EnumerableUser selectWrite: a
-      ] raise: #does_not_understand
-      self should: [
-        Adr0133EnumerableUser detectWrite: a
-      ] raise: #does_not_understand
-      self should: [
-        Adr0133EnumerableUser anySatisfyWrite: a
-      ] raise: #does_not_understand
+      self should: [Adr0133EnumerableUser injectWrite: a] raise: #does_not_understand
+      self should: [Adr0133EnumerableUser collectWrite: a] raise: #does_not_understand
+      self should: [Adr0133EnumerableUser selectWrite: a] raise: #does_not_understand
+      self should: [Adr0133EnumerableUser detectWrite: a] raise: #does_not_understand
+      self should: [Adr0133EnumerableUser anySatisfyWrite: a] raise: #does_not_understand
     ] ensure: [a stop]
 
   // BT-3918: inside the actor's own method, `self do:` with a writing block
@@ -334,24 +276,22 @@ TestCase subclass: Adr0133EnumerableUserTest
     // With a writing block the message would be the fold over the receiver's
     // `do:`, which bypasses the class's own `anySatisfy:` (it answers a
     // different thing), so the send is refused instead.
-    self should: [
-      Adr0133EnumerableUser anySatisfyWrite: self ownAny
-    ] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser anySatisfyWrite: self ownAny]
+      raise: #stateful_block_dispatch
 
   // The same refusal for a class object (class-side methods) and for an actor with its
   // own `anySatisfy:` (value, class and actor receivers).
   testClassOwnAnySatisfy =>
     self deny: (Adr0133EnumerableUser anySatisfyPure: Adr0133EnumerableObjectOwnAny)
-    self should: [
-      Adr0133EnumerableUser anySatisfyWrite: Adr0133EnumerableObjectOwnAny
-    ] raise: #stateful_block_dispatch
+    self
+      should: [Adr0133EnumerableUser anySatisfyWrite: Adr0133EnumerableObjectOwnAny]
+      raise: #stateful_block_dispatch
 
   testActorOwnAnySatisfy =>
     a := Adr0133EnumerableActorOwnAny spawnWith: #{#items => #(1, 2, 3)}
     [
       self deny: (Adr0133EnumerableUser anySatisfyPure: a)
-      self should: [
-        Adr0133EnumerableUser anySatisfyWrite: a
-      ] raise: #stateful_block_dispatch
+      self should: [Adr0133EnumerableUser anySatisfyWrite: a] raise: #stateful_block_dispatch
       self assert: (Adr0133EnumerableUser doWrite: a) equals: 6
     ] ensure: [a stop]

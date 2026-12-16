@@ -34,8 +34,7 @@ TestCase subclass: StringCodePointTest
     // Opening and closing braces
     self assert: (String fromCodePoints: #(123, 125)) equals: "\{}"
 
-  testFromCodePointsEmpty =>
-    self assert: (String fromCodePoints: #()) equals: ""
+  testFromCodePointsEmpty => self assert: (String fromCodePoints: #()) equals: ""
 
   testFromCodePointsMultibyte =>
     // Euro and pound signs

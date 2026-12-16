@@ -10,14 +10,10 @@ sealed typed Value subclass: Bt3385DeadAssignmentFoo
 
   class buildDictClass -> Dictionary(String, Integer) =>
     dict := #{}
-    97 to: 99 do: [:code |
-      dict := dict at: (String fromCodePoint: code) put: code
-    ]
+    97 to: 99 do: [:code | dict := dict at: (String fromCodePoint: code) put: code]
     dict
 
   buildDictInstance -> Dictionary(String, Integer) =>
     dict := #{}
-    97 to: 99 do: [:code |
-      dict := dict at: (String fromCodePoint: code) put: code
-    ]
+    97 to: 99 do: [:code | dict := dict at: (String fromCodePoint: code) put: code]
     dict

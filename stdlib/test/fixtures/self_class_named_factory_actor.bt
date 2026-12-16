@@ -14,7 +14,8 @@ Actor subclass: SelfClassNamedFactoryActor
   class startViaClassAs: name :: Symbol -> Result(SelfClassNamedFactoryActor, Error) =>
     self class spawnAs: name
 
-  class startViaClassWith: initArgs :: Dictionary as: name :: Symbol -> Result(SelfClassNamedFactoryActor, Error) =>
+  class startViaClassWith: initArgs :: Dictionary
+    as: name :: Symbol -> Result(SelfClassNamedFactoryActor, Error) =>
     self class spawnWith: initArgs as: name
 
   class startViaClassPlain -> SelfClassNamedFactoryActor => self class spawn

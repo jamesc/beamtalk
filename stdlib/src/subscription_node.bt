@@ -66,12 +66,10 @@ sealed typed Value subclass: SubscriptionNode
   ///   // => "#SubscriptionNode<PriceChanged #do #Pid<0.132.0>>"
   /// ```
   printString -> String =>
-    classPart := self announcementClass isNil ifTrue: [
-      "?"
-    ] ifFalse: [self announcementClass name asString]
-    subscriberPart := self subscriber isNil ifTrue: [
-      "?"
-    ] ifFalse: [self subscriber printString]
+    classPart := self announcementClass isNil
+      ifTrue: ["?"]
+      ifFalse: [self announcementClass name asString]
+    subscriberPart := self subscriber isNil ifTrue: ["?"] ifFalse: [self subscriber printString]
     "#SubscriptionNode<"
       ++ classPart
       ++ " "

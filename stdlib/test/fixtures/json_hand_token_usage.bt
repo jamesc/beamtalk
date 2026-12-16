@@ -9,5 +9,4 @@ Value subclass: JsonHandTokenUsage
   field: inputTokens = 0
   field: outputTokens = 0
 
-  asJson =>
-    #{"input_tokens" => self.inputTokens, "output_tokens" => self.outputTokens}
+  asJson => #{"input_tokens" => self.inputTokens, "output_tokens" => self.outputTokens}

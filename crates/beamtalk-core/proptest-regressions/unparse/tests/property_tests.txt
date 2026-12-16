@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 01554b8b1a08c9368201179bda20054246fc9518ede6bf2b79b09b5ceca61fed # shrinks to input = "x := 1 /// trailing doc\n/// doc\nObject subclass: Foo\n  bar => 1", crlf = false

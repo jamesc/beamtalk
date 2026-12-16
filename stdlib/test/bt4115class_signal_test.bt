@@ -16,8 +16,7 @@
 TestCase subclass: Bt4115ClassSignalTest
 
   // Everything observable about a caught exception except its stack trace.
-  shapeOf: e =>
-    #(e class, e kind, e message, e reason, e details, e printString)
+  shapeOf: e => #(e class, e kind, e message, e reason, e details, e printString)
 
   testSignalMessageStaticMatchesDynamic =>
     cls := Error
@@ -36,39 +35,27 @@ TestCase subclass: Bt4115ClassSignalTest
 
   testSignalReasonStaticMatchesDynamic =>
     cls := Error
-    static := [
-      Error signal: "closed" reason: #econnreset
-    ] on: Exception do: [:e | self shapeOf: e]
-    dynamic := [
-      cls signal: "closed" reason: #econnreset
-    ] on: Exception do: [:e | self shapeOf: e]
+    static := [Error signal: "closed" reason: #econnreset] on: Exception do: [:e | self shapeOf: e]
+    dynamic := [cls signal: "closed" reason: #econnreset] on: Exception do: [:e | self shapeOf: e]
     self assert: static equals: dynamic
     self assert: (static at: 4) equals: #econnreset
 
   testSignalKindStaticMatchesDynamic =>
     cls := Exception
     static := [
-      Exception
-        signalKind: #not_found
-        class: #Bt4115
-        selector: #look
-        hint: "nothing there"
-    ] on: Exception do: [:e | self shapeOf: e]
-    dynamic := [
-      cls
-        signalKind: #not_found
-        class: #Bt4115
-        selector: #look
-        hint: "nothing there"
-    ] on: Exception do: [:e | self shapeOf: e]
+      Exception signalKind: #not_found class: #Bt4115 selector: #look hint: "nothing there"
+    ]
+      on: Exception
+      do: [:e | self shapeOf: e]
+    dynamic := [cls signalKind: #not_found class: #Bt4115 selector: #look hint: "nothing there"]
+      on: Exception
+      do: [:e | self shapeOf: e]
     self assert: static equals: dynamic
     self assert: (static at: 2) equals: #not_found
 
   testUserErrorSignalStaticMatchesDynamic =>
     cls := MyCustomError
-    static := [
-      MyCustomError signal: "mine"
-    ] on: Exception do: [:e | self shapeOf: e]
+    static := [MyCustomError signal: "mine"] on: Exception do: [:e | self shapeOf: e]
     dynamic := [cls signal: "mine"] on: Exception do: [:e | self shapeOf: e]
     self assert: static equals: dynamic
     self assert: static first equals: MyCustomError
@@ -87,16 +74,12 @@ TestCase subclass: Bt4115ClassSignalTest
     self assert: frames first class equals: StackFrame
 
   testStackTraceIsStableAcrossReads =>
-    pair := [
-      Error signal: "x"
-    ] on: Error do: [:e | #(e stackTrace, e stackTrace)]
+    pair := [Error signal: "x"] on: Error do: [:e | #(e stackTrace, e stackTrace)]
     self assert: pair first equals: pair last
 
   testStackTraceResolvesClassNames =>
     frames := [Error signal: "x"] on: Error do: [:e | e stackTrace]
-    self assert: ((frames collect: [:f |
-      f receiverClass
-    ]) includes: #Bt4115ClassSignalTest)
+    self assert: ((frames collect: [:f | f receiverClass]) includes: #Bt4115ClassSignalTest)
 
   testStackTraceSurvivesPass =>
     table := Ets new: #bt4115PassStack type: #set
@@ -120,8 +103,8 @@ TestCase subclass: Bt4115ClassSignalTest
 
   testPassedErrorAcrossActorBoundary =>
     raiser := Bt4115Raiser spawn
-    result := [
-      raiser boomPassed: "remote"
-    ] on: Error do: [:e | #(e class, e message, e stackTrace isEmpty)]
+    result := [raiser boomPassed: "remote"]
+      on: Error
+      do: [:e | #(e class, e message, e stackTrace isEmpty)]
     self assert: result equals: #(Error, "remote", false)
     raiser stop

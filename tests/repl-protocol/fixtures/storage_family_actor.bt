@@ -29,11 +29,10 @@ Actor subclass: StorageFamilyActor
   // ── whileTrue: ──────────────────────────────────────────────────────────
   whileTrue =>
     n := 0
-    [n < 5]
-      whileTrue: [
-        self.total := self.total + 1
-        n := n + 1
-      ]
+    [n < 5] whileTrue: [
+      self.total := self.total + 1
+      n := n + 1
+    ]
     self.total
 
   // ── ifTrue:ifFalse: ─────────────────────────────────────────────────────
@@ -57,11 +56,10 @@ Actor subclass: StorageFamilyActor
   // this construct family is meant to exercise.
   collectSum =>
     seen := 0
-    #(1, 2, 3)
-      collect: [:i |
-        self.total := self.total + i
-        seen := seen + 1
-      ]
+    #(1, 2, 3) collect: [:i |
+      self.total := self.total + i
+      seen := seen + 1
+    ]
     self.total
 
   // ── on:do: ──────────────────────────────────────────────────────────────

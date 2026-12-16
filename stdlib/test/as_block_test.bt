@@ -19,17 +19,13 @@ TestCase subclass: AsBlockTest
 
   testSymbolInsideInjectAndSort =>
     sq := #squared asBlock
-    self assert: (#(1, 2, 3) inject: 0 into: [:acc :x |
-      acc + (sq value: x)
-    ]) equals: 14
-    self assert: (#(-3, 1, -2) sort: [:a :b |
-      (#abs asBlock value: a) < (#abs asBlock value: b)
-    ]) equals: #(1, -2, -3)
+    self assert: (#(1, 2, 3) inject: 0 into: [:acc :x | acc + (sq value: x)]) equals: 14
+    self
+      assert: (#(-3, 1, -2) sort: [:a :b | (#abs asBlock value: a) < (#abs asBlock value: b)])
+      equals: #(1, -2, -3)
 
   testOneArgBlockForTwoArgParamIsRejected =>
-    self should: [
-      #(1, 2) inject: 0 into: #squared asBlock
-    ] raise: #arity_mismatch
+    self should: [#(1, 2) inject: 0 into: #squared asBlock] raise: #arity_mismatch
     self should: [#(2, 1) sort: #squared asBlock] raise: #type_error
 
   testSymbolNonUnaryRaises =>

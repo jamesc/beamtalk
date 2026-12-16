@@ -45,28 +45,29 @@ fn keyword_multi_stmt_block_idempotent() {
 }
 
 #[test]
-fn keyword_single_keyword_multi_stmt_breaks() {
-    // Single keyword with a multi-statement block: keyword breaks to own line.
+fn keyword_single_keyword_multi_stmt_hugs() {
+    // Single keyword whose only argument is a block: it always hugs the
+    // receiver, even when the block holds several statements.
     let source = "Object subclass: A\n  m =>\n    coll\n      do: [\n        self showCr: \"a\"\n        self showCr: \"b\"\n      ]\n";
     let module = parse_source(source);
     let out = unparse_module(&module);
     assert!(
-        out.contains("coll\n      do: ["),
-        "receiver should be on its own line before do: {out}"
+        out.contains("    coll do: [\n      self showCr: \"a\"\n      self showCr: \"b\"\n    ]"),
+        "a lone block argument should hug the receiver: {out}"
     );
 }
 
 // --- 3+ keyword always-break, block body multiline, no ]] stacking ---
 
 #[test]
-fn three_keywords_always_break() {
-    // 3 keyword parts → always break, regardless of total length.
-    let source = "Object subclass: A\n  m => CandidateFilter filterEligible: c config: self.config running: self.running\n";
+fn three_keywords_break_one_per_line_when_they_do_not_fit() {
+    // 3 keyword parts that do not fit at their column: one keyword per line.
+    let source = "Object subclass: A\n  m => CandidateFilter filterEligible: candidatesFromTheTracker config: self.configuration running: self.runningEntries\n";
     let module = parse_source(source);
     let out = unparse_module(&module);
     assert!(
         out.contains("CandidateFilter\n"),
-        "receiver must be on its own line for 3+ keywords: {out}"
+        "receiver must be on its own line when 3+ keywords do not fit: {out}"
     );
     assert!(
         out.contains("      filterEligible:"),
@@ -80,6 +81,12 @@ fn three_keywords_always_break() {
         out.contains("      running:"),
         "third keyword must be indented: {out}"
     );
+}
+
+#[test]
+fn three_keywords_stay_on_one_line_when_they_fit() {
+    let source = "Object subclass: A\n\n  m => CandidateFilter filterEligible: c config: self.config running: self.running\n";
+    assert_identity(source);
 }
 
 #[test]
@@ -177,14 +184,9 @@ fn class_side_four_keyword_body_identity() {
         "Actor subclass: Subprocess\n",
         "\n",
         "  class open: command args: args env: env dir: dir -> Result =>\n",
-        "    (Erlang beamtalk_subprocess)\n",
-        "      open: command\n",
-        "      args: args\n",
-        "      env: env\n",
-        "      dir: dir\n",
+        "    (Erlang beamtalk_subprocess) open: command args: args env: env dir: dir\n",
         "\n",
-        "  writeLine: data -> Nil =>\n",
-        "    (Erlang beamtalk_subprocess) writeLine: self data: data\n",
+        "  writeLine: data -> Nil => (Erlang beamtalk_subprocess) writeLine: self data: data\n",
     );
     assert_identity(source);
 }

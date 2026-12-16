@@ -37,11 +37,10 @@ TestCase subclass: StorageFamilyValueType
   // ── whileTrue: ──────────────────────────────────────────────────────────
   fragWhileTrue =>
     n := 0
-    [n < 5]
-      whileTrue: [
-        self.total := self.total + 1
-        n := n + 1
-      ]
+    [n < 5] whileTrue: [
+      self.total := self.total + 1
+      n := n + 1
+    ]
     self.total
 
   // ── ifTrue:ifFalse: ─────────────────────────────────────────────────────

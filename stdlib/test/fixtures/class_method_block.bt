@@ -24,25 +24,22 @@ Object subclass: ClassMethodBlock
     items
 
   // inject:into: block calling class method
-  class sumAll: items =>
-    items inject: 0 into: [:acc :item | self add: acc to: item]
+  class sumAll: items => items inject: 0 into: [:acc :item | self add: acc to: item]
 
   // Multiple statements in block: self-send not last
   class doubleAndSort: items =>
-    items
-      sort: [:a :b |
-        da := self double: a
-        db := self double: b
-        self compare: da with: db
-      ]
+    items sort: [:a :b |
+      da := self double: a
+      db := self double: b
+      self compare: da with: db
+    ]
 
   // Multiple self-sends in block body
   class processWithMultipleSends: items =>
-    items
-      collect: [:item |
-        doubled := self double: item
-        self add: doubled to: doubled
-      ]
+    items collect: [:item |
+      doubled := self double: item
+      self add: doubled to: doubled
+    ]
 
   // BT-1414: Class method do: with captured local variable mutation
   class countItems: items =>
@@ -54,11 +51,10 @@ Object subclass: ClassMethodBlock
   class sumAndCount: items =>
     sum := 0
     count := 0
-    items
-      do: [:each |
-        sum := sum + each
-        count := count + 1
-      ]
+    items do: [:each |
+      sum := sum + each
+      count := count + 1
+    ]
     #(sum, count)
 
   // BT-2349: last-position foldl list-op (inject:into:) that mutates an outer local.
@@ -76,22 +72,20 @@ Object subclass: ClassMethodBlock
   // result is bound to the collected Array; n must thread out the mutated count.
   class doubleCounting: items =>
     n := 0
-    result := items
-      collect: [:x |
-        n := n + 1
-        x * 2
-      ]
+    result := items collect: [:x |
+      n := n + 1
+      x * 2
+    ]
     #(result, n)
 
   // BT-2349: last-position select: that reads+writes an outer local.
   // Must return the filtered Array (element 1), threading dropped is fine in last position.
   class evensCounting: items =>
     seen := 0
-    items
-      select: [:x |
-        seen := seen + 1
-        x isEven
-      ]
+    items select: [:x |
+      seen := seen + 1
+      x isEven
+    ]
 
   // BT-2349: last-position counted loop (to:do:) that mutates an outer local.
   // Must unwrap the {'nil', StateAcc} tuple and return the loop's logical value (nil).
@@ -123,11 +117,10 @@ Object subclass: ClassMethodBlock
   class doubleCountingRet: items =>
     n := 0
     @expect lint "explicit ^ of a list-op is the BT-2358 return arm under test"
-    ^(items
-      collect: [:x |
-        n := n + 1
-        x * 2
-      ])
+    ^(items collect: [:x |
+      n := n + 1
+      x * 2
+    ])
 
   // BT-2358: explicit `^` return of a foldl list-op WITHOUT parens — returns the
   // folded accumulator, threading the captured local.
@@ -158,22 +151,20 @@ Object subclass: ClassMethodBlock
   // threaded counter must both come back.
   class doubleAllCounting: items =>
     count := 0
-    result := items
-      collect: [:item |
-        count := count + 1
-        self double: item
-      ]
+    result := items collect: [:item |
+      count := count + 1
+      self double: item
+    ]
     #(result, count)
 
   // BT-2350: select: variant — self-send predicate (`self isBig:`) + captured-local
   // mutation (`seen`), exercising the foldl-filter block-body path.
   class bigCounting: items =>
     seen := 0
-    result := items
-      select: [:item |
-        seen := seen + 1
-        self isBig: item
-      ]
+    result := items select: [:item |
+      seen := seen + 1
+      self isBig: item
+    ]
     #(result, seen)
 
   // BT-2350: inject:into: variant — self-send (`self add:to:`) + captured-local
@@ -196,22 +187,20 @@ Object subclass: ClassMethodBlock
   // keeping `ClassVarsN` visible to the following self-send. collect: form.
   class doubleAllCountingNonLast: items =>
     count := 0
-    result := items
-      collect: [:item |
-        count := count + 1
-        self logIt: item
-        self double: item
-      ]
+    result := items collect: [:item |
+      count := count + 1
+      self logIt: item
+      self double: item
+    ]
     #(result, count)
 
   // BT-2350 (Copilot follow-up): do: form with a non-last discarded self-send.
   class doCountingNonLast: items =>
     count := 0
-    items
-      do: [:item |
-        self logIt: item
-        count := count + 1
-      ]
+    items do: [:item |
+      self logIt: item
+      count := count + 1
+    ]
     count
 
   // BT-2350 (Copilot follow-up): inject:into: form with a non-last discarded self-send.

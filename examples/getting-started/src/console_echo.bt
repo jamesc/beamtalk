@@ -26,7 +26,7 @@ Value subclass: ConsoleEcho
 
   run =>
     line := Console readLine: "name? "
-    line isNil ifTrue: [
-      Console errorLine: "no input (stdin closed or empty)"
-    ] ifFalse: [Console printLine: "Hello, " ++ line ++ "!"]
+    line isNil
+      ifTrue: [Console errorLine: "no input (stdin closed or empty)"]
+      ifFalse: [Console printLine: "Hello, " ++ line ++ "!"]
     self

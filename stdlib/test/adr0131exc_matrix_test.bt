@@ -55,11 +55,9 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: (Adr0131ExcMatrixClass armNLOuterOnDo: true) equals: 1
     self assert: (Adr0131ExcMatrixClass armNLOuterOnDo: false) equals: 0
 
-  testClassArmNilOuterEnsure =>
-    self assert: (Adr0131ExcMatrixClass armNilOuterEnsure) equals: 1
+  testClassArmNilOuterEnsure => self assert: (Adr0131ExcMatrixClass armNilOuterEnsure) equals: 1
 
-  testClassArmNilOuterOnDo =>
-    self assert: (Adr0131ExcMatrixClass armNilOuterOnDo) equals: 1
+  testClassArmNilOuterOnDo => self assert: (Adr0131ExcMatrixClass armNilOuterOnDo) equals: 1
 
   testClassArmTFOuterEnsure =>
     self assert: (Adr0131ExcMatrixClass armTFOuterEnsure: true) equals: 1
@@ -69,92 +67,64 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: (Adr0131ExcMatrixClass armTFOuterOnDo: true) equals: 1
     self assert: (Adr0131ExcMatrixClass armTFOuterOnDo: false) equals: 0
 
-  testClassEnsOuterCollect =>
-    self assert: (Adr0131ExcMatrixClass ensOuterCollect) equals: 3
+  testClassEnsOuterCollect => self assert: (Adr0131ExcMatrixClass ensOuterCollect) equals: 3
 
-  testClassEnsOuterDo =>
-    self assert: (Adr0131ExcMatrixClass ensOuterDo) equals: 3
+  testClassEnsOuterDo => self assert: (Adr0131ExcMatrixClass ensOuterDo) equals: 3
 
-  testClassEnsOuterEnsure =>
-    self assert: (Adr0131ExcMatrixClass ensOuterEnsure) equals: 1
+  testClassEnsOuterEnsure => self assert: (Adr0131ExcMatrixClass ensOuterEnsure) equals: 1
 
-  testClassEnsOuterInject =>
-    self assert: (Adr0131ExcMatrixClass ensOuterInject) equals: 3
+  testClassEnsOuterInject => self assert: (Adr0131ExcMatrixClass ensOuterInject) equals: 3
 
-  testClassEnsOuterOnDo =>
-    self assert: (Adr0131ExcMatrixClass ensOuterOnDo) equals: 1
+  testClassEnsOuterOnDo => self assert: (Adr0131ExcMatrixClass ensOuterOnDo) equals: 1
 
-  testClassEnsOuterTimes =>
-    self assert: (Adr0131ExcMatrixClass ensOuterTimes) equals: 2
+  testClassEnsOuterTimes => self assert: (Adr0131ExcMatrixClass ensOuterTimes) equals: 2
 
-  testClassEnsOuterToDo =>
-    self assert: (Adr0131ExcMatrixClass ensOuterToDo) equals: 3
+  testClassEnsOuterToDo => self assert: (Adr0131ExcMatrixClass ensOuterToDo) equals: 3
 
-  testClassEnsOuterWhile =>
-    self assert: (Adr0131ExcMatrixClass ensOuterWhile) equals: 2
+  testClassEnsOuterWhile => self assert: (Adr0131ExcMatrixClass ensOuterWhile) equals: 2
 
-  testClassEnsBlkDirectDo =>
-    self assert: (Adr0131ExcMatrixClass ensBlkDirectDo) equals: 3
+  testClassEnsBlkDirectDo => self assert: (Adr0131ExcMatrixClass ensBlkDirectDo) equals: 3
 
-  testClassEnsBlkOuterDo =>
-    self assert: (Adr0131ExcMatrixClass ensBlkOuterDo) equals: 3
+  testClassEnsBlkOuterDo => self assert: (Adr0131ExcMatrixClass ensBlkOuterDo) equals: 3
 
-  testClassEnsBlkOuterWhile =>
-    self assert: (Adr0131ExcMatrixClass ensBlkOuterWhile) equals: 2
+  testClassEnsBlkOuterWhile => self assert: (Adr0131ExcMatrixClass ensBlkOuterWhile) equals: 2
 
-  testClassEnsLastOuterDo =>
-    self assert: (Adr0131ExcMatrixClass ensLastOuterDo) equals: 3
+  testClassEnsLastOuterDo => self assert: (Adr0131ExcMatrixClass ensLastOuterDo) equals: 3
 
-  testClassEnsLastOuterWhile =>
-    self assert: (Adr0131ExcMatrixClass ensLastOuterWhile) equals: 2
+  testClassEnsLastOuterWhile => self assert: (Adr0131ExcMatrixClass ensLastOuterWhile) equals: 2
 
   testClassHandlerDirectCollect =>
     self assert: (Adr0131ExcMatrixClass handlerDirectCollect) equals: 3
 
-  testClassHandlerDirectDo =>
-    self assert: (Adr0131ExcMatrixClass handlerDirectDo) equals: 3
+  testClassHandlerDirectDo => self assert: (Adr0131ExcMatrixClass handlerDirectDo) equals: 3
 
-  testClassHandlerDirectEnsure =>
-    self assert: (Adr0131ExcMatrixClass handlerDirectEnsure) equals: 1
+  testClassHandlerDirectEnsure => self assert: (Adr0131ExcMatrixClass handlerDirectEnsure) equals: 1
 
-  testClassHandlerDirectInject =>
-    self assert: (Adr0131ExcMatrixClass handlerDirectInject) equals: 3
+  testClassHandlerDirectInject => self assert: (Adr0131ExcMatrixClass handlerDirectInject) equals: 3
 
-  testClassHandlerDirectOnDo =>
-    self assert: (Adr0131ExcMatrixClass handlerDirectOnDo) equals: 1
+  testClassHandlerDirectOnDo => self assert: (Adr0131ExcMatrixClass handlerDirectOnDo) equals: 1
 
-  testClassHandlerDirectTimes =>
-    self assert: (Adr0131ExcMatrixClass handlerDirectTimes) equals: 2
+  testClassHandlerDirectTimes => self assert: (Adr0131ExcMatrixClass handlerDirectTimes) equals: 2
 
-  testClassHandlerDirectToDo =>
-    self assert: (Adr0131ExcMatrixClass handlerDirectToDo) equals: 3
+  testClassHandlerDirectToDo => self assert: (Adr0131ExcMatrixClass handlerDirectToDo) equals: 3
 
-  testClassHandlerDirectWhile =>
-    self assert: (Adr0131ExcMatrixClass handlerDirectWhile) equals: 2
+  testClassHandlerDirectWhile => self assert: (Adr0131ExcMatrixClass handlerDirectWhile) equals: 2
 
-  testClassHandlerOuterCollect =>
-    self assert: (Adr0131ExcMatrixClass handlerOuterCollect) equals: 3
+  testClassHandlerOuterCollect => self assert: (Adr0131ExcMatrixClass handlerOuterCollect) equals: 3
 
-  testClassHandlerOuterDo =>
-    self assert: (Adr0131ExcMatrixClass handlerOuterDo) equals: 3
+  testClassHandlerOuterDo => self assert: (Adr0131ExcMatrixClass handlerOuterDo) equals: 3
 
-  testClassHandlerOuterEnsure =>
-    self assert: (Adr0131ExcMatrixClass handlerOuterEnsure) equals: 1
+  testClassHandlerOuterEnsure => self assert: (Adr0131ExcMatrixClass handlerOuterEnsure) equals: 1
 
-  testClassHandlerOuterInject =>
-    self assert: (Adr0131ExcMatrixClass handlerOuterInject) equals: 3
+  testClassHandlerOuterInject => self assert: (Adr0131ExcMatrixClass handlerOuterInject) equals: 3
 
-  testClassHandlerOuterOnDo =>
-    self assert: (Adr0131ExcMatrixClass handlerOuterOnDo) equals: 1
+  testClassHandlerOuterOnDo => self assert: (Adr0131ExcMatrixClass handlerOuterOnDo) equals: 1
 
-  testClassHandlerOuterTimes =>
-    self assert: (Adr0131ExcMatrixClass handlerOuterTimes) equals: 2
+  testClassHandlerOuterTimes => self assert: (Adr0131ExcMatrixClass handlerOuterTimes) equals: 2
 
-  testClassHandlerOuterToDo =>
-    self assert: (Adr0131ExcMatrixClass handlerOuterToDo) equals: 3
+  testClassHandlerOuterToDo => self assert: (Adr0131ExcMatrixClass handlerOuterToDo) equals: 3
 
-  testClassHandlerOuterWhile =>
-    self assert: (Adr0131ExcMatrixClass handlerOuterWhile) equals: 2
+  testClassHandlerOuterWhile => self assert: (Adr0131ExcMatrixClass handlerOuterWhile) equals: 2
 
   testClassIterArmDirectEnsure =>
     self assert: (Adr0131ExcMatrixClass iterArmDirectEnsure: true) equals: 1
@@ -172,83 +142,57 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: (Adr0131ExcMatrixClass iterArmOuterOnDo: true) equals: 1
     self assert: (Adr0131ExcMatrixClass iterArmOuterOnDo: false) equals: 0
 
-  testClassLoopDirectEnsure =>
-    self assert: (Adr0131ExcMatrixClass loopDirectEnsure) equals: 1
+  testClassLoopDirectEnsure => self assert: (Adr0131ExcMatrixClass loopDirectEnsure) equals: 1
 
-  testClassLoopDirectOnDo =>
-    self assert: (Adr0131ExcMatrixClass loopDirectOnDo) equals: 1
+  testClassLoopDirectOnDo => self assert: (Adr0131ExcMatrixClass loopDirectOnDo) equals: 1
 
-  testClassLoopOuterEnsure =>
-    self assert: (Adr0131ExcMatrixClass loopOuterEnsure) equals: 1
+  testClassLoopOuterEnsure => self assert: (Adr0131ExcMatrixClass loopOuterEnsure) equals: 1
 
-  testClassLoopOuterOnDo =>
-    self assert: (Adr0131ExcMatrixClass loopOuterOnDo) equals: 1
+  testClassLoopOuterOnDo => self assert: (Adr0131ExcMatrixClass loopOuterOnDo) equals: 1
 
-  testClassLoopSelfsendOnDo =>
-    self assert: (Adr0131ExcMatrixClass loopSelfsendOnDo) equals: 1
+  testClassLoopSelfsendOnDo => self assert: (Adr0131ExcMatrixClass loopSelfsendOnDo) equals: 1
 
-  testClassProtDirectCollect =>
-    self assert: (Adr0131ExcMatrixClass protDirectCollect) equals: 3
+  testClassProtDirectCollect => self assert: (Adr0131ExcMatrixClass protDirectCollect) equals: 3
 
-  testClassProtDirectDo =>
-    self assert: (Adr0131ExcMatrixClass protDirectDo) equals: 3
+  testClassProtDirectDo => self assert: (Adr0131ExcMatrixClass protDirectDo) equals: 3
 
-  testClassProtDirectEnsure =>
-    self assert: (Adr0131ExcMatrixClass protDirectEnsure) equals: 1
+  testClassProtDirectEnsure => self assert: (Adr0131ExcMatrixClass protDirectEnsure) equals: 1
 
-  testClassProtDirectInject =>
-    self assert: (Adr0131ExcMatrixClass protDirectInject) equals: 3
+  testClassProtDirectInject => self assert: (Adr0131ExcMatrixClass protDirectInject) equals: 3
 
-  testClassProtDirectOnDo =>
-    self assert: (Adr0131ExcMatrixClass protDirectOnDo) equals: 1
+  testClassProtDirectOnDo => self assert: (Adr0131ExcMatrixClass protDirectOnDo) equals: 1
 
-  testClassProtDirectTimes =>
-    self assert: (Adr0131ExcMatrixClass protDirectTimes) equals: 2
+  testClassProtDirectTimes => self assert: (Adr0131ExcMatrixClass protDirectTimes) equals: 2
 
-  testClassProtDirectToDo =>
-    self assert: (Adr0131ExcMatrixClass protDirectToDo) equals: 3
+  testClassProtDirectToDo => self assert: (Adr0131ExcMatrixClass protDirectToDo) equals: 3
 
-  testClassProtDirectWhile =>
-    self assert: (Adr0131ExcMatrixClass protDirectWhile) equals: 2
+  testClassProtDirectWhile => self assert: (Adr0131ExcMatrixClass protDirectWhile) equals: 2
 
-  testClassProtOuterCollect =>
-    self assert: (Adr0131ExcMatrixClass protOuterCollect) equals: 3
+  testClassProtOuterCollect => self assert: (Adr0131ExcMatrixClass protOuterCollect) equals: 3
 
-  testClassProtOuterDo =>
-    self assert: (Adr0131ExcMatrixClass protOuterDo) equals: 3
+  testClassProtOuterDo => self assert: (Adr0131ExcMatrixClass protOuterDo) equals: 3
 
-  testClassProtOuterEnsure =>
-    self assert: (Adr0131ExcMatrixClass protOuterEnsure) equals: 1
+  testClassProtOuterEnsure => self assert: (Adr0131ExcMatrixClass protOuterEnsure) equals: 1
 
-  testClassProtOuterInject =>
-    self assert: (Adr0131ExcMatrixClass protOuterInject) equals: 3
+  testClassProtOuterInject => self assert: (Adr0131ExcMatrixClass protOuterInject) equals: 3
 
-  testClassProtOuterOnDo =>
-    self assert: (Adr0131ExcMatrixClass protOuterOnDo) equals: 1
+  testClassProtOuterOnDo => self assert: (Adr0131ExcMatrixClass protOuterOnDo) equals: 1
 
-  testClassProtOuterTimes =>
-    self assert: (Adr0131ExcMatrixClass protOuterTimes) equals: 2
+  testClassProtOuterTimes => self assert: (Adr0131ExcMatrixClass protOuterTimes) equals: 2
 
-  testClassProtOuterToDo =>
-    self assert: (Adr0131ExcMatrixClass protOuterToDo) equals: 3
+  testClassProtOuterToDo => self assert: (Adr0131ExcMatrixClass protOuterToDo) equals: 3
 
-  testClassProtOuterWhile =>
-    self assert: (Adr0131ExcMatrixClass protOuterWhile) equals: 2
+  testClassProtOuterWhile => self assert: (Adr0131ExcMatrixClass protOuterWhile) equals: 2
 
-  testClassProtSelfsendDo =>
-    self assert: (Adr0131ExcMatrixClass protSelfsendDo) equals: 3
+  testClassProtSelfsendDo => self assert: (Adr0131ExcMatrixClass protSelfsendDo) equals: 3
 
-  testClassProtSelfsendInject =>
-    self assert: (Adr0131ExcMatrixClass protSelfsendInject) equals: 3
+  testClassProtSelfsendInject => self assert: (Adr0131ExcMatrixClass protSelfsendInject) equals: 3
 
-  testClassProtSelfsendOnDo =>
-    self assert: (Adr0131ExcMatrixClass protSelfsendOnDo) equals: 1
+  testClassProtSelfsendOnDo => self assert: (Adr0131ExcMatrixClass protSelfsendOnDo) equals: 1
 
-  testClassProtSelfsendToDo =>
-    self assert: (Adr0131ExcMatrixClass protSelfsendToDo) equals: 3
+  testClassProtSelfsendToDo => self assert: (Adr0131ExcMatrixClass protSelfsendToDo) equals: 3
 
-  testClassProtSelfsendWhile =>
-    self assert: (Adr0131ExcMatrixClass protSelfsendWhile) equals: 2
+  testClassProtSelfsendWhile => self assert: (Adr0131ExcMatrixClass protSelfsendWhile) equals: 2
 
   testClassProtArmDirectAnd =>
     self assert: (Adr0131ExcMatrixClass protArmDirectAnd: true) equals: 1
@@ -338,38 +282,27 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: (Adr0131ExcMatrixClass protArmOuterWhile: true) equals: 2
     self assert: (Adr0131ExcMatrixClass protArmOuterWhile: false) equals: 0
 
-  testClassProtLastDirectDo =>
-    self assert: (Adr0131ExcMatrixClass protLastDirectDo) equals: 3
+  testClassProtLastDirectDo => self assert: (Adr0131ExcMatrixClass protLastDirectDo) equals: 3
 
-  testClassProtLastOuterDo =>
-    self assert: (Adr0131ExcMatrixClass protLastOuterDo) equals: 3
+  testClassProtLastOuterDo => self assert: (Adr0131ExcMatrixClass protLastOuterDo) equals: 3
 
-  testClassProtLastOuterWhile =>
-    self assert: (Adr0131ExcMatrixClass protLastOuterWhile) equals: 2
+  testClassProtLastOuterWhile => self assert: (Adr0131ExcMatrixClass protLastOuterWhile) equals: 2
 
-  testClassTimesCDirectEnsure =>
-    self assert: (Adr0131ExcMatrixClass timesCDirectEnsure) equals: 1
+  testClassTimesCDirectEnsure => self assert: (Adr0131ExcMatrixClass timesCDirectEnsure) equals: 1
 
-  testClassTimesCDirectOnDo =>
-    self assert: (Adr0131ExcMatrixClass timesCDirectOnDo) equals: 1
+  testClassTimesCDirectOnDo => self assert: (Adr0131ExcMatrixClass timesCDirectOnDo) equals: 1
 
-  testClassTimesCOuterEnsure =>
-    self assert: (Adr0131ExcMatrixClass timesCOuterEnsure) equals: 1
+  testClassTimesCOuterEnsure => self assert: (Adr0131ExcMatrixClass timesCOuterEnsure) equals: 1
 
-  testClassTimesCOuterOnDo =>
-    self assert: (Adr0131ExcMatrixClass timesCOuterOnDo) equals: 1
+  testClassTimesCOuterOnDo => self assert: (Adr0131ExcMatrixClass timesCOuterOnDo) equals: 1
 
-  testClassToDoCDirectEnsure =>
-    self assert: (Adr0131ExcMatrixClass toDoCDirectEnsure) equals: 1
+  testClassToDoCDirectEnsure => self assert: (Adr0131ExcMatrixClass toDoCDirectEnsure) equals: 1
 
-  testClassToDoCDirectOnDo =>
-    self assert: (Adr0131ExcMatrixClass toDoCDirectOnDo) equals: 1
+  testClassToDoCDirectOnDo => self assert: (Adr0131ExcMatrixClass toDoCDirectOnDo) equals: 1
 
-  testClassToDoCOuterEnsure =>
-    self assert: (Adr0131ExcMatrixClass toDoCOuterEnsure) equals: 1
+  testClassToDoCOuterEnsure => self assert: (Adr0131ExcMatrixClass toDoCOuterEnsure) equals: 1
 
-  testClassToDoCOuterOnDo =>
-    self assert: (Adr0131ExcMatrixClass toDoCOuterOnDo) equals: 1
+  testClassToDoCOuterOnDo => self assert: (Adr0131ExcMatrixClass toDoCOuterOnDo) equals: 1
 
   testValueArmDirectEnsure =>
     self assert: ((Adr0131ExcMatrixValue new) armDirectEnsure: true) equals: 1
@@ -407,32 +340,26 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: ((Adr0131ExcMatrixValue new) armNLOuterOnDo: true) equals: 1
     self assert: ((Adr0131ExcMatrixValue new) armNLOuterOnDo: false) equals: 0
 
-  testValueEnsBlkDirectDo =>
-    self assert: ((Adr0131ExcMatrixValue new) ensBlkDirectDo) equals: 3
+  testValueEnsBlkDirectDo => self assert: ((Adr0131ExcMatrixValue new) ensBlkDirectDo) equals: 3
 
   testValueEnsBlkOuterCollect =>
     self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterCollect) equals: 3
 
-  testValueEnsBlkOuterDo =>
-    self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterDo) equals: 3
+  testValueEnsBlkOuterDo => self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterDo) equals: 3
 
   testValueEnsBlkOuterInject =>
     self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterInject) equals: 3
 
-  testValueEnsBlkOuterTimes =>
-    self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterTimes) equals: 2
+  testValueEnsBlkOuterTimes => self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterTimes) equals: 2
 
-  testValueEnsBlkOuterToDo =>
-    self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterToDo) equals: 3
+  testValueEnsBlkOuterToDo => self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterToDo) equals: 3
 
-  testValueEnsBlkOuterWhile =>
-    self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterWhile) equals: 2
+  testValueEnsBlkOuterWhile => self assert: ((Adr0131ExcMatrixValue new) ensBlkOuterWhile) equals: 2
 
   testValueHandlerDirectCollect =>
     self assert: ((Adr0131ExcMatrixValue new) handlerDirectCollect) equals: 3
 
-  testValueHandlerDirectDo =>
-    self assert: ((Adr0131ExcMatrixValue new) handlerDirectDo) equals: 3
+  testValueHandlerDirectDo => self assert: ((Adr0131ExcMatrixValue new) handlerDirectDo) equals: 3
 
   testValueHandlerDirectEnsure =>
     self assert: ((Adr0131ExcMatrixValue new) handlerDirectEnsure) equals: 1
@@ -455,8 +382,7 @@ TestCase subclass: Adr0131ExcMatrixTest
   testValueHandlerOuterCollect =>
     self assert: ((Adr0131ExcMatrixValue new) handlerOuterCollect) equals: 3
 
-  testValueHandlerOuterDo =>
-    self assert: ((Adr0131ExcMatrixValue new) handlerOuterDo) equals: 3
+  testValueHandlerOuterDo => self assert: ((Adr0131ExcMatrixValue new) handlerOuterDo) equals: 3
 
   testValueHandlerOuterEnsure =>
     self assert: ((Adr0131ExcMatrixValue new) handlerOuterEnsure) equals: 1
@@ -464,14 +390,12 @@ TestCase subclass: Adr0131ExcMatrixTest
   testValueHandlerOuterInject =>
     self assert: ((Adr0131ExcMatrixValue new) handlerOuterInject) equals: 3
 
-  testValueHandlerOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) handlerOuterOnDo) equals: 1
+  testValueHandlerOuterOnDo => self assert: ((Adr0131ExcMatrixValue new) handlerOuterOnDo) equals: 1
 
   testValueHandlerOuterTimes =>
     self assert: ((Adr0131ExcMatrixValue new) handlerOuterTimes) equals: 2
 
-  testValueHandlerOuterToDo =>
-    self assert: ((Adr0131ExcMatrixValue new) handlerOuterToDo) equals: 3
+  testValueHandlerOuterToDo => self assert: ((Adr0131ExcMatrixValue new) handlerOuterToDo) equals: 3
 
   testValueHandlerOuterWhile =>
     self assert: ((Adr0131ExcMatrixValue new) handlerOuterWhile) equals: 2
@@ -492,80 +416,57 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: ((Adr0131ExcMatrixValue new) iterArmOuterOnDo: true) equals: 1
     self assert: ((Adr0131ExcMatrixValue new) iterArmOuterOnDo: false) equals: 0
 
-  testValueLoopDirectEnsure =>
-    self assert: ((Adr0131ExcMatrixValue new) loopDirectEnsure) equals: 1
+  testValueLoopDirectEnsure => self assert: ((Adr0131ExcMatrixValue new) loopDirectEnsure) equals: 1
 
-  testValueLoopDirectOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) loopDirectOnDo) equals: 1
+  testValueLoopDirectOnDo => self assert: ((Adr0131ExcMatrixValue new) loopDirectOnDo) equals: 1
 
-  testValueLoopOuterEnsure =>
-    self assert: ((Adr0131ExcMatrixValue new) loopOuterEnsure) equals: 1
+  testValueLoopOuterEnsure => self assert: ((Adr0131ExcMatrixValue new) loopOuterEnsure) equals: 1
 
-  testValueLoopOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) loopOuterOnDo) equals: 1
+  testValueLoopOuterOnDo => self assert: ((Adr0131ExcMatrixValue new) loopOuterOnDo) equals: 1
 
-  testValueLoopSelfsendOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) loopSelfsendOnDo) equals: 1
+  testValueLoopSelfsendOnDo => self assert: ((Adr0131ExcMatrixValue new) loopSelfsendOnDo) equals: 1
 
   testValueProtDirectCollect =>
     self assert: ((Adr0131ExcMatrixValue new) protDirectCollect) equals: 3
 
-  testValueProtDirectDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protDirectDo) equals: 3
+  testValueProtDirectDo => self assert: ((Adr0131ExcMatrixValue new) protDirectDo) equals: 3
 
-  testValueProtDirectEnsure =>
-    self assert: ((Adr0131ExcMatrixValue new) protDirectEnsure) equals: 1
+  testValueProtDirectEnsure => self assert: ((Adr0131ExcMatrixValue new) protDirectEnsure) equals: 1
 
-  testValueProtDirectInject =>
-    self assert: ((Adr0131ExcMatrixValue new) protDirectInject) equals: 3
+  testValueProtDirectInject => self assert: ((Adr0131ExcMatrixValue new) protDirectInject) equals: 3
 
-  testValueProtDirectOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protDirectOnDo) equals: 1
+  testValueProtDirectOnDo => self assert: ((Adr0131ExcMatrixValue new) protDirectOnDo) equals: 1
 
-  testValueProtDirectTimes =>
-    self assert: ((Adr0131ExcMatrixValue new) protDirectTimes) equals: 2
+  testValueProtDirectTimes => self assert: ((Adr0131ExcMatrixValue new) protDirectTimes) equals: 2
 
-  testValueProtDirectToDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protDirectToDo) equals: 3
+  testValueProtDirectToDo => self assert: ((Adr0131ExcMatrixValue new) protDirectToDo) equals: 3
 
-  testValueProtDirectWhile =>
-    self assert: ((Adr0131ExcMatrixValue new) protDirectWhile) equals: 2
+  testValueProtDirectWhile => self assert: ((Adr0131ExcMatrixValue new) protDirectWhile) equals: 2
 
-  testValueProtOuterCollect =>
-    self assert: ((Adr0131ExcMatrixValue new) protOuterCollect) equals: 3
+  testValueProtOuterCollect => self assert: ((Adr0131ExcMatrixValue new) protOuterCollect) equals: 3
 
-  testValueProtOuterDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protOuterDo) equals: 3
+  testValueProtOuterDo => self assert: ((Adr0131ExcMatrixValue new) protOuterDo) equals: 3
 
-  testValueProtOuterEnsure =>
-    self assert: ((Adr0131ExcMatrixValue new) protOuterEnsure) equals: 1
+  testValueProtOuterEnsure => self assert: ((Adr0131ExcMatrixValue new) protOuterEnsure) equals: 1
 
-  testValueProtOuterInject =>
-    self assert: ((Adr0131ExcMatrixValue new) protOuterInject) equals: 3
+  testValueProtOuterInject => self assert: ((Adr0131ExcMatrixValue new) protOuterInject) equals: 3
 
-  testValueProtOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protOuterOnDo) equals: 1
+  testValueProtOuterOnDo => self assert: ((Adr0131ExcMatrixValue new) protOuterOnDo) equals: 1
 
-  testValueProtOuterTimes =>
-    self assert: ((Adr0131ExcMatrixValue new) protOuterTimes) equals: 2
+  testValueProtOuterTimes => self assert: ((Adr0131ExcMatrixValue new) protOuterTimes) equals: 2
 
-  testValueProtOuterToDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protOuterToDo) equals: 3
+  testValueProtOuterToDo => self assert: ((Adr0131ExcMatrixValue new) protOuterToDo) equals: 3
 
-  testValueProtOuterWhile =>
-    self assert: ((Adr0131ExcMatrixValue new) protOuterWhile) equals: 2
+  testValueProtOuterWhile => self assert: ((Adr0131ExcMatrixValue new) protOuterWhile) equals: 2
 
-  testValueProtSelfsendDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protSelfsendDo) equals: 3
+  testValueProtSelfsendDo => self assert: ((Adr0131ExcMatrixValue new) protSelfsendDo) equals: 3
 
   testValueProtSelfsendInject =>
     self assert: ((Adr0131ExcMatrixValue new) protSelfsendInject) equals: 3
 
-  testValueProtSelfsendOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protSelfsendOnDo) equals: 1
+  testValueProtSelfsendOnDo => self assert: ((Adr0131ExcMatrixValue new) protSelfsendOnDo) equals: 1
 
-  testValueProtSelfsendToDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protSelfsendToDo) equals: 3
+  testValueProtSelfsendToDo => self assert: ((Adr0131ExcMatrixValue new) protSelfsendToDo) equals: 3
 
   testValueProtSelfsendWhile =>
     self assert: ((Adr0131ExcMatrixValue new) protSelfsendWhile) equals: 2
@@ -658,11 +559,9 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: ((Adr0131ExcMatrixValue new) protArmOuterWhile: true) equals: 2
     self assert: ((Adr0131ExcMatrixValue new) protArmOuterWhile: false) equals: 0
 
-  testValueProtLastDirectDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protLastDirectDo) equals: 3
+  testValueProtLastDirectDo => self assert: ((Adr0131ExcMatrixValue new) protLastDirectDo) equals: 3
 
-  testValueProtLastOuterDo =>
-    self assert: ((Adr0131ExcMatrixValue new) protLastOuterDo) equals: 3
+  testValueProtLastOuterDo => self assert: ((Adr0131ExcMatrixValue new) protLastOuterDo) equals: 3
 
   testValueProtLastOuterWhile =>
     self assert: ((Adr0131ExcMatrixValue new) protLastOuterWhile) equals: 2
@@ -670,32 +569,26 @@ TestCase subclass: Adr0131ExcMatrixTest
   testValueTimesCDirectEnsure =>
     self assert: ((Adr0131ExcMatrixValue new) timesCDirectEnsure) equals: 1
 
-  testValueTimesCDirectOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) timesCDirectOnDo) equals: 1
+  testValueTimesCDirectOnDo => self assert: ((Adr0131ExcMatrixValue new) timesCDirectOnDo) equals: 1
 
   testValueTimesCOuterEnsure =>
     self assert: ((Adr0131ExcMatrixValue new) timesCOuterEnsure) equals: 1
 
-  testValueTimesCOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) timesCOuterOnDo) equals: 1
+  testValueTimesCOuterOnDo => self assert: ((Adr0131ExcMatrixValue new) timesCOuterOnDo) equals: 1
 
   testValueToDoCDirectEnsure =>
     self assert: ((Adr0131ExcMatrixValue new) toDoCDirectEnsure) equals: 1
 
-  testValueToDoCDirectOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) toDoCDirectOnDo) equals: 1
+  testValueToDoCDirectOnDo => self assert: ((Adr0131ExcMatrixValue new) toDoCDirectOnDo) equals: 1
 
-  testValueToDoCOuterEnsure =>
-    self assert: ((Adr0131ExcMatrixValue new) toDoCOuterEnsure) equals: 1
+  testValueToDoCOuterEnsure => self assert: ((Adr0131ExcMatrixValue new) toDoCOuterEnsure) equals: 1
 
-  testValueToDoCOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixValue new) toDoCOuterOnDo) equals: 1
+  testValueToDoCOuterOnDo => self assert: ((Adr0131ExcMatrixValue new) toDoCOuterOnDo) equals: 1
 
   testActorEnsBlkOuterCollect =>
     self assert: ((Adr0131ExcMatrixActor spawn) ensBlkOuterCollect) equals: 3
 
-  testActorEnsBlkOuterDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) ensBlkOuterDo) equals: 3
+  testActorEnsBlkOuterDo => self assert: ((Adr0131ExcMatrixActor spawn) ensBlkOuterDo) equals: 3
 
   testActorEnsBlkOuterInject =>
     self assert: ((Adr0131ExcMatrixActor spawn) ensBlkOuterInject) equals: 3
@@ -703,8 +596,7 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorEnsBlkOuterTimes =>
     self assert: ((Adr0131ExcMatrixActor spawn) ensBlkOuterTimes) equals: 2
 
-  testActorEnsBlkOuterToDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) ensBlkOuterToDo) equals: 3
+  testActorEnsBlkOuterToDo => self assert: ((Adr0131ExcMatrixActor spawn) ensBlkOuterToDo) equals: 3
 
   testActorEnsBlkOuterWhile =>
     self assert: ((Adr0131ExcMatrixActor spawn) ensBlkOuterWhile) equals: 2
@@ -712,8 +604,7 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorHandlerDirectCollect =>
     self assert: ((Adr0131ExcMatrixActor spawn) handlerDirectCollect) equals: 3
 
-  testActorHandlerDirectDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) handlerDirectDo) equals: 3
+  testActorHandlerDirectDo => self assert: ((Adr0131ExcMatrixActor spawn) handlerDirectDo) equals: 3
 
   testActorHandlerDirectEnsure =>
     self assert: ((Adr0131ExcMatrixActor spawn) handlerDirectEnsure) equals: 1
@@ -736,8 +627,7 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorHandlerOuterCollect =>
     self assert: ((Adr0131ExcMatrixActor spawn) handlerOuterCollect) equals: 3
 
-  testActorHandlerOuterDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) handlerOuterDo) equals: 3
+  testActorHandlerOuterDo => self assert: ((Adr0131ExcMatrixActor spawn) handlerOuterDo) equals: 3
 
   testActorHandlerOuterEnsure =>
     self assert: ((Adr0131ExcMatrixActor spawn) handlerOuterEnsure) equals: 1
@@ -779,8 +669,7 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorIterIterOuterOnDo =>
     self assert: ((Adr0131ExcMatrixActor spawn) iterIterOuterOnDo) equals: 1
 
-  testActorLoopCvarOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) loopCvarOnDo) equals: 1
+  testActorLoopCvarOnDo => self assert: ((Adr0131ExcMatrixActor spawn) loopCvarOnDo) equals: 1
 
   testActorLoopCvarOuterOnDo =>
     self assert: ((Adr0131ExcMatrixActor spawn) loopCvarOuterOnDo) equals: 1
@@ -788,35 +677,26 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorLoopDirectEnsure =>
     self assert: ((Adr0131ExcMatrixActor spawn) loopDirectEnsure) equals: 1
 
-  testActorLoopDirectOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) loopDirectOnDo) equals: 1
+  testActorLoopDirectOnDo => self assert: ((Adr0131ExcMatrixActor spawn) loopDirectOnDo) equals: 1
 
-  testActorLoopOuterEnsure =>
-    self assert: ((Adr0131ExcMatrixActor spawn) loopOuterEnsure) equals: 1
+  testActorLoopOuterEnsure => self assert: ((Adr0131ExcMatrixActor spawn) loopOuterEnsure) equals: 1
 
-  testActorLoopOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) loopOuterOnDo) equals: 1
+  testActorLoopOuterOnDo => self assert: ((Adr0131ExcMatrixActor spawn) loopOuterOnDo) equals: 1
 
   testActorLoopSelfsendOnDo =>
     self assert: ((Adr0131ExcMatrixActor spawn) loopSelfsendOnDo) equals: 1
 
-  testActorProtCvarDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protCvarDo) equals: 3
+  testActorProtCvarDo => self assert: ((Adr0131ExcMatrixActor spawn) protCvarDo) equals: 3
 
-  testActorProtCvarInject =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protCvarInject) equals: 3
+  testActorProtCvarInject => self assert: ((Adr0131ExcMatrixActor spawn) protCvarInject) equals: 3
 
-  testActorProtCvarOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protCvarOnDo) equals: 1
+  testActorProtCvarOnDo => self assert: ((Adr0131ExcMatrixActor spawn) protCvarOnDo) equals: 1
 
-  testActorProtCvarToDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protCvarToDo) equals: 3
+  testActorProtCvarToDo => self assert: ((Adr0131ExcMatrixActor spawn) protCvarToDo) equals: 3
 
-  testActorProtCvarWhile =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protCvarWhile) equals: 2
+  testActorProtCvarWhile => self assert: ((Adr0131ExcMatrixActor spawn) protCvarWhile) equals: 2
 
-  testActorProtCvarOuterDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protCvarOuterDo) equals: 3
+  testActorProtCvarOuterDo => self assert: ((Adr0131ExcMatrixActor spawn) protCvarOuterDo) equals: 3
 
   testActorProtCvarOuterInject =>
     self assert: ((Adr0131ExcMatrixActor spawn) protCvarOuterInject) equals: 3
@@ -833,8 +713,7 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorProtDirectCollect =>
     self assert: ((Adr0131ExcMatrixActor spawn) protDirectCollect) equals: 3
 
-  testActorProtDirectDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protDirectDo) equals: 3
+  testActorProtDirectDo => self assert: ((Adr0131ExcMatrixActor spawn) protDirectDo) equals: 3
 
   testActorProtDirectEnsure =>
     self assert: ((Adr0131ExcMatrixActor spawn) protDirectEnsure) equals: 1
@@ -842,44 +721,32 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorProtDirectInject =>
     self assert: ((Adr0131ExcMatrixActor spawn) protDirectInject) equals: 3
 
-  testActorProtDirectOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protDirectOnDo) equals: 1
+  testActorProtDirectOnDo => self assert: ((Adr0131ExcMatrixActor spawn) protDirectOnDo) equals: 1
 
-  testActorProtDirectTimes =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protDirectTimes) equals: 2
+  testActorProtDirectTimes => self assert: ((Adr0131ExcMatrixActor spawn) protDirectTimes) equals: 2
 
-  testActorProtDirectToDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protDirectToDo) equals: 3
+  testActorProtDirectToDo => self assert: ((Adr0131ExcMatrixActor spawn) protDirectToDo) equals: 3
 
-  testActorProtDirectWhile =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protDirectWhile) equals: 2
+  testActorProtDirectWhile => self assert: ((Adr0131ExcMatrixActor spawn) protDirectWhile) equals: 2
 
   testActorProtOuterCollect =>
     self assert: ((Adr0131ExcMatrixActor spawn) protOuterCollect) equals: 3
 
-  testActorProtOuterDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protOuterDo) equals: 3
+  testActorProtOuterDo => self assert: ((Adr0131ExcMatrixActor spawn) protOuterDo) equals: 3
 
-  testActorProtOuterEnsure =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protOuterEnsure) equals: 1
+  testActorProtOuterEnsure => self assert: ((Adr0131ExcMatrixActor spawn) protOuterEnsure) equals: 1
 
-  testActorProtOuterInject =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protOuterInject) equals: 3
+  testActorProtOuterInject => self assert: ((Adr0131ExcMatrixActor spawn) protOuterInject) equals: 3
 
-  testActorProtOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protOuterOnDo) equals: 1
+  testActorProtOuterOnDo => self assert: ((Adr0131ExcMatrixActor spawn) protOuterOnDo) equals: 1
 
-  testActorProtOuterTimes =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protOuterTimes) equals: 2
+  testActorProtOuterTimes => self assert: ((Adr0131ExcMatrixActor spawn) protOuterTimes) equals: 2
 
-  testActorProtOuterToDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protOuterToDo) equals: 3
+  testActorProtOuterToDo => self assert: ((Adr0131ExcMatrixActor spawn) protOuterToDo) equals: 3
 
-  testActorProtOuterWhile =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protOuterWhile) equals: 2
+  testActorProtOuterWhile => self assert: ((Adr0131ExcMatrixActor spawn) protOuterWhile) equals: 2
 
-  testActorProtSelfsendDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) protSelfsendDo) equals: 3
+  testActorProtSelfsendDo => self assert: ((Adr0131ExcMatrixActor spawn) protSelfsendDo) equals: 3
 
   testActorProtSelfsendInject =>
     self assert: ((Adr0131ExcMatrixActor spawn) protSelfsendInject) equals: 3
@@ -969,11 +836,9 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorTimesCOuterEnsure =>
     self assert: ((Adr0131ExcMatrixActor spawn) timesCOuterEnsure) equals: 1
 
-  testActorTimesCOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) timesCOuterOnDo) equals: 1
+  testActorTimesCOuterOnDo => self assert: ((Adr0131ExcMatrixActor spawn) timesCOuterOnDo) equals: 1
 
-  testActorToDoCCvarOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) toDoCCvarOnDo) equals: 1
+  testActorToDoCCvarOnDo => self assert: ((Adr0131ExcMatrixActor spawn) toDoCCvarOnDo) equals: 1
 
   testActorToDoCCvarOuterOnDo =>
     self assert: ((Adr0131ExcMatrixActor spawn) toDoCCvarOuterOnDo) equals: 1
@@ -981,14 +846,12 @@ TestCase subclass: Adr0131ExcMatrixTest
   testActorToDoCDirectEnsure =>
     self assert: ((Adr0131ExcMatrixActor spawn) toDoCDirectEnsure) equals: 1
 
-  testActorToDoCDirectOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) toDoCDirectOnDo) equals: 1
+  testActorToDoCDirectOnDo => self assert: ((Adr0131ExcMatrixActor spawn) toDoCDirectOnDo) equals: 1
 
   testActorToDoCOuterEnsure =>
     self assert: ((Adr0131ExcMatrixActor spawn) toDoCOuterEnsure) equals: 1
 
-  testActorToDoCOuterOnDo =>
-    self assert: ((Adr0131ExcMatrixActor spawn) toDoCOuterOnDo) equals: 1
+  testActorToDoCOuterOnDo => self assert: ((Adr0131ExcMatrixActor spawn) toDoCOuterOnDo) equals: 1
 
   testActorToDoCSelfsendOnDo =>
     self assert: ((Adr0131ExcMatrixActor spawn) toDoCSelfsendOnDo) equals: 1
@@ -1006,10 +869,14 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: Adr0131ExcMatrixClass ensureBlockEndingInAssignAnswersTheValue equals: #[5, 5]
 
   testValueEnsureBlockEndingInAssignAnswersTheValue =>
-    self assert: (Adr0131ExcMatrixValue new) ensureBlockEndingInAssignAnswersTheValue equals: #[5, 5]
+    self
+      assert: (Adr0131ExcMatrixValue new) ensureBlockEndingInAssignAnswersTheValue
+      equals: #[5, 5]
 
   testActorEnsureBlockEndingInAssignAnswersTheValue =>
-    self assert: ((Adr0131ExcMatrixActor spawn) ensureBlockEndingInAssignAnswersTheValue) equals: #[5, 5]
+    self
+      assert: ((Adr0131ExcMatrixActor spawn) ensureBlockEndingInAssignAnswersTheValue)
+      equals: #[5, 5]
 
   testClassOnDoBlockEndingInAssignAnswersTheValue =>
     self assert: Adr0131ExcMatrixClass onDoBlockEndingInAssignAnswersTheValue equals: #[7, 7]
@@ -1018,13 +885,19 @@ TestCase subclass: Adr0131ExcMatrixTest
     self assert: (Adr0131ExcMatrixValue new) onDoBlockEndingInAssignAnswersTheValue equals: #[7, 7]
 
   testActorOnDoBlockEndingInAssignAnswersTheValue =>
-    self assert: ((Adr0131ExcMatrixActor spawn) onDoBlockEndingInAssignAnswersTheValue) equals: #[7, 7]
+    self
+      assert: ((Adr0131ExcMatrixActor spawn) onDoBlockEndingInAssignAnswersTheValue)
+      equals: #[7, 7]
 
   testClassOnDoHandlerEndingInAssignAnswersTheValue =>
     self assert: Adr0131ExcMatrixClass onDoHandlerEndingInAssignAnswersTheValue equals: #[9, 9]
 
   testValueOnDoHandlerEndingInAssignAnswersTheValue =>
-    self assert: (Adr0131ExcMatrixValue new) onDoHandlerEndingInAssignAnswersTheValue equals: #[9, 9]
+    self
+      assert: (Adr0131ExcMatrixValue new) onDoHandlerEndingInAssignAnswersTheValue
+      equals: #[9, 9]
 
   testActorOnDoHandlerEndingInAssignAnswersTheValue =>
-    self assert: ((Adr0131ExcMatrixActor spawn) onDoHandlerEndingInAssignAnswersTheValue) equals: #[9, 9]
+    self
+      assert: ((Adr0131ExcMatrixActor spawn) onDoHandlerEndingInAssignAnswersTheValue)
+      equals: #[9, 9]

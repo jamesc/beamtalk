@@ -11,5 +11,4 @@ sealed Value subclass: Bt3367SealedResult
   field: checkName = ""
   field: details = ""
 
-  class ok: aName details: aDetails =>
-    Bt3367SealedResult checkName: aName details: aDetails
+  class ok: aName details: aDetails => Bt3367SealedResult checkName: aName details: aDetails

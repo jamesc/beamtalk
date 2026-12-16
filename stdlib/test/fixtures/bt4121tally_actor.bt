@@ -25,7 +25,11 @@ Actor subclass: Bt4121TallyActor
 
   items =>
     t := self
-    #((((Bt4121TallyMoney new) withCents: 100) withTally: t), (((Bt4121TallyMoney new) withCents: 200) withTally: t), (((Bt4121TallyMoney new) withCents: 300) withTally: t))
+    #(
+      (((Bt4121TallyMoney new) withCents: 100) withTally: t),
+      (((Bt4121TallyMoney new) withCents: 200) withTally: t),
+      (((Bt4121TallyMoney new) withCents: 300) withTally: t)
+    )
 
   // `do:` over untyped locals: `acc + m` dispatches to `Bt4121TallyMoney>>+`.
   sum: items =>
@@ -55,11 +59,10 @@ Actor subclass: Bt4121TallyActor
   repeatAdd: m times: n =>
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
     i := n
-    [i > 0]
-      whileTrue: [
-        acc := acc + m
-        i := i - 1
-      ]
+    [i > 0] whileTrue: [
+      acc := acc + m
+      i := i - 1
+    ]
     acc cents
 
   // Counted `to:do:` loop over untyped locals.
@@ -81,9 +84,7 @@ Actor subclass: Bt4121TallyActor
 
   // `inject:into:` already brackets its closure call; pins that behaviour.
   injectSums: items =>
-    items inject: (((Bt4121TallyMoney new) withCents: 0) withTally: self) into: [:acc :m |
-      acc + m
-    ]
+    items inject: (((Bt4121TallyMoney new) withCents: 0) withTally: self) into: [:acc :m | acc + m]
 
   // Non-carried `timesRepeat:` lowers to a runtime call: the send itself
   // must bracket the closure holding the guarded operator.
@@ -102,11 +103,10 @@ Actor subclass: Bt4121TallyActor
   readCountWhileAdding: items =>
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
     k := 0
-    items
-      do: [:m |
-        k := self.count
-        acc := acc + m
-      ]
+    items do: [:m |
+      k := self.count
+      acc := acc + m
+    ]
     k
 
   // Same, for a `whileTrue:` direct-params loop.
@@ -114,34 +114,31 @@ Actor subclass: Bt4121TallyActor
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
     k := 0
     i := n
-    [i > 0]
-      whileTrue: [
-        k := self.count
-        acc := acc + m
-        i := i - 1
-      ]
+    [i > 0] whileTrue: [
+      k := self.count
+      acc := acc + m
+      i := i - 1
+    ]
     k
 
   // A conditional `^` out of a bracketed loop lowers through the closure
   // arm, which reads the live cell the bracket keeps current.
   sumUntil: items limit: cents =>
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
-    items
-      do: [:m |
-        acc := acc + m
-        (acc cents) > cents ifTrue: [^acc]
-      ]
+    items do: [:m |
+      acc := acc + m
+      (acc cents) > cents ifTrue: [^acc]
+    ]
     acc
 
   // A direct `^` out of a bracketed loop carries the live cell, like the
   // loop's own exit pack — the slow-path writes made before it survive.
   sumFirst: items =>
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
-    items
-      do: [:m |
-        acc := acc + m
-        ^acc
-      ]
+    items do: [:m |
+      acc := acc + m
+      ^acc
+    ]
     acc
 
   // BT-4179: an `on:do:` in a bracketed counted loop whose handler catches
@@ -163,12 +160,11 @@ Actor subclass: Bt4121TallyActor
   repeatAddCatching: m times: n =>
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
     i := n
-    [i > 0]
-      whileTrue: [
-        acc := acc + m
-        [m - m] on: Error do: [:e | nil]
-        i := i - 1
-      ]
+    [i > 0] whileTrue: [
+      acc := acc + m
+      [m - m] on: Error do: [:e | nil]
+      i := i - 1
+    ]
     self.count
 
   // BT-4179: the protected block's own slow-path write (`m + m`) still rolls
@@ -275,15 +271,14 @@ Actor subclass: Bt4121TallyActor
       do: [:i |
         acc := acc + m
         j := 2
-        [j > 0]
-          whileTrue: [
-            self.hits := self.hits + 1
-            [
-              self.hits := self.hits + 100
-              Error signal: "boom"
-            ] on: Error do: [:e | nil]
-            j := j - 1
-          ]
+        [j > 0] whileTrue: [
+          self.hits := self.hits + 1
+          [
+            self.hits := self.hits + 100
+            Error signal: "boom"
+          ] on: Error do: [:e | nil]
+          j := j - 1
+        ]
       ]
     (self.count * 1000) + self.hits
 
@@ -348,11 +343,10 @@ Actor subclass: Bt4121TallyActor
   // paths had written by then (not the loop-entry `State`).
   blocksWhileAdding: items =>
     acc := ((Bt4121TallyMoney new) withCents: 0) withTally: self
-    items
-      collect: [:m |
-        acc := acc + m
-        [self.count]
-      ]
+    items collect: [:m |
+      acc := acc + m
+      [self.count]
+    ]
 
   // Same, for a counted loop keeping the last iteration's block.
   lastBlockWhileAdding: m times: n =>

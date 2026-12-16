@@ -13,8 +13,7 @@ TestCase subclass: ClassDrivenCollectionTest
     c := SelfDrivenCollection of: #(1, 2, 3)
     self assert: (c inject: 0 into: [:a :x | a + x]) equals: 6
 
-  testSelfDrivenIncludes =>
-    self assert: ((SelfDrivenCollection of: #(1, 2, 3)) includes: 2)
+  testSelfDrivenIncludes => self assert: ((SelfDrivenCollection of: #(1, 2, 3)) includes: 2)
 
   // --- the class-driven path ---------------------------------------------
   testClassDrivenAsList =>
@@ -24,14 +23,11 @@ TestCase subclass: ClassDrivenCollectionTest
     c := ClassDrivenCollection of: #(1, 2, 3)
     self assert: (c inject: 0 into: [:a :x | a + x]) equals: 6
 
-  testClassDrivenSum =>
-    self assert: (ClassDrivenCollection of: #(1, 2, 3)) sum equals: 6
+  testClassDrivenSum => self assert: (ClassDrivenCollection of: #(1, 2, 3)) sum equals: 6
 
-  testClassDrivenIncludes =>
-    self assert: ((ClassDrivenCollection of: #(1, 2, 3)) includes: 2)
+  testClassDrivenIncludes => self assert: ((ClassDrivenCollection of: #(1, 2, 3)) includes: 2)
 
-  testClassDrivenDoesNotInclude =>
-    self deny: ((ClassDrivenCollection of: #(1, 2, 3)) includes: 9)
+  testClassDrivenDoesNotInclude => self deny: ((ClassDrivenCollection of: #(1, 2, 3)) includes: 9)
 
   // --- every inherited `^`-through-do: method, both arms ------------------
 
@@ -40,17 +36,13 @@ TestCase subclass: ClassDrivenCollectionTest
   // the *false* arm. Each relies on the non-local return crossing back out of
   // the class process.
   testClassDrivenDetectFound =>
-    self assert: ((ClassDrivenCollection of: #(1, 2, 3)) detect: [:x |
-      x > 1
-    ]) equals: 2
+    self assert: ((ClassDrivenCollection of: #(1, 2, 3)) detect: [:x | x > 1]) equals: 2
 
   // BT-3028: a no-match raises `not_found` rather than answering nil. The raise
   // is issued after `do:` has returned, so — unlike the found arm — it does not
   // cross the class-process boundary; it fires in this process.
   testClassDrivenDetectNotFound =>
-    self should: [
-      (ClassDrivenCollection of: #(1, 2, 3)) detect: [:x | x > 9]
-    ] raise: #not_found
+    self should: [(ClassDrivenCollection of: #(1, 2, 3)) detect: [:x | x > 9]] raise: #not_found
 
   testClassDrivenDetectIfNone =>
     c := ClassDrivenCollection of: #(1, 2, 3)
@@ -83,11 +75,9 @@ TestCase subclass: ClassDrivenCollectionTest
   testAsListFromInsideAClassMethod =>
     self assert: (CollectionProbe asListOf: #(1, 2, 3)) equals: #(1, 2, 3)
 
-  testSumFromInsideAClassMethod =>
-    self assert: (CollectionProbe sumOf: #(1, 2, 3)) equals: 6
+  testSumFromInsideAClassMethod => self assert: (CollectionProbe sumOf: #(1, 2, 3)) equals: 6
 
-  testIncludesFromInsideAClassMethod =>
-    self assert: (CollectionProbe includes: 2 in: #(1, 2, 3))
+  testIncludesFromInsideAClassMethod => self assert: (CollectionProbe includes: 2 in: #(1, 2, 3))
 
   testNonLocalReturnThroughClassHeldInVariable =>
     self assert: (CollectionProbe firstOver: #(1, 2, 3)) equals: 2
@@ -99,15 +89,13 @@ TestCase subclass: ClassDrivenCollectionTest
   // finished — these are back-to-back to_list calls, not overlapping ones.
   testSequentialClassDrivenIteration =>
     outer := ClassDrivenCollection of: #(1, 2)
-    self assert: (outer collect: [:x |
-      (ClassDrivenCollection of: #(x, x)) asList
-    ]) equals: #(#(1, 1), #(2, 2))
+    self
+      assert: (outer collect: [:x | (ClassDrivenCollection of: #(x, x)) asList])
+      equals: #(#(1, 1), #(2, 2))
 
   testSequentialClassDrivenInjectAcrossProcesses =>
     outer := ClassDrivenCollection of: #(1, 2, 3)
-    total := outer inject: 0 into: [:acc :x |
-      acc + (ClassDrivenCollection of: #(x, x)) sum
-    ]
+    total := outer inject: 0 into: [:acc :x | acc + (ClassDrivenCollection of: #(x, x)) sum]
     self assert: total equals: 12
 
   // A metaclass receiver (`SomeClass class class`) is a second door into the

@@ -20,8 +20,7 @@ TestCase subclass: LiteralFormsTest
 
   testRadixNegative => self assert: -16rFF equals: -255
 
-  testRadixBignum =>
-    self assert: 16rFFFFFFFFFFFFFFFFFF equals: 4722366482869645213695
+  testRadixBignum => self assert: 16rFFFFFFFFFFFFFFFFFF equals: 4722366482869645213695
 
   testRadixInExpression => self assert: 16rFF + 1 equals: 256
 
@@ -59,12 +58,10 @@ TestCase subclass: LiteralFormsTest
     self assert: longer equals: #(1, 2, 3)
     self assert: tail equals: #(2, 3)
 
-  testConsTailIsUnaryExpression =>
-    self assert: #(0 | #(1, 2) reversed) equals: #(0, 2, 1)
+  testConsTailIsUnaryExpression => self assert: #(0 | #(1, 2) reversed) equals: #(0, 2, 1)
 
   // === Package-qualified superclass ===
-  testQualifiedSuperclassResolves =>
-    self assert: LiteralFormsQualifiedBase new answer equals: 42
+  testQualifiedSuperclassResolves => self assert: LiteralFormsQualifiedBase new answer equals: 42
 
   testQualifiedSuperclassIsTheSameClassAsUnqualified =>
     self assert: LiteralFormsQualifiedBase superclass equals: Value

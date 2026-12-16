@@ -499,7 +499,7 @@ fn assert_literal_formats(source: &str, expected: &str) {
 fn literal_comments_tuple_survive() {
     assert_literal_formats(
         "t := {\n  #active, // first\n  false\n}\n",
-        "t := {\n  #active, // first\n  false\n}\n",
+        "t := {\n  #active,  // first\n  false\n}\n",
     );
 }
 
@@ -507,7 +507,7 @@ fn literal_comments_tuple_survive() {
 fn literal_comments_tuple_leading_and_closing() {
     assert_literal_formats(
         "t := {\n  // the state\n  #active,\n  false // last\n  // dangling\n}\n",
-        "t := {\n  // the state\n  #active,\n  false // last\n  // dangling\n}\n",
+        "t := {\n  // the state\n  #active,\n  false  // last\n  // dangling\n}\n",
     );
 }
 
@@ -523,15 +523,15 @@ fn literal_comments_after_opening_delimiter() {
 fn literal_comments_list_array_map() {
     assert_literal_formats(
         "l := #(\n  1, // one\n  2\n)\n",
-        "l := #(\n  1, // one\n  2\n)\n",
+        "l := #(\n  1,  // one\n  2\n)\n",
     );
     assert_literal_formats(
         "a := #[\n  // lead\n  1,\n  2 // two\n]\n",
-        "a := #[\n  // lead\n  1,\n  2 // two\n]\n",
+        "a := #[\n  // lead\n  1,\n  2  // two\n]\n",
     );
     assert_literal_formats(
         "m := #{\n  #a => 1, // a\n  // b next\n  #b => 2\n}\n",
-        "m := #{\n  #a => 1, // a\n  // b next\n  #b => 2\n}\n",
+        "m := #{\n  #a => 1,  // a\n  // b next\n  #b => 2\n}\n",
     );
 }
 
@@ -539,7 +539,7 @@ fn literal_comments_list_array_map() {
 fn literal_comments_cons_tail_kept() {
     assert_literal_formats(
         "l := #(\n  1, // head\n  2\n  // before tail\n  | rest // tail\n  // end\n)\n",
-        "l := #(\n  1, // head\n  2\n  // before tail\n  | rest // tail\n  // end\n)\n",
+        "l := #(\n  1,  // head\n  2\n  // before tail\n  | rest  // tail\n  // end\n)\n",
     );
 }
 
@@ -547,7 +547,7 @@ fn literal_comments_cons_tail_kept() {
 fn literal_comments_nested_and_keyword_argument() {
     assert_literal_formats(
         "x foo: {\n  #a, // outer\n  #(\n    1, // inner\n    2\n  )\n} bar: 1\n",
-        "x\n  foo: {\n    #a, // outer\n    #(\n      1, // inner\n      2\n    )\n  }\n  bar: 1\n",
+        "x\n  foo: {\n    #a,  // outer\n    #(\n      1,  // inner\n      2\n    )\n  }\n  bar: 1\n",
     );
 }
 
@@ -555,7 +555,7 @@ fn literal_comments_nested_and_keyword_argument() {
 fn literal_comments_inside_method_body() {
     assert_literal_formats(
         "Object subclass: Foo\n  opts =>\n    {\n      #a, // a\n      #b\n    }\n",
-        "Object subclass: Foo\n\n  opts =>\n    {\n      #a, // a\n      #b\n    }\n",
+        "Object subclass: Foo\n\n  opts =>\n    {\n      #a,  // a\n      #b\n    }\n",
     );
 }
 
@@ -614,9 +614,12 @@ fn long_shape_type_breaks_one_field_per_line() {
     let source = "Object subclass: Foo\n  bar -> #{#firstName => String, #lastName => String, ?#emailAddress => String, ?#phoneNumber => Integer, ...} => nil\n";
     let formatted = format_source(source).expect("should format");
     assert!(
-        formatted.contains("#{\n    #firstName => String,\n"),
+        formatted.contains("#{\n      #firstName => String,\n"),
         "got: {formatted}"
     );
-    assert!(formatted.contains("    ...\n  }"), "got: {formatted}");
+    assert!(
+        formatted.contains("      ...\n    } =>"),
+        "got: {formatted}"
+    );
     assert_idempotent(&formatted);
 }

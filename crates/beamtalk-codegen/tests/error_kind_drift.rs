@@ -105,10 +105,18 @@ fn hrl_kinds() -> BTreeSet<String> {
 /// Kinds in `type ExceptionKind = #a | #b | ...`.
 fn exception_kind_type() -> BTreeSet<String> {
     let src = read("stdlib/src/exception.bt");
-    let line = src
+    let mut lines = src
         .lines()
-        .find(|l| l.starts_with("type ExceptionKind"))
-        .expect("type ExceptionKind present");
+        .skip_while(|l| !l.starts_with("type ExceptionKind"));
+    let head = lines.next().expect("type ExceptionKind present");
+    // The formatter wraps a long alias: one `| #kind` continuation per line.
+    let wrapped: Vec<&str> = lines
+        .take_while(|l| l.starts_with(char::is_whitespace) && l.trim_start().starts_with('|'))
+        .collect();
+    let line = std::iter::once(head)
+        .chain(wrapped)
+        .collect::<Vec<_>>()
+        .join(" ");
     line.split('=')
         .nth(1)
         .expect("ExceptionKind has a body")

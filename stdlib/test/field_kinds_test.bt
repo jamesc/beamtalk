@@ -17,16 +17,10 @@ TestCase subclass: FieldKindsTest
   tearDown => self.cls isNil ifFalse: [self.cls removeFromSystem]
 
   testFieldKindsReportsLocalLateAndEager =>
-    self assert: LateFieldKindsBase fieldKinds equals: #{
-      #proc => #late,
-      #nextId => #eager
-    }
+    self assert: LateFieldKindsBase fieldKinds equals: #{#proc => #late, #nextId => #eager}
 
   testAllFieldKindsMatchesFieldKindsWhenNoSuperclassFields =>
-    self assert: LateFieldKindsBase allFieldKinds equals: #{
-      #proc => #late,
-      #nextId => #eager
-    }
+    self assert: LateFieldKindsBase allFieldKinds equals: #{#proc => #late, #nextId => #eager}
 
   testSubclassFieldKindsExcludesInheritedLate =>
     self assert: LateFieldKindsSub fieldKinds equals: #{#extra => #eager}

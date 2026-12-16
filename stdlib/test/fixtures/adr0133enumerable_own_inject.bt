@@ -19,5 +19,4 @@ Collection subclass: Adr0133EnumerableOwnInject
 
   printString -> String => "Adr0133EnumerableOwnInject"
 
-  inject: initial :: Object into: _block :: Block(Object, Object, Object) -> Object =>
-    initial
+  inject: initial :: Object into: _block :: Block(Object, Object, Object) -> Object => initial

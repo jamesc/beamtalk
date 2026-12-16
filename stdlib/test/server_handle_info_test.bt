@@ -53,9 +53,7 @@ TestCase subclass: ServerHandleInfoTest
   // === Errors crash the server (ADR 0134, BT-3958) ===
   testHandleInfoErrorCrashesServer =>
     table := Ets new: #handleInfoCrash type: #set
-    server := FailingHandleInfoServer spawnWith: #{
-      #tableName => #handleInfoCrash
-    }
+    server := FailingHandleInfoServer spawnWith: #{#tableName => #handleInfoCrash}
     server onExit: [:reason | table at: #exitReason put: reason]
     server pid send: #crash
     500 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
@@ -76,7 +74,9 @@ TestCase subclass: ServerHandleInfoTest
     server pid send: #anything
     500 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
     self deny: server isAlive
-    self assert: ((table at: #exitReason) at: 1) message equals: "deliberate plain handleInfo: error"
+    self
+      assert: ((table at: #exitReason) at: 1) message
+      equals: "deliberate plain handleInfo: error"
     table delete
 
   testSupervisedServerRestartsAfterHandleInfoError =>
@@ -86,14 +86,12 @@ TestCase subclass: ServerHandleInfoTest
     500 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
     self deny: server isAlive
     restarted := (sup which: FailingHandleInfoServer) unwrap
-    500
-      timesRepeat: [
-        (restarted isNil or: [restarted =:= server])
-          ifTrue: [
-            Timer sleep: 10
-            restarted := (sup which: FailingHandleInfoServer) unwrap
-          ]
+    500 timesRepeat: [
+      (restarted isNil or: [restarted =:= server]) ifTrue: [
+        Timer sleep: 10
+        restarted := (sup which: FailingHandleInfoServer) unwrap
       ]
+    ]
     fresh :: FailingHandleInfoServer := (sup which: FailingHandleInfoServer) unwrap
     self deny: fresh =:= server
     self assert: fresh isAlive

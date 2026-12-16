@@ -5,8 +5,7 @@
 
 TestCase subclass: FileIoTest
 
-  testFileExistenceChecks =>
-    self deny: (File exists: "target/bt-test-tmp/nonexistent_xyzzy.txt")
+  testFileExistenceChecks => self deny: (File exists: "target/bt-test-tmp/nonexistent_xyzzy.txt")
 
   testFileWritingAndReading =>
     self assert: (File writeAll: "target/bt-test-tmp/test.txt" contents: "Hello, Beamtalk!") isOk
@@ -18,8 +17,11 @@ TestCase subclass: FileIoTest
     self assert: (File readAll: "target/bt-test-tmp/test.txt") unwrap equals: "New content"
 
   testSpecialCharacters =>
-    self assert: (File writeAll: "target/bt-test-tmp/special.txt" contents: "Hello, World! @#$%") isOk
-    self assert: (File readAll: "target/bt-test-tmp/special.txt") unwrap equals: "Hello, World! @#$%"
+    self
+      assert: (File writeAll: "target/bt-test-tmp/special.txt" contents: "Hello, World! @#$%") isOk
+    self
+      assert: (File readAll: "target/bt-test-tmp/special.txt") unwrap
+      equals: "Hello, World! @#$%"
 
   testEmptyFile =>
     self assert: (File writeAll: "target/bt-test-tmp/empty.txt" contents: "") isOk
@@ -52,9 +54,7 @@ TestCase subclass: FileIoTest
     self should: [File writeAll: 42 contents: "data"] raise: #type_error
     // writeAll: non-string contents
     @expect type
-    self should: [
-      File writeAll: "target/bt-test-tmp/test.txt" contents: 42
-    ] raise: #type_error
+    self should: [File writeAll: "target/bt-test-tmp/test.txt" contents: 42] raise: #type_error
 
   testSubdirectoryCreation =>
     // writeAll: creates parent directories automatically
@@ -62,7 +62,8 @@ TestCase subclass: FileIoTest
     self assert: (File readAll: "target/bt-test-tmp/subdir/nested.txt") unwrap equals: "nested"
 
   testUnicodeContent =>
-    self assert: (File writeAll: "target/bt-test-tmp/unicode.txt" contents: "Hello 世界 🌍") isOk
+    self
+      assert: (File writeAll: "target/bt-test-tmp/unicode.txt" contents: "Hello 世界 🌍") isOk
     self assert: (File readAll: "target/bt-test-tmp/unicode.txt") unwrap equals: "Hello 世界 🌍"
 
   // ADR 0101 / BT-2721: after migrating File to `native: beamtalk_file`, the

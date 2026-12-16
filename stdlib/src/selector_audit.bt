@@ -112,12 +112,12 @@ sealed typed Object subclass: SelectorAudit
     // Defined set = indexed defines + protocol-required + the documented
     // runtime-provided selectors.
     indexedDefined := self definedSetFromIndex: definedRows into: Set new
-    withProtocolDefined := self protocolRequiredSelectors inject: indexedDefined into: [:acc :sel |
-      acc add: sel
-    ]
-    excludedSet := self runtimeProvidedSelectors inject: withProtocolDefined into: [:acc :sel |
-      acc add: sel
-    ]
+    withProtocolDefined := self protocolRequiredSelectors
+      inject: indexedDefined
+      into: [:acc :sel | acc add: sel]
+    excludedSet := self runtimeProvidedSelectors
+      inject: withProtocolDefined
+      into: [:acc :sel | acc add: sel]
     // The coarse DNU heuristic suppresses `self`/`super` sends in a class that
     // defines `doesNotUnderstand:args:`. Build the set of scope keys (owner +
     // side) that handle DNU from the SAME defined-selector rows, so the send
@@ -130,9 +130,9 @@ sealed typed Object subclass: SelectorAudit
       excluding: excludedSet
       dnuScopes: dnuScopes
       into: Dictionary new
-    grouped keys inject: List new into: [:acc :sel |
-      acc add: #{#selector => sel, #sites => (grouped at: sel)}
-    ]
+    grouped keys
+      inject: List new
+      into: [:acc :sel | acc add: #{#selector => sel, #sites => (grouped at: sel)}]
 
   /// Drop every audit row whose owner class has been removed since the index
   /// was read (D13). Each distinct `#owner` is resolved once through
@@ -151,9 +151,9 @@ sealed typed Object subclass: SelectorAudit
       inject: Dictionary new
       into: [:acc :row |
         owner := row at: #owner
-        (acc includesKey: owner) ifTrue: [
-          acc
-        ] ifFalse: [acc at: owner put: (Beamtalk classNamed: owner) notNil]
+        (acc includesKey: owner)
+          ifTrue: [acc]
+          ifFalse: [acc at: owner put: (Beamtalk classNamed: owner) notNil]
       ]
     rows select: [:row | liveness at: (row at: #owner)]
 
@@ -162,7 +162,8 @@ sealed typed Object subclass: SelectorAudit
   /// return anchors element-type inference for the defined-set accumulator
   /// (mirrors `indexedSelectorsFrom:into:`), keeping `acc` strongly typed rather
   /// than `Dynamic` (BT-2303).
-  class definedSetFromIndex: definedRows :: List(Dictionary) into: result :: Set(Symbol) -> Set(Symbol) =>
+  class definedSetFromIndex: definedRows :: List(Dictionary)
+    into: result :: Set(Symbol) -> Set(Symbol) =>
     definedRows inject: result into: [:acc :row | acc add: (row at: #selector)]
 
   /// Build the set of scope keys (`ownerName` for an instance-side scope,
@@ -176,7 +177,8 @@ sealed typed Object subclass: SelectorAudit
   /// `doesNotUnderstand:args:` marks its `owner`/`class_side` scope). Keying on
   /// owner + side keeps the side-specific semantics: instance-side DNU
   /// suppresses instance-side sends, class-side DNU suppresses class-side sends.
-  class dnuHandlerScopesFrom: definedRows :: List(Dictionary) into: result :: Set(String) -> Set(String) =>
+  class dnuHandlerScopesFrom: definedRows :: List(Dictionary)
+    into: result :: Set(String) -> Set(String) =>
     definedRows
       inject: result
       into: [:acc :row |
@@ -199,22 +201,25 @@ sealed typed Object subclass: SelectorAudit
   /// selector into `result` (`selector -> [sites]`), dropping any send that is
   /// excluded. Returns the (possibly extended) Dictionary.
   ///
-  /// Internal helper for `unimplementedSelectors`. Each `row` is a Dictionary
-  /// with atom keys `#sent` (the sent selector), `#owner` (class-name Symbol),
-  /// `#class_side` (Boolean), `#method` (the containing method's selector),
-  /// `#line` (positive Integer), and `#recv` (the receiver tag `#self` / `#super`
-  /// / `#erlang_ffi` / `#other`). A send is dropped when its `#sent` selector is
-  /// in `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU
-  /// and `#recv` is `#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer resolves
-  /// (class removed since the rows were read) is dropped too (BT-4111).
-  class groupIndexedSends: sendRows :: List(Dictionary) excluding: excluded :: Set(Symbol) dnuScopes: dnuScopes :: Set(String) into: result :: Dictionary -> Dictionary =>
+  /// Internal helper for `unimplementedSelectors`. Each `row` is a Dictionary with atom keys
+  /// `#sent` (the sent selector), `#owner` (class-name Symbol), `#class_side` (Boolean), `#method`
+  /// (the containing method's selector), `#line` (positive Integer), and `#recv` (the receiver tag
+  /// `#self` / `#super` / `#erlang_ffi` / `#other`). A send is dropped when its `#sent` selector is
+  /// in `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU and `#recv` is
+  /// `#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer
+  /// resolves (class removed since the rows were read) is dropped too (BT-4111).
+  class groupIndexedSends: sendRows :: List(Dictionary)
+    excluding: excluded :: Set(Symbol)
+    dnuScopes: dnuScopes :: Set(String)
+    into: result :: Dictionary -> Dictionary =>
     sendRows
       inject: result
       into: [:acc :row |
         sentSel := row at: #sent
         recv := row at: #recv
         skipForFfi := recv == #erlang_ffi
-        handlesDnu := dnuScopes includes: (self dnuScopeKeyForOwner: (row at: #owner) classSide: (row at: #class_side))
+        handlesDnu := dnuScopes
+          includes: (self dnuScopeKeyForOwner: (row at: #owner) classSide: (row at: #class_side))
         skipForDnu := handlesDnu and: [(recv == #self) or: [recv == #super]]
         cls := ((excluded includes: sentSel) or: [skipForFfi or: [skipForDnu]])
           ifTrue: [nil]
@@ -224,11 +229,7 @@ sealed typed Object subclass: SelectorAudit
         cls isNil
           ifTrue: [acc]
           ifFalse: [
-            site := #{
-              #class => cls,
-              #selector => (row at: #method),
-              #line => (row at: #line)
-            }
+            site := #{#class => cls, #selector => (row at: #method), #line => (row at: #line)}
             existing := acc at: sentSel ifAbsent: [List new]
             acc at: sentSel put: (existing add: site)
           ]
@@ -249,9 +250,9 @@ sealed typed Object subclass: SelectorAudit
           inject: acc
           into: [:inner :sel |
             name := sel asString
-            (name startsWith: "class ") ifTrue: [
-              inner add: (name drop: 6) asAtom
-            ] ifFalse: [inner add: sel]
+            (name startsWith: "class ")
+              ifTrue: [inner add: (name drop: 6) asAtom]
+              ifFalse: [inner add: sel]
           ]
       ]
 
@@ -342,11 +343,11 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// ## Performance
   ///
-  /// One ETS read (`allSentSelectors`) for the sent set (it has no owner column,
-  /// so a class removed mid-query is dropped by the live class walk, not by `liveRowsOf:`;
-  /// sends from a dead module-less `ClassBuilder` class stay counted until its
-  /// teardown removes its rows, so a selector only that class sends can be missed)
-  /// plus the reflective defined-candidate walk, in place of the former per-call AST walk over every method source
+  /// One ETS read (`allSentSelectors`) for the sent set (it has no owner column, so a class removed
+  /// mid-query is dropped by the live class walk, not by `liveRowsOf:`; sends from a dead
+  /// module-less `ClassBuilder` class stay counted until its teardown removes its rows, so a
+  /// selector only that class sends can be missed) plus the reflective
+  /// defined-candidate walk, in place of the former per-call AST walk over every method source
   /// (same migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
   /// Returns `#()` when nothing qualifies. Note that a real stdlib has many
@@ -364,9 +365,7 @@ sealed typed Object subclass: SelectorAudit
     // ADR 0087: the index hands back the distinct sent selectors (Erlang-FFI
     // sends and stale rows already dropped).
     fullSentSet := self sentSetFromIndex: self xrefAllSentSelectors into: Set new
-    excluded := self runtimeCalledSelectors inject: Set new into: [:acc :sel |
-      acc add: sel
-    ]
+    excluded := self runtimeCalledSelectors inject: Set new into: [:acc :sel | acc add: sel]
     SystemNavigation
       liveClassesIn: classList
       inject: List new
@@ -429,7 +428,31 @@ sealed typed Object subclass: SelectorAudit
   /// - `supervisionPolicy` / `isSupervisor` / `secretState` /
   ///   `secretSelectors` — class-side hooks the runtime queries on a class.
   class runtimeCalledSelectors -> List(Symbol) =>
-    #(#initialize, #terminate:, #doesNotUnderstand:args:, #printString, #displayString, #inspect, #hash, #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts, #restartWindow, #childClass, #maxChildren, #childShutdown, #supervisionSpec, #equals:, #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors)
+    #(
+      #initialize,
+      #terminate:,
+      #doesNotUnderstand:args:,
+      #printString,
+      #displayString,
+      #inspect,
+      #hash,
+      #handleInfo:,
+      #onLinkedExit:reason:,
+      #asJson,
+      #childSpecs,
+      #strategy,
+      #maxRestarts,
+      #restartWindow,
+      #childClass,
+      #maxChildren,
+      #childShutdown,
+      #supervisionSpec,
+      #equals:,
+      #supervisionPolicy,
+      #isSupervisor,
+      #secretState,
+      #secretSelectors
+    )
 
   /// Append a `#{#class, #selector}` record for every locally-defined selector
   /// of `aScope` that is unused, recording `owner` as the reported `#class`.
@@ -448,10 +471,12 @@ sealed typed Object subclass: SelectorAudit
   /// matters: `TestCase` itself defines `setUp` / `tearDown`, which the runner
   /// invokes reflectively just like on a subclass, so they must be excluded on
   /// the base class too.
-  class collectUnusedFor: aScope :: Behaviour owner: owner :: Object sent: sent :: Set(Symbol) excluded: excluded :: Set(Symbol) into: result :: List(Dictionary) -> List(Dictionary) =>
-    isTestCase := (aScope respondsTo: #includesBehaviour:) and: [
-      aScope includesBehaviour: TestCase
-    ]
+  class collectUnusedFor: aScope :: Behaviour
+    owner: owner :: Object
+    sent: sent :: Set(Symbol)
+    excluded: excluded :: Set(Symbol)
+    into: result :: List(Dictionary) -> List(Dictionary) =>
+    isTestCase := (aScope respondsTo: #includesBehaviour:) and: [aScope includesBehaviour: TestCase]
     aScope methods
       inject: result
       into: [:acc :methodSel |
@@ -474,16 +499,21 @@ sealed typed Object subclass: SelectorAudit
   /// single expression. A selector is excluded when it is sent somewhere, is a
   /// runtime-called override, is a TestCase test-runner method, or is a
   /// primitive / intrinsic (see `unusedSelectors`).
-  class recordUnused: methodSel :: Symbol scope: aScope :: Behaviour owner: owner :: Object isTestCase: isTestCase :: Boolean sent: sent :: Set(Symbol) excluded: excluded :: Set(Symbol) into: result :: List(Dictionary) -> List(Dictionary) =>
+  class recordUnused: methodSel :: Symbol
+    scope: aScope :: Behaviour
+    owner: owner :: Object
+    isTestCase: isTestCase :: Boolean
+    sent: sent :: Set(Symbol)
+    excluded: excluded :: Set(Symbol)
+    into: result :: List(Dictionary) -> List(Dictionary) =>
     skipForTest := isTestCase and: [self isTestRunnerSelector: methodSel]
-    ((sent includes: methodSel)
-      or: [
-        (excluded includes: methodSel) or: [
-          skipForTest or: [self isPrimitiveMethod: methodSel in: aScope]
-        ]
-      ]) ifTrue: [
-      result
-    ] ifFalse: [result add: #{#class => owner, #selector => methodSel}]
+    ((sent includes: methodSel) or: [
+      (excluded includes: methodSel) or: [
+        skipForTest or: [self isPrimitiveMethod: methodSel in: aScope]
+      ]
+    ])
+      ifTrue: [result]
+      ifFalse: [result add: #{#class => owner, #selector => methodSel}]
 
   /// Whether `aSelector` is invoked by the BUnit test runner rather than via a
   /// source send: `setUp`, `tearDown`, or any selector whose name starts with
@@ -509,11 +539,7 @@ sealed typed Object subclass: SelectorAudit
     src := method source
     src isNil
       ifTrue: [true]
-      ifFalse: [
-        (src includesSubstring: "@primitive") or: [
-          src includesSubstring: "@intrinsic"
-        ]
-      ]
+      ifFalse: [(src includesSubstring: "@primitive") or: [src includesSubstring: "@intrinsic"]]
 
   // ===== Internal FFI seams (ADR 0101 Part 4) =====
   //
@@ -521,9 +547,7 @@ sealed typed Object subclass: SelectorAudit
   // `SystemNavigation` for the rationale.
 
   /// Every send site in the index (`beamtalk_xref:allSends/0`, ADR 0087).
-  class internal xrefAllSends -> List(Dictionary) =>
-    (Erlang beamtalk_xref) allSends
+  class internal xrefAllSends -> List(Dictionary) => (Erlang beamtalk_xref) allSends
 
   /// The distinct sent-selector set (`beamtalk_xref:allSentSelectors/0`, ADR 0087).
-  class internal xrefAllSentSelectors -> List(Symbol) =>
-    (Erlang beamtalk_xref) allSentSelectors
+  class internal xrefAllSentSelectors -> List(Symbol) => (Erlang beamtalk_xref) allSentSelectors

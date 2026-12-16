@@ -39,56 +39,44 @@ TestCase subclass: NarrowingCastWrongValueTest
 
   // --- contrast: a cast local is NOT trusted, so a wrong value is loud ----
   testCastLocalComparisonIsLoud =>
-    self assert: (self kindOf: [
-      self.probe localLess: #{#v => nil}
-    ]) equals: #does_not_understand
-    self assert: (self kindOf: [
-      self.probe localGreater: #{#v => nil}
-    ]) equals: #does_not_understand
-    self assert: (self kindOf: [
-      self.probe localGreater: #{#v => true}
-    ]) equals: #does_not_understand
+    self assert: (self kindOf: [self.probe localLess: #{#v => nil}]) equals: #does_not_understand
+    self assert: (self kindOf: [self.probe localGreater: #{#v => nil}]) equals: #does_not_understand
+    self
+      assert: (self kindOf: [self.probe localGreater: #{#v => true}])
+      equals: #does_not_understand
 
   testCastLocalArithmeticIsLoud =>
-    self assert: (self kindOf: [
-      self.probe localAdd: #{#v => nil}
-    ]) equals: #does_not_understand
+    self assert: (self kindOf: [self.probe localAdd: #{#v => nil}]) equals: #does_not_understand
 
   // --- a typed parameter IS trusted: arithmetic crashes raw -----------------
   testWrongValueInTypedParamArithmeticCrashesRaw =>
-    self assert: (self kindOf: [
-      self.probe castThenParamAdd: #{#v => nil}
-    ]) equals: #type_error
-    self assert: (self kindOf: [
-      self.probe castThenParamAdd: #{#v => #foo}
-    ]) equals: #type_error
+    self assert: (self kindOf: [self.probe castThenParamAdd: #{#v => nil}]) equals: #type_error
+    self assert: (self kindOf: [self.probe castThenParamAdd: #{#v => #foo}]) equals: #type_error
 
   // --- a typed parameter: comparison on a wrong kind is loud (BT-4823) ------
   testWrongValueInTypedParamGreaterRaises =>
     // Erlang term order says `nil > 10` is `true`; the kind test in front of
     // the BIF sends it to `nil`, which defines no `>`.
-    self assert: (self kindOf: [
-      self.probe castThenParamGreater: #{#v => nil}
-    ]) equals: #does_not_understand
-    self assert: (self kindOf: [
-      self.probe castThenParamGreater: #{#v => true}
-    ]) equals: #does_not_understand
+    self
+      assert: (self kindOf: [self.probe castThenParamGreater: #{#v => nil}])
+      equals: #does_not_understand
+    self
+      assert: (self kindOf: [self.probe castThenParamGreater: #{#v => true}])
+      equals: #does_not_understand
     // A Symbol defines `>`: it reaches `Symbol>>>`, which raises a
     // `type_error` for the Integer argument (BT-5213).
-    self assert: (self kindOf: [
-      self.probe castThenParamGreater: #{#v => #foo}
-    ]) equals: #type_error
+    self assert: (self kindOf: [self.probe castThenParamGreater: #{#v => #foo}]) equals: #type_error
     // An actual Integer or Float still answers correctly.
     self assert: (self.probe castThenParamGreater: #{#v => 11}) equals: true
     self assert: (self.probe castThenParamGreater: #{#v => 7.5}) equals: false
 
   testWrongValueInTypedParamLessRaises =>
-    self assert: (self kindOf: [
-      self.probe castThenParamLess: #{#v => nil}
-    ]) equals: #does_not_understand
-    self assert: (self kindOf: [
-      self.probe castThenParamLess: #{#v => true}
-    ]) equals: #does_not_understand
+    self
+      assert: (self kindOf: [self.probe castThenParamLess: #{#v => nil}])
+      equals: #does_not_understand
+    self
+      assert: (self kindOf: [self.probe castThenParamLess: #{#v => true}])
+      equals: #does_not_understand
 
   testSameWrongValueWithoutAnyCastRaises =>
     // No narrowing annotation anywhere: a value of the wrong type reaches
@@ -96,20 +84,14 @@ TestCase subclass: NarrowingCastWrongValueTest
     // narrowing casts alone would not see this route; the comparison's own
     // kind test does.
     d := #{#v => nil}
-    self assert: (self kindOf: [
-      self.probe paramGreater: (d at: #v)
-    ]) equals: #does_not_understand
-    self assert: (self kindOf: [
-      self.probe paramLess: (d at: #v)
-    ]) equals: #does_not_understand
+    self assert: (self kindOf: [self.probe paramGreater: (d at: #v)]) equals: #does_not_understand
+    self assert: (self kindOf: [self.probe paramLess: (d at: #v)]) equals: #does_not_understand
 
   // --- a typed field: same, stored first ------------------------------------
   testWrongValueInTypedFieldGreaterRaises =>
-    self assert: (self kindOf: [
-      self.probe castThenField: #{#v => nil}
-    ]) equals: #does_not_understand
+    self
+      assert: (self kindOf: [self.probe castThenField: #{#v => nil}])
+      equals: #does_not_understand
     // A Symbol reaches `Symbol>>>`, which raises for the Integer (BT-5213).
-    self assert: (self kindOf: [
-      self.probe castThenField: #{#v => #foo}
-    ]) equals: #type_error
+    self assert: (self kindOf: [self.probe castThenField: #{#v => #foo}]) equals: #type_error
     self assert: (self.probe castThenField: #{#v => 7.5}) equals: false

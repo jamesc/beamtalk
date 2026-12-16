@@ -37,27 +37,24 @@ Actor subclass: CollectionMutationCounter
   // block and the separator block each mutate self.total; the separator runs
   // between consecutive elements only.
   joinSum: aColl =>
-    aColl do: [:item |
-      self.total := self.total + item
-    ] separatedBy: [self.total := self.total + 100]
+    aColl
+      do: [:item | self.total := self.total + item]
+      separatedBy: [self.total := self.total + 100]
     self.total
 
   // BT-2703: eachWithIndex: mixing an outer local (`seen`) with a field write.
   // Returns the outer local, which must be threaded back out of the loop.
   countWithIndex: aColl =>
     seen := 0
-    aColl
-      eachWithIndex: [:item :i |
-        seen := seen + 1
-        self.total := self.total + (item * i)
-      ]
+    aColl eachWithIndex: [:item :i |
+      seen := seen + 1
+      self.total := self.total + (item * i)
+    ]
     seen
 
   // BT-2703: do:separatedBy: where the separator mutates an outer local (counts
   // the gaps between elements) while the element block mutates the field.
   gapCount: aColl =>
     gaps := 0
-    aColl do: [:item |
-      self.total := self.total + item
-    ] separatedBy: [gaps := gaps + 1]
+    aColl do: [:item | self.total := self.total + item] separatedBy: [gaps := gaps + 1]
     gaps

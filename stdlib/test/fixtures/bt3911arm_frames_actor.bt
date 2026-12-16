@@ -12,22 +12,20 @@ Actor subclass: Bt3911ArmFramesActor
   condAnd: m :: Integer =>
     i := 0
     [
-      i < m
-        and: [
-          x := i
-          x < 5
-        ]
+      i < m and: [
+        x := i
+        x < 5
+      ]
     ] whileTrue: [i := i + 1]
     i
 
   condIfTrue: m :: Integer =>
     i := 0
     [
-      i < m
-        ifTrue: [
-          x := i
-          x
-        ]
+      i < m ifTrue: [
+        x := i
+        x
+      ]
       i < 4
     ] whileTrue: [i := i + 1]
     i
@@ -35,11 +33,10 @@ Actor subclass: Bt3911ArmFramesActor
   condIfNil: m :: Integer =>
     i := 0
     [
-      nil
-        ifNil: [
-          x := i
-          x + 1
-        ]
+      nil ifNil: [
+        x := i
+        x + 1
+      ]
       i < m
     ] whileTrue: [i := i + 1]
     i
@@ -47,26 +44,23 @@ Actor subclass: Bt3911ArmFramesActor
   condOrWhileFalse: m :: Integer =>
     i := 0
     [
-      i >= m
-        or: [
-          x := i
-          x < 0
-        ]
+      i >= m or: [
+        x := i
+        x < 0
+      ]
     ] whileFalse: [i := i + 1]
     i
 
   condNested: m :: Integer =>
     i := 0
     [
-      i < m
-        and: [
-          x := i
-          x < 5
-            and: [
-              y := x + 1
-              y < 4
-            ]
+      i < m and: [
+        x := i
+        x < 5 and: [
+          y := x + 1
+          y < 4
         ]
+      ]
     ] whileTrue: [i := i + 1]
     i
 
@@ -75,14 +69,12 @@ Actor subclass: Bt3911ArmFramesActor
   condDoBody: m :: Integer =>
     i := 0
     [
-      #(1)
-        do: [:e |
-          e > 0
-            ifTrue: [
-              x := e
-              x
-            ]
+      #(1) do: [:e |
+        e > 0 ifTrue: [
+          x := e
+          x
         ]
+      ]
       i < m
     ] whileTrue: [i := i + 1]
     i
@@ -100,11 +92,10 @@ Actor subclass: Bt3911ArmFramesActor
   condAndFieldBody: m :: Integer =>
     i := 0
     [
-      i < m
-        and: [
-          x := i
-          x < 5
-        ]
+      i < m and: [
+        x := i
+        x < 5
+      ]
     ]
       whileTrue: [
         i := i + 1
@@ -115,11 +106,10 @@ Actor subclass: Bt3911ArmFramesActor
   condAndFieldRead =>
     i := 0
     [
-      i < self.k
-        and: [
-          x := i
-          x < 5
-        ]
+      i < self.k and: [
+        x := i
+        x < 5
+      ]
     ] whileTrue: [i := i + 1]
     i
 
@@ -150,14 +140,9 @@ Actor subclass: Bt3911ArmFramesActor
 
   detectHandlerInDoLoopArm =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        [
-          t < 9
-        ] whileTrue: [
-          t < 20 ifTrue: [#(1, 2) detect: [:e | e > 5] ifNone: [t := t + 1]]
-        ]
-      ]
+    #(1, 2) do: [:z |
+      [t < 9] whileTrue: [t < 20 ifTrue: [#(1, 2) detect: [:e | e > 5] ifNone: [t := t + 1]]]
+    ]
     t
 
   // The search block writes a local of its own enclosing block.
@@ -196,11 +181,10 @@ Actor subclass: Bt3911ArmFramesActor
   detectPlainInProtectedBody =>
     t := 0
     [
-      #(1, 2)
-        detect: [:e |
-          t := t + 1
-          e > 0
-        ]
+      #(1, 2) detect: [:e |
+        t := t + 1
+        e > 0
+      ]
       7
     ] on: Error do: [:e | 0]
     t
@@ -209,13 +193,12 @@ Actor subclass: Bt3911ArmFramesActor
   // inside this loop body it inherits nothing of the loop's state, and the
   // loop's `StateAcc` chain continues after it.
   builderInLoopBody =>
-    #(1)
-      do: [:i |
-        self.n := self.n + 1
-        Object classBuilder name: #Bt3911BuiltInLoop;
-          superclass: Object;
-          classMethods: #{#answer => [:cls | 41]};
-          register
-        self.n := self.n + 1
-      ]
+    #(1) do: [:i |
+      self.n := self.n + 1
+      Object classBuilder name: #Bt3911BuiltInLoop;
+        superclass: Object;
+        classMethods: #{#answer => [:cls | 41]};
+        register
+      self.n := self.n + 1
+    ]
     self.n

@@ -13,17 +13,15 @@ Actor subclass: Bt5281MatchPrivateScratchActor
   reload: items =>
     items isNil ifTrue: [^nil]
     items isEmpty ifTrue: [^nil]
-    items
-      do: [:item |
-        item match: [
-          Result ok: v -> v > 0
-            ifTrue: [
-              parsed := v * 10
-              parsed > 0 ifTrue: [self.total := self.total + parsed]
-            ];
-          Result error: _ -> nil
-        ]
+    items do: [:item |
+      item match: [
+        Result ok: v -> v > 0 ifTrue: [
+          parsed := v * 10
+          parsed > 0 ifTrue: [self.total := self.total + parsed]
+        ];
+        Result error: _ -> nil
       ]
+    ]
     self.total
 
   classify: items =>
@@ -31,11 +29,10 @@ Actor subclass: Bt5281MatchPrivateScratchActor
     items isEmpty ifTrue: [^#empty]
     head := items first
     head match: [
-      Result ok: v -> v > 0
-        ifTrue: [
-          doubled := v * 2
-          self.total := doubled
-        ];
+      Result ok: v -> v > 0 ifTrue: [
+        doubled := v * 2
+        self.total := doubled
+      ];
       Result error: _ -> nil
     ]
     self.total
@@ -47,11 +44,10 @@ Actor subclass: Bt5281MatchPrivateScratchActor
     items isNil ifTrue: [^#none]
     items isEmpty ifTrue: [^#empty]
     items first match: [
-      Result ok: v -> v > 0
-        ifTrue: [
-          doubled := v * 2
-          self.total := doubled
-        ];
+      Result ok: v -> v > 0 ifTrue: [
+        doubled := v * 2
+        self.total := doubled
+      ];
       Result error: _ -> nil
     ]
     self.total
@@ -67,11 +63,12 @@ Actor subclass: Bt5281MatchPrivateScratchActor
         cond
           ifTrue: [nil]
           ifFalse: [
-            x match: [_ -> x > 0
-              ifTrue: [
+            x match: [
+              _ -> x > 0 ifTrue: [
                 d := x
                 self.total := d
-              ]]
+              ]
+            ]
             self.total
           ]
       ]

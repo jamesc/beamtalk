@@ -22,9 +22,7 @@ TestCase subclass: SelfClassSpawnTest
 
   testSelfClassSpawnWithAsRegistersName =>
     name := #bt2005_self_class_spawnwithas_success
-    result := SelfClassNamedFactoryActor startViaClassWith: #{
-      #value => 42
-    } as: name
+    result := SelfClassNamedFactoryActor startViaClassWith: #{#value => 42} as: name
     self assert: result isOk
     actor := result unwrap
     self assert: actor getValue equals: 42
@@ -33,12 +31,8 @@ TestCase subclass: SelfClassSpawnTest
 
   testSelfClassSpawnWithAsDuplicateReturnsError =>
     name := #bt2005_self_class_spawnwithas_dup
-    first := (SelfClassNamedFactoryActor startViaClassWith: #{
-      #value => 1
-    } as: name) unwrap
-    second := SelfClassNamedFactoryActor startViaClassWith: #{
-      #value => 2
-    } as: name
+    first := (SelfClassNamedFactoryActor startViaClassWith: #{#value => 1} as: name) unwrap
+    second := SelfClassNamedFactoryActor startViaClassWith: #{#value => 2} as: name
     self assert: second isError
     self assert: second error kind equals: #name_registered
     first stop

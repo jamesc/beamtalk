@@ -25,10 +25,7 @@ TestCase subclass: ActorTerminateTest
 
   testTerminateCanReadActorState =>
     table := Ets new: #terminateState type: #set
-    actor := TerminateActor spawnWith: #{
-      #tableName => #terminateState,
-      #value => 42
-    }
+    actor := TerminateActor spawnWith: #{#tableName => #terminateState, #value => 42}
     actor stop
     self assert: (table at: #value) equals: 42
     table delete

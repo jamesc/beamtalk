@@ -6,11 +6,7 @@
 use super::common::*;
 
 fn next(source: &str) -> String {
-    format_source_with_layout(source, Layout::Next).expect("source formats")
-}
-
-fn current(source: &str) -> String {
-    format_source_with_layout(source, Layout::Current).expect("source formats")
+    format_source(source).expect("source formats")
 }
 
 fn method(body: &str) -> String {
@@ -62,8 +58,6 @@ fn a_collection_that_fits_stays_on_one_line_and_one_more_column_wraps_it() {
             out.trim_end().ends_with(&format!("\n    {close}")),
             "{open}:\n{out}"
         );
-        // `current` never wraps these.
-        assert_eq!(current(&assignment(&wide, 4)), assignment(&wide, 4));
     }
 }
 

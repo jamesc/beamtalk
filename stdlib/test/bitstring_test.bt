@@ -11,8 +11,7 @@ TestCase subclass: BitstringTest
   tail => (Binary fromBytes: #(234)) match: [<<_:3, rest/bitstring>> -> rest]
 
   // 255 split as 1 bit + 7 bits: <<1:1>> and <<127:7>>.
-  oneBit =>
-    (Binary fromBytes: #(255)) match: [<<a:1/bitstring, _/bitstring>> -> a]
+  oneBit => (Binary fromBytes: #(255)) match: [<<a:1/bitstring, _/bitstring>> -> a]
 
   sevenBits => (Binary fromBytes: #(255)) match: [<<_:1, b:7/bitstring>> -> b]
 
@@ -79,8 +78,7 @@ TestCase subclass: BitstringTest
     self assert: joined class equals: Bitstring
     self assert: joined toBits equals: #(0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1)
 
-  testConcatWithANonBitstringIsATypeError =>
-    self should: [self tail concat: 42] raise: #type_error
+  testConcatWithANonBitstringIsATypeError => self should: [self tail concat: 42] raise: #type_error
 
   testAsBinaryIsAlwaysAnError =>
     result := self tail asBinary
@@ -109,17 +107,13 @@ TestCase subclass: BitstringTest
   testFieldAccessOnABitstringIsStructured =>
     // No fields: a dynamic fieldAt: raises the same structured
     // immutable_value as a primitive class, never a raw function_clause.
-    self should: [
-      self tail perform: #fieldAt: withArguments: #(#x)
-    ] raise: #immutable_value
+    self should: [self tail perform: #fieldAt: withArguments: #(#x)] raise: #immutable_value
     self deny: (self tail perform: #hasField: withArguments: #(#x))
 
   testBinaryConcatABitstringIsATypeError =>
     // ADR 0141: Binary>>concat: is bytes-only (typed Binary -> Binary);
     // bits are joined from the Bitstring side.
-    self should: [
-      (Binary fromBytes: #(255)) concat: self tail
-    ] raise: #type_error
+    self should: [(Binary fromBytes: #(255)) concat: self tail] raise: #type_error
     self should: ["A" concat: self tail] raise: #type_error
 
   testBinaryConcatABinaryStaysABinary =>
@@ -134,32 +128,49 @@ TestCase subclass: BitstringTest
 
   // === Rejected byte protocol ===
   rejectedUnary =>
-    #(#size, #toBytes, #asString, #asStringUnchecked, #asBase64, #asBase64Url, #asHex, #isEmpty, #notEmpty)
+    #(
+      #size,
+      #toBytes,
+      #asString,
+      #asStringUnchecked,
+      #asBase64,
+      #asBase64Url,
+      #asHex,
+      #isEmpty,
+      #notEmpty
+    )
 
   rejectedOneArg =>
-    #(#do:, #at:, #byteAt:, #includesSubstring:, #indexOf:, #collect:, #select:, #reject:, #detect:, #includes:)
+    #(
+      #do:,
+      #at:,
+      #byteAt:,
+      #includesSubstring:,
+      #indexOf:,
+      #collect:,
+      #select:,
+      #reject:,
+      #detect:,
+      #includes:
+    )
 
   testByteSelectorsAreNotUnderstood =>
-    self rejectedUnary
-      do: [:sel |
-        self should: [self tail perform: sel] raise: #does_not_understand
-        self deny: (self tail respondsTo: sel)
-      ]
-    self rejectedOneArg
-      do: [:sel |
-        self should: [
-          self tail perform: sel withArguments: #(1)
-        ] raise: #does_not_understand
-        self deny: (self tail respondsTo: sel)
-      ]
+    self rejectedUnary do: [:sel |
+      self should: [self tail perform: sel] raise: #does_not_understand
+      self deny: (self tail respondsTo: sel)
+    ]
+    self rejectedOneArg do: [:sel |
+      self should: [self tail perform: sel withArguments: #(1)] raise: #does_not_understand
+      self deny: (self tail respondsTo: sel)
+    ]
     self should: [self tail part: 0 size: 1] raise: #does_not_understand
-    self should: [
-      self tail inject: 0 into: [:a :b | a + b]
-    ] raise: #does_not_understand
+    self should: [self tail inject: 0 into: [:a :b | a + b]] raise: #does_not_understand
 
   testNotUnderstoodHintNamesBitSizeAndProtocol =>
     hint := [self tail perform: #size] on: Error do: [:e | e hint]
-    self assert: hint equals: "a Bitstring is not byte-aligned (5 bits); use 'bitSize'/'toBits', or 'asBinary' to check alignment"
+    self
+      assert: hint
+      equals: "a Bitstring is not byte-aligned (5 bits); use 'bitSize'/'toBits', or 'asBinary' to check alignment"
 
   testNotUnderstoodIsStructured =>
     err := [self tail perform: #toBytes] on: Error do: [:e | e]
@@ -167,9 +178,10 @@ TestCase subclass: BitstringTest
     self assert: err selector equals: #toBytes
 
   testProtocolSelectorsAreUnderstood =>
-    #(#bitSize, #toBits, #concat:, #asBinary, #printString, #displayString, #class, #hash) do: [:sel |
-      self assert: (self tail respondsTo: sel)
-    ]
+    #(#bitSize, #toBits, #concat:, #asBinary, #printString, #displayString, #class, #hash)
+      do: [:sel |
+        self assert: (self tail respondsTo: sel)
+      ]
 
   // === Patterns ===
   testTypePatterns =>

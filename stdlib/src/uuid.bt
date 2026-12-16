@@ -75,8 +75,7 @@ sealed typed Value subclass: Uuid native: beamtalk_uuid
   /// (Uuid fromString: "not-a-uuid") isError
   /// // => true
   /// ```
-  class fromString: str :: String | Binary -> Result(Uuid, Error) =>
-    self delegate
+  class fromString: str :: String | Binary -> Result(Uuid, Error) => self delegate
 
   /// True if `str` is a syntactically valid canonical Uuid string.
   ///

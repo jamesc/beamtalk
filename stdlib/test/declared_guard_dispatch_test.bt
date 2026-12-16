@@ -57,12 +57,6 @@ TestCase subclass: DeclaredGuardDispatchTest
     self should: [self.probe tagOutside: gate] raise: #does_not_understand
 
   testReceiverWithNoOrderingStillRaises =>
-    self should: [
-      self.probe tagIfPositive: (self hidden: nil)
-    ] raise: #does_not_understand
-    self should: [
-      self.probe tagIfNotPositive: (self hidden: true)
-    ] raise: #does_not_understand
-    self should: [
-      self.probe tagOutside: (self hidden: nil)
-    ] raise: #does_not_understand
+    self should: [self.probe tagIfPositive: (self hidden: nil)] raise: #does_not_understand
+    self should: [self.probe tagIfNotPositive: (self hidden: true)] raise: #does_not_understand
+    self should: [self.probe tagOutside: (self hidden: nil)] raise: #does_not_understand

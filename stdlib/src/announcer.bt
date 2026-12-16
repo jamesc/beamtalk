@@ -71,10 +71,7 @@ typed Object subclass: Announcer
   /// sub isActive   // => true
   /// ```
   when: aClass :: Class do: aBlock :: Block -> Subscription =>
-    (Erlang beamtalk_announcements)
-      whenDo: self
-      class: aClass
-      handler: aBlock
+    (Erlang beamtalk_announcements) whenDo: self class: aClass handler: aBlock
 
   /// Subscribe: when an announcement of `aClass` arrives, send `sel` to
   /// `receiver` with the event as the sole argument.
@@ -84,11 +81,7 @@ typed Object subclass: Announcer
   /// announcer when: PriceChanged send: #handlePrice: to: handler
   /// ```
   when: aClass :: Class send: sel :: Symbol to: receiver :: Object -> Subscription =>
-    (Erlang beamtalk_announcements)
-      whenSendTo: self
-      class: aClass
-      selector: sel
-      receiver: receiver
+    (Erlang beamtalk_announcements) whenSendTo: self class: aClass selector: sel receiver: receiver
 
   // Left as bare `Block` — same reasoning as `when:do:` above (BT-2826).
 
@@ -100,10 +93,7 @@ typed Object subclass: Announcer
   /// announcer when: PriceChanged doOnce: [:e | Transcript showCr: e newPrice printString]
   /// ```
   when: aClass :: Class doOnce: aBlock :: Block -> Subscription =>
-    (Erlang beamtalk_announcements)
-      whenDoOnce: self
-      class: aClass
-      handler: aBlock
+    (Erlang beamtalk_announcements) whenDoOnce: self class: aClass handler: aBlock
 
   // === Announcing ===
 
@@ -168,8 +158,7 @@ typed Object subclass: Announcer
   /// announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
   /// announcer subscriptions size   // => 1
   /// ```
-  subscriptions -> List(SubscriptionNode) =>
-    (Erlang beamtalk_announcements) subscriptionNodes: self
+  subscriptions -> List(SubscriptionNode) => (Erlang beamtalk_announcements) subscriptionNodes: self
 
   /// A read-only snapshot of the subscriptions to exactly `aClass` on this
   /// announcer, as `SubscriptionNode` records (ADR 0093 §7). Matches exactly
@@ -194,5 +183,4 @@ typed Object subclass: Announcer
   /// announcer when: PriceChanged do: [:e | Transcript showCr: e printString]
   /// announcer subscriptionCount   // => 1
   /// ```
-  subscriptionCount -> Integer =>
-    (Erlang beamtalk_announcements) subscriptionCountOn: self
+  subscriptionCount -> Integer => (Erlang beamtalk_announcements) subscriptionCountOn: self

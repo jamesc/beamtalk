@@ -49,22 +49,16 @@ TestCase subclass: InheritedInitializeTest
   // supply/default/widen/`late` are the only accepted fixes for real code).
   testParentForgetsOwnFieldRaisesError =>
     @expect all
-    self should: [
-      InheritedInitializeParentForgets spawn
-    ] raise: #instantiation_error
+    self should: [InheritedInitializeParentForgets spawn] raise: #instantiation_error
 
   testForgottenFieldErrorMentionsFieldName =>
     @expect all
-    hint := [
-      InheritedInitializeParentForgets spawn
-    ] on: Exception do: [:e | e hint]
+    hint := [InheritedInitializeParentForgets spawn] on: Exception do: [:e | e hint]
     self assert: (hint includesSubstring: "missing")
 
   testForgottenFieldErrorNamesOwningClass =>
     @expect all
-    hint := [
-      InheritedInitializeParentForgets spawn
-    ] on: Exception do: [:e | e hint]
+    hint := [InheritedInitializeParentForgets spawn] on: Exception do: [:e | e hint]
     // Diagnostic must name the class that declared the field.
     self assert: (hint includesSubstring: "InheritedInitializeParentForgets")
 

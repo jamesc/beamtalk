@@ -59,8 +59,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// ```beamtalk
   /// node isSupervisor   // => true
   /// ```
-  isSupervisor -> Boolean =>
-    (self kind == #beamtalkSupervisor) or: [self kind == #otpSupervisor]
+  isSupervisor -> Boolean => (self kind == #beamtalkSupervisor) or: [self kind == #otpSupervisor]
 
   /// Whether this node is a Beamtalk process (actor or supervisor) — i.e. its
   /// `kind` is one of the `#beamtalk*` kinds. Foreign OTP processes and
@@ -71,8 +70,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// ```beamtalk
   /// node isBeamtalk   // => true
   /// ```
-  isBeamtalk -> Boolean =>
-    (self kind == #beamtalkActor) or: [self kind == #beamtalkSupervisor]
+  isBeamtalk -> Boolean => (self kind == #beamtalkActor) or: [self kind == #beamtalkSupervisor]
 
   // === Navigation ===
 
@@ -166,8 +164,7 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// node's *pid*, not the node map, so the call threads `self pid` rather than
   /// `self` and cannot use the first-keyword + self-threading delegation form
   /// (ADR 0101 / BT-2731).
-  status -> Dictionary | Nil =>
-    (Erlang beamtalk_process_navigation) status: self pid
+  status -> Dictionary | Nil => (Erlang beamtalk_process_navigation) status: self pid
 
   // === Printing ===
 
@@ -181,18 +178,14 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
   /// node printString   // => "#SupervisionNode<#beamtalkActor Counter #Pid<0.132.0>>"
   /// ```
   printString -> String =>
-    identifier := self behaviourClass isNil ifTrue: [
-      self registeredName isNil ifTrue: [
-        ""
-      ] ifFalse: [self registeredName asString]
-    ] ifFalse: [self behaviourClass name asString]
+    identifier := self behaviourClass isNil
+      ifTrue: [self registeredName isNil ifTrue: [""] ifFalse: [self registeredName asString]]
+      ifFalse: [self behaviourClass name asString]
     namePart := identifier isEmpty ifTrue: [""] ifFalse: [identifier ++ " "]
-    pidPart := self pid isNil ifTrue: [
-      "restarting"
-    ] ifFalse: [self pid printString]
-    childrenPart := self isSupervisor ifTrue: [
-      " children: " ++ self childCount asString
-    ] ifFalse: [""]
+    pidPart := self pid isNil ifTrue: ["restarting"] ifFalse: [self pid printString]
+    childrenPart := self isSupervisor
+      ifTrue: [" children: " ++ self childCount asString]
+      ifFalse: [""]
     "#SupervisionNode<"
       ++ self kind printString
       ++ " "

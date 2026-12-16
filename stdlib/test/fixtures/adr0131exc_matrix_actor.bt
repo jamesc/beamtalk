@@ -26,15 +26,14 @@ Actor subclass: Adr0131ExcMatrixActor
 
   ensBlkOuterInject =>
     t := 0
-    [nil]
-      ensure: [
-        #(1, 2)
-          inject: 0
-          into: [:a :x |
-            t := t + x
-            a + x
-          ]
-      ]
+    [nil] ensure: [
+      #(1, 2)
+        inject: 0
+        into: [:a :x |
+          t := t + x
+          a + x
+        ]
+    ]
     t
 
   ensBlkOuterTimes =>
@@ -234,26 +233,22 @@ Actor subclass: Adr0131ExcMatrixActor
 
   iterArmDirectEnsure: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            [t := t + 1] ensure: [nil]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        [t := t + 1] ensure: [nil]
       ]
+    ]
     t
 
   iterArmDirectOnDo: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            [t := t + 1] on: Error do: [:e | 0]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        [t := t + 1] on: Error do: [:e | 0]
       ]
+    ]
     t
 
   iterArmOuterEnsure: c =>
@@ -279,90 +274,82 @@ Actor subclass: Adr0131ExcMatrixActor
   loopCvarOnDo =>
     t := 0
     i := 0
-    [i < 1]
-      whileTrue: [
-        i := i + 1
-        [
-          t := t + 1
-          self.n := 1
-        ] on: Error do: [:e | 0]
-      ]
+    [i < 1] whileTrue: [
+      i := i + 1
+      [
+        t := t + 1
+        self.n := 1
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   loopCvarOuterOnDo =>
     t := 0
     i := 0
-    [i < 1]
-      whileTrue: [
-        i := i + 1
-        self.n := 1
-        [t := t + 1] on: Error do: [:e | 0]
-      ]
+    [i < 1] whileTrue: [
+      i := i + 1
+      self.n := 1
+      [t := t + 1] on: Error do: [:e | 0]
+    ]
     t
 
   loopDirectEnsure =>
     t := 0
     i := 0
-    [i < 1]
-      whileTrue: [
-        i := i + 1
-        t := t + 0
-        [t := t + 1] ensure: [nil]
-      ]
+    [i < 1] whileTrue: [
+      i := i + 1
+      t := t + 0
+      [t := t + 1] ensure: [nil]
+    ]
     t
 
   loopDirectOnDo =>
     t := 0
     i := 0
-    [i < 1]
-      whileTrue: [
-        i := i + 1
-        t := t + 0
-        [t := t + 1] on: Error do: [:e | 0]
-      ]
+    [i < 1] whileTrue: [
+      i := i + 1
+      t := t + 0
+      [t := t + 1] on: Error do: [:e | 0]
+    ]
     t
 
   loopOuterEnsure =>
     t := 0
     i := 0
-    [i < 1]
-      whileTrue: [
-        i := i + 1
-        [t := t + 1] ensure: [nil]
-      ]
+    [i < 1] whileTrue: [
+      i := i + 1
+      [t := t + 1] ensure: [nil]
+    ]
     t
 
   loopOuterOnDo =>
     t := 0
     i := 0
-    [i < 1]
-      whileTrue: [
-        i := i + 1
-        [t := t + 1] on: Error do: [:e | 0]
-      ]
+    [i < 1] whileTrue: [
+      i := i + 1
+      [t := t + 1] on: Error do: [:e | 0]
+    ]
     t
 
   loopSelfsendOnDo =>
     t := 0
     i := 0
-    [i < 1]
-      whileTrue: [
-        i := i + 1
-        [
-          t := t + 1
-          self plain
-        ] on: Error do: [:e | 0]
-      ]
+    [i < 1] whileTrue: [
+      i := i + 1
+      [
+        t := t + 1
+        self plain
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protCvarDo =>
     t := 0
     [
-      #(1, 2)
-        do: [:e |
-          t := t + e
-          self.n := 1
-        ]
+      #(1, 2) do: [:e |
+        t := t + e
+        self.n := 1
+      ]
       7
     ] on: Error do: [:e | 0]
     t
@@ -408,11 +395,10 @@ Actor subclass: Adr0131ExcMatrixActor
   protCvarWhile =>
     t := 0
     [
-      [t < 2]
-        whileTrue: [
-          t := t + 1
-          self.n := 1
-        ]
+      [t < 2] whileTrue: [
+        t := t + 1
+        self.n := 1
+      ]
       7
     ] on: Error do: [:e | 0]
     t
@@ -618,11 +604,10 @@ Actor subclass: Adr0131ExcMatrixActor
   protSelfsendDo =>
     t := 0
     [
-      #(1, 2)
-        do: [:e |
-          t := t + e
-          self plain
-        ]
+      #(1, 2) do: [:e |
+        t := t + e
+        self plain
+      ]
       7
     ] on: Error do: [:e | 0]
     t
@@ -668,209 +653,192 @@ Actor subclass: Adr0131ExcMatrixActor
   protSelfsendWhile =>
     t := 0
     [
-      [t < 2]
-        whileTrue: [
-          t := t + 1
-          self plain
-        ]
+      [t < 2] whileTrue: [
+        t := t + 1
+        self plain
+      ]
       7
     ] on: Error do: [:e | 0]
     t
 
   protArmDirectCollect: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          t := t + 0
-          @expect discarded_update
-          #(1, 2) collect: [:x | t := t + x]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        t := t + 0
+        @expect discarded_update
+        #(1, 2) collect: [:x | t := t + x]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmDirectDo: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          t := t + 0
-          #(1, 2) do: [:e | t := t + e]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        t := t + 0
+        #(1, 2) do: [:e | t := t + e]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmDirectEnsure: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          t := t + 0
-          [t := t + 1] ensure: [nil]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        t := t + 0
+        [t := t + 1] ensure: [nil]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmDirectInject: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          t := t + 0
-          #(1, 2)
-            inject: 0
-            into: [:a :x |
-              t := t + x
-              a + x
-            ]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        t := t + 0
+        #(1, 2)
+          inject: 0
+          into: [:a :x |
+            t := t + x
+            a + x
+          ]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmDirectOnDo: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          t := t + 0
-          [t := t + 1] on: Error do: [:e | 0]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        t := t + 0
+        [t := t + 1] on: Error do: [:e | 0]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmDirectTimes: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          t := t + 0
-          2 timesRepeat: [t := t + 1]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        t := t + 0
+        2 timesRepeat: [t := t + 1]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmDirectToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          t := t + 0
-          1 to: 2 do: [:i | t := t + i]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        t := t + 0
+        1 to: 2 do: [:i | t := t + i]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmDirectWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          t := t + 0
-          [t < 2] whileTrue: [t := t + 1]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        t := t + 0
+        [t < 2] whileTrue: [t := t + 1]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmOuterCollect: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          @expect discarded_update
-          #(1, 2) collect: [:x | t := t + x]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        @expect discarded_update
+        #(1, 2) collect: [:x | t := t + x]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmOuterDo: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          #(1, 2) do: [:e | t := t + e]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        #(1, 2) do: [:e | t := t + e]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmOuterEnsure: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          [t := t + 1] ensure: [nil]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        [t := t + 1] ensure: [nil]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmOuterInject: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          #(1, 2)
-            inject: 0
-            into: [:a :x |
-              t := t + x
-              a + x
-            ]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        #(1, 2)
+          inject: 0
+          into: [:a :x |
+            t := t + x
+            a + x
+          ]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmOuterOnDo: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          [t := t + 1] on: Error do: [:e | 0]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        [t := t + 1] on: Error do: [:e | 0]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmOuterTimes: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          2 timesRepeat: [t := t + 1]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        2 timesRepeat: [t := t + 1]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmOuterToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          1 to: 2 do: [:i | t := t + i]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        1 to: 2 do: [:i | t := t + i]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protArmOuterWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        [
-          [t < 2] whileTrue: [t := t + 1]
-          7
-        ] on: Error do: [:e | 0]
-      ]
+    c ifTrue: [
+      [
+        [t < 2] whileTrue: [t := t + 1]
+        7
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   protLastOuterWhile =>
@@ -880,20 +848,18 @@ Actor subclass: Adr0131ExcMatrixActor
 
   timesCDirectEnsure =>
     t := 0
-    1
-      timesRepeat: [
-        t := t + 0
-        [t := t + 1] ensure: [nil]
-      ]
+    1 timesRepeat: [
+      t := t + 0
+      [t := t + 1] ensure: [nil]
+    ]
     t
 
   timesCDirectOnDo =>
     t := 0
-    1
-      timesRepeat: [
-        t := t + 0
-        [t := t + 1] on: Error do: [:e | 0]
-      ]
+    1 timesRepeat: [
+      t := t + 0
+      [t := t + 1] on: Error do: [:e | 0]
+    ]
     t
 
   timesCOuterEnsure =>

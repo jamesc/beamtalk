@@ -40,9 +40,7 @@ TestCase subclass: ActorClosureCellTest
 
   testPokeVia =>
     c := ClosureCellCounter spawn
-    self should: [
-      c pokeVia: ClosureCellRunner spawn
-    ] raise: #actor_state_unreachable
+    self should: [c pokeVia: ClosureCellRunner spawn] raise: #actor_state_unreachable
 
   testSelfSendInBlock =>
     c := ClosureCellCounter spawn
@@ -246,14 +244,12 @@ TestCase subclass: ActorClosureCellTest
 
   // BT-3988: `on:do:` / `ensure:` in a closure whose body self-sends answers the
   // plain result, in open and sealed actors.
-  testOnDoInAClosureWithASelfSend =>
-    self assert: ClosureCellP spawn run equals: #(0, 0, 0)
+  testOnDoInAClosureWithASelfSend => self assert: ClosureCellP spawn run equals: #(0, 0, 0)
 
   testOnDoInAClosureWithASelfSendSealed =>
     self assert: ClosureCellSealedP spawn run equals: #(0, 0, 0)
 
-  testEnsureInAClosureWithASelfSend =>
-    self assert: ClosureCellP spawn runEnsure equals: #(0, 0, 0)
+  testEnsureInAClosureWithASelfSend => self assert: ClosureCellP spawn runEnsure equals: #(0, 0, 0)
 
   testEnsureInAClosureWithASelfSendSealed =>
     self assert: ClosureCellSealedP spawn runEnsure equals: #(0, 0, 0)
@@ -269,17 +265,13 @@ TestCase subclass: ActorClosureCellTest
     self assert: p total equals: 3
 
   // A state-changing `super` send in a loop body keeps its change.
-  testSuperSendInAWhileLoop =>
-    self assert: ClosureCellSuperChild spawn whileLoop equals: 3
+  testSuperSendInAWhileLoop => self assert: ClosureCellSuperChild spawn whileLoop equals: 3
 
-  testSuperSendInAToDoLoop =>
-    self assert: ClosureCellSuperChild spawn toDoLoop equals: 3
+  testSuperSendInAToDoLoop => self assert: ClosureCellSuperChild spawn toDoLoop equals: 3
 
-  testSuperSendInATimesRepeatLoop =>
-    self assert: ClosureCellSuperChild spawn timesLoop equals: 3
+  testSuperSendInATimesRepeatLoop => self assert: ClosureCellSuperChild spawn timesLoop equals: 3
 
-  testSuperSendInADoLoop =>
-    self assert: ClosureCellSuperChild spawn doLoop equals: 3
+  testSuperSendInADoLoop => self assert: ClosureCellSuperChild spawn doLoop equals: 3
 
   testEnsureCleanupSeesLoopWritesAfterAnError =>
     c := ClosureCellEnsure spawn
@@ -355,9 +347,7 @@ TestCase subclass: ActorClosureCellTest
   testAwaySuperRunningHostBlockWriteRaises =>
     a := ClosureCellSuperChild spawn
     b := ClosureCellSuperChild spawn
-    self should: [
-      b runSuperApplyOnOwnWrite: a superApplyBlock
-    ] raise: #actor_state_unreachable
+    self should: [b runSuperApplyOnOwnWrite: a superApplyBlock] raise: #actor_state_unreachable
     // The `^` leaves `b`'s callback by a throw, so `b` keeps its entry state.
     self assert: b n equals: 0
     self assert: a n equals: 0
@@ -369,9 +359,7 @@ TestCase subclass: ActorClosureCellTest
   testAwaySuperReturnThroughAWritingEnsureRaises =>
     a := ClosureCellSuperChild spawn
     b := ClosureCellSuperChild spawn
-    self should: [
-      b runBlock: a writingEnsureBlock
-    ] raise: #actor_state_unreachable
+    self should: [b runBlock: a writingEnsureBlock] raise: #actor_state_unreachable
     self assert: a n equals: 0
     self assert: b n equals: 0
 
@@ -389,9 +377,7 @@ TestCase subclass: ActorClosureCellTest
   testAwaySuperRunningHostSelfSendRaisesDeadlock =>
     a := ClosureCellSuperChild spawn
     b := ClosureCellSuperChild spawn
-    self should: [
-      b runSuperApplyOnOwnSelfSend: a superApplyBlock
-    ] raise: #deadlock_detected
+    self should: [b runSuperApplyOnOwnSelfSend: a superApplyBlock] raise: #deadlock_detected
     // The `^` leaves `b`'s callback by a throw, so `b` keeps its entry state.
     self assert: b n equals: 0
     self assert: a n equals: 0

@@ -215,7 +215,7 @@ fn bare_binary_symbol_before_a_comma_is_quoted() {
     assert_kept("x := \"a{#+}b\"\n");
     assert_eq!(
         fmt("x := #(#+ , // why\n  1)\n").as_deref(),
-        Some("x := #(\n  #'+', // why\n  1\n)\n")
+        Some("x := #(\n  #'+',  // why\n  1\n)\n")
     );
 }
 
@@ -729,8 +729,8 @@ fn own_line_comment_before_block_close_is_kept() {
 
 #[test]
 fn comment_after_block_opener_is_kept() {
-    assert_formats_to("x := [ // c\n  a]\n", "x := [\n  // c\n  a\n]\n");
-    assert_formats_to("x := [:a | // c\n  a]\n", "x := [:a |\n  // c\n  a\n]\n");
+    assert_formats_to("x := [ // c\n  a]\n", "x := [  // c\n  a\n]\n");
+    assert_formats_to("x := [:a | // c\n  a]\n", "x := [:a |  // c\n  a\n]\n");
 }
 
 #[test]

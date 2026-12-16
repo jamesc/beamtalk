@@ -17,18 +17,11 @@ TestCase subclass: CountedLoopNonNumberStartTest
     start to: 3 do: [:i | s := s + i]
     s
 
-  pureToByDo: start =>
-    start
-      to: 3
-      by: 1
-      do: [:i | i]
+  pureToByDo: start => start to: 3 by: 1 do: [:i | i]
 
   writingToByDo: start =>
     s := 0
-    start
-      to: 3
-      by: 1
-      do: [:i | s := s + i]
+    start to: 3 by: 1 do: [:i | s := s + i]
     s
 
   errorOf: aBlock => aBlock on: Exception do: [:e | e]
@@ -43,11 +36,9 @@ TestCase subclass: CountedLoopNonNumberStartTest
     self assert: writing message equals: pure message
 
   // --- to:do: ---
-  testPureToDoNilStartRaises =>
-    self should: [self pureToDo: nil] raise: #does_not_understand
+  testPureToDoNilStartRaises => self should: [self pureToDo: nil] raise: #does_not_understand
 
-  testWritingToDoNilStartRaises =>
-    self should: [self writingToDo: nil] raise: #does_not_understand
+  testWritingToDoNilStartRaises => self should: [self writingToDo: nil] raise: #does_not_understand
 
   testWritingToDoSymbolStartRaises =>
     self should: [self writingToDo: #foo] raise: #does_not_understand
@@ -79,12 +70,10 @@ TestCase subclass: CountedLoopNonNumberStartTest
     e := self errorOf: [self writingToDo: nil limit: nil]
     self assert: e kind equals: #does_not_understand
 
-  testWritingToDoIntegerStartStillRuns =>
-    self assert: (self writingToDo: 1) equals: 6
+  testWritingToDoIntegerStartStillRuns => self assert: (self writingToDo: 1) equals: 6
 
   // --- to:by:do: ---
-  testPureToByDoNilStartRaises =>
-    self should: [self pureToByDo: nil] raise: #does_not_understand
+  testPureToByDoNilStartRaises => self should: [self pureToByDo: nil] raise: #does_not_understand
 
   testWritingToByDoNilStartRaises =>
     self should: [self writingToByDo: nil] raise: #does_not_understand
@@ -102,16 +91,13 @@ TestCase subclass: CountedLoopNonNumberStartTest
     self assertSameError: [self pureToByDo: #foo] as: [self writingToByDo: #foo]
 
   testToByDoStringStartPathsAgree =>
-    self assertSameError: [
-      self pureToByDo: "abc"
-    ] as: [self writingToByDo: "abc"]
+    self assertSameError: [self pureToByDo: "abc"] as: [self writingToByDo: "abc"]
 
   testToByDoErrorNamesTheSelector =>
     e := self errorOf: [self writingToByDo: nil]
     self assert: e selector equals: #to:by:do:
 
-  testWritingToByDoIntegerStartStillRuns =>
-    self assert: (self writingToByDo: 1) equals: 6
+  testWritingToByDoIntegerStartStillRuns => self assert: (self writingToByDo: 1) equals: 6
 
   // --- Float start: only Integer defines to:do: / to:by:do: ---
   testToDoFloatStartPathsAgree =>
@@ -129,14 +115,10 @@ TestCase subclass: CountedLoopNonNumberStartTest
     self assert: (self pureToDo: Bt5215CustomRangeStart new) equals: #custom
 
   testWritingToDoOnUserMethodRefuses =>
-    self should: [
-      self writingToDo: Bt5215CustomRangeStart new
-    ] raise: #stateful_block_dispatch
+    self should: [self writingToDo: Bt5215CustomRangeStart new] raise: #stateful_block_dispatch
 
   testPureToByDoReachesUserMethod =>
     self assert: (self pureToByDo: Bt5215CustomRangeStart new) equals: #customBy
 
   testWritingToByDoOnUserMethodRefuses =>
-    self should: [
-      self writingToByDo: Bt5215CustomRangeStart new
-    ] raise: #stateful_block_dispatch
+    self should: [self writingToByDo: Bt5215CustomRangeStart new] raise: #stateful_block_dispatch

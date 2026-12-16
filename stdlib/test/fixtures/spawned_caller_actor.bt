@@ -17,15 +17,9 @@ Actor subclass: SpawnedCallerActor
   run => self.outcome := [self.parent ping] on: Exception do: [:e | e kind]
 
   // Sync call to the parent passing self, to be checked there.
-  runKind =>
-    self.outcome := [
-      self.parent checkKind: self
-    ] on: Exception do: [:e | e kind]
+  runKind => self.outcome := [self.parent checkKind: self] on: Exception do: [:e | e kind]
 
-  runTyped =>
-    self.outcome := [
-      self.parent checkTyped: self
-    ] on: Exception do: [:e | e kind]
+  runTyped => self.outcome := [self.parent checkTyped: self] on: Exception do: [:e | e kind]
 
   outcome => self.outcome
 

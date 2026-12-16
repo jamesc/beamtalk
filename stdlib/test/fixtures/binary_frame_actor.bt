@@ -25,8 +25,7 @@ Actor subclass: BinaryFrameActor
 
   // A field write in a segment is visible to the segments after it, so
   // this builds #(0, 1, 1).
-  fieldWriteFrame =>
-    <<(self.count):8, (self.count := self.count + 1):8, (self.count):8>>
+  fieldWriteFrame => <<(self.count):8, (self.count := self.count + 1):8, (self.count):8>>
 
   // A local reassigned in a segment, then read by the next one.
   localFrame =>

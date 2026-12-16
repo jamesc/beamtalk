@@ -19,55 +19,54 @@
 
 TestCase subclass: PrimitiveIsKindOfTest
 
-  kind: value :: Object of: aClass :: Behaviour -> Boolean =>
-    value isKindOf: aClass
+  kind: value :: Object of: aClass :: Behaviour -> Boolean => value isKindOf: aClass
 
   samples -> List(Object) =>
-    #(42, 1.5, "ab", #ab, nil, true, false, #(1, 2), [:x |
-      x
-    ], {1, 2}, (Dictionary new at: #a put: 1), $a, (Erlang erlang list_to_binary: #(255)))
+    #(
+      42,
+      1.5,
+      "ab",
+      #ab,
+      nil,
+      true,
+      false,
+      #(1, 2),
+      [:x | x],
+      {1, 2},
+      (Dictionary new at: #a put: 1),
+      $a,
+      (Erlang erlang list_to_binary: #(255))
+    )
 
   testIntegerLiteralAgreesWithSend =>
-    self samples do: [:v |
-      self assert: (v isKindOf: Integer) equals: (self kind: v of: Integer)
-    ]
+    self samples do: [:v | self assert: (v isKindOf: Integer) equals: (self kind: v of: Integer)]
 
   testFloatLiteralAgreesWithSend =>
-    self samples do: [:v |
-      self assert: (v isKindOf: Float) equals: (self kind: v of: Float)
-    ]
+    self samples do: [:v | self assert: (v isKindOf: Float) equals: (self kind: v of: Float)]
 
   testStringLiteralAgreesWithSend =>
-    self samples do: [:v |
-      self assert: (v isKindOf: String) equals: (self kind: v of: String)
-    ]
+    self samples do: [:v | self assert: (v isKindOf: String) equals: (self kind: v of: String)]
 
   testBinaryLiteralAgreesWithSend =>
-    self samples do: [:v |
-      self assert: (v isKindOf: Binary) equals: (self kind: v of: Binary)
-    ]
+    self samples do: [:v | self assert: (v isKindOf: Binary) equals: (self kind: v of: Binary)]
 
   testSymbolLiteralAgreesWithSend =>
-    self samples do: [:v |
-      self assert: (v isKindOf: Symbol) equals: (self kind: v of: Symbol)
-    ]
+    self samples do: [:v | self assert: (v isKindOf: Symbol) equals: (self kind: v of: Symbol)]
 
   testNilAndBooleanLiteralsAgreeWithSend =>
-    self samples
-      do: [:v |
-        self assert: (v isKindOf: UndefinedObject) equals: (self kind: v of: UndefinedObject)
-        self assert: (v isKindOf: Boolean) equals: (self kind: v of: Boolean)
-        self assert: (v isKindOf: True) equals: (self kind: v of: True)
-      ]
+    self samples do: [:v |
+      self assert: (v isKindOf: UndefinedObject) equals: (self kind: v of: UndefinedObject)
+      self assert: (v isKindOf: Boolean) equals: (self kind: v of: Boolean)
+      self assert: (v isKindOf: True) equals: (self kind: v of: True)
+    ]
 
   testCollectionLiteralsAgreeWithSend =>
-    self samples
-      do: [:v |
-        self assert: (v isKindOf: List) equals: (self kind: v of: List)
-        self assert: (v isKindOf: Tuple) equals: (self kind: v of: Tuple)
-        self assert: (v isKindOf: Dictionary) equals: (self kind: v of: Dictionary)
-        self assert: (v isKindOf: Block) equals: (self kind: v of: Block)
-      ]
+    self samples do: [:v |
+      self assert: (v isKindOf: List) equals: (self kind: v of: List)
+      self assert: (v isKindOf: Tuple) equals: (self kind: v of: Tuple)
+      self assert: (v isKindOf: Dictionary) equals: (self kind: v of: Dictionary)
+      self assert: (v isKindOf: Block) equals: (self kind: v of: Block)
+    ]
 
   testExpectedAnswers =>
     self assert: (42 isKindOf: Integer)

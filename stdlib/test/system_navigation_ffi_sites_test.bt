@@ -71,20 +71,16 @@ TestCase subclass: SystemNavigationFfiSitesTest
   // --- malformed specs raise #user_error ---
   //
   // A spec with no `:` separator is malformed.
-  testNoColonRaises =>
-    self should: [self.nav ffiSitesFor: "nocolon"] raise: #user_error
+  testNoColonRaises => self should: [self.nav ffiSitesFor: "nocolon"] raise: #user_error
 
   // A spec with more than one `:` (extra colon) does not match module:function.
-  testExtraColonRaises =>
-    self should: [self.nav ffiSitesFor: "a:b:c"] raise: #user_error
+  testExtraColonRaises => self should: [self.nav ffiSitesFor: "a:b:c"] raise: #user_error
 
   // An empty module name is malformed.
-  testEmptyModuleRaises =>
-    self should: [self.nav ffiSitesFor: ":reverse"] raise: #user_error
+  testEmptyModuleRaises => self should: [self.nav ffiSitesFor: ":reverse"] raise: #user_error
 
   // An empty function name is malformed.
-  testEmptyFunctionRaises =>
-    self should: [self.nav ffiSitesFor: "lists:"] raise: #user_error
+  testEmptyFunctionRaises => self should: [self.nav ffiSitesFor: "lists:"] raise: #user_error
 
   // A non-numeric arity suffix is malformed.
   testNonNumericArityRaises =>
@@ -99,6 +95,4 @@ TestCase subclass: SystemNavigationFfiSitesTest
   // Passing a non-String raises. Dispatch dynamically via perform: so the typed
   // `:: String` parameter does not reject the bad argument at compile time.
   testNonStringSpecRaises =>
-    self should: [
-      self.nav perform: #ffiSitesFor: withArguments: #(42)
-    ] raise: #user_error
+    self should: [self.nav perform: #ffiSitesFor: withArguments: #(42)] raise: #user_error

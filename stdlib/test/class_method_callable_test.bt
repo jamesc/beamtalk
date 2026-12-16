@@ -27,32 +27,25 @@ TestCase subclass: ClassMethodCallableTest
     d := Dictionary new
     d := d at: #a put: 1
     d := d at: #b put: 2
-    self assert: (ClassMethodCallableFixture collectIn: d with: [:x |
-      x
-    ]) equals: (d collect: [:x | x])
-    self assert: (ClassMethodCallableFixture each: d do: [:x |
-      x
-    ]) equals: (d do: [:x | x])
+    self
+      assert: (ClassMethodCallableFixture collectIn: d with: [:x | x])
+      equals: (d collect: [:x | x])
+    self assert: (ClassMethodCallableFixture each: d do: [:x | x]) equals: (d do: [:x | x])
 
   testACollectionMessageOnAStreamStaysLazy =>
-    s := ClassMethodCallableFixture collectIn: (Stream on: #(1, 2, 3)) with: [:x |
-      x * 2
-    ]
+    s := ClassMethodCallableFixture collectIn: (Stream on: #(1, 2, 3)) with: [:x | x * 2]
     self assert: (s isKindOf: Stream)
     self assert: s asList equals: #(2, 4, 6)
 
   testDetectOnAnInfiniteStreamTerminates =>
     self
-      assert: (ClassMethodCallableFixture
-        detectIn: (Stream from: 1)
-        with: [:x | x > 3]
-        none: [0])
+      assert: (ClassMethodCallableFixture detectIn: (Stream from: 1) with: [:x | x > 3] none: [0])
       equals: 4
 
   testACollectionMessageOnAStringAnswersWhatItAlwaysDid =>
-    self assert: (ClassMethodCallableFixture collectIn: "abc" with: [:c |
-      c
-    ]) equals: ("abc" collect: [:c | c])
+    self
+      assert: (ClassMethodCallableFixture collectIn: "abc" with: [:c | c])
+      equals: ("abc" collect: [:c | c])
 
   testTwiceAnswersTheBlocksLastValue =>
     self assert: (ClassMethodCallableFixture twice: [7]) equals: 7
@@ -67,28 +60,26 @@ TestCase subclass: ClassMethodCallableTest
   // structured error an instance method's `b value` does (before ADR 0133
   // Phase 2, BT-3904, the threaded entry's gate raised `arity_mismatch`).
   testAWrongArityBlockRaisesStatefulBlockDispatch =>
-    self should: [
-      ClassMethodCallableFixture twice: [:x | x]
-    ] raise: #stateful_block_dispatch
+    self should: [ClassMethodCallableFixture twice: [:x | x]] raise: #stateful_block_dispatch
 
   testValueWithArgumentsOnABlock =>
-    self assert: (ClassMethodCallableFixture spread: [:x :y |
-      x + y
-    ] with: #(3, 4)) equals: 7
+    self assert: (ClassMethodCallableFixture spread: [:x :y | x + y] with: #(3, 4)) equals: 7
 
   // A non-block callable is sent `valueWithArguments:` itself, never
   // `value:value:`.
   testValueWithArgumentsOnACallableThatAnswersOnlyValueWithArguments =>
-    self assert: (ClassMethodCallableFixture spread: ClassMethodArgsOnlyCallable new with: #(1, 2)) equals: 2
+    self
+      assert: (ClassMethodCallableFixture spread: ClassMethodArgsOnlyCallable new with: #(1, 2))
+      equals: 2
 
   // A non-list argument raises what the expression raises outside a class
   // method.
   testValueWithArgumentsOfANonListRaisesWhatTheExpressionRaises =>
     @expect type
     direct := [[:x | x] valueWithArguments: 5] on: Exception do: [:e | e kind]
-    viaClassMethod := [
-      ClassMethodCallableFixture spread: [:x | x] with: 5
-    ] on: Exception do: [:e | e kind]
+    viaClassMethod := [ClassMethodCallableFixture spread: [:x | x] with: 5]
+      on: Exception
+      do: [:e | e kind]
     self assert: viaClassMethod equals: direct
 
   testAClassBuilderFunAfterAnInvocationAnswersItsBareValue =>

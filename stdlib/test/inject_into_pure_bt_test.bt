@@ -17,22 +17,17 @@ TestCase subclass: InjectIntoPureBtTest
   // =========================================================================
   // List inject:into: — basic correctness
   // =========================================================================
-  testListSumBasic =>
-    self assert: (#(1, 2, 3) inject: 0 into: [:acc :x | acc + x]) equals: 6
+  testListSumBasic => self assert: (#(1, 2, 3) inject: 0 into: [:acc :x | acc + x]) equals: 6
 
   testListProductBasic =>
     self assert: (#(1, 2, 3, 4) inject: 1 into: [:acc :x | acc * x]) equals: 24
 
-  testListEmptyWithInitial =>
-    self assert: (#() inject: 99 into: [:acc :x | acc + x]) equals: 99
+  testListEmptyWithInitial => self assert: (#() inject: 99 into: [:acc :x | acc + x]) equals: 99
 
-  testListSingleElement =>
-    self assert: (#(7) inject: 0 into: [:acc :x | acc + x]) equals: 7
+  testListSingleElement => self assert: (#(7) inject: 0 into: [:acc :x | acc + x]) equals: 7
 
   testListStringConcat =>
-    self assert: (#("a", "b", "c") inject: "" into: [:acc :x |
-      acc ++ x
-    ]) equals: "abc"
+    self assert: (#("a", "b", "c") inject: "" into: [:acc :x | acc ++ x]) equals: "abc"
 
   // Non-commutative: verifies accumulator is the FIRST block argument.
   // Subtraction: ((10 - 1) - 2) - 3 = 4 (left-fold), NOT 10 - (1 - (2 - 3)) = 14.
@@ -40,22 +35,18 @@ TestCase subclass: InjectIntoPureBtTest
     self assert: (#(1, 2, 3) inject: 10 into: [:acc :x | acc - x]) equals: 4
 
   testListBuildReverseList =>
-    self assert: (#(1, 2, 3) inject: #() into: [:acc :x |
-      acc addFirst: x
-    ]) equals: #(3, 2, 1)
+    self assert: (#(1, 2, 3) inject: #() into: [:acc :x | acc addFirst: x]) equals: #(3, 2, 1)
 
   testListFindMax =>
     self
-      assert: (#(3, 1, 4, 1, 5, 9) inject: 0 into: [:max :x |
-        x > max ifTrue: [x] ifFalse: [max]
-      ])
+      assert: (#(3, 1, 4, 1, 5, 9) inject: 0 into: [:max :x | x > max ifTrue: [x] ifFalse: [max]])
       equals: 9
 
   testListCountSatisfying =>
     self
-      assert: (#(1, 2, 3, 4, 5) inject: 0 into: [:count :x |
-        x > 2 ifTrue: [count + 1] ifFalse: [count]
-      ])
+      assert: (#(1, 2, 3, 4, 5)
+        inject: 0
+        into: [:count :x | x > 2 ifTrue: [count + 1] ifFalse: [count]])
       equals: 3
 
   // =========================================================================
@@ -82,15 +73,11 @@ TestCase subclass: InjectIntoPureBtTest
   // Non-commutative: accumulator is the first argument
   testNumberListArgOrderNonCommutative =>
     col := NumberList new: #{#items => #(1, 2, 3)}
-    self assert: (col inject: #() into: [:acc :x |
-      acc addFirst: x
-    ]) equals: #(3, 2, 1)
+    self assert: (col inject: #() into: [:acc :x | acc addFirst: x]) equals: #(3, 2, 1)
 
   testNumberListBuildString =>
     col := NumberList new: #{#items => #(1, 2, 3)}
-    self assert: (col inject: "" into: [:acc :x |
-      acc ++ x printString
-    ]) equals: "123"
+    self assert: (col inject: "" into: [:acc :x | acc ++ x printString]) equals: "123"
 
   testNumberListCountElements =>
     col := NumberList new: #{#items => #(10, 20, 30, 40)}
@@ -98,9 +85,7 @@ TestCase subclass: InjectIntoPureBtTest
 
   testNumberListFindMin =>
     col := NumberList new: #{#items => #(5, 2, 8, 1, 9)}
-    self assert: (col inject: 999 into: [:min :x |
-      x < min ifTrue: [x] ifFalse: [min]
-    ]) equals: 1
+    self assert: (col inject: 999 into: [:min :x | x < min ifTrue: [x] ifFalse: [min]]) equals: 1
 
   // =========================================================================
   // Set inject:into: — inherits from Collection via do:
@@ -205,12 +190,8 @@ TestCase subclass: InjectIntoPureBtTest
   testInjectWithComplexBlock =>
     // Block that checks a condition and branches before updating accumulator
     self
-      assert: (#(1, 2, 3, 4, 5) inject: 0 into: [:acc :x |
-        x > 2 ifTrue: [acc + x] ifFalse: [acc]
-      ])
+      assert: (#(1, 2, 3, 4, 5) inject: 0 into: [:acc :x | x > 2 ifTrue: [acc + x] ifFalse: [acc]])
       equals: 12
 
   testInjectBuildingString =>
-    self assert: (#(1, 2, 3) inject: "" into: [:acc :x |
-      acc ++ (x * 2) printString
-    ]) equals: "246"
+    self assert: (#(1, 2, 3) inject: "" into: [:acc :x | acc ++ (x * 2) printString]) equals: "246"

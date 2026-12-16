@@ -25,11 +25,10 @@ TestCase subclass: ActorSpawnCallBackTest
 
   testAsyncSpawnWithContinueCallsBackIdleParentRepeatedly =>
     parent := SpawnCallerParent spawn
-    10
-      timesRepeat: [
-        parent spawnAsync: true
-        self assert: (self waitOutcome: parent child) equals: #pong
-      ]
+    10 timesRepeat: [
+      parent spawnAsync: true
+      self assert: (self waitOutcome: parent child) equals: #pong
+    ]
     parent stop
 
   testPlainSpawnWithContinueCallsBackIdleParent =>

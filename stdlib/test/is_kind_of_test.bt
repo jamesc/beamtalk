@@ -124,14 +124,47 @@ TestCase subclass: IsKindOfTest
   // class objects and metaclass objects against classes and metaclasses.
   testIsKindOfAgreesWithIncludesBehaviour =>
     counter := Counter spawn
-    receivers := #(42, nil, "s", #sym, 3.5, true, #(), (Result ok: 1), counter, Integer, Counter, Result, Counter class, Integer class, Metaclass)
-    args := #(Integer, Number, Object, ProtoObject, Class, Behaviour, Metaclass, Actor, Counter, Result, Value, Exception, UndefinedObject, Number class, Actor class, Object class, ProtoObject class, Counter class, Result class)
-    receivers
-      do: [:r |
-        args do: [:a |
-          self assert: (r isKindOf: a) equals: (r class includesBehaviour: a)
-        ]
-      ]
+    receivers := #(
+      42,
+      nil,
+      "s",
+      #sym,
+      3.5,
+      true,
+      #(),
+      (Result ok: 1),
+      counter,
+      Integer,
+      Counter,
+      Result,
+      Counter class,
+      Integer class,
+      Metaclass
+    )
+    args := #(
+      Integer,
+      Number,
+      Object,
+      ProtoObject,
+      Class,
+      Behaviour,
+      Metaclass,
+      Actor,
+      Counter,
+      Result,
+      Value,
+      Exception,
+      UndefinedObject,
+      Number class,
+      Actor class,
+      Object class,
+      ProtoObject class,
+      Counter class,
+      Result class
+    )
+    receivers do: [:r |
+      args do: [:a | self assert: (r isKindOf: a) equals: (r class includesBehaviour: a)]
+    ]
     counter stop
 
   testValueAndActorInstances =>
@@ -156,18 +189,17 @@ TestCase subclass: IsKindOfTest
   testBuiltinIsKindOfRepeated =>
     invalid := Binary fromBytes: #(255, 254)
     valid := Binary fromBytes: #(104, 105)
-    2
-      timesRepeat: [
-        self assert: ("hi" isKindOf: String)
-        self assert: ("hi" isKindOf: Binary)
-        self deny: (invalid isKindOf: String)
-        self assert: (invalid isKindOf: Binary)
-        self deny: (valid isKindOf: String)
-        self assert: (valid isKindOf: Binary)
-        self deny: (42 isKindOf: String)
-        self assert: (#(1) isKindOf: List)
-        self deny: (#(1) isKindOf: List class)
-      ]
+    2 timesRepeat: [
+      self assert: ("hi" isKindOf: String)
+      self assert: ("hi" isKindOf: Binary)
+      self deny: (invalid isKindOf: String)
+      self assert: (invalid isKindOf: Binary)
+      self deny: (valid isKindOf: String)
+      self assert: (valid isKindOf: Binary)
+      self deny: (42 isKindOf: String)
+      self assert: (#(1) isKindOf: List)
+      self deny: (#(1) isKindOf: List class)
+    ]
 
   // A non-class argument takes the original `includesBehaviour:` route.
   testNonClassArgumentIsFalse =>

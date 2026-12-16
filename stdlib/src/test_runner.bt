@@ -60,5 +60,4 @@ typed Object subclass: TestRunner native: beamtalk_test_runner
   /// result := TestRunner run: CounterTest method: #testIncrement
   /// result hasPassed       // => true
   /// ```
-  class run: testClass :: Object method: testName :: Symbol -> TestResult =>
-    self delegate
+  class run: testClass :: Object method: testName :: Symbol -> TestResult => self delegate

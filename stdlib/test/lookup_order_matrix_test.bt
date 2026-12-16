@@ -58,9 +58,7 @@ TestCase subclass: LookupOrderMatrixTest
   /// class first, then each ancestor in turn.
   resolve: sel from: k =>
     k < 0 ifTrue: [^#dnu]
-    ((self compiledOn: sel) includes: k) ifTrue: [
-      ^#(#c0, #c1, #c2, #c3) at: k + 1
-    ]
+    ((self compiledOn: sel) includes: k) ifTrue: [^#(#c0, #c1, #c2, #c3) at: k + 1]
     self resolve: sel from: k - 1
 
   // === the runtime paths ===
@@ -89,25 +87,20 @@ TestCase subclass: LookupOrderMatrixTest
       #perform => (self try: [o perform: sel]),
       #responds => (o respondsTo: sel)
     }
-    (r > 0 and: [
-      sup isNil not
-    ]) ifTrue: [
-      paths at: #super put: (self try: [o perform: sup])
-    ] ifFalse: [paths]
+    (r > 0 and: [sup isNil not])
+      ifTrue: [paths at: #super put: (self try: [o perform: sup])]
+      ifFalse: [paths]
 
   /// Compare one observation against the reference.
   check: cell observed: observed sel: sel receiver: r =>
-    observed
-      keysAndValuesDo: [:path :actual |
-        expected := self
-          expectedFor: path
-          sel: sel
-          receiver: r
-        actual =:= expected
-          ifFalse: [
-            self.found at: "{cell} path={path}: expected {expected printString}, got {actual printString}" put: true
-          ]
+    observed keysAndValuesDo: [:path :actual |
+      expected := self expectedFor: path sel: sel receiver: r
+      actual =:= expected ifFalse: [
+        self.found
+          at: "{cell} path={path}: expected {expected printString}, got {actual printString}"
+          put: true
       ]
+    ]
 
   expectedFor: path sel: sel receiver: r =>
     path =:= #super
@@ -119,26 +112,19 @@ TestCase subclass: LookupOrderMatrixTest
 
   /// One receiver, every selector, cold then warm.
   cells: kind side: side receiver: r object: o =>
-    #(#s0, #s02, #s1, #s2, #s03, #sAll, #s13, #sNone)
-      do: [:sel |
-        base := "{kind}/{side} r={r} sel={sel}"
-        self
-          check: "{base} phase=cold"
-          observed: (self
-            observe: o
-            sel: sel
-            receiver: r)
-          sel: sel
-          receiver: r
-        self
-          check: "{base} phase=warm"
-          observed: (self
-            observe: o
-            sel: sel
-            receiver: r)
-          sel: sel
-          receiver: r
-      ]
+    #(#s0, #s02, #s1, #s2, #s03, #sAll, #s13, #sNone) do: [:sel |
+      base := "{kind}/{side} r={r} sel={sel}"
+      self
+        check: "{base} phase=cold"
+        observed: (self observe: o sel: sel receiver: r)
+        sel: sel
+        receiver: r
+      self
+        check: "{base} phase=warm"
+        observed: (self observe: o sel: sel receiver: r)
+        sel: sel
+        receiver: r
+    ]
 
   /// Fail with every mismatch the cells recorded.
   verify =>
@@ -147,52 +133,30 @@ TestCase subclass: LookupOrderMatrixTest
 
   // === the matrix ===
   testValueInstanceSide =>
-    #(0, 1, 2, 3)
-      do: [:r |
-        o := #(Bt5060ValueC0, Bt5060ValueC1, Bt5060ValueC2, Bt5060ValueC3) at: r + 1
-        self
-          cells: #value
-          side: #instance
-          receiver: r
-          object: o new
-      ]
+    #(0, 1, 2, 3) do: [:r |
+      o := #(Bt5060ValueC0, Bt5060ValueC1, Bt5060ValueC2, Bt5060ValueC3) at: r + 1
+      self cells: #value side: #instance receiver: r object: o new
+    ]
     self verify
 
   testValueClassSide =>
-    #(0, 1, 2, 3)
-      do: [:r |
-        o := #(Bt5060ValueC0, Bt5060ValueC1, Bt5060ValueC2, Bt5060ValueC3) at: r + 1
-        self
-          cells: #value
-          side: #class
-          receiver: r
-          object: o
-      ]
+    #(0, 1, 2, 3) do: [:r |
+      o := #(Bt5060ValueC0, Bt5060ValueC1, Bt5060ValueC2, Bt5060ValueC3) at: r + 1
+      self cells: #value side: #class receiver: r object: o
+    ]
     self verify
 
   testActorInstanceSide =>
-    #(0, 1, 2, 3)
-      do: [:r |
-        cls := #(Bt5060ActorC0, Bt5060ActorC1, Bt5060ActorC2, Bt5060ActorC3) at: r + 1
-        a := cls spawn
-        [
-          self
-            cells: #actor
-            side: #instance
-            receiver: r
-            object: a
-        ] ensure: [a stop]
-      ]
+    #(0, 1, 2, 3) do: [:r |
+      cls := #(Bt5060ActorC0, Bt5060ActorC1, Bt5060ActorC2, Bt5060ActorC3) at: r + 1
+      a := cls spawn
+      [self cells: #actor side: #instance receiver: r object: a] ensure: [a stop]
+    ]
     self verify
 
   testActorClassSide =>
-    #(0, 1, 2, 3)
-      do: [:r |
-        o := #(Bt5060ActorC0, Bt5060ActorC1, Bt5060ActorC2, Bt5060ActorC3) at: r + 1
-        self
-          cells: #actor
-          side: #class
-          receiver: r
-          object: o
-      ]
+    #(0, 1, 2, 3) do: [:r |
+      o := #(Bt5060ActorC0, Bt5060ActorC1, Bt5060ActorC2, Bt5060ActorC3) at: r + 1
+      self cells: #actor side: #class receiver: r object: o
+    ]
     self verify

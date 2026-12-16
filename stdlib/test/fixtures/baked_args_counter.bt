@@ -11,8 +11,7 @@ Actor subclass: BakedArgsCounter
   state: value = 0
 
   class supervisionSpec -> SupervisionSpec =>
-    ((SupervisionSpec new withActorClass: self) withRestart: self supervisionPolicy) withArgs: #{
-      #value => 7
-    }
+    ((SupervisionSpec new withActorClass: self) withRestart: self supervisionPolicy)
+      withArgs: #{#value => 7}
 
   getValue => self.value

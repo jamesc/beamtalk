@@ -8,29 +8,25 @@ TestCase subclass: EtsTest
 
   setUp => self withTable: (Ets new: #etsTest type: #set)
 
-  tearDown =>
-    self.table isNil ifFalse: [[self.table delete] on: Error do: [:e | nil]]
+  tearDown => self.table isNil ifFalse: [[self.table delete] on: Error do: [:e | nil]]
 
   testInsertAndLookup =>
     self.table at: "key" put: "value"
     self assert: (self.table at: "key") equals: "value"
 
-  testLookupMissingKeyReturnsNil =>
-    self assert: (self.table at: "missing") equals: nil
+  testLookupMissingKeyReturnsNil => self assert: (self.table at: "missing") equals: nil
 
   testLookupIfAbsentWhenPresent =>
     self.table at: "key" put: 42
     self assert: (self.table at: "key" ifAbsent: [0]) equals: 42
 
-  testLookupIfAbsentWhenMissing =>
-    self assert: (self.table at: "missing" ifAbsent: [99]) equals: 99
+  testLookupIfAbsentWhenMissing => self assert: (self.table at: "missing" ifAbsent: [99]) equals: 99
 
   testIncludesKeyWhenPresent =>
     self.table at: "key" put: "val"
     self assert: (self.table includesKey: "key")
 
-  testIncludesKeyWhenAbsent =>
-    self deny: (self.table includesKey: "no_such_key")
+  testIncludesKeyWhenAbsent => self deny: (self.table includesKey: "no_such_key")
 
   testRemoveKey =>
     self.table at: "key" put: "val"
@@ -140,9 +136,7 @@ TestCase subclass: EtsTest
     self should: [self.table at: "s" increment: 1] raise: #type_error
 
   testUpdateMissingKeyGetsNil =>
-    self assert: (self.table at: "k" update: [:old |
-      old isNil ifTrue: [1] ifFalse: [2]
-    ]) equals: 1
+    self assert: (self.table at: "k" update: [:old | old isNil ifTrue: [1] ifFalse: [2]]) equals: 1
     self assert: (self.table at: "k") equals: 1
 
   testUpdateExistingKey =>
@@ -152,9 +146,7 @@ TestCase subclass: EtsTest
 
   testUpdateRaisingBlockWritesNothing =>
     self.table at: "k" put: 10
-    self should: [
-      self.table at: "k" update: [:old | self error: "boom"]
-    ] raise: #user_error
+    self should: [self.table at: "k" update: [:old | self error: "boom"]] raise: #user_error
     self assert: (self.table at: "k") equals: 10
 
   testAtomicUpdatesRejectBagTables =>
@@ -177,18 +169,15 @@ TestCase subclass: EtsTest
     self assert: (self.table at: "n") equals: 1000
 
   testConcurrentUpdateIsAtomic =>
-    blocks := (1 to: 20) asList
-      collect: [:i |
-        [
-          1
-            to: 50
-            do: [:j |
-              (Ets named: #etsTest) at: "n" update: [:o |
-                o isNil ifTrue: [1] ifFalse: [o + 1]
-              ]
-            ]
-        ]
+    blocks := (1 to: 20) asList collect: [:i |
+      [
+        1
+          to: 50
+          do: [:j |
+            (Ets named: #etsTest) at: "n" update: [:o | o isNil ifTrue: [1] ifFalse: [o + 1]]
+          ]
       ]
+    ]
     Parallel all: blocks
     self assert: (self.table at: "n") equals: 1000
 
@@ -222,9 +211,7 @@ TestCase subclass: EtsTest
     self.table at: "c" put: 3
     self assert: (self.table inject: 0 into: [:acc :v | acc + v]) equals: 6
     self assert: (self.table select: [:v | v > 1]) asSet equals: #(2, 3) asSet
-    self assert: (self.table collect: [:v |
-      v * 2
-    ]) asSet equals: #(2, 4, 6) asSet
+    self assert: (self.table collect: [:v | v * 2]) asSet equals: #(2, 4, 6) asSet
     self assert: (self.table detect: [:v | v > 2] ifNone: [nil]) equals: 3
     self assert: (self.table anySatisfy: [:v | v > 2])
     self assert: (self.table count: [:v | v > 1]) equals: 2
@@ -290,14 +277,11 @@ TestCase subclass: EtsTest
   testPrivateTableDeniesOtherProcesses =>
     t := Ets private: #set
     t at: "secret" put: "s3cr3t"
-    results := Parallel all: #([
-      t at: "secret"
-    ], [t size], [t at: "x" put: 1], [t values])
-    results
-      do: [:r |
-        self assert: r isError
-        self assert: r error kind equals: #access_denied
-      ]
+    results := Parallel all: #([t at: "secret"], [t size], [t at: "x" put: 1], [t values])
+    results do: [:r |
+      self assert: r isError
+      self assert: r error kind equals: #access_denied
+    ]
     // The owner is unaffected and nothing was written.
     self assert: (t at: "secret") equals: "s3cr3t"
     self deny: (t includesKey: "x")
@@ -355,26 +339,13 @@ TestCase subclass: EtsTest
   // === BT-5090: Dictionary-parity selectors ===
   testAtIfPresentIfAbsent =>
     self.table at: "n" put: 2
-    self
-      assert: (self.table
-        at: "n"
-        ifPresent: [:v | v * 10]
-        ifAbsent: [0])
-      equals: 20
-    self
-      assert: (self.table
-        at: "zz"
-        ifPresent: [:v | v * 10]
-        ifAbsent: [0])
-      equals: 0
+    self assert: (self.table at: "n" ifPresent: [:v | v * 10] ifAbsent: [0]) equals: 20
+    self assert: (self.table at: "zz" ifPresent: [:v | v * 10] ifAbsent: [0]) equals: 0
 
   testAtIfPresentIfAbsentTreatsStoredNilAsPresent =>
     self.table at: "k" put: nil
     self
-      assert: (self.table
-        at: "k"
-        ifPresent: [:v | #present]
-        ifAbsent: [#absent])
+      assert: (self.table at: "k" ifPresent: [:v | #present] ifAbsent: [#absent])
       equals: #present
     self assert: (self.table at: "k") equals: nil
 

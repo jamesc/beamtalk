@@ -19,22 +19,15 @@ TestCase subclass: LateFieldOperandOrderTest
 
   testActorSendArgumentsRaiseForTheFirstOperand =>
     a := LateOperandOrderActor spawn
-    self
-      assert: ((self hintOf: [
-        a sendOfBoth: EvalOrderActor spawn
-      ]) includesSubstring: "'first'")
+    self assert: ((self hintOf: [a sendOfBoth: EvalOrderActor spawn]) includesSubstring: "'first'")
 
   testSelfSendArgumentsRaiseForTheFirstOperand =>
     a := LateOperandOrderActor spawn
-    self assert: ((self hintOf: [
-      a selfSendOfBoth
-    ]) includesSubstring: "'first'")
+    self assert: ((self hintOf: [a selfSendOfBoth]) includesSubstring: "'first'")
 
   testSelfSendCompoundArgumentsRaiseForTheFirstOperand =>
     a := LateOperandOrderActor spawn
-    self assert: ((self hintOf: [
-      a selfSendOfSums
-    ]) includesSubstring: "'first'")
+    self assert: ((self hintOf: [a selfSendOfSums]) includesSubstring: "'first'")
 
   testMapLiteralRaisesForTheFirstOperand =>
     a := LateOperandOrderActor spawn
@@ -50,9 +43,7 @@ TestCase subclass: LateFieldOperandOrderTest
 
   testConditionalArmListRaisesForTheFirstOperand =>
     a := LateOperandOrderActor spawn
-    self assert: ((self hintOf: [
-      a armListOfBoth: true
-    ]) includesSubstring: "'first'")
+    self assert: ((self hintOf: [a armListOfBoth: true]) includesSubstring: "'first'")
 
   // `self.count / 0` raises before `self.first` is read; out of order it
   // raised uninitialized_state_error. `/` on a non-literal receiver goes

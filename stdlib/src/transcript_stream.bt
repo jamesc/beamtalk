@@ -32,9 +32,7 @@ typed Server subclass: TranscriptStream
 
   /// Refuse a non-positive buffer size.
   initialize -> Nil =>
-    self.maxBuffer < 1 ifTrue: [
-      self error: "invalid_max_buffer: " ++ self.maxBuffer printString
-    ]
+    self.maxBuffer < 1 ifTrue: [self error: "invalid_max_buffer: " ++ self.maxBuffer printString]
     nil
 
   // === Writing ===
@@ -78,11 +76,10 @@ typed Server subclass: TranscriptStream
   /// Transcript unsubscribe: aPid
   /// ```
   unsubscribe: aPid :: Pid -> Nil =>
-    (self.subscribers includesKey: aPid)
-      ifTrue: [
-        (self.subscribers at: aPid) demonitor
-        self.subscribers := self.subscribers removeKey: aPid
-      ]
+    (self.subscribers includesKey: aPid) ifTrue: [
+      (self.subscribers at: aPid) demonitor
+      self.subscribers := self.subscribers removeKey: aPid
+    ]
     nil
 
   // === Buffer ===
@@ -96,12 +93,11 @@ typed Server subclass: TranscriptStream
   recent -> List(String) =>
     items := #()
     rest := self.buffer
-    [rest isEmpty]
-      whileFalse: [
-        step := rest dequeue
-        items := items addFirst: (step at: 1)
-        rest := step at: 2
-      ]
+    [rest isEmpty] whileFalse: [
+      step := rest dequeue
+      items := items addFirst: (step at: 1)
+      rest := step at: 2
+    ]
     items reversed
 
   /// Clear the transcript buffer.
@@ -131,11 +127,10 @@ typed Server subclass: TranscriptStream
   internal write: text :: String -> Nil =>
     self.buffer := self.buffer enqueue: text
     self.bufferSize := self.bufferSize + 1
-    self.bufferSize > self.maxBuffer
-      ifTrue: [
-        self.buffer := (self.buffer dequeue) at: 2
-        self.bufferSize := self.bufferSize - 1
-      ]
+    self.bufferSize > self.maxBuffer ifTrue: [
+      self.buffer := (self.buffer dequeue) at: 2
+      self.bufferSize := self.bufferSize - 1
+    ]
     // Subscribers get the raw UTF-8 bytes, as they always have: the push
     // contract is `{transcript_output, binary()}` (repl-op-term-contract.md).
     raw := (Erlang beamtalk_primitive) string_to_binary: text

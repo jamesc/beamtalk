@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Doc-comment reflow for the `next` layout (BT-6345).
+//! Doc-comment reflow (BT-6345).
 //!
 //! A `///` paragraph is re-filled only when one of its lines is over the
 //! limit (the clang-format `ReflowComments` model): a paragraph that fits
@@ -13,6 +13,9 @@
 //!   their contents, `// =>` example and expected-output lines, `@expect`
 //!   directives, `<!-- btskip: ... -->` markers (the doc-test runner reads
 //!   them), table rows (`|`) and headings (`#`).
+//! - A line that starts `unchecked(param):` begins a paragraph of its own: the
+//!   argument-guard lint (`lint-unchecked-params.py`) reads the reason from
+//!   the start of a line.
 //! - A **list item** (`-`, `*`, `1.`) is filled on its own, its continuation
 //!   lines hanging under the item text.
 //! - Lines break only at spaces, never inside a backtick span; a word or span
@@ -31,6 +34,32 @@ fn is_never_touched(line: &str, in_fence: bool) -> bool {
         || trimmed.starts_with("<!--")
         || trimmed.starts_with('|')
         || trimmed.starts_with('#')
+}
+
+/// Whether `text` is the reason line of an `@unchecked(param)` opt-out
+/// (ADR 0160 section 9): `unchecked(<param>): <reason>`, spaces allowed inside
+/// the parentheses and around the colon. The one fixture
+/// `scripts/ci/unchecked-reason-spellings.txt` pins this against the lint's
+/// `REASON` regex (`lint-unchecked-params.py`).
+fn starts_unchecked_reason(text: &str) -> bool {
+    let Some(rest) = text.trim_start().strip_prefix("unchecked(") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    let name_len = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .count();
+    if name_len == 0 || rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return false;
+    }
+    let Some(rest) = rest[name_len..].trim_start().strip_prefix(')') else {
+        return false;
+    };
+    let Some(reason) = rest.trim_start().strip_prefix(':') else {
+        return false;
+    };
+    !reason.trim().is_empty()
 }
 
 fn is_fence(trimmed: &str) -> bool {
@@ -97,7 +126,7 @@ fn would_start_syntax(word: &str) -> bool {
         || (word.len() > 1
             && word.ends_with('.')
             && word[..word.len() - 1].chars().all(|c| c.is_ascii_digit()));
-    list_marker || is_never_touched(word, false)
+    list_marker || word.starts_with("unchecked(") || is_never_touched(word, false)
 }
 
 /// Fills `words` greedily into lines of at most `width` columns, the first
@@ -117,7 +146,17 @@ fn fill(words: &[String], first: &str, rest: &str, width: usize) -> Vec<String> 
             continue;
         }
         let joined = format!("{current} {word}");
-        let fits = joined.chars().count() <= width;
+        // The word after `unchecked(x):` stays on its line: the lint wants
+        // reason text there, however long the word is.
+        // A spelling with spaces (`unchecked(end) :`) is several words: the
+        // marker is unfinished while one more word would complete it.
+        let after_marker = {
+            let t = current.trim_start();
+            t.starts_with("unchecked(")
+                && (!t.contains(' ')
+                    || (!starts_unchecked_reason(t) && starts_unchecked_reason(&format!("{t} x"))))
+        };
+        let fits = after_marker || joined.chars().count() <= width;
         let makes_example = joined.contains("// =>") && !current.contains("// =>");
         if (fits && !makes_example) || would_start_syntax(word) {
             current = joined;
@@ -166,6 +205,7 @@ pub(super) fn reflow(lines: &[&str], width: usize) -> Vec<String> {
             if next_trimmed.is_empty()
                 || is_never_touched(next, false)
                 || list_marker_width(next_trimmed).is_some()
+                || starts_unchecked_reason(next_trimmed)
             {
                 break;
             }
@@ -215,6 +255,62 @@ mod tests {
     fn run(text: &str, width: usize) -> String {
         let lines: Vec<&str> = text.lines().collect();
         reflow(&lines, width).join("\n")
+    }
+
+    /// The fixture shared with `lint-unchecked-params.py` (its `--self-test`).
+    #[test]
+    fn starts_unchecked_reason_agrees_with_the_shared_fixture() {
+        let fixture = include_str!("../../../../scripts/ci/unchecked-reason-spellings.txt");
+        let mut rows = 0;
+        for row in fixture
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+        {
+            let (verdict, text) = row.split_once('\t').expect("a TAB-separated row");
+            assert_eq!(
+                starts_unchecked_reason(text),
+                verdict == "accept",
+                "row `{row}`"
+            );
+            rows += 1;
+        }
+        assert!(rows >= 10);
+    }
+
+    #[test]
+    fn an_unchecked_reason_starts_its_own_paragraph() {
+        let text = "The start must be an Integer: only `Integer` defines `to:do:`, which is long.\nunchecked(end): the declared type is narrower than the contract.";
+        assert_eq!(
+            run(text, 40),
+            "The start must be an Integer: only\n`Integer` defines `to:do:`, which is\nlong.\nunchecked(end): the declared type is\nnarrower than the contract."
+        );
+        // A second pass changes nothing.
+        assert_eq!(run(&run(text, 40), 40), run(text, 40));
+    }
+
+    #[test]
+    fn the_first_reason_word_stays_on_the_marker_line() {
+        let text = "unchecked(x): `a_very_long_backtick_span_that_cannot_fit_on_the_line` and more";
+        let out = run(text, 20);
+        assert!(out.starts_with("unchecked(x): `a_very_long"), "got: {out}");
+    }
+
+    #[test]
+    fn a_spaced_marker_keeps_its_first_reason_word_too() {
+        for marker in ["unchecked(end) :", "unchecked( end ):"] {
+            let text = format!(
+                "{marker} `a_very_long_backtick_span_that_cannot_fit_on_the_line` and more"
+            );
+            let out = run(&text, 20);
+            let first = out.lines().next().expect("a line");
+            assert!(starts_unchecked_reason(first), "got: {out}");
+        }
+    }
+
+    #[test]
+    fn a_wrap_never_starts_a_line_with_an_unchecked_reason() {
+        let text = "aaaa bbbb cccc unchecked(x): dddd";
+        assert_eq!(run(text, 16), "aaaa bbbb cccc unchecked(x):\ndddd");
     }
 
     #[test]
