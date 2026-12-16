@@ -72,8 +72,9 @@ impl TypeChecker {
     /// type a class object can have, so the unknown parent might supply it. That is
     /// a class-object type (`X class`, a protocol metatype), a class of the
     /// metaclass tower (`Class`, `Behaviour`, `Object`, `ProtoObject`) or a
-    /// protocol (judged structurally), alone or as a union member. An instance class such as `Integer` is never a class
-    /// object's class, whoever the parent is.
+    /// protocol (judged structurally), alone or as a union member. An instance
+    /// class such as `Integer` is never a class object's class, whoever the
+    /// parent is.
     pub(in super::super) fn class_object_fits_through_unknown_parent(
         class_name: &str,
         expected: &InferredType,
@@ -90,6 +91,8 @@ impl TypeChecker {
                 // A protocol member is judged structurally, and an unknown parent
                 // may supply the class side that satisfies it.
                 InferredType::Known { class_name, .. } => {
+                    // The hierarchy knows a protocol only once its synthetic class entry is
+                    // registered; the registry knows every declared protocol.
                     hierarchy.is_subclass_of("Class", class_name)
                         || hierarchy.is_protocol_class(class_name)
                         || protocols.is_some_and(|registry| {

@@ -204,6 +204,11 @@ fn an_unknown_parent_excuses_a_class_object_parameter_only() {
          Object subclass: Probe\n  \
            takeProto: p :: Pingable | Nil => p\n  \
            okProto => self takeProto: Silent\n  \
+           takeBare: p :: Pingable => p\n  \
+           okBare => self takeBare: Silent\n  \
+           okViaLocal =>\n    \
+             k := Silent\n    \
+             self takeBare: k\n  \
            takeClass: c :: Class => c\n  \
            takeMeta: c :: Child class => c\n  \
            takeInt: i :: Integer => i\n  \
@@ -213,4 +218,24 @@ fn an_unknown_parent_excuses_a_class_object_parameter_only() {
     );
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
     assert!(msgs[0].contains("takeInt:"), "got: {msgs:#?}");
+}
+
+/// The negative control: a class whose chain is fully known and lacks the
+/// protocol's selector still warns, so the excuse comes from the unknown parent,
+/// not from the protocol alone.
+#[test]
+fn a_protocol_alone_does_not_excuse_a_class_with_a_known_chain() {
+    let msgs = type_messages(
+        "Protocol define: Pingable\n  ping -> Integer\n\n\
+         Object subclass: Silent\n  \
+           other => 1\n\
+         Object subclass: Probe\n  \
+           takeBare: p :: Pingable => p\n  \
+           bad => self takeBare: Silent\n",
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("takeBare:") || m.contains("conform")),
+        "got: {msgs:#?}"
+    );
 }
