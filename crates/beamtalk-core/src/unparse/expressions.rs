@@ -891,11 +891,24 @@ fn hug_lone_block(
                 body.clone(),
                 "]"
             ]);
-            let broken = receiver_part(
+            // BT-6375 rule 7: a block of one statement hugs the keyword only
+            // when the two-line form, the keyword and block under the
+            // receiver, does not fit where it would stand. The block stays
+            // flat in that form.
+            let under = leaf::raw_text(render_flat(&docvec![
+                unparse_keyword_part(part),
+                " ",
+                open.clone(),
+                body.clone(),
+                "]"
+            ]));
+            let two_line = docvec![recv_doc.clone(), nest(2, docvec![line(), under.clone()])];
+            let hugged = receiver_part(
                 recv_doc,
                 open,
                 docvec![nest(2, docvec![line(), body]), line(), "]"],
             );
+            let broken = fits_after_break(2, under, two_line, hugged);
             Ok(group(if_broken(broken, leaf::raw_text(flat))))
         }
     }

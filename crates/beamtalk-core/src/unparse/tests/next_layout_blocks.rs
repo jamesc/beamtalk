@@ -82,7 +82,7 @@ fn a_lone_block_that_fits_stays_on_the_line() {
 }
 
 #[test]
-fn a_paren_receiver_keeps_its_block_and_the_send_breaks_around_it() {
+fn a_paren_receiver_keeps_its_block_and_a_one_statement_block_goes_under_it() {
     let src = method(
         "(xs select: [:x | x > 3]) collect: [:x | x * 2 + self offset + self adjustment + self correction + 1000]",
     );
@@ -91,9 +91,8 @@ fn a_paren_receiver_keeps_its_block_and_the_send_breaks_around_it() {
         "Object subclass: Foo
 
   run: x =>
-    (xs select: [:x | x > 3]) collect: [:x |
-      x * 2 + self offset + self adjustment + self correction + 1000
-    ]
+    (xs select: [:x | x > 3])
+      collect: [:x | x * 2 + self offset + self adjustment + self correction + 1000]
 "
     );
     // The receiver's own block is not broken because the rest of the line
