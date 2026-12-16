@@ -138,15 +138,10 @@ impl TypeChecker {
         // declared return type under the same `metatype_assignable_to` rule
         // arguments, slots and locals use (ADR 0083 tower, ADR 0144
         // conformance). `-> Self` depends on the receiver side, so skip it.
-        if let Some(class_object) = ClassObjectType::of(body_type) {
+        if ClassObjectType::of(body_type).is_some() {
             if !matches!(declared, TypeAnnotation::SelfType { .. }) {
                 self.check_class_object_return(
-                    method,
-                    class_object,
-                    &expected,
-                    class_name,
-                    hierarchy,
-                    site,
+                    method, body_type, &expected, class_name, hierarchy, site,
                 );
             }
             return;
@@ -398,22 +393,25 @@ impl TypeChecker {
     fn check_class_object_return(
         &mut self,
         method: &crate::ast::MethodDefinition,
-        class_object: ClassObjectType<'_>,
+        body_type: &InferredType,
         expected: &InferredType,
         class_name: &EcoString,
         hierarchy: &ClassHierarchy,
         site: ReturnSite,
     ) {
+        let Some(class_object) = ClassObjectType::of(body_type) else {
+            return;
+        };
         if matches!(expected, InferredType::Dynamic(_)) {
             return;
         }
         let declared_type = expected.display_annotation();
-        if Self::metatype_assignable_to(
-            class_object,
-            &declared_type,
+        if Self::metatype_assignable(
+            body_type,
+            expected,
             hierarchy,
             self.protocol_registry.as_deref(),
-            Self::is_type_compatible,
+            Mode::Lenient,
         ) {
             return;
         }
@@ -423,7 +421,7 @@ impl TypeChecker {
         let selector = method.selector.name();
         let diag = Self::metatype_mismatch_diagnostic(
             class_object,
-            &declared_type,
+            expected,
             hierarchy,
             self.protocol_registry.as_deref(),
             site.message(
@@ -651,9 +649,9 @@ impl TypeChecker {
             let selector = method.selector.name();
             if let Some(diag) = self.union_class_object_diagnostic(
                 members,
-                &declared_type,
+                expected,
                 hierarchy,
-                Self::is_type_compatible,
+                Mode::Lenient,
                 site.span(method),
                 |class_object| {
                     (

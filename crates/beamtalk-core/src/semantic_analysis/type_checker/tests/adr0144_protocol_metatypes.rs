@@ -616,6 +616,9 @@ Object subclass: Caller
   nonconformer: flag :: Boolean =>
     w :: Wire class | Nil := flag ifTrue: [Integer] ifFalse: [nil]
     w
+  strictInUnion: flag :: Boolean =>
+    k :: Tcp class | Nil := flag ifTrue: [Tcp] ifFalse: [3]
+    k
   fine: flag :: Boolean =>
     a :: Wire class | Nil := flag ifTrue: [Tcp] ifFalse: [nil]
     b :: Wire class := flag ifTrue: [Tcp] ifFalse: [Ssl]
@@ -626,7 +629,6 @@ Object subclass: Caller
     g :: Dynamic := 3
     h :: Object := Wire
     i :: Tcp class := flag ifTrue: [Tcp] ifFalse: [nil]
-    k :: Tcp class | Nil := flag ifTrue: [Tcp] ifFalse: [3]
     a
 ",
     );
@@ -663,6 +665,14 @@ Object subclass: Caller
             .message
             .contains("Integer class does not conform to Wire class")),
         "a non-conformer in a union reports its non-conformance: {diags:#?}"
+    );
+    // ADR 0161 D8 (BT-6317): a union declared type is judged strictly member
+    // by member. `Integer` fits neither `Tcp class` nor `Nil`, and used to be
+    // waved through because the string rule read `Tcp class` as an unknown
+    // class (this line was in `fine:` before).
+    assert!(
+        !at("k :: Tcp class | Nil := flag ifTrue: [Tcp] ifFalse: [3]").is_empty(),
+        "an `Integer` member fits no member of `Tcp class | Nil`: {diags:#?}"
     );
     let fine = line_of("fine: flag");
     assert!(

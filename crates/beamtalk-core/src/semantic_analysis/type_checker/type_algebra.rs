@@ -11,6 +11,7 @@ use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
 use ecow::{EcoString, eco_format};
 
+use super::class_order::{Instance, class_is_below};
 use super::types::{DynamicReason, InferredType, TypeProvenance};
 
 impl InferredType {
@@ -228,7 +229,9 @@ impl InferredType {
         match ty {
             Self::Known { class_name, .. } => {
                 class_name == "Symbol"
-                    || hierarchy.is_some_and(|h| h.is_subclass_of("Symbol", class_name))
+                    || hierarchy.is_some_and(|h| {
+                        class_is_below(Instance::Class("Symbol"), Instance::Class(class_name), h)
+                    })
             }
             _ => false,
         }
@@ -651,9 +654,9 @@ impl InferredType {
             (Self::Known { class_name: an, .. }, Self::Known { class_name: bn, .. }) => {
                 match hierarchy {
                     Some(h) if an != bn => {
-                        if h.is_subclass_of(bn, an) {
+                        if class_is_below(Instance::Class(bn), Instance::Class(an), h) {
                             b.clone()
-                        } else if h.is_subclass_of(an, bn) {
+                        } else if class_is_below(Instance::Class(an), Instance::Class(bn), h) {
                             a.clone()
                         } else {
                             Self::Never
@@ -830,10 +833,10 @@ impl InferredType {
                 if an != bn && hierarchy.is_some() =>
             {
                 let h = hierarchy.unwrap_or_else(|| unreachable!("checked by guard above"));
-                if h.is_subclass_of(bn, an) {
+                if class_is_below(Instance::Class(bn), Instance::Class(an), h) {
                     // `B <: A` (proper, since `an != bn`).
                     Self::make_negation(a.clone(), b.clone(), provenance)
-                } else if h.is_subclass_of(an, bn) {
+                } else if class_is_below(Instance::Class(an), Instance::Class(bn), h) {
                     // `A <: B` — every instance of `A` is also a `B`.
                     Self::Never
                 } else {
