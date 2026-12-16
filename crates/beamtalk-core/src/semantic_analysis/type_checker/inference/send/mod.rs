@@ -68,13 +68,17 @@ impl TypeChecker {
         self.defer_block_widening = outer_defer;
         // A bare `self` in a class method is `Meta` as a value, but a send to
         // it resolves against the class-side methods of the instance type
-        // (`Self::is_class_method_self_or_super`), as before.
-        match ty {
-            InferredType::Meta { class_name, .. } if env.in_class_method && receiver.is_self() => {
-                InferredType::known(class_name)
-            }
-            ty => ty,
+        // (`Self::is_class_method_self_or_super`), as before. The receiver's
+        // recorded type (LSP, xref, codegen) stays the instance type too.
+        if env.in_class_method
+            && receiver.is_self()
+            && matches!(ty, InferredType::Meta { .. })
+            && let Some(instance) = env.get_local("self")
+        {
+            self.type_map.insert(receiver.span(), instance.clone());
+            return instance;
         }
+        ty
     }
 
     /// Infer argument types via the generic block-context path (class-side

@@ -551,9 +551,10 @@ impl TypeChecker {
                     ),
                 });
             self.referenced_aliases.extend(alias_deps);
-            // `self` in a class method is a class object that inference types
-            // as its instance; a class literal infers `Meta` and takes the
-            // metatype path.
+            // A class literal and a class-method `self` infer `Meta` and take
+            // the metatype path; this flag is the fallback for a class-literal
+            // expression whose inferred type is still an instance (a caller
+            // that hands in `Known` for it).
             let is_class_ref_arg = arg_exprs.and_then(|exprs| exprs.get(i)).is_some_and(|e| {
                 matches!(e, Expression::ClassReference { .. })
                     || (e.is_self() && env.is_some_and(|env| env.in_class_method))
