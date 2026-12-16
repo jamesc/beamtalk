@@ -54,11 +54,14 @@ A leaf module: it calls only OTP.
     sweep_stale_temps/1, sweep_stale_temps/2,
     sweep_stale_temps_in/1, sweep_stale_temps_in/2,
     sweep_stale_temps_tree/2,
+    replace_file/2,
     sweep_stale_staging_dirs/1
 ]).
 
 -ifdef(TEST).
--export([case_insensitive_fs/1, parts_inside/4, root_folds/2]).
+-export([
+    case_insensitive_fs/1, parts_inside/4, root_folds/2, windows_move_args/2, is_otp_swap_name/1
+]).
 -endif.
 
 %% How old a `temp_path/1` leftover must be before a sweep deletes it. A live
@@ -462,7 +465,7 @@ atomic_write(Path, Data, ExpectedCurrent, Opts) ->
                         true -> ok;
                         false -> keep_mode(Path, Tmp)
                     end,
-                    case file:rename(Tmp, Path) of
+                    case replace_file(Tmp, Path) of
                         ok ->
                             ok;
                         {error, RenameReason} ->
@@ -569,11 +572,16 @@ sweep_stale_temps_in(Dir, MaxAgeSeconds) ->
 `sweep_stale_temps_in/2` over `Dir` and every directory beneath it (symlinked
 directories are not followed). For a workspace that has just started: no flush
 of this node can own a file older than `MaxAgeSeconds`, so what is left is a
-killed writer's (BT-6379).
+killed writer's (BT-6379). Besides the workspace's own staging names it deletes
+OTP's Windows rename scratch files (`is_otp_swap_name/1`).
 """.
 -spec sweep_stale_temps_tree(file:filename(), non_neg_integer()) -> [string()].
 sweep_stale_temps_tree(Dir, MaxAgeSeconds) ->
-    Deleted = sweep_stale_temps_in(Dir, MaxAgeSeconds),
+    Deleted = sweep(
+        Dir,
+        fun(Name) -> is_any_temp_name(Name) orelse is_otp_swap_name(Name) end,
+        MaxAgeSeconds
+    ),
     Subs =
         case file:list_dir(Dir) of
             {ok, Names} ->
@@ -587,6 +595,96 @@ sweep_stale_temps_tree(Dir, MaxAgeSeconds) ->
                 []
         end,
     lists:append([Deleted | [sweep_stale_temps_tree(Sub, MaxAgeSeconds) || Sub <- Subs]]).
+
+%% `erl-<hex pid>-<hex counter>.tmp`: exactly what OTP's Windows
+%% `efile_rename` names the scratch file it moves a destination to (BT-6379).
+-spec is_otp_swap_name(string()) -> boolean().
+is_otp_swap_name("erl-" ++ Rest) ->
+    case lists:reverse(Rest) of
+        "pmt." ++ RevCore ->
+            case string:split(lists:reverse(RevCore), "-") of
+                [Pid, Counter] -> all_hex(Pid) andalso all_hex(Counter);
+                _ -> false
+            end;
+        _ ->
+            false
+    end;
+is_otp_swap_name(_) ->
+    false.
+
+-doc """
+Rename `Tmp` over `Path`, so that a hard kill never leaves a scratch file
+beside `Path` (BT-6379).
+
+On POSIX and for a `Path` that does not exist yet this is `file:rename/2`. On
+Windows, OTP's `file:rename/2` over an existing file does not replace it: its
+`efile_rename` (`erts/emulator/nifs/win32/win_prim_file.c`) moves the old file
+to `erl-<pid>-<n>.tmp` in the destination's directory, moves the new one in,
+then deletes the scratch file. A process killed in between (Windows has no
+SIGTERM: the kill is `TerminateProcess`) leaves that file in `src/`. The
+shell's `move /Y` replaces in one step (`MoveFileEx` with
+`MOVEFILE_REPLACE_EXISTING`), with no scratch file, so Windows uses it, and
+falls back to `file:rename/2` for a path `cmd.exe` would mangle or when the
+command fails.
+""".
+-spec replace_file(string(), string()) -> ok | {error, term()}.
+replace_file(Tmp, Path) ->
+    case os:type() of
+        {win32, _} ->
+            case filelib:is_regular(Path) andalso windows_move_args(Tmp, Path) of
+                {ok, Args} ->
+                    case run_cmd(Args) of
+                        ok -> ok;
+                        error -> file:rename(Tmp, Path)
+                    end;
+                _ ->
+                    file:rename(Tmp, Path)
+            end;
+        _ ->
+            file:rename(Tmp, Path)
+    end.
+
+%% The arguments of `cmd.exe` for `move /Y Tmp Path`, or `unsafe` when a path
+%% holds a character `cmd.exe` would expand or treat as syntax, or a non-ASCII
+%% one (the code page decides how it reads those).
+-spec windows_move_args(string(), string()) -> {ok, [string()]} | unsafe.
+windows_move_args(Tmp, Path) ->
+    Bad = "%^&|<>!\"",
+    Safe = fun(P) ->
+        lists:all(fun(C) -> C >= 32 andalso C < 127 andalso not lists:member(C, Bad) end, P)
+    end,
+    case Safe(Tmp) andalso Safe(Path) of
+        true -> {ok, ["/D", "/C", "move", "/Y", Tmp, Path]};
+        false -> unsafe
+    end.
+
+-spec run_cmd([string()]) -> ok | error.
+run_cmd(Args) ->
+    case os:getenv("ComSpec") of
+        false ->
+            error;
+        Cmd ->
+            try
+                Port = erlang:open_port(
+                    {spawn_executable, Cmd},
+                    [{args, Args}, exit_status, hide, stderr_to_stdout, binary]
+                ),
+                await_exit(Port)
+            catch
+                error:_ -> error
+            end
+    end.
+
+-spec await_exit(port()) -> ok | error.
+await_exit(Port) ->
+    receive
+        {Port, {exit_status, 0}} -> ok;
+        {Port, {exit_status, _}} -> error;
+        {Port, {data, _}} -> await_exit(Port)
+    after 10000 ->
+        catch erlang:port_close(Port),
+        error
+    end.
 
 -spec sweep(file:filename(), fun((string()) -> boolean()), non_neg_integer()) -> [string()].
 sweep(Dir, IsTemp, MaxAgeSeconds) ->
