@@ -267,9 +267,9 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
     ctx: TypeStringContext,
     hierarchy: Option<&ClassHierarchy>,
 ) -> (InferredType, Vec<EcoString>) {
-    let mut resolver = Resolver::new(subst, protocol_registry, alias_registry, ctx, hierarchy);
-    let resolved = resolver.resolve(dt);
-    let mut touched: Vec<EcoString> = resolver.memo.into_keys().collect();
+    let mut walk = Resolver::new(subst, protocol_registry, alias_registry, ctx, hierarchy);
+    let resolved = walk.resolve(dt);
+    let mut touched: Vec<EcoString> = walk.memo.into_keys().collect();
     touched.sort();
     (resolved, touched)
 }

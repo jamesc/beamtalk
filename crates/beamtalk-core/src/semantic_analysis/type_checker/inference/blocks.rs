@@ -1087,48 +1087,39 @@ impl TypeChecker {
         let (class_subst, method_subst) =
             Self::call_substitutions(hierarchy, class_name, type_args, method, &arg_types);
 
-        // Phase 2: Re-infer block arguments with typed params
-        for (i, arg) in arguments.iter().enumerate() {
-            if let Expression::Block(block) = arg {
-                let block_arm = param_types
+        // Phase 2: Re-infer block arguments with typed params. `Block(X, Y, Z)`
+        // types the block's params `[X, Y]` (and `Block(R)`, a zero-arity block,
+        // types none) so the returned Block's type args preserve the body's
+        // return type — a bare `Block` would give `infer_method_local_params`
+        // nothing to unify `R` against and callers would see `Dynamic`.
+        let phase1_arg_types = arg_types.clone();
+        self.infer_blocks_with_param_types(
+            arguments,
+            &mut arg_types,
+            |i| {
+                let type_params = param_types
                     .get(i)
                     .and_then(|pt| pt.as_ref())
-                    .and_then(Self::find_block_arm);
-
-                if let Some(type_params) = block_arm {
-                    // Block(X, Y, Z) → params = [X, Y], return = Z; Block(R), a
-                    // zero-arity block, has no params. Either way the block is
-                    // inferred with its params typed, so the returned Block's
-                    // type args preserve the body's return type (R) — a bare
-                    // `Block` would give `infer_method_local_params` nothing to
-                    // unify `R` against and callers would see `Dynamic`.
-                    let mut block_param_types = Self::resolve_block_arm_params(
-                        type_params,
-                        &class_subst,
-                        &method_subst,
-                        hierarchy,
-                    );
-                    Self::narrow_to_by_do_param(
-                        selector_name,
-                        class_name,
-                        is_class_side_send,
-                        &arg_types,
-                        &mut block_param_types,
-                    );
-                    arg_types[i] = self.infer_block_with_typed_params(
-                        block,
-                        arg.span(),
-                        &block_param_types,
-                        hierarchy,
-                        env,
-                        in_abstract_method,
-                    );
-                } else {
-                    // No Block(...) param type for this position
-                    arg_types[i] = self.infer_expr(arg, hierarchy, env, in_abstract_method);
-                }
-            }
-        }
+                    .and_then(Self::find_block_arm)?;
+                let mut block_param_types = Self::resolve_block_arm_params(
+                    type_params,
+                    &class_subst,
+                    &method_subst,
+                    hierarchy,
+                );
+                Self::narrow_to_by_do_param(
+                    selector_name,
+                    class_name,
+                    is_class_side_send,
+                    &phase1_arg_types,
+                    &mut block_param_types,
+                );
+                Some(block_param_types)
+            },
+            hierarchy,
+            env,
+            in_abstract_method,
+        );
 
         arg_types
     }
@@ -1184,6 +1175,37 @@ impl TypeChecker {
                 }
             })
             .collect()
+    }
+
+    /// Phase 2 of block-parameter typing: each literal block argument is
+    /// re-inferred with the parameter types `param_types_for` gives for its
+    /// position; a position with none (`None`) falls back to plain `infer_expr`.
+    /// Non-block arguments keep their Phase-1 types.
+    fn infer_blocks_with_param_types(
+        &mut self,
+        arguments: &[Expression],
+        arg_types: &mut [InferredType],
+        mut param_types_for: impl FnMut(usize) -> Option<Vec<InferredType>>,
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+        in_abstract_method: bool,
+    ) {
+        for (i, arg) in arguments.iter().enumerate() {
+            let Expression::Block(block) = arg else {
+                continue;
+            };
+            arg_types[i] = match param_types_for(i) {
+                Some(param_types) => self.infer_block_with_typed_params(
+                    block,
+                    arg.span(),
+                    &param_types,
+                    hierarchy,
+                    env,
+                    in_abstract_method,
+                ),
+                None => self.infer_expr(arg, hierarchy, env, in_abstract_method),
+            };
+        }
     }
 
     /// The class-level and method-local substitutions a resolved `method` of
@@ -1374,25 +1396,14 @@ impl TypeChecker {
         // with no usable merge (no contribution, or members disagreeing on
         // arity) falls back to plain `infer_expr`, matching the pre-existing
         // `infer_args_with_dynamic_block_params` behaviour for that argument.
-        for (i, arg) in arguments.iter().enumerate() {
-            if let Expression::Block(block) = arg {
-                match Self::merge_union_block_param_types(&per_position[i]) {
-                    Some(param_types) => {
-                        arg_types[i] = self.infer_block_with_typed_params(
-                            block,
-                            arg.span(),
-                            &param_types,
-                            hierarchy,
-                            env,
-                            in_abstract_method,
-                        );
-                    }
-                    None => {
-                        arg_types[i] = self.infer_expr(arg, hierarchy, env, in_abstract_method);
-                    }
-                }
-            }
-        }
+        self.infer_blocks_with_param_types(
+            arguments,
+            &mut arg_types,
+            |i| Self::merge_union_block_param_types(&per_position[i]),
+            hierarchy,
+            env,
+            in_abstract_method,
+        );
 
         arg_types
     }
