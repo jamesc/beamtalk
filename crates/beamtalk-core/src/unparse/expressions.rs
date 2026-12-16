@@ -397,6 +397,7 @@ fn before_comma(doc: Document<'static>) -> Document<'static> {
         }
         Document::Nest(indent, inner) => Document::Nest(indent, Box::new(before_comma(*inner))),
         Document::Group(inner) => Document::Group(Box::new(before_comma(*inner))),
+        Document::Fill(inner) => Document::Fill(Box::new(before_comma(*inner))),
         // A choice by fit prints one of two documents, each ending in the
         // token. Its probes only measure, and may be a few columns wide of
         // the printed text.
