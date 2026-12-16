@@ -1015,7 +1015,7 @@ fn test_repl_class_builder_block_method_reflects_literal_comments() {
         .collect();
     let entry = format!(
         "#{{{}}}#",
-        beamtalk_cerl_doc::binary::binary_byte_segments("m =>\n  {\n    1, // first\n    2\n  }")
+        beamtalk_cerl_doc::binary::binary_byte_segments("m =>\n  {\n    1,  // first\n    2\n  }")
     );
 
     let (code, _) = generate_repl_expressions_surfacing_verifier(
