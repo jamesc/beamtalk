@@ -90,6 +90,19 @@ defmodule VeBench.Counter do
   def handle_cast(:increment, n), do: {:noreply, n + 1}
 end
 
+# Rows 16a, 16b and 16d: the GenServer twin of VbRunner (beamtalk/src/vb_runner.bt).
+# init/1 asks for a continue step, as `initialize` asks for `continueWith: #run`,
+# and the step stops the server, as `run` sends `stopWith: #normal`.
+defmodule VeBench.Runner do
+  use GenServer
+
+  @impl true
+  def init(_), do: {:ok, nil, {:continue, :run}}
+
+  @impl true
+  def handle_continue(:run, s), do: {:stop, :normal, s}
+end
+
 # Row 7e (BT-4280): the inherited twin of 7f, a GenServer whose call handler
 # is delegated to VeBench.Counter's.
 defmodule VeBench.SubCounter do

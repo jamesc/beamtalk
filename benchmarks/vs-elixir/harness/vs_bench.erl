@@ -48,6 +48,12 @@
 %% {Id, Group, Label, N, BeamtalkSelector, Ctx, [{ElixirFun, Ctx}]}
 %% Ctx names a fixture (see fixtures/0); the first Elixir entry is the
 %% comparison the ratio is taken against, the rest are reported alongside.
+%%
+%% The first entry is the Elixir *equivalent*: what the same program costs
+%% written in ordinary Elixir. A *floor* (the cheapest thing the BEAM can do,
+%% such as a bare process for an actor start) can only be an alternate; see
+%% ex_kind/1. main/1 refuses a row whose first entry is a floor, except the
+%% loop rows, whose Elixir side is the loop itself.
 rows() ->
     [
         {"0", loop, "loop overhead (subtracted)", 200000, 'baseline:', none, [{baseline, none}]},
@@ -205,17 +211,17 @@ rows() ->
             [{is_struct_check, point}]},
         {"12c", machinery, "s isKindOf: String / is_binary(s)", 200000, 'isKindOfBuiltin:s:', string,
             [{is_binary_check, string}]},
-        {"13a", ffi, "FFI call, integer result / apply", 100000, 'ffiInt:a:', int, [
-            {apply_phash2, int}, {direct_phash2, int}
+        {"13a", ffi, "FFI call, integer result / direct call", 100000, 'ffiInt:a:', int, [
+            {direct_phash2, int}, {apply_phash2, int}
         ]},
-        {"13b", ffi, "FFI call, binary result, caller-typed / apply", 100000, 'ffiBinary:a:', int, [
-            {apply_integer_to_binary, int}, {direct_integer_to_binary, int}
+        {"13b", ffi, "FFI call, binary result, caller-typed / direct call", 100000, 'ffiBinary:a:', int, [
+            {direct_integer_to_binary, int}, {apply_integer_to_binary, int}
         ]},
-        {"13e", ffi, "FFI call, binary argument, integer result / apply", 100000, 'ffiBinaryArg:s:', binary, [
-            {apply_phash2, binary}, {direct_phash2, binary}
+        {"13e", ffi, "FFI call, binary argument, integer result / direct call", 100000, 'ffiBinaryArg:s:', binary, [
+            {direct_phash2, binary}, {apply_phash2, binary}
         ]},
-        {"13c", ffi, "FFI call, {ok, V} result / apply", 100000, 'ffiOkTuple:d:', dict, [
-            {apply_maps_find, dict}, {direct_maps_find, dict}
+        {"13c", ffi, "FFI call, {ok, V} result / direct call", 100000, 'ffiOkTuple:d:', dict, [
+            {direct_maps_find, dict}, {apply_maps_find, dict}
         ]},
         {"13d", ffi, "FFI call, ok-atom result / apply", 100000, 'ffiOk:', none, [
             {apply_ffi_ok, none}
@@ -233,17 +239,20 @@ rows() ->
                 {pool_start_terminate, ex_capped_pool}
             ]},
         {"16a", machinery,
-            "async actor start: spawnMonitoredAsync + continueWith: #run + stopWith: + DOWN / spawn_monitor",
-            2000, 'asyncStartRun:', none, [{spawn_monitor_exit, none}]},
+            "async actor start: spawnMonitoredAsync + continueWith: #run + stopWith: + DOWN / GenServer async start + handle_continue + stop",
+            2000, 'asyncStartRun:', none, [
+                {gen_async_run, none}, {gen_start_monitor_run, none}, {spawn_monitor_exit, none}
+            ]},
         {"16b", machinery,
-            "as 16a, spawnMonitoredAsyncWith: / spawn_monitor", 2000, 'asyncStartRunWith:', none, [
-                {spawn_monitor_exit, none}
+            "as 16a, spawnMonitoredAsyncWith: / GenServer async start + handle_continue + stop", 2000,
+            'asyncStartRunWith:', none, [
+                {gen_async_run, none}, {gen_start_monitor_run, none}, {spawn_monitor_exit, none}
             ]},
         {"16c", machinery, "plain Actor spawn + stop / GenServer.start + stop", 2000, 'spawnStop:',
             none, [{gen_start_stop, none}]},
         {"16d", machinery,
-            "100 async actor starts in flight, then all DOWNs / 100 spawn_monitors", 100,
-            'asyncStartBatch:', none, [{spawn_monitor_batch, none}]}
+            "100 async actor starts in flight, then all DOWNs / 100 GenServer async starts", 100,
+            'asyncStartBatch:', none, [{gen_async_run_batch, none}, {spawn_monitor_batch, none}]}
     ].
 
 %%====================================================================
@@ -320,6 +329,25 @@ bt_fun(Sel, Ctx) ->
 
 ex_fun(Fun, Ctx) -> fun(N) -> ?EX:Fun(N, Ctx) end.
 
+%% What an Elixir function is to the Beamtalk row it is listed under:
+%% `equivalent` (the same program in ordinary Elixir) or `floor` (less than
+%% the same program: the cheapest thing the BEAM can do, kept to show how much
+%% of the gap is left to remove). Every function not named here is an
+%% equivalent.
+ex_kind(baseline) -> floor;
+ex_kind(spawn_monitor_exit) -> floor;
+ex_kind(spawn_monitor_batch) -> floor;
+ex_kind(_) -> equivalent.
+
+%% The ratio columns compare against a row's first Elixir entry, so it must
+%% be an equivalent: a floor there makes the gap look larger than the same
+%% program's. The loop rows are exempt (their Elixir side is the loop).
+check_comparisons(Rows) ->
+    case [Id || {Id, G, _, _, _, _, [{Ex, _} | _]} <- Rows, G =/= loop, ex_kind(Ex) =:= floor] of
+        [] -> ok;
+        Bad -> error({first_elixir_entry_is_a_floor, Bad})
+    end.
+
 arity_of(Sel) -> length([C || C <- atom_to_list(Sel), C =:= $:]).
 
 %%====================================================================
@@ -338,6 +366,7 @@ main(Args) ->
             [_, F | _] -> string:split(F, ",", all);
             _ -> all
         end,
+    ok = check_comparisons(rows()),
     boot(),
     Fx = fixtures(),
     Rows = [Row || Row = {Id, _, _, _, _, _, _} <- rows(), Filter =:= all orelse Id =:= "0" orelse
@@ -704,15 +733,15 @@ report(Rows, Results) ->
     io:format("~n## Results (median of rounds, net of each side's loop baseline)~n~n", []),
     io:format(
         "| Row | Operation | BT ns | BT red | BT words | EX ns | EX red | EX words "
-        "| ns x | red x | words x | +red | +words | Beamtalk compiles to |~n",
+        "| ns x | red x | words x | +red | +words | Elixir side | Beamtalk compiles to |~n",
         []
     ),
-    io:format("|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|~n", []),
+    io:format("|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|---|~n", []),
     lists:foreach(
         fun({Id, _G, Label, _N, Sel, _C, [{Ex, _} | _]}) ->
             [BNs, BRed, BW] = [Net(Id, bt, Sel, F) || F <- [1, 2, 3]],
             [ENs, ERed, EW] = [Net(Id, ex, Ex, F) || F <- [1, 2, 3]],
-            io:format("| ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s |~n", [
+            io:format("| ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | ~s | `~s` (~s) | ~s |~n", [
                 Id,
                 escape(Label),
                 num(BNs),
@@ -726,18 +755,25 @@ report(Rows, Results) ->
                 ratio(BW, EW),
                 num(BRed - ERed),
                 num(BW - EW),
+                Ex,
+                ex_kind(Ex),
                 escape(compiles_to(Id))
             ])
         end,
         Rows
     ),
     io:format("~n## Elixir alternates (net ns / red / words)~n~n", []),
-    io:format("| Row | Elixir | ns | red | words |~n|---|---|--:|--:|--:|~n", []),
+    io:format("| Row | Elixir | Kind | ns | red | words |~n|---|---|---|--:|--:|--:|~n", []),
     lists:foreach(
         fun({Id, _G, _Label, _N, _Sel, _C, Exs}) ->
             [
-                io:format("| ~s | `~s` | ~s | ~s | ~s |~n", [
-                    Id, A, num(Net(Id, ex, A, 1)), num(Net(Id, ex, A, 2)), num(Net(Id, ex, A, 3))
+                io:format("| ~s | `~s` | ~s | ~s | ~s | ~s |~n", [
+                    Id,
+                    A,
+                    ex_kind(A),
+                    num(Net(Id, ex, A, 1)),
+                    num(Net(Id, ex, A, 2)),
+                    num(Net(Id, ex, A, 3))
                 ])
              || {A, _} <- Exs
             ]

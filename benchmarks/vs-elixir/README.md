@@ -53,7 +53,7 @@ with the previous night. Nothing else in this directory changes.
 |---|---|
 | Rows | 7a-7d (actor sync read, state update, cast, `self hasField:`) and 16a-16d (actor start-up: async start + `continueWith:` + stop, with args, plain `Actor` spawn + stop, 100 in flight) |
 | Rounds | 5 (`BENCH_ROUNDS` in the workflow); row 0 always runs |
-| Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control |
+| Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control. The control is each row's Elixir equivalent; for 16a, 16b and 16d it was the bare `spawn_monitor` floor until `results/bench-equivalents.md`, so the first night after that change compares a lower BT/EX ratio with a baseline taken against the floor (it passes, and becomes the new baseline) |
 | Gate | Time only: Beamtalk ns/op **relative to the Elixir ns/op of the same row** (BT/EX), timed in the same node and rounds. A row is *over the threshold* when that ratio is more than **45%** above the baseline's (`THRESHOLD_PCT`), or when a baseline row is missing tonight. Reductions and words are shown, never gated: BT-4842 showed reductions staying flat while latency rose 5x |
 | Confirmation | A row **fails the night only when it is over the threshold in two measurements on different runners** (BT-4853). When the first comparison finds a row over, job `vs-elixir-confirm` runs the same rows on a fresh runner in the same nightly and compares with the same baseline; the night fails only for rows over in both. A row over in the first measurement only is reported as "not confirmed" in the job summary and the night passes. A normal night does not start the second job. A retry inside one job would not count: runner speed is the noise, and the retry shares the runner |
 | Baseline | the `vs-elixir-nightly` artifact (`results.json`) of the latest earlier run on the same branch. It is uploaded only when the night passes, so a confirmed regression never becomes the baseline. A night that passes because a row was not confirmed stores that row at its **old baseline figures** (tonight's figures for the other rows), so a slow drift cannot ratchet the baseline up |
@@ -120,7 +120,9 @@ The comparison and the gate are `scripts/ci/vs_elixir_nightly.py` (tests:
 [Benchee](https://github.com/bencheeorg/benchee) in a node set up as `run.sh`
 sets it up (same build, same code path, `vs_bench:boot/0`). Each row is one
 Benchee job whose scenarios call the same `VbBench` class method and the same
-`VeBench` floor function the harness calls, with N = 1. Benchee is a `:bench`-env
+`VeBench` equivalent function the harness calls (the table below was measured
+against the bare `spawn_monitor` floor for 16a, 16b and 16d, before
+`results/bench-equivalents.md`), with N = 1. Benchee is a `:bench`-env
 dependency of the Mix project only (`MIX_ENV=bench`); `run.sh`, the nightly
 workflow and the harness rows are unchanged. Knobs (env): `BENCHEE_PARALLEL`,
 `BENCHEE_TIME`, `BENCHEE_WARMUP`, `BENCHEE_ROWS`, `BENCHEE_N`,
@@ -214,6 +216,22 @@ operation as dead code. Row `0` runs the loop with a constant body; every
 figure below is net of its own side's row `0`. Both sides cost 1 reduction and
 0 words per iteration for the bare loop.
 
+**Equivalent, not floor.** The ratio columns compare each Beamtalk row with
+the *same program written in ordinary Elixir* (the equivalent): an actor start
+against a GenServer start, an FFI call against a direct remote call. Some rows
+also list a *floor*, the cheapest thing the BEAM can do for the operation (a
+bare `spawn_monitor` for an actor start), which shows how much of the gap is
+left to remove but is not the same program. The harness marks every Elixir
+function `equivalent` or `floor` (`ex_kind/1`), prints the kind of the one the
+ratio is taken against in the Results table's "Elixir side" column and the
+kind of every alternate, and refuses to run a row whose first Elixir entry is
+a floor. The loop rows (`0`, `0b`) are the exception: their Elixir side is the
+loop itself. Rows 16a, 16b and 16d compared with the floor until
+`results/bench-equivalents.md`, which shows the effect (16a: 11.5x against
+the floor, 8.2x against the equivalent, 3.7x with the GC trace off); rows 13a,
+13b, 13c and 13e compared with `apply/3` and now compare with the direct call
+the Beamtalk side compiles to.
+
 **One harness, one node.** The Beamtalk rows are called as
 `'class_<selector>'(VbBench, N, Ctx)`, with `VbBench`'s class reference as `ClassSelf`
 (BT-4301): `VbBench` is stateless, so its
@@ -260,7 +278,9 @@ not affected.
 
 ## Results
 
-Main at `dc216bf52`, 9 rounds (`results/bench.md`). BT = Beamtalk, EX =
+Main at `dc216bf52`, 9 rounds (`results/bench.md`). This table predates
+the "Elixir side" column: every row in it compares with the Elixir
+equivalent except `0b`, whose Elixir side is the bare loop. BT = Beamtalk, EX =
 Elixir; `+red` and `+words` are Beamtalk minus Elixir, per operation; `x`
 columns are ratios, `-` where the Elixir figure is under 0.5. For the
 collection rows (6b-6e, 11a) one operation is a whole pass over 100 elements.
