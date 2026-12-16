@@ -607,8 +607,9 @@ fn test_override_incompatible_param_type_warns() {
 
 #[test]
 fn test_override_compatible_param_type_no_warning() {
-    // Parent: deposit: amount: Number
-    // Child: deposit: amount: Integer (compatible — Integer is subclass of Number)
+    // Parent: deposit: amount: Integer
+    // Child: deposit: amount: Number (compatible — a parameter may be widened,
+    // BT-6320; the narrowing direction warns, see bt6320_override_param_contravariance)
     let parent = ClassDefinition::with_modifiers(
         ident("Base"),
         Some(ident("Object")),
@@ -618,7 +619,7 @@ fn test_override_compatible_param_type_no_warning() {
             MessageSelector::Keyword(vec![KeywordPart::new("deposit:", span())]),
             vec![ParameterDefinition::with_type(
                 ident("amount"),
-                TypeAnnotation::Simple(ident("Number")),
+                TypeAnnotation::Simple(ident("Integer")),
             )],
             vec![bare(int_lit(0))],
             span(),
@@ -634,7 +635,7 @@ fn test_override_compatible_param_type_no_warning() {
             MessageSelector::Keyword(vec![KeywordPart::new("deposit:", span())]),
             vec![ParameterDefinition::with_type(
                 ident("amount"),
-                TypeAnnotation::Simple(ident("Integer")),
+                TypeAnnotation::Simple(ident("Number")),
             )],
             vec![bare(int_lit(0))],
             span(),

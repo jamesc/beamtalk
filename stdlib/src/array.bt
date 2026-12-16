@@ -32,12 +32,15 @@ sealed typed Collection(E) subclass: Array(E)
   /// ```
   class withAll: list :: List(E) -> Array(E) => @primitive
 
+  // BT-6377: parameter List(E) narrows Object
+
   /// Create an Array from a list. Convenience alias for `withAll:`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// Array new: #(1, 2, 3)            // => #[1, 2, 3]
   /// ```
+  @expect type
   class new: elements :: List(E) -> Array(E) => self withAll: elements
 
   // === Accessing ===

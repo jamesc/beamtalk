@@ -112,8 +112,9 @@ The inventory, the differential measurement and the migration plan are in
    | D9 `Class` shortcut | deleted once class literals infer `Meta` (own step, verified first) |
    | D10 `Dynamic`/`Never` | `Never` actual true in both modes; `Dynamic` → `Never` true (gradual) |
 
-   Override-parameter contravariance (both override checks use the covariant rule with (child, parent)) is a
-   separate issue and not changed here.
+   Override-parameter contravariance (both override checks used the covariant rule with (child, parent)) was a
+   separate issue, not changed here; BT-6320 made both override checks ask `assignable(parent, child)` for a
+   parameter (an override may widen a parameter, not narrow it; return types stay covariant).
 6. **The differential stays as the guard** until step 5: a non-ignored test snapshots its group counts over a fixed
    in-repo universe at step 2, re-baselined deliberately in each caller-migration PR, and becomes a
    reference-versus-oracle-table test once the string rules are gone.
@@ -271,7 +272,7 @@ comparing the string rules with a test-local reference to comparing them with th
 
 **Epic:** BT-6312
 **Issues:** BT-6313 (phase 1), BT-6314 (phase 2), BT-6315 (phase 3), BT-6316 (phase 4), BT-6317 (phase 5), BT-6318 (phase 6), BT-6319 (phase 7)
-**Related:** BT-6320 (override-parameter contravariance, not changed by this ADR)
+**Related:** BT-6320 (override-parameter contravariance, follow-up to this ADR)
 **Status:** Implemented (2026-12-16)
 
 | Phase | Spec steps | Issue | PR | Status |

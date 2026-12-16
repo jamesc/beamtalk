@@ -1250,7 +1250,7 @@
       {
         "selector": "withAll:",
         "signature": "withAll: elements",
-        "doc": "Build a Binary from an element list (class method).\n\nThis is the `species` constructor `collect:`/`select:`/`reject:`\nanswer through on a Binary receiver: block results assemble here.\nElements follow iolist rules — byte Integers (0-255), Binaries,\nStrings (a String is its UTF-8 bytes), or nested lists of those;\nanything else raises `type_error`.\n\n## Examples\n```beamtalk\nBinary withAll: #(104, 105)   // => _\n```\n\nBT-6316: this deliberately widens `Collection class>>withAll:`'s\n`List(E)` parameter to `List | Binary` (a widened parameter is sound for\nan override, but the override check still reads a union argument as\n\"every member must fit the parent\", ADR 0161 D7; contravariance is its\nown decision, 11). Suppress the override parameter warning here.",
+        "doc": "Build a Binary from an element list (class method).\n\nThis is the `species` constructor `collect:`/`select:`/`reject:`\nanswer through on a Binary receiver: block results assemble here.\nElements follow iolist rules — byte Integers (0-255), Binaries,\nStrings (a String is its UTF-8 bytes), or nested lists of those;\nanything else raises `type_error`.\n\n## Examples\n```beamtalk\nBinary withAll: #(104, 105)   // => _\n```\n\nBT-6316: this deliberately widens `Collection class>>withAll:`'s\n`List(E)` parameter to `List | Binary`; a widened override parameter is\nsound (contravariant, BT-6320).",
         "class_side": true
       },
       {

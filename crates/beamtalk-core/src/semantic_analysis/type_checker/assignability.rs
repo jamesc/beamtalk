@@ -50,7 +50,7 @@
 //! | D10 | `Never` as actual is assignable in both modes; `Dynamic` is assignable to and from everything, `Never` included |
 //! | D11 | lenient only: a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype parameter asks for (BT-6355) |
 //! | D12 | a union in an expected type-argument slot is gradual for an extracted FFI spec ([`erase_union_type_args`]) and wherever a shape is compared with a typed `Dictionary` (exactly `Dictionary`, not a subclass); only top-level slots, the other slots and nested unions are still judged (BT-6355) |
-//! | D13 | a `Symbol` type-argument slot is accepted where the expected slot is a symbol literal or a union of them (`List(Symbol)` for `List(#a \| #b)`), as a bare `Symbol` is for such a parameter (BT-6350) |
+//! | D13 | at a call's argument check only, a `Symbol` type-argument slot is accepted where the expected slot is a symbol literal or a union of them (`List(Symbol)` for `List(#a \| #b)`), as a bare `Symbol` is for such a parameter; a declared return, a local and a shape slot judge the slots as written ([`widen_symbol_literal_slots`], BT-6350, scoped BT-6320) |
 //!
 //! **DDD Context:** Semantic Analysis
 
@@ -400,24 +400,86 @@ pub(super) fn argument_slot_assignable(
     {
         return true;
     }
-    // A `Symbol` slot against a symbol-literal slot (`#a`, `#a | #b`, a
-    // symbol-union alias): the value may be any symbol, so it is not judged,
-    // as a bare `Symbol` is accepted for such a parameter (D13).
-    if matches!(actual, InferredType::Known { class_name, .. } if class_name == "Symbol")
-        && is_symbol_literal_type(expected)
-    {
-        return true;
-    }
     assignable_in(actual, expected, cx, Mode::Lenient)
 }
 
-/// A singleton, or a union of nothing but singletons.
-fn is_symbol_literal_type(ty: &InferredType) -> bool {
-    match ty {
-        InferredType::Singleton { .. } => true,
-        InferredType::Union { members, .. } => members.iter().all(is_symbol_literal_type),
-        _ => false,
+/// `expected` with each symbol-literal type argument (`#a`, `#a | #b`, a
+/// symbol-union alias) widened to `Symbol` where the matching type argument of
+/// an `actuals` member is exactly `Symbol` (D13). Only a call's argument check
+/// asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
+/// declared, as a bare `Symbol` is for a symbol-union parameter, while a
+/// declared return, a local or a shape slot judge the slots as written, and a
+/// slot that is itself a wrong literal (`List(#c)`) is still judged.
+pub(super) fn widen_symbol_literal_slots(
+    expected: &InferredType,
+    actuals: &[&InferredType],
+) -> InferredType {
+    fn is_symbol_literal_type(ty: &InferredType) -> bool {
+        match ty {
+            InferredType::Singleton { .. } => true,
+            InferredType::Union { members, .. } => members.iter().all(is_symbol_literal_type),
+            _ => false,
+        }
     }
+    fn is_bare_symbol(ty: &InferredType) -> bool {
+        matches!(ty, InferredType::Known { class_name, type_args, .. }
+            if class_name == "Symbol" && type_args.is_empty())
+    }
+    fn widen(ty: &InferredType, actuals: &[&InferredType]) -> InferredType {
+        match ty {
+            InferredType::Known {
+                class_name,
+                type_args,
+                provenance,
+            } if !type_args.is_empty() => {
+                // The actuals of this class whose slots line up with ours.
+                let aligned: Vec<&[InferredType]> = actuals
+                    .iter()
+                    .filter_map(|actual| match actual {
+                        InferredType::Known {
+                            class_name: a,
+                            type_args: a_args,
+                            ..
+                        } if a == class_name && a_args.len() == type_args.len() => {
+                            Some(a_args.as_slice())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let args = type_args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, arg)| {
+                        let slot_actuals: Vec<&InferredType> =
+                            aligned.iter().map(|a| &a[i]).collect();
+                        if is_symbol_literal_type(arg) {
+                            if slot_actuals.iter().any(|a| is_bare_symbol(a)) {
+                                InferredType::known("Symbol")
+                            } else {
+                                arg.clone()
+                            }
+                        } else {
+                            widen(arg, &slot_actuals)
+                        }
+                    })
+                    .collect();
+                InferredType::Known {
+                    class_name: class_name.clone(),
+                    type_args: args,
+                    provenance: provenance.clone(),
+                }
+            }
+            InferredType::Union {
+                members,
+                provenance,
+            } => InferredType::Union {
+                members: members.iter().map(|m| widen(m, actuals)).collect(),
+                provenance: provenance.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    widen(expected, actuals)
 }
 
 /// `ty` with each union type argument replaced by `Dynamic`.

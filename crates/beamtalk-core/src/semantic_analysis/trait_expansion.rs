@@ -2022,9 +2022,11 @@ fn check_signature_override_compatibility(
         };
         let own_name = own_ty.type_name();
         let dropped_name = dropped_ty.type_name();
+        // Contravariant (BT-6320): the provision's parameter type fits the
+        // class's, so the class-body method may widen it but not narrow it.
         if !TypeChecker::declared_assignable(
-            &DeclaredType::from(own_ty),
             &DeclaredType::from(dropped_ty),
+            &DeclaredType::from(own_ty),
             hierarchy,
         ) {
             diagnostics.push(

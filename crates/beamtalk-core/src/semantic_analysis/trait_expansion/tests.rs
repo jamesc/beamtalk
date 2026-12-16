@@ -1544,6 +1544,43 @@ Value subclass: Tag
     );
 }
 
+/// BT-6320: a provision's parameter is contravariant like an inherited one: the
+/// class-body method may widen it but not narrow it.
+#[test]
+fn class_body_override_narrowing_a_provision_parameter_is_warning() {
+    let diagnostics = analyse(
+        "Protocol define: Taking
+  take: x :: Object -> Integer => 0
+
+Value subclass: Bag
+  uses: Taking
+
+  take: x :: Integer -> Integer => 0",
+    );
+
+    let diag = find_diagnostic(&diagnostics, "incompatible with")
+        .unwrap_or_else(|| panic!("a narrowed provision parameter should warn: {diagnostics:?}"));
+    assert!(diag.message.contains("Parameter 1"), "{diagnostics:?}");
+}
+
+#[test]
+fn class_body_override_widening_a_provision_parameter_is_silent() {
+    let diagnostics = analyse(
+        "Protocol define: Taking
+  take: x :: Integer -> Integer => 0
+
+Value subclass: Bag
+  uses: Taking
+
+  take: x :: Object -> Integer => 0",
+    );
+
+    assert!(
+        find_diagnostic(&diagnostics, "incompatible with").is_none(),
+        "{diagnostics:?}"
+    );
+}
+
 // ── Protocol-side checks (§5, §7, §13) ───────────────────────────────────
 
 #[test]

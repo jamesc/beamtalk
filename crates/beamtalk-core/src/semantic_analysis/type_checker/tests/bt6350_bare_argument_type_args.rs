@@ -130,3 +130,81 @@ fn a_protocol_type_argument_is_judged_structurally() {
     );
     assert_eq!(msgs, Vec::<String>::new());
 }
+
+const OPT: &str = "type Opt = #a | #b\n";
+
+/// D13 is an argument rule: a `Symbol` type-argument slot fits a symbol-literal
+/// slot only at a call, instance side or class side.
+#[test]
+fn a_symbol_slot_fits_a_symbol_literal_slot_for_an_argument() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  \
+           take: xs :: List(Opt) -> Integer => 1\n  \
+           run: ys :: List(Symbol) -> Integer => self take: ys\n  \
+           class takeC: xs :: List(Opt) -> Integer => 1\n  \
+           class runC: ys :: List(Symbol) -> Integer => self takeC: ys\n"
+    ));
+    assert_eq!(msgs, Vec::<String>::new());
+}
+
+/// A declared return stays strict: `List(Symbol)` is not a `List(Opt)`.
+#[test]
+fn a_symbol_slot_does_not_fit_a_symbol_literal_slot_for_a_return() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  ret: syms :: List(Symbol) -> List(Opt) => syms\n"
+    ));
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(
+        msgs[0].contains("List(#a | #b)") || msgs[0].contains("List(Opt)"),
+        "got: {msgs:#?}"
+    );
+}
+
+/// A shape slot is unchanged: `#{#k => Symbol}` is not a `#{#k => #a}`.
+#[test]
+fn a_shape_slot_is_unchanged() {
+    let msgs = type_messages(
+        "Value subclass: P\n  \
+           shape: s :: #{#k => Symbol} -> Integer =>\n    \
+             t :: #{#k => #a} := s\n    \
+             t size\n",
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("not assignable") || m.contains("Type mismatch")),
+        "got: {msgs:#?}"
+    );
+}
+
+/// D13 reaches a nullable parameter and a nested slot too, not only a top-level
+/// `Known` parameter (BT-6320 review).
+#[test]
+fn a_symbol_slot_fits_through_a_union_parameter_and_a_nested_slot() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  \
+           takeMaybe: xs :: List(Opt) | Nil -> Integer => 1\n  \
+           runMaybe: ys :: List(Symbol) -> Integer => self takeMaybe: ys\n  \
+           takeNested: xs :: List(List(Opt)) -> Integer => 1\n  \
+           runNested: ys :: List(List(Symbol)) -> Integer => self takeNested: ys\n  \
+           class takeMaybeC: xs :: List(Opt) | Nil -> Integer => 1\n  \
+           class runMaybeC: ys :: List(Symbol) -> Integer => self takeMaybeC: ys\n  \
+           takeList: xs :: List(Opt) -> Integer => 1\n  \
+           runUnion: ys :: List(Symbol) | List(Symbol) -> Integer => self takeList: ys\n"
+    ));
+    assert_eq!(msgs, Vec::<String>::new());
+}
+
+/// D13 forgives a `Symbol` slot only: a slot that is itself a wrong symbol
+/// literal still warns (`List(#c)` is never a `List(#a | #b)`).
+#[test]
+fn a_wrong_symbol_literal_slot_still_warns() {
+    let msgs = type_messages(&format!(
+        "{OPT}Value subclass: P\n  \
+           take: xs :: List(Opt) -> Integer => 1\n  \
+           run: ys :: List(#c) -> Integer => self take: ys\n  \
+           runMixed: ys :: List(#a | #c) -> Integer => self take: ys\n  \
+           class takeC: xs :: List(Opt) -> Integer => 1\n  \
+           class runC: ys :: List(#c) -> Integer => self takeC: ys\n"
+    ));
+    assert_eq!(msgs.len(), 3, "got: {msgs:#?}");
+}
