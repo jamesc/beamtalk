@@ -164,7 +164,9 @@ find_references_to_in_returns_list_test() ->
 
 find_senders_in_rejects_bad_args_test() ->
     ?assertBtError(
-        type_error, 'Beamtalk', beamtalk_method_source_scan:findSendersIn(not_a_binary, ifTrue)
+        type_error,
+        'MethodSourceScan',
+        beamtalk_method_source_scan:findSendersIn(not_a_binary, ifTrue)
     ).
 
 all_sends_in_returns_list_test() ->
@@ -180,7 +182,9 @@ all_sends_in_rejects_bad_args_test() ->
 
 find_references_to_in_rejects_bad_args_test() ->
     ?assertBtError(
-        type_error, 'Beamtalk', beamtalk_method_source_scan:findReferencesToIn(123, 'Integer')
+        type_error,
+        'MethodSourceScan',
+        beamtalk_method_source_scan:findReferencesToIn(123, 'Integer')
     ).
 
 find_field_readers_in_returns_list_test() ->
@@ -217,7 +221,7 @@ find_senders_in_binary_source_binary_selector_degrades_to_empty_test() ->
 
 find_senders_in_non_binary_source_raises_type_error_test() ->
     ?assertBtError(
-        type_error, 'Beamtalk', beamtalk_method_source_scan:findSendersIn(42, <<"sel">>)
+        type_error, 'MethodSourceScan', beamtalk_method_source_scan:findSendersIn(42, <<"sel">>)
     ).
 
 find_senders_in_integer_selector_raises_type_error_test() ->
@@ -234,7 +238,7 @@ all_sends_in_binary_source_degrades_to_empty_test() ->
     end).
 
 all_sends_in_non_binary_raises_type_error_test() ->
-    ?assertBtError(type_error, 'Beamtalk', beamtalk_method_source_scan:allSendsIn(42)).
+    ?assertBtError(type_error, 'MethodSourceScan', beamtalk_method_source_scan:allSendsIn(42)).
 
 %%====================================================================
 %% findReferencesToIn/2 — compiler-unavailable degradation
