@@ -48,6 +48,8 @@
 //! | D8 | a union expected is judged in the caller's mode, member by member |
 //! | D9 | the `Class` shortcut is gone (step 4j): a class literal infers `Meta`, an instance is not a `Class` |
 //! | D10 | `Never` as actual is assignable in both modes; `Dynamic` is assignable to and from everything, `Never` included |
+//! | D11 | lenient only: a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype parameter asks for (BT-6355) |
+//! | D12 | a union in an expected type-argument slot is gradual for an extracted FFI spec ([`erase_union_type_args`]) and wherever a shape is compared with a typed `Dictionary` (exactly `Dictionary`, not a subclass); only top-level slots, the other slots and nested unions are still judged (BT-6355) |
 //!
 //! **DDD Context:** Semantic Analysis
 
@@ -202,9 +204,14 @@ pub(super) fn assignable_in(
         (TypeVar { .. }, _) | (_, TypeVar { .. }) => true,
         // An instance is never a class object (every other expected type is
         // settled above), unless it is gradual: in the lenient mode a class the
-        // hierarchy does not know.
+        // hierarchy does not know, or a class a class object may itself be an
+        // instance of (`Object`, `Behaviour`, `Class`: a value typed so can
+        // hold the `Transport class` a parameter asks for, BT-6355). `Integer`
+        // or any other class that is not above `Class` still cannot.
         (Known { class_name, .. }, Meta { .. } | ProtocolMeta { .. }) => {
-            mode.is_lenient() && !instance_class_known(Instance::Class(class_name), cx.hierarchy)
+            mode.is_lenient()
+                && (!instance_class_known(Instance::Class(class_name), cx.hierarchy)
+                    || cx.hierarchy.is_subclass_of("Class", class_name))
         }
         // A symbol singleton is a `Symbol`: below itself and `Symbol`'s
         // ancestors, below no other singleton, and nothing but it is below it.
@@ -395,6 +402,42 @@ pub(super) fn argument_slot_assignable(
     assignable_in(actual, expected, cx, Mode::Lenient)
 }
 
+/// `ty` with each union type argument replaced by `Dynamic`.
+///
+/// A union in an *expected* type-argument slot is not judged where the expected
+/// type is an extracted approximation (an FFI `-spec`'s `connect_option()`):
+/// that slot is gradual, as it was before ADR 0161. Every other slot
+/// (`List(Integer)`, the key of `Dictionary(Integer, A | B)`) is still
+/// compared. [`shape_assignability`](super::shape_assignability) leaves the same
+/// slot unjudged where a shape meets a typed `Dictionary`. BT-6355.
+pub(super) fn erase_union_type_args(ty: &InferredType) -> InferredType {
+    match ty {
+        InferredType::Known {
+            class_name,
+            type_args,
+            provenance,
+        } if type_args
+            .iter()
+            .any(|arg| matches!(arg, InferredType::Union { .. })) =>
+        {
+            InferredType::Known {
+                class_name: class_name.clone(),
+                type_args: type_args
+                    .iter()
+                    .map(|arg| match arg {
+                        InferredType::Union { .. } => {
+                            InferredType::Dynamic(super::DynamicReason::Unknown)
+                        }
+                        other => other.clone(),
+                    })
+                    .collect(),
+                provenance: provenance.clone(),
+            }
+        }
+        other => other.clone(),
+    }
+}
+
 /// A map shape (`#{#a => Integer}`, ADR 0147) on either side. `shape_assignable`'s
 /// rules, with the class-vs-class slot judged by [`known_in`] rather than by a
 /// string rule: shape to shape by key (`shape_to_shape_by`), shape to class by
@@ -435,9 +478,9 @@ fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &Judge<'_>) -> 
         (Shape { .. }, Known { class_name, .. }) => {
             // A protocol is judged by the conformance checks, not here.
             hierarchy.is_protocol_class(class_name)
-                || actual
-                    .dictionary_view()
-                    .is_some_and(|view| assignable_in(&view, expected, cx, Mode::Lenient))
+                || actual.dictionary_view().is_some_and(|view| {
+                    assignable_in(&view, &erase_union_type_args(expected), cx, Mode::Lenient)
+                })
         }
         (
             Known {
