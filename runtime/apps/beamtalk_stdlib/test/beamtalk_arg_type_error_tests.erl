@@ -358,13 +358,13 @@ uuid_test() ->
     ).
 
 %%% ============================================================================
-%%% Beamtalk (interface) — message, no hint
+%%% MethodSourceScan — message, no hint
 %%% ============================================================================
 
 interface_test() ->
     ?assertEqual(
         type_error(
-            'Beamtalk',
+            'MethodSourceScan',
             'allSendsIn:',
             <<"allSendsIn: expects a binary source">>
         ),
@@ -372,7 +372,7 @@ interface_test() ->
     ),
     ?assertEqual(
         type_error(
-            'Beamtalk',
+            'MethodSourceScan',
             'announceSitesIn:',
             <<"announceSitesIn: expects a binary source">>
         ),
@@ -380,7 +380,7 @@ interface_test() ->
     ),
     ?assertEqual(
         type_error(
-            'Beamtalk',
+            'MethodSourceScan',
             'findSendersIn:selector:',
             <<
                 "findSendersIn:selector: expects a binary source and an atom or "
@@ -391,7 +391,7 @@ interface_test() ->
     ),
     ?assertEqual(
         type_error(
-            'Beamtalk',
+            'MethodSourceScan',
             'findReferencesToIn:class:',
             <<
                 "findReferencesToIn:class: expects a binary source and an atom or "

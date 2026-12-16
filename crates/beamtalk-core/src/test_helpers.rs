@@ -170,6 +170,28 @@ pub mod test_support {
         Span::new(0, 0)
     }
 
+    /// Builds an [`AliasRegistry`](crate::semantic_analysis::AliasRegistry)
+    /// holding the single alias `name = annotation` (ADR 0108), registered
+    /// through `register_test_alias` at the zero-length [`test_span`]. The one
+    /// single-alias registry builder for tests across `beamtalk-core` and
+    /// `beamtalk-codegen`.
+    #[must_use]
+    pub fn alias_registry_with(
+        name: &str,
+        annotation: crate::ast::TypeAnnotation,
+    ) -> crate::semantic_analysis::AliasRegistry {
+        let mut registry = crate::semantic_analysis::AliasRegistry::new();
+        registry.register_test_alias(crate::semantic_analysis::AliasInfo {
+            name: name.into(),
+            annotation,
+            is_internal: false,
+            package: None,
+            span: test_span(),
+            file: None,
+        });
+        registry
+    }
+
     /// Returns an empty [`Module`] (no classes, methods or expressions) at the
     /// zero-length [`test_span`]. The one `empty_module` for tests that start from
     /// nothing and fill in the field they exercise with struct-update syntax.

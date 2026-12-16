@@ -63,7 +63,7 @@ findSendersIn(SourceArg, SelectorArg) ->
         "binary selector"
     >>,
     Source = beamtalk_text:unwrap_or_raise_message(
-        SourceArg, 'Beamtalk', 'findSendersIn:selector:', Message
+        SourceArg, 'MethodSourceScan', 'findSendersIn:selector:', Message
     ),
     SelectorBin = name_arg(SelectorArg, 'findSendersIn:selector:', Message),
     case beamtalk_compiler:find_senders_in_source(Source, SelectorBin) of
@@ -107,7 +107,7 @@ not abort the whole `unimplementedSelectors` walk.
 -spec allSendsIn(binary() | beamtalk_string:t()) -> [{atom(), pos_integer(), atom()}].
 allSendsIn(SourceArg) ->
     Source = beamtalk_text:unwrap_or_raise_message(
-        SourceArg, 'Beamtalk', 'allSendsIn:', <<"allSendsIn: expects a binary source">>
+        SourceArg, 'MethodSourceScan', 'allSendsIn:', <<"allSendsIn: expects a binary source">>
     ),
     case beamtalk_compiler:find_all_sends_in_source(Source) of
         {ok, Sends} ->
@@ -151,7 +151,7 @@ abort the whole `announcementsSentBy:' walk.
 announceSitesIn(SourceArg) ->
     Source = beamtalk_text:unwrap_or_raise_message(
         SourceArg,
-        'Beamtalk',
+        'MethodSourceScan',
         'announceSitesIn:',
         <<"announceSitesIn: expects a binary source">>
     ),
@@ -191,7 +191,7 @@ findReferencesToIn(SourceArg, ClassName) ->
         "binary class name"
     >>,
     Source = beamtalk_text:unwrap_or_raise_message(
-        SourceArg, 'Beamtalk', 'findReferencesToIn:class:', Message
+        SourceArg, 'MethodSourceScan', 'findReferencesToIn:class:', Message
     ),
     ClassNameBin = name_arg(ClassName, 'findReferencesToIn:class:', Message),
     case beamtalk_compiler:find_references_to_in_source(Source, ClassNameBin) of
@@ -262,7 +262,7 @@ find_field_access(SourceArg, Field, Kind, Selector) ->
         "field name"
     >>,
     Source = beamtalk_text:unwrap_or_raise_message(
-        SourceArg, 'Beamtalk', Selector, Message
+        SourceArg, 'MethodSourceScan', Selector, Message
     ),
     IVarBin = name_arg(Field, Selector, Message),
     Result =
@@ -288,7 +288,7 @@ find_field_access(SourceArg, Field, Kind, Selector) ->
 name_arg(Name, _Selector, _Message) when is_atom(Name) ->
     beamtalk_text:to_binary(Name);
 name_arg(Name, Selector, Message) ->
-    beamtalk_text:unwrap_or_raise_message(Name, 'Beamtalk', Selector, Message).
+    beamtalk_text:unwrap_or_raise_message(Name, 'MethodSourceScan', Selector, Message).
 
 %%% ============================================================================
 %%% Internal helpers

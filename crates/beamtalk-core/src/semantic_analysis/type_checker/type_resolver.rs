@@ -1110,6 +1110,7 @@ mod tests {
     use crate::semantic_analysis::test_helpers::parse_and_build;
     use crate::source_analysis::Span;
 
+    use crate::test_helpers::test_support::alias_registry_with;
     use crate::test_helpers::test_support::unit_span as span;
 
     use crate::test_helpers::test_support::unit_ident as ident;
@@ -1594,21 +1595,6 @@ mod tests {
     }
 
     // ---- resolve_type_annotation: type alias expansion (ADR 0108) ----
-
-    /// Builds an `AliasRegistry` containing a single alias `name = annotation`.
-    fn alias_registry_with(name: &str, annotation: TypeAnnotation) -> AliasRegistry {
-        let mut registry = AliasRegistry::new();
-        registry.register_test_alias(AliasInfo {
-            name: name.into(),
-            annotation,
-            is_internal: false,
-            package: None,
-            span: span(),
-
-            file: None,
-        });
-        registry
-    }
 
     #[test]
     fn alias_reference_expands_to_singleton_union() {
