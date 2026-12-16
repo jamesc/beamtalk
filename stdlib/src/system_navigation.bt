@@ -304,7 +304,7 @@ sealed typed Object subclass: SystemNavigation
     (aSelector isKindOf: Symbol) ifFalse: [
       self error: "SystemNavigation implementorsOf: requires a Symbol argument"
     ]
-    self indexedImplementorsFrom: (self xrefImplementorsOf: aSelector)
+    self indexedImplementorsFrom: (XrefIndex implementorsOf: aSelector)
 
   /// Map indexed implementor rows (`#{#owner, #class_side}`) to the class
   /// object (instance side) or metaclass object (class side). Uses the same
@@ -366,7 +366,7 @@ sealed typed Object subclass: SystemNavigation
     ]
     src := aMethod source
     src isNil ifTrue: [^List new]
-    sends := self allSendsIn: src
+    sends := MethodSourceScan allSendsIn: src
     sends
       inject: List new
       into: [:acc :s |
@@ -419,7 +419,7 @@ sealed typed Object subclass: SystemNavigation
     ]
     // Plain index rows in ETS bag order; a row whose owner class was removed
     // since the read is dropped by the mapper (BT-4111).
-    self indexedSiteRecordsFrom: (self xrefSendersOf: aSelector) into: List new
+    self indexedSiteRecordsFrom: (XrefIndex sendersOf: aSelector) into: List new
 
   /// Resolve an xref sender row's owning class (a class-name Symbol) and side
   /// flag to the class object the result record exposes as `#class`.
@@ -624,7 +624,7 @@ sealed typed Object subclass: SystemNavigation
     class: aClass :: Object
     methodSelector: methodSel :: Symbol
     into: result :: List(Dictionary) -> List(Dictionary) =>
-    sites := self announceSitesIn: methodSource
+    sites := MethodSourceScan announceSitesIn: methodSource
     sites
       inject: result
       into: [:acc :site |
@@ -737,7 +737,7 @@ sealed typed Object subclass: SystemNavigation
     // `name` is a Symbol for both Class and Metaclass. The xref index is keyed
     // by the class-name atom, so the Symbol drives the index read directly.
     targetSymbol := aClass name
-    self indexedSiteRecordsFrom: (self xrefReferencesTo: targetSymbol) into: List new
+    self indexedSiteRecordsFrom: (XrefIndex referencesTo: targetSymbol) into: List new
 
   // ===== Field Reader/Writer Queries =====
 
@@ -878,8 +878,8 @@ sealed typed Object subclass: SystemNavigation
     readers: wantReaders :: Boolean
     into: result :: List(Dictionary) -> List(Dictionary) =>
     lines := wantReaders
-      ifTrue: [self fieldReadersIn: methodSource field: aSym]
-      ifFalse: [self fieldWritersIn: methodSource field: aSym]
+      ifTrue: [MethodSourceScan findFieldReadersIn: methodSource field: aSym]
+      ifFalse: [MethodSourceScan findFieldWritersIn: methodSource field: aSym]
     lines
       inject: result
       into: [:acc :line | acc add: #{#class => ownerClass, #selector => methodSel, #line => line}]
@@ -931,8 +931,8 @@ sealed typed Object subclass: SystemNavigation
     // ADR 0087 / BT-6297: FFI call sites are `erlang_ffi` send rows in the xref
     // index; the runtime matches the function name and arity. The rows are
     // regrouped below into the class / method walk order of the former scan.
-    rows := self
-      xrefFfiSitesModule: (parsed at: #module)
+    rows := XrefIndex
+      ffiSites: (parsed at: #module)
       function: (parsed at: #function)
       arity: (parsed at: #arity)
     rows isEmpty ifTrue: [^List new]
@@ -1171,55 +1171,6 @@ sealed typed Object subclass: SystemNavigation
         error: "SystemNavigation selectorsMatching: requires a non-empty pattern (empty would match every selector)"
     ]
     needle := aPattern lowercase
-    allSels := self indexedSelectorsFrom: self xrefDefinedSelectors into: List new
+    allSels := self indexedSelectorsFrom: XrefIndex definedSelectors into: List new
     matches := allSels select: [:sel | sel asString lowercase includesSubstring: needle]
     matches unique sort
-
-  // ===== Internal FFI seams (ADR 0101 Part 4) =====
-  //
-  // SystemNavigation orchestrates three backing modules
-  // (`beamtalk_interface` / `beamtalk_xref` / `beamtalk_class_registry`), so it cannot be a single `native:` class.
-  // Instead, every Erlang call the query logic makes is funnelled through one
-  // of the thin `internal` seams below. The public/helper methods above stay
-  // pure Beamtalk; each Erlang call site is a one-line seam, deduplicated by
-  // backing function. Errors
-  // are wrapped by default at the FFI boundary (ADR 0101 Part 2).
-
-  /// Implementor rows (`#{#owner, #class_side}`) for `aSelector`.
-  class internal xrefImplementorsOf: aSelector :: Symbol -> List(Dictionary) =>
-    (Erlang beamtalk_xref) implementorsOf: aSelector
-
-  /// Index rows (`#owner`, `#class_side`, `#method`, `#line`) of the call sites
-  /// that send `aSelector`, in index order.
-  class internal xrefSendersOf: aSelector :: Symbol -> List(Dictionary) =>
-    (Erlang beamtalk_xref) sendersOf: aSelector
-
-  /// Index rows of the sites that reference class `aSymbol`, in index order.
-  class internal xrefReferencesTo: aSymbol :: Symbol -> List(Dictionary) =>
-    (Erlang beamtalk_xref) referencesTo: aSymbol
-
-  /// FFI call-site rows of `aModule`:`aFunction` (`anArity` an Integer or `#any`)
-  /// from the xref index (ADR 0087, BT-6297).
-  class internal xrefFfiSitesModule: aModule :: String
-    function: aFunction :: String
-    arity: anArity :: Object -> List(Dictionary) =>
-    (Erlang beamtalk_xref) ffiSites: aModule function: aFunction arity: anArity
-
-  /// Defined-selector rows (`#{#owner, #class_side, #selector}`).
-  class internal xrefDefinedSelectors -> List(Dictionary) => (Erlang beamtalk_xref) definedSelectors
-
-  /// Every message send (with line + receiver tag) in `aSource`.
-  class internal allSendsIn: aSource :: String -> List(Tuple) =>
-    (Erlang beamtalk_interface) allSendsIn: aSource
-
-  /// Announcement emission sites (line + resolved class name) in `aSource`.
-  class internal announceSitesIn: aSource :: String -> List(Tuple) =>
-    (Erlang beamtalk_interface) announceSitesIn: aSource
-
-  /// Line numbers reading field `aSym` within `aSource`.
-  class internal fieldReadersIn: aSource :: String field: aSym :: Symbol -> List(Integer) =>
-    (Erlang beamtalk_interface) findFieldReadersIn: aSource field: aSym
-
-  /// Line numbers writing field `aSym` within `aSource`.
-  class internal fieldWritersIn: aSource :: String field: aSym :: Symbol -> List(Integer) =>
-    (Erlang beamtalk_interface) findFieldWritersIn: aSource field: aSym

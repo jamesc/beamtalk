@@ -1964,7 +1964,7 @@ parameters to the element type instead of `Dynamic`:
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 // allSendsIn/1 is specced [{atom(), pos_integer(), atom()}]:
-sends := (Erlang beamtalk_interface) allSendsIn: source
+sends := (Erlang beamtalk_method_source_scan) allSendsIn: source
 sends do: [:s |
   // s is Tuple(Symbol, Integer, Symbol) — no annotation needed
   selector := s at: 1   // inferred Symbol

@@ -107,8 +107,8 @@ sealed typed Object subclass: SelectorAudit
   class unimplementedSelectors -> List(Dictionary) =>
     // ADR 0087: the index is read once for the defined selectors and once for
     // every send. Rows whose owner was removed since are dropped here (D13).
-    definedRows := self liveRowsOf: SystemNavigation xrefDefinedSelectors
-    sendRows := self liveRowsOf: self xrefAllSends
+    definedRows := self liveRowsOf: XrefIndex definedSelectors
+    sendRows := self liveRowsOf: XrefIndex allSends
     // Defined set = indexed defines + protocol-required + the documented
     // runtime-provided selectors.
     indexedDefined := self definedSetFromIndex: definedRows into: Set new
@@ -364,7 +364,7 @@ sealed typed Object subclass: SelectorAudit
     classList := SystemNavigation allClasses
     // ADR 0087: the index hands back the distinct sent selectors (Erlang-FFI
     // sends and stale rows already dropped).
-    fullSentSet := self sentSetFromIndex: self xrefAllSentSelectors into: Set new
+    fullSentSet := self sentSetFromIndex: XrefIndex allSentSelectors into: Set new
     excluded := self runtimeCalledSelectors inject: Set new into: [:acc :sel | acc add: sel]
     SystemNavigation
       liveClassesIn: classList
@@ -540,14 +540,3 @@ sealed typed Object subclass: SelectorAudit
     src isNil
       ifTrue: [true]
       ifFalse: [(src includesSubstring: "@primitive") or: [src includesSubstring: "@intrinsic"]]
-
-  // ===== Internal FFI seams (ADR 0101 Part 4) =====
-  //
-  // Thin `internal` seams over the xref index (`beamtalk_xref`); see
-  // `SystemNavigation` for the rationale.
-
-  /// Every send site in the index (`beamtalk_xref:allSends/0`, ADR 0087).
-  class internal xrefAllSends -> List(Dictionary) => (Erlang beamtalk_xref) allSends
-
-  /// The distinct sent-selector set (`beamtalk_xref:allSentSelectors/0`, ADR 0087).
-  class internal xrefAllSentSelectors -> List(Symbol) => (Erlang beamtalk_xref) allSentSelectors

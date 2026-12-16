@@ -75,6 +75,7 @@ pub(super) fn is_generated_builtin_class(name: &str) -> bool {
             | "List"
             | "Logger"
             | "Metaclass"
+            | "MethodSourceScan"
             | "Node"
             | "NodeDown"
             | "NodeShapeSkew"
@@ -145,6 +146,7 @@ pub(super) fn is_generated_builtin_class(name: &str) -> bool {
             | "Uuid"
             | "Value"
             | "Workspace"
+            | "XrefIndex"
             | "ZlibStream"
     )
 }
@@ -2930,6 +2932,44 @@ fn class_info_Metaclass() -> ClassInfo {
 #[allow(clippy::too_many_lines)] // auto-generated: one literal per method
 #[inline(never)] // keep each class's literal temporaries in their own frame
 #[rustfmt::skip] // preserve compact generated layout
+fn class_info_MethodSourceScan() -> ClassInfo {
+    ClassInfo {
+            name: "MethodSourceScan".into(),
+            superclass: Some("Object".into()),
+            is_sealed: true,
+            is_abstract: false,
+            is_typed: true,
+            is_internal: false,
+            package: Some("stdlib".into()),
+            is_value: false,
+            is_native: true,
+            handle_scope: None,
+            surface_incomplete: false,
+            in_caller_new1: false,
+            is_module_less: false,
+            auto_ctors: None,
+            state: vec![],
+            state_types: HashMap::new(),
+            state_has_default: HashMap::new(),
+            state_kinds: HashMap::new(),
+            initialize_assigns: BTreeSet::new(),
+            has_dynamic_field_writer: false,
+            methods: vec![],
+            class_methods: vec![
+                MethodInfo { selector: "allSendsIn:".into(), arity: 1, defined_in: "MethodSourceScan".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Tuple")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["aSource".into()], unchecked_params: BTreeSet::new(), doc: Some("Every message send in `aSource`, as `{selector, line, receiverTag}` tuples.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "findFieldReadersIn:field:".into(), arity: 2, defined_in: "MethodSourceScan".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Integer")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSource".into(), "aName".into()], unchecked_params: BTreeSet::new(), doc: Some("Line numbers (1-based) reading field `aName` within `aSource`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "findFieldWritersIn:field:".into(), arity: 2, defined_in: "MethodSourceScan".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Integer")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSource".into(), "aName".into()], unchecked_params: BTreeSet::new(), doc: Some("Line numbers (1-based) writing field `aName` within `aSource`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "announceSitesIn:".into(), arity: 1, defined_in: "MethodSourceScan".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Tuple")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["aSource".into()], unchecked_params: BTreeSet::new(), doc: Some("Announcement emission sites in `aSource`, as `{line, className}` tuples.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+            ],
+            type_params: vec![],
+            superclass_type_args: vec![],
+    }
+}
+
+#[allow(non_snake_case)] // named after the stdlib class
+#[allow(clippy::too_many_lines)] // auto-generated: one literal per method
+#[inline(never)] // keep each class's literal temporaries in their own frame
+#[rustfmt::skip] // preserve compact generated layout
 fn class_info_Node() -> ClassInfo {
     ClassInfo {
             name: "Node".into(),
@@ -4162,8 +4202,6 @@ fn class_info_SelectorAudit() -> ClassInfo {
                 MethodInfo { selector: "recordUnused:scope:owner:isTestCase:sent:excluded:into:".into(), arity: 7, defined_in: "SelectorAudit".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("Behaviour")), Some(DeclaredType::simple("Object")), Some(DeclaredType::simple("Boolean")), Some(DeclaredType::generic("Set", vec![DeclaredType::simple("Symbol")])), Some(DeclaredType::generic("Set", vec![DeclaredType::simple("Symbol")])), Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")]))], param_names: vec!["methodSel".into(), "aScope".into(), "owner".into(), "isTestCase".into(), "sent".into(), "excluded".into(), "result".into()], unchecked_params: BTreeSet::new(), doc: Some("Add a single `#{#class => owner, #selector => methodSel}` record to\n`result` unless `methodSel` is excluded. Returns `result` unchanged when\nthe selector is excluded.\n\nInternal helper for `collectUnusedFor:owner:sent:excluded:into:`. Splitting\nthe per-selector decision out keeps the surrounding `inject:into:` body a\nsingle expression. A selector is excluded when it is sent somewhere, is a\nruntime-called override, is a TestCase test-runner method, or is a\nprimitive / intrinsic (see `unusedSelectors`).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "isTestRunnerSelector:".into(), arity: 1, defined_in: "SelectorAudit".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Boolean")), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSelector".into()], unchecked_params: BTreeSet::new(), doc: Some("Whether `aSelector` is invoked by the BUnit test runner rather than via a\nsource send: `setUp`, `tearDown`, or any selector whose name starts with\n`test`. Only meaningful for selectors in the TestCase hierarchy — the caller\ngates this behind `includesBehaviour: TestCase`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "isPrimitiveMethod:in:".into(), arity: 2, defined_in: "SelectorAudit".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Boolean")), param_types: vec![Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("Behaviour"))], param_names: vec!["methodSel".into(), "aScope".into()], unchecked_params: BTreeSet::new(), doc: Some("Whether the method `methodSel` on `aScope` is a primitive / intrinsic, and\ntherefore reachable in ways the source scan cannot see. Treated as such\nwhen the source is `nil` (no AST-visible body) or contains the\n`@primitive` / `@intrinsic` annotation text. Heuristic — see\n`unusedSelectors`.\n\nGuards the `>>` send with `respondsTo:` (a scope without `>>` support is\ntreated as primitive — its body cannot be inspected so it is conservatively\nexcluded rather than flagged).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "xrefAllSends".into(), arity: 0, defined_in: "SelectorAudit".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Every send site in the index (`beamtalk_xref:allSends/0`, ADR 0087).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "xrefAllSentSelectors".into(), arity: 0, defined_in: "SelectorAudit".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Symbol")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("The distinct sent-selector set (`beamtalk_xref:allSentSelectors/0`, ADR 0087).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
             superclass_type_args: vec![],
@@ -5237,15 +5275,6 @@ fn class_info_SystemNavigation() -> ClassInfo {
                 MethodInfo { selector: "methodsMatching:".into(), arity: 1, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Regex"))], param_names: vec!["aRegex".into()], unchecked_params: BTreeSet::new(), doc: Some("Return a collection of `{class, selector}` records for every method\nwhose source text matches `aRegex`.\n\nSource-text grep across the whole loaded class registry — answers\n\"show me every method whose body mentions X.\" Each result is a\nDictionary with two keys:\n- `#class` — the class that defines the method (the class object for\n  an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the matching method\n\nIterates the navigation scope (`allClasses`) and walks both\ninstance-side and class-side method dictionaries (BT-2195). Methods\nwhose source is missing (e.g. generated primitives, methods registered\nwithout source text) are skipped, not raised. One match per method\nsuffices — `methodsMatching:` does not enumerate every match position\nwithin a single method.\n\nThe argument must be a compiled `Regex` instance. Callers that have a\npattern string should compile it explicitly via `Regex from: ...\nunwrap`; passing a String raises a typed error. Matches Pharo's\n`SystemNavigation >> #allMethodsWithSourceString:` in spirit, but\nrequires an explicit regex object rather than guessing literal vs\nregex from the input.\n\nPerformance: O(N x source-length). Fine for on-demand IDE search; not\nfor hot live-highlight paths. A maintained index is a follow-up\noptimisation (see ADR 0033 / BT-2201).\n\n## Examples\n```beamtalk\npat := (Regex from: \"ifTrue:\") unwrap\nSystemNavigation methodsMatching: pat\n  // => #(#{#class => String, #selector => #min:}, ...)\n// The pattern is built from two halves so that this comment, which is part\n// of the method source being searched, does not match it:\nSystemNavigation methodsMatching:\n  (Regex from: \"xyzzy\" ++ \"NeverAppearsInAnyMethodBody\") unwrap\n  // => #()\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "collectMethodsMatching:in:into:".into(), arity: 3, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Regex")), Some(DeclaredType::simple("Behaviour")), Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")]))], param_names: vec!["aRegex".into(), "aScope".into(), "result".into()], unchecked_params: BTreeSet::new(), doc: Some("Append `{class, selector}` records for methods of `aScope` whose source\nmatches `aRegex` to `result`. Returns the (possibly extended) result.\n\nInternal helper for `methodsMatching:`. Iterates `aScope methods`,\nfetches each via `>>`, and tests `aRegex` against the source. Methods\nwith no source (nil) — or classes whose method lookup is unsupported\n(e.g. metaclass-shaped registry entries; see `sendersOf:`) — are\nskipped silently.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "selectorsMatching:".into(), arity: 1, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Symbol")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["aPattern".into()], unchecked_params: BTreeSet::new(), doc: Some("Return a sorted, deduplicated list of selectors whose name contains\n`aPattern` (case-insensitive substring match).\n\nPowers omni-bar / Cmd-T \"find any selector\" surfaces in an IDE. Collects\ninstance-side and class-side selectors, then filters by lowercase\nsubstring match.\n\nMatching uses `selectorString lowercase includesSubstring: aPattern\nlowercase`, mirroring Pharo's `SystemNavigation >>\n#allSelectorsContaining:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe class-body selectors are read from the runtime-maintained xref methods\ntable (`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload — one `methods` row per `{class, side,\nselector}` definition. This is a sub-millisecond ETS read in place of the\nformer `methods` / `class methods` probe over every class in the scope.\n\nA class's rows are purged when it is removed, and the runtime drops rows of\na stale generation. A class that crashed and awaits a restart still\ncontributes its selectors: the class still exists. The rows come from\n`beamtalk_xref:definedSelectors/0`.\n\nRaises an error if the argument is not a String, or if the pattern is\nempty (an empty pattern would match every selector and is almost\ncertainly a programming error).\n\nReturns `#()` when no selectors match.\n\n## Examples\n```beamtalk\nSystemNavigation selectorsMatching: \"append\"\n  // => #(#appendBinary:contents:, ...)\nSystemNavigation selectorsMatching: \"AppEnd\"\n  // => #(#appendBinary:contents:, ...)   (case-insensitive)\nSystemNavigation selectorsMatching: \"noSelectorContainsThisXyzzy\"\n  // => #()\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "xrefImplementorsOf:".into(), arity: 1, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSelector".into()], unchecked_params: BTreeSet::new(), doc: Some("Implementor rows (`#{#owner, #class_side}`) for `aSelector`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "xrefSendersOf:".into(), arity: 1, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSelector".into()], unchecked_params: BTreeSet::new(), doc: Some("Index rows (`#owner`, `#class_side`, `#method`, `#line`) of the call sites\nthat send `aSelector`, in index order.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "xrefReferencesTo:".into(), arity: 1, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSymbol".into()], unchecked_params: BTreeSet::new(), doc: Some("Index rows of the sites that reference class `aSymbol`, in index order.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "xrefFfiSitesModule:function:arity:".into(), arity: 3, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Object"))], param_names: vec!["aModule".into(), "aFunction".into(), "anArity".into()], unchecked_params: BTreeSet::new(), doc: Some("FFI call-site rows of `aModule`:`aFunction` (`anArity` an Integer or `#any`)\nfrom the xref index (ADR 0087, BT-6297).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "xrefDefinedSelectors".into(), arity: 0, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Defined-selector rows (`#{#owner, #class_side, #selector}`).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "allSendsIn:".into(), arity: 1, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Tuple")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["aSource".into()], unchecked_params: BTreeSet::new(), doc: Some("Every message send (with line + receiver tag) in `aSource`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "announceSitesIn:".into(), arity: 1, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Tuple")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["aSource".into()], unchecked_params: BTreeSet::new(), doc: Some("Announcement emission sites (line + resolved class name) in `aSource`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "fieldReadersIn:field:".into(), arity: 2, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Integer")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSource".into(), "aSym".into()], unchecked_params: BTreeSet::new(), doc: Some("Line numbers reading field `aSym` within `aSource`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "fieldWritersIn:field:".into(), arity: 2, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Integer")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSource".into(), "aSym".into()], unchecked_params: BTreeSet::new(), doc: Some("Line numbers writing field `aSym` within `aSource`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
             superclass_type_args: vec![],
@@ -6128,6 +6157,47 @@ fn class_info_Workspace() -> ClassInfo {
 #[allow(clippy::too_many_lines)] // auto-generated: one literal per method
 #[inline(never)] // keep each class's literal temporaries in their own frame
 #[rustfmt::skip] // preserve compact generated layout
+fn class_info_XrefIndex() -> ClassInfo {
+    ClassInfo {
+            name: "XrefIndex".into(),
+            superclass: Some("Object".into()),
+            is_sealed: true,
+            is_abstract: false,
+            is_typed: true,
+            is_internal: false,
+            package: Some("stdlib".into()),
+            is_value: false,
+            is_native: true,
+            handle_scope: None,
+            surface_incomplete: false,
+            in_caller_new1: false,
+            is_module_less: false,
+            auto_ctors: None,
+            state: vec![],
+            state_types: HashMap::new(),
+            state_has_default: HashMap::new(),
+            state_kinds: HashMap::new(),
+            initialize_assigns: BTreeSet::new(),
+            has_dynamic_field_writer: false,
+            methods: vec![],
+            class_methods: vec![
+                MethodInfo { selector: "implementorsOf:".into(), arity: 1, defined_in: "XrefIndex".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSelector".into()], unchecked_params: BTreeSet::new(), doc: Some("Implementor rows (`#{#owner, #class_side}`) for `aSelector`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "sendersOf:".into(), arity: 1, defined_in: "XrefIndex".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSelector".into()], unchecked_params: BTreeSet::new(), doc: Some("Index rows (`#owner`, `#class_side`, `#method`, `#line`) of the call sites\nthat send `aSelector`, in index order.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "referencesTo:".into(), arity: 1, defined_in: "XrefIndex".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSymbol".into()], unchecked_params: BTreeSet::new(), doc: Some("Index rows of the sites that reference class `aSymbol`, in index order.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "ffiSites:function:arity:".into(), arity: 3, defined_in: "XrefIndex".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Object"))], param_names: vec!["aModule".into(), "aFunction".into(), "anArity".into()], unchecked_params: BTreeSet::new(), doc: Some("FFI call-site rows of `aModule`:`aFunction` (`anArity` an Integer or `#any`).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "definedSelectors".into(), arity: 0, defined_in: "XrefIndex".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Defined-selector rows (`#{#owner, #class_side, #selector}`).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "allSends".into(), arity: 0, defined_in: "XrefIndex".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Every send site in the index.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "allSentSelectors".into(), arity: 0, defined_in: "XrefIndex".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Symbol")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("The distinct set of sent selectors.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+            ],
+            type_params: vec![],
+            superclass_type_args: vec![],
+    }
+}
+
+#[allow(non_snake_case)] // named after the stdlib class
+#[allow(clippy::too_many_lines)] // auto-generated: one literal per method
+#[inline(never)] // keep each class's literal temporaries in their own frame
+#[rustfmt::skip] // preserve compact generated layout
 fn class_info_ZlibStream() -> ClassInfo {
     ClassInfo {
             name: "ZlibStream".into(),
@@ -6220,6 +6290,7 @@ pub(super) fn generated_builtin_classes() -> HashMap<EcoString, ClassInfo> {
     classes.insert("List".into(), class_info_List());
     classes.insert("Logger".into(), class_info_Logger());
     classes.insert("Metaclass".into(), class_info_Metaclass());
+    classes.insert("MethodSourceScan".into(), class_info_MethodSourceScan());
     classes.insert("Node".into(), class_info_Node());
     classes.insert("NodeDown".into(), class_info_NodeDown());
     classes.insert("NodeShapeSkew".into(), class_info_NodeShapeSkew());
@@ -6290,6 +6361,7 @@ pub(super) fn generated_builtin_classes() -> HashMap<EcoString, ClassInfo> {
     classes.insert("Uuid".into(), class_info_Uuid());
     classes.insert("Value".into(), class_info_Value());
     classes.insert("Workspace".into(), class_info_Workspace());
+    classes.insert("XrefIndex".into(), class_info_XrefIndex());
     classes.insert("ZlibStream".into(), class_info_ZlibStream());
     classes
 }

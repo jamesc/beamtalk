@@ -7,43 +7,17 @@
 
 -moduledoc ""
 "\n"
-"EUnit tests for beamtalk_interface: erlangHelp paths and source-analysis\n"
-"degradation paths.\n"
+"EUnit tests for beamtalk_interface: erlangHelp paths and the help rendering\n"
+"helpers. The source-analysis tests moved to beamtalk_method_source_scan_tests\n"
+"(BT-6300).\n"
 "\n"
 "Tests cover:\n"
 "- erlangHelp/1,2 and dispatch('erlangHelp:', ...) — happy path and error paths\n"
-"- findSendersIn/2 — type guard and compiler-unavailable degradation\n"
-"- allSendsIn/1   — type guard and compiler-unavailable degradation\n"
-"- findReferencesToIn/2 — type guard and compiler-unavailable degradation\n"
-"- findFieldReadersIn/2 / findFieldWritersIn/2 — type guard and degradation\n"
-"- log_compiler_diagnostics/2 — port-unavailable (ERROR) and parse-warn (WARNING) paths\n"
 "".
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
-
-with_compiler_stopped(Fun) ->
-    WasStarted = lists:keymember(beamtalk_compiler, 1, application:which_applications()),
-    stop_compiler_if_started(WasStarted),
-    try
-        Fun()
-    after
-        start_compiler_if_was_started(WasStarted)
-    end.
-
-stop_compiler_if_started(true) ->
-    case application:stop(beamtalk_compiler) of
-        ok -> ok;
-        {error, {not_started, beamtalk_compiler}} -> ok
-    end;
-stop_compiler_if_started(false) ->
-    ok.
-
-start_compiler_if_was_started(true) ->
-    beamtalk_test_boot:compiler();
-start_compiler_if_was_started(false) ->
-    ok.
 
 %%====================================================================
 %% erlangHelp: dispatch — happy path
@@ -150,143 +124,6 @@ erlang_help_2_integer_selector_raises_type_error_test() ->
 
 erlang_help_2_unknown_function_raises_not_found_test() ->
     ?assertBtError(not_found, beamtalk_interface:erlangHelp(<<"lists">>, no_such_function_xyz)).
-
-%%====================================================================
-%% findSendersIn/2 — compiler-unavailable degradation
-%%
-%% When beamtalk_compiler_server is not running (as in unit-test context),
-%% beamtalk_compiler_server catches the noproc exit and returns
-%% {error, [#{message => <<"Compiler server is not available">>}]}.
-%% beamtalk_interface:findSendersIn/2 must then log and return [].
-%%====================================================================
-
-find_senders_in_binary_source_atom_selector_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:findSendersIn(<<"x printNl">>, send),
-        ?assertEqual([], Result)
-    end).
-
-find_senders_in_binary_source_binary_selector_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:findSendersIn(<<"x printNl">>, <<"send">>),
-        ?assertEqual([], Result)
-    end).
-
-find_senders_in_non_binary_source_raises_type_error_test() ->
-    ?assertBtError(type_error, 'Beamtalk', beamtalk_interface:findSendersIn(42, <<"sel">>)).
-
-find_senders_in_integer_selector_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_interface:findSendersIn(<<"source">>, 42)).
-
-%%====================================================================
-%% allSendsIn/1 — compiler-unavailable degradation
-%%====================================================================
-
-all_sends_in_binary_source_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:allSendsIn(<<"x printNl">>),
-        ?assertEqual([], Result)
-    end).
-
-all_sends_in_non_binary_raises_type_error_test() ->
-    ?assertBtError(type_error, 'Beamtalk', beamtalk_interface:allSendsIn(42)).
-
-%%====================================================================
-%% findReferencesToIn/2 — compiler-unavailable degradation
-%%====================================================================
-
-find_references_to_in_atom_class_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:findReferencesToIn(<<"x := MyClass new">>, 'MyClass'),
-        ?assertEqual([], Result)
-    end).
-
-find_references_to_in_binary_class_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:findReferencesToIn(<<"x := MyClass new">>, <<"MyClass">>),
-        ?assertEqual([], Result)
-    end).
-
-find_references_to_in_non_binary_source_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_interface:findReferencesToIn(42, <<"MyClass">>)).
-
-%%====================================================================
-%% findFieldReadersIn/2 — compiler-unavailable degradation
-%%====================================================================
-
-find_field_readers_in_atom_field_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:findFieldReadersIn(<<"^ self.value">>, value),
-        ?assertEqual([], Result)
-    end).
-
-find_field_readers_in_binary_field_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:findFieldReadersIn(<<"^ self.value">>, <<"value">>),
-        ?assertEqual([], Result)
-    end).
-
-find_field_readers_in_non_binary_source_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_interface:findFieldReadersIn(42, <<"field">>)).
-
-%%====================================================================
-%% findFieldWritersIn/2 — compiler-unavailable degradation
-%%====================================================================
-
-find_field_writers_in_atom_field_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:findFieldWritersIn(<<"self.value := 42">>, value),
-        ?assertEqual([], Result)
-    end).
-
-find_field_writers_in_binary_field_degrades_to_empty_test() ->
-    with_compiler_stopped(fun() ->
-        Result = beamtalk_interface:findFieldWritersIn(<<"self.value := 42">>, <<"value">>),
-        ?assertEqual([], Result)
-    end).
-
-find_field_writers_in_non_binary_source_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_interface:findFieldWritersIn(42, <<"field">>)).
-
-%%====================================================================
-%% log_compiler_diagnostics/2 — TEST export
-%%
-%% Verifies the function returns ok without crashing on all diagnostic shapes.
-%% The actual log level (ERROR vs WARNING) is not asserted — we verify
-%% classification by confirming the call completes without exception.
-%%====================================================================
-
-log_compiler_diagnostics_port_unavailable_returns_ok_test() ->
-    Diag = #{message => <<"Compiler server is not available">>},
-    Result = beamtalk_interface:log_compiler_diagnostics([Diag], 'test:'),
-    ?assertEqual(ok, Result).
-
-log_compiler_diagnostics_timed_out_returns_ok_test() ->
-    Diag = #{message => <<"Compiler server timed out">>},
-    Result = beamtalk_interface:log_compiler_diagnostics([Diag], 'test:'),
-    ?assertEqual(ok, Result).
-
-log_compiler_diagnostics_parse_warning_returns_ok_test() ->
-    Diag = #{message => <<"parse error on line 3">>},
-    Result = beamtalk_interface:log_compiler_diagnostics([Diag], 'test:'),
-    ?assertEqual(ok, Result).
-
-log_compiler_diagnostics_empty_list_returns_ok_test() ->
-    Result = beamtalk_interface:log_compiler_diagnostics([], 'test:'),
-    ?assertEqual(ok, Result).
-
-log_compiler_diagnostics_multiple_diagnostics_returns_ok_test() ->
-    Diags = [
-        #{message => <<"parse error">>},
-        #{message => <<"undefined variable x">>}
-    ],
-    Result = beamtalk_interface:log_compiler_diagnostics(Diags, 'test:'),
-    ?assertEqual(ok, Result).
-
-log_compiler_diagnostics_non_binary_message_returns_ok_test() ->
-    Diag = #{message => some_atom},
-    Result = beamtalk_interface:log_compiler_diagnostics([Diag], 'test:'),
-    ?assertEqual(ok, Result).
 
 %%====================================================================
 %% instance_selectors/1, validated_own_categories/2, method_sig_line/2 —

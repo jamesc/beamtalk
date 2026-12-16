@@ -693,10 +693,10 @@ SystemNavigation methodsMatching: (Regex from: absent) unwrap
 // => #ok
 
 // BT-2195: Class-side method bodies participate. `SystemNavigation class
-// >> #allClasses` body contains the literal `beamtalk_interface`, so a regex
+// >> #implementorsOf:` body contains the literal `XrefIndex`, so a regex
 // over that literal must include a record whose `#class` is `SystemNavigation
 // class`.
-interfaceMatches := SystemNavigation methodsMatching: (Regex from: "beamtalk_interface") unwrap
+interfaceMatches := SystemNavigation methodsMatching: (Regex from: "XrefIndex") unwrap
 // => _
 
 (interfaceMatches collect: [:r | r at: #class]) includes: SystemNavigation class
