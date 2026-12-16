@@ -27,7 +27,7 @@ TestCase subclass: SystemNavigationMessagesSentByTest
   // --- composition primitives must be in place ---
   //
   // The implementation reads `aMethod source` and asks the compiler for every
-  // send via `(Erlang beamtalk_interface) allSendsIn:`. Both primitives have
+  // send via `MethodSourceScan allSendsIn:`. Both primitives have
   // to be present.
   testCompositionPrimitivesPresent =>
     self assert: (Behaviour includesSelector: #'>>')

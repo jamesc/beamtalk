@@ -72,6 +72,7 @@
     'List',
     'Logger',
     'Metaclass',
+    'MethodSourceScan',
     'Node',
     'NodeDown',
     'NodeShapeSkew',
@@ -142,6 +143,7 @@
     'Uuid',
     'Value',
     'Workspace',
+    'XrefIndex',
     'ZlibStream'
 ]).
 

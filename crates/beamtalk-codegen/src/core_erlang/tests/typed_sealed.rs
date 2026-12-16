@@ -1324,6 +1324,7 @@ const KNOWN_TAGGED_BUILTINS: &[&str] = &[
     "Json",
     "JsonMapping",
     "Logger",
+    "MethodSourceScan",
     "Node",
     "NodeDown",
     "NodeShapeSkew",
@@ -1373,6 +1374,7 @@ const KNOWN_TAGGED_BUILTINS: &[&str] = &[
     "Transcript",
     "Uuid",
     "Workspace",
+    "XrefIndex",
 ];
 
 #[test]
