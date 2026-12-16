@@ -784,22 +784,36 @@ fn test_alias_source_texts_sorted_by_name_sorts_by_alias_name_not_raw_text() {
     assert_eq!(sorted_texts[1], "internal type Zebra = Integer");
 }
 
-/// A line that holds an `(Erlang …)` code expression: `(Erlang ` with no `/`
-/// before it, so a `///` doc comment or a `//` line comment never matches (the
-/// code-only form of `grep -E '^[^/]*\(Erlang '`).
+/// A line whose code holds an Erlang FFI expression, in either form: the
+/// parenthesised `(Erlang mod) fn:` or the bare chain `Erlang mod fn:`. Anything
+/// from the first `//` on is a comment (`///` doc comments included) and is
+/// ignored. The token must start a word (`Erlang` after a letter is a longer
+/// name) and be followed by a space and a lowercase module name.
 fn has_erlang_code_expression(line: &str) -> bool {
-    line.find("(Erlang ")
-        .is_some_and(|at| !line[..at].contains('/'))
+    let code = line.find("//").map_or(line, |at| &line[..at]);
+    code.match_indices("Erlang ").any(|(at, token)| {
+        let before = code[..at].chars().next_back();
+        let after = code[at + token.len()..].chars().next();
+        !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            && after.is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+    })
 }
 
 #[test]
 fn test_erlang_code_expression_pattern_skips_comments() {
-    // Code: the shapes the seams used.
+    // Code: the parenthesised shapes the seams used.
     assert!(has_erlang_code_expression(
         "    (Erlang beamtalk_xref) sendersOf: aSelector"
     ));
     assert!(has_erlang_code_expression(
         "  class internal x -> List(Dictionary) => (Erlang beamtalk_xref) allSends"
+    ));
+    // Code: the bare chain, which the stdlib also uses elsewhere.
+    assert!(has_erlang_code_expression(
+        "    value := Erlang erlang get: key"
+    ));
+    assert!(has_erlang_code_expression(
+        "    rows := Erlang beamtalk_xref allSends"
     ));
     // Doc and line comments that mention the syntax are not code.
     assert!(!has_erlang_code_expression(
@@ -809,11 +823,13 @@ fn test_erlang_code_expression_pattern_skips_comments() {
         "    // `Erlang foo` chain, or `(Erlang foo) bar:`"
     ));
     assert!(!has_erlang_code_expression("  /// Erlang FFI receivers"));
+    // Code that merely carries the word: a longer name, or prose in a string.
+    assert!(!has_erlang_code_expression("    x := MyErlang foo"));
+    assert!(!has_erlang_code_expression(
+        "    self error: \"Erlang FFI is not allowed\""
+    ));
 }
 
-/// ADR 0101 Part 4, step 4 of the `SystemNavigation` design (BT-6300): every
-/// backing-module call goes through `XrefIndex` or `MethodSourceScan`, so
-/// `SystemNavigation` and `SelectorAudit` hold no `(Erlang …)` code expression.
 #[test]
 fn test_system_navigation_and_selector_audit_have_no_erlang_code_expression() {
     let root = project_root();
