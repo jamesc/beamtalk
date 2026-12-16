@@ -5,6 +5,8 @@ Implemented (2026-07-01)
 
 > **Superseded in part by [ADR 0152](0152-remove-cross-file-extension-methods.md) (2026-11-24), the extension-registry layer.** Where this ADR lists the open-world extension registry as part of the `@primitive` guarded-dispatch layer, or says `native:` calls silently bypass cross-package extensions, that layer is removed along with cross-file extension methods. Type guards and error wrapping are unchanged.
 
+> **Amended 2026-12-16 ([BT-6269](../development/system-navigation-native-wrappers.md), BT-6301): Part 4's `internal` seams on `SystemNavigation` are superseded.** `SystemNavigation` and `SelectorAudit` are now Beamtalk code over two `internal sealed typed Object subclass: … native:` wrappers, one per backing module, plus public `Beamtalk` reflection (`classNamed:`, `allClasses`, `Behaviour liveName`). `XrefIndex` wraps `beamtalk_xref` and `MethodSourceScan` wraps the new `beamtalk_method_source_scan`; neither file holds an `(Erlang …)` expression, and a test (`build_stdlib` tests, `metadata.rs`) keeps it so. The 19 seams and the "facade module" rejection below are the history; the rejection still stands, because each wrapper binds one module and the composition stays in Beamtalk. The `internal` modifier on the two wrappers is not enforced across packages yet, because the stdlib metadata generator does not pass the class-level modifier through; BT-6365 fixes that. See the [design and step list](../development/system-navigation-native-wrappers.md).
+
 ## Implementation Tracking
 
 **Epic:** BT-2719
@@ -178,6 +180,8 @@ Resulting `@primitive`-side split (362), **revised after review**:
 (The earlier draft moved 41 to `native:`; review showed 36 of those — the reflection facades — must stay `@primitive`. Only `ReactiveSubprocess` migrates.)
 
 ### Part 4 — `internal` seams dissolve the embedded-FFI category
+
+*Superseded 2026-12-16 (BT-6269, BT-6301): `SystemNavigation` no longer carries `internal` seams. It calls the `XrefIndex` and `MethodSourceScan` `native:` wrappers and public `Beamtalk` reflection. The text below is the original decision.*
 
 The 45 embedded-FFI methods are already safe under Part 2 (wrapped in place). As an **optional clarity refactor**, extract each buried `(Erlang …)` call into a thin `internal` helper (the `internal` modifier already exists — `docs/beamtalk-language-features.md:3798`, package-scoped, compile-time only, still reflection-visible). The public method becomes pure Beamtalk:
 
