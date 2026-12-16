@@ -131,8 +131,8 @@ typed Value subclass: RetryPolicy
   /// `intervalForAttempt:` stays a non-negative Integer for every
   /// `backoffCoefficient`.
   internal growInterval: current :: Integer
-    remaining: remaining :: Integer
-    cap: cap :: Integer -> Integer =>
+      remaining: remaining :: Integer
+      cap: cap :: Integer -> Integer =>
     (remaining <= 0 or: [current >= cap])
       ifTrue: [current > cap ifTrue: [cap] ifFalse: [current]]
       ifFalse: [

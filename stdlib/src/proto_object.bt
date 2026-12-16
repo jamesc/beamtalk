@@ -108,6 +108,6 @@ abstract nil subclass: ProtoObject
   /// actor perform: #query withArguments: #(sql) timeout: 30000
   /// ```
   perform: selector :: Symbol
-    withArguments: args :: List
-    timeout: timeoutMs :: Timeout -> Dynamic =>
+      withArguments: args :: List
+      timeout: timeoutMs :: Timeout -> Dynamic =>
     @intrinsic "perform:withArguments:timeout:"

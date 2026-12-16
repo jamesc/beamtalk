@@ -123,9 +123,9 @@ Object subclass: Exception
   ///   hint: "already at the start of the sequence"
   /// ```
   class sealed signalKind: kind :: ExceptionKind
-    class: cls :: Symbol
-    selector: sel :: Symbol
-    hint: hint :: String -> Never =>
+      class: cls :: Symbol
+      selector: sel :: Symbol
+      hint: hint :: String -> Never =>
     @primitive "classSignalKind:class:selector:hint:"
 
   // === Accessing ===

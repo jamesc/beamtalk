@@ -4,7 +4,7 @@
 //! A protocol method signature wraps like a method header (BT-6372).
 //!
 //! One that fits stays on one line; one over the limit puts each keyword part
-//! on its own line, indented one level, with the return type after the last
+//! on its own line, indented two levels (BT-6374), with the return type after the last
 //! part.
 
 use super::super::round_trip::ast_fingerprint;
@@ -16,7 +16,7 @@ fn formatted(source: &str) -> String {
 
 const WIDE: &str = "Protocol define: Wide\n  short -> Integer\n  /// Send part of a file.\n  class sendfile: socket :: Object filename: filename :: String offset: offset :: Integer length: length :: Integer -> Result(Integer, Object)\n";
 
-const WRAPPED: &str = "Protocol define: Wide\n  short -> Integer\n  /// Send part of a file.\n  class sendfile: socket :: Object\n    filename: filename :: String\n    offset: offset :: Integer\n    length: length :: Integer -> Result(Integer, Object)\n";
+const WRAPPED: &str = "Protocol define: Wide\n  short -> Integer\n  /// Send part of a file.\n  class sendfile: socket :: Object\n      filename: filename :: String\n      offset: offset :: Integer\n      length: length :: Integer -> Result(Integer, Object)\n";
 
 #[test]
 fn a_signature_over_the_limit_wraps_one_keyword_part_per_line() {
@@ -41,7 +41,7 @@ fn a_signature_exactly_at_the_limit_does_not_wrap() {
     assert_eq!(formatted(&source), source);
     let over = format!("Protocol define: Edge\n{head}T{ty}{tail}\n");
     assert!(
-        formatted(&over).contains("\n    g: b :: T"),
+        formatted(&over).contains("\n      g: b :: T"),
         "one column over wraps: {}",
         formatted(&over)
     );

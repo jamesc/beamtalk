@@ -64,8 +64,8 @@ sealed typed Object subclass: Telemetry native: beamtalk_telemetry
   /// // => nil
   /// ```
   class execute: eventName :: List(Symbol)
-    measurements: measurements :: Dictionary
-    metadata: metadata :: Dictionary -> Nil =>
+      measurements: measurements :: Dictionary
+      metadata: metadata :: Dictionary -> Nil =>
     self delegate
 
   /// Run `aBlock` inside a span and answer its value.
@@ -91,8 +91,8 @@ sealed typed Object subclass: Telemetry native: beamtalk_telemetry
   /// // => 7
   /// ```
   class span: eventPrefix :: List(Symbol)
-    metadata: metadata :: Dictionary
-    do: aBlock :: Block(T) -> T =>
+      metadata: metadata :: Dictionary
+      do: aBlock :: Block(T) -> T =>
     self delegate
 
   /// Attach a Beamtalk handler block to one event.
@@ -123,8 +123,8 @@ sealed typed Object subclass: Telemetry native: beamtalk_telemetry
   /// // => nil
   /// ```
   class attach: handlerId :: Symbol | String
-    to: eventName :: List(Symbol)
-    do: handler :: Block(List(Symbol), Dictionary, Dictionary, Object) -> Result(Nil, Error) =>
+      to: eventName :: List(Symbol)
+      do: handler :: Block(List(Symbol), Dictionary, Dictionary, Object) -> Result(Nil, Error) =>
     self delegate
 
   /// Attach one handler block to several events (`telemetry:attach_many/4`).
@@ -140,16 +140,16 @@ sealed typed Object subclass: Telemetry native: beamtalk_telemetry
   /// // => nil
   /// ```
   class attach: handlerId :: Symbol | String
-    toAll: eventNames :: List(List(Symbol))
-    do: handler :: Block(List(Symbol), Dictionary, Dictionary, Object) -> Result(Nil, Error) =>
+      toAll: eventNames :: List(List(Symbol))
+      do: handler :: Block(List(Symbol), Dictionary, Dictionary, Object) -> Result(Nil, Error) =>
     self attachMany: handlerId to: eventNames do: handler
 
   /// The `self delegate` target of `attach:toAll:do:`, which cannot delegate
   /// itself: its first keyword, `attach`, is already `attach:to:do:`'s
   /// backing function (`beamtalk_telemetry:attach/3`). Use `attach:toAll:do:`.
   class internal attachMany: handlerId :: Symbol | String
-    to: eventNames :: List(List(Symbol))
-    do: handler :: Block(List(Symbol), Dictionary, Dictionary, Object) -> Result(Nil, Error) =>
+      to: eventNames :: List(List(Symbol))
+      do: handler :: Block(List(Symbol), Dictionary, Dictionary, Object) -> Result(Nil, Error) =>
     self delegate
 
   /// Answer whether any handler is attached to an event under `eventPrefix`.

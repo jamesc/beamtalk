@@ -644,7 +644,10 @@ fn unparse_protocol_method_signature(
         .map_or_else(nil, |ret| docvec![" -> ", unparse_type_annotation(ret)]);
     docs.push(group(docvec![
         prefix_doc,
-        nest(2, docvec![selector_and_params, return_type])
+        nest(
+            METHOD_HEADER_CONTINUATION_INDENT,
+            docvec![selector_and_params, return_type]
+        )
     ]));
 
     concat(docs)
@@ -818,6 +821,11 @@ pub(super) fn unparse_method_definition_inner(
     concat(docs)
 }
 
+/// Indent of a wrapped method header's or protocol signature's later keyword
+/// parts, relative to the header's first line (BT-6374): one level deeper
+/// than the body, so the header and the body read as separate.
+const METHOD_HEADER_CONTINUATION_INDENT: isize = 4;
+
 /// Builds the method signature (selector + parameters + return type + arrow).
 ///
 /// Delegates the selector/parameters/return-type portion to
@@ -841,7 +849,7 @@ fn unparse_method_signature(method: &MethodDefinition) -> Document<'static> {
     // not fit puts each part on its own line, `=>` ending the last. The
     // enclosing group (see `unparse_method_definition_inner`) decides.
     let signature = nest(
-        2,
+        METHOD_HEADER_CONTINUATION_INDENT,
         unparse_method_signature_doc_with(method, &break_("", " ")),
     );
 

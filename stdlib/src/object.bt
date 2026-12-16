@@ -195,10 +195,10 @@ ProtoObject subclass: Object
   /// method's selector. The collection factories (`withAll:`) declare `List(E)`,
   /// narrower than the contract, and do the same for `Collection`.
   internal rejectArgument: arg
-    selector: selector :: Symbol
-    position: position :: Integer
-    parameter: parameter :: Symbol
-    expected: expected :: Symbol -> Never =>
+      selector: selector :: Symbol
+      position: position :: Integer
+      parameter: parameter :: Symbol
+      expected: expected :: Symbol -> Never =>
     (Erlang beamtalk_error)
       raise_arg_type: ((Erlang beamtalk_primitive) class_of: self)
       selector: selector
