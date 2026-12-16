@@ -684,7 +684,6 @@ mod tests {
         registry.register_test_protocol(crate::semantic_analysis::ProtocolInfo {
             name: "Printable".into(),
             type_params: vec![],
-            type_param_bounds: vec![],
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -1425,7 +1424,6 @@ mod tests {
         );
         class_def.type_params.push(TypeParamDecl {
             name: ident("T"),
-            bound: None,
             span: test_span(),
         });
         class_def.methods.push(make_method(class_ref("T")));
@@ -1455,7 +1453,6 @@ mod tests {
         );
         class_def.type_params.push(TypeParamDecl {
             name: ident("T"),
-            bound: None,
             span: test_span(),
         });
         module.classes.push(class_def);

@@ -317,7 +317,7 @@ fn type_args_for_non_generic_class_warns() {
     let module = make_module_with_classes(vec![], vec![class]);
     let hierarchy = ClassHierarchy::build(&module).0;
     let mut checker = TypeChecker::new();
-    checker.check_type_param_bounds_in_module(&module, &hierarchy, &ProtocolRegistry::new());
+    checker.check_type_arguments_in_module(&module, &hierarchy, &ProtocolRegistry::new());
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
@@ -344,7 +344,6 @@ fn type_args_for_generic_class_no_false_positive() {
     hierarchy.add_from_beam_meta(vec![
         ClassInfo {
             type_params: vec!["K".into(), "V".into()],
-            type_param_bounds: vec![None, None],
             ..ClassInfo::test("GenericDict", Some("Object"))
         },
         ClassInfo {
@@ -368,7 +367,7 @@ fn type_args_for_generic_class_no_false_positive() {
     let module = make_module_with_classes(vec![], vec![class]);
 
     let mut checker = TypeChecker::new();
-    checker.check_type_param_bounds_in_module(&module, &hierarchy, &ProtocolRegistry::new());
+    checker.check_type_arguments_in_module(&module, &hierarchy, &ProtocolRegistry::new());
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
@@ -399,7 +398,7 @@ fn type_args_for_non_generic_class_in_method_param_warns() {
     let module = make_module_with_classes(vec![], vec![class]);
     let hierarchy = ClassHierarchy::build(&module).0;
     let mut checker = TypeChecker::new();
-    checker.check_type_param_bounds_in_module(&module, &hierarchy, &ProtocolRegistry::new());
+    checker.check_type_arguments_in_module(&module, &hierarchy, &ProtocolRegistry::new());
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
@@ -432,7 +431,7 @@ fn type_args_for_non_generic_class_in_return_type_warns() {
     let module = make_module_with_classes(vec![], vec![class]);
     let hierarchy = ClassHierarchy::build(&module).0;
     let mut checker = TypeChecker::new();
-    checker.check_type_param_bounds_in_module(&module, &hierarchy, &ProtocolRegistry::new());
+    checker.check_type_arguments_in_module(&module, &hierarchy, &ProtocolRegistry::new());
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
@@ -470,7 +469,7 @@ fn type_args_for_block_no_false_positive() {
     let module = make_module_with_classes(vec![], vec![class]);
     let hierarchy = ClassHierarchy::build(&module).0;
     let mut checker = TypeChecker::new();
-    checker.check_type_param_bounds_in_module(&module, &hierarchy, &ProtocolRegistry::new());
+    checker.check_type_arguments_in_module(&module, &hierarchy, &ProtocolRegistry::new());
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()

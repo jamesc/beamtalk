@@ -294,7 +294,6 @@ impl ClassHierarchy {
                     methods: vec![],
                     class_methods,
                     type_params: vec![],
-                    type_param_bounds: vec![],
                     superclass_type_args: vec![],
                 },
             );
@@ -659,7 +658,6 @@ impl ClassHierarchy {
                         methods: Vec::new(),
                         class_methods: Vec::new(),
                         type_params: Vec::new(),
-                        type_param_bounds: Vec::new(),
                         superclass_type_args: Vec::new(),
                     },
                 );

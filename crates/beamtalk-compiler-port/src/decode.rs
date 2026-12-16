@@ -469,7 +469,6 @@ pub(crate) fn parse_class_info_from_meta_term(
         methods,
         class_methods,
         type_params: Vec::new(),
-        type_param_bounds: Vec::new(),
         superclass_type_args: Vec::new(),
     })
 }
@@ -548,17 +547,12 @@ pub(crate) fn parse_protocol_info_from_meta_term(
     let type_params = map_get(m, "type_params")
         .map(term_to_atom_list)
         .unwrap_or_default();
-    // No wire representation for bounds on this channel (the scope here is
-    // suppressing false positives via name/selector recognition, not full
-    // generic-bounds re-derivation) — unbounded for every type param.
-    let type_param_bounds = vec![None; type_params.len()];
     let methods = parse_protocol_method_requirements(map_get(m, "required_methods"));
     let class_methods = parse_protocol_method_requirements(map_get(m, "required_class_methods"));
 
     Some(ProtocolInfo {
         name: ecow::EcoString::from(protocol_name),
         type_params,
-        type_param_bounds,
         methods,
         class_methods,
         // No wire representation for provided selectors on this channel yet
