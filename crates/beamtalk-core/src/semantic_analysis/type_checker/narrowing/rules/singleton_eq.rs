@@ -36,18 +36,10 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
     };
     let eq = detect_binary(lhs.as_ref(), op, arguments)?;
     Some(NarrowingInfo {
-        variable: eq.variable,
+        singleton_eq: Some(eq.info),
         // Provisional — `refine_singleton_narrowing` overwrites both branch
         // types once the variable's current union type is known.
-        true_type: InferredType::Dynamic(DynamicReason::Unknown),
-        false_type: None,
-        is_nil_check: false,
-        nil_test_negated: false,
-        is_result_ok_check: false,
-        is_result_error_check: false,
-        responded_selector: None,
-        singleton_eq: Some(eq.info),
-        class_test: None,
+        ..NarrowingInfo::new(eq.variable, InferredType::Dynamic(DynamicReason::Unknown))
     })
 }
 

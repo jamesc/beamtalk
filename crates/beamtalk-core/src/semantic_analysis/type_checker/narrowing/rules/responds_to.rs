@@ -35,17 +35,9 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
         return None;
     };
     Some(NarrowingInfo {
-        variable: var_name,
+        responded_selector: Some(sel_name.clone()),
         // Narrow to Dynamic — we know the object responds to the selector,
         // but not its concrete class. Dynamic suppresses DNU warnings.
-        true_type: InferredType::Dynamic(DynamicReason::Unknown),
-        false_type: None,
-        is_nil_check: false,
-        nil_test_negated: false,
-        is_result_ok_check: false,
-        is_result_error_check: false,
-        responded_selector: Some(sel_name.clone()),
-        singleton_eq: None,
-        class_test: None,
+        ..NarrowingInfo::new(var_name, InferredType::Dynamic(DynamicReason::Unknown))
     })
 }

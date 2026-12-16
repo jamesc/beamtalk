@@ -4,38 +4,23 @@
 //! Environment-level refinement layers.
 //!
 //! A [`RefinementLayer`] is a single narrowing pushed by a rule — it binds one
-//! variable to a narrowed type. Layers carry a [`Scope`] declaring how far the
-//! refinement survives:
-//!
-//! * [`Scope::BlockScope`] — the refinement is active inside a block (today's
-//!   behaviour for `ifTrue:`/`ifFalse:`/`ifTrue:ifFalse:` narrowing).
-//! * [`Scope::MethodRemainder`] — the refinement outlives the guard and applies
-//!   to the remainder of the enclosing method body (post-guard
-//!   narrowing after `isNil ifTrue: [^err]`).
+//! variable to a narrowed type. How far it survives is the caller's choice of
+//! environment, not a property of the layer: a block-scoped refinement is
+//! pushed onto a child env that is dropped with the block, a method-remainder
+//! one (post-guard narrowing after `isNil ifTrue: [^err]`) onto the method's
+//! own env.
 //!
 //! Extracted from `inference.rs`.
 
 use crate::semantic_analysis::type_checker::{EnvKey, InferredType};
 
-/// Scope of a [`RefinementLayer`] — how long the refinement survives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Scope {
-    /// Active only inside the block the rule narrowed. Today's default for
-    /// `ifTrue:`/`ifFalse:`/`ifTrue:ifFalse:` / `ifNotNil:` narrowings.
-    BlockScope,
-    /// Survives past the guard statement into the enclosing method body
-    /// (`isNil ifTrue: [^err]` narrows the tested variable for the
-    /// rest of the method).
-    MethodRemainder,
-}
-
-/// A single `variable -> type` binding plus its scope.
+/// A single `variable -> type` binding pushed by a narrowing rule.
 ///
 /// Today, the type environment stores narrowed types as plain bindings; the
-/// layer exists to make the scope explicit and future-proof the API for rules
-/// that need method-remainder semantics. Multiple layers are pushed as a stack,
-/// but since current rules only narrow one variable at a time the stack depth
-/// matches the number of active refinements.
+/// layer gives the rule API one shape to push (`TypeEnv::push_refinement`).
+/// Multiple layers are pushed as a stack, but since current rules only narrow
+/// one variable at a time the stack depth matches the number of active
+/// refinements.
 #[derive(Debug, Clone)]
 pub(crate) struct RefinementLayer {
     /// Env key being refined. `EnvKey::SelfField(..)` for synthetic
@@ -43,26 +28,11 @@ pub(crate) struct RefinementLayer {
     pub(crate) variable: EnvKey,
     /// The refined type.
     pub(crate) ty: InferredType,
-    /// Scope — block-local or method-remainder.
-    pub(crate) scope: Scope,
 }
 
 impl RefinementLayer {
-    /// Build a block-scoped refinement for the common narrowing path.
-    pub(crate) fn block_scope(variable: EnvKey, ty: InferredType) -> Self {
-        Self {
-            variable,
-            ty,
-            scope: Scope::BlockScope,
-        }
-    }
-
-    /// Build a method-remainder refinement (post-guard narrowing).
-    pub(crate) fn method_remainder(variable: EnvKey, ty: InferredType) -> Self {
-        Self {
-            variable,
-            ty,
-            scope: Scope::MethodRemainder,
-        }
+    /// Build a refinement of `variable` to `ty`.
+    pub(crate) fn new(variable: EnvKey, ty: InferredType) -> Self {
+        Self { variable, ty }
     }
 }

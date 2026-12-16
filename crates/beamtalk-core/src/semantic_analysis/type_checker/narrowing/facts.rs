@@ -370,7 +370,7 @@ impl TypeChecker {
             Some(body) => {
                 let mut rhs_env = env.child();
                 for (key, ty) in assumed.iter() {
-                    rhs_env.push_refinement(RefinementLayer::block_scope(key.clone(), ty.clone()));
+                    rhs_env.push_refinement(RefinementLayer::new(key.clone(), ty.clone()));
                 }
                 self.condition_facts(body, &rhs_env, hierarchy, ctx.nested())
             }

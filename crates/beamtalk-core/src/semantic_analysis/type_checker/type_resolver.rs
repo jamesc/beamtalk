@@ -54,7 +54,7 @@ pub(in crate::semantic_analysis) type SubstitutionMap = HashMap<EcoString, Infer
 /// to it. Both spellings of a self type route through this binding:
 /// [`DeclaredType::SelfType`] (built from [`TypeAnnotation::SelfType`], or
 /// parsed from a bare `"Self"` string — `DeclaredType::parse` recognises the
-/// flat rendering) reads it in [`resolve_declared_type_inner`]'s dedicated
+/// flat rendering) reads it in [`Resolver::resolve`]'s dedicated
 /// `SelfType` arm, and [`DeclaredType::SelfClass`] derives its metatype from
 /// the same key. Binding `"Self"` here reproduces `resolve_type_string`'s
 /// dedicated `type_name == "Self"` special case through one shared binding
@@ -267,19 +267,9 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
     ctx: TypeStringContext,
     hierarchy: Option<&ClassHierarchy>,
 ) -> (InferredType, Vec<EcoString>) {
-    let mut expanding = Vec::new();
-    let mut memo = HashMap::new();
-    let resolved = resolve_declared_type_inner(
-        dt,
-        subst,
-        protocol_registry,
-        alias_registry,
-        ctx,
-        hierarchy,
-        &mut expanding,
-        &mut memo,
-    );
-    let mut touched: Vec<EcoString> = memo.into_keys().collect();
+    let mut walk = Resolver::new(subst, protocol_registry, alias_registry, ctx, hierarchy);
+    let resolved = walk.resolve(dt);
+    let mut touched: Vec<EcoString> = walk.memo.into_keys().collect();
     touched.sort();
     (resolved, touched)
 }
@@ -481,18 +471,7 @@ fn resolve_declared_type_in(
     ctx: TypeStringContext,
     hierarchy: Option<&ClassHierarchy>,
 ) -> InferredType {
-    let mut expanding = Vec::new();
-    let mut memo = HashMap::new();
-    resolve_declared_type_inner(
-        dt,
-        subst,
-        protocol_registry,
-        alias_registry,
-        ctx,
-        hierarchy,
-        &mut expanding,
-        &mut memo,
-    )
+    Resolver::new(subst, protocol_registry, alias_registry, ctx, hierarchy).resolve(dt)
 }
 
 /// [`resolve_declared_type_in`] for a call site that has no alias registry
@@ -511,376 +490,332 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_without_aliases(
     resolve_declared_type_in(dt, subst, protocol_registry, None, ctx, hierarchy)
 }
 
-/// The actual resolution recursion, guarded by `expanding` — the stack of
-/// alias names currently being expanded on the current path — and cached by
-/// `memo` — every alias name already *fully* resolved earlier in this same
-/// top-level call.
-///
-/// Cycle detection *itself* (rejecting a cyclic alias at declaration time,
-/// e.g. `type A = B`, `type B = A`) lives in
-/// [`AliasRegistry::register_module`](crate::semantic_analysis::alias_registry::AliasRegistry::register_module)
-/// and
-/// [`AliasRegistry::redefine_alias`](crate::semantic_analysis::alias_registry::AliasRegistry::redefine_alias)
-/// But eager expansion means a cycle that slips past
-/// declaration-time checking (a live redefinition landing outside the
-/// `redefine_alias` path, or any other gap) would otherwise recurse forever
-/// the first time it's *referenced* — this guard is the "expansion itself
-/// carries a visited-set guard so a cycle that slips through is a
-/// diagnostic, never a hang" promise from that same ADR section, satisfied
-/// here defensively: a name already being expanded on this path resolves to
-/// `Dynamic` instead of recursing again.
-///
-/// `memo` exists for a different reason: without it, a *legal, acyclic*
-/// chain of aliases that each reference the previous one twice —
-/// `type L1 = L0 | L0`, `type L2 = L1 | L1`, …, `type Ln = L(n-1) | L(n-1)`
-/// — re-expands `L(n-1)` from scratch on both sides of every `|`, doubling
-/// the work at each level (`O(2ⁿ)` total). `expanding` (a path stack) does
-/// not prevent this — it only rejects a name that is an *ancestor* of
-/// itself, and `L(n-1)`'s two references here are siblings, not nested.
-/// Since resolution is a pure function of `(declared_type, subst,
-/// alias_registry, ctx, hierarchy)` and none changes across a single top-level
-/// [`resolve_declared_type`] call (every recursive call below threads them
-/// unchanged), caching by alias name alone is sound *within* one call: the
-/// first full resolution of a name is reused verbatim for every subsequent
-/// reference, turning the exponential re-walk into one resolution per
-/// distinct alias name.
-///
-/// Alias expansion threads `subst`, `protocol_registry`, `alias_registry`,
-/// and `ctx` through unchanged into the recursive call on the alias's own
-/// (converted) declared body — the same threading
-/// `resolve_type_annotation_inner` uses, so no call site can diverge
-/// (e.g. resetting to an empty `SubstitutionMap`, dropping
-/// `protocol_registry`, or always resolving through the `Declared`-context
-/// AST path) — every call site resolves through this one recursion.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // one match arm per DeclaredType variant — see resolve_declared_type's doc
-fn resolve_declared_type_inner(
-    dt: &DeclaredType,
-    subst: &SubstitutionMap,
-    protocol_registry: Option<&ProtocolRegistry>,
-    alias_registry: Option<&AliasRegistry>,
+/// The state one resolution threads through its recursion: the substitution, the
+/// registries, the type-string context and hierarchy (all fixed for the whole
+/// resolution), and the alias expansion stack and per-call alias memo that grow
+/// as it descends. [`Self::resolve`] is the one recursion every resolver entry
+/// point goes through.
+struct Resolver<'a> {
+    subst: &'a SubstitutionMap,
+    protocol_registry: Option<&'a ProtocolRegistry>,
+    alias_registry: Option<&'a AliasRegistry>,
     ctx: TypeStringContext,
-    hierarchy: Option<&ClassHierarchy>,
-    expanding: &mut Vec<EcoString>,
-    memo: &mut HashMap<EcoString, InferredType>,
-) -> InferredType {
-    match dt {
-        DeclaredType::Simple(name) => {
-            if WellKnownClass::from_str(name) == Some(WellKnownClass::Never) {
-                return InferredType::Never;
-            }
-            // `Dynamic` must resolve to the real `InferredType::
-            // Dynamic` variant, not a `Known{class_name: "Dynamic"}` pseudo-
-            // class — otherwise every check written against the `Dynamic`
-            // variant (dead-code analysis like `isKindOf:`'s "can never be
-            // true" hint, `merge_method_local_binding`'s "Known survives
-            // Dynamic" rule, etc.) silently fails to recognise it, since
-            // `matches!(ty, InferredType::Dynamic(_))` never matches a
-            // disguised `Known`. This matters most as a *nested* type arg
-            // (e.g. `Result(Dynamic, Error)`) — a bare, unparameterized
-            // `Result` never hits this path at all (no type args to resolve),
-            // which is why the bug was invisible until a param was partially
-            // parameterized.
-            //
-            // An FFI spec's `any()`/`term()` return type ("Dynamic"
-            // in the wire vocabulary) is not the same *reason* as a
-            // user-written `:: Dynamic` — `DynamicSpec` "loses" to a concrete
-            // binding observed elsewhere during merge, where `ExplicitDynamic`
-            // is authoritative (see `DynamicReason::ExplicitDynamic`'s doc).
-            // Folding `native_types::map_type_name` onto this resolver must
-            // not collapse that distinction, so `Extracted` context keeps the
-            // FFI-specific reason; every other context keeps the pre-existing
-            // `ExplicitDynamic`.
-            if WellKnownClass::from_str(name) == Some(WellKnownClass::Dynamic) {
-                let reason = if ctx == TypeStringContext::Extracted {
-                    DynamicReason::DynamicSpec
-                } else {
-                    DynamicReason::ExplicitDynamic
-                };
-                return InferredType::Dynamic(reason);
-            }
-            // Method-local / class-level type-parameter substitution wins over
-            // keyword resolution, because `T`, `E`, `R` would otherwise flow
-            // through as ordinary class names.
-            if let Some(resolved) = subst.get(name) {
-                return resolved.clone();
-            }
-            // An unresolved bare type param (single
-            // uppercase letter) collapses to Dynamic in substitution contexts
-            // only, so downstream sends don't get false DNU warnings. The
-            // `Declared`-context callers (`resolve_type_annotation`'s
-            // wrapper) never hit this — an unmapped bare param there passes
-            // through as a nominal class name.
-            if ctx == TypeStringContext::Substitution && names_type_var(name, hierarchy) {
-                return InferredType::Dynamic(DynamicReason::Unknown);
-            }
-            // ADR 0108: alias table comes next in the resolution
-            // order (`subst` → alias table → nominal class). A reference to
-            // an alias name expands eagerly to its declared annotation,
-            // recursively resolved through this same function so a chain of
-            // aliases (`type B = A | #z`, `type A = #x | #y`) resolves all
-            // the way down to a plain structural `InferredType`.
-            if let Some(registry) = alias_registry
-                && let Some(alias_info) = registry.get(name)
-            {
-                // See `resolve_declared_type_inner`'s doc: a name
-                // already fully resolved earlier in this call is reused
-                // verbatim, avoiding the exponential re-walk a chain of
-                // doubling aliases would otherwise trigger.
-                if let Some(cached) = memo.get(name) {
-                    return cached.clone();
+    hierarchy: Option<&'a ClassHierarchy>,
+    expanding: Vec<EcoString>,
+    memo: HashMap<EcoString, InferredType>,
+}
+
+impl<'a> Resolver<'a> {
+    fn new(
+        subst: &'a SubstitutionMap,
+        protocol_registry: Option<&'a ProtocolRegistry>,
+        alias_registry: Option<&'a AliasRegistry>,
+        ctx: TypeStringContext,
+        hierarchy: Option<&'a ClassHierarchy>,
+    ) -> Self {
+        Self {
+            subst,
+            protocol_registry,
+            alias_registry,
+            ctx,
+            hierarchy,
+            expanding: Vec::new(),
+            memo: HashMap::new(),
+        }
+    }
+}
+
+impl Resolver<'_> {
+    /// The actual resolution recursion, guarded by `expanding` — the stack of
+    /// alias names currently being expanded on the current path — and cached by
+    /// `memo` — every alias name already *fully* resolved earlier in this same
+    /// top-level call.
+    ///
+    /// Cycle detection *itself* (rejecting a cyclic alias at declaration time,
+    /// e.g. `type A = B`, `type B = A`) lives in
+    /// [`AliasRegistry::register_module`](crate::semantic_analysis::alias_registry::AliasRegistry::register_module)
+    /// and
+    /// [`AliasRegistry::redefine_alias`](crate::semantic_analysis::alias_registry::AliasRegistry::redefine_alias)
+    /// But eager expansion means a cycle that slips past
+    /// declaration-time checking (a live redefinition landing outside the
+    /// `redefine_alias` path, or any other gap) would otherwise recurse forever
+    /// the first time it's *referenced* — this guard is the "expansion itself
+    /// carries a visited-set guard so a cycle that slips through is a
+    /// diagnostic, never a hang" promise from that same ADR section, satisfied
+    /// here defensively: a name already being expanded on this path resolves to
+    /// `Dynamic` instead of recursing again.
+    ///
+    /// `memo` exists for a different reason: without it, a *legal, acyclic*
+    /// chain of aliases that each reference the previous one twice —
+    /// `type L1 = L0 | L0`, `type L2 = L1 | L1`, …, `type Ln = L(n-1) | L(n-1)`
+    /// — re-expands `L(n-1)` from scratch on both sides of every `|`, doubling
+    /// the work at each level (`O(2ⁿ)` total). `expanding` (a path stack) does
+    /// not prevent this — it only rejects a name that is an *ancestor* of
+    /// itself, and `L(n-1)`'s two references here are siblings, not nested.
+    /// Since resolution is a pure function of `(declared_type, subst,
+    /// alias_registry, ctx, hierarchy)` and none changes across a single top-level
+    /// [`resolve_declared_type`] call (every recursive call below threads them
+    /// unchanged), caching by alias name alone is sound *within* one call: the
+    /// first full resolution of a name is reused verbatim for every subsequent
+    /// reference, turning the exponential re-walk into one resolution per
+    /// distinct alias name.
+    ///
+    /// Alias expansion threads `subst`, `protocol_registry`, `alias_registry`,
+    /// and `ctx` through unchanged into the recursive call on the alias's own
+    /// (converted) declared body — the same threading
+    /// `resolve_type_annotation_inner` uses, so no call site can diverge
+    /// (e.g. resetting to an empty `SubstitutionMap`, dropping
+    /// `protocol_registry`, or always resolving through the `Declared`-context
+    /// AST path) — every call site resolves through this one recursion.
+    #[allow(clippy::too_many_lines)] // one match arm per DeclaredType variant — see resolve_declared_type's doc
+    fn resolve(&mut self, dt: &DeclaredType) -> InferredType {
+        match dt {
+            DeclaredType::Simple(name) => {
+                if WellKnownClass::from_str(name) == Some(WellKnownClass::Never) {
+                    return InferredType::Never;
                 }
-                if expanding.contains(name) {
-                    // A cycle slipped through declaration-time checking
-                    // (e.g. a live redefinition that bypassed
-                    // `AliasRegistry::redefine_alias`) — never hang. See
-                    // `resolve_declared_type_inner`'s doc.
+                // `Dynamic` must resolve to the real `InferredType::
+                // Dynamic` variant, not a `Known{class_name: "Dynamic"}` pseudo-
+                // class — otherwise every check written against the `Dynamic`
+                // variant (dead-code analysis like `isKindOf:`'s "can never be
+                // true" hint, `merge_method_local_binding`'s "Known survives
+                // Dynamic" rule, etc.) silently fails to recognise it, since
+                // `matches!(ty, InferredType::Dynamic(_))` never matches a
+                // disguised `Known`. This matters most as a *nested* type arg
+                // (e.g. `Result(Dynamic, Error)`) — a bare, unparameterized
+                // `Result` never hits this path at all (no type args to resolve),
+                // which is why the bug was invisible until a param was partially
+                // parameterized.
+                //
+                // An FFI spec's `any()`/`term()` return type ("Dynamic"
+                // in the wire vocabulary) is not the same *reason* as a
+                // user-written `:: Dynamic` — `DynamicSpec` "loses" to a concrete
+                // binding observed elsewhere during merge, where `ExplicitDynamic`
+                // is authoritative (see `DynamicReason::ExplicitDynamic`'s doc).
+                // Folding `native_types::map_type_name` onto this resolver must
+                // not collapse that distinction, so `Extracted` context keeps the
+                // FFI-specific reason; every other context keeps the pre-existing
+                // `ExplicitDynamic`.
+                if WellKnownClass::from_str(name) == Some(WellKnownClass::Dynamic) {
+                    let reason = if self.ctx == TypeStringContext::Extracted {
+                        DynamicReason::DynamicSpec
+                    } else {
+                        DynamicReason::ExplicitDynamic
+                    };
+                    return InferredType::Dynamic(reason);
+                }
+                // Method-local / class-level type-parameter substitution wins over
+                // keyword resolution, because `T`, `E`, `R` would otherwise flow
+                // through as ordinary class names.
+                if let Some(resolved) = self.subst.get(name) {
+                    return resolved.clone();
+                }
+                // An unresolved bare type param (single
+                // uppercase letter) collapses to Dynamic in substitution contexts
+                // only, so downstream sends don't get false DNU warnings. The
+                // `Declared`-context callers (`resolve_type_annotation`'s
+                // wrapper) never hit this — an unmapped bare param there passes
+                // through as a nominal class name.
+                if self.ctx == TypeStringContext::Substitution
+                    && names_type_var(name, self.hierarchy)
+                {
                     return InferredType::Dynamic(DynamicReason::Unknown);
                 }
-                expanding.push(name.clone());
-                let alias_declared = DeclaredType::from(&alias_info.annotation);
-                let resolved = resolve_declared_type_inner(
-                    &alias_declared,
-                    subst,
-                    protocol_registry,
-                    alias_registry,
-                    ctx,
-                    hierarchy,
-                    expanding,
-                    memo,
-                );
-                expanding.pop();
-                // ADR 0108: tag the *exact* value just produced
-                // with the alias name for display — see `InferredType::
-                // tag_alias_expansion`'s doc. This is the single
-                // construction point for `TypeProvenance::Aliased`, so
-                // every hover/diagnostic use of this resolved type can
-                // render `RestartStrategy (#temporary | …)` instead of
-                // the bare expansion. Tagged *before* memoizing so a
-                // later reference to the same alias reuses the tagged
-                // value verbatim (see the `memo.get` early-return above).
-                // Span degradation: `Span::default()` — see
-                // `resolve_declared_type`'s doc.
-                let resolved = resolved.tag_alias_expansion(name.clone(), Span::default());
-                memo.insert(name.clone(), resolved.clone());
-                return resolved;
+                // ADR 0108: alias table comes next in the resolution
+                // order (`subst` → alias table → nominal class). A reference to
+                // an alias name expands eagerly to its declared annotation,
+                // recursively resolved through this same function so a chain of
+                // aliases (`type B = A | #z`, `type A = #x | #y`) resolves all
+                // the way down to a plain structural `InferredType`.
+                if let Some(registry) = self.alias_registry
+                    && let Some(alias_info) = registry.get(name)
+                {
+                    // See `Resolver::resolve`'s doc: a name
+                    // already fully resolved earlier in this call is reused
+                    // verbatim, avoiding the exponential re-walk a chain of
+                    // doubling aliases would otherwise trigger.
+                    if let Some(cached) = self.memo.get(name) {
+                        return cached.clone();
+                    }
+                    if self.expanding.contains(name) {
+                        // A cycle slipped through declaration-time checking
+                        // (e.g. a live redefinition that bypassed
+                        // `AliasRegistry::redefine_alias`) — never hang. See
+                        // `Resolver::resolve`'s doc.
+                        return InferredType::Dynamic(DynamicReason::Unknown);
+                    }
+                    self.expanding.push(name.clone());
+                    let alias_declared = DeclaredType::from(&alias_info.annotation);
+                    let resolved = self.resolve(&alias_declared);
+                    self.expanding.pop();
+                    // ADR 0108: tag the *exact* value just produced
+                    // with the alias name for display — see `InferredType::
+                    // tag_alias_expansion`'s doc. This is the single
+                    // construction point for `TypeProvenance::Aliased`, so
+                    // every hover/diagnostic use of this resolved type can
+                    // render `RestartStrategy (#temporary | …)` instead of
+                    // the bare expansion. Tagged *before* memoizing so a
+                    // later reference to the same alias reuses the tagged
+                    // value verbatim (see the `memo.get` early-return above).
+                    // Span degradation: `Span::default()` — see
+                    // `resolve_declared_type`'s doc.
+                    let resolved = resolved.tag_alias_expansion(name.clone(), Span::default());
+                    self.memo.insert(name.clone(), resolved.clone());
+                    return resolved;
+                }
+                // The one place a bare single-capital name becomes a type
+                // variable (BT-6314): every later rule matches the variant.
+                if names_type_var(name, self.hierarchy) {
+                    return InferredType::TypeVar {
+                        name: name.clone(),
+                        provenance: declared_type_provenance(self.ctx),
+                    };
+                }
+                let resolved_name = resolve_type_keyword(name);
+                InferredType::Known {
+                    class_name: resolved_name,
+                    type_args: vec![],
+                    provenance: declared_type_provenance(self.ctx),
+                }
             }
-            // The one place a bare single-capital name becomes a type
-            // variable (BT-6314): every later rule matches the variant.
-            if names_type_var(name, hierarchy) {
-                return InferredType::TypeVar {
-                    name: name.clone(),
-                    provenance: declared_type_provenance(ctx),
-                };
+            DeclaredType::Generic { base, parameters } => {
+                let type_args: Vec<InferredType> =
+                    parameters.iter().map(|p| self.resolve(p)).collect();
+                InferredType::Known {
+                    class_name: base.clone(),
+                    type_args,
+                    provenance: declared_type_provenance(self.ctx),
+                }
             }
-            let resolved_name = resolve_type_keyword(name);
-            InferredType::Known {
-                class_name: resolved_name,
-                type_args: vec![],
-                provenance: declared_type_provenance(ctx),
+            DeclaredType::Union(types) => {
+                let members: Vec<InferredType> = types.iter().map(|t| self.resolve(t)).collect();
+                let unioned = InferredType::union_of(&members);
+                if self.ctx == TypeStringContext::Substitution {
+                    stamp_substituted_provenance(unioned)
+                } else {
+                    unioned
+                }
             }
-        }
-        DeclaredType::Generic { base, parameters } => {
-            let type_args: Vec<InferredType> = parameters
-                .iter()
-                .map(|p| {
-                    resolve_declared_type_inner(
-                        p,
-                        subst,
-                        protocol_registry,
-                        alias_registry,
-                        ctx,
-                        hierarchy,
-                        expanding,
-                        memo,
-                    )
-                })
-                .collect();
-            InferredType::Known {
-                class_name: base.clone(),
-                type_args,
-                provenance: declared_type_provenance(ctx),
+            DeclaredType::Difference { base, excluded } => {
+                // ADR 0102 §1: `base \ excluded` resolves through the shared
+                // `difference` set operation. Reducible cases normalise —
+                // e.g. an excluded member that drops a union member, or `T \ T`
+                // collapsing to `Never`.
+                let base_ty = self.resolve(base);
+                let excluded_ty = self.resolve(excluded);
+                InferredType::difference(
+                    &base_ty,
+                    &excluded_ty,
+                    declared_type_provenance(self.ctx),
+                    None,
+                )
             }
-        }
-        DeclaredType::Union(types) => {
-            let members: Vec<InferredType> = types
-                .iter()
-                .map(|t| {
-                    resolve_declared_type_inner(
-                        t,
-                        subst,
-                        protocol_registry,
-                        alias_registry,
-                        ctx,
-                        hierarchy,
-                        expanding,
-                        memo,
-                    )
-                })
-                .collect();
-            let unioned = InferredType::union_of(&members);
-            if ctx == TypeStringContext::Substitution {
-                stamp_substituted_provenance(unioned)
-            } else {
-                unioned
+            DeclaredType::Intersection { left, right } => {
+                // ADR 0102 §1/§3: `left & right` resolves through the
+                // shared `intersect` set operation. `intersect` gets `None` for its
+                // hierarchy (only the bare-name placeholder check uses it); `protocol_registry` is passed
+                // through so class ∩ protocol resolves to the stored
+                // `Intersection` instead of falling through to `Never`.
+                let left_ty = self.resolve(left);
+                let right_ty = self.resolve(right);
+                InferredType::intersect(
+                    &left_ty,
+                    &right_ty,
+                    declared_type_provenance(self.ctx),
+                    None,
+                    self.protocol_registry,
+                )
             }
-        }
-        DeclaredType::Difference { base, excluded } => {
-            // ADR 0102 §1: `base \ excluded` resolves through the shared
-            // `difference` set operation. Reducible cases normalise —
-            // e.g. an excluded member that drops a union member, or `T \ T`
-            // collapsing to `Never`.
-            let base_ty = resolve_declared_type_inner(
-                base,
-                subst,
-                protocol_registry,
-                alias_registry,
-                ctx,
-                hierarchy,
-                expanding,
-                memo,
-            );
-            let excluded_ty = resolve_declared_type_inner(
-                excluded,
-                subst,
-                protocol_registry,
-                alias_registry,
-                ctx,
-                hierarchy,
-                expanding,
-                memo,
-            );
-            InferredType::difference(&base_ty, &excluded_ty, declared_type_provenance(ctx), None)
-        }
-        DeclaredType::Intersection { left, right } => {
-            // ADR 0102 §1/§3: `left & right` resolves through the
-            // shared `intersect` set operation. `intersect` gets `None` for its
-            // hierarchy (only the bare-name placeholder check uses it); `protocol_registry` is passed
-            // through so class ∩ protocol resolves to the stored
-            // `Intersection` instead of falling through to `Never`.
-            let left_ty = resolve_declared_type_inner(
-                left,
-                subst,
-                protocol_registry,
-                alias_registry,
-                ctx,
-                hierarchy,
-                expanding,
-                memo,
-            );
-            let right_ty = resolve_declared_type_inner(
-                right,
-                subst,
-                protocol_registry,
-                alias_registry,
-                ctx,
-                hierarchy,
-                expanding,
-                memo,
-            );
-            InferredType::intersect(
-                &left_ty,
-                &right_ty,
-                declared_type_provenance(ctx),
-                None,
-                protocol_registry,
-            )
-        }
-        DeclaredType::ClassOf(class_name)
-            if protocol_registry.is_some_and(|r| r.has_protocol(class_name)) =>
-        {
-            // ADR 0144: `<Protocol> class` is the class object of *any* class
-            // conforming to the protocol — not the metatype of the protocol
-            // object (that value is typed `:: Protocol`). Protocols and
-            // classes share one namespace (a collision is a compile error),
-            // so a registered protocol name is never also a class here.
-            InferredType::ProtocolMeta {
-                protocol_name: class_name.clone(),
-                provenance: declared_type_provenance(ctx),
+            DeclaredType::ClassOf(class_name)
+                if self
+                    .protocol_registry
+                    .is_some_and(|r| r.has_protocol(class_name)) =>
+            {
+                // ADR 0144: `<Protocol> class` is the class object of *any* class
+                // conforming to the protocol — not the metatype of the protocol
+                // object (that value is typed `:: Protocol`). Protocols and
+                // classes share one namespace (a collision is a compile error),
+                // so a registered protocol name is never also a class here.
+                InferredType::ProtocolMeta {
+                    protocol_name: class_name.clone(),
+                    provenance: declared_type_provenance(self.ctx),
+                }
             }
-        }
-        DeclaredType::ClassOf(class_name) => {
-            // ADR 0083: `<ClassName> class` is the metatype of the named class.
-            // The name is carried directly in the annotation, so resolve it to a
-            // dedicated `Meta` here (no enclosing-class context needed). A
-            // metatype value still satisfies `:: Class` / `:: Behaviour`
-            // parameters via the tower subtyping in `validation/`.
-            InferredType::Meta {
-                class_name: class_name.clone(),
-                provenance: declared_type_provenance(ctx),
-            }
-        }
-        DeclaredType::SelfClass => {
-            // ADR 0083: `Self class` is the metatype of the *enclosing* class.
-            // That class isn't known to the free-function resolver, so callers
-            // that have the receiver class thread it through `subst` under the
-            // reserved `Self` key (see `build_self_subst`). Without it, fall
-            // back to `Dynamic` so existing patterns keep working.
-            if let Some(InferredType::Known { class_name, .. }) = subst.get("Self") {
-                return InferredType::Meta {
+            DeclaredType::ClassOf(class_name) => {
+                // ADR 0083: `<ClassName> class` is the metatype of the named class.
+                // The name is carried directly in the annotation, so resolve it to a
+                // dedicated `Meta` here (no enclosing-class context needed). A
+                // metatype value still satisfies `:: Class` / `:: Behaviour`
+                // parameters via the tower subtyping in `validation/`.
+                InferredType::Meta {
                     class_name: class_name.clone(),
-                    provenance: declared_type_provenance(ctx),
-                };
+                    provenance: declared_type_provenance(self.ctx),
+                }
             }
-            InferredType::Dynamic(DynamicReason::SelfUnresolved)
-        }
-        DeclaredType::SelfType => {
-            // `Self` needs the static receiver class. A caller that knows it
-            // threads it under the reserved `Self` subst key — mirroring
-            // `SelfClass` above — so a *nested* `Self` inside a
-            // generic/union return type (`Result(Self, Error)`)
-            // resolves to the full receiver type (with type args)
-            // instead of losing it. A bare top-level `Self` is still handled
-            // at the call site directly (see `resolve_type_annotation`'s
-            // doc), so this fallback only matters for the nested case.
-            // Without a threaded binding, falls back to `Dynamic` — the
-            // behaviour for every caller that never threads one.
-            //
-            // Provenance: unlike the `SelfClass` arm above (which constructs
-            // a fresh `Meta` and stamps `declared_type_provenance(ctx)`),
-            // this arm returns the bound receiver type *verbatim*, keeping
-            // whatever provenance the caller's receiver carried (typically
-            // `Inferred`). That's deliberate: the substituted `Self` IS the
-            // receiver's type, not a type this annotation constructed, and
-            // re-stamping it `Substituted` would erase where it came from —
-            // e.g. flow-sensitive narrowing keyed on inferred provenance.
-            // Pinned by `substitute_self_in_union_uses_full_receiver_type`
-            // (inference.rs), which asserts the receiver's exact
-            // `InferredType` (provenance included) survives substitution.
-            if let Some(self_ty) = subst.get("Self") {
-                return self_ty.clone();
+            DeclaredType::SelfClass => {
+                // ADR 0083: `Self class` is the metatype of the *enclosing* class.
+                // That class isn't known to the free-function resolver, so callers
+                // that have the receiver class thread it through `subst` under the
+                // reserved `Self` key (see `build_self_subst`). Without it, fall
+                // back to `Dynamic` so existing patterns keep working.
+                if let Some(InferredType::Known { class_name, .. }) = self.subst.get("Self") {
+                    return InferredType::Meta {
+                        class_name: class_name.clone(),
+                        provenance: declared_type_provenance(self.ctx),
+                    };
+                }
+                InferredType::Dynamic(DynamicReason::SelfUnresolved)
             }
-            InferredType::Dynamic(DynamicReason::SelfUnresolved)
-        }
-        DeclaredType::Singleton(name) => InferredType::Singleton {
-            name: name.clone(),
-            provenance: declared_type_provenance(ctx),
-        },
-        DeclaredType::Shape { fields, open } => {
-            // ADR 0147: a shape resolves field by field through this same
-            // recursion, so nested shapes, generic arguments, aliases and
-            // type parameters in value position all resolve exactly as they
-            // do anywhere else.
-            let fields = fields
-                .iter()
-                .map(|f| ShapeFieldType {
-                    key: f.key.clone(),
-                    value: resolve_declared_type_inner(
-                        &f.value,
-                        subst,
-                        protocol_registry,
-                        alias_registry,
-                        ctx,
-                        hierarchy,
-                        expanding,
-                        memo,
-                    ),
-                    optional: f.optional,
-                })
-                .collect();
-            InferredType::Shape {
-                fields,
-                open: *open,
-                provenance: declared_type_provenance(ctx),
+            DeclaredType::SelfType => {
+                // `Self` needs the static receiver class. A caller that knows it
+                // threads it under the reserved `Self` subst key — mirroring
+                // `SelfClass` above — so a *nested* `Self` inside a
+                // generic/union return type (`Result(Self, Error)`)
+                // resolves to the full receiver type (with type args)
+                // instead of losing it. A bare top-level `Self` is still handled
+                // at the call site directly (see `resolve_type_annotation`'s
+                // doc), so this fallback only matters for the nested case.
+                // Without a threaded binding, falls back to `Dynamic` — the
+                // behaviour for every caller that never threads one.
+                //
+                // Provenance: unlike the `SelfClass` arm above (which constructs
+                // a fresh `Meta` and stamps `declared_type_provenance(ctx)`),
+                // this arm returns the bound receiver type *verbatim*, keeping
+                // whatever provenance the caller's receiver carried (typically
+                // `Inferred`). That's deliberate: the substituted `Self` IS the
+                // receiver's type, not a type this annotation constructed, and
+                // re-stamping it `Substituted` would erase where it came from —
+                // e.g. flow-sensitive narrowing keyed on inferred provenance.
+                // Pinned by `substitute_self_in_union_uses_full_receiver_type`
+                // (inference.rs), which asserts the receiver's exact
+                // `InferredType` (provenance included) survives substitution.
+                if let Some(self_ty) = self.subst.get("Self") {
+                    return self_ty.clone();
+                }
+                InferredType::Dynamic(DynamicReason::SelfUnresolved)
+            }
+            DeclaredType::Singleton(name) => InferredType::Singleton {
+                name: name.clone(),
+                provenance: declared_type_provenance(self.ctx),
+            },
+            DeclaredType::Shape { fields, open } => {
+                // ADR 0147: a shape resolves field by field through this same
+                // recursion, so nested shapes, generic arguments, aliases and
+                // type parameters in value position all resolve exactly as they
+                // do anywhere else.
+                let fields = fields
+                    .iter()
+                    .map(|f| ShapeFieldType {
+                        key: f.key.clone(),
+                        value: self.resolve(&f.value),
+                        optional: f.optional,
+                    })
+                    .collect();
+                InferredType::Shape {
+                    fields,
+                    open: *open,
+                    provenance: declared_type_provenance(self.ctx),
+                }
             }
         }
     }

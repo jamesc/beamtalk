@@ -52,20 +52,12 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
     };
     let variable = extract_variable_name(var_expr)?;
     Some(NarrowingInfo {
-        variable,
-        // Provisional — overwritten by `compute_class_narrowing`.
-        true_type: InferredType::Dynamic(DynamicReason::Unknown),
-        false_type: None,
-        is_nil_check: false,
-        nil_test_negated: false,
-        is_result_ok_check: false,
-        is_result_error_check: false,
-        responded_selector: None,
-        singleton_eq: None,
         class_test: Some(ClassTestInfo {
             class_name: EcoString::from(class_name),
             kind: ClassTestKind::KindOf,
         }),
+        // Provisional — overwritten by `compute_class_narrowing`.
+        ..NarrowingInfo::new(variable, InferredType::Dynamic(DynamicReason::Unknown))
     })
 }
 

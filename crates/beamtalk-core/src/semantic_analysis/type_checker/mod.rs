@@ -890,12 +890,6 @@ impl TypeChecker {
         std::mem::take(&mut self.known_remote_spans)
     }
 
-    /// Returns a reference to the method return types collected during checking.
-    #[must_use]
-    pub fn method_return_types(&self) -> &HashMap<MethodReturnKey, InferredType> {
-        &self.method_return_types
-    }
-
     /// Takes ownership of the method return types map, leaving an empty map.
     pub fn take_method_return_types(&mut self) -> HashMap<MethodReturnKey, InferredType> {
         std::mem::take(&mut self.method_return_types)
@@ -921,6 +915,7 @@ impl TypeChecker {
     /// need) alias resolution keep working unchanged.
     ///
     /// **References:** ADR 0068 Phase 2b
+    #[cfg(test)]
     pub fn check_module_with_protocols(
         &mut self,
         module: &Module,
@@ -935,7 +930,8 @@ impl TypeChecker {
         );
     }
 
-    /// [`Self::check_module_with_protocols`], additionally threading a type
+    /// `check_module_with_protocols` (the test-only wrapper with an empty
+    /// registry), additionally threading a type
     /// alias registry (ADR 0108 Phase 2) so annotations referencing
     /// a `type Name = ...` declaration resolve to their structural expansion
     /// everywhere `resolve_type_annotation` is consulted during the main
@@ -1261,27 +1257,17 @@ impl TypeEnv {
 
     /// Push a narrowing refinement into this environment.
     ///
-    /// Semantically this writes the refined type to the variable binding. The
-    /// [`Scope`](narrowing::refinement::Scope) on the layer describes how
-    /// long the refinement survives — block-scope refinements are applied to
-    /// a child env and dropped when the child goes out of scope;
-    /// method-remainder refinements are applied to the method's own env so
-    /// they outlive the guard statement. Both cases resolve to the same
-    /// underlying `set` because the env's lifetime matches the scope the
-    /// caller chose.
+    /// Semantically this writes the refined type to the variable binding. How
+    /// long the refinement survives is the caller's choice of environment —
+    /// block-scope refinements are applied to a child env and dropped when the
+    /// child goes out of scope; method-remainder refinements are applied to
+    /// the method's own env so they outlive the guard statement — and both
+    /// resolve to the same underlying `set`.
     ///
     /// Unifying both paths through this method makes the rule API symmetric
     /// and lets a future rule request method-remainder scope without editing
     /// `inference.rs` at every call site.
     fn push_refinement(&mut self, layer: narrowing::refinement::RefinementLayer) {
-        // The scope is metadata carried with the layer so rule authors and
-        // future readers can see at a glance whether a refinement is
-        // block-scoped or survives into the method remainder. The env itself
-        // doesn't need to branch on it today because the caller already chose
-        // the right env (child for block, method env for remainder); reading
-        // the field here keeps the intent visible and silences dead-code
-        // warnings without an `#[allow]`.
-        let _scope = layer.scope;
         // BT-5290: a narrowing of a local `Result(T, E)` to its error variant
         // (`Result(Never, E)`, from `refine_result_narrowing` or
         // `infer_args_for_result_branches`) is kept as a flow fact, not
