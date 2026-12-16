@@ -757,3 +757,64 @@ fn decoded_native_actor_parent_rejects_a_subclass_without_native() {
     );
     assert_eq!(analyse(false, plain), 0);
 }
+
+/// BT-6368: a user generic class's `type_params` and a subclass's
+/// `superclass_type_args` (`Box(Small) subclass: B`, `Box(T) subclass: C(T)`)
+/// must survive the `__beamtalk_meta/0` round trip, or a live recheck sees
+/// the class without its generics.
+#[test]
+fn generic_class_params_and_superclass_args_survive_etf_meta() {
+    use beamtalk_core::semantic_analysis::class_hierarchy::{DeclaredType, SuperclassTypeArg};
+    use eetf::{FixInteger, List};
+
+    let meta = |superclass: &str, type_params: Vec<Term>, super_args: Vec<Term>| {
+        Term::from(Map::from([
+            (atom("superclass"), atom(superclass)),
+            (atom("meta_version"), Term::from(FixInteger::from(2))),
+            (atom("is_sealed"), atom("false")),
+            (atom("is_abstract"), atom("false")),
+            (atom("is_value"), atom("false")),
+            (atom("is_typed"), atom("false")),
+            (atom("fields"), Term::from(List::from(vec![]))),
+            (atom("field_types"), Term::from(Map::from([]))),
+            (atom("type_params"), Term::from(List::from(type_params))),
+            (
+                atom("superclass_type_args"),
+                Term::from(List::from(super_args)),
+            ),
+            (atom("method_info"), Term::from(Map::from([]))),
+            (atom("class_method_info"), Term::from(Map::from([]))),
+        ]))
+    };
+    let type_param = |name: &str, index: i32| {
+        Term::from(eetf::Tuple::from(vec![
+            atom("type_param"),
+            atom(name),
+            Term::from(FixInteger::from(index)),
+        ]))
+    };
+
+    let term = Term::from(Map::from([
+        (atom("Box"), meta("Object", vec![atom("T")], vec![])),
+        (atom("Small"), meta("Box", vec![], vec![atom("Integer")])),
+        (
+            atom("Fwd"),
+            meta("Box", vec![atom("U")], vec![type_param("U", 0)]),
+        ),
+    ]));
+    let classes = parse_class_hierarchy_from_term(&term);
+    let get = |n: &str| classes.iter().find(|c| c.name == n).unwrap();
+
+    assert_eq!(get("Box").type_params, vec!["T"]);
+    assert_eq!(
+        get("Small").superclass_type_args,
+        vec![SuperclassTypeArg::Concrete {
+            declared: DeclaredType::simple("Integer")
+        }]
+    );
+    assert_eq!(get("Fwd").type_params, vec!["U"]);
+    assert_eq!(
+        get("Fwd").superclass_type_args,
+        vec![SuperclassTypeArg::ParamRef { param_index: 0 }]
+    );
+}
