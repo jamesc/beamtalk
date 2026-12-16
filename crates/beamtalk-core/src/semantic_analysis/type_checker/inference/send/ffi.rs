@@ -18,7 +18,7 @@
 use crate::ast::{Expression, MessageSelector};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::assignability::{
-    Judge, Mode, assignable, classify_union_arg_assignable,
+    Judge, Mode, assignable, classify_union_arg_assignable, erase_union_type_args,
 };
 use crate::semantic_analysis::type_checker::validation::UnionArgCompat;
 use crate::semantic_analysis::type_checker::validation::compat::rule_class_name;
@@ -350,11 +350,25 @@ impl TypeChecker {
                     // lone singleton `#first` is a subtype of a `Symbol` param
                     // (Erlang spec `atom()`) exactly as `#first | #last` is.
                     if expected_is_object
-                        || assignable(arg_ty, &param.type_, hierarchy, Mode::Lenient)
+                        || assignable(
+                            arg_ty,
+                            &erase_union_type_args(&param.type_),
+                            hierarchy,
+                            Mode::Lenient,
+                        )
                     {
                         continue;
                     }
-                    let actual_display = InferredType::class_name_for_diagnostic(actual.as_str());
+                    // Show the type arguments: `expects List, got List` hides
+                    // which element type the spec wants and what the call
+                    // passes (BT-6355).
+                    let actual_display = arg_ty.display_for_diagnostic().unwrap_or_else(|| {
+                        InferredType::class_name_for_diagnostic(actual.as_str())
+                    });
+                    let expected_display = param
+                        .type_
+                        .display_for_diagnostic()
+                        .map_or(expected_display, |shown| abbreviate_display(&shown));
                     self.diagnostics.push(Diagnostic::warning(
                         format!(
                             "{module_name}:{function_name}/{arity} {param_label} expects {expected_display}, got {actual_display}",
@@ -549,4 +563,15 @@ impl TypeChecker {
             }
         }
     }
+}
+
+/// A parameter type for a diagnostic: spec unions run to hundreds of
+/// characters, so the rendering is cut at 96 characters.
+fn abbreviate_display(shown: &str) -> EcoString {
+    const LIMIT: usize = 96;
+    if shown.chars().count() <= LIMIT {
+        return EcoString::from(shown);
+    }
+    let cut: String = shown.chars().take(LIMIT).collect();
+    ecow::eco_format!("{cut}…")
 }

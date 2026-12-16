@@ -496,6 +496,13 @@ impl TypeChecker {
         if actual.contains_shape() || expected.contains_shape() {
             return Self::shape_assignable(actual, expected, hierarchy);
         }
+        // A union in an expected slot is not judged where a shape is being
+        // compared with a typed `Dictionary` (`Dictionary(Symbol, A | B)` is
+        // usually inferred from a map literal): ADR 0147's rule, kept through
+        // ADR 0161 (BT-6355).
+        if matches!(expected, InferredType::Union { .. }) {
+            return Ok(());
+        }
         if argument_slot_assignable(actual, expected, &Judge::new(hierarchy, None)) {
             Ok(())
         } else {

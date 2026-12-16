@@ -333,6 +333,25 @@ Risk to watch: the string rules' *accidental* leniency (unknown class ⇒ true, 
 errors in the stdlib today; making it exact can surface warnings (D4/D6/D7). That is why each step 4 PR carries a
 diagnostic-delta gate and why the decisions (§ 4) come first.
 
+### The package gate (BT-6355)
+
+`stdlib/`, `examples/` and `just test-learn` do not cover the ten package repos
+(`agents`, `announcements`, `buccaneer`, `catalina`, `hpack`, `http`, `linear`,
+`mint`, `oauth`, `yaml` under `jamesc/beamtalk-*`), and phase 4 changed what four of
+them report. Every step 4 PR and every later phase therefore also runs
+
+```bash
+just build
+scripts/check-package-repos.sh target/debug/beamtalk /tmp/pkg-new      # the branch
+scripts/check-package-repos.sh <main's beamtalk>        /tmp/pkg-base  # a `main` worktree
+diff -r /tmp/pkg-base/out /tmp/pkg-new/out
+```
+
+and puts the diff in its warning-change table, one row per added or removed
+diagnostic, each citing a D-row. A new diagnostic with no D-row is a bug in the
+rule, as on `stdlib/`; only a diagnostic that is true of the package (it
+declares `Object` where it means `Symbol | String`) is fixed in the package.
+
 ## 6. Cost
 
 Prototype: a `cfg(test)`-only hook at the top of `is_type_compatible` (`COMPAT_HOOK` in `compat.rs`, unset by
