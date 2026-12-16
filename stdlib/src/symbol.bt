@@ -66,8 +66,6 @@ sealed typed Object subclass: Symbol
 
   // === Comparison ===
 
-  // BT-6377: parameter Symbol narrows ProtoObject
-
   /// Test strict equality with another symbol.
   ///
   /// ## Examples
@@ -77,10 +75,7 @@ sealed typed Object subclass: Symbol
   /// ```
   /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
   /// Rule B).
-  @expect type
-  =:= other :: Symbol -> Boolean @unchecked(other) => @primitive
-
-  // BT-6377: parameter Symbol narrows ProtoObject
+  =:= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
 
   /// Test strict inequality with another symbol.
   ///
@@ -91,10 +86,7 @@ sealed typed Object subclass: Symbol
   /// ```
   /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
   /// Rule B).
-  @expect type
-  =/= other :: Symbol -> Boolean @unchecked(other) => @primitive
-
-  // BT-6377: parameter Symbol narrows ProtoObject
+  =/= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
 
   /// Test inequality with another symbol.
   ///
@@ -105,8 +97,7 @@ sealed typed Object subclass: Symbol
   /// ```
   /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
   /// Rule B).
-  @expect type
-  /= other :: Symbol -> Boolean @unchecked(other) => @primitive
+  /= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver sorts before another symbol (alphabetically by
   /// name, codepoint by codepoint).

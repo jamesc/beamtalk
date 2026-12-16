@@ -25,10 +25,10 @@ Value subclass: Fraction
   /// The denominator, as stored (not normalised).
   denom -> Integer => self.denom
 
-  // BT-6377: parameter Fraction narrows Object
-
   /// Value equality by cross-multiplication, independent of representation.
   ///
-  /// Overrides `Object>>equals:`, which defaults to `=:=`.
-  @expect type
-  equals: other :: Fraction -> Boolean => (self.numer * other denom) =:= (other numer * self.denom)
+  /// Overrides `Object>>equals:`, which defaults to `=:=`. Takes any object, as the parent does
+  /// (BT-6377): one that is not a Fraction is never equal.
+  equals: other :: Object -> Boolean =>
+    (other isKindOf: Fraction) ifFalse: [^false]
+    (self.numer * other denom) =:= (other numer * self.denom)

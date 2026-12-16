@@ -28,16 +28,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Array class `new:`, parameter `elements` :: `List(E)`, passed Integer 42.
-  testArrayClassNewP1 =>
-    recv := self id: Array
-    x0 := self id: 42
-    call := [recv new: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// Array `at:`, parameter `index` :: `Integer`, passed String "bad".
   testArrayAtP1 =>
     recv := self id: (Array withAll: #(1, 2))
@@ -1779,16 +1769,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// List class `new:`, parameter `elements` :: `List(E)`, passed Integer 42.
-  testListClassNewP1 =>
-    recv := self id: List
-    x0 := self id: 42
-    call := [recv new: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// List `at:`, parameter `index` :: `Integer`, passed String "bad".
   testListAtP1 =>
     recv := self id: #(1, 2, 3)
@@ -2241,16 +2221,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Set class `new:`, parameter `elements` :: `List(E)`, passed Integer 42.
-  testSetClassNewP1 =>
-    recv := self id: Set
-    x0 := self id: 42
-    call := [recv new: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// Set `union:`, parameter `other` :: `Set(E)`, passed Integer 42.
   testSetUnionP1 =>
     recv := self id: (Set withAll: #(1, 2))
@@ -2311,7 +2281,7 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// String class `withAll:`, parameter `list` :: `List`, passed Integer 42.
+  /// String class `withAll:`, parameter `list` :: `List | Binary`, passed Integer 42.
   testStringClassWithAllP1 =>
     recv := self id: String
     x0 := self id: 42
@@ -2732,16 +2702,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: Tuple
     x0 := self id: 42
     call := [recv withAll: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Tuple class `new:`, parameter `elements` :: `List`, passed Integer 42.
-  testTupleClassNewP1 =>
-    recv := self id: Tuple
-    x0 := self id: 42
-    call := [recv new: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call

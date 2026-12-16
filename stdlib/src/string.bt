@@ -23,8 +23,6 @@
 sealed typed Binary subclass: String
   uses: Comparable
 
-  // BT-6377: parameter List narrows List | Binary
-
   /// Create a String by joining a list of grapheme cluster strings.
   ///
   /// Useful for constructing a String from the result of `asList` or
@@ -34,8 +32,11 @@ sealed typed Binary subclass: String
   /// ```beamtalk
   /// String class withAll: #("h", "e", "l", "l", "o")  // => "hello"
   /// ```
-  @expect type
-  class withAll: list :: List -> String => @primitive
+  ///
+  /// The parameter is `List | Binary`, as `Binary class>>withAll:` declares it (an override may
+  /// widen a parameter, not narrow it); only a list of Strings is joined, and a Binary raises
+  /// `type_error` (BT-6377).
+  class withAll: list :: List | Binary -> String => @primitive
 
   /// Create a single-character String from a Unicode code point integer.
   ///
