@@ -64,6 +64,7 @@ to avoid temp files on disk.
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
+    reindent_method_source/3,
     complete_method_source/2,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
@@ -112,6 +113,7 @@ to avoid temp files on disk.
     {module_name_for_path, 4},
     {scan_source_dependencies, 2},
     {reindent_method_source, 3},
+    {reindent_method_source, 4},
     {complete_method_source, 3}
 ]).
 
@@ -820,6 +822,20 @@ Produces the on-disk byte-span shape from the compiler's canonical
 reindent_method_source(Source, BaseIndent) ->
     safe_call(
         {port_call, reindent_method_source, [Source, BaseIndent]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+[reindent_method_source/2] for the file `SourceFile' (BT-6344), so the body is
+laid out to that file's project's `[format] line-length'.
+""".
+-spec reindent_method_source(binary(), binary(), binary()) ->
+    {ok, binary()} | {error, atom(), binary()}.
+reindent_method_source(Source, BaseIndent, SourceFile) ->
+    safe_call(
+        {port_call, reindent_method_source, [Source, BaseIndent, SourceFile]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

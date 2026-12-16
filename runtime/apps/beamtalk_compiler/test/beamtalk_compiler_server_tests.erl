@@ -722,6 +722,8 @@ noproc_degradation_test_() ->
             fun class_state_field_defaults_when_down/0},
         {"reindent_method_source/2 when down → {error, noproc, _}",
             fun reindent_method_source_when_down/0},
+        {"reindent_method_source/3 when down → {error, noproc, _}",
+            fun reindent_method_source_with_file_when_down/0},
         {"get_classes/0 when down → #{} (silent fallback)", fun get_classes_when_down/0},
         {"get_protocols/0 when down → #{} (silent fallback)", fun get_protocols_when_down/0},
         {"get_aliases/0 when down → [] (silent fallback)", fun get_aliases_when_down/0}
@@ -778,6 +780,14 @@ class_state_field_defaults_when_down() ->
 reindent_method_source_when_down() ->
     application:stop(beamtalk_compiler),
     Result = beamtalk_compiler_server:reindent_method_source(<<"foo => 1">>, <<"  ">>),
+    application:start(beamtalk_compiler),
+    ?assertMatch({error, noproc, _}, Result).
+
+reindent_method_source_with_file_when_down() ->
+    application:stop(beamtalk_compiler),
+    Result = beamtalk_compiler_server:reindent_method_source(
+        <<"foo => 1">>, <<"  ">>, <<"src/foo.bt">>
+    ),
     application:start(beamtalk_compiler),
     ?assertMatch({error, noproc, _}, Result).
 

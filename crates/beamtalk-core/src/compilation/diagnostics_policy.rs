@@ -147,6 +147,7 @@ const DIAGNOSTIC_CATEGORY_ORDER: &[DiagnosticCategory] = &[
     DiagnosticCategory::DiscardedUpdate,
     DiagnosticCategory::HandleInfoNoCatchAll,
     DiagnosticCategory::NarrowingCast,
+    DiagnosticCategory::LongLine,
 ];
 
 /// Categories that are **off unless a `[diagnostics]` entry enables them**
@@ -1335,6 +1336,7 @@ cascade-drops-update = "off"
 discarded-update = "off"
 handleinfo-no-catch-all = "error"
 narrowing-cast = "lint"
+long-line = "off"
 "#;
         let value: toml::Value = toml::from_str(toml_str).unwrap();
         let table = parse_diagnostics_table(Some(&value)).unwrap();
@@ -1350,6 +1352,10 @@ narrowing-cast = "lint"
         assert_eq!(
             table[&DiagnosticCategory::DefiniteAssignment],
             DiagnosticSeverityOverride::Error
+        );
+        assert_eq!(
+            table[&DiagnosticCategory::LongLine],
+            DiagnosticSeverityOverride::Off
         );
     }
 

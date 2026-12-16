@@ -234,10 +234,10 @@ def whole_literal(expr):
     return False
 
 
-# The formatter's width, read from its one definition.
+# The formatter's default width, read from its one definition.
 LINE_WIDTH = int(
     re.search(
-        r"LINE_WIDTH: isize = (\d+)",
+        r"DEFAULT_LINE_LENGTH: u16 = (\d+)",
         (ROOT / "crates/beamtalk-core/src/unparse/layout.rs").read_text(encoding="utf-8"),
     ).group(1)
 )

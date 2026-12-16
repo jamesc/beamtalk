@@ -122,7 +122,7 @@ arity-mismatch = "warn"
 type = "hint"
 ```
 
-Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `discarded-update`, `handleinfo-no-catch-all`, `narrowing-cast`). `narrowing-cast` is off unless the table enables it (for example `narrowing-cast = "lint"`); every other category is on by default. Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
+Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `discarded-update`, `handleinfo-no-catch-all`, `long-line`, `narrowing-cast`). `narrowing-cast` is off unless the table enables it (for example `narrowing-cast = "lint"`); every other category is on by default. Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
 
 `definite-assignment` ([ADR 0124](ADR/0124-slots-late-assignment-definite-assignment.md) §6) is the construction-site check that a declared, typed, no-default, non-nilable, non-`late` slot is actually supplied — see [Definite Assignment](beamtalk-language-features.md#definite-assignment-adr-0124) in the language reference. It has no site-level `@expect` category by design (the exemption is the `late` declaration, not an annotation), so this table is the only way to change its severity per project. Because a Value's `Warning` has no runtime backstop the way an Actor's does, `definite-assignment = "error"` is a more attractive escalation for a Value-heavy package than for most other categories here.
 
@@ -149,6 +149,23 @@ Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`
 **Want a provable DNU to fail your build, even on an ordinary single-receiver send?** ADR 0100 Rule 1's default (`Hint`) stays quiet even when the checker has fully proven a selector doesn't exist on a concrete, fully-loaded class with no `doesNotUnderstand:` handler — deliberately, to avoid turning today's large body of quiet hints into warnings the instant a project's cross-file/dependency knowledge becomes complete (see the ADR's "Hint vs Warning for the closed-complete case" tension point). That default has a real cost: a genuinely-broken send (e.g. two chained keyword messages accidentally merging into one selector no class implements) can stay a silent `Hint` until it's exercised at runtime. If your project would rather fail the build on a provable DNU than risk that, plain `--warnings-as-errors` already does it with no table entry at all — `dnu` isn't among the gradual-migration categories excluded from that promotion (`unresolved-class`, `unresolved-ffi`, `arity-mismatch`), so its default `Hint` promotes straight to `Error`. Set `dnu = "error"` instead if you want that failure unconditionally, even without the flag — this table is exactly the opt-in escalation lever ADR 0100 Rule 3 reserves for that choice.
 
 See [ADR 0100](ADR/0100-open-world-diagnostic-policy.md) for the full policy rationale.
+
+### `[format]` Section
+
+The width `beamtalk fmt` lays out to, and the width the `long-line` lint checks against. The section and its key are optional.
+
+```toml
+[format]
+line-length = 100
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `line-length` | 100 | Columns a line may fill. A whole number from 20 to 1000. |
+
+`beamtalk fmt`, `beamtalk fmt-check`, the language server's document and range formatting, the compiler port's method sources (the text a live edit records, so that `source_ref` matches what `fmt` writes to the file) and the `long-line` lint all read this one value, so they agree. A file is formatted to the `line-length` of the package it belongs to; with no `beamtalk.toml` the default applies. An invalid value (not a whole number, out of range, or any other key under `[format]`) is an error in `beamtalk build`, `beamtalk lint` and `beamtalk fmt`; the language server and the compiler port log a warning and use the default instead, so an editor keeps formatting. In a dependency's manifest an invalid `[format]` is ignored with a warning. Changing the value reformats the package the next time `fmt` runs: run `beamtalk fmt` after editing it. The language server reads it at each format request; a running workspace started before the change keeps recording method sources at the old width until it restarts.
+
+The `long-line` lint is in [Tooling](beamtalk-tooling.md#long-line-lint-bt-6344); switch it off with `long-line = "off"` in `[diagnostics]`.
 
 ### `[eval]` Section
 

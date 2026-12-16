@@ -35,6 +35,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     categorize_methods/3,
     class_state_field_defaults/3,
     reindent_method_source/3,
+    reindent_method_source/4,
     complete_method_source/3,
     find_selector_send_spans/4,
     find_class_reference_spans/3,
@@ -1356,18 +1357,35 @@ on a transport failure, `{error, port_error, Message}'.
 """.
 -spec reindent_method_source(port(), binary(), binary()) ->
     {ok, binary()} | {error, port_error | bad_argument, binary()}.
-reindent_method_source(Port, Source, BaseIndent) when
-    is_binary(Source), is_binary(BaseIndent)
+reindent_method_source(Port, Source, BaseIndent) ->
+    reindent_method_source(Port, Source, BaseIndent, undefined).
+
+-doc """
+[reindent_method_source/3] for the file `SourceFile' (BT-6344): the port lays
+the body out to the `[format] line-length' of that file's project, the width
+`beamtalk fmt' wrote the file at. `undefined' uses the default width.
+""".
+-spec reindent_method_source(port(), binary(), binary(), binary() | undefined) ->
+    {ok, binary()} | {error, port_error | bad_argument, binary()}.
+reindent_method_source(Port, Source, BaseIndent, SourceFile) when
+    is_binary(Source),
+    is_binary(BaseIndent),
+    (is_binary(SourceFile) orelse SourceFile =:= undefined)
 ->
-    Request = #{
+    Request0 = #{
         command => reindent_method_source,
         source => Source,
         base_indent => BaseIndent
     },
+    Request =
+        case SourceFile of
+            undefined -> Request0;
+            _ -> Request0#{source_path => SourceFile}
+        end,
     port_roundtrip(
         Port, Request, reindent, ?REINDENT_TIMEOUT_MS, fun handle_reindent_response/1, port
     );
-reindent_method_source(_Port, _Source, _BaseIndent) ->
+reindent_method_source(_Port, _Source, _BaseIndent, _SourceFile) ->
     {error, bad_argument, <<"reindent_method_source: source and base_indent must be binary">>}.
 
 -doc """
