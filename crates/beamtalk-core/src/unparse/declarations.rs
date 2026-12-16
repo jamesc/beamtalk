@@ -9,9 +9,9 @@ use super::{
     ClassDefinition, Document, ExpectCategory, Identifier, KeywordPart, Literal,
     LiteralCommentScope, MethodDefinition, Module, NativeDeclaration, PipelineScope,
     ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind, StandaloneMethodDefinition,
-    StateDeclaration, TypeAliasDefinition, break_, concat, docvec, group, join_docs,
-    leading_ends_with_orphaned_doc_comment, leaf, line, nest, nil, unparse_comment,
-    unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
+    StateDeclaration, TypeAliasDefinition, TypeAnnotation, break_, concat, docvec, fill, group,
+    if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf, line, nest, nil,
+    unparse_comment, unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
     unparse_expression_statement, unparse_literal, unparse_literal_at,
     unparse_method_signature_doc_with, unparse_selector_and_params_with, unparse_type_annotation,
     unparse_type_annotation_wrapping, value_with_separator,
@@ -413,8 +413,8 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
         internal_prefix,
         "type ",
         leaf::ident(&type_alias.name.name),
-        " = ",
-        unparse_type_annotation_wrapping(&type_alias.annotation),
+        " =",
+        unparse_alias_target(&type_alias.annotation),
     ];
 
     // Trailing end-of-line comment on the declaration line, e.g.
@@ -428,6 +428,35 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
     docs.push(header);
 
     concat(docs)
+}
+
+/// What follows `type Name =` (BT-6375 rule 5): ` target` for most
+/// annotations. A union that fits stays on the line; one that does not puts
+/// `type Name =` alone on its line and the members under it, each led by
+/// `| `. Members that are all one name or symbol fill the lines, the others
+/// get one line each.
+fn unparse_alias_target(annotation: &TypeAnnotation) -> Document<'static> {
+    let TypeAnnotation::Union { types, .. } = annotation else {
+        return docvec![" ", unparse_type_annotation_wrapping(annotation)];
+    };
+    let atomic = types.iter().all(|t| {
+        matches!(
+            t,
+            TypeAnnotation::Simple(_) | TypeAnnotation::Singleton { .. }
+        )
+    });
+    let mut members: Vec<Document<'static>> = Vec::new();
+    for (i, member) in types.iter().enumerate() {
+        let member_doc = unparse_type_annotation_wrapping(member);
+        if i == 0 {
+            members.push(docvec![if_broken(Document::Str("| "), nil()), member_doc]);
+        } else if atomic {
+            members.push(fill(docvec![break_("", " "), "| ", member_doc]));
+        } else {
+            members.push(docvec![break_("", " "), "| ", member_doc]);
+        }
+    }
+    group(nest(2, docvec![break_("", " "), concat(members)]))
 }
 
 /// Builds a [`Document`] for a [`ProtocolDefinition`] (ADR 0068 Phase 2a).

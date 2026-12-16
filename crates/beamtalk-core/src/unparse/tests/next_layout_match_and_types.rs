@@ -171,7 +171,7 @@ fn a_type_alias_union_wraps_at_its_bars_when_it_does_not_fit() {
     let out = next(&wide);
     assert_ne!(out, wide);
     assert!(
-        out.starts_with("type Tee = #aaaaaaaaaa\n  | #aaaaaaaaaa\n"),
+        out.starts_with("type Tee =\n  | #aaaaaaaaaa | #aaaaaaaaaa"),
         "{out}"
     );
     assert!(out.lines().all(|l| l.len() <= 100), "{out}");

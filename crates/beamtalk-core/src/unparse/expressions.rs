@@ -2246,7 +2246,35 @@ fn unparse_list_literal(
             &slots,
         );
     }
+    if tail.is_none() && elements.iter().all(is_one_token) {
+        return unparse_filled_collection("#(", ")", elem_docs);
+    }
     unparse_collection("#(", ")", elem_docs, tail.map(unparse_expression))
+}
+
+/// A collection whose elements are all one token (BT-6375 rule 5): when it
+/// does not fit, the opener and closer sit on lines of their own and the
+/// elements fill the lines between them, instead of one per line.
+fn unparse_filled_collection(
+    open: &'static str,
+    close: &'static str,
+    docs: Vec<Document<'static>>,
+) -> Document<'static> {
+    let last = docs.len().saturating_sub(1);
+    let mut body: Vec<Document<'static>> = vec![break_("", "")];
+    for (i, doc) in docs.into_iter().enumerate() {
+        let item = if i < last {
+            docvec![before_comma(doc), ","]
+        } else {
+            doc
+        };
+        body.push(if i == 0 {
+            item
+        } else {
+            fill(docvec![break_("", " "), item])
+        });
+    }
+    group(docvec![open, nest(2, concat(body)), break_("", ""), close])
 }
 
 // --- Array literal unparsing ---
@@ -2262,6 +2290,9 @@ fn unparse_array_literal(elements: &[Expression], span: Span) -> Document<'stati
     let elem_docs: Vec<Document<'static>> = elements.iter().map(unparse_expression).collect();
     if let Some(slots) = slots {
         return unparse_commented_literal("#[", "]", elem_docs, None, &slots);
+    }
+    if elements.iter().all(is_one_token) {
+        return unparse_filled_collection("#[", "]", elem_docs);
     }
     unparse_collection("#[", "]", elem_docs, None)
 }
