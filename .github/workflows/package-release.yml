@@ -114,15 +114,33 @@ jobs:
           python3 "$TOOL" check --repository "$GITHUB_REPOSITORY" --head-sha "$sha" "${flags[@]}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare the release notes
+        id: notes
+        if: steps.check.outcome == 'success' && steps.check.outputs.tag_exists != 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$DRY_RUN" = "true" ]; then flags+=(--dry-run); fi
+          python3 "$TOOL" notes --version "$VERSION" --out "$RUNNER_TEMP/release-notes.md" "${flags[@]}"
+
       - name: Create the tag and release
         if: steps.check.outcome == 'success' && steps.check.outputs.tag_exists != 'true' && inputs.dry-run != true
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.check.outputs.tag }}
           SHA: ${{ steps.check.outputs.sha }}
+          NOTES_SOURCE: ${{ steps.notes.outputs.source }}
+          NOTES_FILE: ${{ steps.notes.outputs.notes_file }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "$TAG" --generate-notes
+          if [ "$NOTES_SOURCE" = "changelog" ]; then
+            notes=(--notes-file "$NOTES_FILE")
+          else
+            notes=(--generate-notes)
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "$TAG" "${notes[@]}"
           echo "Tagged $TAG at $SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Look for the registry token

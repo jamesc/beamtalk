@@ -10,6 +10,7 @@ tested instead of living in YAML:
   detect    did `[package] version` change since a base commit?
   check     is the version publishable (X.Y.Z) and is the tag still free?
   registry  add the version to `packages/<name>.toml` in a registry checkout.
+  notes     the release body: the `## <version>` section of CHANGELOG.md (BT-6384).
 
 The registry entry is the one `beamtalk publish` writes (`render_*` in
 crates/beamtalk-cli/src/commands/publish.rs). Python and Rust cannot share the
@@ -227,7 +228,55 @@ def cmd_check(args):
     if resumed:
         print(f"{tag} already exists at {args.head_sha}; resuming at the registry step")
     elif args.dry_run:
-        print(f"DRY RUN: would create tag {tag} and a GitHub release with generated notes")
+        print(f"DRY RUN: would create tag {tag} and a GitHub release")
+    return 0
+
+
+def changelog_section(text, version):
+    """The body of the `## <version>` section of a changelog, None if absent or empty.
+
+    The heading must read exactly `## <version>` (no `v`), so `0.1.1` never
+    matches `## 0.1.10`. The body runs to the next `## ` heading (or the end of
+    the file), excluding the heading line, and is stripped. A `## ` line inside
+    a fenced code block is not a heading.
+    """
+    body = None
+    fence = None
+    for line in text.splitlines():
+        marker = re.match(r"\s*(```+|~~~+)", line)
+        if marker:
+            kind = marker.group(1)[0]
+            if fence is None:
+                fence = kind
+            elif fence == kind:
+                fence = None
+        if fence is None and not marker and line.startswith("## "):
+            if body is not None:
+                break
+            if line.rstrip() == f"## {version}":
+                body = []
+            continue
+        if body is not None:
+            body.append(line)
+    if body is None:
+        return None
+    return "\n".join(body).strip() or None
+
+
+def cmd_notes(args):
+    version = args.version
+    path = Path(args.changelog)
+    section = changelog_section(path.read_text(), version) if path.exists() else None
+    if section is None:
+        set_output("source", "generated")
+        print(f"::notice::[package] no `## {version}` section in {path}; using generated release notes")
+        return 0
+    Path(args.out).write_text(section + "\n")
+    set_output("source", "changelog")
+    set_output("notes_file", args.out)
+    if args.dry_run:
+        print(f"DRY RUN: the release notes would be the `## {version}` section of {path}:")
+        print(section)
     return 0
 
 
@@ -277,6 +326,13 @@ def main(argv=None):
     c.add_argument("--resume", action="store_true", help="accept a tag that is already on --head-sha")
     c.add_argument("--head-sha", default="", help="the commit being released")
     c.set_defaults(fn=cmd_check)
+
+    n = sub.add_parser("notes", help="extract the `## <version>` section of CHANGELOG.md")
+    n.add_argument("--version", required=True, help="the version, without the v")
+    n.add_argument("--changelog", default="CHANGELOG.md")
+    n.add_argument("--out", required=True, help="where to write the notes")
+    n.add_argument("--dry-run", action="store_true")
+    n.set_defaults(fn=cmd_notes)
 
     r = sub.add_parser("registry", help="add the version to packages/<name>.toml")
     r.add_argument("--manifest", default="beamtalk.toml")

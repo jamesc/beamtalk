@@ -463,7 +463,7 @@ git push -u origin release-0.3.0 # open a PR, get it through your checks, merge 
 When the merge changes `[package] version` in `beamtalk.toml`, the reusable workflow [`package-release.yml`](https://github.com/jamesc/beamtalk/blob/main/.github/workflows/package-release.yml) (BT-6218):
 
 1. Refuses if the version is not exactly `X.Y.Z`, or the tag `vX.Y.Z` already exists.
-2. Creates the tag and a GitHub release with generated notes.
+2. Creates the tag and a GitHub release. The notes are the `## <version>` section of `CHANGELOG.md` at the released commit (see [Changelog](#changelog-and-release-notes)); without one it falls back to GitHub's generated notes and prints a notice.
 3. Adds the version to `packages/<name>.toml` in `jamesc/beamtalk-registry` on a `release/<name>-<version>` branch, opens a PR there and enables auto-merge (squash). The registry's review gates the merge. The entry is the one `beamtalk publish` writes. If the version is already listed, no PR is opened.
 
 It never pushes to a protected branch. The registry token is the repository secret `REGISTRY_TOKEN`: a fine-grained token for `jamesc/beamtalk-registry` only, with Contents and Pull requests read/write. Without the secret the workflow still tags and releases and skips the registry PR with a notice; add the version to the registry by hand.
@@ -513,9 +513,34 @@ jobs:
       REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
 ```
 
-A push that touches `beamtalk.toml` without changing `[package] version` releases nothing. To see what a release would do, run the workflow from the Actions tab with `dry-run` on: it prints the tag step and the registry diff and writes nothing. A re-run refuses when the tag already exists, so a stale or repeated release cannot tag twice. If the tag was created but the registry PR failed, fix the cause (usually `REGISTRY_TOKEN`) and run the workflow again from the Actions tab with `resume` on (`ref` the released commit): a tag that is already on that commit is accepted, tagging is skipped and the registry step runs. Or open the registry PR by hand with the same entry (`beamtalk publish --dry-run` prints it).
+A push that touches `beamtalk.toml` without changing `[package] version` releases nothing. To see what a release would do, run the workflow from the Actions tab with `dry-run` on: it prints the tag step, the release notes it would use and the registry diff, and writes nothing. A re-run refuses when the tag already exists, so a stale or repeated release cannot tag twice. If the tag was created but the registry PR failed, fix the cause (usually `REGISTRY_TOKEN`) and run the workflow again from the Actions tab with `resume` on (`ref` the released commit): a tag that is already on that commit is accepted, tagging is skipped and the registry step runs. Or open the registry PR by hand with the same entry (`beamtalk publish --dry-run` prints it).
 
 The workflow's logic is `scripts/ci/package_release.py`; `scripts/ci/fixtures/package-release/registry-entry-cases.json` pins its output against `beamtalk publish`'s writer from both sides.
+
+#### Changelog and release notes
+
+Write the release notes in the version-bump PR, in the package's `CHANGELOG.md`: one `## <version>` section per release, newest first, written for users in prose (what changed for someone using the package), not a list of PR titles. The heading is exactly `## ` and the version without the `v`. The release body is the text from that heading to the next `## ` heading, trimmed. A `## Unreleased` section is allowed for work in progress and is never used as notes. `0.1.1` never matches `## 0.1.10`.
+
+```markdown
+# Changelog
+
+## Unreleased
+
+- Streaming response bodies (in progress).
+
+## 0.2.0
+
+`HttpClient` now follows redirects by default, up to five hops. Pass
+`followRedirects: false` to keep the old behaviour.
+
+A request that times out raises `TimeoutError` instead of a generic `Error`.
+
+## 0.1.1
+
+Fixes a crash when a response had no `Content-Length` header.
+```
+
+If `CHANGELOG.md` has no section for the version being released, the release uses generated notes instead.
 
 #### Releasing with `beamtalk publish`
 
