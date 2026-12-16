@@ -11,7 +11,7 @@ use super::{
     GapComments, GapSlot, Identifier, KeywordPart, Literal, LiteralCommentSlots, LiteralComments,
     MapPair, MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern, PipelineSends,
     Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, fill, fits,
-    fits_after_break, group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil,
+    fits_after_break, fits_all, group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil,
     unparse_comment, unparse_comment_attachment_leading, unparse_expect_categories,
     unparse_keyword_part, unparse_type_annotation,
 };
@@ -23,13 +23,22 @@ use crate::source_analysis::{TokenKind, is_binary_selector, lex_with_eof, parse_
 /// trailing comment (end of line after the expression).
 #[must_use]
 pub(crate) fn unparse_expression_statement(stmt: &ExpressionStatement) -> Document<'static> {
+    unparse_expression_statement_with(stmt, unparse_expression(&stmt.expression))
+}
+
+/// [`unparse_expression_statement`] with the statement's expression already
+/// unparsed as `expression`.
+pub(crate) fn unparse_expression_statement_with(
+    stmt: &ExpressionStatement,
+    expression: Document<'static>,
+) -> Document<'static> {
     let mut docs: Vec<Document<'static>> = Vec::new();
 
     // Leading comments — each on its own line before the expression
     docs.extend(unparse_comment_attachment_leading(&stmt.comments));
 
     // The expression
-    docs.push(unparse_expression(&stmt.expression));
+    docs.push(expression);
 
     // Trailing comment — end of the same line
     if let Some(trail) = &stmt.comments.trailing {
@@ -667,8 +676,88 @@ fn unparse_message_send(
     arguments: &[Expression],
     is_cast: bool,
 ) -> Document<'static> {
+    // The request to break every keyword (rule 9) is for this send, not for
+    // one inside its receiver: take it before the receiver is unparsed and put
+    // it back after.
+    let run_breaks = RUN_BREAKS_KEYWORDS.with(|f| f.replace(false));
     let recv_doc = unparse_operand(receiver, OperandSlot::receiver_of(selector));
-    unparse_message(recv_doc, selector, arguments, is_cast)
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(run_breaks));
+    let doc = unparse_message(recv_doc, selector, arguments, is_cast);
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(false));
+    doc
+}
+
+thread_local! {
+    /// Set by [`unparse_run_member`] for the one send it is about to unparse,
+    /// so that send puts every keyword on its own line (BT-6375 rule 9).
+    static RUN_BREAKS_KEYWORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `expr` unparsed with, when `broken`, every keyword of a multi-keyword send
+/// on its own line.
+fn unparse_run_member(expr: &Expression, broken: bool) -> Document<'static> {
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(broken));
+    let doc = unparse_expression(expr);
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(false));
+    doc
+}
+
+/// The expression of each statement, unparsed (BT-6375 rule 9): in a run of
+/// consecutive sends of one multi-keyword selector, when any of them does not
+/// fit on its line, all of them break one keyword per line, so the run reads
+/// alike. Whether they fit is decided while printing, at the column they
+/// stand in.
+pub(super) fn statement_expression_docs(stmts: &[ExpressionStatement]) -> Vec<Document<'static>> {
+    let selector_of = |stmt: &ExpressionStatement| match &stmt.expression {
+        Expression::MessageSend {
+            selector: MessageSelector::Keyword(parts),
+            is_cast: false,
+            ..
+        } if parts.len() > 1 && Pipeline::of(&stmt.expression).is_none() => {
+            Some(parts.iter().map(|p| p.keyword.as_str()).collect::<String>())
+        }
+        _ => None,
+    };
+    let mut docs: Vec<Document<'static>> = Vec::with_capacity(stmts.len());
+    let mut start = 0;
+    while start < stmts.len() {
+        let Some(name) = selector_of(&stmts[start]) else {
+            docs.push(unparse_expression(&stmts[start].expression));
+            start += 1;
+            continue;
+        };
+        let mut end = start + 1;
+        while end < stmts.len() && selector_of(&stmts[end]).as_deref() == Some(name.as_str()) {
+            end += 1;
+        }
+        let run = &stmts[start..end];
+        if run.len() == 1 {
+            docs.push(unparse_expression(&run[0].expression));
+        } else {
+            let normal: Vec<Document<'static>> = run
+                .iter()
+                .map(|s| unparse_expression(&s.expression))
+                .collect();
+            if normal.iter().any(Document::contains_hard_line) {
+                // A member that already spans lines breaks the run.
+                docs.extend(run.iter().map(|s| unparse_run_member(&s.expression, true)));
+            } else {
+                let probes: Vec<Document<'static>> = normal
+                    .iter()
+                    .map(|doc| leaf::raw_text(render_flat(doc)))
+                    .collect();
+                for (stmt, doc) in run.iter().zip(normal) {
+                    docs.push(fits_all(
+                        probes.clone(),
+                        doc,
+                        unparse_run_member(&stmt.expression, true),
+                    ));
+                }
+            }
+        }
+        start = end;
+    }
+    docs
 }
 
 /// Builds a send's document from its already-built receiver document: the
@@ -941,6 +1030,7 @@ fn unparse_message_laid_out(
             }
         }
         MessageSelector::Keyword(parts) => {
+            let run_breaks = RUN_BREAKS_KEYWORDS.with(|f| f.replace(false));
             let recv_doc = if broken_keywords == BrokenKeywords::UnderReceiver {
                 match hug_lone_block(recv_doc, parts, arguments) {
                     Ok(hugged) => return docvec![hugged, cast_suffix],
@@ -973,7 +1063,8 @@ fn unparse_message_laid_out(
                 || arguments
                     .iter()
                     .any(|a| gap_comments(a.span().start(), GapSlot::AfterKeyword).is_some())
-                || arg_docs.iter().any(Document::contains_hard_line);
+                || arg_docs.iter().any(Document::contains_hard_line)
+                || (run_breaks && parts.len() > 1);
             // BT-6375 rule 3: a send of one keyword stays together unless
             // breaking before the keyword makes it fit.
             if let Some(single) = single_keyword_send(
@@ -1608,12 +1699,13 @@ fn unparse_block_broken_inner(
     close_gap: Option<&GapComments>,
 ) -> Document<'static> {
     let mut body_docs: Vec<Document<'static>> = Vec::new();
-    for (i, stmt) in body.iter().enumerate() {
+    let expressions = statement_expression_docs(body);
+    for (i, (stmt, expression)) in body.iter().zip(expressions).enumerate() {
         if i > 0 && stmt.preceding_blank_line {
             body_docs.push(line());
         }
         body_docs.push(line());
-        body_docs.push(unparse_expression_statement(stmt));
+        body_docs.push(unparse_expression_statement_with(stmt, expression));
     }
     if let Some(gap) = close_gap {
         for (i, comment) in gap.same_line.iter().enumerate() {

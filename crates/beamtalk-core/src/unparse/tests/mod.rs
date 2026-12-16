@@ -41,5 +41,6 @@ mod rule_keyword_together;
 mod rule_match_arm;
 mod rule_one_statement_block;
 mod rule_paren_close;
+mod rule_run_of_sends;
 mod statements_and_class_formatting;
 mod traits_round_trip;

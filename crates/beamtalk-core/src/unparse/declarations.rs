@@ -11,10 +11,10 @@ use super::{
     ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind, StandaloneMethodDefinition,
     StateDeclaration, TypeAliasDefinition, TypeAnnotation, break_, concat, docvec, fill,
     fits_within, group, if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf, line,
-    nest, nil, unparse_comment, unparse_comment_attachment_leading, unparse_doc_comment,
-    unparse_expression, unparse_expression_statement, unparse_literal, unparse_literal_at,
-    unparse_method_signature_doc_with, unparse_selector_and_params_with, unparse_type_annotation,
-    unparse_type_annotation_wrapping, value_with_separator,
+    nest, nil, statement_expression_docs, unparse_comment, unparse_comment_attachment_leading,
+    unparse_doc_comment, unparse_expression, unparse_expression_statement, unparse_literal,
+    unparse_literal_at, unparse_method_signature_doc_with, unparse_selector_and_params_with,
+    unparse_type_annotation, unparse_type_annotation_wrapping, value_with_separator,
 };
 
 /// One of the four top-level declaration kinds that can appear in a
@@ -849,7 +849,8 @@ pub(super) fn unparse_method_definition_inner(
                 header_and_body.push(unparse_comment(trail));
             }
             let mut body_docs: Vec<Document<'static>> = Vec::new();
-            for stmt in stmts {
+            let expressions = statement_expression_docs(stmts);
+            for (stmt, expression) in stmts.iter().zip(expressions) {
                 // Emit an extra blank line before statements that had one in source
                 if stmt.preceding_blank_line {
                     // Use a raw newline for blank lines to avoid trailing whitespace
@@ -858,7 +859,7 @@ pub(super) fn unparse_method_definition_inner(
                 }
                 body_docs.push(line());
                 body_docs.extend(unparse_comment_attachment_leading(&stmt.comments));
-                body_docs.push(unparse_expression(&stmt.expression));
+                body_docs.push(expression);
                 if let Some(trail) = &stmt.comments.trailing {
                     body_docs.push(Document::Str("  "));
                     body_docs.push(unparse_comment(trail));
