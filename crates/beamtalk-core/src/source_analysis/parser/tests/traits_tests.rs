@@ -602,3 +602,41 @@ fn parse_protocol_expect_on_second_provided_method_bt_3671() {
         "second method carries the @expect"
     );
 }
+
+// ==========================================================================
+// Protocol signatures wrapped over several lines (BT-6372)
+// ==========================================================================
+
+#[test]
+fn parse_protocol_signature_wrapped_one_keyword_part_per_line() {
+    let module = parse_ok(
+        "Protocol define: Wide
+  short -> Integer
+  class sendfile: socket :: Object
+    filename: filename :: String
+    offset: offset :: Integer -> Result(Integer, Object)
+  other -> Nil
+",
+    );
+    let protocol = &module.protocols[0];
+    assert_eq!(protocol.method_signatures.len(), 2);
+    assert_eq!(protocol.class_method_signatures.len(), 1);
+    let sig = &protocol.class_method_signatures[0];
+    assert_eq!(sig.selector.name(), "sendfile:filename:offset:");
+    assert_eq!(sig.parameters.len(), 3);
+    assert!(sig.return_type.is_some());
+}
+
+#[test]
+fn parse_protocol_keyword_at_the_signature_indent_starts_the_next_signature() {
+    let module = parse_ok(
+        "Protocol define: Two
+  at: index :: Integer
+  put: value :: Object
+",
+    );
+    let sigs = &module.protocols[0].method_signatures;
+    assert_eq!(sigs.len(), 2, "same indent: two signatures");
+    assert_eq!(sigs[0].selector.name(), "at:");
+    assert_eq!(sigs[1].selector.name(), "put:");
+}
