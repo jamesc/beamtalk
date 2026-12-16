@@ -228,7 +228,7 @@ impl SimpleLanguageService {
             }
         }
 
-        // Check protocol definitions (name, type-param bounds, method sigs)
+        // Check protocol definitions (name, method sigs)
         for protocol in &file_data.module.protocols {
             if let Some(ident) = Self::find_identifier_in_protocol(protocol, offset_val) {
                 return Some(ident);
@@ -274,7 +274,7 @@ impl SimpleLanguageService {
 
     /// Walk a class definition looking for an identifier at the given offset.
     ///
-    /// Covers: class name, superclass, type-parameter bounds, state
+    /// Covers: class name, superclass, state
     /// type annotations, and method bodies (parameters, return
     /// type, body statements).
     fn find_identifier_in_class(
@@ -298,9 +298,6 @@ impl SimpleLanguageService {
                 superclass.span,
                 IdentifierContext::TypeReference,
             ));
-        }
-        if let Some(ident) = Self::find_identifier_in_type_params(&class.type_params, offset_val) {
-            return Some(ident);
         }
         for state in &class.state {
             if let Some(type_annotation) = &state.type_annotation
@@ -332,7 +329,7 @@ impl SimpleLanguageService {
 
     /// Walk a protocol definition looking for an identifier at the given offset.
     ///
-    /// Covers: protocol name, type-parameter bounds, and
+    /// Covers: protocol name and
     /// method signature type annotations (both instance and class-side).
     fn find_identifier_in_protocol(
         protocol: &beamtalk_core::ast::ProtocolDefinition,
@@ -344,10 +341,6 @@ impl SimpleLanguageService {
                 protocol.name.span,
                 IdentifierContext::TypeReference,
             ));
-        }
-        if let Some(ident) = Self::find_identifier_in_type_params(&protocol.type_params, offset_val)
-        {
-            return Some(ident);
         }
         for sig in protocol
             .method_signatures
@@ -419,28 +412,6 @@ impl SimpleLanguageService {
         for stmt in body {
             if let Some(ident) = Self::find_identifier_in_expr(&stmt.expression, offset) {
                 return Some(ident);
-            }
-        }
-        None
-    }
-
-    /// Check a list of `TypeParamDecl` for an identifier at the offset.
-    ///
-    /// Returns the protocol bound identifier when the cursor is on the bound,
-    /// e.g., `Printable` in `Logger(T :: Printable)` or `Mapper(T :: Printable)`.
-    /// The parameter name itself (e.g., `T`) is intentionally not returned —
-    /// type-parameter names are local to their declaration and have no global
-    /// definition to navigate to.
-    fn find_identifier_in_type_params(
-        type_params: &[beamtalk_core::ast::TypeParamDecl],
-        offset_val: u32,
-    ) -> Option<(Identifier, Span, IdentifierContext)> {
-        for param in type_params {
-            if let Some(bound) = &param.bound
-                && offset_val >= bound.span.start()
-                && offset_val < bound.span.end()
-            {
-                return Some((bound.clone(), bound.span, IdentifierContext::TypeReference));
             }
         }
         None

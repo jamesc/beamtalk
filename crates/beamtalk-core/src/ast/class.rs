@@ -199,7 +199,6 @@ pub struct ClassDefinition {
     ///
     /// Empty for non-generic classes. Populated by the parser when parenthesized
     /// type parameters appear after the class name in the definition.
-    /// Each parameter may optionally carry a protocol bound (ADR 0068 Phase 2d).
     pub type_params: Vec<TypeParamDecl>,
     /// Type arguments applied to the superclass (e.g., `(E)` in `Collection(E) subclass: Array(E)`).
     ///
@@ -491,7 +490,6 @@ pub struct ProtocolDefinition {
     /// Type parameters for generic protocols (e.g., `E` in `Collection(E)`).
     ///
     /// Empty for non-generic protocols.
-    /// Each parameter may optionally carry a protocol bound (ADR 0068 Phase 2d).
     pub type_params: Vec<TypeParamDecl>,
     /// Required instance method signatures.
     pub method_signatures: Vec<ProtocolMethodSignature>,

@@ -587,12 +587,9 @@ impl Parser {
         Some(ShapeVersionDeclaration { version, span })
     }
 
-    /// Parses optional type parameters: `(T, E)` or `(T :: Printable, E)`.
+    /// Parses optional type parameters: `(T, E)`.
     ///
-    /// Each type parameter may optionally have a protocol bound after `::`.
     /// Returns an empty `Vec` if no `(` follows the current position.
-    ///
-    /// **References:** ADR 0068 Phase 2d — type parameter bounds
     pub(super) fn parse_optional_type_params(&mut self) -> Vec<TypeParamDecl> {
         if !matches!(self.current_kind(), TokenKind::LeftParen) {
             return Vec::new();
@@ -614,21 +611,22 @@ impl Parser {
         params
     }
 
-    /// Parses a single type parameter declaration: `T` or `T :: Printable`.
+    /// Parses a single type parameter declaration: `T`.
     ///
-    /// The `::` syntax mirrors type annotations elsewhere in the language
-    /// (ADR 0053) and reads as "T conforms to Printable".
+    /// A protocol bound (`T :: Printable`) is a parse error: bounded type
+    /// parameters were removed (BT-5347). The bound is consumed so the rest of
+    /// the declaration still parses.
     fn parse_type_param_decl(&mut self) -> TypeParamDecl {
         let name = self.parse_identifier("Expected type parameter name");
-        // Check for `::` bound: `T :: Printable`
         if matches!(self.current_kind(), TokenKind::DoubleColon) {
+            self.error(
+                "bounded type parameters were removed (BT-5347); annotate the parameter or \
+                 method argument with the protocol instead",
+            );
             self.advance(); // consume `::`
-            let bound = self.parse_identifier("Expected protocol name after '::'");
-            let span = name.span.merge(bound.span);
-            TypeParamDecl::bounded(name, bound, span)
-        } else {
-            TypeParamDecl::unbounded(name)
+            let _ = self.parse_identifier("Expected protocol name after '::'");
         }
+        TypeParamDecl::new(name)
     }
 
     /// Parses optional superclass type arguments: `(E)`, `(Integer)`, `(K, V)`.

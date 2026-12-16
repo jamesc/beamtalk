@@ -230,7 +230,6 @@ fn class_info_Actor() -> ClassInfo {
                 MethodInfo { selector: "supervisionSpec".into(), arity: 0, defined_in: "Actor".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("SupervisionSpec")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return a SupervisionSpec for this actor class with default settings.\n\nCreates a SupervisionSpec with `actorClass` set to the receiver and\n`restart` set from `supervisionPolicy`. Use the fluent `with*:` API to\noverride per-child settings:\n\n## Examples\n```beamtalk\nDatabasePool supervisionSpec\n    // => SupervisionSpec with actorClass: DatabasePool, restart: #temporary\n\nDatabasePool supervisionSpec withId: #primary withArgs: #{#role => #primary}\n```\n\nA child started from the spec starts like `spawnWith:`: its start\nreturns once its `initialize` has returned, and an `initialize` that\nraises fails the supervisor's start (see `initialize`).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -264,7 +263,6 @@ fn class_info_ActorSpawned() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -298,7 +296,6 @@ fn class_info_ActorStopped() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -332,7 +329,6 @@ fn class_info_Announcement() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -373,7 +369,6 @@ fn class_info_AnnouncementNavigation() -> ClassInfo {
                 MethodInfo { selector: "of:".into(), arity: 1, defined_in: "AnnouncementNavigation".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("AnnouncementNavigation")), param_types: vec![Some(DeclaredType::simple("Announcer"))], param_names: vec!["anAnnouncer".into()], unchecked_params: BTreeSet::new(), doc: Some("A navigation over a specific `anAnnouncer` — reports only that announcer's\nsubscriptions (BT-2454).\n\n## Examples\n```beamtalk\nAnnouncementNavigation of: (Announcer new)\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -420,7 +415,6 @@ fn class_info_Announcer() -> ClassInfo {
                 MethodInfo { selector: "new".into(), arity: 0, defined_in: "Announcer".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::SelfType), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Create a new Announcer handle (mints a fresh runtime ref via FFI).\n\nInherited by subclasses (BT-4479): `Announcer subclass: MyAnnouncer`\nthen `MyAnnouncer new` runs this constructor with `self` = `MyAnnouncer`,\nso the handle carries the subclass name.\n\n## Examples\n```beamtalk\na := Announcer new\na class   // => Announcer\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -477,7 +471,6 @@ fn class_info_Array() -> ClassInfo {
                 MethodInfo { selector: "new:".into(), arity: 1, defined_in: "Array".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Array", vec![DeclaredType::simple("E")])), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("E")]))], param_names: vec!["elements".into()], unchecked_params: BTreeSet::new(), doc: Some("Create an Array from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nArray new: #(1, 2, 3)            // => #[1, 2, 3]\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["E".into()],
-            type_param_bounds: vec![None],
             superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
     }
 }
@@ -522,7 +515,6 @@ fn class_info_AtomicCounter() -> ClassInfo {
                 MethodInfo { selector: "named:".into(), arity: 1, defined_in: "AtomicCounter".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("AtomicCounter")), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec!["name".into()], unchecked_params: BTreeSet::new(), doc: Some("Look up an existing counter by name (class method).\n\nRaises `not_found` if no counter with this name exists.\nRaises `type_error` if the argument is not a Symbol.\n\n## Examples\n```beamtalk\nc := AtomicCounter named: #requests\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -556,7 +548,6 @@ fn class_info_BEAMError() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -602,7 +593,6 @@ fn class_info_Bag() -> ClassInfo {
                 MethodInfo { selector: "withAll:".into(), arity: 1, defined_in: "Bag".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Bag", vec![DeclaredType::simple("E")])), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("E")]))], param_names: vec!["list".into()], unchecked_params: BTreeSet::from(["list".into()]), doc: Some("Create a Bag containing all elements from a list.\n\n## Examples\n```beamtalk\nBag withAll: #(1, 2, 1, 3)   // => Bag(1 x 2, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: an `Array`, `Interval` or `Set` has always been accepted (ADR 0160 decision 3), which a `List` guard would reject. The body checks for a `Collection` by hand, in the one wording, so `Bag withAll: 42` raises.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["E".into()],
-            type_param_bounds: vec![None],
             superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
     }
 }
@@ -646,7 +636,6 @@ fn class_info_Beamtalk() -> ClassInfo {
                 MethodInfo { selector: "version".into(), arity: 0, defined_in: "Beamtalk".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("String")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return the Beamtalk version string.\n\n## Examples\n```beamtalk\nBeamtalk version\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -725,7 +714,6 @@ fn class_info_Behaviour() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -787,7 +775,6 @@ fn class_info_Binary() -> ClassInfo {
                 MethodInfo { selector: "fromHex:".into(), arity: 1, defined_in: "Binary".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Result", vec![DeclaredType::simple("Binary"), DeclaredType::simple("Error")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["str".into()], unchecked_params: BTreeSet::new(), doc: Some("Decode a hexadecimal string to a Binary.\n\nAccepts upper- or lower-case hex digits. Returns a Result: failure\ncovers odd length or non-hex-digit characters.\n\n## Examples\n```beamtalk\n(Binary fromHex: \"68656c6c6f\") unwrap asStringUnchecked   // => \"hello\"\n(Binary fromHex: \"zz\") isError                             // => true\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -821,7 +808,6 @@ fn class_info_BindingChanged() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -865,7 +851,6 @@ fn class_info_BindingsView() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -906,7 +891,6 @@ fn class_info_Bitstring() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -957,7 +941,6 @@ fn class_info_Block() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1002,7 +985,6 @@ fn class_info_Boolean() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1090,7 +1072,6 @@ fn class_info_ChangeEntry() -> ClassInfo {
                 MethodInfo { selector: "seq:className:selector:kind:oldClass:oldSelector:side:intent:flushable:authorKind:sourceFile:orphan:priorEpoch:active:shadowed:clean:diff:".into(), arity: 17, defined_in: "ChangeEntry".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("ChangeEntry")), param_types: vec![Some(DeclaredType::simple("Integer")), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("Boolean")), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::union(vec![DeclaredType::simple("String"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("Boolean")), Some(DeclaredType::simple("Boolean")), Some(DeclaredType::simple("Boolean")), Some(DeclaredType::simple("Boolean")), Some(DeclaredType::simple("Boolean")), Some(DeclaredType::union(vec![DeclaredType::simple("String"), DeclaredType::simple("Nil")]))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `ChangeEntry`. Args: seq (default: 0), className (default: #unknown), selector (default: nil), kind (default: #unknown), oldClass (default: nil), oldSelector (default: nil), side (default: nil), intent (default: #unknown), flushable (default: false), authorKind (default: #unknown), sourceFile (default: nil), orphan (default: false), priorEpoch (default: false), active (default: false), shadowed (default: false), clean (default: false), diff (default: nil).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1155,7 +1136,6 @@ fn class_info_ChangeLog() -> ClassInfo {
                 MethodInfo { selector: "entries:".into(), arity: 1, defined_in: "ChangeLog".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("ChangeLog")), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("ChangeEntry")]))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `ChangeLog`. Args: entries (default: #()).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1210,7 +1190,6 @@ fn class_info_Character() -> ClassInfo {
                 MethodInfo { selector: "value:".into(), arity: 1, defined_in: "Character".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Character")), param_types: vec![Some(DeclaredType::simple("Integer"))], param_names: vec!["codepoint".into()], unchecked_params: BTreeSet::new(), doc: Some("Create a Character from a Unicode codepoint integer (class method).\n\n## Examples\n```beamtalk\nCharacter value: 65      // => $A\n```".into()), origin: None, primitive: Some("value:".into()), constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1249,7 +1228,6 @@ fn class_info_Class() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1309,7 +1287,6 @@ fn class_info_ClassBuilder() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1343,7 +1320,6 @@ fn class_info_ClassLoaded() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1377,7 +1353,6 @@ fn class_info_ClassRemoved() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1448,7 +1423,6 @@ fn class_info_Collection() -> ClassInfo {
                 MethodInfo { selector: "withAll:".into(), arity: 1, defined_in: "Collection".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::SelfType), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("E")]))], param_names: vec!["list".into()], unchecked_params: BTreeSet::from(["list".into()]), doc: Some("Factory method — create a collection of this type from a list.\n\nDefault implementation returns the list as-is, giving `List` results\nfor custom user-defined Collection subclasses. Sealed built-in types\n(List, Set, Array, Tuple, String) override this to produce their own type.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: this default has always answered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard would reject. The body checks for a `Collection` by hand, in the one wording, so `Collection withAll: 42` raises.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["E".into()],
-            type_param_bounds: vec![None],
             superclass_type_args: vec![],
     }
 }
@@ -1490,7 +1464,6 @@ fn class_info_CompiledMethod() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1532,7 +1505,6 @@ fn class_info_Console() -> ClassInfo {
                 MethodInfo { selector: "readLine:".into(), arity: 1, defined_in: "Console".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::union(vec![DeclaredType::simple("String"), DeclaredType::simple("Nil")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["prompt".into()], unchecked_params: BTreeSet::new(), doc: Some("Write a prompt to stdout (no newline), then read one line from stdin.\n\nSame return contract as `readLine`.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns nil when stdin is closed.\nConsole readLine: \"name? \"\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1605,7 +1577,6 @@ fn class_info_DateTime() -> ClassInfo {
                 MethodInfo { selector: "parse:format:".into(), arity: 2, defined_in: "DateTime".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Result", vec![DeclaredType::simple("DateTime"), DeclaredType::simple("Error")])), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("String"), DeclaredType::simple("Binary")])), Some(DeclaredType::union(vec![DeclaredType::simple("String"), DeclaredType::simple("Binary")]))], param_names: vec!["str".into(), "pattern".into()], unchecked_params: BTreeSet::new(), doc: Some("Parse `str` using the pattern language documented at `format:` — the\nfallible, Result-based counterpart to `fromString:`.\n\nReturns `Result ok: dateTime` on success, `Result error:` if `str`\ndoesn't match `pattern` or the parsed fields form an invalid date/time.\nThe pattern language has no offset token, so the result is always UTC.\n\n## Examples\n```beamtalk\nDateTime parse: \"2026-07-25 14:30:00\" format: \"yyyy-MM-dd HH:mm:ss\"\n// => Result ok: DateTime(2026-07-25T14:30:00Z)\n(DateTime parse: \"not a date\" format: \"yyyy-MM-dd\") isOk\n// => false\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1659,7 +1630,6 @@ fn class_info_Dictionary() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec!["K".into(), "V".into()],
-            type_param_bounds: vec![None, None],
             superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 1 }],
     }
 }
@@ -1699,7 +1669,6 @@ fn class_info_Digest() -> ClassInfo {
                 MethodInfo { selector: "hmacSha512:key:".into(), arity: 2, defined_in: "Digest".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Binary")), param_types: vec![Some(DeclaredType::simple("Binary")), Some(DeclaredType::simple("Binary"))], param_names: vec!["input".into(), "key".into()], unchecked_params: BTreeSet::new(), doc: Some("HMAC-SHA512 message authentication code of `input` using `key`.\n\n## Examples\n```beamtalk\n(Digest hmacSha512: \"message\" key: \"secret\") size   // => 64\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1762,7 +1731,6 @@ fn class_info_Duration() -> ClassInfo {
                 MethodInfo { selector: "fromString:".into(), arity: 1, defined_in: "Duration".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Duration")), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("String"), DeclaredType::simple("Binary")]))], param_names: vec!["str".into()], unchecked_params: BTreeSet::new(), doc: Some("Parse an ISO 8601 duration string (e.g. \"PT1H30M\", \"P1DT2H\", \"PT0.250S\").\n\nAccepts an optional leading \"-\" for negative durations. Round-trips with\n`asString`. Weeks/months/years are not supported (calendar-dependent).\nFractional seconds need a leading digit before the decimal point\n(\"PT0.5S\", not \"PT.5S\").\n\n## Examples\n```beamtalk\n(Duration fromString: \"PT1H30M\") asMinutes     // => 90\n(Duration fromString: \"PT0.250S\") asMilliseconds  // => 250\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1829,7 +1797,6 @@ fn class_info_DynamicSupervisor() -> ClassInfo {
                 MethodInfo { selector: "current".into(), arity: 0, defined_in: "DynamicSupervisor".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::union(vec![DeclaredType::SelfType, DeclaredType::simple("Nil")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return the running `supervise` pool, or nil if not started (spawned\nand nested pools are not `current`).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["C".into()],
-            type_param_bounds: vec![None],
             superclass_type_args: vec![],
     }
 }
@@ -1865,7 +1832,6 @@ fn class_info_Erlang() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1901,7 +1867,6 @@ fn class_info_ErlangModule() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -1935,7 +1900,6 @@ fn class_info_Error() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2010,7 +1974,6 @@ fn class_info_Ets() -> ClassInfo {
                 MethodInfo { selector: "newOrExisting:type:".into(), arity: 2, defined_in: "Ets".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Ets")), param_types: vec![Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("EtsTableType"))], param_names: vec!["name".into(), "tableType".into()], unchecked_params: BTreeSet::new(), doc: Some("Create a named table or return the existing one.\n\nIf a table with the given name already exists, returns an `Ets` instance\nwrapping it. Otherwise creates a new table with the specified type.\nThis is useful in setUp/tearDown cycles where the previous owner may\nstill be alive.\n\n## Examples\n```beamtalk\ntable := Ets newOrExisting: #events type: #set\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["K".into(), "V".into()],
-            type_param_bounds: vec![None, None],
             superclass_type_args: vec![],
     }
 }
@@ -2044,7 +2007,6 @@ fn class_info_EtsTid() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2097,7 +2059,6 @@ fn class_info_Exception() -> ClassInfo {
                 MethodInfo { selector: "signalKind:class:selector:hint:".into(), arity: 4, defined_in: "Exception".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Never")), param_types: vec![Some(DeclaredType::simple("ExceptionKind")), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("String"))], param_names: vec!["kind".into(), "cls".into(), "sel".into(), "hint".into()], unchecked_params: BTreeSet::new(), doc: Some("Signal a named error kind with a caller-supplied hint.\n\nThe general, pure-Beamtalk way to signal an error with a specific kind\n(`#index_out_of_bounds`, `#empty_collection`, or any other kind in\n`ExceptionKind`) instead of the generic `#user_error` kind `self error:`\nalways raises. Class-side, so no instance allocation is needed —\ncollection classes (core or third-party package) call this to report a\ncondition with the same kind the `@primitive`-backed core collections\n(`Array`, `List`, `String`) raise, and a hint specific to the call site.\nSealed: the receiving class plays no role in the result (unlike\n`signal:`/`signal`, which take their class from the receiver), so\nsending this to a subclass instead of `Exception` itself would be\nmisleading.\n\n## Examples\n```beamtalk\nException\n  signalKind: #index_out_of_bounds\n  class: #ListZipper\n  selector: #left\n  hint: \"already at the start of the sequence\"\n```".into()), origin: None, primitive: Some("classSignalKind:class:selector:hint:".into()), constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2131,7 +2092,6 @@ fn class_info_ExitError() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2174,7 +2134,6 @@ fn class_info_False() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2232,7 +2191,6 @@ fn class_info_File() -> ClassInfo {
                 MethodInfo { selector: "openHandles".into(), arity: 0, defined_in: "File".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Array")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("List every outstanding `open:mode:` handle for diagnostics (class method).\n\nReturns an Array of 3-element Arrays `#[path, mode, owner]`. `owner` is the\npid of the REPL session or calling process that owns the handle (see\n`open:mode:`). Handles from `open:do:` and\n`open:mode:do:` never appear — they are block-scoped and always closed\nbefore the call returns.\n\n## Examples\n```beamtalk\nh := (File open: \"events.log\" mode: #append) unwrap.\nFile openHandles   // => #[#[\"events.log\", #append, <a Pid>]]\nh close.\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2278,7 +2236,6 @@ fn class_info_FileHandle() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2361,7 +2318,6 @@ fn class_info_Float() -> ClassInfo {
                 MethodInfo { selector: "infinity".into(), arity: 0, defined_in: "Float".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Float")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Positive infinity.\n\nNote: BEAM does not support IEEE 754 infinity. This method\nis provided for API completeness but will raise an error.\nUse `isInfinite` to check (always returns false on BEAM).\n\n## Examples\n```beamtalk\nFloat infinity       // => ERROR: BEAM does not support IEEE 754 infinity\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2395,7 +2351,6 @@ fn class_info_FlushCompleted() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2448,7 +2403,6 @@ fn class_info_Inspector() -> ClassInfo {
                 MethodInfo { selector: "on:".into(), arity: 1, defined_in: "Inspector".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Inspector")), param_types: vec![Some(DeclaredType::simple("Object"))], param_names: vec!["anObject".into()], unchecked_params: BTreeSet::new(), doc: Some("Open an inspector cursor on `anObject` (ADR 0095 §1).\n\nFor an actor, the timeout-guarded `sys:get_state` snapshot is captured\nhere, at construction; for a value the subject is taken structurally with no\nprocess contact. `anObject inspect` is the shorthand for `Inspector on:\nanObject` (ADR 0095 §1).\n\n## Examples\n```beamtalk\naCounter := Counter spawn\nInspector on: (Point x: 3 y: 4)   // => Inspector(Point)_  // an Inspector; the fields follow\nInspector on: aCounter            // => Inspector(Counter)_  // an Inspector of kind #actor\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2497,7 +2451,6 @@ fn class_info_InspectorField() -> ClassInfo {
                 MethodInfo { selector: "name:label:value:kind:drillable:".into(), arity: 5, defined_in: "InspectorField".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("InspectorField")), param_types: vec![Some(DeclaredType::simple("Object")), Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Object")), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("Boolean"))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `InspectorField`. Args: name (default: nil), label (default: \"\"), value (default: nil), kind (default: #slot), drillable (default: true).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2531,7 +2484,6 @@ fn class_info_InstantiationError() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2622,7 +2574,6 @@ fn class_info_Integer() -> ClassInfo {
                 MethodInfo { selector: "parse:radix:".into(), arity: 2, defined_in: "Integer".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Result", vec![DeclaredType::simple("Integer"), DeclaredType::simple("Error")])), param_types: vec![Some(DeclaredType::simple("Binary")), Some(DeclaredType::simple("Integer"))], param_names: vec!["text".into(), "base".into()], unchecked_params: BTreeSet::new(), doc: Some("Parse `text` as an integer in base `base` (class method) — the\nfallible, `Result`-based counterpart to `String>>asIntegerRadix:`.\n\nAccepts a `String` or a `Binary` (both spell the same bytes).\nReturns `Result ok: int` on success, `Result error:` with a\n`parse_error` on empty input (`empty integer` hint) or bad digits\n(`not a base-N integer` hint). A radix outside 2..36 raises\n`invalid_argument` — a caller bug, not a parse failure.\n\n## Examples\n```beamtalk\n(Integer parse: \"ff\" radix: 16) unwrap   // => 255\n(Integer parse: \"101\" radix: 2) unwrap    // => 5\n(Integer parse: \"42\" radix: 10) unwrap    // => 42\n(Integer parse: \"zz\" radix: 16) isError   // => true\n(Integer parse: \"\" radix: 10) isError     // => true\n```".into()), origin: None, primitive: Some("parse:radix:".into()), constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2667,7 +2618,6 @@ fn class_info_Interval() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![SuperclassTypeArg::Concrete { declared: DeclaredType::simple("Integer") }],
     }
 }
@@ -2701,7 +2651,6 @@ fn class_info_IoDevice() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2739,7 +2688,6 @@ fn class_info_Json() -> ClassInfo {
                 MethodInfo { selector: "prettyPrint:".into(), arity: 1, defined_in: "Json".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("String")), param_types: vec![Some(DeclaredType::simple("Object"))], param_names: vec!["value".into()], unchecked_params: BTreeSet::new(), doc: Some("Generate a pretty-printed JSON string with indentation (class method).\n\n## Examples\n```beamtalk\nJson prettyPrint: #{\"name\" => \"Ada\", \"age\" => 36}\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2791,7 +2739,6 @@ fn class_info_JsonMapping() -> ClassInfo {
                 MethodInfo { selector: "entries:omitNil:".into(), arity: 2, defined_in: "JsonMapping".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("JsonMapping")), param_types: vec![Some(DeclaredType::simple("List")), Some(DeclaredType::simple("Boolean"))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `JsonMapping`. Args: entries (default: #()), omitNil (default: false).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2872,7 +2819,6 @@ fn class_info_List() -> ClassInfo {
                 MethodInfo { selector: "new:".into(), arity: 1, defined_in: "List".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("E")])), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("E")]))], param_names: vec!["elements".into()], unchecked_params: BTreeSet::from(["elements".into()]), doc: Some("Create a List from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nList new: #(1, 2, 3)             // => #(1, 2, 3)\n```\nunchecked(elements): as `withAll:`, the declared `List(E)` is narrower than the contract. `beamtalk_collection:listNew/1` makes the check itself rather than forwarding to `withAll:`, so the error names `new:`. It stays a plain FFI forward, the shape that lets `new:` run in the caller (BT-4640).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["E".into()],
-            type_param_bounds: vec![None],
             superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
     }
 }
@@ -2927,7 +2873,6 @@ fn class_info_Logger() -> ClassInfo {
                 MethodInfo { selector: "loggerInfo".into(), arity: 0, defined_in: "Logger".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("String")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return a formatted description of the current logger state.\n\n## Examples\n```beamtalk\nLogger loggerInfo\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -2977,7 +2922,6 @@ fn class_info_Metaclass() -> ClassInfo {
                 MethodInfo { selector: "new".into(), arity: 0, defined_in: "Metaclass".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: None, param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Raises an error — metaclasses cannot be constructed directly.\n\nUse `x class class` to obtain a metaclass for a class `x`.\n\n## Examples\n```beamtalk\nMetaclass new   // => ERROR: Cannot call 'new' on Metaclass  // hint: Use x class class to obtain a metaclass\n```".into()), origin: None, primitive: Some("metaclassNew".into()), constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3032,7 +2976,6 @@ fn class_info_Node() -> ClassInfo {
                 MethodInfo { selector: "name:".into(), arity: 1, defined_in: "Node".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Node")), param_types: vec![Some(DeclaredType::simple("Symbol"))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `Node`. Args: name (default: nil).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3066,7 +3009,6 @@ fn class_info_NodeDown() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3100,7 +3042,6 @@ fn class_info_NodeShapeSkew() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3134,7 +3075,6 @@ fn class_info_NodeUp() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3168,7 +3108,6 @@ fn class_info_NodeVersionSkew() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3224,7 +3163,6 @@ fn class_info_Number() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3261,7 +3199,6 @@ fn class_info_OS() -> ClassInfo {
                 MethodInfo { selector: "run:timeout:".into(), arity: 2, defined_in: "OS".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("String")), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::union(vec![DeclaredType::simple("Integer"), DeclaredType::simple("Duration")]))], param_names: vec!["cmd".into(), "ms".into()], unchecked_params: BTreeSet::new(), doc: Some("Execute a shell command with an explicit wall-clock timeout: an Integer of\nmilliseconds or a `Duration`.\n\nBehaves like `run:` but the caller controls the deadline.\nRaises a `#timeout` error if the command has not exited within `ms` milliseconds.\n\n## Examples\n```beamtalk\nOS run: \"sleep 1\" timeout: 5000   // => \"\"\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3329,7 +3266,6 @@ fn class_info_Object() -> ClassInfo {
                 MethodInfo { selector: "delegate".into(), arity: 0, defined_in: "Object".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Never")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Class-side `delegate` sentinel (ADR 0101, BT-2720).\n\nMirrors the instance-side sentinel for class-method bodies. A `native:`\nObject's class-side constructors (e.g. `Stream class from:`) use\n`self delegate`, where `self` is the class object; this sentinel makes\nthose bodies typecheck and is the runtime safety net on a non-native class.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3363,7 +3299,6 @@ fn class_info_ObjectStateChanged() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3417,7 +3352,6 @@ fn class_info_Package() -> ClassInfo {
                 MethodInfo { selector: "name:version:classes:dependencies:source:".into(), arity: 5, defined_in: "Package".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Package")), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::simple("String")), Some(DeclaredType::generic("List", vec![DeclaredType::simple("Symbol")])), Some(DeclaredType::generic("List", vec![DeclaredType::simple("String")])), Some(DeclaredType::simple("String"))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `Package`. Args: name (default: \"\"), version (default: \"\"), classes (default: #()), dependencies (default: #()), source (default: \"\").\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3455,7 +3389,6 @@ fn class_info_Parallel() -> ClassInfo {
                 MethodInfo { selector: "any:".into(), arity: 1, defined_in: "Parallel".into(), is_sealed: true, is_internal: false, spawns_block: true, return_type: Some(DeclaredType::simple("Result")), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("Block")]))], param_names: vec!["blocks".into()], unchecked_params: BTreeSet::new(), doc: Some("Run each zero-argument block in `blocks` in its own process; return the\nfirst successful `Result`. Every still-running block is killed as soon\nas a winner is found. If every block fails, returns `Result error:`\nwrapping a `List` of the individual failure reasons, in input order.\n\nRaises `#type_error` if `blocks` is empty.\n\n**No overall timeout**: unlike `all:timeout:`, there is no `any:timeout:`\ntoday. If every block hangs (blocked I/O, an infinite loop, a deadlock),\nthis call blocks its caller forever — there is no escape. Give every\nblock its own internal deadline (e.g. via `Timer`) if it calls into\nanything that might not return.\n\n## Examples\n```beamtalk\n(Parallel any: #([1], [2])) isOk           // => true\n(Parallel any: #([1 / 0], [2 / 0])) isError // => true\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3494,7 +3427,6 @@ fn class_info_PersistentTerm() -> ClassInfo {
                 MethodInfo { selector: "erase:".into(), arity: 1, defined_in: "PersistentTerm".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Boolean")), param_types: vec![Some(DeclaredType::simple("Object"))], param_names: vec!["key".into()], unchecked_params: BTreeSet::new(), doc: Some("Remove the value stored under `key`. Answers `true` if a value was\nremoved, `false` if there was none. **Forces a global GC**: do not call\nit on a hot path.\n\n## Examples\n```beamtalk\nPersistentTerm erase: #doc_nothing_here   // => false\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3543,7 +3475,6 @@ fn class_info_Pid() -> ClassInfo {
                 MethodInfo { selector: "current".into(), arity: 0, defined_in: "Pid".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Pid")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("The calling process (`erlang:self/0`).\n\nInside an actor method this is the actor's own process — the same pid\nas `self pid`. It covers the places where there is no `self pid`: a\nValue method called from an actor, or plain concurrent code. There is\nno `Process` class; this one method does not justify minting one.\n\n## Examples\n```beamtalk\nPid current              // => Pid\nPid current isAlive      // => true\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3584,7 +3515,6 @@ fn class_info_Port() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3624,7 +3554,6 @@ fn class_info_ProcessDictionary() -> ClassInfo {
                 MethodInfo { selector: "keys".into(), arity: 0, defined_in: "ProcessDictionary".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Object")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Answer every key currently in the calling process's dictionary, in no\nparticular order. The runtime stores some entries of its own, so do not\nassume an otherwise-idle process answers `#()`.\n\n## Examples\n```beamtalk\nProcessDictionary at: #mark put: 1\nProcessDictionary keys includes: #mark   // => true\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3672,7 +3601,6 @@ fn class_info_ProcessNavigation() -> ClassInfo {
                 MethodInfo { selector: "nodes:".into(), arity: 1, defined_in: "ProcessNavigation".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("ProcessNavigation")), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("SupervisionNode")]))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `ProcessNavigation`. Args: nodes (default: #()).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3712,7 +3640,6 @@ fn class_info_Program() -> ClassInfo {
                 MethodInfo { selector: "exit:".into(), arity: 1, defined_in: "Program".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![Some(DeclaredType::simple("Integer"))], param_names: vec!["code".into()], unchecked_params: BTreeSet::new(), doc: Some("End this program with status `code` — the job-level, safe exit (ADR 0099).\nDoes not return.\n\nWhere `System halt:` halts the whole VM, `Program exit:` ends *this program*.\nIn run-mode / escript it exits the node with `code`; in a shared/connected\nworkspace it ends only this session's job (pending the Session-termination\nhook, BT-2688) and leaves the node up.\n\n**Process boundary:** the run-mode / escript path is an immediate node\nhalt, so it is effective from *any* process (the node is dedicated to this\nprogram). The connected-mode path (Phase 5) instead ends the session via a\ncaught signal and so is effective only from the entry method's own call\nchain — there a spawned Actor returns a status to the entry method and lets\n*it* call `exit:`.\n\n## Examples\n```beamtalk\nProgram exit: 2\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3755,7 +3682,6 @@ fn class_info_ProtoObject() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3796,7 +3722,6 @@ fn class_info_Protocol() -> ClassInfo {
                 MethodInfo { selector: "allProtocols".into(), arity: 0, defined_in: "Protocol".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Symbol")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return all registered protocol names.\n\n## Examples\n```beamtalk\nProtocol allProtocols   // => #(#JsonRepresentable, #Comparable, ...)\n```".into()), origin: None, primitive: Some("protocolAllProtocols".into()), constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3838,7 +3763,6 @@ fn class_info_Queue() -> ClassInfo {
                 MethodInfo { selector: "new".into(), arity: 0, defined_in: "Queue".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Queue")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Create an empty Queue (class method).\n\n## Examples\n```beamtalk\nq := Queue new\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3882,7 +3806,6 @@ fn class_info_Random() -> ClassInfo {
                 MethodInfo { selector: "seed:".into(), arity: 1, defined_in: "Random".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Random")), param_types: vec![Some(DeclaredType::simple("Integer"))], param_names: vec!["seed".into()], unchecked_params: BTreeSet::new(), doc: Some("Create a new Random instance with a specific seed for reproducibility.\n\nTwo instances created with the same seed will produce the same\ndeterministic values for `next` and `nextInteger:` (for a given max).\n\n## Examples\n```beamtalk\nrng := Random seed: 42\nrng next                     // => deterministic value\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3923,7 +3846,6 @@ fn class_info_ReactiveSubprocess() -> ClassInfo {
                 MethodInfo { selector: "open:args:env:dir:notify:".into(), arity: 5, defined_in: "ReactiveSubprocess".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Result", vec![DeclaredType::simple("ReactiveSubprocess"), DeclaredType::simple("Error")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::generic("List", vec![DeclaredType::simple("String")])), Some(DeclaredType::simple("Dictionary")), Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Actor"))], param_names: vec!["command".into(), "args".into(), "env".into(), "dir".into(), "notify".into()], unchecked_params: BTreeSet::new(), doc: Some("Open a subprocess with environment and working directory, delivering lines to `notify`.\n\n## Examples\n```beamtalk\nproc := (ReactiveSubprocess\n  open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"} dir: \"/tmp\"\n  notify: delegate) unwrap\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -3967,7 +3889,6 @@ fn class_info_Reference() -> ClassInfo {
                 MethodInfo { selector: "new".into(), arity: 0, defined_in: "Reference".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Reference")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Create a fresh, unique Reference (`erlang:make_ref/0`).\n\nEvery call answers a Reference unequal to every other one, so it makes\na good correlation tag, for example to match a timer or reply message\nto the request that started it. References can be Dictionary keys.\n\n## Examples\n```beamtalk\ntag := Reference new\ntag class                          // => Reference\nReference new =:= Reference new    // => false\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4008,7 +3929,6 @@ fn class_info_Regex() -> ClassInfo {
                 MethodInfo { selector: "from:options:".into(), arity: 2, defined_in: "Regex".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Result", vec![DeclaredType::simple("Regex"), DeclaredType::simple("Error")])), param_types: vec![Some(DeclaredType::simple("Binary")), Some(DeclaredType::generic("List", vec![DeclaredType::simple("RegexOption")]))], param_names: vec!["pattern".into(), "opts".into()], unchecked_params: BTreeSet::new(), doc: Some("Compile a regex pattern with PCRE options (class method).\n\n## Arguments\n- `pattern` (String) — the PCRE pattern to compile.\n- `opts` (List(RegexOption)) — compile flags; pass `#()` for none.\n  Use `from:` when there are no flags.\n\n## Options\n- `#caseless` — case-insensitive matching.\n- `#multiline` — `^` and `$` match at line breaks, not just the subject bounds.\n- `#dotall` — `.` also matches newlines.\n- `#extended` — ignore unescaped whitespace and `#` comments in the pattern.\n- `#ungreedy` — quantifiers are lazy by default.\n\nUnknown options raise `regex_error`.\n\n## Examples\n```beamtalk\nRegex from: \"[a-z]+\" options: #(#caseless)\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4045,7 +3965,6 @@ fn class_info_ReplyTo() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4106,7 +4025,6 @@ fn class_info_Result() -> ClassInfo {
                 MethodInfo { selector: "okValue:errReason:isOk:".into(), arity: 3, defined_in: "Result".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Result")), param_types: vec![Some(DeclaredType::simple("T")), Some(DeclaredType::simple("E")), Some(DeclaredType::simple("Boolean"))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `Result`. Args: okValue (default: nil), errReason (default: nil), isOk (default: true).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["T".into(), "E".into()],
-            type_param_bounds: vec![None, None],
             superclass_type_args: vec![],
     }
 }
@@ -4164,7 +4082,6 @@ fn class_info_RetryPolicy() -> ClassInfo {
                 MethodInfo { selector: "initialInterval:backoffCoefficient:maximumInterval:maximumAttempts:jitter:nonRetryableErrors:".into(), arity: 6, defined_in: "RetryPolicy".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("RetryPolicy")), param_types: vec![Some(DeclaredType::simple("Integer")), Some(DeclaredType::simple("Float")), Some(DeclaredType::union(vec![DeclaredType::simple("Integer"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("Integer"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("Boolean")), Some(DeclaredType::generic("List", vec![DeclaredType::simple("String")]))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `RetryPolicy`. Args: initialInterval (default: 1000), backoffCoefficient (default: 2.0), maximumInterval (default: nil), maximumAttempts (default: nil), jitter (default: false), nonRetryableErrors (default: #()).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4198,7 +4115,6 @@ fn class_info_RuntimeError() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4250,7 +4166,6 @@ fn class_info_SelectorAudit() -> ClassInfo {
                 MethodInfo { selector: "xrefAllSentSelectors".into(), arity: 0, defined_in: "SelectorAudit".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Symbol")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("The distinct sent-selector set (`beamtalk_xref:allSentSelectors/0`, ADR 0087).".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4287,7 +4202,6 @@ fn class_info_Server() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4332,7 +4246,6 @@ fn class_info_Session() -> ClassInfo {
                 MethodInfo { selector: "withId:".into(), arity: 1, defined_in: "Session".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::union(vec![DeclaredType::simple("Session"), DeclaredType::simple("Nil")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["aSessionId".into()], unchecked_params: BTreeSet::new(), doc: Some("Look up a session by its protocol session id. Returns `nil` if no\nsuch session exists or it is no longer alive. Used for cross-session\naccess from tooling (LSP, VS Code).\n\n## Examples\n```beamtalk\nSession withId: \"user-repl-abc-123\"           // => Session(repl: _) | nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4385,7 +4298,6 @@ fn class_info_Set() -> ClassInfo {
                 MethodInfo { selector: "new:".into(), arity: 1, defined_in: "Set".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Set", vec![DeclaredType::simple("E")])), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("E")]))], param_names: vec!["elements".into()], unchecked_params: BTreeSet::new(), doc: Some("Create a Set from a list, deduplicating elements. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nSet new: #(1, 2, 2, 3)           // => Set(1, 2, 3)\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["E".into()],
-            type_param_bounds: vec![None],
             superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
     }
 }
@@ -4430,7 +4342,6 @@ fn class_info_StackFrame() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4483,7 +4394,6 @@ fn class_info_Stream() -> ClassInfo {
                 MethodInfo { selector: "on:".into(), arity: 1, defined_in: "Stream".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Stream", vec![DeclaredType::simple("E")])), param_types: vec![Some(DeclaredType::simple("Object"))], param_names: vec!["collection".into()], unchecked_params: BTreeSet::new(), doc: Some("Create a Stream from a collection (list).\n\n## Examples\n```beamtalk\n(Stream on: #(1, 2, 3)) asList     // => #(1, 2, 3)\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec!["E".into()],
-            type_param_bounds: vec![None],
             superclass_type_args: vec![],
     }
 }
@@ -4594,7 +4504,6 @@ fn class_info_String() -> ClassInfo {
                 MethodInfo { selector: "fromIolist:".into(), arity: 1, defined_in: "String".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("String")), param_types: vec![None], param_names: vec!["iolist".into()], unchecked_params: BTreeSet::new(), doc: Some("Convert an Erlang iolist or charlist to a String binary.\n\nUseful for coercing the result of Erlang FFI calls that return\niolists (nested lists of binaries and integers) into a plain String.\n\n## Examples\n```beamtalk\nString fromIolist: #(104, 105)   // => \"hi\"\n```".into()), origin: None, primitive: Some("fromIolist:".into()), constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4642,7 +4551,6 @@ fn class_info_Subprocess() -> ClassInfo {
                 MethodInfo { selector: "open:args:env:dir:".into(), arity: 4, defined_in: "Subprocess".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Result", vec![DeclaredType::simple("Subprocess"), DeclaredType::simple("Exception")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::generic("List", vec![DeclaredType::simple("String")])), Some(DeclaredType::simple("Dictionary")), Some(DeclaredType::simple("String"))], param_names: vec!["command".into(), "args".into(), "env".into(), "dir".into()], unchecked_params: BTreeSet::new(), doc: Some("Convenience factory — open a subprocess with command, args, environment, and working directory.\n\n## Examples\n```beamtalk\nagent := (Subprocess open: \"make\" args: #(\"test\") env: #{#\"CI\" => #\"true\"} dir: \"/tmp\") unwrap\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4679,7 +4587,6 @@ fn class_info_Subscription() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4728,7 +4635,6 @@ fn class_info_SubscriptionNode() -> ClassInfo {
                 MethodInfo { selector: "announcementClass:announcer:subscriber:handlerKind:once:".into(), arity: 5, defined_in: "SubscriptionNode".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("SubscriptionNode")), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("Class"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("Announcer"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("Pid"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("Boolean"))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `SubscriptionNode`. Args: announcementClass (default: nil), announcer (default: nil), subscriber (default: nil), handlerKind (default: #do), once (default: false).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4762,7 +4668,6 @@ fn class_info_SupervisionChildAdded() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4796,7 +4701,6 @@ fn class_info_SupervisionChildCrashed() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4830,7 +4734,6 @@ fn class_info_SupervisionChildNameHeld() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4889,7 +4792,6 @@ fn class_info_SupervisionNode() -> ClassInfo {
                 MethodInfo { selector: "pid:registeredName:kind:behaviourClass:childCount:node:".into(), arity: 6, defined_in: "SupervisionNode".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("SupervisionNode")), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("Pid"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::union(vec![DeclaredType::simple("Class"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("Integer")), Some(DeclaredType::union(vec![DeclaredType::simple("Node"), DeclaredType::simple("Nil")]))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `SupervisionNode`. Args: pid (default: nil), registeredName (default: nil), kind (default: #otpProcess), behaviourClass (default: nil), childCount (default: 0), node (default: nil).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -4951,7 +4853,6 @@ fn class_info_SupervisionSpec() -> ClassInfo {
                 MethodInfo { selector: "id:actorClass:restart:args:shutdown:classMethod:name:scope:".into(), arity: 8, defined_in: "SupervisionSpec".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("SupervisionSpec")), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Integer"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::ClassOf("Actor".into()), DeclaredType::ClassOf("Supervisor".into()), DeclaredType::ClassOf("DynamicSupervisor".into()), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("RestartStrategy")), Some(DeclaredType::union(vec![DeclaredType::simple("Object"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("ShutdownTimeout"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Nil")])), Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("Symbol"))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `SupervisionSpec`. Args: id (default: nil), actorClass (default: nil), restart (default: #temporary), args (default: nil), shutdown (default: nil), classMethod (default: nil), name (default: nil), scope (default: #local).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5013,7 +4914,6 @@ fn class_info_SupervisionTree() -> ClassInfo {
                 MethodInfo { selector: "flatNodes:".into(), arity: 1, defined_in: "SupervisionTree".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("SupervisionTree")), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("SupervisionNode")]))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `SupervisionTree`. Args: flatNodes (default: #()).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5083,7 +4983,6 @@ fn class_info_Supervisor() -> ClassInfo {
                 MethodInfo { selector: "current".into(), arity: 0, defined_in: "Supervisor".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::union(vec![DeclaredType::SelfType, DeclaredType::simple("Nil")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return the running `supervise` instance, or nil if not started.\n\nOnly the class-named singleton: instances from the spawn family (and\nsupervisors nested as a bare class) are not `current`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5132,7 +5031,6 @@ fn class_info_SupervisorChild() -> ClassInfo {
                 MethodInfo { selector: "id:child:status:type:childClass:".into(), arity: 5, defined_in: "SupervisorChild".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("SupervisorChild")), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("Integer")])), Some(DeclaredType::union(vec![DeclaredType::simple("Object"), DeclaredType::simple("Nil")])), Some(DeclaredType::simple("SupervisorChildStatus")), Some(DeclaredType::simple("Symbol")), Some(DeclaredType::union(vec![DeclaredType::simple("Class"), DeclaredType::simple("Nil")]))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `SupervisorChild`. Args: id (default: #unknown), child (default: nil), status (default: #stopped), type (default: #worker), childClass (default: nil).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5180,7 +5078,6 @@ fn class_info_Symbol() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5228,7 +5125,6 @@ fn class_info_System() -> ClassInfo {
                 MethodInfo { selector: "halt:".into(), arity: 1, defined_in: "System".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![Some(DeclaredType::simple("Integer"))], param_names: vec!["code".into()], unchecked_params: BTreeSet::new(), doc: Some("Halt the whole VM with status `code` (ADR 0099) — the nuclear option.\nDoes not return.\n\nWhere `Program exit:` ends the *program*, `System halt:` halts the *whole\nnode* immediately (`erlang:halt` — no OTP shutdown / `terminate:` callbacks,\nthough it flushes buffered output). `code` must be an `Integer` (else\n`#type_error`) in the POSIX range 0–255 (else `#beamtalk_error`).\n\n**⚠ Refused in a shared workspace.** Called inside a live, shared workspace\n(a connected `beamtalk run`, or the REPL) it would kill the service and every\nother connected session, so the runtime refuses it (with `#beamtalk_error`)\noutside a node-owning context — use `Program exit:` there instead.\n\n## Examples\n```beamtalk\nSystem halt: 1\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5268,7 +5164,6 @@ fn class_info_SystemAnnouncer() -> ClassInfo {
                 MethodInfo { selector: "new".into(), arity: 0, defined_in: "SystemAnnouncer".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Never")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("PROHIBITED on SystemAnnouncer — it is a singleton reached only through\n`current`. It would otherwise inherit `Announcer class >> new` (BT-4479)\nand mint a private-ref announcer that is not the system bus.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5354,7 +5249,6 @@ fn class_info_SystemNavigation() -> ClassInfo {
                 MethodInfo { selector: "fieldWritersIn:field:".into(), arity: 2, defined_in: "SystemNavigation".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("Integer")])), param_types: vec![Some(DeclaredType::simple("String")), Some(DeclaredType::simple("Symbol"))], param_names: vec!["aSource".into(), "aSym".into()], unchecked_params: BTreeSet::new(), doc: Some("Line numbers writing field `aSym` within `aSource`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5396,7 +5290,6 @@ fn class_info_Telemetry() -> ClassInfo {
                 MethodInfo { selector: "detach:".into(), arity: 1, defined_in: "Telemetry".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("Symbol"), DeclaredType::simple("String")]))], param_names: vec!["handlerId".into()], unchecked_params: BTreeSet::new(), doc: Some("Detach a handler. Idempotent: detaching an unknown id answers nil too.\nThe runtime's own handlers (`Tracing`'s) are refused with `#reserved_name`.\nDetaching the last handler on an actor-dispatch event switches those\nopt-in events off again, unless something else still asks for them.\n\n## Examples\n```beamtalk\nTelemetry detach: #notAttached\n// => nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5450,7 +5343,6 @@ fn class_info_TestCase() -> ClassInfo {
                 MethodInfo { selector: "testTimeouts".into(), arity: 0, defined_in: "TestCase".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Dictionary")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Per-test timeout overrides, in milliseconds, keyed by test selector.\n\nA test that runs past its timeout is stopped and fails with a message\nnaming the class, the selector and the limit; the rest of the class still\nruns. The default is far above a normal test (see\n`docs/development/testing-strategy.md`, \"Test timeouts\"), so a raise is\nrare: first try to make the test faster. Override to raise the limit for\nthe named tests only.\n\nEach test (`setUp`, the test and `tearDown`) runs in its own process, not\nthe caller's: it does not see the caller's process dictionary (REPL\nsession context), and a resource `setUpOnce` creates that only its owner\nmay write cannot be written from a test.\n\n## Examples\n```beamtalk\nTestCase subclass: ReindexTest\n  class testTimeouts -> Dictionary => #{#testFullReindex => 60000}\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5494,7 +5386,6 @@ fn class_info_TestResult() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5533,7 +5424,6 @@ fn class_info_TestRunner() -> ClassInfo {
                 MethodInfo { selector: "run:method:".into(), arity: 2, defined_in: "TestRunner".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("TestResult")), param_types: vec![Some(DeclaredType::simple("Object")), Some(DeclaredType::simple("Symbol"))], param_names: vec!["testClass".into(), "testName".into()], unchecked_params: BTreeSet::new(), doc: Some("Run a single named test method in `testClass`.\nReturns a TestResult containing just that method's outcome.\n\n## Examples\n```beamtalk\nresult := TestRunner run: CounterTest method: #testIncrement\nresult hasPassed       // => true\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5567,7 +5457,6 @@ fn class_info_ThrowError() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5610,7 +5499,6 @@ fn class_info_Time() -> ClassInfo {
                 MethodInfo { selector: "convertTime:from:to:".into(), arity: 3, defined_in: "Time".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Integer")), param_types: vec![Some(DeclaredType::simple("Integer")), Some(DeclaredType::simple("TimeUnit")), Some(DeclaredType::simple("TimeUnit"))], param_names: vec!["t".into(), "from".into(), "to".into()], unchecked_params: BTreeSet::new(), doc: Some("Convert a time value from one unit to another.\n\nPrecision may be lost converting to a coarser unit (1500 ms → 1 s).\n`t` must be an Integer; both units must be one of `#second`,\n`#millisecond`, `#microsecond`, `#nanosecond` or `#native`\n(`#type_error` otherwise). Wraps `erlang:convert_time_unit/3`\n(Elixir's `System.convert_time_unit/3`).\n\n## Examples\n```beamtalk\nTime convertTime: 1 from: #second to: #millisecond        // => 1000\nTime convertTime: 1500 from: #millisecond to: #second     // => 1\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5651,7 +5539,6 @@ fn class_info_TimeoutProxy() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5695,7 +5582,6 @@ fn class_info_Timer() -> ClassInfo {
                 MethodInfo { selector: "sleep:".into(), arity: 1, defined_in: "Timer".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("Integer"), DeclaredType::simple("Duration")]))], param_names: vec!["ms".into()], unchecked_params: BTreeSet::new(), doc: Some("Block the current process for `ms` (Integer milliseconds or a Duration).\n\n## Examples\n```beamtalk\nTimer sleep: 10                            // => nil\nTimer sleep: (Duration milliseconds: 10)   // => nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5734,7 +5620,6 @@ fn class_info_Tls() -> ClassInfo {
                 MethodInfo { selector: "sniOf:".into(), arity: 1, defined_in: "Tls".into(), is_sealed: true, is_internal: true, spawns_block: false, return_type: Some(DeclaredType::union(vec![DeclaredType::generic("List", vec![DeclaredType::simple("Integer")]), DeclaredType::simple("Nil")])), param_types: vec![Some(DeclaredType::simple("String"))], param_names: vec!["host".into()], unchecked_params: BTreeSet::new(), doc: Some("The SNI value for a DNS-name `host`, nil for an IP literal (either\nfamily: SNI must not carry an IP). A charlist: OTP `ssl` rejects a\nBinary `server_name_indication`.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5794,7 +5679,6 @@ fn class_info_Tracing() -> ClassInfo {
                 MethodInfo { selector: "maxEvents:".into(), arity: 1, defined_in: "Tracing".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![Some(DeclaredType::simple("Integer"))], param_names: vec!["size".into()], unchecked_params: BTreeSet::new(), doc: Some("Set ring buffer capacity.\n\n## Examples\n```beamtalk\nTracing maxEvents: 50000\n// => nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5839,7 +5723,6 @@ fn class_info_TracingProfile() -> ClassInfo {
                 MethodInfo { selector: "value:wallMs:methods:".into(), arity: 3, defined_in: "TracingProfile".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("TracingProfile")), param_types: vec![Some(DeclaredType::simple("Object")), Some(DeclaredType::simple("Float")), Some(DeclaredType::generic("List", vec![DeclaredType::simple("Dictionary")]))], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Creates a new `TracingProfile`. Args: value (default: nil), wallMs (default: 0.0), methods (default: #()).\n\n*(compiler-generated)*".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5879,7 +5762,6 @@ fn class_info_Transcript() -> ClassInfo {
                 MethodInfo { selector: "clear".into(), arity: 0, defined_in: "Transcript".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Empty the transcript buffer. Raises `no_workspace` when there is no\ninteractive workspace's transcript.\n\n## Examples\n```beamtalk\nTranscript clear\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5923,7 +5805,6 @@ fn class_info_TranscriptStream() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -5966,7 +5847,6 @@ fn class_info_True() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -6015,7 +5895,6 @@ fn class_info_Tuple() -> ClassInfo {
                 MethodInfo { selector: "new:".into(), arity: 1, defined_in: "Tuple".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Tuple")), param_types: vec![Some(DeclaredType::simple("List"))], param_names: vec!["elements".into()], unchecked_params: BTreeSet::new(), doc: Some("Create a Tuple from a list. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nTuple new: #(1, 2, 3)            // => {1, 2, 3}\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -6049,7 +5928,6 @@ fn class_info_TypeError() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -6095,7 +5973,6 @@ fn class_info_UndefinedObject() -> ClassInfo {
             ],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -6147,7 +6024,6 @@ fn class_info_Uuid() -> ClassInfo {
                 MethodInfo { selector: "isValid:".into(), arity: 1, defined_in: "Uuid".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Boolean")), param_types: vec![Some(DeclaredType::union(vec![DeclaredType::simple("String"), DeclaredType::simple("Binary")]))], param_names: vec!["str".into()], unchecked_params: BTreeSet::new(), doc: Some("True if `str` is a syntactically valid canonical Uuid string.\n\n## Examples\n```beamtalk\nUuid isValid: \"550e8400-e29b-41d4-a716-446655440000\"   // => true\nUuid isValid: \"not-a-uuid\"                              // => false\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -6186,7 +6062,6 @@ fn class_info_Value() -> ClassInfo {
                 MethodInfo { selector: "new:".into(), arity: 1, defined_in: "Value".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::SelfType), param_types: vec![Some(DeclaredType::simple("Object"))], param_names: vec!["initArgs".into()], unchecked_params: BTreeSet::new(), doc: Some("Create a new instance with initialization arguments.\n\n## Examples\n```beamtalk\nPoint new: #{#x => 3, #y => 4}\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -6246,7 +6121,6 @@ fn class_info_Workspace() -> ClassInfo {
                 MethodInfo { selector: "dependencies".into(), arity: 0, defined_in: "Workspace".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Dictionary", vec![DeclaredType::simple("String"), DeclaredType::simple("Package")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return a Dictionary of direct dependency packages for the current workspace.\n\nKeys are package name Strings, values are Package objects.\nReturns an empty Dictionary if the workspace has no declared dependencies.\n\n## Examples\n```beamtalk\nWorkspace dependencies\n// => _\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }
@@ -6280,7 +6154,6 @@ fn class_info_ZlibStream() -> ClassInfo {
             methods: vec![],
             class_methods: vec![],
             type_params: vec![],
-            type_param_bounds: vec![],
             superclass_type_args: vec![],
     }
 }

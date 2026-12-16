@@ -593,7 +593,6 @@ mod tests {
         let mut info = ProtocolInfo {
             name: "Mapping".into(),
             type_params: vec!["Key".into()],
-            type_param_bounds: vec![None],
             methods: vec![ProtocolMethodRequirement {
                 selector: "at:".into(),
                 arity: 1,

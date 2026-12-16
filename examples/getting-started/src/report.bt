@@ -3,16 +3,18 @@
 
 /// A printable report of items, one per line.
 ///
-/// `T :: Printable` declares that elements answer `asString`, which
-/// `render` relies on.
+/// `Report(T)` is generic in its element type. `render` sends `asString`, so
+/// its block parameter is annotated `:: Printable`: a type parameter takes no
+/// protocol bound, the parameter or argument carries the protocol instead.
 ///
 /// ```beamtalk
 /// > (Report withAll: #(700, 1500)) render
 /// "700\n1500"
 /// ```
-Value subclass: Report(T :: Printable)
+Value subclass: Report(T)
   field: items :: List(T) = #()
 
   class withAll: items :: List(T) -> Report(T) => self new: #{#items => items}
 
-  render -> String => (self.items collect: [:item | item asString]) join: "\n"
+  render -> String =>
+    (self.items collect: [:item :: Printable | item asString]) join: "\n"

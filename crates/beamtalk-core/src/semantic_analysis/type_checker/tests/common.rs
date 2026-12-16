@@ -372,19 +372,6 @@ pub(super) fn check_ffi_args(
     checker
 }
 
-/// Runs `check_type_param_bounds` for `class_name<type_args>` and hands back
-/// the checker.
-pub(super) fn check_bounds(
-    class_name: &str,
-    type_args: &[InferredType],
-    hierarchy: &ClassHierarchy,
-    protocols: &ProtocolRegistry,
-) -> TypeChecker {
-    let mut checker = TypeChecker::new();
-    checker.check_type_param_bounds(&class_name.into(), type_args, span(), hierarchy, protocols);
-    checker
-}
-
 /// `refine_class_narrowing` of `info` against `env`.
 pub(super) fn refine_narrowing(
     info: super::super::narrowing::info::NarrowingInfo,
@@ -844,7 +831,6 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
             },
         ],
         type_params: vec![eco_string("T"), eco_string("E")],
-        type_param_bounds: vec![None, None],
         ..ClassInfo::test("GenResult", Some("Value"))
     };
 

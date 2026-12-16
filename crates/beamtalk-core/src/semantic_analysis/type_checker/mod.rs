@@ -971,12 +971,8 @@ impl TypeChecker {
         // This allows detect_narrowing to refine Dynamic → protocol type.
         self.protocol_registry = Some(Arc::new(protocol_registry.clone()));
         // ADR 0108: store the alias table for the duration of this
-        // whole method (unlike `protocol_registry`, which the Phase 2b/2d/2f
-        // passes below take as a direct parameter and so don't need it on
-        // `self`) — `check_type_param_bounds_in_module` reads
-        // `self.alias_registry` to resolve alias-named generic type
-        // arguments (e.g. `Logger(Small)` where `type Small = Integer`)
-        // before checking them against a declared bound.
+        // whole method (unlike `protocol_registry`, which the passes below
+        // take as a direct parameter and so don't need it on `self`).
         self.alias_registry = Some(Arc::new(alias_registry.clone()));
 
         // Run the standard type checking pass first
@@ -1002,12 +998,9 @@ impl TypeChecker {
         // that the argument type (if known) conforms structurally.
         self.check_protocol_conformance_in_module(module, hierarchy, protocol_registry);
 
-        // Phase 2d: Type parameter bounds checking (ADR 0068).
-        // When a type annotation uses a generic class with bounded type params
-        // (e.g., `Logger(Integer)` where Logger has `T :: Printable`), check
-        // that the concrete type args conform to their bounds. Still consults
-        // `self.alias_registry` (ADR 0108) — cleared below, after this call.
-        self.check_type_param_bounds_in_module(module, hierarchy, protocol_registry);
+        // Type-argument arity: a generic annotation on a class or protocol
+        // with no type parameters (`Integer(String)`) is reported.
+        self.check_type_arguments_in_module(module, hierarchy, protocol_registry);
 
         // Phase 2f: Generic variance checking (ADR 0068).
         // When a method parameter expects a generic type (e.g., `Array(Printable)`)

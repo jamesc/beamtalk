@@ -561,7 +561,6 @@ fn test_generate_class_entry_multi_item_fields_use_separators() {
     ));
     assert!(code.contains(r#"initialize_assigns: BTreeSet::from(["first".into()])"#));
     assert!(code.contains(r#"type_params: vec!["T".into(), "U".into()]"#));
-    assert!(code.contains("type_param_bounds: vec![None, None]"));
     assert!(code.contains(
         r#"superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }, SuperclassTypeArg::Concrete { declared: DeclaredType::simple("Concrete") }]"#
     ));

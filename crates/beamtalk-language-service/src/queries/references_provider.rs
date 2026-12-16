@@ -13,8 +13,7 @@
 //!
 //! References are collected by walking the AST of each file:
 //! - **Class/protocol references**: All `Identifier` and `ClassReference` nodes matching the name,
-//!   plus class definitions referencing it as a superclass, plus `TypeParamDecl` protocol bounds
-//!   on both class and protocol generic type parameters. Classes and protocols share a namespace and are collected
+//!   plus class definitions referencing it as a superclass. Classes and protocols share a namespace and are collected
 //!   through the same entry point.
 //! - **Method selector references**: All `MessageSend` and `Cascade` nodes with matching selector,
 //!   plus method definitions with matching selector
@@ -33,7 +32,7 @@ use crate::Location;
 use beamtalk_core::ast::{
     ClassDefinition, Expression, Identifier, MethodDefinition, Module, ParameterDefinition,
     Pattern, ProtocolDefinition, ProtocolMethodSignature, StateDeclaration, TypeAliasDefinition,
-    TypeAnnotation, TypeParamDecl,
+    TypeAnnotation,
 };
 use beamtalk_core::ast_walker::{
     WalkNode, for_each_root_expr, walk_expression_and_patterns, walk_sends,
@@ -54,8 +53,6 @@ use camino::Utf8PathBuf;
 /// - A superclass in class definitions
 /// - A class definition name
 /// - A protocol definition name
-/// - A protocol bound on a generic type parameter — e.g. `T :: Printable` —
-///   on either a class or a protocol definition
 pub fn find_class_references<'a>(
     class_name: &str,
     files: impl IntoIterator<Item = (&'a Utf8PathBuf, &'a Module)>,
@@ -63,12 +60,12 @@ pub fn find_class_references<'a>(
     let mut results = Vec::new();
 
     for (file_path, module) in files {
-        // Class definitions: name, superclass, and type-parameter bounds.
+        // Class definitions: name and superclass.
         for class in &module.classes {
             collect_class_definition_refs(class, class_name, file_path, &mut results);
         }
 
-        // Protocol definitions: name and type-parameter bounds.
+        // Protocol definitions: name and method signatures.
         for protocol in &module.protocols {
             collect_protocol_definition_refs(protocol, class_name, file_path, &mut results);
         }
@@ -230,7 +227,6 @@ fn collect_class_definition_refs(
     {
         results.push(Location::new(file_path.clone(), superclass.span));
     }
-    collect_type_param_bound_refs(&class.type_params, name, file_path, results);
 
     // State type annotations — e.g. `state: x :: Printable = nil`.
     for state in &class.state {
@@ -257,7 +253,7 @@ fn collect_class_definition_refs(
 }
 
 /// Emit protocol-definition references (definition name,
-/// type-parameter bounds, method signature type annotations).
+/// method signature type annotations).
 fn collect_protocol_definition_refs(
     protocol: &ProtocolDefinition,
     name: &str,
@@ -267,7 +263,6 @@ fn collect_protocol_definition_refs(
     if protocol.name.name == name {
         results.push(Location::new(file_path.clone(), protocol.name.span));
     }
-    collect_type_param_bound_refs(&protocol.type_params, name, file_path, results);
 
     // Protocol method signatures can mention protocol names in
     // parameter and return type annotations, e.g. `do: block :: Block(E, Object)`.
@@ -294,25 +289,6 @@ fn collect_alias_definition_refs(
         results.push(Location::new(file_path.clone(), alias.name.span));
     }
     collect_type_annotation_refs(&alias.annotation, name, file_path, results);
-}
-
-/// Emit protocol-bound references for a list of generic type parameters.
-///
-/// A bound like `T :: Printable` contributes the span of `Printable` when the
-/// bound name matches.
-fn collect_type_param_bound_refs(
-    type_params: &[TypeParamDecl],
-    name: &str,
-    file_path: &Utf8PathBuf,
-    results: &mut Vec<Location>,
-) {
-    for param in type_params {
-        if let Some(bound) = &param.bound
-            && bound.name == name
-        {
-            results.push(Location::new(file_path.clone(), bound.span));
-        }
-    }
 }
 
 /// Emit references to `name` inside a `state:` or `class:` declaration's type
@@ -935,9 +911,7 @@ mod tests {
 
     // Find-references for protocol names.
     //
-    // `find_class_references` now also walks `module.protocols`, protocol
-    // and `TypeParamDecl` bounds on class and protocol
-    // type-parameter lists. Expression-site references were already covered
+    // `find_class_references` now also walks `module.protocols`. Expression-site references were already covered
     // by `collect_class_refs` — the regression test below pins that behaviour.
 
     #[test]
@@ -948,46 +922,6 @@ mod tests {
         let refs = find_class_references("Printable", [(&file, &module)]);
         assert_eq!(refs.len(), 1, "definition site should be reported once");
         assert_eq!(refs[0].span, module.protocols[0].name.span);
-    }
-
-    #[test]
-    fn find_references_protocol_bound_on_class_type_param() {
-        let file = Utf8PathBuf::from("logger.bt");
-        let module = parse_source(
-            "Protocol define: Printable\n  asString -> String\n\
-             Actor subclass: Logger(T :: Printable)\n  \
-             log: msg => self\n",
-        );
-
-        let refs = find_class_references("Printable", [(&file, &module)]);
-        // Expect: Printable definition name + bound reference on Logger's T.
-        assert_eq!(refs.len(), 2, "expected 2 refs, got {refs:?}");
-        let bound_span = module.classes[0].type_params[0]
-            .bound
-            .as_ref()
-            .unwrap()
-            .span;
-        assert!(refs.iter().any(|r| r.span == bound_span));
-    }
-
-    #[test]
-    fn find_references_protocol_bound_on_protocol_type_param() {
-        let file = Utf8PathBuf::from("mapper.bt");
-        let module = parse_source(
-            "Protocol define: Printable\n  asString -> String\n\
-             Protocol define: Mapper(T :: Printable)\n  \
-             map: x :: T -> Object\n",
-        );
-
-        let refs = find_class_references("Printable", [(&file, &module)]);
-        // Expect: Printable definition name + bound reference on Mapper's T.
-        assert_eq!(refs.len(), 2, "expected 2 refs, got {refs:?}");
-        let bound_span = module.protocols[1].type_params[0]
-            .bound
-            .as_ref()
-            .unwrap()
-            .span;
-        assert!(refs.iter().any(|r| r.span == bound_span));
     }
 
     #[test]
@@ -1024,12 +958,12 @@ mod tests {
 
         let file_b = Utf8PathBuf::from("logger.bt");
         let module_b = parse_source(
-            "Actor subclass: Logger(T :: Printable)\n  \
-             log: msg => self\n",
+            "Actor subclass: Logger(T)\n  \
+             log: msg :: Printable => self\n",
         );
 
         let refs = find_class_references("Printable", [(&file_a, &module_a), (&file_b, &module_b)]);
-        // Expect: definition in file_a + type-param bound in file_b.
+        // Expect: definition in file_a + annotation in file_b.
         assert_eq!(refs.len(), 2, "expected 2 refs, got {refs:?}");
         assert!(refs.iter().any(|r| r.file == file_a));
         assert!(refs.iter().any(|r| r.file == file_b));
