@@ -696,7 +696,7 @@ mod tests {
     };
     use beamtalk_core::semantic_analysis::alias_registry::AliasInfo;
 
-    use beamtalk_core::test_helpers::test_support::test_span as span;
+    use beamtalk_core::test_helpers::test_support::{alias_registry_with, test_span as span};
 
     fn render(doc: &Document<'_>) -> String {
         doc.to_pretty_string()
@@ -1507,21 +1507,6 @@ mod tests {
     }
 
     // ---- Named `-type` emission for type aliases (ADR 0108) ----
-
-    /// Builds an `AliasRegistry` containing a single alias `name = annotation`.
-    fn alias_registry_with(name: &str, annotation: TypeAnnotation) -> AliasRegistry {
-        let mut registry = AliasRegistry::new();
-        registry.register_test_alias(AliasInfo {
-            name: name.into(),
-            annotation,
-            is_internal: false,
-            package: None,
-            span: span(),
-
-            file: None,
-        });
-        registry
-    }
 
     fn restart_strategy_expansion() -> TypeAnnotation {
         TypeAnnotation::Union {

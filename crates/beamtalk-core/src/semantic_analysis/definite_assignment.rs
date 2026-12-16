@@ -274,9 +274,8 @@ fn inferred_admits_nil(
 mod tests {
     use super::*;
     use crate::ast::Identifier;
-    use crate::semantic_analysis::alias_registry::AliasInfo;
 
-    use crate::test_helpers::test_support::test_span as span;
+    use crate::test_helpers::test_support::{alias_registry_with, test_span as span};
 
     fn decl(
         type_annotation: Option<TypeAnnotation>,
@@ -297,20 +296,6 @@ mod tests {
 
     fn union(names: &[&str]) -> TypeAnnotation {
         TypeAnnotation::union(names.iter().map(|n| simple(n)).collect(), span())
-    }
-
-    fn registry_with_alias(name: &str, annotation: TypeAnnotation) -> AliasRegistry {
-        let mut registry = AliasRegistry::new();
-        registry.register_test_alias(AliasInfo {
-            name: name.into(),
-            annotation,
-            is_internal: false,
-            package: None,
-            span: span(),
-
-            file: None,
-        });
-        registry
     }
 
     // ── requires_definite_assignment ──────────────────────────────────────
@@ -389,13 +374,13 @@ mod tests {
 
     #[test]
     fn alias_to_nilable_union_is_nilable() {
-        let registry = registry_with_alias("JsonValue", union(&["Nil", "Boolean", "Integer"]));
+        let registry = alias_registry_with("JsonValue", union(&["Nil", "Boolean", "Integer"]));
         assert!(is_nilable_type_annotation(&simple("JsonValue"), &registry));
     }
 
     #[test]
     fn alias_to_non_nilable_type_is_not_nilable() {
-        let registry = registry_with_alias("Positive", simple("Integer"));
+        let registry = alias_registry_with("Positive", simple("Integer"));
         assert!(!is_nilable_type_annotation(&simple("Positive"), &registry));
     }
 
@@ -514,7 +499,7 @@ mod tests {
 
     #[test]
     fn declared_type_alias_to_nilable_does_not_require_assignment() {
-        let registry = registry_with_alias("JsonValue", union(&["Nil", "Boolean", "Integer"]));
+        let registry = alias_registry_with("JsonValue", union(&["Nil", "Boolean", "Integer"]));
         assert!(!requires_definite_assignment_for_declared_type(
             &DeclaredType::simple("JsonValue"),
             false,
@@ -577,7 +562,7 @@ mod tests {
             &hierarchy,
             &protocols
         ));
-        let aliased = registry_with_alias("JsonValue", union(&["Nil", "Boolean", "Integer"]));
+        let aliased = alias_registry_with("JsonValue", union(&["Nil", "Boolean", "Integer"]));
         assert!(admits_nil_type_annotation(
             &simple("JsonValue"),
             &aliased,
