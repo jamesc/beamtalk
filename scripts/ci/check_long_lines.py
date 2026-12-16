@@ -2,7 +2,7 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 """Guard (BT-6344): `beamtalk lint` reports no `long-line` finding in the repository's own
-Beamtalk sources (stdlib/ and examples/).
+Beamtalk sources (`.bt` under stdlib/ and examples/).
 
 `beamtalk fmt` lays everything out to the line length except what it cannot split: a `//`
 comment, a `///` paragraph it is not allowed to reflow, a header's type annotation. The lint
@@ -18,7 +18,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PATHS = ["stdlib/src", "stdlib/test", "stdlib/bootstrap-test", "stdlib/doc-fixtures", "examples"]
+# Every directory of `.bt` sources. `beamtalk lint` reads only `.bt`, so stdlib/bootstrap-test
+# (`.btscript` files) is not covered.
+PATHS = ["stdlib/src", "stdlib/test", "stdlib/doc-fixtures", "examples"]
 # The one place the lint spells the finding (beamtalk-core long_line rule).
 MARKER = "columns, over the "
 
@@ -36,6 +38,11 @@ def long_line_findings(jsonl):
     return found
 
 
+def ran(returncode, stdout):
+    """Whether `beamtalk lint` ran to the end: exit 0 or 1 and the summary object printed."""
+    return returncode in (0, 1) and '"files_checked"' in stdout
+
+
 def self_test():
     ok = '{"file":"a.bt","message":"line is 104 columns, over the 100-column limit (goes over at column 101)"}'
     other = '{"file":"a.bt","message":"`report` receives 6 consecutive messages; consider using a cascade"}'
@@ -45,6 +52,12 @@ def self_test():
         got = len(long_line_findings(text))
         if got != want:
             print(f"self-test FAILED: {label}: expected {want}, got {got}")
+            failed = True
+    summary = '{"files_checked":2,"total":0,"type":"summary"}'
+    for label, rc, out, want in [("clean run", 0, summary, True), ("findings", 1, ok + "\n" + summary, True),
+                                 ("exit 1, no output", 1, "", False), ("crash", 101, summary, False)]:
+        if ran(rc, out) != want:
+            print(f"self-test FAILED: {label}")
             failed = True
     if failed:
         return 1
@@ -59,14 +72,16 @@ def main():
     problems = []
     for path in PATHS:
         r = subprocess.run([*cmd, "lint", "--format", "json", path], cwd=ROOT, capture_output=True, text=True)
-        if r.returncode not in (0, 1) and not r.stdout:
-            sys.exit(f"beamtalk lint {path} failed to run:\n{r.stderr}")
+        # A finished run prints its summary object last; without it (a missing path, an unreadable
+        # file, an invalid `[format] line-length`: exit 1, empty stdout) nothing was linted.
+        if not ran(r.returncode, r.stdout):
+            sys.exit(f"beamtalk lint {path} failed to run (exit {r.returncode}):\n{r.stderr}")
         problems += long_line_findings(r.stdout)
     if problems:
         print(f"❌ {len(problems)} line(s) over the formatter's line length (fix each by hand; see docs/beamtalk-tooling.md, `long-line` lint):")
         print("\n".join(f"  {p}" for p in problems))
         return 1
-    print("✅ no long-line findings in stdlib/ and examples/")
+    print("✅ no long-line findings in the .bt sources of stdlib/ and examples/")
     return 0
 
 

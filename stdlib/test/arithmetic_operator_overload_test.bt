@@ -161,8 +161,8 @@ TestCase subclass: ArithmeticOperatorOverloadTest
   /// `Float`'s max, since `receiver_is_statically_numeric` only inspects the
   /// callee's own AST (the untyped `a`/`b` params) — the caller's argument
   /// expression doesn't affect which codegen path this exercises, so a
-  /// message send here is exactly as good as a literal and far more
-  /// readable than the giant literal the formatter renders `1.0e308` as.
+  /// message send here is exactly as good as a literal and reads more
+  /// plainly than a literal near `Float`'s max.
   huge => 2.0 raisedTo: 1023
 
   testDynamicFloatOverflowStillBadarith =>

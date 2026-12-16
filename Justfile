@@ -1391,7 +1391,7 @@ lint-beamtalk-stdlib:
     @cargo run --bin beamtalk --quiet -- lint stdlib/test
     @echo "✅ Beamtalk stdlib lint passed"
 
-# `long-line` (BT-6344) on the repository's own Beamtalk sources: stdlib/ and examples/ stay at
+# `long-line` (BT-6344) on the repository's own `.bt` sources: stdlib/ and examples/ stay at
 # zero findings (`beamtalk lint` exits 0 on a warning, so scripts/ci/check_long_lines.py reads its
 # JSON). Fix a finding by hand: rewrap the comment, reword the doc paragraph, restructure the line;
 # never exempt it. The self-test first proves a finding is caught.
