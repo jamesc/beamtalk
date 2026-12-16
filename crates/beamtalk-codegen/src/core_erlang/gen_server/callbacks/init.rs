@@ -972,112 +972,19 @@ impl CoreErlangGenerator {
         module: &Module,
         leaf_class: &str,
     ) -> Vec<InheritedTypedField> {
-        let Some(hierarchy) = self.class_hierarchy.as_ref() else {
-            // Fallback: AST only, leaf class fields.
-            return module
-                .classes
-                .iter()
-                .find(|c| c.name.name == leaf_class)
-                .map(|c| {
-                    c.state
-                        .iter()
-                        .filter(|s| {
-                            beamtalk_core::semantic_analysis::requires_definite_assignment(
-                                s,
-                                &self.alias_registry,
-                            )
-                        })
-                        .map(|s| InheritedTypedField {
-                            owning_class: c.name.name.to_string(),
-                            field_name: s.name.name.to_string(),
-                            type_name: s.type_annotation.as_ref().map_or_else(
-                                || "Unknown".to_string(),
-                                |ta| ta.type_name().to_string(),
-                            ),
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-        };
-
-        let mut ordered: Vec<ecow::EcoString> = hierarchy
-            .superclass_chain(leaf_class)
-            .into_iter()
-            .rev()
-            .collect();
-        ordered.push(ecow::EcoString::from(leaf_class));
-
-        let mut out = Vec::new();
-        for name in ordered {
-            if matches!(name.as_str(), "Actor" | "Object" | "ProtoObject") {
-                continue;
-            }
-            if let Some(class) = module.classes.iter().find(|c| c.name.name == name) {
-                for s in &class.state {
-                    if beamtalk_core::semantic_analysis::requires_definite_assignment(
-                        s,
-                        &self.alias_registry,
-                    ) {
-                        out.push(InheritedTypedField {
-                            owning_class: class.name.name.to_string(),
-                            field_name: s.name.name.to_string(),
-                            type_name: s.type_annotation.as_ref().map_or_else(
-                                || "Unknown".to_string(),
-                                |ta| ta.type_name().to_string(),
-                            ),
-                        });
-                    }
-                }
-            } else if let Some(info) = hierarchy.get_class(&name) {
-                // Cross-file ancestor — use ClassInfo metadata.
-                // Preserve the declaration order by iterating `info.state`.
-                for field_name in &info.state {
-                    let Some(type_name) = info.state_types.get(field_name) else {
-                        continue; // untyped field — not a typed-no-default
-                    };
-                    // `ClassHierarchy::state_field_has_default` conservatively
-                    // treats a missing default-info entry (e.g., older BEAM
-                    // artifact) as "has default" so we don't raise a spurious
-                    // UninitializedStateError on stale metadata — see its doc
-                    // comment for the shared degradation rule this and
-                    // `TypeChecker::check_value_construction_definite_assignment`
-                    // both rely on.
-                    if hierarchy.state_field_has_default(&name, field_name) {
-                        continue;
-                    }
-                    // ADR 0124 §1/B2: a `late` slot opts out of definite
-                    // assignment exactly like the AST path's
-                    // `requires_definite_assignment` (`SlotKind::Late` short-
-                    // circuits before nilability is even considered) —
-                    // mirrored here via `state_kinds` since a cross-file
-                    // ancestor has no `StateDeclaration` to hand that
-                    // predicate directly. Missing metadata (an older
-                    // `__beamtalk_meta/0` predating `state_kinds`) degrades to
-                    // `SlotKind::Eager`, matching `state_field_kind`'s own
-                    // fallback.
-                    let kind = info
-                        .state_kinds
-                        .get(field_name)
-                        .copied()
-                        .unwrap_or(SlotKind::Eager);
-                    if kind == SlotKind::Late {
-                        continue;
-                    }
-                    let type_name = type_name.to_string();
-                    if beamtalk_core::semantic_analysis::is_nilable_type_name(
-                        &type_name,
-                        &self.alias_registry,
-                    ) {
-                        continue;
-                    }
-                    out.push(InheritedTypedField {
-                        owning_class: info.name.to_string(),
-                        field_name: field_name.to_string(),
-                        type_name,
-                    });
-                }
-            }
-        }
-        out
+        beamtalk_core::semantic_analysis::typed_no_default_fields(
+            module,
+            self.class_hierarchy.as_ref(),
+            leaf_class,
+            &self.alias_registry,
+            &mut Vec::new(),
+        )
+        .into_iter()
+        .map(|f| InheritedTypedField {
+            owning_class: f.owning_class,
+            field_name: f.field_name,
+            type_name: f.type_name,
+        })
+        .collect()
     }
 }
