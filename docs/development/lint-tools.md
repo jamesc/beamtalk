@@ -4,7 +4,7 @@ The scripts in `scripts/ci/` that fail a build when a repository rule is broken,
 
 | Tool (`just` recipe) | Language | What it checks | Allowlist file |
 |---|---|---|---|
-| `lint-banned-patterns.sh` (`lint-banned-patterns`) | bash | Seventeen known-bad code patterns that each have a shared replacement; one id per pattern | `banned-patterns-allowlist.txt` |
+| `lint-banned-patterns.sh` (`lint-banned-patterns`) | bash | Nineteen known-bad code patterns that each have a shared replacement; one id per pattern | `banned-patterns-allowlist.txt` |
 | `lint-test-hygiene.escript` (`lint-test-hygiene`) | Erlang | Erlang test hygiene over parsed forms: start-if-not-running blocks, `sys:replace_state` and runtime-table `ets` writes (a count ratchet), un-noted `timer:sleep` and `receive after` waits (the one sleep rule), `White-box:` reasons, and the runtime-owned table list | `test-hygiene-allowlist.txt`, `runtime-owned-ets-tables.txt` |
 | `lint-eunit-timeouts.escript` (`lint-eunit-timeouts`) | Erlang | A raised EUnit timeout is listed with its reason | `eunit-timeout-allowlist.txt` |
 | `lint-old-style-catch.escript` (`lint-old-style-catch`) | Erlang | No old-style `catch Expr` in runtime sources, tests, perf or benchmarks | none |
