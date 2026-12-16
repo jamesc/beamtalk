@@ -554,72 +554,73 @@ fn quoted_len(s: &str, quote: char) -> usize {
     s.len()
 }
 
-/// The `doc_comment` of every declaration of `module`, in tree order, with
-/// each run of whitespace collapsed to one space (two or more line breaks, a
-/// paragraph break, to a `\u{b6}`). Reflow only moves line breaks, so this is equal
+/// One entry per declaration that can carry a doc comment, in tree order: its
+/// `doc_comment` with each run of whitespace collapsed to one space (a run
+/// with two or more line breaks, a paragraph break, to `\u{b6}`), or an empty
+/// string when it has none. Reflow only moves line breaks, so this is equal
 /// before and after formatting exactly when each doc comment stayed on its
 /// declaration with its words in order; [`COMMENT_FIELDS`] drops the field
 /// from [`ast_fingerprint`], so this is the check that ties a doc to its
 /// declaration.
 pub(crate) fn doc_comments_by_declaration(module: &Module) -> Vec<String> {
-    const FIELD: &str = "doc_comment: Some(";
-    let debug = format!("{module:?}");
-    let mut out = Vec::new();
-    let mut rest = debug.as_str();
-    while let Some(at) = rest.find(FIELD) {
-        rest = &rest[at + FIELD.len()..];
-        let len = quoted_len(rest, '"');
-        // The Debug form escapes line breaks as `\n`: tokenise on it.
-        let body = rest[..len].trim_matches('"');
-        let mut normalised = String::new();
-        let mut breaks = 0usize;
-        let mut pending_space = false;
-        let mut chars = body.chars().peekable();
-        let push = |c: char, normalised: &mut String, breaks: &mut usize, pending: &mut bool| {
-            if *pending && !normalised.is_empty() {
-                normalised.push(if *breaks >= 2 { '\u{b6}' } else { ' ' });
-            }
-            *pending = false;
-            *breaks = 0;
-            normalised.push(c);
-        };
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                // A Debug escape is a pair: `\n` a line break, `\t` and `\r`
-                // whitespace, `\u{..}` its character, anything else (`\\`, `\"`) text.
-                match chars.next() {
-                    Some('n') => {
-                        breaks += 1;
-                        pending_space = true;
-                    }
-                    Some('t' | 'r') => pending_space = true,
-                    // `\u{a0}`: Debug escapes Unicode whitespace this way; the
-                    // reflow splits on it like any other whitespace.
-                    Some('u') if chars.peek() == Some(&'{') => {
-                        let hex: String =
-                            chars.by_ref().skip(1).take_while(|&h| h != '}').collect();
-                        match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                            Some(decoded) if decoded.is_whitespace() => pending_space = true,
-                            Some(decoded) => {
-                                push(decoded, &mut normalised, &mut breaks, &mut pending_space);
-                            }
-                            None => push('u', &mut normalised, &mut breaks, &mut pending_space),
-                        }
-                    }
-                    Some(other) => {
-                        push('\\', &mut normalised, &mut breaks, &mut pending_space);
-                        push(other, &mut normalised, &mut breaks, &mut pending_space);
-                    }
-                    None => push('\\', &mut normalised, &mut breaks, &mut pending_space),
-                }
-            } else if c.is_whitespace() {
-                pending_space = true;
-            } else {
-                push(c, &mut normalised, &mut breaks, &mut pending_space);
-            }
+    let mut out: Vec<String> = Vec::new();
+    let mut add =
+        |doc: &Option<String>| out.push(doc.as_deref().map(normalise_doc).unwrap_or_default());
+    for class in &module.classes {
+        add(&class.doc_comment);
+        class.state.iter().for_each(|d| add(&d.doc_comment));
+        class.methods.iter().for_each(|m| add(&m.doc_comment));
+        class.class_methods.iter().for_each(|m| add(&m.doc_comment));
+    }
+    for method in &module.method_definitions {
+        add(&method.method.doc_comment);
+    }
+    for protocol in &module.protocols {
+        add(&protocol.doc_comment);
+        protocol
+            .method_signatures
+            .iter()
+            .for_each(|m| add(&m.doc_comment));
+        protocol
+            .class_method_signatures
+            .iter()
+            .for_each(|m| add(&m.doc_comment));
+        protocol
+            .provided_methods
+            .iter()
+            .for_each(|m| add(&m.doc_comment));
+    }
+    for alias in &module.type_aliases {
+        add(&alias.doc_comment);
+    }
+    for native in &module.native_declarations {
+        add(&native.doc_comment);
+        native
+            .method_signatures
+            .iter()
+            .for_each(|m| add(&m.doc_comment));
+    }
+    out
+}
+
+/// `doc` with each whitespace run collapsed (see [`doc_comments_by_declaration`]).
+fn normalise_doc(doc: &str) -> String {
+    let mut out = String::with_capacity(doc.len());
+    let mut run = String::new();
+    for c in doc.chars() {
+        if c.is_whitespace() {
+            run.push(c);
+            continue;
         }
-        out.push(normalised);
-        rest = &rest[len.min(rest.len())..];
+        if !run.is_empty() && !out.is_empty() {
+            out.push(if run.matches('\n').count() >= 2 {
+                '\u{b6}'
+            } else {
+                ' '
+            });
+        }
+        run.clear();
+        out.push(c);
     }
     out
 }
