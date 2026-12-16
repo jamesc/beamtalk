@@ -343,7 +343,9 @@ sealed typed Object subclass: SelectorAudit
   /// ## Performance
   ///
   /// One ETS read (`allSentSelectors`) for the sent set (it has no owner column,
-  /// so a class removed mid-query is dropped by the live class walk, not by `liveRowsOf:`)
+  /// so a class removed mid-query is dropped by the live class walk, not by `liveRowsOf:`;
+  /// sends from a dead module-less `ClassBuilder` class stay counted until its
+  /// teardown removes its rows, so a selector only that class sends can be missed)
   /// plus the reflective defined-candidate walk, in place of the former per-call AST walk over every method source
   /// (same migration as `sendersOf:`; see `docs/development/benchmarks.md`).
   ///
