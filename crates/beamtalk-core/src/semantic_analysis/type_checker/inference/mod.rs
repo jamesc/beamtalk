@@ -753,11 +753,7 @@ impl TypeChecker {
                     // In a class method `self` is the class object: a bare
                     // `self` is `Meta` like a class literal (BT-6318 review).
                     "self" => match env.get_local("self") {
-                        Some(InferredType::Known {
-                            class_name,
-                            type_args,
-                            ..
-                        }) if env.in_class_method && type_args.is_empty() => {
+                        Some(InferredType::Known { class_name, .. }) if env.in_class_method => {
                             InferredType::meta(class_name)
                         }
                         Some(other) => other,

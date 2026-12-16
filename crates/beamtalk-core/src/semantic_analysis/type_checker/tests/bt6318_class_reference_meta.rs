@@ -105,3 +105,21 @@ fn instance_method_self_is_not_a_class() {
     );
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
 }
+
+/// The same holds in a generic class, whose `self` is seeded with its type
+/// parameters, and for a `Self`-returning send on `self` (BT-6318 review).
+#[test]
+fn class_method_self_is_a_class_in_a_generic_class_and_through_yourself() {
+    let msgs = type_messages(
+        "Object subclass: Box(T)\n  \
+           class current -> Class => self\n  \
+           class held -> Class =>\n    \
+             k :: Class := self\n    \
+             k\n  \
+           class same -> Class => self yourself\n  \
+           class sameLocal -> Class =>\n    \
+             k :: Class := self yourself\n    \
+             k\n",
+    );
+    assert!(msgs.is_empty(), "got: {msgs:#?}");
+}
