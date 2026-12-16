@@ -78,8 +78,7 @@ fn alias_registry_tooling_resolution_reports_its_dependencies() {
         });
     }
     let declared = crate::semantic_analysis::class_hierarchy::DeclaredType::parse("Outer");
-    let (_, mut deps) = registry.resolve_declared_with_deps(&declared);
-    deps.sort();
+    let (_, deps) = registry.resolve_declared_with_deps(&declared);
     assert_eq!(
         deps,
         vec![EcoString::from("Inner"), EcoString::from("Outer")]
@@ -96,4 +95,32 @@ fn construction_site_nil_admission_records_the_missing_fields_alias() {
          Object subclass: M\n  make => P new\n",
     );
     assert!(got.contains(&"Req".to_string()), "got {got:?}");
+}
+
+// BT-6370: codegen's init-time nil check (`requires_definite_assignment`,
+// `is_nilable_type_name`) decides whether a field joins the generated
+// `init`'s definite-assignment check by expanding the field's alias, so the
+// class must be recorded as depending on it.
+
+#[test]
+fn init_nil_check_records_an_eager_fields_alias() {
+    // `Maybe` appears only as an eager, default-less field's type; the type
+    // checker never resolves a field annotation nobody reads or constructs.
+    let got = referenced(
+        "type Maybe = Integer | Nil\n\n\
+         Actor subclass: Holder\n  state: x :: Maybe\n",
+    );
+    assert_eq!(got, vec!["Maybe".to_string()]);
+}
+
+#[test]
+fn init_nil_check_records_an_inherited_fields_alias() {
+    // The subclass declares no field of its own; the nil check codegen runs
+    // for it walks the superclass chain, so the parent's alias counts.
+    let got = referenced(
+        "type Maybe = Integer | Nil\n\n\
+         Actor subclass: Base\n  state: x :: Maybe\n\n\
+         Base subclass: Derived\n  go => 1\n",
+    );
+    assert_eq!(got, vec!["Maybe".to_string()]);
 }
