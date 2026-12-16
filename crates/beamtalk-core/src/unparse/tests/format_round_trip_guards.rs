@@ -440,8 +440,8 @@ fn doc_comments_stay_tied_to_their_declaration() {
     let docs = |src: &str| doc_comments_by_declaration(&parse(lex_with_eof(src)).0);
     let source =
         "/// First one.\n///\n/// Second para.\nObject subclass: A\n\n  /// Doc of b.\n  b => 1\n";
-    // Tree order: a class's methods come before its own doc comment field.
-    assert_eq!(docs(source), ["Doc of b.", "First one.\u{b6}Second para."]);
+    // Tree order: the class, then its members.
+    assert_eq!(docs(source), ["First one.\u{b6}Second para.", "Doc of b."]);
     // A re-filled paragraph is equal.
     assert_eq!(
         docs(
@@ -459,16 +459,16 @@ fn doc_comments_stay_tied_to_their_declaration() {
 }
 
 #[test]
-fn doc_comments_by_declaration_reads_tabs_and_backslashes_as_the_formatter_does() {
+fn doc_comments_by_declaration_collapses_only_whitespace() {
     use super::super::round_trip::doc_comments_by_declaration;
     use crate::source_analysis::{lex_with_eof, parse};
     let docs = |src: &str| doc_comments_by_declaration(&parse(lex_with_eof(src)).0);
-    // A tab is whitespace, like a space.
+    // A tab and non-ASCII whitespace are whitespace, like a space.
     assert_eq!(
-        docs("/// a\tb\nObject subclass: A\n  b => 1\n"),
-        docs("/// a b\nObject subclass: A\n  b => 1\n")
+        docs("/// a\tb\u{a0}c\nObject subclass: A\n  b => 1\n"),
+        docs("/// a b c\nObject subclass: A\n  b => 1\n")
     );
-    // A literal backslash-n is text, not a line break.
+    // A literal backslash-n, a backslash-u escape and a trailing quote are text.
     assert_eq!(
         docs("/// joined by \\n\n/// next\nObject subclass: A\n  b => 1\n"),
         docs("/// joined by \\n next\nObject subclass: A\n  b => 1\n")
@@ -476,6 +476,18 @@ fn doc_comments_by_declaration_reads_tabs_and_backslashes_as_the_formatter_does(
     assert_ne!(
         docs("/// joined by \\n\nObject subclass: A\n  b => 1\n"),
         docs("/// joined by n\nObject subclass: A\n  b => 1\n")
+    );
+    assert_eq!(
+        docs("/// a malformed \\u{zz} escape\nObject subclass: A\n  b => 1\n"),
+        ["a malformed \\u{zz} escape".to_string(), String::new()]
+    );
+    assert_eq!(
+        docs("/// ends in a quote \"\nObject subclass: A\n  b => 1\n")[0],
+        "ends in a quote \""
+    );
+    assert_ne!(
+        docs("/// ends in a quote \"\nObject subclass: A\n  b => 1\n"),
+        docs("/// ends in a quote\nObject subclass: A\n  b => 1\n")
     );
 }
 
