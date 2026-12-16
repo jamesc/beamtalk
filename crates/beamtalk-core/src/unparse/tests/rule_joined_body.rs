@@ -73,3 +73,27 @@ fn the_limit_follows_the_configured_line_length() {
     let at_100 = format_source_at(&src, LineLength::new(100).unwrap()).expect("formats");
     assert!(at_100.contains("  m =>\n    self a + "), "{at_100}");
 }
+
+/// The body's trailing comment is part of the joined line.
+#[test]
+fn a_trailing_comment_counts_toward_the_joined_limit() {
+    // `  m => self a + <pad>` is 70 columns; the comment adds 42.
+    let comment = "// a comment of about forty columns long!";
+    let line = joined_of_len(70);
+    let with_comment = format!("{}  {comment}\n", line.trim_end());
+    assert_eq!(
+        with_comment.lines().last().map(str::len),
+        Some(70 + 2 + comment.len())
+    );
+    let out = formatted(&with_comment);
+    assert!(
+        out.contains("  m =>\n    self a + ") && out.contains(comment),
+        "the body goes under its header: {out}"
+    );
+    assert_round_trips(&with_comment);
+    // Without the comment the same body stays joined.
+    assert_eq!(formatted(&line), line);
+    // A short comment that keeps the line within 80 columns does not move it.
+    let short = format!("{}  // ok\n", line.trim_end());
+    assert_eq!(formatted(&short), short);
+}

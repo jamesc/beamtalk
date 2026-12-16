@@ -817,29 +817,10 @@ pub(super) fn unparse_method_definition_inner(
                 // is measured on its own (see above).
                 header_and_body.push(nest(2, docvec![break_("", " "), body, trail_doc]));
             } else {
-                // BT-6375 rule 8: `header => body` shares a line only when the
-                // whole joined line fits within four fifths of the line
-                // length (80 columns at the default), measured from where the
-                // method starts. A header that wraps puts its body below.
                 let signature = group(unparse_method_signature(method));
                 let prefix = header_and_body.remove(0);
                 header_and_body.clear();
-                let joined = render_flat(&docvec![
-                    prefix.clone(),
-                    signature.clone(),
-                    " ",
-                    body.clone()
-                ]);
-                header_and_body.push(fits_within(
-                    isize::try_from(joined_body_limit()).unwrap_or(isize::MAX),
-                    leaf::raw_text(joined),
-                    docvec![
-                        prefix.clone(),
-                        signature.clone(),
-                        nest(2, docvec![" ", body.clone(), trail_doc.clone()])
-                    ],
-                    docvec![prefix, signature, nest(2, docvec![line(), body, trail_doc])],
-                ));
+                header_and_body.push(joined_or_below(prefix, signature, body, trail_doc));
             }
         }
         stmts => {
@@ -873,6 +854,35 @@ pub(super) fn unparse_method_definition_inner(
     docs.push(group(header_and_body));
 
     concat(docs)
+}
+
+/// `header => body` on one line only when the whole joined line, with the
+/// body's trailing comment, fits within four fifths of the line length (80
+/// columns at the default), measured from where the method starts (BT-6375
+/// rule 8). A header that wraps puts its body below.
+fn joined_or_below(
+    prefix: Document<'static>,
+    signature: Document<'static>,
+    body: Document<'static>,
+    trail_doc: Document<'static>,
+) -> Document<'static> {
+    let joined = render_flat(&docvec![
+        prefix.clone(),
+        signature.clone(),
+        " ",
+        body.clone(),
+        trail_doc.clone()
+    ]);
+    fits_within(
+        isize::try_from(joined_body_limit()).unwrap_or(isize::MAX),
+        leaf::raw_text(joined),
+        docvec![
+            prefix.clone(),
+            signature.clone(),
+            nest(2, docvec![" ", body.clone(), trail_doc.clone()])
+        ],
+        docvec![prefix, signature, nest(2, docvec![line(), body, trail_doc])],
+    )
 }
 
 /// A body that never reads badly beside its header: `@primitive`, a name, a
