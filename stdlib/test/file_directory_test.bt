@@ -181,28 +181,24 @@ TestCase subclass: FileDirectoryTest
 
   testRename =>
     self assert: (File writeAll: "target/bt-test-tmp/fdt/src.txt" contents: "content") isOk
-    self
-      assert: (File
-        rename: "target/bt-test-tmp/fdt/src.txt"
-        to: "target/bt-test-tmp/fdt/dst.txt") isOk
+    self assert: (File rename: "target/bt-test-tmp/fdt/src.txt" to: "target/bt-test-tmp/fdt/dst.txt"
+    ) isOk
     self deny: (File exists: "target/bt-test-tmp/fdt/src.txt")
     self assert: (File exists: "target/bt-test-tmp/fdt/dst.txt")
     self assert: (File readAll: "target/bt-test-tmp/fdt/dst.txt") unwrap equals: "content"
 
   testRenameDirectory =>
     self assert: (File mkdir: "target/bt-test-tmp/fdt/dir_src") isOk
-    self
-      assert: (File
-        rename: "target/bt-test-tmp/fdt/dir_src"
-        to: "target/bt-test-tmp/fdt/dir_dst") isOk
+    self assert: (File rename: "target/bt-test-tmp/fdt/dir_src" to: "target/bt-test-tmp/fdt/dir_dst"
+    ) isOk
     self deny: (File isDirectory: "target/bt-test-tmp/fdt/dir_src")
     self assert: (File isDirectory: "target/bt-test-tmp/fdt/dir_dst")
 
   testRenameNonExistentRaisesError =>
-    self
-      assert: (File
-        rename: "target/bt-test-tmp/fdt/no_such_file.txt"
-        to: "target/bt-test-tmp/fdt/dst.txt") isError
+    self assert: (File
+      rename: "target/bt-test-tmp/fdt/no_such_file.txt"
+      to: "target/bt-test-tmp/fdt/dst.txt"
+    ) isError
 
   testRenameAbsolutePaths =>
     // Absolute paths now accepted (ADR 0063) — rename to/from temp dir

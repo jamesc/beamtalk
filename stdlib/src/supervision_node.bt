@@ -186,10 +186,5 @@ typed Value subclass: SupervisionNode native: beamtalk_process_navigation
     childrenPart := self isSupervisor
       ifTrue: [" children: " ++ self childCount asString]
       ifFalse: [""]
-    "#SupervisionNode<"
-      ++ self kind printString
-      ++ " "
-      ++ namePart
-      ++ pidPart
-      ++ childrenPart
+    "#SupervisionNode<" ++ self kind printString ++ " " ++ namePart ++ pidPart ++ childrenPart
       ++ ">"

@@ -316,27 +316,9 @@ pub fn is_nilable_type_annotation(annotation: &TypeAnnotation, aliases: &AliasRe
     )
 }
 
-/// [`is_nilable_type_annotation`] for a flattened type-name string (e.g.
-/// `ClassInfo::state_types`'s cross-file ancestor metadata, which has no
-/// structured `TypeAnnotation` to hand — only the string
-/// `TypeAnnotation::type_name` rendered at the declaring file's compile
-/// time). Parses `name` via [`DeclaredType::parse`] before resolving, so it
-/// shares the exact same alias/set-operator handling as the AST-sourced
-/// path; `DeclaredType::parse` reads `&` and `\` structurally (ADR 0161 step
-/// 3e), so a stored `A & B` or `A \ B` string is the intersection or
-/// difference it spells, and only text no grammar reads (malformed, or a
-/// chain mixing `&` and `\` without parentheses) degrades to an opaque
-/// non-nilable class name.
-///
-/// Discards the aliases it expanded, like [`is_nilable_type_annotation`];
-/// [`init_nil_check_alias_deps`] reports them for codegen's use (BT-6370).
-#[must_use]
-pub fn is_nilable_type_name(name: &str, aliases: &AliasRegistry) -> bool {
-    is_nilable_declared_type(&DeclaredType::parse(name), aliases, &AliasDeps::default())
-}
-
 /// Shared resolution step for [`is_nilable_type_annotation`],
-/// [`is_nilable_type_name`] and `admits_nil_type_annotation`: resolve `dt`
+/// `requires_definite_assignment_for_declared_type_recording` and
+/// `admits_nil_type_annotation`: resolve `dt`
 /// to an [`InferredType`], expanding aliases through `aliases` (and, when
 /// given, keeping class ∩ protocol intersections irreducible instead of
 /// collapsing them to `Never`).
@@ -354,8 +336,8 @@ fn resolve_for_nil_admission(
     )
 }
 
-/// Shared resolution step for both [`is_nilable_type_annotation`] and
-/// [`is_nilable_type_name`]: resolve `dt` to an [`InferredType`] (expanding
+/// Shared resolution step for [`is_nilable_type_annotation`] and
+/// `requires_definite_assignment_for_declared_type_recording`: resolve `dt` to an [`InferredType`] (expanding
 /// aliases through `aliases`) and check the result for nil-admission.
 fn is_nilable_declared_type(dt: &DeclaredType, aliases: &AliasRegistry, deps: &AliasDeps) -> bool {
     let resolved = resolve_for_nil_admission(dt, aliases, None, deps);

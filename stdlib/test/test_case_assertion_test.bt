@@ -124,7 +124,8 @@ TestCase subclass: TestCaseAssertionTest
       assert: ([
         @expect type
         #{#missing => _v} := #{#present => 1}
-      ] on: Error do: [:e | e kind])
+      ] on: Error do: [:e | e kind]
+      )
       equals: #key_error
     self should: [1 / 0] raise: #type_error
     self assert: ([1 / 0] on: Error do: [:e | e kind]) equals: #type_error

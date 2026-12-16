@@ -65,7 +65,8 @@ Value subclass: Adr0131LocalRebindValue
     r := (Result tryDo: [
       t := t + 1
       1 / 0
-    ]) isError
+    ]
+    ) isError
     #[r, t]
 
   tryDoStatement =>
@@ -104,7 +105,8 @@ Value subclass: Adr0131LocalRebindValue
     r := (#(1, 2) reject: [:x |
       t := t + 1
       false
-    ]) size
+    ]
+    ) size
     #[r, t]
 
   // BT-3745 review: `^` of a list op answered the leaked `{3, StateAcc}`
@@ -155,7 +157,8 @@ Value subclass: Adr0131LocalRebindValue
       ifFalse: [
         t := t + 1
         1
-      ]) + 1
+      ]
+    ) + 1
     #[r, t]
 
   o12: c =>
@@ -166,7 +169,9 @@ Value subclass: Adr0131LocalRebindValue
         ifFalse: [
           t := t + 1
           1
-        ]) + 1)
+        ]
+      ) + 1
+      )
     #[v n, t]
 
   o13: c =>
@@ -177,7 +182,8 @@ Value subclass: Adr0131LocalRebindValue
         ifFalse: [
           t := t + 1
           1
-        ])
+        ]
+      )
     #[v n, t]
 
   s7 =>
@@ -199,7 +205,9 @@ Value subclass: Adr0131LocalRebindValue
           t := t + 1
           1
         ]
-        ifFalse: [0]))
+        ifFalse: [0]
+      )
+    )
     #[r, t]
 
   seqRecv: flag =>
@@ -209,7 +217,9 @@ Value subclass: Adr0131LocalRebindValue
         t := t + 1
         1
       ]
-      ifFalse: [0]) + 0)
+      ifFalse: [0]
+    ) + 0
+    )
     #[r, t]
 
   // A `do:` in a conditional arm.
@@ -244,7 +254,8 @@ Value subclass: Adr0131LocalRebindValue
     r := ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0]) + 1
+    ] on: Error do: [:e | 0]
+    ) + 1
     #[r, t]
 
   o2 =>
@@ -252,7 +263,8 @@ Value subclass: Adr0131LocalRebindValue
     r := ([
       t := t + 1
       1
-    ] ensure: [t := t + 1]) + 1
+    ] ensure: [t := t + 1]
+    ) + 1
     #[r, t]
 
   o5 =>
@@ -261,7 +273,8 @@ Value subclass: Adr0131LocalRebindValue
       withN: ([
         t := t + 1
         1
-      ] on: Error do: [:e | 0])
+      ] on: Error do: [:e | 0]
+      )
     #[v n, t]
 
   o6: cond =>
@@ -271,7 +284,8 @@ Value subclass: Adr0131LocalRebindValue
         ([
           t := t + 1
           1
-        ] on: Error do: [:e | 0]),
+        ] on: Error do: [:e | 0]
+        ),
         t
       ]
     ]
@@ -286,7 +300,8 @@ Value subclass: Adr0131LocalRebindValue
           ([
             t := t + 1
             1
-          ] on: Error do: [:e | 0]) + 1
+          ] on: Error do: [:e | 0]
+          ) + 1
         ]
       7
     ] on: Error do: [:x | 3]
@@ -301,7 +316,8 @@ Value subclass: Adr0131LocalRebindValue
           ([
             t := t + 1
             1
-          ] on: Error do: [:e | 0]) + 1
+          ] on: Error do: [:e | 0]
+          ) + 1
         ]
     ] on: Error do: [:x | 3]
     #[r, t]
@@ -312,7 +328,8 @@ Value subclass: Adr0131LocalRebindValue
     ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0]) + 1
+    ] on: Error do: [:e | 0]
+    ) + 1
 
   // o10: o1's operand as a `^` value inside an arm.
   o10: cond =>
@@ -321,7 +338,8 @@ Value subclass: Adr0131LocalRebindValue
       ^([
         t := t + 1
         1
-      ] on: Error do: [:e | 0]) + 1
+      ] on: Error do: [:e | 0]
+      ) + 1
     ]
     0
 
@@ -330,7 +348,8 @@ Value subclass: Adr0131LocalRebindValue
     r := t + ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0])
+    ] on: Error do: [:e | 0]
+    )
     #[r, t]
 
   // A `do:` in an `on:do:` body.

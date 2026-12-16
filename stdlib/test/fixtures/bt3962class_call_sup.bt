@@ -11,6 +11,5 @@ Supervisor subclass: Bt3962ClassCallSup
   class childCount => 1
 
   childSpecs =>
-    ((1 to: Bt3962ClassCallSup childCount) collect: [:i |
-      Bt3962Worker supervisionSpec withId: i
-    ]) asList
+    ((1 to: Bt3962ClassCallSup childCount) collect: [:i | Bt3962Worker supervisionSpec withId: i]
+    ) asList

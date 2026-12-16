@@ -239,7 +239,8 @@ TestCase subclass: BinaryConstructionTest
       assert: (bin match: [
         <<5:3, back:5>> -> back;
         _ -> nil
-      ])
+      ]
+      )
       equals: 10
 
   // --- Result class (ADR 0141) ---
@@ -273,7 +274,8 @@ TestCase subclass: BinaryConstructionTest
       assert: (b match: [
         <<v:16>> -> v;
         _ -> nil
-      ])
+      ]
+      )
       equals: 8
 
   testSendSegmentsRunInOrder =>
@@ -395,7 +397,8 @@ TestCase subclass: BinaryConstructionTest
       assert: (bin match: [
         <<v:72>> -> v;
         _ -> nil
-      ])
+      ]
+      )
       equals: 100000000000000000000
 
   testNegativeBignumSegmentRoundTrip =>
@@ -404,7 +407,8 @@ TestCase subclass: BinaryConstructionTest
       assert: (bin match: [
         <<v:72/signed>> -> v;
         _ -> nil
-      ])
+      ]
+      )
       equals: -100000000000000000000
 
   testHexBignumSegment =>
@@ -418,7 +422,8 @@ TestCase subclass: BinaryConstructionTest
       assert: (bin match: [
         <<v:72>> -> v;
         _ -> nil
-      ])
+      ]
+      )
       equals: 100000000000000000000
 
   testInexactBignumFloatSegmentIsConvertedByTheRuntime =>

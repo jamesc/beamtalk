@@ -62,7 +62,8 @@ Object subclass: Adr0131LocalRebindClass
     r := (Result tryDo: [
       t := t + 1
       1 / 0
-    ]) isError
+    ]
+    ) isError
     #[r, t]
 
   class tryDoStatement =>
@@ -83,7 +84,8 @@ Object subclass: Adr0131LocalRebindClass
     r := (#(1, 2) reject: [:x |
       t := t + 1
       false
-    ]) size
+    ]
+    ) size
     #[r, t]
 
   // BT-3798 (ADR 0131 Phase 2d): `Dictionary at:ifAbsent:` whose handler writes.
@@ -129,7 +131,8 @@ Object subclass: Adr0131LocalRebindClass
       ifFalse: [
         t := t + 1
         1
-      ]) + 1
+      ]
+    ) + 1
     #[r, t]
 
   class s7 =>
@@ -151,7 +154,9 @@ Object subclass: Adr0131LocalRebindClass
           t := t + 1
           1
         ]
-        ifFalse: [0]))
+        ifFalse: [0]
+      )
+    )
     #[r, t]
 
   class seqRecv: flag =>
@@ -161,7 +166,9 @@ Object subclass: Adr0131LocalRebindClass
         t := t + 1
         1
       ]
-      ifFalse: [0]) + 0)
+      ifFalse: [0]
+    ) + 0
+    )
     #[r, t]
 
   // A `do:` in a conditional arm.
@@ -196,7 +203,8 @@ Object subclass: Adr0131LocalRebindClass
     r := ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0]) + 1
+    ] on: Error do: [:e | 0]
+    ) + 1
     #[r, t]
 
   class o2 =>
@@ -204,7 +212,8 @@ Object subclass: Adr0131LocalRebindClass
     r := ([
       t := t + 1
       1
-    ] ensure: [t := t + 1]) + 1
+    ] ensure: [t := t + 1]
+    ) + 1
     #[r, t]
 
   class o6: cond =>
@@ -214,7 +223,8 @@ Object subclass: Adr0131LocalRebindClass
         ([
           t := t + 1
           1
-        ] on: Error do: [:e | 0]),
+        ] on: Error do: [:e | 0]
+        ),
         t
       ]
     ]
@@ -229,7 +239,8 @@ Object subclass: Adr0131LocalRebindClass
           ([
             t := t + 1
             1
-          ] on: Error do: [:e | 0]) + 1
+          ] on: Error do: [:e | 0]
+          ) + 1
         ]
       7
     ] on: Error do: [:x | 3]
@@ -244,7 +255,8 @@ Object subclass: Adr0131LocalRebindClass
           ([
             t := t + 1
             1
-          ] on: Error do: [:e | 0]) + 1
+          ] on: Error do: [:e | 0]
+          ) + 1
         ]
     ] on: Error do: [:x | 3]
     #[r, t]
@@ -255,7 +267,8 @@ Object subclass: Adr0131LocalRebindClass
     ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0]) + 1
+    ] on: Error do: [:e | 0]
+    ) + 1
 
   // o10: o1's operand as a `^` value inside an arm.
   class o10: cond =>
@@ -264,7 +277,8 @@ Object subclass: Adr0131LocalRebindClass
       ^([
         t := t + 1
         1
-      ] on: Error do: [:e | 0]) + 1
+      ] on: Error do: [:e | 0]
+      ) + 1
     ]
     0
 
@@ -273,7 +287,8 @@ Object subclass: Adr0131LocalRebindClass
     r := t + ([
       t := t + 1
       1
-    ] on: Error do: [:e | 0])
+    ] on: Error do: [:e | 0]
+    )
     #[r, t]
 
   // A `do:` in an `on:do:` body.

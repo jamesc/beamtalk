@@ -25,14 +25,14 @@ TestCase subclass: MethodSourceScanTest
     self assert: ((MethodSourceScan allSendsIn: "run => self foo: 1") isKindOf: List)
 
   testFindFieldReadersInAnswersAList =>
-    self
-      assert: ((MethodSourceScan findFieldReadersIn: "get => self.count" field: #count)
-        isKindOf: List)
+    self assert: ((MethodSourceScan findFieldReadersIn: "get => self.count" field: #count)
+      isKindOf: List
+    )
 
   testFindFieldWritersInAnswersAList =>
-    self
-      assert: ((MethodSourceScan findFieldWritersIn: "set => self.count := 1" field: #count)
-        isKindOf: List)
+    self assert: ((MethodSourceScan findFieldWritersIn: "set => self.count := 1" field: #count)
+      isKindOf: List
+    )
 
   testAnnounceSitesInAnswersAList =>
     self

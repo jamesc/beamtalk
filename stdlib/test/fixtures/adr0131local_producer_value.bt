@@ -21,7 +21,8 @@ Value subclass: Adr0131LocalProducerValue
       into: [:a :x |
         t := t + 1
         a + x
-      ])
+      ]
+    )
     #[r, t]
 
   // A counted loop as an element of a literal array, before a read of `t`.
@@ -35,7 +36,8 @@ Value subclass: Adr0131LocalProducerValue
     ^(#(1, 2) detect: [:x |
       t := t + 1
       x > 1
-    ]) + t
+    ]
+    ) + t
 
   // A `whileTrue:` threading two locals, as an element of a `^` literal.
   whileInReturnedLiteral =>
@@ -56,7 +58,8 @@ Value subclass: Adr0131LocalProducerValue
       max: (#(1, 2) count: [:x |
         t := t + 1
         true
-      ])
+      ]
+      )
     #[r, t]
 
   // A fold in a plain statement's argument.
@@ -94,7 +97,8 @@ Value subclass: Adr0131LocalProducerValue
       ifNone: [
         t := t + 10
         0
-      ]) + 1
+      ]
+    ) + 1
     #[r, t]
 
   // A loop with a non-literal bound.
@@ -113,7 +117,8 @@ Value subclass: Adr0131LocalProducerValue
         t := t + x
         u := u + 1
         a + x
-      ]) * 2
+      ]
+    ) * 2
     #[r, t, u]
 
   // BT-3749 review: a producer in the receiver of another producer, in `^`
@@ -126,7 +131,8 @@ Value subclass: Adr0131LocalProducerValue
       into: [:a :x |
         u := u + 1
         a + x
-      ]) + (t * 10) + (u * 100)
+      ]
+    ) + (t * 10) + (u * 100)
 
   // The same, as the whole value of an assignment (the rebinding tail).
   assignedFoldOfFold =>

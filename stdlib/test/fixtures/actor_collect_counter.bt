@@ -67,7 +67,8 @@ Actor subclass: ActorCollectCounter
         result := items collect: [:item | self processItem: item]
         result class
       ]
-      ifFalse: [nil])
+      ifFalse: [nil]
+    )
 
   // BT-3425 (review finding on the fix's first version): a captured LOCAL
   // other than the collect:'s own assignment target — mutated inside the
@@ -86,5 +87,6 @@ Actor subclass: ActorCollectCounter
         ]
         result
       ]
-      ifFalse: [nil])
+      ifFalse: [nil]
+    )
     localCount

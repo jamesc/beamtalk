@@ -187,12 +187,7 @@ typed Value subclass: SupervisionSpec
     cls := self actorClass isNil ifTrue: ["nil"] ifFalse: [self actorClass name asString]
     idPart := self id isNil ifTrue: [""] ifFalse: [", id: " ++ self id displayString]
     namePart := self name isNil ifTrue: [""] ifFalse: [", name: " ++ self name displayString]
-    "SupervisionSpec("
-      ++ cls
-      ++ idPart
-      ++ namePart
-      ++ ", restart: "
-      ++ self restart displayString
+    "SupervisionSpec(" ++ cls ++ idPart ++ namePart ++ ", restart: " ++ self restart displayString
       ++ ")"
 
   // === OTP child spec construction ===
@@ -243,8 +238,7 @@ typed Value subclass: SupervisionSpec
     // Validate: when classMethod is set, args must be nil or a List — not a Dictionary
     (self classMethod isNil not and: [self args isNil not and: [self args isKindOf: Dictionary]])
       ifTrue: [
-        self
-          error: "SupervisionSpec>>childSpec: when classMethod is set, args must be a List #(...), not a Dictionary"
+        self error: "SupervisionSpec>>childSpec: when classMethod is set, args must be a List #(...), not a Dictionary"
       ]
     startArgs := self classMethod isNil
       ifTrue: [

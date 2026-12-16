@@ -48,7 +48,8 @@ Actor subclass: LocalAssignControlFlowMatrixActor
         mapped := items collect: [:x | self helper: x]
         mapped class
       ]
-      ifFalse: [nil])
+      ifFalse: [nil]
+    )
 
   // P2: whileTrue: loop body (BT-3428).
   whileTrueBodyAssign: items =>

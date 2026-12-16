@@ -91,7 +91,8 @@ TestCase subclass: BinaryPatternsTest
       <<_:3, rest/bitstring>> -> (rest match: [
         <<v:5>> -> v;
         _ -> -1
-      ]);
+      ]
+      );
       _ -> -1
     ]
     self assert: result equals: 10
@@ -180,19 +181,22 @@ TestCase subclass: BinaryPatternsTest
       assert: (bin match: [
         <<a:(q * 4), rest/binary>> -> a;
         _ -> #fallback
-      ])
+      ]
+      )
       equals: #fallback
     self
       assert: (42 match: [
         <<a:(q * 4), rest/binary>> -> a;
         _ -> #fallback
-      ])
+      ]
+      )
       equals: #fallback
     self
       assert: (bin match: [
         <<a:(1 - 5), rest/binary>> -> a;
         _ -> #fallback
-      ])
+      ]
+      )
       equals: #fallback
 
   testMatchNegativeLiteralValue =>
@@ -202,13 +206,15 @@ TestCase subclass: BinaryPatternsTest
       assert: (bin match: [
         <<-1:8/signed, rest/binary>> -> rest toBytes;
         _ -> #()
-      ])
+      ]
+      )
       equals: #(9)
     self
       assert: (bin match: [
         <<-1:8/signed, rest/binary>> -> rest toBytes;
         _ -> #()
-      ])
+      ]
+      )
       equals: #(9)
 
   testMatchSplitWithHoistedExpression =>
@@ -241,7 +247,8 @@ TestCase subclass: BinaryPatternsTest
         <<n:8, p:n/binary>> when: [n > 100] -> #big;
         <<n:8, p:n/binary>> -> #small;
         _ -> #none
-      ])
+      ]
+      )
       equals: #small
 
   testMatchThreeChunks =>
@@ -264,7 +271,8 @@ TestCase subclass: BinaryPatternsTest
         <<1:8, _/binary>> -> #one;
         <<n:8, p:n/binary>> -> #prefixed;
         _ -> #none
-      ])
+      ]
+      )
       equals: #prefixed
 
   testMatchNestedTrivialParenthesizedSize =>
@@ -275,7 +283,8 @@ TestCase subclass: BinaryPatternsTest
       assert: (pair match: [
         {#ok, <<a:(8), rest/binary>>} -> a;
         _ -> -1
-      ])
+      ]
+      )
       equals: 10
 
   // BT-4223: a binary pattern nested inside a composite pattern unwraps a

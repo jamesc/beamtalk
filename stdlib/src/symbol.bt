@@ -49,9 +49,8 @@ sealed typed Object subclass: Symbol
     name := self asString
     ((name includesSubstring: ":") or: [(name first isAlpha or: [name first =:= "_"]) not])
       ifTrue: [
-        ^TypeError
-          signal: "Argument 1 of 'asBlock' on Symbol expects a unary selector, got "
-            ++ self printString
+        ^TypeError signal: "Argument 1 of 'asBlock' on Symbol expects a unary selector, got "
+          ++ self printString
       ]
     [:x :: Object | x perform: self]
 

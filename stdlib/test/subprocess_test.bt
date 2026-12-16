@@ -150,9 +150,8 @@ TestCase subclass: SubprocessTest
 
   testStderrLinesStream =>
     // echo writes three lines to stderr; stderrLines asList materializes them
-    agent := (Subprocess
-      open: self shellExe
-      args: (self shellArgs: self stderrMultilineScript)) unwrap
+    agent := (Subprocess open: self shellExe args: (self shellArgs: self stderrMultilineScript)
+    ) unwrap
     self assert: agent stderrLines asList equals: #("x", "y", "z")
     self assert: agent stop equals: #ok
 
@@ -164,10 +163,8 @@ TestCase subclass: SubprocessTest
 
   testOpenWithDir =>
     // BT-1411: open:args:dir: sets the working directory
-    agent := (Subprocess
-      open: self shellExe
-      args: (self shellArgs: self pwdScript)
-      dir: self envDir) unwrap
+    agent := (Subprocess open: self shellExe args: (self shellArgs: self pwdScript) dir: self envDir
+    ) unwrap
     line := agent readLine
     self assert: (line includesSubstring: self envDir)
     self assert: agent stop equals: #ok
@@ -178,7 +175,8 @@ TestCase subclass: SubprocessTest
       open: self shellExe
       args: (self shellArgs: self envAndPwdScript)
       env: #{"BT_TEST_SEED" => "hello1411"}
-      dir: self envDir) unwrap
+      dir: self envDir
+    ) unwrap
     envLine := agent readLine
     self assert: envLine equals: "hello1411"
     dirLine := agent readLine

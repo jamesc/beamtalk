@@ -13,7 +13,8 @@ TestCase subclass: ResultNestedPatternTest
         Result ok: {a, b} -> a + b;
         Result ok: _ -> -1;
         Result error: _ -> 0
-      ])
+      ]
+      )
       equals: 7
 
   testErrorTuplePattern =>
@@ -23,7 +24,8 @@ TestCase subclass: ResultNestedPatternTest
         Result ok: _ -> 0;
         Result error: {a, b} -> a + b;
         Result error: _ -> -1
-      ])
+      ]
+      )
       equals: 3
 
   testOkMapPattern =>
@@ -32,7 +34,8 @@ TestCase subclass: ResultNestedPatternTest
       assert: (r match: [
         Result ok: #{#k => v} -> v;
         _ -> 0
-      ])
+      ]
+      )
       equals: 9
 
   testRefutableNestedFallsThrough =>
@@ -42,7 +45,8 @@ TestCase subclass: ResultNestedPatternTest
         Result ok: {a, b} -> a;
         Result ok: _ -> -1;
         Result error: _ -> -2
-      ])
+      ]
+      )
       equals: -1
 
   testMatchExhaustiveResult =>
@@ -51,5 +55,6 @@ TestCase subclass: ResultNestedPatternTest
       assert: (r matchExhaustive: [
         Result ok: v -> v;
         Result error: _ -> 0
-      ])
+      ]
+      )
       equals: 5

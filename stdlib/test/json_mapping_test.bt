@@ -34,8 +34,8 @@ TestCase subclass: JsonMappingTest
       assert: (JsonMappedTypedCaller encode: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2))
       equals: #{"input_tokens" => 1, "output_tokens" => 2}
     self
-      assert: (JsonMappedTypedCaller
-        keyCount: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2))
+      assert: (JsonMappedTypedCaller keyCount: (JsonMappedTokenUsage inputTokens: 1 outputTokens: 2)
+      )
       equals: 2
 
   testRunningEntryMatchesHandWrittenJson =>
@@ -64,8 +64,11 @@ TestCase subclass: JsonMappingTest
     xs := #((JsonMappedEvent eventType: #a seq: 1), (JsonMappedEvent eventType: #b seq: 2))
     self
       assert: (Json generate: xs)
-      equals: (Json
-        generate: #((JsonHandEvent eventType: #a seq: 1), (JsonHandEvent eventType: #b seq: 2)))
+      equals: (Json generate: #(
+        (JsonHandEvent eventType: #a seq: 1),
+        (JsonHandEvent eventType: #b seq: 2)
+      )
+      )
 
   testHandWrittenAsJsonWins =>
     self assert: (JsonOverridingMapped name: "n") asJson equals: #{"custom" => "n"}
@@ -163,11 +166,10 @@ TestCase subclass: JsonMappingTest
     a stop
 
   testWithEntriesCannotBypassDuplicateCheck =>
-    m := JsonMapping new
-      withEntries: #(
-        #{#field => #seq, #key => "id", #using => nil},
-        #{#field => #eventType, #key => "id", #using => nil}
-      )
+    m := JsonMapping new withEntries: #(
+      #{#field => #seq, #key => "id", #using => nil},
+      #{#field => #eventType, #key => "id", #using => nil}
+    )
     self should: [m encode: (JsonMappedEvent eventType: #x seq: 1)] raise: #user_error
 
   testMalformedEntryRaises =>
@@ -231,9 +233,8 @@ TestCase subclass: JsonMappingTest
     self assert: (m encode: (JsonMappedEvent eventType: #x seq: 5)) equals: #{"n" => 5}
 
   testStringAndSymbolKeyWithSameNameAreDuplicates =>
-    m := JsonMapping new
-      withEntries: #(
-        #{#field => #seq, #key => "id", #using => nil},
-        #{#field => #eventType, #key => #id, #using => nil}
-      )
+    m := JsonMapping new withEntries: #(
+      #{#field => #seq, #key => "id", #using => nil},
+      #{#field => #eventType, #key => #id, #using => nil}
+    )
     self should: [m encode: (JsonMappedEvent eventType: #x seq: 1)] raise: #user_error

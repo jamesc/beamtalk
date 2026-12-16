@@ -99,12 +99,14 @@ abstract sealed Value subclass: Boolean
       ifTrue: [
         aBlock match: [
           block :: Block -> block value;
-          other :: Object -> (self
-            rejectArgument: aBlock
-            selector: #and:
-            position: 1
-            parameter: #aBlock
-            expected: #Block)
+          other :: Object ->
+            (self
+              rejectArgument: aBlock
+              selector: #and:
+              position: 1
+              parameter: #aBlock
+              expected: #Block
+            )
         ]
       ]
       ifFalse: [false]
@@ -125,12 +127,14 @@ abstract sealed Value subclass: Boolean
       ifFalse: [
         aBlock match: [
           block :: Block -> block value;
-          other :: Object -> (self
-            rejectArgument: aBlock
-            selector: #or:
-            position: 1
-            parameter: #aBlock
-            expected: #Block)
+          other :: Object ->
+            (self
+              rejectArgument: aBlock
+              selector: #or:
+              position: 1
+              parameter: #aBlock
+              expected: #Block
+            )
         ]
       ]
 

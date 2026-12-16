@@ -34,8 +34,7 @@ sealed typed Value subclass: Duration native: beamtalk_duration
   /// Use 'Duration milliseconds:', 'seconds:', 'minutes:', 'hours:', 'days:', or 'fromString:' to
   /// create a Duration.
   class new: _ :: Object -> Nil =>
-    self
-      error: "Use 'Duration milliseconds:', 'seconds:', 'minutes:', 'hours:', 'days:', or 'fromString:' to create a Duration"
+    self error: "Use 'Duration milliseconds:', 'seconds:', 'minutes:', 'hours:', 'days:', or 'fromString:' to create a Duration"
 
   /// Construct from milliseconds (Integer, or Float rounded to the nearest ms).
   ///

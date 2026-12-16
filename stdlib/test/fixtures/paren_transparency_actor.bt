@@ -41,7 +41,8 @@ Actor subclass: ParenTransparencyActor
       do: ([:k |
         t := t + 1
         k
-      ])
+      ]
+      )
     t
 
   doubleAllWithFieldMutation: items =>
@@ -49,7 +50,8 @@ Actor subclass: ParenTransparencyActor
       collect: ([:item |
         self.count := self.count + 1
         item * 2
-      ])
+      ]
+      )
 
   countLocal: items when: flag =>
     localCount := 0
@@ -58,6 +60,7 @@ Actor subclass: ParenTransparencyActor
         collect: ([:item |
           localCount := localCount + 1
           item * 2
-        ])
+        ]
+        )
     ]
     localCount

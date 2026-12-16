@@ -60,13 +60,15 @@ Actor subclass: Bt3982EvalblockActor
     ([
       n := 3
       n
-    ] value) + 1
+    ] value
+    ) + 1
 
   parenthesizedAssigned =>
     r := ([
       n := 3
       n
-    ] value)
+    ] value
+    )
     r
 
   fieldAssignedValue =>
@@ -122,7 +124,8 @@ Actor subclass: Bt3982EvalblockActor
         n := z > 1
         n
       ] value
-    ]) size
+    ]
+    ) size
 
   inOr =>
     flag := false
@@ -201,7 +204,8 @@ Actor subclass: Bt3982EvalblockActor
         a + ([
           n := z
           n
-        ] value)
+        ] value
+        )
       ]
     {s, r}
 
@@ -238,7 +242,8 @@ Actor subclass: Bt3982EvalblockActor
       t := t + ([:z |
         w := z
         w
-      ] value: i)
+      ] value: i
+      )
     ]
     t
 
@@ -248,7 +253,8 @@ Actor subclass: Bt3982EvalblockActor
       t := t + ([:z |
         w := z
         w
-      ] value: i)
+      ] value: i
+      )
     ]
     {xs, t}
 
@@ -257,7 +263,8 @@ Actor subclass: Bt3982EvalblockActor
     t := t + ([:z |
       w := z
       w
-    ] value: 2)
+    ] value: 2
+    )
     t
 
   countedStateBodyOperand =>
@@ -269,7 +276,8 @@ Actor subclass: Bt3982EvalblockActor
         t := t + ([:z |
           w := z
           w
-        ] value: i)
+        ] value: i
+        )
       ]
     {t, self.m}
 
@@ -321,7 +329,8 @@ Actor subclass: Bt3982EvalblockActor
       t := t + ([:z |
         self.m := self.m + 1
         z
-      ] value: i)
+      ] value: i
+      )
     ]
     {t, self.m}
 
@@ -333,7 +342,8 @@ Actor subclass: Bt3982EvalblockActor
         value: ([:k |
           self.m := 2
           k + 5
-        ] value: 2),
+        ] value: 2
+        ),
       self.count,
       self.m
     }
@@ -549,7 +559,8 @@ Actor subclass: Bt3982EvalblockActor
       ([
         n := 3
         n
-      ] value) + 1,
+      ] value
+      ) + 1,
       [self.m := 3] value
     }
 

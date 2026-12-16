@@ -98,7 +98,8 @@ TestCase subclass: DictionaryTest
         #{#a => 1, #b => 2}
           perform: #do:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock))
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock)
+          )
       ]
       raise: #stateful_block_dispatch
 
@@ -116,7 +117,8 @@ TestCase subclass: DictionaryTest
         #{#a => 1, #b => 2}
           perform: #doWithKey:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock))
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock)
+          )
       ]
       raise: #stateful_block_dispatch
 
@@ -126,7 +128,8 @@ TestCase subclass: DictionaryTest
         #{#a => 1, #b => 2}
           perform: #keysAndValuesDo:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock2))
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock2)
+          )
       ]
       raise: #stateful_block_dispatch
 
@@ -152,7 +155,8 @@ TestCase subclass: DictionaryTest
       assert: (#{#a => 99} doWithKey: [:k :v |
         (k =:= #a) ifFalse: [k error: "unexpected key"]
         (v =:= 99) ifFalse: [v error: "unexpected value"]
-      ])
+      ]
+      )
       equals: nil
 
   testKeysandvaluesdo =>
@@ -165,7 +169,8 @@ TestCase subclass: DictionaryTest
       assert: (#{#a => 99} keysAndValuesDo: [:k :v |
         (k =:= #a) ifFalse: [k error: "unexpected key"]
         (v =:= 99) ifFalse: [v error: "unexpected value"]
-      ])
+      ]
+      )
       equals: nil
 
   testNestedDictionaries =>

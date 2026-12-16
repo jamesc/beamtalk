@@ -44,9 +44,7 @@ TestCase subclass: Bt4115ClassSignalTest
     cls := Exception
     static := [
       Exception signalKind: #not_found class: #Bt4115 selector: #look hint: "nothing there"
-    ]
-      on: Exception
-      do: [:e | self shapeOf: e]
+    ] on: Exception do: [:e | self shapeOf: e]
     dynamic := [cls signalKind: #not_found class: #Bt4115 selector: #look hint: "nothing there"]
       on: Exception
       do: [:e | self shapeOf: e]

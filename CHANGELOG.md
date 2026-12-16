@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Fix: a misspelt class in a `state:` default or an unused protocol provided method is now an unresolved-class error (BT-6333, #6577).** `state: items = Lsit new` and the same typo inside a protocol method no class uses gave no diagnostic and failed at runtime. The check now visits state defaults (with the class's type parameters in scope) and those provided-method bodies.
+
+- **Fix: rename and find-references see later cascade messages and destructuring patterns (BT-6332, #6574).** Renaming a selector left `oldSel` in `self foo; oldSel` untouched, and references to a class written in a destructuring pattern (`{a :: Foo, _} := x`) were missed.
+
+- **Diagnostics: a single-colon parameter type is one clear error (BT-6327, #6573).** `deposit: amount: Integer => ...` now reports `Use `::` for type annotations, not `:`` with the help `Write `amount :: Integer``, instead of three unrelated diagnostics. It covers multi-keyword headers and class-side methods.
+
+- **Diagnostics: compiler hints no longer show the retired single-quoted string syntax (BT-6329, #6569).** The `String new`, `on:do:` handler-arity and `detect:ifNone:` hints now use `"..."` examples.
+
+- **Fix: a flush never stages its temporary file in `src/` (BT-6282, #6553; BT-6348, #6600).** Every flush target is staged under `_build`, so a hard kill (Windows has no SIGTERM) cannot leave a temporary file beside the sources. A failed write in the staging directory now fails the flush and leaves its entries pending instead of retrying beside the target.
+
+- **Runtime: methods installed by `ClassBuilder` with no source text are indexed, and loading an unindexed class logs a warning (BT-6292, #6557).** `methods:` / `classMethods:` runtime funs now appear as implementors in `SystemNavigation`. A class published with no method index (for example a pre-ADR-0087 beam) still loads and logs one `class_loaded_unindexed` warning.
+
+- **Renamed: the remaining `beamtalk_xref` `_bt` readers (BT-6294, #6580; BT-6296, #6583).** `senders_of_bt/1` is `sendersOf/1`, `references_to_bt/1` is `referencesTo/1`, `all_sends_bt/0` is `allSends/0` and `all_sent_selectors_bt/0` is `allSentSelectors/0`, with no aliases, each answering a plain row list. `SystemNavigation sendersOf:` / `referencesTo:` and the `SelectorAudit` audits read the index rows directly; the per-class fallback scans are gone, and `SelectorAudit` drops rows whose owner class has been removed.
+
+- **Fix: a block checked under a narrowing keeps its own `:: T` parameter annotations, and a union receiver infers method-local type parameters like a single receiver (BT-6331, #6585).**
+
 - **Removed the xref read-time miss policy (BT-6298, step 2d of BT-6269).** `beamtalk_xref` no longer filters index rows by the loaded-class set or logs `xref_miss`; the index is authoritative, and an unindexed class is a defect caught by `loaded_unindexed_classes/0` (kept for tests and `doctor`) and the restart rebuild (BT-6346). ADR 0087 §Authoritativeness is amended.
 
 - **Breaking change: bounded type parameters are removed (BT-6351, decided in BT-5347).** `Logger(T :: Printable)` is now a parse error: *bounded type parameters were removed (BT-5347); annotate the parameter or method argument with the protocol instead*. A type parameter takes no bound; write the protocol on the value that needs it (`log: item :: Printable`). Nothing used them: only the `getting-started` example's `Report(T :: Printable)` declared one (it is `Report(T)` now, with `:: Printable` on the block parameter that sends `asString`), and none of the stdlib's ten generic classes or any package repository did. The expected use, `List(E) sort` needing comparable elements, needs a method-level constraint a class-level bound cannot express. Removed with them: the bound check ("Type argument X for T in Y does not conform to P"), `ClassInfo::type_param_bounds`, `ProtocolInfo::type_param_bounds`, `TypeParamDecl::bound` (and `TypeParamDecl::bounded`; `unbounded` is now `new`), the bound highlighting in find-references and go-to-definition. A generic annotation on a class with no type parameters (`Integer(String)`) still warns. ADR 0068 has an amendment.

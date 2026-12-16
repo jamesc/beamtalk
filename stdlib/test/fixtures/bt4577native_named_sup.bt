@@ -10,5 +10,6 @@ Supervisor subclass: Bt4577NativeNamedSup
     #(
       (Bt4577NativeCounter supervisionSpec
         withName: #bt4577_native_counter
-        withArgs: #{#initial => 7})
+        withArgs: #{#initial => 7}
+      )
     )

@@ -15,7 +15,8 @@ TestCase subclass: Bt3949LiteralArmTest
           "xs" => (#(1, 2) collect: [:s |
             self.n := self.n + s
             s
-          ])
+          ]
+          )
         }
       ]
       ifFalse: [#{"xs" => #()}]
@@ -29,7 +30,8 @@ TestCase subclass: Bt3949LiteralArmTest
           (#(1, 2) collect: [:s |
             self.n := self.n + s
             s
-          ])
+          ]
+          )
         ]
       ]
       ifFalse: [#[0, #()]]
@@ -43,7 +45,8 @@ TestCase subclass: Bt3949LiteralArmTest
           put: (#(1, 2) collect: [:s |
             self.n := self.n + s
             s
-          ])
+          ]
+          )
       ]
       ifFalse: [#{"xs" => #()}]
     #[data at: "xs", self.n]

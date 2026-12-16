@@ -107,9 +107,9 @@ TestCase subclass: SelectorAuditUnusedTest
     self assert: (SelectorAudit class includesSelector: #collectUnusedFor:owner:sent:excluded:into:)
 
   testHelperRecordUnusedIsDefined =>
-    self
-      assert: (SelectorAudit class
-        includesSelector: #recordUnused:scope:owner:isTestCase:sent:excluded:into:)
+    self assert: (SelectorAudit class
+      includesSelector: #recordUnused:scope:owner:isTestCase:sent:excluded:into:
+    )
 
   // The TestCase and primitive predicates back the exclusions.
   testHelperIsTestRunnerSelectorIsDefined =>

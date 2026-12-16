@@ -62,8 +62,7 @@ fn one_and_two_keyword_sends_break_one_keyword_per_line_when_they_do_not_fit() {
         "Object subclass: Foo
 
   run: x =>
-    self items
-      at: \"a long key that goes on and on and on and on and on and on and on and on and on and on and on and on and on\"
+    self items at: \"a long key that goes on and on and on and on and on and on and on and on and on and on and on and on and on\"
 "
     );
 }
@@ -93,7 +92,8 @@ fn a_nested_parenthesised_send_breaks_the_outer_send_first() {
     self
       assert: (Compression
         negotiate: (Dictionary new at: #accept put: \"gzip, deflate\"; yourself)
-        options: #{})
+        options: #{}
+      )
       equals: \"deflate\"
 "
     );

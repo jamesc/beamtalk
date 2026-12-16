@@ -187,7 +187,8 @@ TestCase subclass: BlocksTest
     i := 0
     launderedIncrement := (Erlang erlang
       element: 1
-      of: (Erlang erlang make_tuple: 1 init: [:acc | i + 1]))
+      of: (Erlang erlang make_tuple: 1 init: [:acc | i + 1])
+    )
     self
       should: [[i < 3] perform: #whileTrue: withArguments: #(launderedIncrement)]
       raise: #stateful_block_dispatch
@@ -197,7 +198,8 @@ TestCase subclass: BlocksTest
         [false]
           perform: #whileTrue:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBody))
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBody)
+          )
       ]
       raise: #stateful_block_dispatch
     launderedBody := (Erlang erlang element: 1 of: (Erlang erlang make_tuple: 1 init: statefulBody))
@@ -216,7 +218,8 @@ TestCase subclass: BlocksTest
     statefulHandler := [:e :acc | nil]
     launderedHandler := (Erlang erlang
       element: 1
-      of: (Erlang erlang make_tuple: 1 init: statefulHandler))
+      of: (Erlang erlang make_tuple: 1 init: statefulHandler)
+    )
     self
       should: [[1 / 0] perform: #on:do: withArguments: #(Error, launderedHandler)]
       raise: #stateful_block_dispatch
@@ -228,7 +231,8 @@ TestCase subclass: BlocksTest
         [42]
           perform: #ensure:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulReceiver))
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulReceiver)
+          )
       ]
       raise: #stateful_block_dispatch
 
@@ -239,9 +243,7 @@ TestCase subclass: BlocksTest
     // testNonMatchingClassTypeError).
     result := [
       [MyCustomError signal: "no"] perform: #on:do: withArguments: #(TypeError, [:e | "wrong"])
-    ]
-      on: Exception
-      do: [:e | "correct"]
+    ] on: Exception do: [:e | "correct"]
     self assert: result equals: "correct"
 
   performOnDoNlrHelper =>

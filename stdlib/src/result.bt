@@ -175,12 +175,14 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
       ifFalse: [
         block match: [
           b :: Block -> b value: self.errReason;
-          other :: Object -> (self
-            rejectArgument: block
-            selector: #valueOrDo:
-            position: 1
-            parameter: #block
-            expected: #Block)
+          other :: Object ->
+            (self
+              rejectArgument: block
+              selector: #valueOrDo:
+              position: 1
+              parameter: #block
+              expected: #Block
+            )
         ]
       ]
 
@@ -251,12 +253,14 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
       ifFalse: [
         block match: [
           b :: Block -> Result error: (b value: self.errReason);
-          other :: Object -> (self
-            rejectArgument: block
-            selector: #mapError:
-            position: 1
-            parameter: #block
-            expected: #Block)
+          other :: Object ->
+            (self
+              rejectArgument: block
+              selector: #mapError:
+              position: 1
+              parameter: #block
+              expected: #Block
+            )
         ]
       ]
 
@@ -280,12 +284,14 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
       ifFalse: [
         block match: [
           b :: Block -> b value: self.errReason;
-          other :: Object -> (self
-            rejectArgument: block
-            selector: #ifError:
-            position: 1
-            parameter: #block
-            expected: #Block)
+          other :: Object ->
+            (self
+              rejectArgument: block
+              selector: #ifError:
+              position: 1
+              parameter: #block
+              expected: #Block
+            )
         ]
       ]
 
@@ -308,12 +314,14 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
       ifFalse: [
         errorBlock match: [
           b :: Block -> b value: self.errReason;
-          other :: Object -> (self
-            rejectArgument: errorBlock
-            selector: #ifOk:ifError:
-            position: 2
-            parameter: #errorBlock
-            expected: #Block)
+          other :: Object ->
+            (self
+              rejectArgument: errorBlock
+              selector: #ifOk:ifError:
+              position: 2
+              parameter: #errorBlock
+              expected: #Block
+            )
         ]
       ]
 

@@ -36,12 +36,14 @@ abstract typed Value subclass: Collection(E)
   class withAll: list :: List(E) -> Self @unchecked(list) =>
     list match: [
       collection :: Collection -> list;
-      other :: Object -> (self
-        rejectArgument: list
-        selector: #withAll:
-        position: 1
-        parameter: #list
-        expected: #Collection)
+      other :: Object ->
+        (self
+          rejectArgument: list
+          selector: #withAll:
+          position: 1
+          parameter: #list
+          expected: #Collection
+        )
     ]
 
   // === Abstract protocol (subclasses must implement) ===
@@ -231,8 +233,8 @@ abstract typed Value subclass: Collection(E)
   /// ```
   parallelCollect: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> Self =>
     maxConcurrency > 0 ifFalse: [
-      ^TypeError
-        signal: "maxConcurrency must be a positive Integer, got: " ++ maxConcurrency printString
+      ^TypeError signal: "maxConcurrency must be a positive Integer, got: "
+        ++ maxConcurrency printString
     ]
     blocks := (self inject: #() into: [:acc :each | acc addFirst: [block value: each]]) reversed
     results := self runChunked: blocks maxConcurrency: maxConcurrency
@@ -271,7 +273,8 @@ abstract typed Value subclass: Collection(E)
   select: block :: Block(E, Boolean) -> Self =>
     result := (self
       inject: #()
-      into: [:acc :each | (block value: each) ifTrue: [acc addFirst: each] ifFalse: [acc]]) reversed
+      into: [:acc :each | (block value: each) ifTrue: [acc addFirst: each] ifFalse: [acc]]
+    ) reversed
     // species pattern: see collect: above
     self species withAll: result
 
@@ -332,12 +335,14 @@ abstract typed Value subclass: Collection(E)
     self do: [:each | (block value: each) ifTrue: [^each]]
     noneBlock match: [
       b :: Block -> b value;
-      other :: Object -> (self
-        rejectArgument: noneBlock
-        selector: #detect:ifNone:
-        position: 2
-        parameter: #noneBlock
-        expected: #Block)
+      other :: Object ->
+        (self
+          rejectArgument: noneBlock
+          selector: #detect:ifNone:
+          position: 2
+          parameter: #noneBlock
+          expected: #Block
+        )
     ]
 
   /// Test if any element satisfies `block`.

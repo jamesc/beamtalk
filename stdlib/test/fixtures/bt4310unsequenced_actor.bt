@@ -96,15 +96,16 @@ Bt4310UnsequencedBase subclass: Bt4310UnsequencedActor
           self.n := self.n + 100
           1
         ]
-        ifFalse: [0])
+        ifFalse: [0]
+      )
     #(self.items, self.n)
 
   // The fold in `clearField:`'s argument.
   clearFieldRoot =>
-    self
-      clearField: ((self.items inject: 0 into: [:b :y | b + self bump]) > 2
-        ifTrue: [#items]
-        ifFalse: [#items])
+    self clearField: ((self.items inject: 0 into: [:b :y | b + self bump]) > 2
+      ifTrue: [#items]
+      ifFalse: [#items]
+    )
     self.n
 
   // At the method root.

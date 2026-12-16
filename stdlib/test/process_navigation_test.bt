@@ -61,7 +61,8 @@ TestCase subclass: ProcessNavigationTest
       kind: #otpSupervisor
       behaviourClass: nil
       childCount: 0
-      node: nil)
+      node: nil
+    )
     linked := Erlang maps put: #parent_pid value: parentPid map: child
     SupervisionTree flatNodes: #(parent, linked)
 

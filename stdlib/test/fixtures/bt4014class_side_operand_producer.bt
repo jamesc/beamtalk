@@ -44,7 +44,8 @@ Object subclass: Bt4014ClassSideOperandProducer
         into: [:a :e |
           n := n + e
           a + e
-        ])
+        ]
+      )
     #[r, n]
 
   class conditionalArg =>
@@ -58,7 +59,8 @@ Object subclass: Bt4014ClassSideOperandProducer
         ifFalse: [
           n := 1
           8
-        ])
+        ]
+      )
     #[r, n]
 
   class onDoArg =>

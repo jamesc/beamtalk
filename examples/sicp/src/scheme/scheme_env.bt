@@ -70,11 +70,8 @@ Actor subclass: SchemeEnv
   /// ```
   extend: params values: vals =>
     (params size =:= vals size) ifFalse: [
-      ^self
-        error: "Arity mismatch: expected "
-          ++ params size printString
-          ++ ", got "
-          ++ vals size printString
+      ^self error: "Arity mismatch: expected " ++ params size printString ++ ", got "
+        ++ vals size printString
     ]
     newBindings := (params zip: vals) inject: #{} into: [:d :pair | d at: pair first put: pair last]
     SchemeEnv spawnWith: #{#bindings => newBindings, #parent => self}

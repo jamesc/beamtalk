@@ -43,9 +43,9 @@ TestCase subclass: SystemNavigationAnnouncementsSentByTest
     self assert: (SystemNavigation class includesSelector: #collectAnnounceSitesIn:into:)
 
   testHelperAppendAnnounceSitesIsDefined =>
-    self
-      assert: (SystemNavigation class
-        includesSelector: #appendAnnounceSitesIn:class:methodSelector:into:)
+    self assert: (SystemNavigation class
+      includesSelector: #appendAnnounceSitesIn:class:methodSelector:into:
+    )
 
   // The Announcement-subclass gate is present.
   testHelperIsAnnouncementClassIsDefined =>
