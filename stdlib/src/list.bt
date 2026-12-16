@@ -34,11 +34,13 @@ sealed typed Collection(E) subclass: List(E)
   /// checks for a `Collection` by hand, in the one wording, so `List withAll: 42` raises.
   class withAll: list :: List(E) -> List(E) @unchecked(list) => @primitive
 
-  /// Create a List from a list. Convenience alias for `withAll:`.
+  /// Create a List from a collection: always answers a List (BT-6382). A List is answered as
+  /// is; an Array, Set, Interval or any other collection is sent `asList`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// List new: #(1, 2, 3)             // => #(1, 2, 3)
+  /// (List new: (1 to: 3)) class      // => List
   /// ```
   /// unchecked(elements): the parameter is `Dynamic`, as wide as `Value class>>new:`'s `Object`
   /// (BT-6377: an override may widen a parameter, not narrow it). `beamtalk_collection:listNew/1`

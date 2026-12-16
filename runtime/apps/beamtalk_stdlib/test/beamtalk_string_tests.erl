@@ -922,7 +922,7 @@ join_binary_raises_type_error_test() ->
 join_element_non_string_raises_type_error_test() ->
     ?assertBtError(
         type_error,
-        'String',
+        'String class',
         'withAll:',
         beamtalk_string:join([{beamtalk_string, <<"a">>}, <<"b">>])
     ).

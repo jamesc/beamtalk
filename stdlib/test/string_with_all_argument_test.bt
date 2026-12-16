@@ -33,3 +33,10 @@ TestCase subclass: StringWithAllArgumentTest
     self
       assert: (messageOf value: [:x | String withAll: x] value: (Binary withAll: #(104)))
       equals: "Type error in 'withAll:' on String class"
+
+  /// BT-6382: a bad element names `String class` too, the same receiver as a bad argument.
+  testABadElementNamesTheClassSideToo =>
+    messageOf := [:build :arg | [build value: arg] on: Error do: [:e | e message]]
+    self
+      assert: (messageOf value: [:x | String withAll: x] value: #("a", 5))
+      equals: "Type error in 'withAll:' on String class"

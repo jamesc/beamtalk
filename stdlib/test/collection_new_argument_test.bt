@@ -13,6 +13,17 @@ TestCase subclass: CollectionNewArgumentTest
     self assert: (Set new: #(1, 2, 2, 3)) size equals: 3
     self assert: (Tuple new: #(1, 2)) equals: {1, 2}
 
+  // BT-6382: `List new:` always answers a List, whatever collection it is given.
+  testListNewAnswersAListForEveryCollectionKind =>
+    self assert: (List new: #(1, 2, 3)) class equals: List
+    self assert: (List new: #(1, 2, 3)) equals: #(1, 2, 3)
+    self assert: (List new: #[1, 2, 3]) class equals: List
+    self assert: (List new: #[1, 2, 3]) equals: #(1, 2, 3)
+    self assert: (List new: (Set withAll: #(7))) class equals: List
+    self assert: (List new: (Set withAll: #(7))) equals: #(7)
+    self assert: (List new: (1 to: 3)) class equals: List
+    self assert: (List new: (1 to: 3)) equals: #(1, 2, 3)
+
   testNewWithANonListRaises =>
     // The argument comes through a block parameter, so the call is not type-checked statically.
     kindOf := [:build | [build value: 5] on: Error do: [:e | e kind]]
@@ -39,13 +50,13 @@ TestCase subclass: CollectionNewArgumentTest
       equals: "Argument 1 of 'withAll:' on Tuple class expects List, got Integer"
 
   /// Carried over from the arg-ratchet's valid-value rows, which no longer probe these now
-  /// that the parameter is `Dynamic`: List's `new:` takes any collection and answers it
-  /// unchanged; Array, Set and Tuple take only a List.
+  /// that the parameter is `Dynamic`: List's `new:` takes any collection and always answers a
+  /// List (BT-6382); Array, Set and Tuple take only a List.
   testListNewTakesAnyCollectionAndTheOthersOnlyAList =>
     kindOf := [:build :arg | [build value: arg] on: Error do: [:e | e kind]]
-    self assert: (List new: #[1, 2]) equals: #[1, 2]
-    self assert: (List new: (1 to: 3)) class equals: Interval
-    self assert: (List new: (Set withAll: #(1, 2))) class equals: Set
+    self assert: (List new: #[1, 2]) equals: #(1, 2)
+    self assert: (List new: (1 to: 3)) class equals: List
+    self assert: (List new: (Set withAll: #(1, 2))) class equals: List
     #(#[1, 2], (1 to: 3), (Set withAll: #(1, 2))) do: [:coll |
       self assert: (kindOf value: [:x | Array new: x] value: coll) equals: #type_error
       self assert: (kindOf value: [:x | Set new: x] value: coll) equals: #type_error

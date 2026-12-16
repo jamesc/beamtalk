@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking change: `List new:` always answers a List; `String withAll:` words its errors one way (BT-6382).** `List new: aSet` and `List new: anInterval` used to answer the Set or Interval itself, though `List class >> new:` declares `-> List(E)`; since BT-6377 the parameter is `Dynamic`, so the type checker no longer caught it. `beamtalk_collection:listNew/1` now sends any non-List collection argument `asList` (a List is answered as is; a non-collection still raises `type_error`). `List new: #[1, 2]` is `#(1, 2)`. `List withAll:` is unchanged. `String withAll:` named `String class` for a non-list argument but `String` for a bad element; both name `String class` now.
+
 - **Package releases use the `## <version>` section of the package's `CHANGELOG.md` as release notes (BT-6384).** `package-release.yml` now takes the text of that section instead of `--generate-notes`, falls back to generated notes with a `::notice::` when there is none, and `dry-run` prints the notes. Documented in `docs/beamtalk-packages.md` § Publishing. After merge, the `package-release-v1` tag must move to the merge commit.
 
 - **Fix: a misspelt class in a `state:` default or an unused protocol provided method is now an unresolved-class error (BT-6333, #6577).** `state: items = Lsit new` and the same typo inside a protocol method no class uses gave no diagnostic and failed at runtime. The check now visits state defaults (with the class's type parameters in scope) and those provided-method bodies.
