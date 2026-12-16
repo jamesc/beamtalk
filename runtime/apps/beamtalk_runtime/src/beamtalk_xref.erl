@@ -924,16 +924,15 @@ loaded class that defines `Selector` on either side. Bound by
 `SystemNavigation implementorsOf:`.
 
 `implementorsOf:` does not parse source: it asks which classes *define* the
-selector, which is exactly the methods-table channel. Rows whose owner class is
-no longer loaded are dropped (stale). Rows are in the sorted
+selector, which is exactly the methods-table channel. Rows of a stale
+generation are dropped. Rows are in the sorted
 `{Class, Side}` order of `implementors_of/1`.
 """.
 -spec implementorsOf(selector()) -> [impl_row()].
 implementorsOf(Selector) when is_atom(Selector) ->
-    Loaded = loaded_class_set(),
     [
         #{owner => Cls, class_side => CS}
-     || {Cls, CS} <- implementors_of(Selector), sets:is_element(Cls, Loaded)
+     || {Cls, CS} <- implementors_of(Selector)
     ].
 
 -doc """
@@ -967,7 +966,7 @@ Every defined-selector row across the whole index, as `selector_row()`s
 (`#{owner, class_side, selector}`). Bound by `SystemNavigation selectorsMatching:`,
 which walks the universe of defined selectors and filters by substring BT-side.
 
-Rows whose owner class is no longer loaded, or that survive only in a stale,
+Rows that survive only in a stale,
 un-swept generation, are dropped. Row order is the ETS bag order.
 """.
 -spec definedSelectors() -> [selector_row()].
@@ -976,7 +975,6 @@ definedSelectors() ->
         undefined ->
             [];
         _ ->
-            Loaded = loaded_class_set(),
             %% Full {Key, Info} rows under one stable snapshot so the per-row
             %% `gen` is available for the current-generation filter.
             {Snapshot, Rows} = read_stable(all, fun() ->
@@ -985,7 +983,6 @@ definedSelectors() ->
             [
                 #{owner => Cls, class_side => CS, selector => Sel}
              || {{Cls, CS, Sel}, Info} <- Rows,
-                sets:is_element(Cls, Loaded),
                 is_live_gen(Cls, Info, Snapshot)
             ]
     end.
@@ -999,14 +996,13 @@ this returns the whole senders universe (not a single key's lookup).
 Each row carries the `sent` selector (the table key), the containing method's
 `owner` / `class_side` / `method` / `line`, and the `recv` tag (mapped to the
 `#self` / `#super` / `#erlang_ffi` / `#other` spelling) so the Beamtalk side can
-apply the FFI and `doesNotUnderstand:` exclusions. Rows whose owner class is no
-longer loaded, or whose `gen` is stale, are dropped; the audit re-checks each
+apply the FFI and `doesNotUnderstand:` exclusions. Rows whose `gen` is stale are
+dropped; the audit re-checks each
 owner's liveness itself, so a class removed after this read is dropped there.
 Rows keep ETS bag order.
 """.
 -spec allSends() -> [send_row()].
 allSends() ->
-    Loaded = loaded_class_name_set(),
     case ets:whereis(?SENDERS_TABLE) of
         undefined ->
             [];
@@ -1017,7 +1013,6 @@ allSends() ->
             [
                 site_to_send_row(Sent, Site)
              || {Sent, Site} <- Rows,
-                sets:is_element(maps:get(owner, Site), Loaded),
                 is_live_gen(maps:get(owner, Site), Site, Snapshot)
             ]
     end.
@@ -1029,12 +1024,18 @@ compute `allDefinedSelectors − allSentSelectors`.
 
 Erlang-FFI sends are excluded: an `Erlang module …` chain carries an Erlang
 function name, not a Beamtalk selector, and counting it would spuriously mark a
-same-named Beamtalk selector as used. Rows whose owner class is no longer loaded
-or whose generation is stale are dropped.
+same-named Beamtalk selector as used. Rows whose generation is stale are dropped.
+
+There is no loaded-class filter. Sends from a module-less `ClassBuilder` class
+whose process has died stay counted until that class's teardown
+(`remove_dead_class_registration/2`, run lazily from the registry lookup path)
+removes its rows, so `unusedSelectors` can briefly omit a selector only that
+class sends. This is acceptable: the index is authoritative (ADR 0087), the
+answer is a stale navigation result rather than data loss, and it corrects
+itself at teardown. Changing teardown is out of scope (BT-6298).
 """.
 -spec allSentSelectors() -> [selector()].
 allSentSelectors() ->
-    Loaded = loaded_class_name_set(),
     case ets:whereis(?SENDERS_TABLE) of
         undefined ->
             [];
@@ -1046,15 +1047,9 @@ allSentSelectors() ->
                 Sent
              || {Sent, Site} <- Rows,
                 maps:get(recv_kind, Site, other) =/= erlang_ffi,
-                sets:is_element(maps:get(owner, Site), Loaded),
                 is_live_gen(maps:get(owner, Site), Site, Snapshot)
             ])
     end.
-
--spec loaded_class_name_set() -> sets:set(class_name()).
-loaded_class_name_set() ->
-    Entries = beamtalk_class_registry:loaded_class_entries(),
-    sets:from_list([Name || {Name, _Pid} <- Entries], [{version, 2}]).
 
 -doc """
 Return the Beamtalk methods that call into native (Erlang) module `Module` via
@@ -1288,24 +1283,12 @@ state_var_line(Class, Name) when is_atom(Class), is_atom(Name) ->
     end.
 
 %%====================================================================
-%% Internal: read helpers (miss-policy)
+%% Internal: read helpers
 %%====================================================================
 
 -doc """
-The names of the currently loaded classes, from the loaded-class ETS index
-(pure ETS, no per-class messaging). Used to drop rows of classes that are gone.
-""".
--spec loaded_class_set() -> sets:set(class_name()).
-loaded_class_set() ->
-    sets:from_list(
-        [Name || {Name, _Pid} <- beamtalk_class_registry:loaded_class_entries()],
-        [{version, 2}]
-    ).
-
--doc """
 The loaded, method-bearing classes that have no row in the index: the set
-the former `miss_partition/1` handed the BT side as `fallback_classes`, read without the
-per-class `xref_miss` warning. In steady state it is `[]`; a class listed here is
+a navigation query cannot see. In steady state it is `[]`; a class listed here is
 one the writer did not index (BT-6289, step 0 of the SystemNavigation wrappers
 design), so a navigation query does not see its sends. A restart of this
 process does not add to it: `init/1` rebuilds every indexed class from `beamtalk_class_xref_inputs`
@@ -1333,11 +1316,11 @@ unindexed_method_bearing(Entries, Indexed) ->
 
 -doc """
 Whether the class behind `Pid` defines at least one method (instance- or
-class-side). Used to gate the miss-policy fallback so empty base/protocol
-classes are not flagged as index misses (they have nothing to scan).
+class-side). Used so empty base/protocol classes are not flagged as unindexed
+(they have nothing to index).
 
 A dead or unresponsive class process counts as "no methods" — a class we cannot
-interrogate is not a useful source-scan target.
+interrogate has no methods we can count.
 """.
 -spec class_defines_methods(pid()) -> boolean().
 class_defines_methods(Pid) ->
@@ -1351,7 +1334,7 @@ class_defines_methods(Pid) ->
 -doc """
 The set of class names that currently have at least one row in the methods
 table — i.e. classes that have been through `register_class/2`. A class in this
-set is "indexed" for miss-policy purposes even if all its rows are
+set is "indexed" even if all its rows are
 `unindexed_runtime_fun` (a sourceless stub still counts as present).
 """.
 -spec indexed_class_set() -> sets:set(class_name()).

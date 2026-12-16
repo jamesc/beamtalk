@@ -1030,9 +1030,8 @@ registered class processes (`class_name_for_pid/1` names the same class, which
 `beamtalk_object_class:init/1` records once the class is fully registered; a
 row written by anything else, or by a class still inside `init/1`, is not a
 loaded class). One ETS scan with a local `is_process_alive/1` and an ETS lookup
-per row, and no gen_server hop. The xref
-miss-policy uses the names for stale-drop and the pids to interrogate only the
-(typically empty) loaded-but-unindexed set.
+per row, and no gen_server hop. `beamtalk_xref:loaded_unindexed_classes/0` uses
+the pids to interrogate only the (typically empty) loaded-but-unindexed set.
 """.
 -spec loaded_class_entries() -> [{class_name(), pid()}].
 loaded_class_entries() ->
