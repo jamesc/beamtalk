@@ -11,7 +11,7 @@ use super::{
     GapComments, GapSlot, Identifier, KeywordPart, Literal, LiteralCommentSlots, LiteralComments,
     MapPair, MapPatternDefault, MapPatternKey, MatchArm, MessageSelector, Pattern, PipelineSends,
     Span, StringSegment, TypeAnnotation, binary_binding_power, break_, concat, docvec, fill, fits,
-    fits_after_break, fits_all, group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil,
+    fits_after_break, group, if_broken, join_docs, leaf, line, nest, nest_if_broken, nil,
     unparse_comment, unparse_comment_attachment_leading, unparse_expect_categories,
     unparse_keyword_part, unparse_type_annotation,
 };
@@ -690,17 +690,28 @@ fn unparse_message_send(
 
 thread_local! {
     /// Set by [`unparse_run_member`] for the one send it is about to unparse,
-    /// so that send puts every keyword on its own line (BT-6375 rule 9).
+    /// so that send offers both keyword layouts (BT-6375 rule 9).
     static RUN_BREAKS_KEYWORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// `expr` unparsed with, when `broken`, every keyword of a multi-keyword send
-/// on its own line.
-fn unparse_run_member(expr: &Expression, broken: bool) -> Document<'static> {
-    RUN_BREAKS_KEYWORDS.with(|f| f.set(broken));
+/// `expr` unparsed as a member of a run: a multi-keyword send answers a
+/// `Fits` choice between its two layouts, with no probes yet.
+fn unparse_run_member(expr: &Expression) -> Document<'static> {
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(true));
     let doc = unparse_expression(expr);
     RUN_BREAKS_KEYWORDS.with(|f| f.set(false));
     doc
+}
+
+/// The `Fits` choice of a run member's document, if the member offers one.
+fn run_choice<'a>(doc: &'a mut Document<'static>) -> Option<&'a mut Document<'static>> {
+    match doc {
+        Document::Fits { .. } => Some(doc),
+        Document::Vec(parts) => parts
+            .iter_mut()
+            .find(|part| matches!(part, Document::Fits { .. })),
+        _ => None,
+    }
 }
 
 /// The expression of each statement, unparsed (BT-6375 rule 9): in a run of
@@ -735,26 +746,39 @@ pub(super) fn statement_expression_docs(stmts: &[ExpressionStatement]) -> Vec<Do
         if run.len() == 1 {
             docs.push(unparse_expression(&run[0].expression));
         } else {
-            let normal: Vec<Document<'static>> = run
+            // Each member is unparsed once and offers both layouts, built from
+            // the same argument documents (BT-4531).
+            let mut members: Vec<Document<'static>> = run
                 .iter()
-                .map(|s| unparse_expression(&s.expression))
+                .map(|s| unparse_run_member(&s.expression))
                 .collect();
-            if normal.iter().any(Document::contains_hard_line) {
-                // A member that already spans lines breaks the run.
-                docs.extend(run.iter().map(|s| unparse_run_member(&s.expression, true)));
+            // A member already forced to one keyword per line (a comment, a
+            // multi-line argument) has no choice to offer: it breaks the run.
+            let forced = members.iter_mut().any(|doc| run_choice(doc).is_none());
+            if forced {
+                for doc in &mut members {
+                    if let Some(choice) = run_choice(doc) {
+                        let Document::Fits { no, .. } = std::mem::replace(choice, nil()) else {
+                            continue;
+                        };
+                        *choice = *no;
+                    }
+                }
             } else {
-                let probes: Vec<Document<'static>> = normal
-                    .iter()
-                    .map(|doc| leaf::raw_text(render_flat(doc)))
+                let probes: Vec<Document<'static>> = members
+                    .iter_mut()
+                    .filter_map(|doc| match run_choice(doc) {
+                        Some(Document::Fits { yes, .. }) => Some(leaf::raw_text(render_flat(yes))),
+                        _ => None,
+                    })
                     .collect();
-                for (stmt, doc) in run.iter().zip(normal) {
-                    docs.push(fits_all(
-                        probes.clone(),
-                        doc,
-                        unparse_run_member(&stmt.expression, true),
-                    ));
+                for doc in &mut members {
+                    if let Some(Document::Fits { probes: slot, .. }) = run_choice(doc) {
+                        slot.clone_from(&probes);
+                    }
                 }
             }
+            docs.extend(members);
         }
         start = end;
     }
@@ -1031,7 +1055,7 @@ fn unparse_message_laid_out(
             }
         }
         MessageSelector::Keyword(parts) => {
-            let run_breaks = RUN_BREAKS_KEYWORDS.with(|f| f.replace(false));
+            let run_member = RUN_BREAKS_KEYWORDS.with(|f| f.replace(false));
             let recv_doc = if broken_keywords == BrokenKeywords::UnderReceiver {
                 match hug_lone_block(recv_doc, parts, arguments) {
                     Ok(hugged) => return docvec![hugged, cast_suffix],
@@ -1064,8 +1088,7 @@ fn unparse_message_laid_out(
                 || arguments
                     .iter()
                     .any(|a| gap_comments(a.span().start(), GapSlot::AfterKeyword).is_some())
-                || arg_docs.iter().any(Document::contains_hard_line)
-                || (run_breaks && parts.len() > 1);
+                || arg_docs.iter().any(Document::contains_hard_line);
             // BT-6375 rule 3: a send of one keyword stays together unless
             // breaking before the keyword makes it fit.
             if let Some(single) = single_keyword_send(
@@ -1078,41 +1101,84 @@ fn unparse_message_laid_out(
             ) {
                 return docvec![single, cast_suffix];
             }
-            let mut arg_docs = arg_docs.into_iter();
-
             if forced_break {
-                let mut kw_docs: Vec<Document<'static>> = Vec::new();
-                for (i, (part, gap)) in parts.iter().zip(&gaps).enumerate() {
-                    kw_docs.push(gap.as_ref().map_or_else(line, gap_break));
-                    let part_doc = unparse_keyword_part(part);
-                    if let Some(arg) = arg_docs.next() {
-                        kw_docs.push(docvec![part_doc, argument_separator(&arguments[i]), arg]);
-                    } else {
-                        kw_docs.push(part_doc);
-                    }
-                }
-                match broken_keywords {
-                    BrokenKeywords::UnderReceiver => docvec![recv_doc, nest(2, concat(kw_docs))],
-                    // Drop the first keyword's line break and align the rest
-                    // under it, past the `|> `.
-                    BrokenKeywords::AfterPipe => {
-                        let mut kw_docs = kw_docs.into_iter().skip(1);
-                        let first = kw_docs.next().unwrap_or_else(nil);
-                        docvec![
-                            recv_doc,
-                            " ",
-                            first,
-                            nest(3, concat(kw_docs.collect::<Vec<_>>()))
-                        ]
-                    }
+                forced_keyword_layout(recv_doc, parts, arguments, &gaps, broken_keywords, arg_docs)
+            } else if run_member && parts.len() > 1 {
+                // BT-6375 rule 9: a member of a run of sends of one selector
+                // offers both layouts, built from the same argument documents
+                // (so nothing is unparsed twice); the run fills in what must
+                // fit for the first (`statement_expression_docs`).
+                let together = keyword_send_group(
+                    recv_doc.clone(),
+                    parts,
+                    arguments,
+                    arg_docs.clone().into_iter(),
+                    broken_keywords,
+                );
+                Document::Fits {
+                    probes: Vec::new(),
+                    restart: None,
+                    cap: None,
+                    yes: Box::new(together),
+                    no: Box::new(forced_keyword_layout(
+                        recv_doc,
+                        parts,
+                        arguments,
+                        &gaps,
+                        broken_keywords,
+                        arg_docs,
+                    )),
                 }
             } else {
-                keyword_send_group(recv_doc, parts, arguments, arg_docs, broken_keywords)
+                keyword_send_group(
+                    recv_doc,
+                    parts,
+                    arguments,
+                    arg_docs.into_iter(),
+                    broken_keywords,
+                )
             }
         }
     };
 
     docvec![msg, cast_suffix]
+}
+
+/// A keyword send with every keyword on its own line.
+fn forced_keyword_layout(
+    recv_doc: Document<'static>,
+    parts: &[KeywordPart],
+    arguments: &[Expression],
+    gaps: &[Option<GapComments>],
+    broken_keywords: BrokenKeywords,
+    arg_docs: Vec<Document<'static>>,
+) -> Document<'static> {
+    let mut arg_docs = arg_docs.into_iter();
+    let mut kw_docs: Vec<Document<'static>> = Vec::new();
+    for (i, (part, gap)) in parts.iter().zip(gaps).enumerate() {
+        kw_docs.push(gap.as_ref().map_or_else(line, gap_break));
+        let part_doc = unparse_keyword_part(part);
+        if let Some(arg) = arg_docs.next() {
+            kw_docs.push(docvec![part_doc, argument_separator(&arguments[i]), arg]);
+        } else {
+            kw_docs.push(part_doc);
+        }
+    }
+    match broken_keywords {
+        BrokenKeywords::UnderReceiver => docvec![recv_doc, nest(2, concat(kw_docs))],
+        // Drop the first keyword's line break and align the rest under it,
+        // past the `|> `.
+        BrokenKeywords::AfterPipe => {
+            let mut kw_docs = kw_docs.into_iter().skip(1);
+            let first = kw_docs.next().unwrap_or_else(nil);
+            docvec![
+                recv_doc,
+                " ",
+                first,
+                nest(3, concat(kw_docs.collect::<Vec<_>>()))
+            ]
+        }
+    }
 }
 
 // --- Pipeline re-sugaring (ADR 0145) ---

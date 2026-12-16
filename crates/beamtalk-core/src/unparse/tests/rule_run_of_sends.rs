@@ -100,3 +100,34 @@ fn the_run_is_judged_at_its_real_column() {
     );
     assert_round_trips(&deep);
 }
+
+/// BT-4531 / the review of rule 9: each member of a run is unparsed once, so
+/// runs nested in each other's blocks cost work linear in the depth, not
+/// 2^depth. Counting `unparse_expression` calls makes this deterministic.
+#[test]
+fn nested_runs_unparse_linear_in_depth() {
+    use super::super::expressions::UNPARSE_EXPRESSION_CALLS;
+    let source_for = |depth: usize| {
+        let mut body = String::from("x noop");
+        for _ in 0..depth {
+            body = format!("a check: 1 is: [{body}]. a check: 2 is: [{body}]");
+        }
+        format!("Object subclass: Foo\n\n  m => {body}\n")
+    };
+    let calls_for = |depth: usize| {
+        let source = source_for(depth);
+        UNPARSE_EXPRESSION_CALLS.with(|n| n.set(0));
+        let _ = formatted(&source);
+        UNPARSE_EXPRESSION_CALLS.with(std::cell::Cell::get)
+    };
+    // The source itself doubles per level (two members hold the previous
+    // body), so compare calls with the number of expressions, not the depth:
+    // a double unparse per member would add a factor of 2 per level on top.
+    // Calls per send, in hundredths.
+    let ratio = |depth: usize| calls_for(depth) * 100 / source_for(depth).matches("check:").count();
+    let (shallow, deep) = (ratio(4), ratio(9));
+    assert!(
+        deep * 2 < shallow * 3,
+        "calls per send must stay flat with depth: {shallow} at 4, {deep} at 9 (hundredths)"
+    );
+}
