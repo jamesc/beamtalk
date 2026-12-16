@@ -12,6 +12,10 @@
 //! `Block(...)`-typed-parameter push-down (including its `Union`-receiver
 //! variant) used by every other selector.
 
+use std::collections::HashMap;
+
+use ecow::EcoString;
+
 use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::method_validators::block_arity_diagnostic;
@@ -1076,30 +1080,12 @@ impl TypeChecker {
         }
 
         // Phase 1: Infer non-block arguments to resolve method-local type params
-        let mut arg_types: Vec<InferredType> = Vec::with_capacity(arguments.len());
-        for arg in arguments {
-            if matches!(arg, Expression::Block(_)) {
-                // Placeholder — will be re-inferred in Phase 2
-                arg_types.push(Self::phase1_block_placeholder());
-            } else {
-                arg_types.push(self.infer_expr(arg, hierarchy, env, in_abstract_method));
-            }
-        }
+        let mut arg_types =
+            self.infer_phase1_arguments(arguments, hierarchy, env, in_abstract_method);
 
         // Build substitution maps
-        let class_subst = Self::build_inherited_substitution_map(
-            hierarchy,
-            class_name,
-            type_args,
-            &method.defined_in,
-        );
-        let method_subst = Self::infer_method_local_params(
-            method,
-            &arg_types,
-            &class_subst,
-            hierarchy,
-            &method.defined_in,
-        );
+        let (class_subst, method_subst) =
+            Self::call_substitutions(hierarchy, class_name, type_args, method, &arg_types);
 
         // Phase 2: Re-infer block arguments with typed params
         for (i, arg) in arguments.iter().enumerate() {
@@ -1110,49 +1096,33 @@ impl TypeChecker {
                     .and_then(Self::find_block_arm);
 
                 if let Some(type_params) = block_arm {
-                    // Block(X, Y, Z) → params = [X, Y], return = Z
-
-                    if type_params.len() >= 2 {
-                        // All but last are block parameter types, last is return type
-                        let mut block_param_types: Vec<InferredType> = type_params
-                            [..type_params.len() - 1]
-                            .iter()
-                            .map(|p| {
-                                Self::resolve_type_param(p, &class_subst, &method_subst, hierarchy)
-                            })
-                            .collect();
-                        Self::narrow_to_by_do_param(
-                            selector_name,
-                            class_name,
-                            is_class_side_send,
-                            &arg_types,
-                            &mut block_param_types,
-                        );
-
-                        arg_types[i] = self.infer_block_with_typed_params(
-                            block,
-                            arg.span(),
-                            &block_param_types,
-                            hierarchy,
-                            env,
-                            in_abstract_method,
-                        );
-                    } else {
-                        // Block(R) — zero-arity block with a return type param.
-                        // Use `infer_block_with_typed_params` with no param types so the
-                        // returned Block type_args preserve the body's return type (R).
-                        // Without this, the bare `Block` returned by `infer_expr` gives
-                        // `infer_method_local_params` nothing to unify `R` against, and
-                        // callers see the method's return type as `Dynamic`.
-                        arg_types[i] = self.infer_block_with_typed_params(
-                            block,
-                            arg.span(),
-                            &[],
-                            hierarchy,
-                            env,
-                            in_abstract_method,
-                        );
-                    }
+                    // Block(X, Y, Z) → params = [X, Y], return = Z; Block(R), a
+                    // zero-arity block, has no params. Either way the block is
+                    // inferred with its params typed, so the returned Block's
+                    // type args preserve the body's return type (R) — a bare
+                    // `Block` would give `infer_method_local_params` nothing to
+                    // unify `R` against and callers would see `Dynamic`.
+                    let mut block_param_types = Self::resolve_block_arm_params(
+                        type_params,
+                        &class_subst,
+                        &method_subst,
+                        hierarchy,
+                    );
+                    Self::narrow_to_by_do_param(
+                        selector_name,
+                        class_name,
+                        is_class_side_send,
+                        &arg_types,
+                        &mut block_param_types,
+                    );
+                    arg_types[i] = self.infer_block_with_typed_params(
+                        block,
+                        arg.span(),
+                        &block_param_types,
+                        hierarchy,
+                        env,
+                        in_abstract_method,
+                    );
                 } else {
                     // No Block(...) param type for this position
                     arg_types[i] = self.infer_expr(arg, hierarchy, env, in_abstract_method);
@@ -1190,6 +1160,78 @@ impl TypeChecker {
         {
             *first = InferredType::known(integer);
         }
+    }
+
+    /// Phase 1 of block-parameter typing, shared by the `Known`-receiver and
+    /// `Union`-receiver paths: infer every non-block argument once (the
+    /// method-local type params are resolved from them) and stand a
+    /// placeholder in for each literal block, which Phase 2 re-infers with
+    /// pushed-down parameter types.
+    fn infer_phase1_arguments(
+        &mut self,
+        arguments: &[Expression],
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+        in_abstract_method: bool,
+    ) -> Vec<InferredType> {
+        arguments
+            .iter()
+            .map(|arg| {
+                if matches!(arg, Expression::Block(_)) {
+                    Self::phase1_block_placeholder()
+                } else {
+                    self.infer_expr(arg, hierarchy, env, in_abstract_method)
+                }
+            })
+            .collect()
+    }
+
+    /// The class-level and method-local substitutions a resolved `method` of
+    /// `class_name` (receiver type arguments `type_args`) is called under,
+    /// given the Phase-1 `arg_types`.
+    fn call_substitutions(
+        hierarchy: &ClassHierarchy,
+        class_name: &str,
+        type_args: &[InferredType],
+        method: &MethodInfo,
+        arg_types: &[InferredType],
+    ) -> (
+        HashMap<EcoString, InferredType>,
+        HashMap<EcoString, InferredType>,
+    ) {
+        let class_subst = Self::build_inherited_substitution_map(
+            hierarchy,
+            class_name,
+            type_args,
+            &method.defined_in,
+        );
+        let method_subst = Self::infer_method_local_params(
+            method,
+            arg_types,
+            &class_subst,
+            hierarchy,
+            &method.defined_in,
+        );
+        (class_subst, method_subst)
+    }
+
+    /// The parameter types of a block argument whose declared type is
+    /// `Block(P1, .., Pn, R)` (`type_params` = `[P1, .., Pn, R]`), resolved
+    /// under the call's substitutions. `Block(R)` is a zero-arity block with no
+    /// parameters to resolve.
+    fn resolve_block_arm_params(
+        type_params: &[DeclaredType],
+        class_subst: &HashMap<EcoString, InferredType>,
+        method_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> Vec<InferredType> {
+        if type_params.len() < 2 {
+            return Vec::new();
+        }
+        type_params[..type_params.len() - 1]
+            .iter()
+            .map(|p| Self::resolve_type_param(p, class_subst, method_subst, hierarchy))
+            .collect()
     }
 
     /// The Phase-1 stand-in for a literal block argument, before Phase 2
@@ -1252,14 +1294,8 @@ impl TypeChecker {
         // Phase 1 (receiver-independent): infer non-block arguments once so
         // method-local generic params can be resolved from them per member
         // below; block arguments get a placeholder, overwritten in Phase 2.
-        let mut arg_types: Vec<InferredType> = Vec::with_capacity(arguments.len());
-        for arg in arguments {
-            if matches!(arg, Expression::Block(_)) {
-                arg_types.push(Self::phase1_block_placeholder());
-            } else {
-                arg_types.push(self.infer_expr(arg, hierarchy, env, in_abstract_method));
-            }
-        }
+        let mut arg_types =
+            self.infer_phase1_arguments(arguments, hierarchy, env, in_abstract_method);
 
         // Per block-argument position: the block param type lists
         // contributed by each participating union member.
@@ -1306,19 +1342,8 @@ impl TypeChecker {
             let Some(method) = method_lookup else {
                 continue;
             };
-            let class_subst = Self::build_inherited_substitution_map(
-                hierarchy,
-                resolve_name,
-                type_args,
-                &method.defined_in,
-            );
-            let method_subst = Self::infer_method_local_params(
-                method,
-                &arg_types,
-                &class_subst,
-                hierarchy,
-                &method.defined_in,
-            );
+            let (class_subst, method_subst) =
+                Self::call_substitutions(hierarchy, resolve_name, type_args, method, &arg_types);
 
             for (i, arg) in arguments.iter().enumerate() {
                 if !matches!(arg, Expression::Block(_)) {
@@ -1335,18 +1360,12 @@ impl TypeChecker {
                 let Some(type_params) = Self::find_block_arm(&expanded) else {
                     continue;
                 };
-                let block_param_types: Vec<InferredType> = if type_params.len() >= 2 {
-                    type_params[..type_params.len() - 1]
-                        .iter()
-                        .map(|p| {
-                            Self::resolve_type_param(p, &class_subst, &method_subst, hierarchy)
-                        })
-                        .collect()
-                } else {
-                    // Block(R) — zero-arity block, no params to resolve.
-                    Vec::new()
-                };
-                per_position[i].push(block_param_types);
+                per_position[i].push(Self::resolve_block_arm_params(
+                    type_params,
+                    &class_subst,
+                    &method_subst,
+                    hierarchy,
+                ));
             }
         }
 
