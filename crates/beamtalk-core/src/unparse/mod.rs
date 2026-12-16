@@ -68,11 +68,11 @@ use beamtalk_cerl_doc::{
     if_broken, line, nest, nest_if_broken, nil,
 };
 
-use layout::render;
 pub use layout::{
     DEFAULT_LINE_LENGTH, LineLength, LineLengthError, MAX_LINE_LENGTH, MIN_LINE_LENGTH,
     current_line_length, with_line_length,
 };
+use layout::{render, render_indented, with_base_indent};
 
 use comments::{
     leading_ends_with_orphaned_doc_comment, unparse_comment, unparse_comment_attachment_leading,
@@ -180,19 +180,19 @@ pub fn reindent_method_source(base_indent: &str, source: &str) -> String {
 
     // The indent costs one column per char (spaces/tabs are single-column here);
     // reducing the budget by it makes break decisions as if rendered at the indent.
-    // The reduced budget is the line length for the whole layout, the limits
-    // chosen while the document is built (BT-6375) as well as the printer's.
+    // The indent costs one column per char (spaces/tabs are single-column
+    // here); reducing the budget by it makes break decisions as if rendered at
+    // the indent, and the limit measured from column 0 (BT-6375) allows for it.
     let indent = base_indent.chars().count();
-    let reduced = i64::try_from(current_line_length().get().saturating_sub(indent))
-        .ok()
-        .and_then(|columns| LineLength::new(columns.max(i64::from(MIN_LINE_LENGTH))).ok())
-        .unwrap_or_default();
-    let rendered = with_line_length(reduced, || {
-        render(&unparse_method_definition_inner(
-            &method,
-            class_prefix(&method),
-            EmitLeadingComments::No,
-        ))
+    let rendered = with_base_indent(indent, || {
+        render_indented(
+            &unparse_method_definition_inner(
+                &method,
+                class_prefix(&method),
+                EmitLeadingComments::No,
+            ),
+            indent,
+        )
     });
 
     let reindented = shift_method_indent(base_indent, &rendered);

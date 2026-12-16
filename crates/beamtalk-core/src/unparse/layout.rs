@@ -86,6 +86,22 @@ impl std::error::Error for LineLengthError {}
 
 thread_local! {
     static CURRENT: Cell<LineLength> = Cell::new(LineLength::default());
+    /// Columns the unparse's column 0 stands in from the real line start: the
+    /// indent a method is re-laid for (`reindent_method_source`), 0 otherwise.
+    static BASE_INDENT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Runs `f` for a document that will be indented by `indent` columns, so
+/// limits measured from column 0 allow for them.
+pub(crate) fn with_base_indent<T>(indent: usize, f: impl FnOnce() -> T) -> T {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BASE_INDENT.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(BASE_INDENT.with(|c| c.replace(indent)));
+    f()
 }
 
 /// The line length in force on this thread: the innermost [`with_line_length`]
@@ -117,12 +133,20 @@ pub(crate) fn line_width() -> isize {
 /// that is not atomic (BT-6375 rule 8): four fifths of the line length, 80
 /// columns at the default 100.
 pub(crate) fn joined_body_limit() -> usize {
-    current_line_length().get() * 4 / 5
+    (current_line_length().get() * 4 / 5).saturating_sub(BASE_INDENT.with(Cell::get))
 }
 
 /// `doc` rendered at [`line_width`].
 pub(crate) fn render(doc: &Document<'_>) -> String {
     doc.to_pretty_string_width(line_width())
+}
+
+/// `doc` rendered for a column `indent_cols` in: the budget is the line width
+/// less the indent, so every break decision is the one a render at that
+/// indentation makes.
+pub(crate) fn render_indented(doc: &Document<'_>, indent_cols: usize) -> String {
+    let indent = isize::try_from(indent_cols).unwrap_or(isize::MAX);
+    doc.to_pretty_string_width(line_width().saturating_sub(indent).max(0))
 }
 
 /// `doc` rendered with every group flat: a width no line reaches.
