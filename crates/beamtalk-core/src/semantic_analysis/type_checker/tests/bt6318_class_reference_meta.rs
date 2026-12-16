@@ -123,3 +123,69 @@ fn class_method_self_is_a_class_in_a_generic_class_and_through_yourself() {
     );
     assert!(msgs.is_empty(), "got: {msgs:#?}");
 }
+
+fn type_at_marker<'a>(
+    source: &str,
+    result: &'a crate::semantic_analysis::AnalysisResult,
+    marker: &str,
+    nth: usize,
+) -> &'a InferredType {
+    let start = source
+        .match_indices(marker)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no {nth}th {marker:?}"))
+        .0;
+    let span = crate::source_analysis::Span::new(
+        u32::try_from(start).unwrap(),
+        u32::try_from(start + marker.len()).unwrap(),
+    );
+    result
+        .type_map
+        .get(span)
+        .unwrap_or_else(|| panic!("no recorded type at {marker:?} #{nth}"))
+}
+
+/// The type recorded for a class-method `self` depends on its use: `Meta` as a
+/// value, the instance type (with the class's type parameters) as a send
+/// receiver, because codegen, xref and the LSP read the receiver span
+/// (BT-6318 review).
+#[test]
+fn class_method_self_records_meta_as_a_value_and_the_instance_as_a_receiver() {
+    let source =
+        "Object subclass: Box(T)\n  class current -> Class => self\n  class make => self new\n";
+    let module = super::common::parse_ok(source);
+    let result = crate::semantic_analysis::analyse(&module).result;
+    // `self` of `class current` is the value; `self` of `self new` the receiver.
+    assert!(
+        matches!(
+            type_at_marker(source, &result, "self", 0),
+            InferredType::Meta { class_name, .. } if class_name == "Box"
+        ),
+        "value self: {:?}",
+        type_at_marker(source, &result, "self", 0)
+    );
+    assert!(
+        matches!(
+            type_at_marker(source, &result, "self", 1),
+            InferredType::Known { class_name, type_args, .. }
+                if class_name == "Box" && type_args.len() == 1
+        ),
+        "receiver self: {:?}",
+        type_at_marker(source, &result, "self", 1)
+    );
+}
+
+/// A class-side send through a local bound to `self` resolves like the send on
+/// `self` itself (no `does not understand`, no type warning).
+#[test]
+fn a_send_through_a_local_bound_to_class_method_self_is_accepted() {
+    let msgs = type_messages(
+        "Object subclass: Foo\n  \
+           class helper -> Integer => 1\n  \
+           class direct -> Integer => self helper\n  \
+           class viaLocal -> Integer =>\n    \
+             k := self\n    \
+             k helper\n",
+    );
+    assert!(msgs.is_empty(), "got: {msgs:#?}");
+}
