@@ -102,8 +102,6 @@ sealed typed Number subclass: Float
 
   // === Comparison ===
 
-  // BT-6377: parameter Number narrows ProtoObject
-
   /// Test strict equality with another number.
   ///
   /// ## Examples
@@ -113,10 +111,7 @@ sealed typed Number subclass: Float
   /// ```
   /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
   /// is not an error.
-  @expect type
-  =:= other :: Number -> Boolean @unchecked(other) => @primitive
-
-  // BT-6377: parameter Number narrows ProtoObject
+  =:= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
 
   /// Test strict inequality with another number.
   ///
@@ -127,10 +122,7 @@ sealed typed Number subclass: Float
   /// ```
   /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
   /// is not an error.
-  @expect type
-  =/= other :: Number -> Boolean @unchecked(other) => @primitive
-
-  // BT-6377: parameter Number narrows ProtoObject
+  =/= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
 
   /// Test inequality with another number.
   ///
@@ -141,8 +133,7 @@ sealed typed Number subclass: Float
   /// ```
   /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
   /// is not an error.
-  @expect type
-  /= other :: Number -> Boolean @unchecked(other) => @primitive
+  /= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than another number.
   ///

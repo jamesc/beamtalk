@@ -1,0 +1,57 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6377: `=:=`, `=/=` and `/=` on Integer, Float and Symbol take a `ProtoObject`
+// (as `ProtoObject` declares them) and answer for an object of another kind:
+// `false` for `=:=`, `true` for `=/=` and `/=`. Each operator, each receiver class.
+
+TestCase subclass: EqualityOtherKindTest
+
+  testIntegerStrictEqualityAgainstOtherKinds =>
+    self assert: (1 =:= "a") equals: false
+    self assert: (1 =:= #a) equals: false
+    self assert: (1 =:= nil) equals: false
+    self assert: (1 =:= 1.0) equals: false
+
+  testIntegerStrictInequalityAgainstOtherKinds =>
+    self assert: (1 =/= "a") equals: true
+    self assert: (1 =/= #a) equals: true
+    self assert: (1 =/= nil) equals: true
+    self assert: (1 =/= 1.0) equals: true
+
+  testIntegerInequalityAgainstOtherKinds =>
+    self assert: (1 /= "a") equals: true
+    self assert: (1 /= #a) equals: true
+    self assert: (1 /= nil) equals: true
+
+  testFloatStrictEqualityAgainstOtherKinds =>
+    self assert: (1.5 =:= "a") equals: false
+    self assert: (1.5 =:= #a) equals: false
+    self assert: (1.5 =:= nil) equals: false
+    self assert: (1.0 =:= 1) equals: false
+
+  testFloatStrictInequalityAgainstOtherKinds =>
+    self assert: (1.5 =/= "a") equals: true
+    self assert: (1.5 =/= #a) equals: true
+    self assert: (1.5 =/= nil) equals: true
+    self assert: (1.0 =/= 1) equals: true
+
+  testFloatInequalityAgainstOtherKinds =>
+    self assert: (1.5 /= "a") equals: true
+    self assert: (1.5 /= #a) equals: true
+    self assert: (1.5 /= nil) equals: true
+
+  testSymbolStrictEqualityAgainstOtherKinds =>
+    self assert: (#a =:= "a") equals: false
+    self assert: (#a =:= 1) equals: false
+    self assert: (#a =:= nil) equals: false
+
+  testSymbolStrictInequalityAgainstOtherKinds =>
+    self assert: (#a =/= "a") equals: true
+    self assert: (#a =/= 1) equals: true
+    self assert: (#a =/= nil) equals: true
+
+  testSymbolInequalityAgainstOtherKinds =>
+    self assert: (#a /= "a") equals: true
+    self assert: (#a /= 1) equals: true
+    self assert: (#a /= nil) equals: true
