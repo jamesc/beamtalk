@@ -677,13 +677,29 @@ run_cmd(Args) ->
 
 -spec await_exit(port()) -> ok | error.
 await_exit(Port) ->
+    Result = await_exit_loop(Port),
+    drain_port(Port),
+    Result.
+
+-spec await_exit_loop(port()) -> ok | error.
+await_exit_loop(Port) ->
     receive
         {Port, {exit_status, 0}} -> ok;
         {Port, {exit_status, _}} -> error;
-        {Port, {data, _}} -> await_exit(Port)
+        {Port, {data, _}} -> await_exit_loop(Port)
     after 10000 ->
         catch erlang:port_close(Port),
         error
+    end.
+
+%% Leave nothing of the port in the caller's mailbox: a caller that traps exits
+%% (a gen_server) would otherwise see a late `{'EXIT', Port, _}` in `handle_info`.
+-spec drain_port(port()) -> ok.
+drain_port(Port) ->
+    receive
+        {Port, _} -> drain_port(Port);
+        {'EXIT', Port, _} -> drain_port(Port)
+    after 0 -> ok
     end.
 
 -spec sweep(file:filename(), fun((string()) -> boolean()), non_neg_integer()) -> [string()].
