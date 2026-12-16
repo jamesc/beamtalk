@@ -148,8 +148,14 @@ fn fill(words: &[String], first: &str, rest: &str, width: usize) -> Vec<String> 
         let joined = format!("{current} {word}");
         // The word after `unchecked(x):` stays on its line: the lint wants
         // reason text there, however long the word is.
-        let after_marker =
-            current.trim_start().starts_with("unchecked(") && !current.trim().contains(' ');
+        // A spelling with spaces (`unchecked(end) :`) is several words: the
+        // marker is unfinished while one more word would complete it.
+        let after_marker = {
+            let t = current.trim_start();
+            t.starts_with("unchecked(")
+                && (!t.contains(' ')
+                    || (!starts_unchecked_reason(t) && starts_unchecked_reason(&format!("{t} x"))))
+        };
         let fits = after_marker || joined.chars().count() <= width;
         let makes_example = joined.contains("// =>") && !current.contains("// =>");
         if (fits && !makes_example) || would_start_syntax(word) {
@@ -287,6 +293,18 @@ mod tests {
         let text = "unchecked(x): `a_very_long_backtick_span_that_cannot_fit_on_the_line` and more";
         let out = run(text, 20);
         assert!(out.starts_with("unchecked(x): `a_very_long"), "got: {out}");
+    }
+
+    #[test]
+    fn a_spaced_marker_keeps_its_first_reason_word_too() {
+        for marker in ["unchecked(end) :", "unchecked( end ):"] {
+            let text = format!(
+                "{marker} `a_very_long_backtick_span_that_cannot_fit_on_the_line` and more"
+            );
+            let out = run(&text, 20);
+            let first = out.lines().next().expect("a line");
+            assert!(starts_unchecked_reason(first), "got: {out}");
+        }
     }
 
     #[test]

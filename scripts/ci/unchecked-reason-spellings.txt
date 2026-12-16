@@ -13,6 +13,7 @@ accept	unchecked(end) : a space before the colon
 accept	unchecked(end):   padded reason
 accept	  unchecked(block): indented
 reject	unchecked(end):
+# The next row ends in spaces on purpose (a reason of only whitespace); keep them.
 reject	unchecked(end):   
 reject	unchecked(): no parameter
 reject	unchecked(end) no colon
