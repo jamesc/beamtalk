@@ -143,3 +143,47 @@ fn an_ffi_argument_mismatch_shows_the_type_arguments() {
         "got: {message}"
     );
 }
+
+/// The union in a spec's type argument is gradual in a union *argument* too,
+/// not only for a plain `List(Object)` argument (BT-6355 review).
+#[test]
+fn an_ffi_union_argument_is_judged_like_its_members() {
+    let msgs = ffi_messages(
+        "typed Object subclass: Probe\n  \
+           go: opts :: List(Object) | List(Integer) -> Integer =>\n    \
+             (Erlang net) connect: opts\n",
+    );
+    assert!(
+        !msgs.iter().any(|m| m.contains("net:connect")),
+        "got: {msgs:#?}"
+    );
+}
+
+/// Only the union slot is gradual: the other slots of the same parameter are
+/// still compared (a `Dictionary`'s key slot next to a union value slot).
+#[test]
+fn a_union_slot_is_gradual_but_its_neighbours_are_judged() {
+    let msgs = type_messages(
+        "Value subclass: Probe\n  \
+           take: d :: Dictionary(Integer, Integer | Nil) => d\n  \
+           ok: s :: #{#a => Integer} => self take: s\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+}
+
+/// The scope of the shape leniency, pinned: a *declared* `Dictionary(Symbol,
+/// Integer | Nil)` parameter does not judge a shape's value types either (the
+/// union slot is gradual wherever a shape meets a typed `Dictionary`), while a
+/// plain value slot still does.
+#[test]
+fn the_shape_union_slot_leniency_covers_a_declared_dictionary_parameter() {
+    let msgs = type_messages(
+        "Value subclass: Probe\n  \
+           take: d :: Dictionary(Symbol, Integer | Nil) => d\n  \
+           lenient: s :: #{#a => String} => self take: s\n  \
+           plain: d :: Dictionary(Symbol, Integer) => d\n  \
+           strict: s :: #{#a => String} => self plain: s\n",
+    );
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
+    assert!(msgs[0].contains("plain:"), "got: {msgs:#?}");
+}

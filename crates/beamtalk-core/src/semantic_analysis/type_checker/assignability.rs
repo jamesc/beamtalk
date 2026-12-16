@@ -49,7 +49,7 @@
 //! | D9 | the `Class` shortcut is kept (lenient only) until class literals infer `Meta` (step 4j) |
 //! | D10 | `Never` as actual is assignable in both modes; `Dynamic` is assignable to and from everything, `Never` included |
 //! | D11 | lenient only: a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype parameter asks for (BT-6355) |
-//! | D12 | a union in an expected type-argument slot is left unjudged for an extracted FFI spec ([`erase_union_type_args`]) and wherever a shape is compared with a typed `Dictionary` (BT-6355) |
+//! | D12 | a union in an expected type-argument slot is gradual for an extracted FFI spec ([`erase_union_type_args`]) and wherever a shape is compared with a typed `Dictionary`; the other slots are still judged (BT-6355) |
 //!
 //! **DDD Context:** Semantic Analysis
 
@@ -407,13 +407,14 @@ pub(super) fn argument_slot_assignable(
     assignable_in(actual, expected, cx, Mode::Lenient)
 }
 
-/// `ty` with its type arguments dropped when any of them is a union.
+/// `ty` with each union type argument replaced by `Dynamic`.
 ///
 /// A union in an *expected* type-argument slot is not judged where the expected
-/// type is an extracted approximation (an FFI `-spec`'s `connect_option()`) or
-/// an inferred one (the `Dictionary(#headers | #timeout, ...)` of a map
-/// literal): it is judged by its class alone, as it was before ADR 0161. A
-/// plain slot (`List(Integer)`) is still compared. BT-6355.
+/// type is an extracted approximation (an FFI `-spec`'s `connect_option()`):
+/// that slot is gradual, as it was before ADR 0161. Every other slot
+/// (`List(Integer)`, the key of `Dictionary(Integer, A | B)`) is still
+/// compared. [`shape_assignability`](super::shape_assignability) leaves the same
+/// slot unjudged where a shape meets a typed `Dictionary`. BT-6355.
 pub(super) fn erase_union_type_args(ty: &InferredType) -> InferredType {
     match ty {
         InferredType::Known {
@@ -426,7 +427,15 @@ pub(super) fn erase_union_type_args(ty: &InferredType) -> InferredType {
         {
             InferredType::Known {
                 class_name: class_name.clone(),
-                type_args: Vec::new(),
+                type_args: type_args
+                    .iter()
+                    .map(|arg| match arg {
+                        InferredType::Union { .. } => {
+                            InferredType::Dynamic(super::DynamicReason::Unknown)
+                        }
+                        other => other.clone(),
+                    })
+                    .collect(),
                 provenance: provenance.clone(),
             }
         }

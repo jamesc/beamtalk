@@ -334,6 +334,12 @@ impl TypeChecker {
             // Render `UndefinedObject` as `Nil` in user-facing messages.
             let expected_display = InferredType::class_name_for_diagnostic(expected.as_str());
 
+            // Show the type arguments: `expects List, got List` hides which
+            // element type the spec wants (BT-6355).
+            let expected_display = param
+                .type_
+                .display_for_diagnostic()
+                .map_or(expected_display, |shown| abbreviate_display(&shown));
             // Object is the root of the BT class hierarchy — any class is a
             // subtype. This arises when Erlang specs use beamtalk_object()
             // (which maps to Object) and the call site passes a concrete class.
@@ -365,10 +371,6 @@ impl TypeChecker {
                     let actual_display = arg_ty.display_for_diagnostic().unwrap_or_else(|| {
                         InferredType::class_name_for_diagnostic(actual.as_str())
                     });
-                    let expected_display = param
-                        .type_
-                        .display_for_diagnostic()
-                        .map_or(expected_display, |shown| abbreviate_display(&shown));
                     self.diagnostics.push(Diagnostic::warning(
                         format!(
                             "{module_name}:{function_name}/{arity} {param_label} expects {expected_display}, got {actual_display}",
@@ -388,7 +390,7 @@ impl TypeChecker {
                     }
                     let (compat, incompatible) = match classify_union_arg_assignable(
                         members,
-                        &param.type_,
+                        &erase_union_type_args(&param.type_),
                         &Judge::new(hierarchy, None),
                     ) {
                         UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => {
