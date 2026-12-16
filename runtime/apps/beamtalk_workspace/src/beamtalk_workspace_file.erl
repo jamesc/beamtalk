@@ -688,12 +688,22 @@ await_exit_loop(Port) ->
         {Port, {exit_status, _}} -> error;
         {Port, {data, _}} -> await_exit_loop(Port)
     after 10000 ->
-        catch erlang:port_close(Port),
+        close_port(Port),
         error
     end.
 
-%% Leave nothing of the port in the caller's mailbox: a caller that traps exits
-%% (a gen_server) would otherwise see a late `{'EXIT', Port, _}` in `handle_info`.
+%% Best effort: remove what the port already sent from the caller's mailbox, so
+%% a caller that traps exits (a gen_server) is unlikely to see a late
+%% `{'EXIT', Port, _}` in `handle_info`. A port signal still in flight can land
+%% after this; such a caller ignores `'EXIT'` of ports it does not own.
+-spec close_port(port()) -> ok.
+close_port(Port) ->
+    try erlang:port_close(Port) of
+        true -> ok
+    catch
+        error:badarg -> ok
+    end.
+
 -spec drain_port(port()) -> ok.
 drain_port(Port) ->
     receive
