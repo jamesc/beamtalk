@@ -8,19 +8,18 @@ TestCase subclass: FileDirectoryTest
   // Clean up the test scratch area before each test for isolation.
   // Must return self so the BUnit runner uses this instance as the test receiver.
   setUp =>
-    (File isDirectory: "target/bt-test-tmp/fdt") ifTrue: [
-      (File deleteAll: "target/bt-test-tmp/fdt") unwrap
-    ]
+    (File isDirectory: "target/bt-test-tmp/fdt")
+      ifTrue: [(File deleteAll: "target/bt-test-tmp/fdt") unwrap]
     (File mkdirAll: "target/bt-test-tmp/fdt") unwrap
     self
 
   // Remove the scratch area after the suite finishes.
   tearDown =>
-    (File isDirectory: "target/bt-test-tmp/fdt") ifTrue: [
-      (File deleteAll: "target/bt-test-tmp/fdt") unwrap
-    ]
+    (File isDirectory: "target/bt-test-tmp/fdt")
+      ifTrue: [(File deleteAll: "target/bt-test-tmp/fdt") unwrap]
 
-  testIsDirectoryOnExistingDirectory => self assert: (File isDirectory: "target/bt-test-tmp/fdt")
+  testIsDirectoryOnExistingDirectory =>
+    self assert: (File isDirectory: "target/bt-test-tmp/fdt")
 
   testIsDirectoryOnFile =>
     self assert: (File writeAll: "target/bt-test-tmp/fdt/isdir_file.txt" contents: "hello") isOk
@@ -39,7 +38,8 @@ TestCase subclass: FileDirectoryTest
 
   testIsFileOnDirectory => self deny: (File isFile: "target/bt-test-tmp/fdt")
 
-  testIsFileOnMissingPath => self deny: (File isFile: "target/bt-test-tmp/fdt/no_such_file.txt")
+  testIsFileOnMissingPath =>
+    self deny: (File isFile: "target/bt-test-tmp/fdt/no_such_file.txt")
 
   testIsFileAbsolutePath =>
     // Absolute paths now work (ADR 0063) — tempDirectory is a directory, not a file

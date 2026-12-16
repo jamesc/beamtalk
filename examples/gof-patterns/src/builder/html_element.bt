@@ -15,7 +15,8 @@ Value subclass: HtmlElement
   class tag: t => self new: #{#tag => t}
 
   /// Return a new element with the given attribute added.
-  attribute: key value: val => self withAttributes: (self.attributes at: key put: val)
+  attribute: key value: val =>
+    self withAttributes: (self.attributes at: key put: val)
 
   /// Return a new element with the text content replaced.
   text: t => self withContent: t

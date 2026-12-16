@@ -25,7 +25,8 @@ TestCase subclass: UuidTest
   // only failed later, inside an unrelated method.
   // Rejected at compile time, an error `@expect` cannot suppress (BT-5725);
   // the runtime guard for dynamic sends is exercised through `perform:`.
-  testBareNewIsDisabled => self should: [Uuid perform: #new] raise: #instantiation_error
+  testBareNewIsDisabled =>
+    self should: [Uuid perform: #new] raise: #instantiation_error
 
   // ===== Format validity =====
   testAsStringFormat =>
@@ -120,9 +121,7 @@ TestCase subclass: UuidTest
     // isValid: must be true exactly when fromString: succeeds.
     validCases := #("550e8400-e29b-41d4-a716-446655440000", (Uuid v4) asString, (Uuid v7) asString)
     invalidCases := #(
-      "not-a-uuid",
-      "",
-      "550e8400-e29b-41d4-a716-446655440000\n",
+      "not-a-uuid", "", "550e8400-e29b-41d4-a716-446655440000\n",
       "gggggggg-gggg-gggg-gggg-gggggggggggg"
     )
     validCases do: [:s |

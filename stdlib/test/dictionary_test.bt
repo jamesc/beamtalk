@@ -145,11 +145,17 @@ TestCase subclass: DictionaryTest
 
   testDowithkey =>
     // Returns nil
-    self assert: (#{#a => 1} doWithKey: [:k :v | nil]) equals: nil
+    self
+      assert: (#{#a => 1} doWithKey: [:k :v | nil])
+      equals: nil
     // Works for empty dictionary
-    self assert: (#{} doWithKey: [:k :v | nil]) equals: nil
+    self
+      assert: (#{} doWithKey: [:k :v | nil])
+      equals: nil
     // Works for multi-entry dictionary
-    self assert: (#{#a => 1, #b => 2} doWithKey: [:k :v | nil]) equals: nil
+    self
+      assert: (#{#a => 1, #b => 2} doWithKey: [:k :v | nil])
+      equals: nil
     // Block receives correct key (#a) and value (99) — raises if wrong values passed
     self
       assert: (#{#a => 99} doWithKey: [:k :v |
@@ -161,9 +167,13 @@ TestCase subclass: DictionaryTest
 
   testKeysandvaluesdo =>
     // keysAndValuesDo: delegates to doWithKey:
-    self assert: (#{#a => 1} keysAndValuesDo: [:k :v | nil]) equals: nil
+    self
+      assert: (#{#a => 1} keysAndValuesDo: [:k :v | nil])
+      equals: nil
     // Works for empty dictionary
-    self assert: (#{} keysAndValuesDo: [:k :v | nil]) equals: nil
+    self
+      assert: (#{} keysAndValuesDo: [:k :v | nil])
+      equals: nil
     // Block receives correct key and value
     self
       assert: (#{#a => 99} keysAndValuesDo: [:k :v |
@@ -280,7 +290,8 @@ TestCase subclass: DictionaryTest
     d := #{#a => 1, #b => 2, #c => 3}
     self assert: (d includes: d anyOne)
 
-  testAnyOneOnSingletonDictionary => self assert: (#{#only => 99} anyOne) equals: 99
+  testAnyOneOnSingletonDictionary =>
+    self assert: (#{#only => 99} anyOne) equals: 99
 
   testAnyOneOnEmptyDictionaryRaisesEmptyCollection =>
     self should: [#{} anyOne] raise: #empty_collection

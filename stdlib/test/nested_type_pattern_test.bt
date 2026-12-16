@@ -14,11 +14,14 @@ TestCase subclass: NestedTypePatternTest
       _ -> 0
     ]
 
-  testTuplePairWithIntegerSecond => self assert: (self bindPort: {#tcp, 8080}) equals: 8080
+  testTuplePairWithIntegerSecond =>
+    self assert: (self bindPort: {#tcp, 8080}) equals: 8080
 
-  testTupleTypeMismatchFallsThrough => self assert: (self bindPort: {#tcp, "8080"}) equals: 0
+  testTupleTypeMismatchFallsThrough =>
+    self assert: (self bindPort: {#tcp, "8080"}) equals: 0
 
-  testTupleShapeMismatchFallsThrough => self assert: (self bindPort: {#tcp, 1, 2}) equals: 0
+  testTupleShapeMismatchFallsThrough =>
+    self assert: (self bindPort: {#tcp, 1, 2}) equals: 0
 
   testTupleTwoTypeTestsLeftToRight =>
     f := [:v |

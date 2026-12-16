@@ -44,6 +44,7 @@ TestCase subclass: ParenStatementWalkersTest
   testActorArmField => self assert: self.actor armField equals: 1
 
   // --- class method ---
-  testClassLocalNonLast => self assert: ParenStmtClassMethods localNonLast equals: 2
+  testClassLocalNonLast =>
+    self assert: ParenStmtClassMethods localNonLast equals: 2
 
   testClassLocalLast => self assert: ParenStmtClassMethods localLast equals: 2

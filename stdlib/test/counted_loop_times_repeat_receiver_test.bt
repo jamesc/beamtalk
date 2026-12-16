@@ -52,6 +52,8 @@ TestCase subclass: CountedLoopTimesRepeatReceiverTest
   testWritingOnUserMethodRefuses =>
     self should: [self writingRepeat: Bt5190CustomTimesRepeat new] raise: #stateful_block_dispatch
 
-  testWritingIntegerReceiverStillRuns => self assert: (self writingRepeat: 4) equals: 4
+  testWritingIntegerReceiverStillRuns =>
+    self assert: (self writingRepeat: 4) equals: 4
 
-  testWritingZeroReceiverRunsNever => self assert: (self writingRepeat: 0) equals: 0
+  testWritingZeroReceiverRunsNever =>
+    self assert: (self writingRepeat: 0) equals: 0

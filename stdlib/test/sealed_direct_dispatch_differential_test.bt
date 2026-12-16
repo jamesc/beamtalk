@@ -36,9 +36,11 @@
 DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
 
   // === Shared helpers ===
-  widget -> SealedDirectDiffWidget => SealedDirectDiffWidget new: #{#x => 3, #y => 4}
+  widget -> SealedDirectDiffWidget =>
+    SealedDirectDiffWidget new: #{#x => 3, #y => 4}
 
-  impostor -> SealedDirectDiffImpostor => SealedDirectDiffImpostor new: #{#x => 5}
+  impostor -> SealedDirectDiffImpostor =>
+    SealedDirectDiffImpostor new: #{#x => 5}
 
   // The fixture's compiled module: what `beamtalk test` emits for it
   // (unqualified `bt@<stem>`, BT-4152).
@@ -212,9 +214,11 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
   // === Selectors an earlier handler claims: pin the dispatch/3 arm ===
   testClassArm => self armOutcome: #class args: #()
 
-  testFieldAtArm => self assert: (self armOutcome: #fieldAt: args: #(#y)) equals: #(#returned, 4)
+  testFieldAtArm =>
+    self assert: (self armOutcome: #fieldAt: args: #(#y)) equals: #(#returned, 4)
 
-  testPerformArm => self assert: (self armOutcome: #perform: args: #(#sum)) equals: #(#returned, 7)
+  testPerformArm =>
+    self assert: (self armOutcome: #perform: args: #(#sum)) equals: #(#returned, 7)
 
   testPerformWithArgumentsArm =>
     outcome := self armOutcome: #perform:withArguments: args: #(#add:and:, #(1, 2))
@@ -267,9 +271,15 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
     outcome := self
       assertSameOutcome: [self putOn: 42]
       as: [self dynamic: #fieldAt:put: args: #(#x, 1) to: 42]
-    self assert: (outcome at: 5) equals: #Integer
-    self assert: (outcome at: 3) equals: #immutable_value
-    self assert: (outcome at: 4) equals: #fieldAt:put:
+    self
+      assert: (outcome at: 5)
+      equals: #Integer
+    self
+      assert: (outcome at: 3)
+      equals: #immutable_value
+    self
+      assert: (outcome at: 4)
+      equals: #fieldAt:put:
     self
       assert: (outcome at: 7)
       equals: "Cannot modify slot on value type — use withSlot: to create a new instance"
@@ -278,8 +288,12 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
     outcome := self
       assertSameOutcome: [self putOn: "abc"]
       as: [self dynamic: #fieldAt:put: args: #(#x, 1) to: "abc"]
-    self assert: (outcome at: 5) equals: #String
-    self assert: (outcome at: 3) equals: #immutable_value
+    self
+      assert: (outcome at: 5)
+      equals: #String
+    self
+      assert: (outcome at: 3)
+      equals: #immutable_value
     self
       assert: (outcome at: 7)
       equals: "Cannot modify slot on value type — use withSlot: to create a new instance"

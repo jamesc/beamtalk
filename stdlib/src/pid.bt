@@ -118,7 +118,8 @@ sealed typed Object subclass: Pid
   /// self pid send: #accept                     // => nil
   /// handler pid send: {#ready, sock, config}   // => nil
   /// ```
-  send: msg :: Object -> Nil => (Erlang beamtalk_process_ops) send: self msg: msg
+  send: msg :: Object -> Nil =>
+    (Erlang beamtalk_process_ops) send: self msg: msg
 
   // === Monitoring ===
 

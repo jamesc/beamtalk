@@ -68,9 +68,8 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
       args: args :: List(String)
       env: env :: Dictionary
       dir: dir :: String -> Result(Subprocess, Exception) =>
-    Result tryDo: [
-      self spawnWith: #{#executable => command, #args => args, #env => env, #dir => dir}
-    ]
+    Result
+      tryDo: [self spawnWith: #{#executable => command, #args => args, #env => env, #dir => dir}]
 
   // === Writing ===
 

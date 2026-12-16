@@ -52,7 +52,9 @@ Object subclass: GuardReturnObject
   class bothVars: x with: a with: b => x ifTrue: [^a] ifFalse: [^b]
 
   // Nested inside another inlined conditional's branch (tail position).
-  class nested: x inner: y => x ifTrue: [y ifTrue: [^#tt] ifFalse: [^#tf]] ifFalse: [^#f]
+  class nested: x inner: y =>
+    x ifTrue: [y ifTrue: [^#tt] ifFalse: [^#tf]] ifFalse: [^#f]
 
   // With an `ensure:` running around the conditional.
-  class bothEnsure: x on: counter => [x ifTrue: [^#yes] ifFalse: [^#no]] ensure: [counter bump: 0]
+  class bothEnsure: x on: counter =>
+    [x ifTrue: [^#yes] ifFalse: [^#no]] ensure: [counter bump: 0]

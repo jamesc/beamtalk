@@ -492,21 +492,27 @@ TestCase subclass: ValueTypeMutationMatrixTest
   // ════════════════════════════════════════════════════════════════════════
 
   // to:do: × non-last × write-only
-  testToDoNonLastWriteOnlyValue => self assert: self valueCorpus toDoNonLastWriteOnly equals: 5
+  testToDoNonLastWriteOnlyValue =>
+    self assert: self valueCorpus toDoNonLastWriteOnly equals: 5
 
-  testToDoNonLastWriteOnlyActor => self assert: self actorCorpus toDoNonLastWriteOnly equals: 5
+  testToDoNonLastWriteOnlyActor =>
+    self assert: self actorCorpus toDoNonLastWriteOnly equals: 5
 
-  testToDoNonLastWriteOnlyTestCase => self assert: self fragToDoNonLastWriteOnly equals: 5
+  testToDoNonLastWriteOnlyTestCase =>
+    self assert: self fragToDoNonLastWriteOnly equals: 5
 
   testToDoNonLastWriteOnlyClassMethod =>
     self assert: MutationCorpusClassMethod toDoNonLastWriteOnly equals: 5
 
   // to:do: × non-last × read+write
-  testToDoNonLastReadWriteValue => self assert: self valueCorpus toDoNonLastReadWrite equals: 15
+  testToDoNonLastReadWriteValue =>
+    self assert: self valueCorpus toDoNonLastReadWrite equals: 15
 
-  testToDoNonLastReadWriteActor => self assert: self actorCorpus toDoNonLastReadWrite equals: 15
+  testToDoNonLastReadWriteActor =>
+    self assert: self actorCorpus toDoNonLastReadWrite equals: 15
 
-  testToDoNonLastReadWriteTestCase => self assert: self fragToDoNonLastReadWrite equals: 15
+  testToDoNonLastReadWriteTestCase =>
+    self assert: self fragToDoNonLastReadWrite equals: 15
 
   testToDoNonLastReadWriteClassMethod =>
     self assert: MutationCorpusClassMethod toDoNonLastReadWrite equals: 15
@@ -519,9 +525,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
     self assert: self valueCorpus toDoAssignRhsReadWrite equals: 15
 
   testToDoAssignRhsReadWriteActor =>
-    self bt2355Pending ifTrue: [
-      ^self skip: "BT-2355: loop local-assignment drops threading in Actor method body"
-    ]
+    self bt2355Pending
+      ifTrue: [^self skip: "BT-2355: loop local-assignment drops threading in Actor method body"]
     self assert: self actorCorpus toDoAssignRhsReadWrite equals: 15
 
   testToDoAssignRhsReadWriteClassMethod =>
@@ -530,18 +535,23 @@ TestCase subclass: ValueTypeMutationMatrixTest
   // ════════════════════════════════════════════════════════════════════════
   //  to:by:do:  — BT-2308 regression cells
   // ════════════════════════════════════════════════════════════════════════
-  testToByDoNonLastWriteOnlyValue => self assert: self valueCorpus toByDoNonLastWriteOnly equals: 9
+  testToByDoNonLastWriteOnlyValue =>
+    self assert: self valueCorpus toByDoNonLastWriteOnly equals: 9
 
-  testToByDoNonLastWriteOnlyActor => self assert: self actorCorpus toByDoNonLastWriteOnly equals: 9
+  testToByDoNonLastWriteOnlyActor =>
+    self assert: self actorCorpus toByDoNonLastWriteOnly equals: 9
 
   testToByDoNonLastWriteOnlyClassMethod =>
     self assert: MutationCorpusClassMethod toByDoNonLastWriteOnly equals: 9
 
-  testToByDoNonLastReadWriteValue => self assert: self valueCorpus toByDoNonLastReadWrite equals: 25
+  testToByDoNonLastReadWriteValue =>
+    self assert: self valueCorpus toByDoNonLastReadWrite equals: 25
 
-  testToByDoNonLastReadWriteActor => self assert: self actorCorpus toByDoNonLastReadWrite equals: 25
+  testToByDoNonLastReadWriteActor =>
+    self assert: self actorCorpus toByDoNonLastReadWrite equals: 25
 
-  testToByDoNonLastReadWriteTestCase => self assert: self fragToByDoNonLastReadWrite equals: 25
+  testToByDoNonLastReadWriteTestCase =>
+    self assert: self fragToByDoNonLastReadWrite equals: 25
 
   testToByDoNonLastReadWriteClassMethod =>
     self assert: MutationCorpusClassMethod toByDoNonLastReadWrite equals: 25
@@ -579,7 +589,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
   testWhileTrueNonLastReadWriteActor =>
     self assert: self actorCorpus whileTrueNonLastReadWrite equals: 5
 
-  testWhileTrueNonLastReadWriteTestCase => self assert: self fragWhileTrueNonLastReadWrite equals: 5
+  testWhileTrueNonLastReadWriteTestCase =>
+    self assert: self fragWhileTrueNonLastReadWrite equals: 5
 
   testWhileTrueNonLastReadWriteClassMethod =>
     self assert: MutationCorpusClassMethod whileTrueNonLastReadWrite equals: 5
@@ -605,7 +616,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
   testRangeDoNonLastReadWriteActor =>
     self assert: self actorCorpus rangeDoNonLastReadWrite equals: 15
 
-  testRangeDoNonLastReadWriteTestCase => self assert: self fragRangeDoNonLastReadWrite equals: 15
+  testRangeDoNonLastReadWriteTestCase =>
+    self assert: self fragRangeDoNonLastReadWrite equals: 15
 
   testRangeDoNonLastReadWriteClassMethod =>
     self assert: MutationCorpusClassMethod rangeDoNonLastReadWrite equals: 15
@@ -614,9 +626,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
   //  collect:  — BT-2342 (failure mode A): value-type leaks value+state tuple
   // ════════════════════════════════════════════════════════════════════════
   testCollectNonLastReadWriteValue =>
-    self bt2342Pending ifTrue: [
-      ^self skip: "BT-2342: collect: leaks value+state tuple in value-type context"
-    ]
+    self bt2342Pending
+      ifTrue: [^self skip: "BT-2342: collect: leaks value+state tuple in value-type context"]
     self assert: self valueCorpus collectNonLastReadWrite equals: 3
 
   testCollectNonLastReadWriteActor =>
@@ -626,9 +637,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
     self assert: MutationCorpusClassMethod collectNonLastReadWrite equals: 3
 
   testCollectAssignRhsReadWriteValue =>
-    self bt2342Pending ifTrue: [
-      ^self skip: "BT-2342: collect: local-assignment leaks tuple in value-type context"
-    ]
+    self bt2342Pending
+      ifTrue: [^self skip: "BT-2342: collect: local-assignment leaks tuple in value-type context"]
     self assert: self valueCorpus collectAssignRhsReadWrite equals: 3
 
   testCollectAssignRhsReadWriteActor =>
@@ -641,23 +651,23 @@ TestCase subclass: ValueTypeMutationMatrixTest
   //  select: / reject:  — BT-2342 (failure mode A)
   // ════════════════════════════════════════════════════════════════════════
   testSelectNonLastReadWriteValue =>
-    self bt2342Pending ifTrue: [
-      ^self skip: "BT-2342: select: leaks value+state tuple in value-type context"
-    ]
+    self bt2342Pending
+      ifTrue: [^self skip: "BT-2342: select: leaks value+state tuple in value-type context"]
     self assert: self valueCorpus selectNonLastReadWrite equals: 4
 
-  testSelectNonLastReadWriteActor => self assert: self actorCorpus selectNonLastReadWrite equals: 4
+  testSelectNonLastReadWriteActor =>
+    self assert: self actorCorpus selectNonLastReadWrite equals: 4
 
   testSelectNonLastReadWriteClassMethod =>
     self assert: MutationCorpusClassMethod selectNonLastReadWrite equals: 4
 
   testRejectNonLastReadWriteValue =>
-    self bt2342Pending ifTrue: [
-      ^self skip: "BT-2342: reject: leaks value+state tuple in value-type context"
-    ]
+    self bt2342Pending
+      ifTrue: [^self skip: "BT-2342: reject: leaks value+state tuple in value-type context"]
     self assert: self valueCorpus rejectNonLastReadWrite equals: 4
 
-  testRejectNonLastReadWriteActor => self assert: self actorCorpus rejectNonLastReadWrite equals: 4
+  testRejectNonLastReadWriteActor =>
+    self assert: self actorCorpus rejectNonLastReadWrite equals: 4
 
   testRejectNonLastReadWriteClassMethod =>
     self assert: MutationCorpusClassMethod rejectNonLastReadWrite equals: 4
@@ -666,12 +676,12 @@ TestCase subclass: ValueTypeMutationMatrixTest
   //  inject:into:  — BT-2342 (failure mode A)
   // ════════════════════════════════════════════════════════════════════════
   testInjectNonLastReadWriteValue =>
-    self bt2342Pending ifTrue: [
-      ^self skip: "BT-2342: inject:into: leaks value+state tuple in value-type context"
-    ]
+    self bt2342Pending
+      ifTrue: [^self skip: "BT-2342: inject:into: leaks value+state tuple in value-type context"]
     self assert: self valueCorpus injectNonLastReadWrite equals: 6
 
-  testInjectNonLastReadWriteActor => self assert: self actorCorpus injectNonLastReadWrite equals: 6
+  testInjectNonLastReadWriteActor =>
+    self assert: self actorCorpus injectNonLastReadWrite equals: 6
 
   testInjectNonLastReadWriteClassMethod =>
     self assert: MutationCorpusClassMethod injectNonLastReadWrite equals: 6
@@ -711,9 +721,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
     self assert: self valueCorpus detectNonLastReadWrite equals: 3
 
   testDetectNonLastReadWriteActor =>
-    self bt2355Pending ifTrue: [
-      ^self skip: "BT-2355: detect: does not thread outer local in Actor context"
-    ]
+    self bt2355Pending
+      ifTrue: [^self skip: "BT-2355: detect: does not thread outer local in Actor context"]
     self assert: self actorCorpus detectNonLastReadWrite equals: 3
 
   testDetectNonLastReadWriteClassMethod =>
@@ -726,9 +735,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
     self assert: self valueCorpus countNonLastReadWrite equals: 3
 
   testCountNonLastReadWriteActor =>
-    self bt2355Pending ifTrue: [
-      ^self skip: "BT-2355: count: does not thread outer local in Actor context"
-    ]
+    self bt2355Pending
+      ifTrue: [^self skip: "BT-2355: count: does not thread outer local in Actor context"]
     self assert: self actorCorpus countNonLastReadWrite equals: 3
 
   testCountNonLastReadWriteClassMethod =>
@@ -756,9 +764,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
     self assert: (self valueCorpus ifTrueNonLastReadWrite: true) equals: 7
 
   testIfTrueNonLastReadWriteActor =>
-    self bt2355Pending ifTrue: [
-      ^self skip: "BT-2355: read+write conditional only threads on first Actor invocation"
-    ]
+    self bt2355Pending
+      ifTrue: [^self skip: "BT-2355: read+write conditional only threads on first Actor invocation"]
     self assert: (self actorCorpus ifTrueNonLastReadWrite: true) equals: 7
 
   testIfTrueNonLastReadWriteTestCase =>
@@ -769,9 +776,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
 
   // BT-2342 (failure mode B): read+write conditional as last expression
   testIfTrueLastReadWriteValue =>
-    self bt2342Pending ifTrue: [
-      ^self skip: "BT-2342: read+write ifTrue: as last expr crashes (arity-0 dispatch)"
-    ]
+    self bt2342Pending
+      ifTrue: [^self skip: "BT-2342: read+write ifTrue: as last expr crashes (arity-0 dispatch)"]
     self assert: (self valueCorpus ifTrueLastReadWrite: true) equals: 7
 
   testIfTrueLastReadWriteActor =>
@@ -787,9 +793,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
     self assert: (self valueCorpus ifTrueIfFalseNonLastReadWrite: true) equals: 2
 
   testIfTrueIfFalseNonLastReadWriteActor =>
-    self bt2355Pending ifTrue: [
-      ^self skip: "BT-2355: ifTrue:ifFalse: does not thread outer local in Actor context"
-    ]
+    self bt2355Pending
+      ifTrue: [^self skip: "BT-2355: ifTrue:ifFalse: does not thread outer local in Actor context"]
     self assert: (self actorCorpus ifTrueIfFalseNonLastReadWrite: true) equals: 2
 
   testIfTrueIfFalseNonLastReadWriteTestCase =>
@@ -970,12 +975,14 @@ TestCase subclass: ValueTypeMutationMatrixTest
   testLastIfTrueLocalAndFieldFalseTestCase =>
     self assert: (self fragLastIfTrueLocalAndField: false) equals: false
 
-  testLastOnDoLocalAndFieldTestCase => self assert: self fragLastOnDoLocalAndField equals: 1
+  testLastOnDoLocalAndFieldTestCase =>
+    self assert: self fragLastOnDoLocalAndField equals: 1
 
   testLastOnDoLocalAndFieldRaisingTestCase =>
     self assert: self fragLastOnDoLocalAndFieldRaising equals: 2
 
-  testLastEnsureLocalAndFieldTestCase => self assert: self fragLastEnsureLocalAndField equals: 1
+  testLastEnsureLocalAndFieldTestCase =>
+    self assert: self fragLastEnsureLocalAndField equals: 1
 
   // BT-3484: the TestCase-context (value-type) analogue of the two
   // `testStateFieldIfTrueNonLastReadWrite*Actor` cells above. Before BT-3484
@@ -987,15 +994,13 @@ TestCase subclass: ValueTypeMutationMatrixTest
   // arm (and the untaken arm passes the pre-`case` `Self` through), so both
   // ground truths match the Actor cells: 7 when taken, 0 when not.
   testStateFieldIfTrueNonLastReadWriteTrueTestCase =>
-    self bt3484ValueTypeFieldWriteThreadingPending ifTrue: [
-      ^self skip: "BT-3484: value-type self.field := inside ifTrue: fails to compile"
-    ]
+    self bt3484ValueTypeFieldWriteThreadingPending
+      ifTrue: [^self skip: "BT-3484: value-type self.field := inside ifTrue: fails to compile"]
     self assert: (self fragStateFieldIfTrueNonLastReadWrite: true) equals: 7
 
   testStateFieldIfTrueNonLastReadWriteFalseTestCase =>
-    self bt3484ValueTypeFieldWriteThreadingPending ifTrue: [
-      ^self skip: "BT-3484: value-type self.field := inside ifTrue: fails to compile"
-    ]
+    self bt3484ValueTypeFieldWriteThreadingPending
+      ifTrue: [^self skip: "BT-3484: value-type self.field := inside ifTrue: fails to compile"]
     self assert: (self fragStateFieldIfTrueNonLastReadWrite: false) equals: 0
 
   // BT-3522 guard rail — see `fragStateFieldIfTrueSelfOnlyNonLast:`'s own
@@ -1077,7 +1082,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
   testStateFieldEnsureLastPositionTestCase =>
     self assert: self fragStateFieldEnsureLastPosition equals: 1
 
-  testStateFieldEnsureAssignRhsTestCase => self assert: self fragStateFieldEnsureAssignRhs equals: 1
+  testStateFieldEnsureAssignRhsTestCase =>
+    self assert: self fragStateFieldEnsureAssignRhs equals: 1
 
   // ════════════════════════════════════════════════════════════════════════
   //  BT-3414 (ADR 0118 phase 0) — self-send POSITION axis, Actor-only
@@ -1099,7 +1105,8 @@ TestCase subclass: ValueTypeMutationMatrixTest
     self assert: self actorCorpus assignRhsSubExprSelfSendReadWrite equals: 101
 
   // ADR 0118 phase 1b (BT-3416): cascade on self.
-  testCascadeOnSelfReadWriteActor => self assert: self actorCorpus cascadeOnSelfReadWrite equals: 2
+  testCascadeOnSelfReadWriteActor =>
+    self assert: self actorCorpus cascadeOnSelfReadWrite equals: 2
 
   // ADR 0118 phase 3 (BT-3419): self-send as a whileTrue: CONDITION
   // binary-op operand.

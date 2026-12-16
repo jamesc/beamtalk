@@ -19,6 +19,7 @@ TestCase subclass: TestRunnerTest
 
   testResultDuration => self assert: (self.result duration >= 0.0)
 
-  testResultPrintString => self assert: self.result printString class equals: String
+  testResultPrintString =>
+    self assert: self.result printString class equals: String
 
   testResultFailuresEmpty => self assert: self.result failures equals: #()

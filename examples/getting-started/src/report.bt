@@ -16,4 +16,5 @@ Value subclass: Report(T)
 
   class withAll: items :: List(T) -> Report(T) => self new: #{#items => items}
 
-  render -> String => (self.items collect: [:item :: Printable | item asString]) join: "\n"
+  render -> String =>
+    (self.items collect: [:item :: Printable | item asString]) join: "\n"

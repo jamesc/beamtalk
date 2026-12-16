@@ -9,7 +9,8 @@ TestCase subclass: Bt5974LoopAssignArmLocalTest
 
   test_true_arm_value => self assert: Bt5974LoopAssignArmLocal thenArm equals: 1
 
-  test_false_arm_value => self assert: Bt5974LoopAssignArmLocal elseArm equals: 0
+  test_false_arm_value =>
+    self assert: Bt5974LoopAssignArmLocal elseArm equals: 0
 
   test_last_iteration_wins =>
     self assert: (Bt5974LoopAssignArmLocal eachElement: #(1, 2, 3)) equals: 30

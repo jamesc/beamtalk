@@ -147,4 +147,5 @@ sealed typed Value subclass: Package native: beamtalk_package
   /// (Package named: "stdlib") printString
   /// // => _
   /// ```
-  printString -> String => "Package(" ++ self.name ++ " v" ++ self.version ++ ")"
+  printString -> String =>
+    "Package(" ++ self.name ++ " v" ++ self.version ++ ")"

@@ -9,7 +9,8 @@
 TestCase subclass: SpeciesWritingFoldTest
   field: table = nil
 
-  tearDown => self.table isNil ifFalse: [[self.table delete] on: Error do: [:e | nil]]
+  tearDown =>
+    self.table isNil ifFalse: [[self.table delete] on: Error do: [:e | nil]]
 
   bagSelect =>
     n := 0
@@ -36,11 +37,14 @@ TestCase subclass: SpeciesWritingFoldTest
     r := (Bag withAll: #(1, 1, 2)) select: [:x | x > 1]
     self assert: r class equals: Bag
 
-  testBagWritingSelectRefused => self should: [self bagSelect] raise: #stateful_block_dispatch
+  testBagWritingSelectRefused =>
+    self should: [self bagSelect] raise: #stateful_block_dispatch
 
-  testBagWritingRejectRefused => self should: [self bagReject] raise: #stateful_block_dispatch
+  testBagWritingRejectRefused =>
+    self should: [self bagReject] raise: #stateful_block_dispatch
 
-  testBagWritingCollectRefused => self should: [self bagCollect] raise: #stateful_block_dispatch
+  testBagWritingCollectRefused =>
+    self should: [self bagCollect] raise: #stateful_block_dispatch
 
   testIntervalWritingMatchesPure =>
     n := 0

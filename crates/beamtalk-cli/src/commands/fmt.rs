@@ -639,7 +639,7 @@ mod tests {
 
     const WIDTH_CLASS: &str = concat!(
         "Object subclass: Greeter\n\n",
-        "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\" andSuffix: \"x\"\n",
+        "  short => self say: \"hello\" to: name repeating: count withPrefix: \"greeting\"\n",
     );
 
     /// A package at `line_length` (none: no `[format]` section) holding
@@ -668,14 +668,14 @@ mod tests {
     }
 
     #[test]
-    fn fmt_uses_the_manifests_line_length_80() {
-        let (out, result) = fmt_package_file(Some("80"));
+    fn fmt_uses_the_manifests_line_length_60() {
+        let (out, result) = fmt_package_file(Some("60"));
         result.expect("fmt");
         assert!(
             out.contains("  short =>\n    self\n      say: \"hello\"\n"),
             "{out}"
         );
-        assert!(out.lines().all(|l| l.chars().count() <= 80), "{out}");
+        assert!(out.lines().all(|l| l.chars().count() <= 60), "{out}");
     }
 
     #[test]
@@ -684,14 +684,14 @@ mod tests {
         result.expect("fmt");
         assert_eq!(
             out, WIDTH_CLASS,
-            "an 86-column body fits at 120 and at the default"
+            "a 75-column line fits at 120 and at the default"
         );
         let (wide, result) = {
             let env = &beamtalk_cli::env::Env::from_process();
             let (_dir, file) = width_package(Some("120"));
             let long = WIDTH_CLASS.replace(
-                "andSuffix: \"x\"",
-                "andSuffix: \"x\" andMore: \"yy\" andEven: \"zz\"",
+                "withPrefix: \"greeting\"",
+                "withPrefix: \"greeting\" andMore: \"yy\" andEven: \"zz\"",
             );
             std::fs::write(file.as_std_path(), &long).expect("write");
             let result = run_fmt(env, &[file.to_string()], false);
@@ -701,7 +701,7 @@ mod tests {
             )
         };
         result.expect("fmt");
-        // 112+ columns: one line at 120, which the default width would break.
+        // 89 columns: joined it is over the 96-column joined limit at 120, so the body drops under the header on one line.
         assert!(wide.contains("andMore: \"yy\" andEven: \"zz\"\n"), "{wide}");
         assert!(!wide.contains("\n      andMore:"), "{wide}");
     }
@@ -716,10 +716,10 @@ mod tests {
     #[test]
     fn fmt_check_agrees_with_the_manifests_line_length() {
         let env = &beamtalk_cli::env::Env::from_process();
-        // Formatted for 80, the file is clean at 80 and dirty at the default.
-        let (dir, file) = width_package(Some("80"));
+        // Formatted for 60, the file is clean at 60 and dirty at the default.
+        let (dir, file) = width_package(Some("60"));
         run_fmt(env, &[file.to_string()], false).expect("fmt");
-        run_fmt(env, &[file.to_string()], true).expect("clean at 80");
+        run_fmt(env, &[file.to_string()], true).expect("clean at 60");
         std::fs::write(
             dir.path().join("beamtalk.toml"),
             "[package]\nname = \"w\"\nversion = \"0.1.0\"\n",

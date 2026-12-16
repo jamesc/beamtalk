@@ -67,7 +67,8 @@ TestCase subclass: ListLookupErrorKindsTest
     self assert: (hint includesSubstring: "detect:ifNone:")
     self deny: (hint includesSubstring: "class-side message")
 
-  testDetectStillAnswersTheFirstMatch => self assert: (#(1, 2, 3) detect: [:x | x > 1]) equals: 2
+  testDetectStillAnswersTheFirstMatch =>
+    self assert: (#(1, 2, 3) detect: [:x | x > 1]) equals: 2
 
   // detect:ifNone: stays the non-raising alternative.
   testDetectIfNoneDoesNotRaise =>
@@ -120,11 +121,14 @@ TestCase subclass: ListLookupErrorKindsTest
     self assert: (#(10, 20, 30, 40) from: 2 to: 3) equals: #(20, 30)
 
   // An end below the start is an empty range, not an error.
-  testFromToEndBelowStartAnswersEmptyList => self assert: (#(1, 2, 3) from: 3 to: 1) equals: #()
+  testFromToEndBelowStartAnswersEmptyList =>
+    self assert: (#(1, 2, 3) from: 3 to: 1) equals: #()
 
   // An end past the last index is clamped rather than raising.
-  testFromToEndPastSizeIsClamped => self assert: (#(1, 2, 3) from: 2 to: 99) equals: #(2, 3)
+  testFromToEndPastSizeIsClamped =>
+    self assert: (#(1, 2, 3) from: 2 to: 99) equals: #(2, 3)
 
   // A start past the last index answers empty — it is in range shape, just
   // beyond the data.
-  testFromToStartPastSizeAnswersEmptyList => self assert: (#(1, 2, 3) from: 9 to: 12) equals: #()
+  testFromToStartPastSizeAnswersEmptyList =>
+    self assert: (#(1, 2, 3) from: 9 to: 12) equals: #()

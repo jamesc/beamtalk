@@ -45,7 +45,8 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// ```beamtalk
   /// Workspace testClasses
   /// ```
-  class testClasses -> List(Behaviour) => self classes select: [:c | c inheritsFrom: TestCase]
+  class testClasses -> List(Behaviour) =>
+    self classes select: [:c | c inheritsFrom: TestCase]
 
   /// Return a live `BindingsView` over the project namespace (ADR 0081).
   ///
@@ -327,7 +328,8 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// ```beamtalk
   /// Workspace test
   /// ```
-  class test -> TestResult => TestRunner runAll: (Erlang beamtalk_workspace_facade) testScope
+  class test -> TestResult =>
+    TestRunner runAll: (Erlang beamtalk_workspace_facade) testScope
 
   /// Run a specific test class and return a TestResult.
   ///

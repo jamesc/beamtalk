@@ -49,4 +49,5 @@ Actor subclass: SpawnCallerParent
   // `::`-typed parameter on the calling actor, which is in the call chain.
   checkKind: who => who isKindOf: SpawnedCallerActor
 
-  checkTyped: who :: SpawnedCallerActor => who isNil ifTrue: [#nil] ifFalse: [#typed]
+  checkTyped: who :: SpawnedCallerActor =>
+    who isNil ifTrue: [#nil] ifFalse: [#typed]

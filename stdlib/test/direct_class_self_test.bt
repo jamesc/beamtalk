@@ -22,48 +22,60 @@ TestCase subclass: DirectClassSelfTest
     cls := DirectClassSelfValue
     self assert: cls viaSelfNew x equals: 0
 
-  testSelfNewViaPerform => self assert: (DirectClassSelfValue perform: #viaSelfNew) x equals: 0
+  testSelfNewViaPerform =>
+    self assert: (DirectClassSelfValue perform: #viaSelfNew) x equals: 0
 
-  testSelfNewWith => self assert: DirectClassSelfValue viaSelfNewWith x equals: 3
+  testSelfNewWith =>
+    self assert: DirectClassSelfValue viaSelfNewWith x equals: 3
 
-  testOwnClassNameNewWith => self assert: DirectClassSelfValue viaNameNew x equals: 1
+  testOwnClassNameNewWith =>
+    self assert: DirectClassSelfValue viaNameNew x equals: 1
 
   testOwnClassNameNewWithDynamic =>
     cls := DirectClassSelfValue
     self assert: cls viaNameNew x equals: 1
 
-  testOwnClassNameNew => self assert: DirectClassSelfValue viaNameNewBare x equals: 0
+  testOwnClassNameNew =>
+    self assert: DirectClassSelfValue viaNameNewBare x equals: 0
 
-  testKeywordConstructor => self assert: DirectClassSelfValue viaKeyword x equals: 2
+  testKeywordConstructor =>
+    self assert: DirectClassSelfValue viaKeyword x equals: 2
 
-  testOpenClassMethodSelfNew => self assert: DirectClassSelfValue viaOpenSelfNew x equals: 0
+  testOpenClassMethodSelfNew =>
+    self assert: DirectClassSelfValue viaOpenSelfNew x equals: 0
 
   testInstanceHasTheClass =>
     self assert: DirectClassSelfValue viaSelfNew class equals: DirectClassSelfValue
 
   // --- self as a value, and reflection -----------------------------------------
-  testSelfIsTheClass => self assert: DirectClassSelfValue me equals: DirectClassSelfValue
+  testSelfIsTheClass =>
+    self assert: DirectClassSelfValue me equals: DirectClassSelfValue
 
   testSelfIsTheClassDynamic =>
     cls := DirectClassSelfValue
     self assert: cls me equals: DirectClassSelfValue
 
-  testSelfIsUsableAsAClass => self assert: (DirectClassSelfValue me x: 5) x equals: 5
+  testSelfIsUsableAsAClass =>
+    self assert: (DirectClassSelfValue me x: 5) x equals: 5
 
-  testSelfClass => self assert: DirectClassSelfValue myClass equals: DirectClassSelfValue class
+  testSelfClass =>
+    self assert: DirectClassSelfValue myClass equals: DirectClassSelfValue class
 
   testSelfInBlock => self assert: DirectClassSelfValue viaBlock x equals: 4
 
   // --- class-side self-sends ---------------------------------------------------
-  testSelfSendToSealedSibling => self assert: DirectClassSelfValue viaSealedSibling x equals: 3
+  testSelfSendToSealedSibling =>
+    self assert: DirectClassSelfValue viaSealedSibling x equals: 3
 
   testSelfSendToSealedSiblingDynamic =>
     cls := DirectClassSelfValue
     self assert: cls viaSealedSibling x equals: 3
 
-  testSelfSendToOpenSibling => self assert: DirectClassSelfValue viaOpenSibling x equals: 0
+  testSelfSendToOpenSibling =>
+    self assert: DirectClassSelfValue viaOpenSibling x equals: 0
 
-  testSelfSendToInheritedClassMethod => self assert: DirectClassSelfValue viaInherited equals: Value
+  testSelfSendToInheritedClassMethod =>
+    self assert: DirectClassSelfValue viaInherited equals: Value
 
   testOpenMethodForwardsItsClassSelfToSealedSibling =>
     self assert: DirectClassSelfValue viaOpenToSealed x equals: 3
@@ -76,7 +88,8 @@ TestCase subclass: DirectClassSelfTest
     self assert: (cls firstOf: #(6)) x equals: 6
 
   // --- errors -------------------------------------------------------------------
-  testSelfErrorRaisesUserError => self should: [DirectClassSelfValue raises] raise: #user_error
+  testSelfErrorRaisesUserError =>
+    self should: [DirectClassSelfValue raises] raise: #user_error
 
   // --- spawn / spawnWith: (Actor) ---------------------------------------------
   testSelfSpawn =>

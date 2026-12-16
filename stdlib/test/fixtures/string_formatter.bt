@@ -16,7 +16,8 @@ Value subclass: StringFormatter
   formatItem: item => "[" ++ item displayString ++ "]"
 
   // BT-892: inject:into: with self send in block — must not generate State threading
-  joinFormatted: items => items inject: "" into: [:acc :item | acc ++ (self formatItem: item)]
+  joinFormatted: items =>
+    items inject: "" into: [:acc :item | acc ++ (self formatItem: item)]
 
   // collect: with self send in block — should use simple path
   collectFormatted: items => items collect: [:item | self formatItem: item]

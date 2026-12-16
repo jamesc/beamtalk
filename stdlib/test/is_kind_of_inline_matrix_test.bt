@@ -30,7 +30,8 @@
 
 TestCase subclass: IsKindOfInlineMatrixTest
 
-  kind: value :: Object of: aClass :: Behaviour -> Boolean => value isKindOf: aClass
+  kind: value :: Object of: aClass :: Behaviour -> Boolean =>
+    value isKindOf: aClass
 
   // Everything but futures.
   samples -> List(Object) =>
@@ -63,7 +64,8 @@ TestCase subclass: IsKindOfInlineMatrixTest
       self
     )
 
-  unaligned => (Binary fromBytes: #(234)) match: [<<_:3, rest/bitstring>> -> rest]
+  unaligned =>
+    (Binary fromBytes: #(234)) match: [<<_:3, rest/bitstring>> -> rest]
 
   future => (Erlang beamtalk_future) new
 
@@ -74,7 +76,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testIntegerAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Integer) equals: (self kind: v of: Integer)
+      self
+        assert: (v isKindOf: Integer)
+        equals: (self kind: v of: Integer)
       self
         assert: (v isKindOf: Integer)
         equals: (v match: [
@@ -89,7 +93,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testFloatAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Float) equals: (self kind: v of: Float)
+      self
+        assert: (v isKindOf: Float)
+        equals: (self kind: v of: Float)
       self
         assert: (v isKindOf: Float)
         equals: (v match: [
@@ -104,7 +110,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testStringAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: String) equals: (self kind: v of: String)
+      self
+        assert: (v isKindOf: String)
+        equals: (self kind: v of: String)
       self
         assert: (v isKindOf: String)
         equals: (v match: [
@@ -119,7 +127,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testBinaryAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Binary) equals: (self kind: v of: Binary)
+      self
+        assert: (v isKindOf: Binary)
+        equals: (self kind: v of: Binary)
       self
         assert: (v isKindOf: Binary)
         equals: (v match: [
@@ -134,7 +144,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testBitstringAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Bitstring) equals: (self kind: v of: Bitstring)
+      self
+        assert: (v isKindOf: Bitstring)
+        equals: (self kind: v of: Bitstring)
       self
         assert: (v isKindOf: Bitstring)
         equals: (v match: [
@@ -149,7 +161,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testSymbolAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Symbol) equals: (self kind: v of: Symbol)
+      self
+        assert: (v isKindOf: Symbol)
+        equals: (self kind: v of: Symbol)
       self
         assert: (v isKindOf: Symbol)
         equals: (v match: [
@@ -164,7 +178,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testTrueAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: True) equals: (self kind: v of: True)
+      self
+        assert: (v isKindOf: True)
+        equals: (self kind: v of: True)
       self
         assert: (v isKindOf: True)
         equals: (v match: [
@@ -179,7 +195,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testFalseAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: False) equals: (self kind: v of: False)
+      self
+        assert: (v isKindOf: False)
+        equals: (self kind: v of: False)
       self
         assert: (v isKindOf: False)
         equals: (v match: [
@@ -194,7 +212,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testBooleanAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Boolean) equals: (self kind: v of: Boolean)
+      self
+        assert: (v isKindOf: Boolean)
+        equals: (self kind: v of: Boolean)
       self
         assert: (v isKindOf: Boolean)
         equals: (v match: [
@@ -209,7 +229,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testUndefinedObjectAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: UndefinedObject) equals: (self kind: v of: UndefinedObject)
+      self
+        assert: (v isKindOf: UndefinedObject)
+        equals: (self kind: v of: UndefinedObject)
       self
         assert: (v isKindOf: UndefinedObject)
         equals: (v match: [
@@ -224,7 +246,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testBlockAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Block) equals: (self kind: v of: Block)
+      self
+        assert: (v isKindOf: Block)
+        equals: (self kind: v of: Block)
       self
         assert: (v isKindOf: Block)
         equals: (v match: [
@@ -239,7 +263,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testTupleAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Tuple) equals: (self kind: v of: Tuple)
+      self
+        assert: (v isKindOf: Tuple)
+        equals: (self kind: v of: Tuple)
       self
         assert: (v isKindOf: Tuple)
         equals: (v match: [
@@ -254,7 +280,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testListAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: List) equals: (self kind: v of: List)
+      self
+        assert: (v isKindOf: List)
+        equals: (self kind: v of: List)
       self
         assert: (v isKindOf: List)
         equals: (v match: [
@@ -269,7 +297,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testPidAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Pid) equals: (self kind: v of: Pid)
+      self
+        assert: (v isKindOf: Pid)
+        equals: (self kind: v of: Pid)
       self
         assert: (v isKindOf: Pid)
         equals: (v match: [
@@ -284,7 +314,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testPortAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Port) equals: (self kind: v of: Port)
+      self
+        assert: (v isKindOf: Port)
+        equals: (self kind: v of: Port)
       self
         assert: (v isKindOf: Port)
         equals: (v match: [
@@ -299,7 +331,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testReferenceAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Reference) equals: (self kind: v of: Reference)
+      self
+        assert: (v isKindOf: Reference)
+        equals: (self kind: v of: Reference)
       self
         assert: (v isKindOf: Reference)
         equals: (v match: [
@@ -314,7 +348,9 @@ TestCase subclass: IsKindOfInlineMatrixTest
 
   testDictionaryAgrees =>
     self samples do: [:v |
-      self assert: (v isKindOf: Dictionary) equals: (self kind: v of: Dictionary)
+      self
+        assert: (v isKindOf: Dictionary)
+        equals: (self kind: v of: Dictionary)
       self
         assert: (v isKindOf: Dictionary)
         equals: (v match: [

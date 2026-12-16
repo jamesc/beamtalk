@@ -46,7 +46,8 @@ TestCase subclass: Bt4070PureConditionalInlineTest
     self assert: result equals: true
     self assert: result
 
-  testFalseIfFalseAnswersBlock => self assert: (self checkIfFalse: false) equals: 2
+  testFalseIfFalseAnswersBlock =>
+    self assert: (self checkIfFalse: false) equals: 2
 
   testIfTrueIfFalseBothBranches =>
     self assert: (self checkIfTrueIfFalse: true) equals: 1
@@ -69,7 +70,8 @@ TestCase subclass: Bt4070PureConditionalInlineTest
   testNilIfTrueRaisesDoesNotUnderstand =>
     self should: [self checkIfTrue: nil] raise: #does_not_understand
 
-  testNilAndRaisesDoesNotUnderstand => self should: [self checkAnd: nil] raise: #does_not_understand
+  testNilAndRaisesDoesNotUnderstand =>
+    self should: [self checkAnd: nil] raise: #does_not_understand
 
   testProxyForwardsIfTrueToDnu =>
     proxy := Bt4070ProbeProxy spawn

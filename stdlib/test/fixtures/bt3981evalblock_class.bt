@@ -501,7 +501,8 @@ Object subclass: Bt3981EvalblockClass
         ] value
     ]
 
-  class collectArgumentSend => #(1) collect: [:z | #(3) includes: [self peek: 3] value]
+  class collectArgumentSend =>
+    #(1) collect: [:z | #(3) includes: [self peek: 3] value]
 
   class protectedAssignedSimple =>
     [
@@ -598,7 +599,8 @@ Object subclass: Bt3981EvalblockClass
       ] value
     ] on: Error do: [:e | 0]
 
-  class protectedNestedSend => [[[self peek: 3] value] value] on: Error do: [:e | 0]
+  class protectedNestedSend =>
+    [[[self peek: 3] value] value] on: Error do: [:e | 0]
 
   class protectedReturnSimple =>
     [
@@ -657,7 +659,8 @@ Object subclass: Bt3981EvalblockClass
         ] value
     ] on: Error do: [:e | 0]
 
-  class protectedArgumentSend => [#(3) includes: [self peek: 3] value] on: Error do: [:e | 0]
+  class protectedArgumentSend =>
+    [#(3) includes: [self peek: 3] value] on: Error do: [:e | 0]
 
   class storedAssignedSimple =>
     b := [:z |
@@ -914,7 +917,8 @@ Object subclass: Bt3981EvalblockClass
       ]
       with: #(1)
 
-  class ffiLastSend => (Erlang lists) map: [:z | [self peek: 3] value] with: #(1)
+  class ffiLastSend =>
+    (Erlang lists) map: [:z | [self peek: 3] value] with: #(1)
 
   class ffiNestedSimple =>
     (Erlang lists)
@@ -954,7 +958,8 @@ Object subclass: Bt3981EvalblockClass
       ]
       with: #(1)
 
-  class ffiNestedSend => (Erlang lists) map: [:z | [[self peek: 3] value] value] with: #(1)
+  class ffiNestedSend =>
+    (Erlang lists) map: [:z | [[self peek: 3] value] value] with: #(1)
 
   class ffiReturnSimple =>
     (Erlang lists)
@@ -988,7 +993,8 @@ Object subclass: Bt3981EvalblockClass
       ]
       with: #(1)
 
-  class ffiReturnSend => (Erlang lists) map: [:z | ^[self peek: 3] value] with: #(1)
+  class ffiReturnSend =>
+    (Erlang lists) map: [:z | ^[self peek: 3] value] with: #(1)
 
   class ffiArgumentSimple =>
     (Erlang lists)
@@ -1025,7 +1031,8 @@ Object subclass: Bt3981EvalblockClass
       ]
       with: #(1)
 
-  class ffiArgumentSend => (Erlang lists) map: [:z | #(3) includes: [self peek: 3] value] with: #(1)
+  class ffiArgumentSend =>
+    (Erlang lists) map: [:z | #(3) includes: [self peek: 3] value] with: #(1)
 
   class userAssignedSimple =>
     self ap: [

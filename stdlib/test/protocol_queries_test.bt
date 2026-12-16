@@ -30,9 +30,11 @@ TestCase subclass: ProtocolQueriesTest
     self assert: (protos includes: #HasSize)
 
   // --- conformsTo: (Behaviour method on class objects) ---
-  testStringConformsToDisplayable => self assert: (String conformsTo: #Displayable)
+  testStringConformsToDisplayable =>
+    self assert: (String conformsTo: #Displayable)
 
-  testIntegerConformsToDisplayable => self assert: (Integer conformsTo: #Displayable)
+  testIntegerConformsToDisplayable =>
+    self assert: (Integer conformsTo: #Displayable)
 
   testStringConformsToHasSize => self assert: (String conformsTo: #HasSize)
 
@@ -132,7 +134,8 @@ TestCase subclass: ProtocolQueriesTest
     // conformance (`protocols`).
     self assert: Integer usedProtocols size equals: 0
 
-  testIntegerAllUsedProtocolsIsEmpty => self assert: Integer allUsedProtocols size equals: 0
+  testIntegerAllUsedProtocolsIsEmpty =>
+    self assert: Integer allUsedProtocols size equals: 0
 
   testIntegerDoesNotUseDisplayableProtocol =>
     // `usesProtocol:` is about `uses:` composition, not structural

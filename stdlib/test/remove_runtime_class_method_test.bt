@@ -37,9 +37,8 @@ TestCase subclass: RemoveRuntimeClassMethodTest
   testRemovingAFunPutTwiceRestoresTheCompiledMethod =>
     self install: #Bt4438Own selector: #answer fun: [:classSelf | #first]
     self install: #Bt4438Own selector: #answer fun: [:classSelf | #second]
-    [self assert: Bt4438Own answer equals: #second] ensure: [
-      Bt4438Own class removeSelector: #answer
-    ]
+    [self assert: Bt4438Own answer equals: #second]
+      ensure: [Bt4438Own class removeSelector: #answer]
     self assert: Bt4438Own answer equals: #compiled
 
   // A fun for a selector the class never had: `includesSelector:` sees it,
@@ -61,9 +60,8 @@ TestCase subclass: RemoveRuntimeClassMethodTest
   testRemovingAFunOnAnAncestorRestoresTheSubclass =>
     self assert: Bt4438Child answer equals: #parent
     self install: #Bt4438Parent selector: #answer fun: [:classSelf | classSelf name]
-    [self assert: Bt4438Child answer equals: #Bt4438Child] ensure: [
-      Bt4438Parent class removeSelector: #answer
-    ]
+    [self assert: Bt4438Child answer equals: #Bt4438Child]
+      ensure: [Bt4438Parent class removeSelector: #answer]
     self assert: Bt4438Child answer equals: #parent
     self assert: (self lookUp: #Bt4438Child) answer equals: #parent
     self assert: Bt4438Parent answer equals: #parent

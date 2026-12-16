@@ -71,7 +71,8 @@ TestCase subclass: VtThreadingConstructsTest
       i * 2
     ]
 
-  testCollectLastReturnsArray => self assert: self collectLast equals: #[2, 4, 6]
+  testCollectLastReturnsArray =>
+    self assert: self collectLast equals: #[2, 4, 6]
 
   // inject:into: as the last expression returns the accumulator (not the
   // {value, StateAcc} tuple); the threaded counter does not escape.
@@ -171,7 +172,8 @@ TestCase subclass: VtThreadingConstructsTest
       total := total + n
     ]
 
-  testBranchNonLastThreadingVisibleLater => self assert: (self branchNestedCollect: true) equals: 3
+  testBranchNonLastThreadingVisibleLater =>
+    self assert: (self branchNestedCollect: true) equals: 3
 
   // BT-4189: a skipped solo `ifTrue:` answers the receiver, not nil.
   testBranchNonLastThreadingFalseAnswersReceiver =>
@@ -190,7 +192,8 @@ TestCase subclass: VtThreadingConstructsTest
       _acc := r size + n
     ]
 
-  testBranchAssignRhsThreading => self assert: (self branchNestedAssign: true) equals: 6
+  testBranchAssignRhsThreading =>
+    self assert: (self branchNestedAssign: true) equals: 6
 
   // collect: as the branch's own value: the branch yields the reconstructed Array
   // (element 1), not the raw {value, StateAcc} tuple. The collect: threads a

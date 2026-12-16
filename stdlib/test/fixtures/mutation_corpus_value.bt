@@ -314,7 +314,8 @@ Value subclass: MutationCorpusValue
 
   opaqueDetect: block => #(1, 2, 3) detect: block
 
-  opaqueDetect: block ifNone: noneBlock => #(1, 2, 3) detect: block ifNone: noneBlock
+  opaqueDetect: block ifNone: noneBlock =>
+    #(1, 2, 3) detect: block ifNone: noneBlock
 
   opaqueCount: block => #(1, 2, 3) count: block
 

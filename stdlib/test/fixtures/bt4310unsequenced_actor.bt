@@ -26,17 +26,22 @@ Bt4310UnsequencedBase subclass: Bt4310UnsequencedActor
   n => self.n
 
   // The method's last statement (its value is the reply) and a `^` value.
-  condLast => ((self.items inject: 0 into: [:b :y | b + self bump]) > 2) ifTrue: [1] ifFalse: [0]
+  condLast =>
+    ((self.items inject: 0 into: [:b :y | b + self bump]) > 2) ifTrue: [1] ifFalse: [0]
 
-  condReturn => ^((self.items inject: 0 into: [:b :y | b + self bump]) > 2) ifTrue: [1] ifFalse: [0]
+  condReturn =>
+    ^((self.items inject: 0 into: [:b :y | b + self bump]) > 2) ifTrue: [1] ifFalse: [0]
 
-  keyReturn => ^#{3 => 30} at: (self.items inject: 0 into: [:b :y | b + self bump]) ifAbsent: [0]
+  keyReturn =>
+    ^#{3 => 30} at: (self.items inject: 0 into: [:b :y | b + self bump]) ifAbsent: [0]
 
   superLast => super wrap: (self.items inject: 0 into: [:b :y | b + self bump])
 
-  superReturn => ^super wrap: (self.items inject: 0 into: [:b :y | b + self bump])
+  superReturn =>
+    ^super wrap: (self.items inject: 0 into: [:b :y | b + self bump])
 
-  blockArgLast => [:z | z + 1] value: (self.items inject: 0 into: [:b :y | b + self bump])
+  blockArgLast =>
+    [:z | z + 1] value: (self.items inject: 0 into: [:b :y | b + self bump])
 
   cascadeLast =>
     @expect cascade_drops_update
@@ -137,7 +142,8 @@ Bt4310UnsequencedBase subclass: Bt4310UnsequencedActor
     super note: (self.items inject: 0 into: [:b :y | b + self bump])
     self.n
 
-  errorRoot => self error: (self.items inject: 0 into: [:b :y | b + self bump]) printString
+  errorRoot =>
+    self error: (self.items inject: 0 into: [:b :y | b + self bump]) printString
 
   blockArgRoot =>
     r := [:z | z + 1] value: (self.items inject: 0 into: [:b :y | b + self bump])
@@ -164,9 +170,8 @@ Bt4310UnsequencedBase subclass: Bt4310UnsequencedActor
     #(r, self.n)
 
   andInCollect =>
-    r := #(1, 2) collect: [:x |
-      ((self.items inject: 0 into: [:b :y | b + self bump]) > 5) and: [true]
-    ]
+    r := #(1, 2)
+      collect: [:x | ((self.items inject: 0 into: [:b :y | b + self bump]) > 5) and: [true]]
     #(r, self.n)
 
   ifNilInCollect =>
@@ -186,9 +191,8 @@ Bt4310UnsequencedBase subclass: Bt4310UnsequencedActor
     #(r, self.n)
 
   blockArgInCollect =>
-    r := #(1, 2) collect: [:x |
-      [:z | z + 1] value: (self.items inject: 0 into: [:b :y | b + self bump])
-    ]
+    r := #(1, 2)
+      collect: [:x | [:z | z + 1] value: (self.items inject: 0 into: [:b :y | b + self bump])]
     #(r, self.n)
 
   selfBlockInCollect =>
@@ -225,9 +229,8 @@ Bt4310UnsequencedBase subclass: Bt4310UnsequencedActor
     #(r, self.n)
 
   andInArm =>
-    r := (self.n == 0) ifTrue: [
-      ((self.items inject: 0 into: [:b :y | b + self bump]) > 2) and: [true]
-    ]
+    r := (self.n == 0)
+      ifTrue: [((self.items inject: 0 into: [:b :y | b + self bump]) > 2) and: [true]]
     #(r, self.n)
 
   keyInEvaluatedBlock =>

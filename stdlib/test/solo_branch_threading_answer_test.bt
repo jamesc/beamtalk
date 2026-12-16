@@ -61,36 +61,32 @@ TestCase subclass: SoloBranchThreadingAnswerTest
 
   testIfTrueNotTakenAnswersReceiver =>
     self localColumns do: [:col |
-      #(#assignIfTrue:, #armIfTrue:, #collectIfTrue:, #injectIfTrue:) do: [:sel |
-        self check: col sel: sel flag: false expect: #[false, 0]
-      ]
+      #(#assignIfTrue:, #armIfTrue:, #collectIfTrue:, #injectIfTrue:)
+        do: [:sel | self check: col sel: sel flag: false expect: #[false, 0]]
       self check: col sel: #operandIfTrue: flag: false expect: #["false", 0]
       self check: col sel: #tailIfTrue: flag: false expect: false
     ]
 
   testIfFalseNotTakenAnswersReceiver =>
     self localColumns do: [:col |
-      #(#assignIfFalse:, #armIfFalse:, #collectIfFalse:, #injectIfFalse:) do: [:sel |
-        self check: col sel: sel flag: true expect: #[true, 0]
-      ]
+      #(#assignIfFalse:, #armIfFalse:, #collectIfFalse:, #injectIfFalse:)
+        do: [:sel | self check: col sel: sel flag: true expect: #[true, 0]]
       self check: col sel: #operandIfFalse: flag: true expect: #["true", 0]
       self check: col sel: #tailIfFalse: flag: true expect: true
     ]
 
   testIfTrueTakenRunsBlock =>
     self localColumns do: [:col |
-      #(#assignIfTrue:, #armIfTrue:, #collectIfTrue:, #injectIfTrue:) do: [:sel |
-        self check: col sel: sel flag: true expect: #[1, 1]
-      ]
+      #(#assignIfTrue:, #armIfTrue:, #collectIfTrue:, #injectIfTrue:)
+        do: [:sel | self check: col sel: sel flag: true expect: #[1, 1]]
       self check: col sel: #operandIfTrue: flag: true expect: #["1", 1]
       self check: col sel: #tailIfTrue: flag: true expect: 1
     ]
 
   testIfFalseTakenRunsBlock =>
     self localColumns do: [:col |
-      #(#assignIfFalse:, #armIfFalse:, #collectIfFalse:, #injectIfFalse:) do: [:sel |
-        self check: col sel: sel flag: false expect: #[1, 1]
-      ]
+      #(#assignIfFalse:, #armIfFalse:, #collectIfFalse:, #injectIfFalse:)
+        do: [:sel | self check: col sel: sel flag: false expect: #[1, 1]]
       self check: col sel: #operandIfFalse: flag: false expect: #["1", 1]
       self check: col sel: #tailIfFalse: flag: false expect: 1
     ]

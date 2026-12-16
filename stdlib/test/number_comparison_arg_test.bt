@@ -139,7 +139,10 @@ TestCase subclass: NumberComparisonArgTest
       le: [:w | self charLe: w]
       gt: [:w | self charGt: w]
       ge: [:w | self charGe: w]
-    self assertBlock: [self typedCharGt: $a with: nil] raisesHook: #greaterThanFromNumber: for: ">"
+    self
+      assertBlock: [self typedCharGt: $a with: nil]
+      raisesHook: #greaterThanFromNumber:
+      for: ">"
     self
       assertBlock: [self typedCharLe: $a with: #sym]
       raisesHook: #lessOrEqualFromNumber:
@@ -364,4 +367,5 @@ TestCase subclass: NumberComparisonArgTest
     ]
 
   /// A send's result, or its error's kind and selector.
-  outcomeOf: aBlock => [aBlock value] on: Exception do: [:e | #[e kind, e selector]]
+  outcomeOf: aBlock =>
+    [aBlock value] on: Exception do: [:e | #[e kind, e selector]]

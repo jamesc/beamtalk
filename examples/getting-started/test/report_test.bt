@@ -5,4 +5,5 @@
 
 TestCase subclass: ReportTest
 
-  testRenderJoinsLines => self assert: (Report withAll: #(700, 1500)) render equals: "700\n1500"
+  testRenderJoinsLines =>
+    self assert: (Report withAll: #(700, 1500)) render equals: "700\n1500"

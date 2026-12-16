@@ -81,12 +81,16 @@ TestCase subclass: TelemetryTest
     self assert: ((start at: 1) includesKey: #monotonic_time)
     self assert: ((start at: 1) includesKey: #system_time)
     self assert: ((stop at: 1) at: #duration) >= 0
-    self assert: ((stop at: 2) at: #job) equals: 1
+    self
+      assert: ((stop at: 2) at: #job)
+      equals: 1
     // start and stop share one span context
     self
       assert: ((stop at: 2) at: #telemetry_span_context)
       equals: ((start at: 2) at: #telemetry_span_context)
-    self assert: (self.table at: #exception) equals: nil
+    self
+      assert: (self.table at: #exception)
+      equals: nil
 
   testErlangHandlerSeesSpanEvents =>
     collector := TelemetryEventCollector spawn

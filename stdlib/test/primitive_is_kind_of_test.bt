@@ -19,7 +19,8 @@
 
 TestCase subclass: PrimitiveIsKindOfTest
 
-  kind: value :: Object of: aClass :: Behaviour -> Boolean => value isKindOf: aClass
+  kind: value :: Object of: aClass :: Behaviour -> Boolean =>
+    value isKindOf: aClass
 
   samples -> List(Object) =>
     #(

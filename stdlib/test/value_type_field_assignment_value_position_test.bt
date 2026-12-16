@@ -125,7 +125,8 @@ TestCase subclass: ValueTypeFieldAssignmentValuePositionTest
     self assert: self blockEarlyExit equals: 3
     self assert: self.n equals: 0
 
-  testReturnedConditionalWithFieldWriteReceiver => self assert: self conditionalReturn equals: 1
+  testReturnedConditionalWithFieldWriteReceiver =>
+    self assert: self conditionalReturn equals: 1
 
   testConstructNestedInBlockValueBody =>
     c := true
@@ -153,4 +154,5 @@ TestCase subclass: ValueTypeFieldAssignmentValuePositionTest
     self assert: paren nValue equals: bare nValue
     self assert: bare mValue equals: 5
 
-  testLastFieldWriteThenValueAnswersTheValue => self assert: self lastFieldWriteThenValue equals: 5
+  testLastFieldWriteThenValueAnswersTheValue =>
+    self assert: self lastFieldWriteThenValue equals: 5

@@ -15,10 +15,12 @@ TestCase subclass: SystemNavigationDnuHandlersTest
     self assert: (SystemNavigation class includesSelector: #dnuHandlers)
 
   // ProtoObject is the root definer of `doesNotUnderstand:args:` and is included.
-  testIncludesProtoObjectRoot => self assert: ((SystemNavigation dnuHandlers) includes: ProtoObject)
+  testIncludesProtoObjectRoot =>
+    self assert: ((SystemNavigation dnuHandlers) includes: ProtoObject)
 
   // A stdlib proxy that overrides the handler (TimeoutProxy forwards all sends).
-  testIncludesStdlibProxy => self assert: ((SystemNavigation dnuHandlers) includes: TimeoutProxy)
+  testIncludesStdlibProxy =>
+    self assert: ((SystemNavigation dnuHandlers) includes: TimeoutProxy)
 
   // A user-defined proxy fixture (SimpleProxy) is included.
   testIncludesUserProxyFixture =>

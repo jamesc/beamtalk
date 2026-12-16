@@ -73,9 +73,8 @@ TestCase subclass: AnnouncementsIntrospectionTest
   // --- subscriptions (full snapshot) ---
   testSubscriptionsIncludesNewSub =>
     sub := self.announcer when: IntrospectionEvent do: [:e | nil]
-    matching := self.announcer subscriptions select: [:n |
-      n announcementClass == IntrospectionEvent
-    ]
+    matching := self.announcer subscriptions
+      select: [:n | n announcementClass == IntrospectionEvent]
     self assert: matching size equals: 1
     sub unsubscribe
 

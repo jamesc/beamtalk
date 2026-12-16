@@ -284,7 +284,8 @@ abstract typed Value subclass: Collection(E)
   /// ```beamtalk
   /// #(1, 2, 3, 4) reject: [:x | x > 2]  // => #(1, 2)
   /// ```
-  reject: block :: Block(E, Boolean) -> Self => self select: [:each | (block value: each) not]
+  reject: block :: Block(E, Boolean) -> Self =>
+    self select: [:each | (block value: each) not]
 
   /// Find the first element for which `block` returns true.
   ///
@@ -376,7 +377,8 @@ abstract typed Value subclass: Collection(E)
   /// #(1, 2, 3) noneSatisfy: [:x | x > 5]  // => true
   /// #(1, 2, 3) noneSatisfy: [:x | x > 2]  // => false
   /// ```
-  noneSatisfy: block :: Block(E, Boolean) -> Boolean => (self anySatisfy: block) not
+  noneSatisfy: block :: Block(E, Boolean) -> Boolean =>
+    (self anySatisfy: block) not
 
   /// Count the elements for which `block` returns true.
   ///
@@ -497,7 +499,8 @@ abstract typed Value subclass: Collection(E)
   /// (1 to: 3) asList                          // => #(1, 2, 3)
   /// (Set withAll: #(1, 2, 3)) asList sort     // => #(1, 2, 3)
   /// ```
-  asList -> List(E) => (self inject: #() into: [:acc :each | acc addFirst: each]) reversed
+  asList -> List(E) =>
+    (self inject: #() into: [:acc :each | acc addFirst: each]) reversed
 
   /// Convert to an `Array`.
   ///

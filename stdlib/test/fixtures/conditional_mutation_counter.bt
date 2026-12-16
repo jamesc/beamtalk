@@ -60,7 +60,8 @@ Actor subclass: ConditionalMutationCounter
   // selection alone proves the self-send ran (its Boolean return value
   // picks the branch) but does not, by itself, prove its mutation was
   // observed afterward.
-  recordThenBranch: flag => (self recordOnce: flag) ifTrue: [#recorded] ifFalse: [#gaveUp]
+  recordThenBranch: flag =>
+    (self recordOnce: flag) ifTrue: [#recorded] ifFalse: [#gaveUp]
 
   internal recordOnce: flag =>
     self.count := self.count + 1
@@ -72,7 +73,8 @@ Actor subclass: ConditionalMutationCounter
   // a `safe_dispatch` call for the selector atom and would crash with
   // does_not_understand since `respondsTo:` is never a real dispatch-table
   // entry.
-  respondsToAsReceiver: sel => (self respondsTo: sel) ifTrue: [#yes] ifFalse: [#no]
+  respondsToAsReceiver: sel =>
+    (self respondsTo: sel) ifTrue: [#yes] ifFalse: [#no]
 
   // BT-3392: self-send nested inside a binary-op operand within an ifTrue:
   // block body — `1 + (self bumpCount: true)` — not the block's own

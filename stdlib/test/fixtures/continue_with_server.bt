@@ -81,7 +81,8 @@ Server subclass: ContinueWithServer
 
   continueWithSelector: selector => self continueWith: selector
 
-  continueWithSelector: selector args: args => self continueWith: selector withArguments: args
+  continueWithSelector: selector args: args =>
+    self continueWith: selector withArguments: args
 
   // === Errors ===
   continueThenFail =>

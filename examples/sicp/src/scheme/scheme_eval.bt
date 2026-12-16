@@ -184,9 +184,8 @@ Value subclass: SchemeEval
   evalCond: clauses in: env =>
     clauses isEmpty ifTrue: [^nil]
     clause := clauses first
-    ((clause first class =:= SchemeSymbol) and: [clause first name =:= "else"]) ifTrue: [
-      ^self eval: clause last in: env
-    ]
+    ((clause first class =:= SchemeSymbol) and: [clause first name =:= "else"])
+      ifTrue: [^self eval: clause last in: env]
     condVal := self eval: clause first in: env
     (self isFalsy: condVal)
       ifTrue: [self evalCond: clauses rest in: env]

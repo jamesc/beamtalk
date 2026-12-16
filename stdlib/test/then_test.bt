@@ -28,7 +28,8 @@ TestCase subclass: ThenTest
     self assert: (3 then: [:x | x * x]) equals: 9
     self assert: ("abc" then: [:s | s size]) equals: 3
 
-  testNilReceiverIsPassedToTheBlock => self assert: (nil then: [:x | x isNil]) equals: true
+  testNilReceiverIsPassedToTheBlock =>
+    self assert: (nil then: [:x | x isNil]) equals: true
 
   testAfterPipeline =>
     // `/` answers a Float, the mean of 20, 40 and 60.

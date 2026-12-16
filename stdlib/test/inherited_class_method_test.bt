@@ -20,16 +20,20 @@
 
 TestCase subclass: InheritedClassMethodTest
 
-  testInheritedUnaryViaSelf => self assert: InheritedChild tagViaSelf equals: #parent
+  testInheritedUnaryViaSelf =>
+    self assert: InheritedChild tagViaSelf equals: #parent
 
-  testInheritedUnaryViaExplicitParent => self assert: InheritedChild tagViaParent equals: #parent
+  testInheritedUnaryViaExplicitParent =>
+    self assert: InheritedChild tagViaParent equals: #parent
 
-  testInheritedKeywordViaSelf => self assert: (InheritedChild doubleViaSelf: 7) equals: 14
+  testInheritedKeywordViaSelf =>
+    self assert: (InheritedChild doubleViaSelf: 7) equals: 14
 
   testInheritedKeywordViaExplicitParent =>
     self assert: (InheritedChild doubleViaParent: 7) equals: 14
 
-  testInheritedKeywordWithTwoPartsViaSelf => self assert: (InheritedChild addViaSelf: 4) equals: 7
+  testInheritedKeywordWithTwoPartsViaSelf =>
+    self assert: (InheritedChild addViaSelf: 4) equals: 7
 
   testChainedInheritedCallsInOneMethodBody =>
     // Two inherited self-sends in one class method body: the second must

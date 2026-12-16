@@ -13,7 +13,8 @@ TestCase subclass: NodeTest
   // ===== Node current =====
   testCurrentIsNode => self assert: Node current class equals: Node
 
-  testCurrentNameIsThisVmNode => self assert: Node current name equals: (Erlang erlang) node
+  testCurrentNameIsThisVmNode =>
+    self assert: Node current name equals: (Erlang erlang) node
 
   testCurrentIsCurrent => self assert: Node current isCurrent
 
@@ -26,7 +27,8 @@ TestCase subclass: NodeTest
     self assert: result unwrap class equals: Node
     self assert: result unwrap name equals: #'worker@localhost'
 
-  testNamedAcceptsDottedHost => self assert: (Node named: #'app_1-a@host.example.com') isOk
+  testNamedAcceptsDottedHost =>
+    self assert: (Node named: #'app_1-a@host.example.com') isOk
 
   testNamedWithoutHostIsError =>
     result := Node named: #nohost
@@ -72,7 +74,8 @@ TestCase subclass: NodeTest
     self assert: result unwrap =:= Node current
 
   // ===== Node connected =====
-  testConnectedExcludesCurrent => self deny: (Node connected includes: Node current)
+  testConnectedExcludesCurrent =>
+    self deny: (Node connected includes: Node current)
 
   // ===== printString =====
   testPrintString =>
@@ -190,7 +193,8 @@ TestCase subclass: NodeTest
     self assert: counters size <= all size
     c stop
 
-  testActorAtInvalidPidIsNil => self assert: (Node current actorAt: "invalid") unwrap isNil
+  testActorAtInvalidPidIsNil =>
+    self assert: (Node current actorAt: "invalid") unwrap isNil
 
   testStoppedActorLeavesActors =>
     c := Counter spawn
@@ -204,7 +208,8 @@ TestCase subclass: NodeTest
 
   testCurrentSupervisorsIsOkList => self assert: Node current supervisors isOk
 
-  testCurrentShapeSkewIsZero => self assert: Node current shapeSkew unwrap equals: 0
+  testCurrentShapeSkewIsZero =>
+    self assert: Node current shapeSkew unwrap equals: 0
 
   testDownPeerAnswersErrorNotRaise =>
     ghost := (Node named: #'ghost@localhost') unwrap

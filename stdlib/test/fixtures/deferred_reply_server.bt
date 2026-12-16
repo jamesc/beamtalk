@@ -79,7 +79,8 @@ Server subclass: DeferredReplyServer
 
   continuationProbe => self probeDefer: #continuation
 
-  probeDefer: label => [self deferReply] on: Error do: [:e | self tableAt: label put: e kind]
+  probeDefer: label =>
+    [self deferReply] on: Error do: [:e | self tableAt: label put: e kind]
 
   // An actor's own perform: of deferReply is an in-process send.
   performDefer: key =>

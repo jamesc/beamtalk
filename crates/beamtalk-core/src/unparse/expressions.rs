@@ -23,13 +23,22 @@ use crate::source_analysis::{TokenKind, is_binary_selector, lex_with_eof, parse_
 /// trailing comment (end of line after the expression).
 #[must_use]
 pub(crate) fn unparse_expression_statement(stmt: &ExpressionStatement) -> Document<'static> {
+    unparse_expression_statement_with(stmt, unparse_expression(&stmt.expression))
+}
+
+/// [`unparse_expression_statement`] with the statement's expression already
+/// unparsed as `expression`.
+pub(crate) fn unparse_expression_statement_with(
+    stmt: &ExpressionStatement,
+    expression: Document<'static>,
+) -> Document<'static> {
     let mut docs: Vec<Document<'static>> = Vec::new();
 
     // Leading comments — each on its own line before the expression
     docs.extend(unparse_comment_attachment_leading(&stmt.comments));
 
     // The expression
-    docs.push(unparse_expression(&stmt.expression));
+    docs.push(expression);
 
     // Trailing comment — end of the same line
     if let Some(trail) = &stmt.comments.trailing {
@@ -388,6 +397,7 @@ fn before_comma(doc: Document<'static>) -> Document<'static> {
         }
         Document::Nest(indent, inner) => Document::Nest(indent, Box::new(before_comma(*inner))),
         Document::Group(inner) => Document::Group(Box::new(before_comma(*inner))),
+        Document::Fill(inner) => Document::Fill(Box::new(before_comma(*inner))),
         // A choice by fit prints one of two documents, each ending in the
         // token. Its probes only measure, and may be a few columns wide of
         // the printed text.
@@ -667,8 +677,118 @@ fn unparse_message_send(
     arguments: &[Expression],
     is_cast: bool,
 ) -> Document<'static> {
+    // The request to break every keyword (rule 9) is for this send, not for
+    // one inside its receiver: take it before the receiver is unparsed and put
+    // it back after.
+    let run_breaks = RUN_BREAKS_KEYWORDS.with(|f| f.replace(false));
     let recv_doc = unparse_operand(receiver, OperandSlot::receiver_of(selector));
-    unparse_message(recv_doc, selector, arguments, is_cast)
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(run_breaks));
+    let doc = unparse_message(recv_doc, selector, arguments, is_cast);
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(false));
+    doc
+}
+
+thread_local! {
+    /// Set by [`unparse_run_member`] for the one send it is about to unparse,
+    /// so that send offers both keyword layouts (BT-6375 rule 9).
+    static RUN_BREAKS_KEYWORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `expr` unparsed as a member of a run: a multi-keyword send answers a
+/// `Fits` choice between its two layouts, with no probes yet.
+fn unparse_run_member(expr: &Expression) -> Document<'static> {
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(true));
+    let doc = unparse_expression(expr);
+    RUN_BREAKS_KEYWORDS.with(|f| f.set(false));
+    doc
+}
+
+/// The `Fits` choice of a run member's document, if the member offers one.
+fn run_choice<'a>(doc: &'a mut Document<'static>) -> Option<&'a mut Document<'static>> {
+    match doc {
+        Document::Fits { .. } => Some(doc),
+        // The send's own choice comes after its receiver, so it is the last.
+        Document::Vec(parts) => parts
+            .iter_mut()
+            .rfind(|part| matches!(part, Document::Fits { .. })),
+        _ => None,
+    }
+}
+
+/// The expression of each statement, unparsed (BT-6375 rule 9): in a run of
+/// consecutive sends of one multi-keyword selector, when any of them does not
+/// fit on its line, all of them break one keyword per line, so the run reads
+/// alike. Whether they fit is decided while printing, at the column they
+/// stand in.
+pub(super) fn statement_expression_docs(stmts: &[ExpressionStatement]) -> Vec<Document<'static>> {
+    let selector_of = |stmt: &ExpressionStatement| match &stmt.expression {
+        Expression::MessageSend {
+            selector: MessageSelector::Keyword(parts),
+            is_cast: false,
+            ..
+        } if parts.len() > 1 && Pipeline::of(&stmt.expression).is_none() => {
+            Some(parts.iter().map(|p| p.keyword.as_str()).collect::<String>())
+        }
+        _ => None,
+    };
+    let mut docs: Vec<Document<'static>> = Vec::with_capacity(stmts.len());
+    let mut start = 0;
+    while start < stmts.len() {
+        let Some(name) = selector_of(&stmts[start]) else {
+            docs.push(unparse_expression(&stmts[start].expression));
+            start += 1;
+            continue;
+        };
+        let mut end = start + 1;
+        while end < stmts.len() && selector_of(&stmts[end]).as_deref() == Some(name.as_str()) {
+            end += 1;
+        }
+        let run = &stmts[start..end];
+        if run.len() == 1 {
+            docs.push(unparse_expression(&run[0].expression));
+        } else {
+            // Each member is unparsed once and offers both layouts, built from
+            // the same argument documents (BT-4531).
+            let mut members: Vec<Document<'static>> = run
+                .iter()
+                .map(|s| unparse_run_member(&s.expression))
+                .collect();
+            // A member already forced to one keyword per line (a comment, a
+            // multi-line argument) has no choice to offer: it breaks the run.
+            let forced = members.iter_mut().any(|doc| run_choice(doc).is_none());
+            if forced {
+                for doc in &mut members {
+                    if let Some(choice) = run_choice(doc) {
+                        let Document::Fits { no, .. } = std::mem::replace(choice, nil()) else {
+                            continue;
+                        };
+                        *choice = *no;
+                    }
+                }
+            } else {
+                // Every member is measured from the same column, so the
+                // widest flat form decides for all of them: one probe each,
+                // not a copy of every member's.
+                let widest = members
+                    .iter_mut()
+                    .filter_map(|doc| match run_choice(doc) {
+                        Some(Document::Fits { yes, .. }) => Some(render_flat(yes)),
+                        _ => None,
+                    })
+                    .max_by_key(|text| text.chars().count());
+                let probes: Vec<Document<'static>> =
+                    widest.into_iter().map(leaf::raw_text).collect();
+                for doc in &mut members {
+                    if let Some(Document::Fits { probes: slot, .. }) = run_choice(doc) {
+                        slot.clone_from(&probes);
+                    }
+                }
+            }
+            docs.extend(members);
+        }
+        start = end;
+    }
+    docs
 }
 
 /// Builds a send's document from its already-built receiver document: the
@@ -891,11 +1011,24 @@ fn hug_lone_block(
                 body.clone(),
                 "]"
             ]);
-            let broken = receiver_part(
+            // BT-6375 rule 7: a block of one statement hugs the keyword only
+            // when the two-line form, the keyword and block under the
+            // receiver, does not fit where it would stand. The block stays
+            // flat in that form.
+            let under = leaf::raw_text(render_flat(&docvec![
+                unparse_keyword_part(part),
+                " ",
+                open.clone(),
+                body.clone(),
+                "]"
+            ]));
+            let two_line = docvec![recv_doc.clone(), nest(2, docvec![line(), under.clone()])];
+            let hugged = receiver_part(
                 recv_doc,
                 open,
                 docvec![nest(2, docvec![line(), body]), line(), "]"],
             );
+            let broken = fits_after_break(2, under, two_line, hugged);
             Ok(group(if_broken(broken, leaf::raw_text(flat))))
         }
     }
@@ -928,6 +1061,7 @@ fn unparse_message_laid_out(
             }
         }
         MessageSelector::Keyword(parts) => {
+            let run_member = RUN_BREAKS_KEYWORDS.with(|f| f.replace(false));
             let recv_doc = if broken_keywords == BrokenKeywords::UnderReceiver {
                 match hug_lone_block(recv_doc, parts, arguments) {
                     Ok(hugged) => return docvec![hugged, cast_suffix],
@@ -973,41 +1107,84 @@ fn unparse_message_laid_out(
             ) {
                 return docvec![single, cast_suffix];
             }
-            let mut arg_docs = arg_docs.into_iter();
-
             if forced_break {
-                let mut kw_docs: Vec<Document<'static>> = Vec::new();
-                for (i, (part, gap)) in parts.iter().zip(&gaps).enumerate() {
-                    kw_docs.push(gap.as_ref().map_or_else(line, gap_break));
-                    let part_doc = unparse_keyword_part(part);
-                    if let Some(arg) = arg_docs.next() {
-                        kw_docs.push(docvec![part_doc, argument_separator(&arguments[i]), arg]);
-                    } else {
-                        kw_docs.push(part_doc);
-                    }
-                }
-                match broken_keywords {
-                    BrokenKeywords::UnderReceiver => docvec![recv_doc, nest(2, concat(kw_docs))],
-                    // Drop the first keyword's line break and align the rest
-                    // under it, past the `|> `.
-                    BrokenKeywords::AfterPipe => {
-                        let mut kw_docs = kw_docs.into_iter().skip(1);
-                        let first = kw_docs.next().unwrap_or_else(nil);
-                        docvec![
-                            recv_doc,
-                            " ",
-                            first,
-                            nest(3, concat(kw_docs.collect::<Vec<_>>()))
-                        ]
-                    }
+                forced_keyword_layout(recv_doc, parts, arguments, &gaps, broken_keywords, arg_docs)
+            } else if run_member && parts.len() > 1 {
+                // BT-6375 rule 9: a member of a run of sends of one selector
+                // offers both layouts, built from the same argument documents
+                // (so nothing is unparsed twice); the run fills in what must
+                // fit for the first (`statement_expression_docs`).
+                let together = keyword_send_group(
+                    recv_doc.clone(),
+                    parts,
+                    arguments,
+                    arg_docs.clone().into_iter(),
+                    broken_keywords,
+                );
+                Document::Fits {
+                    probes: Vec::new(),
+                    restart: None,
+                    cap: None,
+                    yes: Box::new(together),
+                    no: Box::new(forced_keyword_layout(
+                        recv_doc,
+                        parts,
+                        arguments,
+                        &gaps,
+                        broken_keywords,
+                        arg_docs,
+                    )),
                 }
             } else {
-                keyword_send_group(recv_doc, parts, arguments, arg_docs, broken_keywords)
+                keyword_send_group(
+                    recv_doc,
+                    parts,
+                    arguments,
+                    arg_docs.into_iter(),
+                    broken_keywords,
+                )
             }
         }
     };
 
     docvec![msg, cast_suffix]
+}
+
+/// A keyword send with every keyword on its own line.
+fn forced_keyword_layout(
+    recv_doc: Document<'static>,
+    parts: &[KeywordPart],
+    arguments: &[Expression],
+    gaps: &[Option<GapComments>],
+    broken_keywords: BrokenKeywords,
+    arg_docs: Vec<Document<'static>>,
+) -> Document<'static> {
+    let mut arg_docs = arg_docs.into_iter();
+    let mut kw_docs: Vec<Document<'static>> = Vec::new();
+    for (i, (part, gap)) in parts.iter().zip(gaps).enumerate() {
+        kw_docs.push(gap.as_ref().map_or_else(line, gap_break));
+        let part_doc = unparse_keyword_part(part);
+        if let Some(arg) = arg_docs.next() {
+            kw_docs.push(docvec![part_doc, argument_separator(&arguments[i]), arg]);
+        } else {
+            kw_docs.push(part_doc);
+        }
+    }
+    match broken_keywords {
+        BrokenKeywords::UnderReceiver => docvec![recv_doc, nest(2, concat(kw_docs))],
+        // Drop the first keyword's line break and align the rest under it,
+        // past the `|> `.
+        BrokenKeywords::AfterPipe => {
+            let mut kw_docs = kw_docs.into_iter().skip(1);
+            let first = kw_docs.next().unwrap_or_else(nil);
+            docvec![
+                recv_doc,
+                " ",
+                first,
+                nest(3, concat(kw_docs.collect::<Vec<_>>()))
+            ]
+        }
+    }
 }
 
 // --- Pipeline re-sugaring (ADR 0145) ---
@@ -1595,12 +1772,13 @@ fn unparse_block_broken_inner(
     close_gap: Option<&GapComments>,
 ) -> Document<'static> {
     let mut body_docs: Vec<Document<'static>> = Vec::new();
-    for (i, stmt) in body.iter().enumerate() {
+    let expressions = statement_expression_docs(body);
+    for (i, (stmt, expression)) in body.iter().zip(expressions).enumerate() {
         if i > 0 && stmt.preceding_blank_line {
             body_docs.push(line());
         }
         body_docs.push(line());
-        body_docs.push(unparse_expression_statement(stmt));
+        body_docs.push(unparse_expression_statement_with(stmt, expression));
     }
     if let Some(gap) = close_gap {
         for (i, comment) in gap.same_line.iter().enumerate() {
@@ -2246,7 +2424,35 @@ fn unparse_list_literal(
             &slots,
         );
     }
+    if tail.is_none() && elements.iter().all(is_one_token) {
+        return unparse_filled_collection("#(", ")", elem_docs);
+    }
     unparse_collection("#(", ")", elem_docs, tail.map(unparse_expression))
+}
+
+/// A collection whose elements are all one token (BT-6375 rule 5): when it
+/// does not fit, the opener and closer sit on lines of their own and the
+/// elements fill the lines between them, instead of one per line.
+fn unparse_filled_collection(
+    open: &'static str,
+    close: &'static str,
+    docs: Vec<Document<'static>>,
+) -> Document<'static> {
+    let last = docs.len().saturating_sub(1);
+    let mut body: Vec<Document<'static>> = vec![break_("", "")];
+    for (i, doc) in docs.into_iter().enumerate() {
+        let item = if i < last {
+            docvec![before_comma(doc), ","]
+        } else {
+            doc
+        };
+        body.push(if i == 0 {
+            item
+        } else {
+            fill(docvec![break_("", " "), item])
+        });
+    }
+    group(docvec![open, nest(2, concat(body)), break_("", ""), close])
 }
 
 // --- Array literal unparsing ---
@@ -2262,6 +2468,9 @@ fn unparse_array_literal(elements: &[Expression], span: Span) -> Document<'stati
     let elem_docs: Vec<Document<'static>> = elements.iter().map(unparse_expression).collect();
     if let Some(slots) = slots {
         return unparse_commented_literal("#[", "]", elem_docs, None, &slots);
+    }
+    if elements.iter().all(is_one_token) {
+        return unparse_filled_collection("#[", "]", elem_docs);
     }
     unparse_collection("#[", "]", elem_docs, None)
 }

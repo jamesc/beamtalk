@@ -35,10 +35,7 @@ Object subclass: RuntimeFunShadow
     (Erlang code is_loaded: #beamtalk_test_class_row) == false ifTrue: [
       libDir := Erlang filename dirname: (Erlang code lib_dir: #beamtalk_runtime)
       beamPath := Erlang filename join: #(
-        libDir,
-        "beamtalk_test_support",
-        "ebin",
-        "beamtalk_test_class_row.beam"
+        libDir, "beamtalk_test_support", "ebin", "beamtalk_test_class_row.beam"
       )
       read := Erlang file read_file: beamPath
       read isOk ifFalse: [self error: "beamtalk_test_support is not built: {beamPath}"]

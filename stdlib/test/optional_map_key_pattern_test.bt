@@ -19,7 +19,8 @@ TestCase subclass: OptionalMapKeyPatternTest
   testStringKeyPresentInArm =>
     self assert: (self priorityOf: #{"id" => 1, "priority" => 3}) equals: {1, 3}
 
-  testStringKeyAbsentInArmBindsNil => self assert: (self priorityOf: #{"id" => 1}) equals: {1, nil}
+  testStringKeyAbsentInArmBindsNil =>
+    self assert: (self priorityOf: #{"id" => 1}) equals: {1, nil}
 
   testStringKeyWrongTypeInArmFallsThrough =>
     self assert: (self priorityOf: #{"id" => 1, "priority" => "high"}) equals: #nomatch
@@ -37,9 +38,11 @@ TestCase subclass: OptionalMapKeyPatternTest
       _ -> #nomatch
     ]
 
-  testStringKeyAbsentWithDefaultInArm => self assert: (self retriesOf: #{}) equals: 3
+  testStringKeyAbsentWithDefaultInArm =>
+    self assert: (self retriesOf: #{}) equals: 3
 
-  testStringKeyPresentWithDefaultInArm => self assert: (self retriesOf: #{"retries" => 7}) equals: 7
+  testStringKeyPresentWithDefaultInArm =>
+    self assert: (self retriesOf: #{"retries" => 7}) equals: 7
 
   testStringKeyWrongTypeWithDefaultFallsThrough =>
     self assert: (self retriesOf: #{"retries" => "7"}) equals: #nomatch
@@ -66,18 +69,21 @@ TestCase subclass: OptionalMapKeyPatternTest
       _ -> #nomatch
     ]
 
-  testSymbolKeyAbsentNoTypeBindsNil => self assert: (self untypedOf: #{}) equals: nil
+  testSymbolKeyAbsentNoTypeBindsNil =>
+    self assert: (self untypedOf: #{}) equals: nil
 
   testSymbolKeyPresentNilWithoutTypeTestBindsNil =>
     self assert: (self untypedOf: #{#tag => nil}) equals: nil
 
-  testSymbolKeyAnyValueWithoutTypeTest => self assert: (self untypedOf: #{#tag => "x"}) equals: "x"
+  testSymbolKeyAnyValueWithoutTypeTest =>
+    self assert: (self untypedOf: #{#tag => "x"}) equals: "x"
 
   // --- the scrutinee must be a Dictionary ---
   testAllOptionalArmDoesNotMatchTaggedValue =>
     self assert: (self untypedOf: (Result ok: 1)) equals: #nomatch
 
-  testAllOptionalArmDoesNotMatchNonMap => self assert: (self untypedOf: 42) equals: #nomatch
+  testAllOptionalArmDoesNotMatchNonMap =>
+    self assert: (self untypedOf: 42) equals: #nomatch
 
   // --- guards and wildcard type tests ---
   guardedOf: d :: Dictionary -> Symbol =>

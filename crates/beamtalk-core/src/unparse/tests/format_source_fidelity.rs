@@ -189,6 +189,11 @@ fn bare_binary_symbol_before_a_comma_is_quoted() {
         fmt("x := #(#a -> #+ , #b -> #-)\n").as_deref(),
         Some("x := #(#a -> #'+', #b -> #-)\n")
     );
+    // The last operand of a `++` chain is a fill part of its own.
+    assert_eq!(
+        fmt("x := {y ++ #+ , 1}\n").as_deref(),
+        Some("x := {y ++ #'+', 1}\n")
+    );
     assert_eq!(
         fmt("x := {y foo: #+ , 1}\n").as_deref(),
         Some("x := {y foo: #'+', 1}\n")

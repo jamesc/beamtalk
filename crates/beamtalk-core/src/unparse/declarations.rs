@@ -4,17 +4,17 @@
 //! Declaration unparsing: classes, methods, protocols, type aliases, native declarations and `@expect` categories.
 //! Split from `mod.rs`; see the module docs there.
 
-use super::layout::render;
+use super::layout::{joined_body_limit, render, render_flat};
 use super::{
     ClassDefinition, Document, ExpectCategory, Identifier, KeywordPart, Literal,
     LiteralCommentScope, MethodDefinition, Module, NativeDeclaration, PipelineScope,
     ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind, StandaloneMethodDefinition,
-    StateDeclaration, TypeAliasDefinition, break_, concat, docvec, group, join_docs,
-    leading_ends_with_orphaned_doc_comment, leaf, line, nest, nil, unparse_comment,
-    unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
-    unparse_expression_statement, unparse_literal, unparse_literal_at,
-    unparse_method_signature_doc_with, unparse_selector_and_params_with, unparse_type_annotation,
-    unparse_type_annotation_wrapping, value_with_separator,
+    StateDeclaration, TypeAliasDefinition, TypeAnnotation, break_, concat, docvec, fill,
+    fits_within, group, if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf, line,
+    nest, nil, statement_expression_docs, unparse_comment, unparse_comment_attachment_leading,
+    unparse_doc_comment, unparse_expression, unparse_expression_statement, unparse_literal,
+    unparse_literal_at, unparse_method_signature_doc_with, unparse_selector_and_params_with,
+    unparse_type_annotation, unparse_type_annotation_wrapping, value_with_separator,
 };
 
 /// One of the four top-level declaration kinds that can appear in a
@@ -413,8 +413,8 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
         internal_prefix,
         "type ",
         leaf::ident(&type_alias.name.name),
-        " = ",
-        unparse_type_annotation_wrapping(&type_alias.annotation),
+        " =",
+        unparse_alias_target(&type_alias.annotation),
     ];
 
     // Trailing end-of-line comment on the declaration line, e.g.
@@ -428,6 +428,35 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
     docs.push(header);
 
     concat(docs)
+}
+
+/// What follows `type Name =` (BT-6375 rule 5): ` target` for most
+/// annotations. A union that fits stays on the line; one that does not puts
+/// `type Name =` alone on its line and the members under it, each led by
+/// `| `. Members that are all one name or symbol fill the lines, the others
+/// get one line each.
+fn unparse_alias_target(annotation: &TypeAnnotation) -> Document<'static> {
+    let TypeAnnotation::Union { types, .. } = annotation else {
+        return docvec![" ", unparse_type_annotation_wrapping(annotation)];
+    };
+    let atomic = types.iter().all(|t| {
+        matches!(
+            t,
+            TypeAnnotation::Simple(_) | TypeAnnotation::Singleton { .. }
+        )
+    });
+    let mut members: Vec<Document<'static>> = Vec::new();
+    for (i, member) in types.iter().enumerate() {
+        let member_doc = unparse_type_annotation_wrapping(member);
+        if i == 0 {
+            members.push(docvec![if_broken(Document::Str("| "), nil()), member_doc]);
+        } else if atomic {
+            members.push(fill(docvec![break_("", " "), "| ", member_doc]));
+        } else {
+            members.push(docvec![break_("", " "), "| ", member_doc]);
+        }
+    }
+    group(nest(2, docvec![break_("", " "), concat(members)]))
 }
 
 /// Builds a [`Document`] for a [`ProtocolDefinition`] (ADR 0068 Phase 2a).
@@ -783,10 +812,34 @@ pub(super) fn unparse_method_definition_inner(
             let body_str = render(&body);
             if body_str.contains('\n') {
                 header_and_body.push(nest(2, docvec![line(), body, trail_doc]));
-            } else {
+            } else if is_atomic_body(&single.expression) {
                 // The break belongs to the method's own group, so the header
                 // is measured on its own (see above).
                 header_and_body.push(nest(2, docvec![break_("", " "), body, trail_doc]));
+            } else {
+                // BT-6375 rule 8: `header => body` shares a line only when the
+                // whole joined line fits within four fifths of the line
+                // length (80 columns at the default), measured from where the
+                // method starts. A header that wraps puts its body below.
+                let signature = group(unparse_method_signature(method));
+                let prefix = header_and_body.remove(0);
+                header_and_body.clear();
+                let joined = render_flat(&docvec![
+                    prefix.clone(),
+                    signature.clone(),
+                    " ",
+                    body.clone()
+                ]);
+                header_and_body.push(fits_within(
+                    isize::try_from(joined_body_limit()).unwrap_or(isize::MAX),
+                    leaf::raw_text(joined),
+                    docvec![
+                        prefix.clone(),
+                        signature.clone(),
+                        nest(2, docvec![" ", body.clone(), trail_doc.clone()])
+                    ],
+                    docvec![prefix, signature, nest(2, docvec![line(), body, trail_doc])],
+                ));
             }
         }
         stmts => {
@@ -796,7 +849,8 @@ pub(super) fn unparse_method_definition_inner(
                 header_and_body.push(unparse_comment(trail));
             }
             let mut body_docs: Vec<Document<'static>> = Vec::new();
-            for stmt in stmts {
+            let expressions = statement_expression_docs(stmts);
+            for (stmt, expression) in stmts.iter().zip(expressions) {
                 // Emit an extra blank line before statements that had one in source
                 if stmt.preceding_blank_line {
                     // Use a raw newline for blank lines to avoid trailing whitespace
@@ -805,7 +859,7 @@ pub(super) fn unparse_method_definition_inner(
                 }
                 body_docs.push(line());
                 body_docs.extend(unparse_comment_attachment_leading(&stmt.comments));
-                body_docs.push(unparse_expression(&stmt.expression));
+                body_docs.push(expression);
                 if let Some(trail) = &stmt.comments.trailing {
                     body_docs.push(Document::Str("  "));
                     body_docs.push(unparse_comment(trail));
@@ -819,6 +873,22 @@ pub(super) fn unparse_method_definition_inner(
     docs.push(group(header_and_body));
 
     concat(docs)
+}
+
+/// A body that never reads badly beside its header: `@primitive`, a name, a
+/// literal, or a unary send to `self` (`self delegate`) (BT-6375 rule 8).
+fn is_atomic_body(expr: &crate::ast::Expression) -> bool {
+    use crate::ast::{Expression, MessageSelector};
+    match expr {
+        Expression::Primitive { .. } | Expression::Identifier(..) | Expression::Literal(..) => true,
+        Expression::MessageSend {
+            receiver,
+            selector: MessageSelector::Unary(_),
+            is_cast: false,
+            ..
+        } => receiver.is_self(),
+        _ => false,
+    }
 }
 
 /// Indent of a wrapped method header's or protocol signature's later keyword

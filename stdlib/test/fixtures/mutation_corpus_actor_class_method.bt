@@ -96,11 +96,13 @@ Actor subclass: MutationCorpusActorClassMethod
 
   class opaqueSelect: block => #(1, 2, 3) select: block
 
-  class opaqueInject: initial into: block => #(1, 2, 3) inject: initial into: block
+  class opaqueInject: initial into: block =>
+    #(1, 2, 3) inject: initial into: block
 
   class opaqueDetect: block => #(1, 2, 3) detect: block
 
-  class opaqueDetect: block ifNone: noneBlock => #(1, 2, 3) detect: block ifNone: noneBlock
+  class opaqueDetect: block ifNone: noneBlock =>
+    #(1, 2, 3) detect: block ifNone: noneBlock
 
   class opaqueCount: block => #(1, 2, 3) count: block
 

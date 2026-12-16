@@ -17,7 +17,8 @@ TestCase subclass: CountedLoopNilLimitTest
     count timesRepeat: [s := s + 1]
     s
 
-  testWritingToDoNilLimitRaises => self should: [self writingToDo: nil] raise: #type_error
+  testWritingToDoNilLimitRaises =>
+    self should: [self writingToDo: nil] raise: #type_error
 
   testWritingToDoNilLimitMessage =>
     msg := [self writingToDo: nil] on: Exception do: [:e | e message]
@@ -30,7 +31,8 @@ TestCase subclass: CountedLoopNilLimitTest
 
   testWritingToDoStillRuns => self assert: (self writingToDo: 4) equals: 10
 
-  testWritingTimesRepeatStillRuns => self assert: (self writingTimesRepeat: 3) equals: 3
+  testWritingTimesRepeatStillRuns =>
+    self assert: (self writingTimesRepeat: 3) equals: 3
 
   // BT-5167: the inlined (writing) and stdlib (pure) `to:by:do:` raise the same
   // error shape: class, selector and message.
@@ -52,7 +54,8 @@ TestCase subclass: CountedLoopNilLimitTest
   // of looping forever, with the same error shape as the writing path.
   pureToDo: limit => 1 to: limit do: [:i | i]
 
-  testPureToDoNilLimitRaises => self should: [self pureToDo: nil] raise: #type_error
+  testPureToDoNilLimitRaises =>
+    self should: [self pureToDo: nil] raise: #type_error
 
   testPureToDoNilLimitMatchesWritingPath =>
     pure := [self pureToDo: nil] on: Exception do: [:e | e]
@@ -69,8 +72,10 @@ TestCase subclass: CountedLoopNilLimitTest
     1 to: 3 by: 0.5 do: [:i | seen := seen add: i]
     seen
 
-  testFloatStepInlinedCollectsAllValues => self assert: self collectedFloatSteps size equals: 5
+  testFloatStepInlinedCollectsAllValues =>
+    self assert: self collectedFloatSteps size equals: 5
 
   testFloatStepPureCompletes => self assert: self pureFloatStep equals: nil
 
-  testFloatStepNegativePure => self assert: (3 to: 1 by: -0.5 do: [:i | i]) equals: nil
+  testFloatStepNegativePure =>
+    self assert: (3 to: 1 by: -0.5 do: [:i | i]) equals: nil

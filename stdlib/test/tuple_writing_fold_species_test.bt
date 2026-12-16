@@ -31,10 +31,14 @@ TestCase subclass: TupleWritingFoldSpeciesTest
     ]
     r
 
-  testWritingCollectAnswersTuple => self assert: (self writingCollect: {1, 2, 3}) equals: {2, 4, 6}
+  testWritingCollectAnswersTuple =>
+    self assert: (self writingCollect: {1, 2, 3}) equals: {2, 4, 6}
 
-  testWritingSelectAnswersTuple => self assert: (self writingSelect: {1, 2, 3}) equals: {2, 3}
+  testWritingSelectAnswersTuple =>
+    self assert: (self writingSelect: {1, 2, 3}) equals: {2, 3}
 
-  testWritingRejectAnswersTuple => self assert: (self writingReject: {1, 2, 3}) equals: {1}
+  testWritingRejectAnswersTuple =>
+    self assert: (self writingReject: {1, 2, 3}) equals: {1}
 
-  testPureCollectAnswersTuple => self assert: ({1, 2, 3} collect: [:x | x * 2]) equals: {2, 4, 6}
+  testPureCollectAnswersTuple =>
+    self assert: ({1, 2, 3} collect: [:x | x * 2]) equals: {2, 4, 6}

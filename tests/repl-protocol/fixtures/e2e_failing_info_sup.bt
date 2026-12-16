@@ -8,4 +8,5 @@ Supervisor subclass: E2EFailingInfoSup
 
   strategy -> #oneForOne | #oneForAll | #restForOne => #oneForOne
 
-  childSpecs -> List => #(E2EFailingInfoServer supervisionSpec withRestart: #permanent)
+  childSpecs -> List =>
+    #(E2EFailingInfoServer supervisionSpec withRestart: #permanent)

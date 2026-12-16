@@ -21,7 +21,8 @@ TestCase subclass: ReactiveSubprocessTest
 
   sleepExe => self.isUnix ifTrue: ["/bin/sleep"] ifFalse: ["cmd"]
 
-  sleepArgs => self.isUnix ifTrue: [#("10")] ifFalse: [#("/c", "ping -n 60 127.0.0.1 >nul")]
+  sleepArgs =>
+    self.isUnix ifTrue: [#("10")] ifFalse: [#("/c", "ping -n 60 127.0.0.1 >nul")]
 
   trueExe => self.isUnix ifTrue: ["/usr/bin/env"] ifFalse: ["cmd"]
 
@@ -35,16 +36,20 @@ TestCase subclass: ReactiveSubprocessTest
   stderrMultilineScript =>
     self.isUnix ifTrue: ["printf 'x\ny\nz\n' >&2"] ifFalse: ["(echo x& echo y& echo z)>&2"]
 
-  partialLineScript => self.isUnix ifTrue: ["printf hello"] ifFalse: ["<nul set /p =hello"]
+  partialLineScript =>
+    self.isUnix ifTrue: ["printf hello"] ifFalse: ["<nul set /p =hello"]
 
-  partialStderrScript => self.isUnix ifTrue: ["printf hello >&2"] ifFalse: ["<nul set /p =hello>&2"]
+  partialStderrScript =>
+    self.isUnix ifTrue: ["printf hello >&2"] ifFalse: ["<nul set /p =hello>&2"]
 
   stdoutStderrScript =>
     self.isUnix ifTrue: ["echo out; echo err >&2"] ifFalse: ["echo out& echo err>&2"]
 
-  envScript => self.isUnix ifTrue: ["echo $BT_TEST_SEED; pwd"] ifFalse: ["echo %BT_TEST_SEED%& cd"]
+  envScript =>
+    self.isUnix ifTrue: ["echo $BT_TEST_SEED; pwd"] ifFalse: ["echo %BT_TEST_SEED%& cd"]
 
-  envDir => self.isUnix ifTrue: [File tempDirectory] ifFalse: [System getEnv: "TEMP"]
+  envDir =>
+    self.isUnix ifTrue: [File tempDirectory] ifFalse: [System getEnv: "TEMP"]
 
   // cat executable: echoes stdin to stdout.
   // On Unix uses /bin/cat; on Windows uses beamtalk-exec --cat (built-in

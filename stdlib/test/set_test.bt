@@ -78,7 +78,8 @@ TestCase subclass: SetTest
     self assert: (small isSubsetOf: big)
     self deny: (big isSubsetOf: small)
 
-  testAslist => self assert: ((Set new) fromList: #(3, 1, 2)) asList equals: #(1, 2, 3)
+  testAslist =>
+    self assert: ((Set new) fromList: #(3, 1, 2)) asList equals: #(1, 2, 3)
 
   testIteration =>
     self assert: (((Set new) fromList: #(1, 2, 3)) do: [:x | nil]) equals: nil

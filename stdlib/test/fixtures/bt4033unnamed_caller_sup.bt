@@ -7,4 +7,5 @@
 
 Supervisor subclass: Bt4033UnnamedCallerSup
 
-  childSpecs => #((Bt3992ParentCaller supervisionSpec withArgs: #{#parent => self}))
+  childSpecs =>
+    #((Bt3992ParentCaller supervisionSpec withArgs: #{#parent => self}))

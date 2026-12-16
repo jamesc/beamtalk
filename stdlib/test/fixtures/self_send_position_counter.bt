@@ -111,13 +111,15 @@ Actor subclass: SelfSendPositionCounter
 
   rejectBlockSelfSend => self.items reject: [:x | (self bumpCount) > 0]
 
-  anySatisfyBlockSelfSend => self.items anySatisfy: [:x | (self bumpCount) > 100]
+  anySatisfyBlockSelfSend =>
+    self.items anySatisfy: [:x | (self bumpCount) > 100]
 
   // list-op RECEIVER (the list itself comes from a self-send)
   listOpReceiverSelfSend => (self bumpItems) size
 
   // inject:into: initial value
-  injectIntoInitialValueSelfSend => self.items inject: (self bumpCount) into: [:a :b | a + b]
+  injectIntoInitialValueSelfSend =>
+    self.items inject: (self bumpCount) into: [:a :b | a + b]
 
   // do:separatedBy:
   doSeparatedBySelfSend =>
@@ -226,7 +228,8 @@ Actor subclass: SelfSendPositionCounter
     flag ifTrue: [self record: (flag ifTrue: [self bumpCount] ifFalse: [0])] ifFalse: [0]
 
   // Runtime crash: invalid argument — ADR 0118 phase 4.
-  detectIfNoneSelfSend => self.items detect: [:x | x > 100] ifNone: [self bumpCount]
+  detectIfNoneSelfSend =>
+    self.items detect: [:x | x > 100] ifNone: [self bumpCount]
 
   // Silent drop, no warning — cascade on self (ADR 0118 phase 2).
   cascadeOnSelfSelfSend =>
@@ -239,7 +242,8 @@ Actor subclass: SelfSendPositionCounter
 
   // Silent drop, no warning — ifNil:ifNotNil: block argument (ADR 0118
   // phase 2).
-  ifNilIfNotNilBlockArgSelfSend: v => v ifNil: [0] ifNotNil: [:x | x + self bumpCount]
+  ifNilIfNotNilBlockArgSelfSend: v =>
+    v ifNil: [0] ifNotNil: [:x | x + self bumpCount]
 
   // BT-3420: self-send in the ifNil: (nil) block specifically, rather than
   // the ifNotNil: block above.

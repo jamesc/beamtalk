@@ -78,7 +78,8 @@ Object subclass: Actor
   /// worker := pair at: 1
   /// ref := pair at: 2
   /// ```
-  class sealed spawnMonitored -> Tuple => (Erlang beamtalk_actor_ffi) doSpawnMonitored: self
+  class sealed spawnMonitored -> Tuple =>
+    (Erlang beamtalk_actor_ffi) doSpawnMonitored: self
 
   /// Spawn a new actor process with initialization arguments, already
   /// monitored by the caller (BT-4104).
@@ -337,7 +338,8 @@ Object subclass: Actor
   /// ```beamtalk
   /// Actor allRegistered  // => #(Actor(TranscriptStream, registered, Transcript))
   /// ```
-  class sealed allRegistered -> List(Actor) => (Erlang beamtalk_actor_ffi) allRegistered: self
+  class sealed allRegistered -> List(Actor) =>
+    (Erlang beamtalk_actor_ffi) allRegistered: self
 
   // === Remote spawn and lookup (ADR 0126 §3, Phase 2) ===
   //
@@ -615,7 +617,8 @@ Object subclass: Actor
   /// Internal FFI seam (ADR 0101 Part 4): release this actor's registered
   /// name. Keeps `unregister` pure Beamtalk. Returns bare `ok`, which the
   /// FFI boundary auto-converts to `Result ok: nil` (ADR 0076/0121).
-  internal unregisterName -> Result(Nil, Exception) => (Erlang beamtalk_actor_ffi) unregister: self
+  internal unregisterName -> Result(Nil, Exception) =>
+    (Erlang beamtalk_actor_ffi) unregister: self
 
   /// Return the Symbol this actor is registered under, or `nil` if unnamed.
   ///
@@ -624,7 +627,8 @@ Object subclass: Actor
   /// ```beamtalk
   /// counter registeredName   // => #counter (or nil)
   /// ```
-  sealed registeredName -> Symbol | Nil => (Erlang beamtalk_actor_ffi) registeredName: self
+  sealed registeredName -> Symbol | Nil =>
+    (Erlang beamtalk_actor_ffi) registeredName: self
 
   /// Whether this actor currently has a registered name.
   ///
@@ -633,7 +637,8 @@ Object subclass: Actor
   /// ```beamtalk
   /// counter isRegistered   // => true or false
   /// ```
-  sealed isRegistered -> Boolean => (Erlang beamtalk_actor_ffi) isRegistered: self
+  sealed isRegistered -> Boolean =>
+    (Erlang beamtalk_actor_ffi) isRegistered: self
 
   // === Timeout proxy ===
 
@@ -987,7 +992,8 @@ Object subclass: Actor
   /// ```beamtalk
   /// self processLabel: {#catalina_connection, peer}   // => nil
   /// ```
-  sealed processLabel: term :: Object -> Nil => (Erlang beamtalk_process_ops) setLabel: term
+  sealed processLabel: term :: Object -> Nil =>
+    (Erlang beamtalk_process_ops) setLabel: term
 
   /// The label set by `processLabel:`, or `nil` if none was set
   /// (`proc_lib:get_label/1`). Erlang reports "no label" as the atom
@@ -1000,7 +1006,8 @@ Object subclass: Actor
   /// self processLabel: #worker
   /// self processLabel                    // => #worker
   /// ```
-  sealed processLabel -> Object => (Erlang beamtalk_process_ops) labelOf: self pid
+  sealed processLabel -> Object =>
+    (Erlang beamtalk_process_ops) labelOf: self pid
 
   /// Forcefully kill this actor (exit(Pid, kill)).
   ///

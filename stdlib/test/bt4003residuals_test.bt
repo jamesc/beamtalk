@@ -81,8 +81,12 @@ TestCase subclass: Bt4003ResidualsTest
     self assert: (Bt4003ResidualsActor spawn ensureWriteLast: ClosureCellRecorder spawn) equals: 9
 
   testEnsureRaiseBeforeWrite =>
-    self assert: (self vEnsureRaiseBeforeWrite: ClosureCellRecorder spawn) equals: 0
-    self assert: (Bt4003ResidualsClass ensureRaiseBeforeWrite: ClosureCellRecorder spawn) equals: 0
+    self
+      assert: (self vEnsureRaiseBeforeWrite: ClosureCellRecorder spawn)
+      equals: 0
+    self
+      assert: (Bt4003ResidualsClass ensureRaiseBeforeWrite: ClosureCellRecorder spawn)
+      equals: 0
     self
       assert: (Bt4003ResidualsActor spawn ensureRaiseBeforeWrite: ClosureCellRecorder spawn)
       equals: 0

@@ -24,7 +24,8 @@ TestCase subclass: ParallelTest
     )
     self assert: (results collect: [:r | r value]) equals: #(1, 2, 3)
 
-  testAllWithEmptyListReturnsEmptyList => self assert: (Parallel all: #()) equals: #()
+  testAllWithEmptyListReturnsEmptyList =>
+    self assert: (Parallel all: #()) equals: #()
 
   testAllPartialFailureOthersStillComplete =>
     // A crashed block yields `Result error:` for its own slot; the other
@@ -122,7 +123,8 @@ TestCase subclass: ParallelTest
     self assert: result isError
     self assert: result error size equals: 2
 
-  testAnyWithEmptyListRaises => self should: [Parallel any: #()] raise: #type_error
+  testAnyWithEmptyListRaises =>
+    self should: [Parallel any: #()] raise: #type_error
 
   testParallelCollectPreservesOrder =>
     self assert: (#(1, 2, 3) parallelCollect: [:x | x * 2]) equals: #(2, 4, 6)

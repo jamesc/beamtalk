@@ -37,7 +37,7 @@ fn protocol_provided_method_keyword_selector_body_joins_the_header_when_it_fits_
         "Protocol define: Comparable\n",
         "  < other :: Self -> Boolean\n",
         "\n",
-        "  between: min :: Self and: max :: Self -> Boolean => (self >= min) and: [self <= max]\n",
+        "  between: a :: Self and: b :: Self -> Boolean => (self >= a) and: [self <= b]\n",
     );
     assert_identity(source);
 }

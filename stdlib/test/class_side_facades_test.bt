@@ -13,7 +13,8 @@
 TestCase subclass: ClassSideFacadesTest
 
   // --- Beamtalk ---
-  testBeamtalkClassNamed => self assert: (Beamtalk classNamed: #Integer) equals: Integer
+  testBeamtalkClassNamed =>
+    self assert: (Beamtalk classNamed: #Integer) equals: Integer
 
   testBeamtalkClassNamedUnknownIsNil =>
     self assert: (Beamtalk classNamed: #NoSuchThingAnywhere) isNil
@@ -27,7 +28,8 @@ TestCase subclass: ClassSideFacadesTest
     b := Beamtalk
     self assert: (b classNamed: #Integer) equals: Integer
 
-  testPerformVersion => self assert: (Beamtalk perform: #version) equals: Beamtalk version
+  testPerformVersion =>
+    self assert: (Beamtalk perform: #version) equals: Beamtalk version
 
   testClassNamedBeamtalkVersion =>
     @expect type
@@ -50,7 +52,8 @@ TestCase subclass: ClassSideFacadesTest
     self assert: Workspace isAvailable equals: false
 
   // --- Transcript: writes work, the buffer needs a workspace ---
-  testTranscriptShowCrSucceeds => self assert: (Transcript showCr: "class-side facades") equals: nil
+  testTranscriptShowCrSucceeds =>
+    self assert: (Transcript showCr: "class-side facades") equals: nil
 
   testTranscriptRecentRaisesNoWorkspace =>
     Workspace isAvailable ifTrue: [^self skip: "a workspace is running"]

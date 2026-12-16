@@ -26,9 +26,8 @@ TestCase subclass: GuardedStaticCallTest
   testRuntimeFunPatchReachesStaticCallers =>
     self assert: GscPatched patchMe equals: #compiled
     RuntimeFunShadow install: #GscPatched selector: #patchMe fun: [:classSelf | #fromRuntimeFun]
-    [self assert: GscPatched patchMe equals: #fromRuntimeFun] ensure: [
-      GscPatched class removeSelector: #patchMe
-    ]
+    [self assert: GscPatched patchMe equals: #fromRuntimeFun]
+      ensure: [GscPatched class removeSelector: #patchMe]
     self assert: GscPatched patchMe equals: #compiled
 
   // The guarded direct call stays a tail call: a million-deep recursion

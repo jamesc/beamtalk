@@ -85,9 +85,11 @@ TestCase subclass: SchemeTest
     self assert: (ev eval: (reader read: "x") in: env) equals: 10
 
   // --- Lambda and application ---
-  testLambdaApply => self assert: (self eval: "((lambda (x) (* x x)) 5)") equals: 25
+  testLambdaApply =>
+    self assert: (self eval: "((lambda (x) (* x x)) 5)") equals: 25
 
-  testLambdaMultiParam => self assert: (self eval: "((lambda (x y) (+ x y)) 3 4)") equals: 7
+  testLambdaMultiParam =>
+    self assert: (self eval: "((lambda (x y) (+ x y)) 3 4)") equals: 7
 
   // --- If ---
   testIfTrue => self assert: (self eval: "(if #t 1 2)") equals: 1
@@ -97,7 +99,8 @@ TestCase subclass: SchemeTest
   testIfNoElse => self assert: (self eval: "(if #f 1)") isNil
 
   // --- Cond ---
-  testCond => self assert: (self eval: "(cond (#f 1) (#t 2) (else 3))") equals: 2
+  testCond =>
+    self assert: (self eval: "(cond (#f 1) (#t 2) (else 3))") equals: 2
 
   testCondElse => self assert: (self eval: "(cond (#f 1) (else 99))") equals: 99
 
@@ -116,7 +119,8 @@ TestCase subclass: SchemeTest
   // --- Printer ---
   testEvalString => self assert: (self eval: """hello""") equals: "hello"
 
-  testPrintString => self assert: (self evalStr: """hello""") equals: """hello"""
+  testPrintString =>
+    self assert: (self evalStr: """hello""") equals: """hello"""
 
   testPrintInt => self assert: (self evalStr: "42") equals: "42"
 

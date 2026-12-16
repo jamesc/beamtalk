@@ -358,9 +358,8 @@ Value subclass: Adr0131LoopMatrixValue
     t := 0
     s := 0
     r := 0
-    #(1, 2) do: [:k |
-      1 to: 2 do: [:m | 2 timesRepeat: [r := #[t, #(1, 2) do: [:x | t := t + x], t]]]
-    ]
+    #(1, 2)
+      do: [:k | 1 to: 2 do: [:m | 2 timesRepeat: [r := #[t, #(1, 2) do: [:x | t := t + x], t]]]]
     #[t, r, s]
 
   do_whileDo_bare_plain =>

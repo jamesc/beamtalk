@@ -37,13 +37,11 @@ TestCase subclass: CrossFileInheritedTest
   testCrossFileErrorNamesOwningParentClass =>
     @expect all
     hint := [CrossFileChildOfForgetful spawn] on: Exception do: [:e | e hint]
-    (hint includesSubstring: "CrossFileParentForgets") ifFalse: [
-      self fail: "expected hint to include 'CrossFileParentForgets', got hint: {hint}"
-    ]
+    (hint includesSubstring: "CrossFileParentForgets")
+      ifFalse: [self fail: "expected hint to include 'CrossFileParentForgets', got hint: {hint}"]
 
   testCrossFileErrorMentionsFieldName =>
     @expect all
     hint := [CrossFileChildOfForgetful spawn] on: Exception do: [:e | e hint]
-    (hint includesSubstring: "required") ifFalse: [
-      self fail: "expected hint to include 'required', got hint: {hint}"
-    ]
+    (hint includesSubstring: "required")
+      ifFalse: [self fail: "expected hint to include 'required', got hint: {hint}"]
