@@ -693,7 +693,7 @@ noproc/timeout guard already in `handle_help/1`, and in particular keeps batch
 callers such as `SystemNavigation classesInPackage:` — which resolves *every*
 class in a package via `Beamtalk classNamed:` — from crashing the whole query on a
 single transiently-unavailable class (nil results are filtered out by the
-caller, consistent with the "stale entries dropped silently" miss policy).
+caller, stale entries are dropped silently).
 
 Caveat: this is reachable from inside an ADR 0109 foreign-process block
 (directly, or via the unrestricted `Erlang <module>` FFI gateway), so it

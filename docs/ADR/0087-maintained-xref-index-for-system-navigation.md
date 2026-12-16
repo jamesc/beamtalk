@@ -287,25 +287,27 @@ independently) and matches what an IDE user would expect — there is no
 cross-class transaction. Callers that want a global snapshot must
 take it externally (none do today).
 
-#### Authoritativeness + miss policy
+#### Authoritativeness
 
-Because the per-query re-parse is removed from migrated queries, an index
-**miss** must not silently become a wrong answer. A miss on a class that
-`beamtalk_class_registry` reports as loaded is a defect. The read path
-MUST:
+*Amended 2026-12-16 (BT-6269, BT-6298): the read-time miss policy this section
+originally specified (fall back to an on-demand re-parse and log an `xref_miss`
+warning) is deleted.*
 
-1. Fall back to on-demand re-parse for that class — so the user gets the
-   right answer.
-2. Log a warning with `domain => [beamtalk, runtime]` recording the class
-   and the calling query — so the gap surfaces and self-heals at read
-   time rather than hiding.
+The index is authoritative. A class that has methods the index lacks is a
+defect, never something a reader patches over at read time. The defect is
+caught where it is made:
 
-Queries never return a silently-incomplete result.
+1. Step 0's invariant test: `beamtalk_xref:loaded_unindexed_classes/0` is `[]`
+   after stdlib boot, after loading each example package, and after the
+   audit-vs-`removeFromSystem` case.
+2. The restart rebuild (BT-6346): `beamtalk_xref:init/1` rebuilds every indexed
+   class from the class rows before it registers, so a crash of the index
+   process does not leave a gap.
 
-The fallback path is the existing `findSendersIn:selector:` /
-`findReferencesToIn:class:` / etc. FFI calls, which remain available
-exactly because they are also the only way to handle the documented
-sourceless runtime-fun case (see below).
+`loaded_unindexed_classes/0` stays for those tests and for `doctor`. The
+queries read the index rows only; they have no fallback scan and no
+loaded-class filter. The sourceless runtime-fun case is indexed as
+`unindexed_runtime_fun` rows (BT-6292), so it needs no fallback either.
 
 #### Interaction with ADR 0082 (method-level edit and save)
 
@@ -324,9 +326,8 @@ It adds orchestration around them. The sync analysis:
 | LSP textDocument/edit applied | Yes — lowers to `put_method/4` | same as `>>` |
 
 The only failure mode is contract break — a new image-mutating path
-that bypasses every documented entry. The miss-policy fallback
-surfaces that defect as a logged warning rather than letting it
-silently lie.
+that bypasses every documented entry. The step 0 invariant test
+(`loaded_unindexed_classes/0` is `[]`) surfaces that defect.
 
 **Line-number stability across flush.** `Workspace flush` splices a
 patched method body back into its `.bt` file via the trivia-preserving
