@@ -509,10 +509,10 @@ there:
 
 | # | Mechanism | Per operation | Rows | Status |
 |---|---|---|---|---|
-| 1 | A send inside an actor goes through runtime dispatch: `self_dispatch_cell`, `invoke_resolved`, `inherited_target` (a `function_exported` probe), a derived-cache fetch, a supervisor check and a print-override check, besides the state cell | 6 (echo), 7 (HTTP/1), 20 (h2 stream), 27 (churn); about 13% of own time on h2, the largest runtime cost in every row | 7e, 7f | open |
+| 1 | A send inside an actor goes through runtime dispatch: `self_dispatch_cell`, `invoke_resolved`, `inherited_target` (a `function_exported` probe), a derived-cache fetch, a supervisor check and a print-override check, besides the state cell | 6 (echo), 7 (HTTP/1), 20 (h2 stream), 27 (churn); about 13% of own time on h2, the largest runtime cost in every row | 7e, 7f | BT-6385 (needs spec) |
 | 2 | FFI calls through the coercion proxy, with string unwrapping on the way in and out | 27 calls and 102 unwraps per HTTP/1 request; `beamtalk_erlang_proxy` is the largest runtime module there (9.8% of own time) | 13a-13e | BT-4986 canceled (needs a language decision on which untyped arguments may skip the proxy) |
 | 3 | Class-side guard checks (`body_route`, `direct_call_ok`, `shadow_free`, `class_self_direct_ok`) and the `persistent_term` reads behind them | about 110 checks and 132 reads per HTTP/1 request, 344 and 279 per h2 stream; 4-6% of own time | 3a-3c | BT-5268 parked until a real profile shows the cost |
-| 4 | Every committed actor state map is walked for `__local__` temporaries, converting each key atom to a binary | once per message, 12-76 keys; the top runtime function by own time in Catalina churn (3.8%) and third in echo (4.7%) | 7a-7g | open |
+| 4 | Every committed actor state map is walked for `__local__` temporaries, converting each key atom to a binary | once per message, 12-76 keys; the top runtime function by own time in Catalina churn (3.8%) and third in echo (4.7%) | 7a-7g | BT-6386 |
 | 5 | Primitive sends through generated stdlib dispatch (`Tuple at:`, `Dictionary`, `Integer`) on untyped receivers | 39 tuple sends per HTTP/1 request; about 180 per h2 stream | 14a, 10a, 10b | |
 | 6 | Actor start and stop (lifecycle announcements, trace store, state setup) | once per connection in Catalina churn; not on Buccaneer's path, whose h2 streams are bare processes | 16a-16d | parked (BT-4932) |
 
