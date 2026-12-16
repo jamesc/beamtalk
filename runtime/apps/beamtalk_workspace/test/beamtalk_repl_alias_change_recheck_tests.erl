@@ -994,7 +994,7 @@ bt6330_scenarios() ->
                 >>},
                 {<<"Bt6368BoxUser">>, <<
                     "Bt6368Box(Bt6330Num) subclass: Bt6368BoxUser\n"
-                    "  total -> Object => self first abs\n"
+                    "  total -> Object => super first abs\n"
                 >>}
             ]
         }
