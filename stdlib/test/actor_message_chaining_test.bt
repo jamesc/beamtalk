@@ -41,9 +41,7 @@ TestCase subclass: ActorMessageChainingTest
     // Local actor isn't reachable by tearDown; stop it via ensure: so it's
     // torn down even if the assertion fails
     // getName returns a string directly; size is dispatched on the string
-    [
-      self assert: withValueActor getName size equals: 7
-    ] ensure: [withValueActor stop]
+    [self assert: withValueActor getName size equals: 7] ensure: [withValueActor stop]
 
   // Chained send on string result
   testChainedOnStringResult => self assert: self.a getName size equals: 7

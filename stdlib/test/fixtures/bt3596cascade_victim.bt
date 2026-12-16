@@ -11,8 +11,7 @@ Actor subclass: Bt3596CascadeVictim
   state: tableName = nil
 
   terminate: reason =>
-    self.tableName isNil
-      ifFalse: [
-        table := Ets named: self.tableName
-        table at: #called put: true; at: #reason put: reason
-      ]
+    self.tableName isNil ifFalse: [
+      table := Ets named: self.tableName
+      table at: #called put: true; at: #reason put: reason
+    ]

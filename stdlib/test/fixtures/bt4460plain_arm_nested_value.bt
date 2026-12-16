@@ -338,44 +338,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifTrue_nonlast_pre_assignRoot: c =>
     m := 1
-    c
-      ifTrue: [
-        m := m + 10
-        m + 100
-      ]
+    c ifTrue: [
+      m := m + 10
+      m + 100
+    ]
     m
 
   ifTrue_nonlast_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          ifTrue: [
-            m := m + 10
-            m + 100
-          ]
+        c ifTrue: [
+          m := m + 10
+          m + 100
+        ]
         m
       ]
       ifFalse: [0]
 
   ifTrue_nonlast_pre_loopRoot: c =>
     m := 1
-    c
-      ifTrue: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c ifTrue: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m
 
   ifTrue_nonlast_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          ifTrue: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c ifTrue: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m
       ]
       ifFalse: [0]
@@ -410,11 +406,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifTrue_nonlast_post_assignRoot: c =>
     m := 1
-    c
-      ifTrue: [
-        m := m + 10
-        m + 100
-      ]
+    c ifTrue: [
+      m := m + 10
+      m + 100
+    ]
     m := m * 2
     m
 
@@ -422,11 +417,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c
-          ifTrue: [
-            m := m + 10
-            m + 100
-          ]
+        c ifTrue: [
+          m := m + 10
+          m + 100
+        ]
         m := m * 2
         m
       ]
@@ -434,11 +428,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifTrue_nonlast_post_loopRoot: c =>
     m := 1
-    c
-      ifTrue: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c ifTrue: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m := m * 2
     m
 
@@ -446,11 +439,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c
-          ifTrue: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c ifTrue: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m := m * 2
         m
       ]
@@ -458,44 +450,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifTrue_assign_pre_assignRoot: c =>
     m := 1
-    v := c
-      ifTrue: [
-        m := m + 10
-        m + 100
-      ]
+    v := c ifTrue: [
+      m := m + 10
+      m + 100
+    ]
     {v, m}
 
   ifTrue_assign_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c
-          ifTrue: [
-            m := m + 10
-            m + 100
-          ]
+        v := c ifTrue: [
+          m := m + 10
+          m + 100
+        ]
         {v, m}
       ]
       ifFalse: [0]
 
   ifTrue_assign_pre_loopRoot: c =>
     m := 1
-    v := c
-      ifTrue: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    v := c ifTrue: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     {v, m}
 
   ifTrue_assign_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c
-          ifTrue: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        v := c ifTrue: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         {v, m}
       ]
       ifFalse: [0]
@@ -530,11 +518,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifTrue_assign_post_assignRoot: c =>
     m := 1
-    v := c
-      ifTrue: [
-        m := m + 10
-        m + 100
-      ]
+    v := c ifTrue: [
+      m := m + 10
+      m + 100
+    ]
     m := m * 2
     {v, m}
 
@@ -542,11 +529,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c
-          ifTrue: [
-            m := m + 10
-            m + 100
-          ]
+        v := c ifTrue: [
+          m := m + 10
+          m + 100
+        ]
         m := m * 2
         {v, m}
       ]
@@ -554,11 +540,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifTrue_assign_post_loopRoot: c =>
     m := 1
-    v := c
-      ifTrue: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    v := c ifTrue: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m := m * 2
     {v, m}
 
@@ -566,11 +551,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c
-          ifTrue: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        v := c ifTrue: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m := m * 2
         {v, m}
       ]
@@ -578,41 +562,37 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifTrue_last_pre_assignRoot: c =>
     m := 1
-    c
-      ifTrue: [
-        m := m + 10
-        m + 100
-      ]
+    c ifTrue: [
+      m := m + 10
+      m + 100
+    ]
 
   ifTrue_last_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          ifTrue: [
-            m := m + 10
-            m + 100
-          ]
+        c ifTrue: [
+          m := m + 10
+          m + 100
+        ]
       ]
       ifFalse: [0]
 
   ifTrue_last_pre_loopRoot: c =>
     m := 1
-    c
-      ifTrue: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c ifTrue: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
 
   ifTrue_last_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          ifTrue: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c ifTrue: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
       ]
       ifFalse: [0]
 
@@ -642,44 +622,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifFalse_nonlast_pre_assignRoot: c =>
     m := 1
-    c not
-      ifFalse: [
-        m := m + 10
-        m + 100
-      ]
+    c not ifFalse: [
+      m := m + 10
+      m + 100
+    ]
     m
 
   ifFalse_nonlast_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c not
-          ifFalse: [
-            m := m + 10
-            m + 100
-          ]
+        c not ifFalse: [
+          m := m + 10
+          m + 100
+        ]
         m
       ]
       ifFalse: [0]
 
   ifFalse_nonlast_pre_loopRoot: c =>
     m := 1
-    c not
-      ifFalse: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c not ifFalse: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m
 
   ifFalse_nonlast_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c not
-          ifFalse: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c not ifFalse: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m
       ]
       ifFalse: [0]
@@ -714,11 +690,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifFalse_nonlast_post_assignRoot: c =>
     m := 1
-    c not
-      ifFalse: [
-        m := m + 10
-        m + 100
-      ]
+    c not ifFalse: [
+      m := m + 10
+      m + 100
+    ]
     m := m * 2
     m
 
@@ -726,11 +701,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c not
-          ifFalse: [
-            m := m + 10
-            m + 100
-          ]
+        c not ifFalse: [
+          m := m + 10
+          m + 100
+        ]
         m := m * 2
         m
       ]
@@ -738,11 +712,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifFalse_nonlast_post_loopRoot: c =>
     m := 1
-    c not
-      ifFalse: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c not ifFalse: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m := m * 2
     m
 
@@ -750,11 +723,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c not
-          ifFalse: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c not ifFalse: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m := m * 2
         m
       ]
@@ -762,44 +734,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifFalse_assign_pre_assignRoot: c =>
     m := 1
-    v := c not
-      ifFalse: [
-        m := m + 10
-        m + 100
-      ]
+    v := c not ifFalse: [
+      m := m + 10
+      m + 100
+    ]
     {v, m}
 
   ifFalse_assign_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c not
-          ifFalse: [
-            m := m + 10
-            m + 100
-          ]
+        v := c not ifFalse: [
+          m := m + 10
+          m + 100
+        ]
         {v, m}
       ]
       ifFalse: [0]
 
   ifFalse_assign_pre_loopRoot: c =>
     m := 1
-    v := c not
-      ifFalse: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    v := c not ifFalse: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     {v, m}
 
   ifFalse_assign_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c not
-          ifFalse: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        v := c not ifFalse: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         {v, m}
       ]
       ifFalse: [0]
@@ -834,11 +802,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifFalse_assign_post_assignRoot: c =>
     m := 1
-    v := c not
-      ifFalse: [
-        m := m + 10
-        m + 100
-      ]
+    v := c not ifFalse: [
+      m := m + 10
+      m + 100
+    ]
     m := m * 2
     {v, m}
 
@@ -846,11 +813,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c not
-          ifFalse: [
-            m := m + 10
-            m + 100
-          ]
+        v := c not ifFalse: [
+          m := m + 10
+          m + 100
+        ]
         m := m * 2
         {v, m}
       ]
@@ -858,11 +824,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifFalse_assign_post_loopRoot: c =>
     m := 1
-    v := c not
-      ifFalse: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    v := c not ifFalse: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m := m * 2
     {v, m}
 
@@ -870,11 +835,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c not
-          ifFalse: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        v := c not ifFalse: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m := m * 2
         {v, m}
       ]
@@ -882,41 +846,37 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifFalse_last_pre_assignRoot: c =>
     m := 1
-    c not
-      ifFalse: [
-        m := m + 10
-        m + 100
-      ]
+    c not ifFalse: [
+      m := m + 10
+      m + 100
+    ]
 
   ifFalse_last_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c not
-          ifFalse: [
-            m := m + 10
-            m + 100
-          ]
+        c not ifFalse: [
+          m := m + 10
+          m + 100
+        ]
       ]
       ifFalse: [0]
 
   ifFalse_last_pre_loopRoot: c =>
     m := 1
-    c not
-      ifFalse: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c not ifFalse: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
 
   ifFalse_last_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c not
-          ifFalse: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c not ifFalse: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
       ]
       ifFalse: [0]
 
@@ -1270,44 +1230,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNil_nonlast_pre_assignRoot: z =>
     m := 1
-    z
-      ifNil: [
-        m := m + 10
-        m + 100
-      ]
+    z ifNil: [
+      m := m + 10
+      m + 100
+    ]
     m
 
   ifNil_nonlast_pre_assignArm: c z: z =>
     c
       ifTrue: [
         m := 1
-        z
-          ifNil: [
-            m := m + 10
-            m + 100
-          ]
+        z ifNil: [
+          m := m + 10
+          m + 100
+        ]
         m
       ]
       ifFalse: [0]
 
   ifNil_nonlast_pre_loopRoot: z =>
     m := 1
-    z
-      ifNil: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    z ifNil: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m
 
   ifNil_nonlast_pre_loopArm: c z: z =>
     c
       ifTrue: [
         m := 1
-        z
-          ifNil: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        z ifNil: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m
       ]
       ifFalse: [0]
@@ -1342,11 +1298,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNil_nonlast_post_assignRoot: z =>
     m := 1
-    z
-      ifNil: [
-        m := m + 10
-        m + 100
-      ]
+    z ifNil: [
+      m := m + 10
+      m + 100
+    ]
     m := m * 2
     m
 
@@ -1354,11 +1309,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        z
-          ifNil: [
-            m := m + 10
-            m + 100
-          ]
+        z ifNil: [
+          m := m + 10
+          m + 100
+        ]
         m := m * 2
         m
       ]
@@ -1366,11 +1320,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNil_nonlast_post_loopRoot: z =>
     m := 1
-    z
-      ifNil: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    z ifNil: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m := m * 2
     m
 
@@ -1378,11 +1331,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        z
-          ifNil: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        z ifNil: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m := m * 2
         m
       ]
@@ -1390,44 +1342,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNil_assign_pre_assignRoot: z =>
     m := 1
-    v := z
-      ifNil: [
-        m := m + 10
-        m + 100
-      ]
+    v := z ifNil: [
+      m := m + 10
+      m + 100
+    ]
     {v, m}
 
   ifNil_assign_pre_assignArm: c z: z =>
     c
       ifTrue: [
         m := 1
-        v := z
-          ifNil: [
-            m := m + 10
-            m + 100
-          ]
+        v := z ifNil: [
+          m := m + 10
+          m + 100
+        ]
         {v, m}
       ]
       ifFalse: [0]
 
   ifNil_assign_pre_loopRoot: z =>
     m := 1
-    v := z
-      ifNil: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    v := z ifNil: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     {v, m}
 
   ifNil_assign_pre_loopArm: c z: z =>
     c
       ifTrue: [
         m := 1
-        v := z
-          ifNil: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        v := z ifNil: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         {v, m}
       ]
       ifFalse: [0]
@@ -1462,11 +1410,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNil_assign_post_assignRoot: z =>
     m := 1
-    v := z
-      ifNil: [
-        m := m + 10
-        m + 100
-      ]
+    v := z ifNil: [
+      m := m + 10
+      m + 100
+    ]
     m := m * 2
     {v, m}
 
@@ -1474,11 +1421,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := z
-          ifNil: [
-            m := m + 10
-            m + 100
-          ]
+        v := z ifNil: [
+          m := m + 10
+          m + 100
+        ]
         m := m * 2
         {v, m}
       ]
@@ -1486,11 +1432,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNil_assign_post_loopRoot: z =>
     m := 1
-    v := z
-      ifNil: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    v := z ifNil: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m := m * 2
     {v, m}
 
@@ -1498,11 +1443,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := z
-          ifNil: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        v := z ifNil: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m := m * 2
         {v, m}
       ]
@@ -1510,41 +1454,37 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNil_last_pre_assignRoot: z =>
     m := 1
-    z
-      ifNil: [
-        m := m + 10
-        m + 100
-      ]
+    z ifNil: [
+      m := m + 10
+      m + 100
+    ]
 
   ifNil_last_pre_assignArm: c z: z =>
     c
       ifTrue: [
         m := 1
-        z
-          ifNil: [
-            m := m + 10
-            m + 100
-          ]
+        z ifNil: [
+          m := m + 10
+          m + 100
+        ]
       ]
       ifFalse: [0]
 
   ifNil_last_pre_loopRoot: z =>
     m := 1
-    z
-      ifNil: [
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    z ifNil: [
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
 
   ifNil_last_pre_loopArm: c z: z =>
     c
       ifTrue: [
         m := 1
-        z
-          ifNil: [
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        z ifNil: [
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
       ]
       ifFalse: [0]
 
@@ -1574,44 +1514,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNotNil_nonlast_pre_assignRoot: c =>
     m := 1
-    c
-      ifNotNil: [:x |
-        m := m + 10
-        m + 100
-      ]
+    c ifNotNil: [:x |
+      m := m + 10
+      m + 100
+    ]
     m
 
   ifNotNil_nonlast_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          ifNotNil: [:x |
-            m := m + 10
-            m + 100
-          ]
+        c ifNotNil: [:x |
+          m := m + 10
+          m + 100
+        ]
         m
       ]
       ifFalse: [0]
 
   ifNotNil_nonlast_pre_loopRoot: c =>
     m := 1
-    c
-      ifNotNil: [:x |
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c ifNotNil: [:x |
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m
 
   ifNotNil_nonlast_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          ifNotNil: [:x |
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c ifNotNil: [:x |
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m
       ]
       ifFalse: [0]
@@ -1646,11 +1582,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNotNil_nonlast_post_assignRoot: c =>
     m := 1
-    c
-      ifNotNil: [:x |
-        m := m + 10
-        m + 100
-      ]
+    c ifNotNil: [:x |
+      m := m + 10
+      m + 100
+    ]
     m := m * 2
     m
 
@@ -1658,11 +1593,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c
-          ifNotNil: [:x |
-            m := m + 10
-            m + 100
-          ]
+        c ifNotNil: [:x |
+          m := m + 10
+          m + 100
+        ]
         m := m * 2
         m
       ]
@@ -1670,11 +1604,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNotNil_nonlast_post_loopRoot: c =>
     m := 1
-    c
-      ifNotNil: [:x |
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c ifNotNil: [:x |
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m := m * 2
     m
 
@@ -1682,11 +1615,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c
-          ifNotNil: [:x |
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c ifNotNil: [:x |
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m := m * 2
         m
       ]
@@ -1694,44 +1626,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNotNil_assign_pre_assignRoot: c =>
     m := 1
-    v := c
-      ifNotNil: [:x |
-        m := m + 10
-        m + 100
-      ]
+    v := c ifNotNil: [:x |
+      m := m + 10
+      m + 100
+    ]
     {v, m}
 
   ifNotNil_assign_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c
-          ifNotNil: [:x |
-            m := m + 10
-            m + 100
-          ]
+        v := c ifNotNil: [:x |
+          m := m + 10
+          m + 100
+        ]
         {v, m}
       ]
       ifFalse: [0]
 
   ifNotNil_assign_pre_loopRoot: c =>
     m := 1
-    v := c
-      ifNotNil: [:x |
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    v := c ifNotNil: [:x |
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     {v, m}
 
   ifNotNil_assign_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c
-          ifNotNil: [:x |
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        v := c ifNotNil: [:x |
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         {v, m}
       ]
       ifFalse: [0]
@@ -1766,11 +1694,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNotNil_assign_post_assignRoot: c =>
     m := 1
-    v := c
-      ifNotNil: [:x |
-        m := m + 10
-        m + 100
-      ]
+    v := c ifNotNil: [:x |
+      m := m + 10
+      m + 100
+    ]
     m := m * 2
     {v, m}
 
@@ -1778,11 +1705,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c
-          ifNotNil: [:x |
-            m := m + 10
-            m + 100
-          ]
+        v := c ifNotNil: [:x |
+          m := m + 10
+          m + 100
+        ]
         m := m * 2
         {v, m}
       ]
@@ -1790,11 +1716,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNotNil_assign_post_loopRoot: c =>
     m := 1
-    v := c
-      ifNotNil: [:x |
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    v := c ifNotNil: [:x |
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
     m := m * 2
     {v, m}
 
@@ -1802,11 +1727,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c
-          ifNotNil: [:x |
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        v := c ifNotNil: [:x |
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
         m := m * 2
         {v, m}
       ]
@@ -1814,41 +1738,37 @@ Value subclass: Bt4460PlainArmNestedValue
 
   ifNotNil_last_pre_assignRoot: c =>
     m := 1
-    c
-      ifNotNil: [:x |
-        m := m + 10
-        m + 100
-      ]
+    c ifNotNil: [:x |
+      m := m + 10
+      m + 100
+    ]
 
   ifNotNil_last_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          ifNotNil: [:x |
-            m := m + 10
-            m + 100
-          ]
+        c ifNotNil: [:x |
+          m := m + 10
+          m + 100
+        ]
       ]
       ifFalse: [0]
 
   ifNotNil_last_pre_loopRoot: c =>
     m := 1
-    c
-      ifNotNil: [:x |
-        #(1, 2) do: [:e | m := m + e]
-        m + 100
-      ]
+    c ifNotNil: [:x |
+      #(1, 2) do: [:e | m := m + e]
+      m + 100
+    ]
 
   ifNotNil_last_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          ifNotNil: [:x |
-            #(1, 2) do: [:e | m := m + e]
-            m + 100
-          ]
+        c ifNotNil: [:x |
+          #(1, 2) do: [:e | m := m + e]
+          m + 100
+        ]
       ]
       ifFalse: [0]
 
@@ -1878,44 +1798,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   and_nonlast_pre_assignRoot: c =>
     m := 1
-    c
-      and: [
-        m := m + 10
-        m > 0
-      ]
+    c and: [
+      m := m + 10
+      m > 0
+    ]
     m
 
   and_nonlast_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          and: [
-            m := m + 10
-            m > 0
-          ]
+        c and: [
+          m := m + 10
+          m > 0
+        ]
         m
       ]
       ifFalse: [0]
 
   and_nonlast_pre_loopRoot: c =>
     m := 1
-    c
-      and: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    c and: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
     m
 
   and_nonlast_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          and: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        c and: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
         m
       ]
       ifFalse: [0]
@@ -1936,11 +1852,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   and_nonlast_post_assignRoot: c =>
     m := 1
-    c
-      and: [
-        m := m + 10
-        m > 0
-      ]
+    c and: [
+      m := m + 10
+      m > 0
+    ]
     m := m * 2
     m
 
@@ -1948,11 +1863,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c
-          and: [
-            m := m + 10
-            m > 0
-          ]
+        c and: [
+          m := m + 10
+          m > 0
+        ]
         m := m * 2
         m
       ]
@@ -1960,11 +1874,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   and_nonlast_post_loopRoot: c =>
     m := 1
-    c
-      and: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    c and: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
     m := m * 2
     m
 
@@ -1972,11 +1885,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c
-          and: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        c and: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
         m := m * 2
         m
       ]
@@ -1984,44 +1896,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   and_assign_pre_assignRoot: c =>
     m := 1
-    v := c
-      and: [
-        m := m + 10
-        m > 0
-      ]
+    v := c and: [
+      m := m + 10
+      m > 0
+    ]
     {v, m}
 
   and_assign_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c
-          and: [
-            m := m + 10
-            m > 0
-          ]
+        v := c and: [
+          m := m + 10
+          m > 0
+        ]
         {v, m}
       ]
       ifFalse: [0]
 
   and_assign_pre_loopRoot: c =>
     m := 1
-    v := c
-      and: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    v := c and: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
     {v, m}
 
   and_assign_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c
-          and: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        v := c and: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
         {v, m}
       ]
       ifFalse: [0]
@@ -2042,11 +1950,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   and_assign_post_assignRoot: c =>
     m := 1
-    v := c
-      and: [
-        m := m + 10
-        m > 0
-      ]
+    v := c and: [
+      m := m + 10
+      m > 0
+    ]
     m := m * 2
     {v, m}
 
@@ -2054,11 +1961,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c
-          and: [
-            m := m + 10
-            m > 0
-          ]
+        v := c and: [
+          m := m + 10
+          m > 0
+        ]
         m := m * 2
         {v, m}
       ]
@@ -2066,11 +1972,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   and_assign_post_loopRoot: c =>
     m := 1
-    v := c
-      and: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    v := c and: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
     m := m * 2
     {v, m}
 
@@ -2078,11 +1983,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c
-          and: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        v := c and: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
         m := m * 2
         {v, m}
       ]
@@ -2090,41 +1994,37 @@ Value subclass: Bt4460PlainArmNestedValue
 
   and_last_pre_assignRoot: c =>
     m := 1
-    c
-      and: [
-        m := m + 10
-        m > 0
-      ]
+    c and: [
+      m := m + 10
+      m > 0
+    ]
 
   and_last_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          and: [
-            m := m + 10
-            m > 0
-          ]
+        c and: [
+          m := m + 10
+          m > 0
+        ]
       ]
       ifFalse: [0]
 
   and_last_pre_loopRoot: c =>
     m := 1
-    c
-      and: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    c and: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
 
   and_last_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c
-          and: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        c and: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
       ]
       ifFalse: [0]
 
@@ -2142,44 +2042,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   or_nonlast_pre_assignRoot: c =>
     m := 1
-    c not
-      or: [
-        m := m + 10
-        m > 0
-      ]
+    c not or: [
+      m := m + 10
+      m > 0
+    ]
     m
 
   or_nonlast_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c not
-          or: [
-            m := m + 10
-            m > 0
-          ]
+        c not or: [
+          m := m + 10
+          m > 0
+        ]
         m
       ]
       ifFalse: [0]
 
   or_nonlast_pre_loopRoot: c =>
     m := 1
-    c not
-      or: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    c not or: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
     m
 
   or_nonlast_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c not
-          or: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        c not or: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
         m
       ]
       ifFalse: [0]
@@ -2200,11 +2096,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   or_nonlast_post_assignRoot: c =>
     m := 1
-    c not
-      or: [
-        m := m + 10
-        m > 0
-      ]
+    c not or: [
+      m := m + 10
+      m > 0
+    ]
     m := m * 2
     m
 
@@ -2212,11 +2107,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c not
-          or: [
-            m := m + 10
-            m > 0
-          ]
+        c not or: [
+          m := m + 10
+          m > 0
+        ]
         m := m * 2
         m
       ]
@@ -2224,11 +2118,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   or_nonlast_post_loopRoot: c =>
     m := 1
-    c not
-      or: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    c not or: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
     m := m * 2
     m
 
@@ -2236,11 +2129,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        c not
-          or: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        c not or: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
         m := m * 2
         m
       ]
@@ -2248,44 +2140,40 @@ Value subclass: Bt4460PlainArmNestedValue
 
   or_assign_pre_assignRoot: c =>
     m := 1
-    v := c not
-      or: [
-        m := m + 10
-        m > 0
-      ]
+    v := c not or: [
+      m := m + 10
+      m > 0
+    ]
     {v, m}
 
   or_assign_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c not
-          or: [
-            m := m + 10
-            m > 0
-          ]
+        v := c not or: [
+          m := m + 10
+          m > 0
+        ]
         {v, m}
       ]
       ifFalse: [0]
 
   or_assign_pre_loopRoot: c =>
     m := 1
-    v := c not
-      or: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    v := c not or: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
     {v, m}
 
   or_assign_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        v := c not
-          or: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        v := c not or: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
         {v, m}
       ]
       ifFalse: [0]
@@ -2306,11 +2194,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   or_assign_post_assignRoot: c =>
     m := 1
-    v := c not
-      or: [
-        m := m + 10
-        m > 0
-      ]
+    v := c not or: [
+      m := m + 10
+      m > 0
+    ]
     m := m * 2
     {v, m}
 
@@ -2318,11 +2205,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c not
-          or: [
-            m := m + 10
-            m > 0
-          ]
+        v := c not or: [
+          m := m + 10
+          m > 0
+        ]
         m := m * 2
         {v, m}
       ]
@@ -2330,11 +2216,10 @@ Value subclass: Bt4460PlainArmNestedValue
 
   or_assign_post_loopRoot: c =>
     m := 1
-    v := c not
-      or: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    v := c not or: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
     m := m * 2
     {v, m}
 
@@ -2342,11 +2227,10 @@ Value subclass: Bt4460PlainArmNestedValue
     c
       ifTrue: [
         m := 1
-        v := c not
-          or: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        v := c not or: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
         m := m * 2
         {v, m}
       ]
@@ -2354,41 +2238,37 @@ Value subclass: Bt4460PlainArmNestedValue
 
   or_last_pre_assignRoot: c =>
     m := 1
-    c not
-      or: [
-        m := m + 10
-        m > 0
-      ]
+    c not or: [
+      m := m + 10
+      m > 0
+    ]
 
   or_last_pre_assignArm: c =>
     c
       ifTrue: [
         m := 1
-        c not
-          or: [
-            m := m + 10
-            m > 0
-          ]
+        c not or: [
+          m := m + 10
+          m > 0
+        ]
       ]
       ifFalse: [0]
 
   or_last_pre_loopRoot: c =>
     m := 1
-    c not
-      or: [
-        #(1, 2) do: [:e | m := m + e]
-        m > 0
-      ]
+    c not or: [
+      #(1, 2) do: [:e | m := m + e]
+      m > 0
+    ]
 
   or_last_pre_loopArm: c =>
     c
       ifTrue: [
         m := 1
-        c not
-          or: [
-            #(1, 2) do: [:e | m := m + e]
-            m > 0
-          ]
+        c not or: [
+          #(1, 2) do: [:e | m := m + e]
+          m > 0
+        ]
       ]
       ifFalse: [0]
 

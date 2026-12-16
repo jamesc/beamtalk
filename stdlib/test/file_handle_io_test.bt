@@ -61,15 +61,14 @@ TestCase subclass: FileHandleIoTest
         h writeLine: "first"
         h writeLine: "second"
       ]
-    File
-      open: "target/bt-test-tmp/handle_append.log"
-      mode: #append
-      do: [:h | h writeLine: "third"]
+    File open: "target/bt-test-tmp/handle_append.log" mode: #append do: [:h | h writeLine: "third"]
     reread := File
       open: "target/bt-test-tmp/handle_append.log"
       mode: #read
       do: [:h | h readAll unwrap]
-    self assert: (reread unwrap asStringUnchecked) equals: "first" ++ nl ++ "second" ++ nl ++ "third" ++ nl
+    self
+      assert: (reread unwrap asStringUnchecked)
+      equals: "first" ++ nl ++ "second" ++ nl ++ "third" ++ nl
 
   testAppendCreatesParentDirectories =>
     File deleteAll: "target/bt-test-tmp/handle-nested"
@@ -78,7 +77,9 @@ TestCase subclass: FileHandleIoTest
       mode: #append
       do: [:h | h write: "nested"]
     self assert: result isOk
-    self assert: (File readAll: "target/bt-test-tmp/handle-nested/deep/log.txt") unwrap equals: "nested"
+    self
+      assert: (File readAll: "target/bt-test-tmp/handle-nested/deep/log.txt") unwrap
+      equals: "nested"
 
   // === seek / position / read ===
   testSeekThenRead =>
@@ -136,12 +137,7 @@ TestCase subclass: FileHandleIoTest
   testReadNegativeCountRaisesTypeError =>
     File writeAll: "target/bt-test-tmp/handle_negread.txt" contents: "abc"
     self
-      should: [
-        File
-          open: "target/bt-test-tmp/handle_negread.txt"
-          mode: #read
-          do: [:h | h read: -1]
-      ]
+      should: [File open: "target/bt-test-tmp/handle_negread.txt" mode: #read do: [:h | h read: -1]]
       raise: #type_error
 
   // === readWrite ===
@@ -158,10 +154,7 @@ TestCase subclass: FileHandleIoTest
 
   testWriteTruncatesExistingFile =>
     File writeAll: "target/bt-test-tmp/handle_trunc.txt" contents: "0123456789"
-    File
-      open: "target/bt-test-tmp/handle_trunc.txt"
-      mode: #write
-      do: [:h | h write: "ab"]
+    File open: "target/bt-test-tmp/handle_trunc.txt" mode: #write do: [:h | h write: "ab"]
     self assert: (File readAll: "target/bt-test-tmp/handle_trunc.txt") unwrap equals: "ab"
 
   // === flush / sync ===
@@ -192,10 +185,7 @@ TestCase subclass: FileHandleIoTest
   // === close / isOpen ===
   testIsOpenTrueInsideBlock =>
     File writeAll: "target/bt-test-tmp/handle_isopen.txt" contents: "x"
-    result := File
-      open: "target/bt-test-tmp/handle_isopen.txt"
-      mode: #read
-      do: [:h | h isOpen]
+    result := File open: "target/bt-test-tmp/handle_isopen.txt" mode: #read do: [:h | h isOpen]
     self assert: result unwrap
 
   testCloseIsIdempotent =>
@@ -261,21 +251,16 @@ TestCase subclass: FileHandleIoTest
   assertActorReclaims: path dynamic: dynamic =>
     File delete: path
     actor := FileHandleOwnerActor spawn
-    dynamic ifTrue: [
-      actor openUnclosedDynamic: path
-    ] ifFalse: [actor openUnclosed: path]
+    dynamic ifTrue: [actor openUnclosedDynamic: path] ifFalse: [actor openUnclosed: path]
     entry := File openHandles detect: [:e | (e at: 1) =:= path]
     self assert: (entry at: 3) equals: actor pid
     Erlang erlang unlink: actor pid
     actor kill
     50 timesRepeat: [actor isAlive ifTrue: [Timer sleep: 10]]
     self deny: actor isAlive
-    50
-      timesRepeat: [
-        (File openHandles anySatisfy: [:e |
-          (e at: 1) =:= path
-        ]) ifTrue: [Timer sleep: 10]
-      ]
+    50 timesRepeat: [
+      (File openHandles anySatisfy: [:e | (e at: 1) =:= path]) ifTrue: [Timer sleep: 10]
+    ]
     self deny: (File openHandles anySatisfy: [:e | (e at: 1) =:= path])
 
   // === closed-handle errors ===
@@ -340,10 +325,7 @@ TestCase subclass: FileHandleIoTest
     self assert: (inner error printString includesSubstring: "not opened for writing")
 
   testReadOnWriteOnlyHandleErrors =>
-    result := File
-      open: "target/bt-test-tmp/handle_writeonly.txt"
-      mode: #write
-      do: [:h | h read: 1]
+    result := File open: "target/bt-test-tmp/handle_writeonly.txt" mode: #write do: [:h | h read: 1]
     inner := result unwrap
     self assert: inner isError
     self assert: (inner error printString includesSubstring: "not opened for reading")
@@ -351,11 +333,10 @@ TestCase subclass: FileHandleIoTest
   // === lines still works on a mode-opened handle ===
   testLinesOnReadHandle =>
     nl := $\n asString
-    File writeAll: "target/bt-test-tmp/handle_lines.txt" contents: "a" ++ nl ++ "b" ++ nl ++ "c" ++ nl
-    result := File
-      open: "target/bt-test-tmp/handle_lines.txt"
-      mode: #read
-      do: [:h | h lines asList]
+    File
+      writeAll: "target/bt-test-tmp/handle_lines.txt"
+      contents: "a" ++ nl ++ "b" ++ nl ++ "c" ++ nl
+    result := File open: "target/bt-test-tmp/handle_lines.txt" mode: #read do: [:h | h lines asList]
     self assert: result unwrap size equals: 3
 
   // === respondsTo: sees the incremental I/O surface ===
@@ -365,12 +346,9 @@ TestCase subclass: FileHandleIoTest
       open: "target/bt-test-tmp/handle_responds.txt"
       mode: #read
       do: [:h |
-        (h respondsTo: #sync)
-          and: [
-            (h respondsTo: #close) and: [
-              (h respondsTo: #isOpen) and: [h respondsTo: #seek:]
-            ]
-          ]
+        (h respondsTo: #sync) and: [
+          (h respondsTo: #close) and: [(h respondsTo: #isOpen) and: [h respondsTo: #seek:]]
+        ]
       ]
     self assert: result unwrap
 
@@ -386,11 +364,10 @@ TestCase subclass: FileHandleIoTest
     File delete: "target/bt-test-tmp/handle_binwrite.dat"
     File writeAll: "target/bt-test-tmp/handle_binwrite_src.txt" contents: "x"
     payload := (File readBinary: "target/bt-test-tmp/handle_binwrite_src.txt") unwrap
-    File
-      open: "target/bt-test-tmp/handle_binwrite.dat"
-      mode: #append
-      do: [:h | h write: payload]
-    self assert: ((File readBinary: "target/bt-test-tmp/handle_binwrite.dat") unwrap asStringUnchecked) equals: "x"
+    File open: "target/bt-test-tmp/handle_binwrite.dat" mode: #append do: [:h | h write: payload]
+    self
+      assert: ((File readBinary: "target/bt-test-tmp/handle_binwrite.dat") unwrap asStringUnchecked)
+      equals: "x"
 
   // === BT-3018 / ADR 0109: the block runs in the caller's process ===
   // Before the call-site lowering these were the deadlock: the block ran inside
@@ -407,9 +384,9 @@ TestCase subclass: FileHandleIoTest
 
   testNestedFileSendInsideBlockWorks =>
     File writeAll: "target/bt-test-tmp/handle_nested.txt" contents: "x"
-    result := File open: "target/bt-test-tmp/handle_nested.txt" do: [:h |
-      File exists: "target/bt-test-tmp/handle_nested.txt"
-    ]
+    result := File
+      open: "target/bt-test-tmp/handle_nested.txt"
+      do: [:h | File exists: "target/bt-test-tmp/handle_nested.txt"]
     self assert: result unwrap
 
   testNestedFileSendInsideModeBlockWorks =>
@@ -434,9 +411,7 @@ TestCase subclass: FileHandleIoTest
   // the dynamic entry points directly.
   testHandleIsClosedWhenTheBlockReturns =>
     File writeAll: "target/bt-test-tmp/handle_close_ok.txt" contents: "x"
-    escaped := (File open: "target/bt-test-tmp/handle_close_ok.txt" do: [:h |
-      h
-    ]) unwrap
+    escaped := (File open: "target/bt-test-tmp/handle_close_ok.txt" do: [:h | h]) unwrap
     self deny: escaped isOpen
 
   testHandleIsClosedWhenTheBlockRaises =>
@@ -468,7 +443,9 @@ TestCase subclass: FileHandleIoTest
     nested := [:h |
       File perform: #exists: withArguments: #("target/bt-test-tmp/handle_perform.txt")
     ]
-    result := File perform: #open:do: withArguments: #("target/bt-test-tmp/handle_perform.txt", nested)
+    result := File
+      perform: #open:do:
+      withArguments: #("target/bt-test-tmp/handle_perform.txt", nested)
     self assert: result unwrap
 
   // BT-3635: File is sealed, so a nested *static* `File` send is a direct call
@@ -477,5 +454,7 @@ TestCase subclass: FileHandleIoTest
   testPerformOpenDoAllowsNestedStaticFileSend =>
     File writeAll: "target/bt-test-tmp/handle_perform_static.txt" contents: "x"
     nested := [:h | File exists: "target/bt-test-tmp/handle_perform_static.txt"]
-    result := File perform: #open:do: withArguments: #("target/bt-test-tmp/handle_perform_static.txt", nested)
+    result := File
+      perform: #open:do:
+      withArguments: #("target/bt-test-tmp/handle_perform_static.txt", nested)
     self assert: result unwrap

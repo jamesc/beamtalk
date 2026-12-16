@@ -45,8 +45,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// ```beamtalk
   /// Workspace testClasses
   /// ```
-  class testClasses -> List(Behaviour) =>
-    self classes select: [:c | c inheritsFrom: TestCase]
+  class testClasses -> List(Behaviour) => self classes select: [:c | c inheritsFrom: TestCase]
 
   /// Return a live `BindingsView` over the project namespace (ADR 0081).
   ///
@@ -173,8 +172,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Workspace newClass: "Object subclass: Greeter" at: "src/greeter.bt"
   /// // => #(Greeter)
   /// ```
-  class newClass: source :: String at: path :: String -> List(Behaviour) =>
-    self delegate
+  class newClass: source :: String at: path :: String -> List(Behaviour) => self delegate
 
   /// Move a class's `.bt` file to a new path without changing its name
   /// (ADR 0114 Phase 2).
@@ -201,8 +199,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Workspace moveClass: Counter to: "src/models/counter.bt"
   /// // => Counter
   /// ```
-  class moveClass: aClass :: Behaviour to: aNewPath :: String -> Behaviour =>
-    self delegate
+  class moveClass: aClass :: Behaviour to: aNewPath :: String -> Behaviour => self delegate
 
   // === Flushing changes to disk ===
 
@@ -262,8 +259,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Workspace flush: #'new-class'        // => _
   /// Workspace flush: #{ #file => "src/counter.bt" }  // => _
   /// ```
-  class flush: filter :: Behaviour | Symbol | Dictionary -> Dictionary =>
-    self delegate
+  class flush: filter :: Behaviour | Symbol | Dictionary -> Dictionary => self delegate
 
   /// Flush the pending ChangeLog entries matching `filter`, additionally
   /// applying Tier 2 (`#'remove-class'`) entries within that scope
@@ -279,7 +275,8 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// ```beamtalk
   /// Workspace flush: Counter confirmDestructive: true   // => _
   /// ```
-  class flush: filter :: Behaviour | Symbol | Dictionary confirmDestructive: confirmDestructive :: Boolean -> Dictionary =>
+  class flush: filter :: Behaviour | Symbol | Dictionary
+    confirmDestructive: confirmDestructive :: Boolean -> Dictionary =>
     self delegate
 
   /// Flush every pending durable+flushable ChangeEntry, Tier 1 *and* Tier 2
@@ -330,8 +327,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// ```beamtalk
   /// Workspace test
   /// ```
-  class test -> TestResult =>
-    TestRunner runAll: (Erlang beamtalk_workspace_facade) testScope
+  class test -> TestResult => TestRunner runAll: (Erlang beamtalk_workspace_facade) testScope
 
   /// Run a specific test class and return a TestResult.
   ///

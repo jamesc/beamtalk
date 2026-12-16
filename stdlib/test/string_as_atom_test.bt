@@ -11,15 +11,13 @@ TestCase subclass: StringAsAtomTest
 
   testShortString => self assert: "abc" asAtom equals: #abc
 
-  testStringWithUnderscore =>
-    self assert: "hello_world" asAtom equals: #hello_world
+  testStringWithUnderscore => self assert: "hello_world" asAtom equals: #hello_world
 
   testStringWithDigits => self assert: "foo_42" asAtom equals: #foo_42
 
   testStringWithTrailingDigits => self assert: "item99" asAtom equals: #item99
 
-  testStringWithMultipleUnderscores =>
-    self assert: "a_b_c" asAtom equals: #a_b_c
+  testStringWithMultipleUnderscores => self assert: "a_b_c" asAtom equals: #a_b_c
 
   testInterpolatedString =>
     id := 42

@@ -9,5 +9,4 @@ Supervisor subclass: FailingHandleInfoSup
 
   strategy -> #oneForOne | #oneForAll | #restForOne => #oneForOne
 
-  childSpecs -> List =>
-    #(FailingHandleInfoServer supervisionSpec withRestart: #permanent)
+  childSpecs -> List => #(FailingHandleInfoServer supervisionSpec withRestart: #permanent)

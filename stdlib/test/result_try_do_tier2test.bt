@@ -20,8 +20,7 @@ TestCase subclass: ResultTryDoTier2Test
     self assert: ResultTryDoTier2Fixture tier1Ok equals: #[true, 7]
     self assert: ResultTryDoTier2Fixture tier2Ok equals: #[true, 7]
 
-  testSuccessKeepsTheLocalWrite =>
-    self assert: ResultTryDoTier2Fixture tier2OkLocal equals: 1
+  testSuccessKeepsTheLocalWrite => self assert: ResultTryDoTier2Fixture tier2OkLocal equals: 1
 
   testRaiseResultsAgreeAcrossArities =>
     self assert: ResultTryDoTier2Fixture tier2Raise equals: ResultTryDoTier2Fixture tier1Raise
@@ -29,8 +28,7 @@ TestCase subclass: ResultTryDoTier2Test
   testRaiseAnswersAnErrorResultWithTheOriginalException =>
     self assert: ResultTryDoTier2Fixture tier2Raise equals: #[true, Error, "boom"]
 
-  testRaiseDiscardsTheLocalWrite =>
-    self assert: ResultTryDoTier2Fixture tier2RaiseLocal equals: 0
+  testRaiseDiscardsTheLocalWrite => self assert: ResultTryDoTier2Fixture tier2RaiseLocal equals: 0
 
   testLocalWriteIsKeptAcrossASuccessAndDiscardedByALaterRaise =>
     self assert: ResultTryDoTier2Fixture tier2Sequence equals: 11

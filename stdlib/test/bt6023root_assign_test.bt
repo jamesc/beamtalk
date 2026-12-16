@@ -51,22 +51,17 @@ TestCase subclass: Bt6023RootAssignTest
 
   testClassPlain => self assert: (Bt6023RootAssignClass plain: 0) equals: 1
 
-  testClassReadInReply =>
-    self assert: (Bt6023RootAssignClass readInReply: 2) equals: 7
+  testClassReadInReply => self assert: (Bt6023RootAssignClass readInReply: 2) equals: 7
 
-  testClassParenPlain =>
-    self assert: (Bt6023RootAssignClass parenPlain: 0) equals: 1
+  testClassParenPlain => self assert: (Bt6023RootAssignClass parenPlain: 0) equals: 1
 
-  testClassParenReadInReply =>
-    self assert: (Bt6023RootAssignClass parenReadInReply: 2) equals: 7
+  testClassParenReadInReply => self assert: (Bt6023RootAssignClass parenReadInReply: 2) equals: 7
 
-  testValueParenPlain =>
-    self assert: (Bt6023RootAssignValue new parenPlain: 0) equals: 1
+  testValueParenPlain => self assert: (Bt6023RootAssignValue new parenPlain: 0) equals: 1
 
   testValueParenReadInReply =>
     self assert: (Bt6023RootAssignValue new parenReadInReply: 2) equals: 7
 
   testValuePlain => self assert: (Bt6023RootAssignValue new plain: 0) equals: 1
 
-  testValueReadInReply =>
-    self assert: (Bt6023RootAssignValue new readInReply: 2) equals: 7
+  testValueReadInReply => self assert: (Bt6023RootAssignValue new readInReply: 2) equals: 7

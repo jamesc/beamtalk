@@ -35,11 +35,10 @@ Actor subclass: Adr0131DoProducerActor
   doTwoLocals =>
     t := 0
     u := 0
-    #(1, 2)
-      do: [:x |
-        t := t + x
-        u := u + 10
-      ]
+    #(1, 2) do: [:x |
+      t := t + x
+      u := u + 10
+    ]
     #[t, u]
 
   doTwice =>
@@ -67,11 +66,10 @@ Actor subclass: Adr0131DoProducerActor
 
   doWithSelfSend =>
     t := 0
-    r := #(1, 2)
-      do: [:x |
-        t := t + x
-        self plain
-      ]
+    r := #(1, 2) do: [:x |
+      t := t + x
+      self plain
+    ]
     #[r, t]
 
   dictLiteralDoAssigned =>
@@ -92,11 +90,10 @@ Actor subclass: Adr0131DoProducerActor
   doWithFieldWrite =>
     self.n := 0
     t := 0
-    r := #(1, 2)
-      do: [:x |
-        t := t + x
-        self.n := self.n + 1
-      ]
+    r := #(1, 2) do: [:x |
+      t := t + x
+      self.n := self.n + 1
+    ]
     #[r, t, self.n]
 
   doInFieldAssignment =>
@@ -107,18 +104,16 @@ Actor subclass: Adr0131DoProducerActor
 
   collectWithNestedLoopWrite =>
     t := 0
-    r := #(1, 2)
-      collect: [:x |
-        1 to: 2 do: [:i | t := t + x]
-        x
-      ]
+    r := #(1, 2) collect: [:x |
+      1 to: 2 do: [:i | t := t + x]
+      x
+    ]
     #[r, t]
 
   selectWithNestedLoopWrite =>
     t := 0
-    r := #(1, 2, 3)
-      select: [:x |
-        #(1, 2) do: [:i | t := t + i]
-        x > 1
-      ]
+    r := #(1, 2, 3) select: [:x |
+      #(1, 2) do: [:i | t := t + i]
+      x > 1
+    ]
     #[r, t]

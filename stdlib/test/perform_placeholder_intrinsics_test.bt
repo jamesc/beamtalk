@@ -36,23 +36,29 @@ TestCase subclass: PerformPlaceholderIntrinsicsTest
     self assert: (p perform: #hasField: withArguments: #(#z)) equals: (p hasField: #z)
 
   testReflectionViaPerformOnClassObject =>
-    self assert: (ValuePoint perform: #respondsTo: withArguments: #(#name)) equals: (ValuePoint respondsTo: #name)
+    self
+      assert: (ValuePoint perform: #respondsTo: withArguments: #(#name))
+      equals: (ValuePoint respondsTo: #name)
     // A class object has no instance fields (BT-4470).
     self assert: (ValuePoint perform: #fieldNames) equals: ValuePoint fieldNames
     // ADR 0153 decision 7 (BT-5155): a class has no fields, so `hasField:`
     // sent to a class is does-not-understand, through `perform:` and directly.
-    self should: [
-      ValuePoint perform: #hasField: withArguments: #(#x)
-    ] raise: #does_not_understand
+    self should: [ValuePoint perform: #hasField: withArguments: #(#x)] raise: #does_not_understand
     @expect dnu
     self should: [ValuePoint hasField: #x] raise: #does_not_understand
 
   testPerformViaPerformOnValueInstance =>
     p := ValuePoint x: 3 y: 4
     self assert: (p perform: #perform: withArguments: #(#x)) equals: (p perform: #x)
-    self assert: (p perform: #perform:withArguments: withArguments: #(#fieldAt:, #(#y))) equals: (p perform: #fieldAt: withArguments: #(#y))
+    self
+      assert: (p perform: #perform:withArguments: withArguments: #(#fieldAt:, #(#y)))
+      equals: (p perform: #fieldAt: withArguments: #(#y))
     self assert: (p perform: #perform: withArguments: #(#hash)) equals: p hash
 
   testPerformViaPerformOnClassObject =>
-    self assert: (ValuePoint perform: #perform: withArguments: #(#name)) equals: (ValuePoint perform: #name)
-    self assert: (ValuePoint perform: #perform:withArguments: withArguments: #(#respondsTo:, #(#new))) equals: (ValuePoint perform: #respondsTo: withArguments: #(#new))
+    self
+      assert: (ValuePoint perform: #perform: withArguments: #(#name))
+      equals: (ValuePoint perform: #name)
+    self
+      assert: (ValuePoint perform: #perform:withArguments: withArguments: #(#respondsTo:, #(#new)))
+      equals: (ValuePoint perform: #respondsTo: withArguments: #(#new))

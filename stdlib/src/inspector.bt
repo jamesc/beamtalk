@@ -63,8 +63,7 @@ sealed typed Object subclass: Inspector
   /// Inspector on: (Point x: 3 y: 4)   // => Inspector(Point)_  // an Inspector; the fields follow
   /// Inspector on: aCounter            // => Inspector(Counter)_  // an Inspector of kind #actor
   /// ```
-  class on: anObject :: Object -> Inspector =>
-    (Erlang beamtalk_inspector) on: anObject
+  class on: anObject :: Object -> Inspector => (Erlang beamtalk_inspector) on: anObject
 
   // === Accessing ===
 
@@ -120,14 +119,11 @@ sealed typed Object subclass: Inspector
   /// (Inspector on: (Point x: 3 y: 4)) size         // => 2
   /// ```
   size -> Integer =>
-    self kind == #collection ifTrue: [
-      self sizeOfCollection
-    ] ifFalse: [self fields size]
+    self kind == #collection ifTrue: [self sizeOfCollection] ifFalse: [self fields size]
 
   /// Internal FFI seam (ADR 0101 Part 4): the cheap element count of a
   /// `#collection` cursor. Keeps `size` pure Beamtalk.
-  internal sizeOfCollection -> Integer =>
-    (Erlang beamtalk_inspector) sizeOf: self
+  internal sizeOfCollection -> Integer => (Erlang beamtalk_inspector) sizeOf: self
 
   // === Navigating ===
 
@@ -203,8 +199,7 @@ sealed typed Object subclass: Inspector
   /// child := ((Inspector on: (Point x: 3 y: 4)) at: #x) unwrap
   /// child root kind   // => #value
   /// ```
-  root -> Inspector =>
-    self parent isNil ifTrue: [self] ifFalse: [self parent root]
+  root -> Inspector => self parent isNil ifTrue: [self] ifFalse: [self parent root]
 
   /// The breadcrumb of drilled names from the root to this cursor (for UI).
   /// `#()` at the root.
@@ -275,8 +270,7 @@ sealed typed Object subclass: Inspector
   /// (Inspector on: (Point x: 3 y: 4)) asDictionaries
   /// // => #(#{#drillable => false, #kind => #slot, #label => "x", #name => #x, #value => "3"}, #{#drillable => false, #kind => #slot, #label => "y", #name => #y, #value => "4"})
   /// ```
-  asDictionaries -> List(Dictionary) =>
-    (Erlang beamtalk_inspector) asDictionaries: self
+  asDictionaries -> List(Dictionary) => (Erlang beamtalk_inspector) asDictionaries: self
 
   /// The whole cursor as a single wire-form `Dictionary` (ADR 0095 §7) — the
   /// navigable-node envelope the MCP/browser surfaces render and page through.

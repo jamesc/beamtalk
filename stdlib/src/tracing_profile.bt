@@ -54,5 +54,4 @@ sealed typed Value subclass: TracingProfile
   /// ```beamtalk
   /// (Tracing profile: [1 + 2]) printString includesSubstring: "ms wall"   // => true
   /// ```
-  printString -> String =>
-    (Erlang beamtalk_tracing) profileText: self asDictionary
+  printString -> String => (Erlang beamtalk_tracing) profileText: self asDictionary

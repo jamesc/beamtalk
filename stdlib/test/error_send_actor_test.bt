@@ -23,12 +23,8 @@ TestCase subclass: ErrorSendActorTest
 
   testInstanceReceiverStillRaises =>
     a := ErrorSendActor spawn
-    self assert: ([
-      a raise: "bad" via: 42
-    ] on: Exception do: [:e | e message]) equals: "bad"
-    self assert: ([
-      a raise: "bad" via: 42
-    ] on: Exception do: [:e | e kind]) equals: #user_error
+    self assert: ([a raise: "bad" via: 42] on: Exception do: [:e | e message]) equals: "bad"
+    self assert: ([a raise: "bad" via: 42] on: Exception do: [:e | e kind]) equals: #user_error
     self assert: a count equals: 0
 
   testStateWritingArgumentIsSequenced =>

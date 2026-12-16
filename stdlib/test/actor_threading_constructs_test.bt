@@ -19,15 +19,13 @@ TestCase subclass: ActorThreadingConstructsTest
   tearDown => self.a stop
 
   // ── write-only conditional threads in non-last position ────────────────────
-  testIfTrueNonLastWriteOnlyThreads =>
-    self assert: (self.a ifTrueNonLastWriteOnly: true) equals: 9
+  testIfTrueNonLastWriteOnlyThreads => self assert: (self.a ifTrueNonLastWriteOnly: true) equals: 9
 
   testIfTrueNonLastWriteOnlyFalseUnchanged =>
     self assert: (self.a ifTrueNonLastWriteOnly: false) equals: 0
 
   // ── read+write conditional threads on EVERY invocation ─────────────────────
-  testIfTrueNonLastReadWriteThreads =>
-    self assert: (self.a ifTrueNonLastReadWrite: true) equals: 7
+  testIfTrueNonLastReadWriteThreads => self assert: (self.a ifTrueNonLastReadWrite: true) equals: 7
 
   // Second freshly-spawned actor must also thread (was first-call-only).
   testIfTrueNonLastReadWriteSecondInstanceThreads =>
@@ -59,12 +57,10 @@ TestCase subclass: ActorThreadingConstructsTest
   // ── count: / detect: thread outer-local mutations ──────────────────────────
   testCountNonLastThreads => self assert: self.a countNonLastReadWrite equals: 3
 
-  testDetectNonLastThreads =>
-    self assert: self.a detectNonLastReadWrite equals: 3
+  testDetectNonLastThreads => self assert: self.a detectNonLastReadWrite equals: 3
 
   // ── loop local-assignment RHS threads the accumulator ──────────────────────
-  testToDoAssignRhsThreads =>
-    self assert: self.a toDoAssignRhsReadWrite equals: 15
+  testToDoAssignRhsThreads => self assert: self.a toDoAssignRhsReadWrite equals: 15
 
   // ── ifFalse: threads in non-last position ──────────────────────────────────
   testIfFalseNonLastTrueBranchUnchanged =>
@@ -74,11 +70,9 @@ TestCase subclass: ActorThreadingConstructsTest
     self assert: (self.a ifFalseNonLastReadWrite: false) equals: 7
 
   // ── ifNotNil: threads in non-last position ─────────────────────────────────
-  testIfNotNilNonLastThreads =>
-    self assert: (self.a ifNotNilNonLastReadWrite: 10) equals: 10
+  testIfNotNilNonLastThreads => self assert: (self.a ifNotNilNonLastReadWrite: 10) equals: 10
 
-  testIfNotNilNonLastNilUnchanged =>
-    self assert: (self.a ifNotNilNonLastReadWrite: nil) equals: 0
+  testIfNotNilNonLastNilUnchanged => self assert: (self.a ifNotNilNonLastReadWrite: nil) equals: 0
 
   // ── nested conditional in a branch rebinds the local for an intra-branch read ─
   testNestedConditionalIntraBranchRead =>
@@ -88,21 +82,16 @@ TestCase subclass: ActorThreadingConstructsTest
     self assert: (self.a nestedConditionalIntraBranchRead: false) equals: 0
 
   // ── BT-2356: remaining state-threading list/dict ops thread outer locals ──────
-  testAllSatisfyNonLastThreads =>
-    self assert: self.a allSatisfyNonLastReadWrite equals: 3
+  testAllSatisfyNonLastThreads => self assert: self.a allSatisfyNonLastReadWrite equals: 3
 
-  testAnySatisfyNonLastThreads =>
-    self assert: self.a anySatisfyNonLastReadWrite equals: 3
+  testAnySatisfyNonLastThreads => self assert: self.a anySatisfyNonLastReadWrite equals: 3
 
-  testFlatMapNonLastThreads =>
-    self assert: self.a flatMapNonLastReadWrite equals: 3
+  testFlatMapNonLastThreads => self assert: self.a flatMapNonLastReadWrite equals: 3
 
   // BT-5980: nested in a nil arm, the write reaches the enclosing construct.
-  testPartitionInNilArmThreads =>
-    self assert: (self.a partitionInNilArm: 1) equals: 3
+  testPartitionInNilArmThreads => self assert: (self.a partitionInNilArm: 1) equals: 3
 
-  testPartitionInNilArmNilUnchanged =>
-    self assert: (self.a partitionInNilArm: nil) equals: 0
+  testPartitionInNilArmNilUnchanged => self assert: (self.a partitionInNilArm: nil) equals: 0
 
   // 4 evaluations (the write) and a 3-element list: a leaked construct tuple
   // has size 2.
@@ -116,46 +105,33 @@ TestCase subclass: ActorThreadingConstructsTest
   testPartitionArmValueAnswersTheMatchingListAndKeepsTheWrite =>
     self assert: (self.a partitionArmValue: 1) equals: 302
 
-  testTakeWhileNonLastThreads =>
-    self assert: self.a takeWhileNonLastReadWrite equals: 3
+  testTakeWhileNonLastThreads => self assert: self.a takeWhileNonLastReadWrite equals: 3
 
-  testDropWhileNonLastThreads =>
-    self assert: self.a dropWhileNonLastReadWrite equals: 3
+  testDropWhileNonLastThreads => self assert: self.a dropWhileNonLastReadWrite equals: 3
 
-  testGroupByNonLastThreads =>
-    self assert: self.a groupByNonLastReadWrite equals: 3
+  testGroupByNonLastThreads => self assert: self.a groupByNonLastReadWrite equals: 3
 
-  testPartitionNonLastThreads =>
-    self assert: self.a partitionNonLastReadWrite equals: 3
+  testPartitionNonLastThreads => self assert: self.a partitionNonLastReadWrite equals: 3
 
-  testDoWithKeyNonLastThreads =>
-    self assert: self.a doWithKeyNonLastReadWrite equals: 2
+  testDoWithKeyNonLastThreads => self assert: self.a doWithKeyNonLastReadWrite equals: 2
 
-  testKeysAndValuesDoNonLastThreads =>
-    self assert: self.a keysAndValuesDoNonLastReadWrite equals: 2
+  testKeysAndValuesDoNonLastThreads => self assert: self.a keysAndValuesDoNonLastReadWrite equals: 2
 
   // ── BT-2356 (A): write-only outer locals through foldl list ops ──────────────
-  testDoWriteOnlyNonLastThreads =>
-    self assert: self.a doWriteOnlyNonLast equals: 7
+  testDoWriteOnlyNonLastThreads => self assert: self.a doWriteOnlyNonLast equals: 7
 
-  testCollectWriteOnlyNonLastThreads =>
-    self assert: self.a collectWriteOnlyNonLast equals: 7
+  testCollectWriteOnlyNonLastThreads => self assert: self.a collectWriteOnlyNonLast equals: 7
 
-  testSelectWriteOnlyNonLastThreads =>
-    self assert: self.a selectWriteOnlyNonLast equals: 7
+  testSelectWriteOnlyNonLastThreads => self assert: self.a selectWriteOnlyNonLast equals: 7
 
-  testRejectWriteOnlyNonLastThreads =>
-    self assert: self.a rejectWriteOnlyNonLast equals: 7
+  testRejectWriteOnlyNonLastThreads => self assert: self.a rejectWriteOnlyNonLast equals: 7
 
-  testCountWriteOnlyNonLastThreads =>
-    self assert: self.a countWriteOnlyNonLast equals: 7
+  testCountWriteOnlyNonLastThreads => self assert: self.a countWriteOnlyNonLast equals: 7
 
-  testDetectWriteOnlyNonLastThreads =>
-    self assert: self.a detectWriteOnlyNonLast equals: true
+  testDetectWriteOnlyNonLastThreads => self assert: self.a detectWriteOnlyNonLast equals: true
 
   // ── BT-2356 (B): nested list-op mutation inside a conditional branch ──────────
-  testNestedListOpInBranchThreads =>
-    self assert: (self.a nestedListOpInBranch: true) equals: 6
+  testNestedListOpInBranchThreads => self assert: (self.a nestedListOpInBranch: true) equals: 6
 
   testNestedListOpInBranchFalseUnchanged =>
     self assert: (self.a nestedListOpInBranch: false) equals: 0

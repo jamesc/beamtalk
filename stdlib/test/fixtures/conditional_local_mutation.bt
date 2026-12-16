@@ -28,11 +28,10 @@ Value subclass: ConditionalLocalMutation
   testMultipleMutations: flag =>
     x := 1
     y := 10
-    flag
-      ifTrue: [
-        x := 2
-        y := 20
-      ]
+    flag ifTrue: [
+      x := 2
+      y := 20
+    ]
     x + y
 
   // Mutation with expression (not just literal)

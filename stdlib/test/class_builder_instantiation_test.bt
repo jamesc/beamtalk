@@ -25,10 +25,7 @@ TestCase subclass: ClassBuilderInstantiationTest
 
   // AC: `(Beamtalk classNamed: #X) new` returns a usable instance with field a = 1.
   testNewUsesFieldDefaults =>
-    Object classBuilder name: #BT2275New;
-      superclass: Object;
-      fields: #{#a => 1};
-      register
+    Object classBuilder name: #BT2275New; superclass: Object; fields: #{#a => 1}; register
     self.cls := Beamtalk classNamed: #BT2275New
     instance := self.cls new
     self assert: (instance fieldAt: #a) equals: 1

@@ -22,9 +22,9 @@ Actor subclass: ConditionalHofStateActor
 
   // --- ifTrue:ifFalse: wrapping do: with field mutations in both branches ---
   conditionalDoToggle: flag with: list =>
-    flag ifTrue: [
-      list do: [:each | self.count := self.count + each]
-    ] ifFalse: [list do: [:each | self.count := self.count - each]]
+    flag
+      ifTrue: [list do: [:each | self.count := self.count + each]]
+      ifFalse: [list do: [:each | self.count := self.count - each]]
     self.count
 
   // --- do: wrapping ifTrue: with field mutation ---
@@ -36,11 +36,10 @@ Actor subclass: ConditionalHofStateActor
   // --- collect: wrapping ifTrue: with field mutation ---
   // Returns collected results AND mutates count
   collectWithConditionalMutation: list =>
-    result := list
-      collect: [:each |
-        each > 0 ifTrue: [self.count := self.count + 1]
-        each * 2
-      ]
+    result := list collect: [:each |
+      each > 0 ifTrue: [self.count := self.count + 1]
+      each * 2
+    ]
     self.items := result
     self.count
 
@@ -51,30 +50,26 @@ Actor subclass: ConditionalHofStateActor
 
   // --- Triple nesting: ifTrue: wrapping do: wrapping ifTrue: ---
   tripleNested: flag with: list =>
-    flag ifTrue: [
-      list do: [:each | each > 0 ifTrue: [self.count := self.count + each]]
-    ]
+    flag ifTrue: [list do: [:each | each > 0 ifTrue: [self.count := self.count + each]]]
     self.count
 
   // --- select: wrapping ifTrue: with field mutation ---
   // Filter positives AND count how many were positive
   selectWithConditionalMutation: list =>
-    result := list
-      select: [:each |
-        each > 0 ifTrue: [self.count := self.count + 1]
-        each > 0
-      ]
+    result := list select: [:each |
+      each > 0 ifTrue: [self.count := self.count + 1]
+      each > 0
+    ]
     self.items := result
     self.count
 
   // --- reject: wrapping ifTrue: with field mutation ---
   // Reject negatives AND count how many were rejected
   rejectWithConditionalMutation: list =>
-    result := list
-      reject: [:each |
-        each < 0 ifTrue: [self.count := self.count + 1]
-        each < 0
-      ]
+    result := list reject: [:each |
+      each < 0 ifTrue: [self.count := self.count + 1]
+      each < 0
+    ]
     self.items := result
     self.count
 
@@ -91,15 +86,14 @@ Actor subclass: ConditionalHofStateActor
 
   // --- collect: with ifTrue:ifFalse: as last expression (result IS the conditional) ---
   collectConditionalLast: list =>
-    self.items := list
-      collect: [:each |
-        each > 0
-          ifTrue: [
-            self.count := self.count + 1
-            each * 10
-          ]
-          ifFalse: [each]
-      ]
+    self.items := list collect: [:each |
+      each > 0
+        ifTrue: [
+          self.count := self.count + 1
+          each * 10
+        ]
+        ifFalse: [each]
+    ]
     self.items
 
   getCount => self.count

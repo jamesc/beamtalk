@@ -55,9 +55,7 @@ Actor subclass: SchemeEnv
   /// Set this frame's parent environment (used during construction).
   /// Raises an error if `p` is `self` to prevent self-parent loops.
   setParent: p =>
-    (p =:= self) ifTrue: [
-      ^self error: "Cycle detected: environment cannot be its own parent"
-    ]
+    (p =:= self) ifTrue: [^self error: "Cycle detected: environment cannot be its own parent"]
     self.parent := p
 
   /// Create a child environment that binds each name in `params` to the
@@ -71,15 +69,12 @@ Actor subclass: SchemeEnv
   /// child lookup: "y"   // => 4
   /// ```
   extend: params values: vals =>
-    (params size =:= vals size)
-      ifFalse: [
-        ^self
-          error: "Arity mismatch: expected "
-            ++ params size printString
-            ++ ", got "
-            ++ vals size printString
-      ]
-    newBindings := (params zip: vals) inject: #{} into: [:d :pair |
-      d at: pair first put: pair last
+    (params size =:= vals size) ifFalse: [
+      ^self
+        error: "Arity mismatch: expected "
+          ++ params size printString
+          ++ ", got "
+          ++ vals size printString
     ]
+    newBindings := (params zip: vals) inject: #{} into: [:d :pair | d at: pair first put: pair last]
     SchemeEnv spawnWith: #{#bindings => newBindings, #parent => self}

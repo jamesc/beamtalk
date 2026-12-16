@@ -19,36 +19,31 @@ Actor subclass: Bt4276FoldInClosure
   // The closure is run in the same iteration that creates it.
   injectInClosureRunInLoop =>
     t := 0
-    #(1, 2)
-      do: [:x |
-        b := [x + (self.items inject: 0 into: [:acc :y | acc + self bump])]
-        t := b value
-      ]
+    #(1, 2) do: [:x |
+      b := [x + (self.items inject: 0 into: [:acc :y | acc + self bump])]
+      t := b value
+    ]
     t
 
   // The closures are run after the loop that creates them.
   injectInClosuresRunAfterLoop =>
-    r := #(1, 2) collect: [:x |
-      [x + (self.items inject: 0 into: [:acc :y | acc + self bump])]
-    ]
+    r := #(1, 2) collect: [:x | [x + (self.items inject: 0 into: [:acc :y | acc + self bump])]]
     r collect: [:blk | blk value]
 
   // A `do:` whose block sends to `self`, as a receiver in the closure.
   doReceiverInClosure =>
-    #(1, 2)
-      do: [:x |
-        b := [(self.items do: [:y | self bump]) isNil]
-        b value
-      ]
+    #(1, 2) do: [:x |
+      b := [(self.items do: [:y | self bump]) isNil]
+      b value
+    ]
     self.n
 
   // A `collect:` whose block writes a field, as a receiver in the closure.
   collectWritingFieldInClosure =>
-    #(1, 2)
-      do: [:x |
-        b := [(self.items collect: [:y | self.n := self.n + 1]) size]
-        b value
-      ]
+    #(1, 2) do: [:x |
+      b := [(self.items collect: [:y | self.n := self.n + 1]) size]
+      b value
+    ]
     self.n
 
   // The closure is passed to an ordinary method (a user HOM) that runs it
@@ -59,10 +54,7 @@ Actor subclass: Bt4276FoldInClosure
 
   injectInClosurePassedToMethod =>
     t := 0
-    #(1, 2)
-      do: [:x |
-        t := self twice: [
-          x + (self.items inject: 0 into: [:acc :y | acc + self bump])
-        ]
-      ]
+    #(1, 2) do: [:x |
+      t := self twice: [x + (self.items inject: 0 into: [:acc :y | acc + self bump])]
+    ]
     t

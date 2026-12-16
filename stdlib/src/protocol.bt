@@ -82,8 +82,7 @@ sealed typed Object subclass: Protocol
   /// ```beamtalk
   /// Protocol usersOf: #Comparable   // => #(DateTime, Duration, String, Uuid)
   /// ```
-  class usersOf: protocolName :: Symbol -> List(Behaviour) =>
-    @primitive "protocolUsersOf"
+  class usersOf: protocolName :: Symbol -> List(Behaviour) => @primitive "protocolUsersOf"
 
   /// Return all registered protocol names.
   ///

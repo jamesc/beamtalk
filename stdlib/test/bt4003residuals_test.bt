@@ -51,11 +51,10 @@ TestCase subclass: Bt4003ResidualsTest
   vClosureOwnLocalReturn =>
     b := [:z |
       w := z
-      #(1, 2)
-        do: [:k |
-          w := w + k
-          k == 2 ifTrue: [^w]
-        ]
+      #(1, 2) do: [:k |
+        w := w + k
+        k == 2 ifTrue: [^w]
+      ]
       -2
     ]
     b value: 10
@@ -69,12 +68,11 @@ TestCase subclass: Bt4003ResidualsTest
 
   vTupleAccDoReturn =>
     t := 0
-    #(1, 2, 3)
-      do: [:x |
-        t := t + x
-        self.n := self.n + 1
-        x == 2 ifTrue: [^#(t, self.n)]
-      ]
+    #(1, 2, 3) do: [:x |
+      t := t + x
+      self.n := self.n + 1
+      x == 2 ifTrue: [^#(t, self.n)]
+    ]
     -1
 
   testEnsureWriteLast =>
@@ -85,7 +83,9 @@ TestCase subclass: Bt4003ResidualsTest
   testEnsureRaiseBeforeWrite =>
     self assert: (self vEnsureRaiseBeforeWrite: ClosureCellRecorder spawn) equals: 0
     self assert: (Bt4003ResidualsClass ensureRaiseBeforeWrite: ClosureCellRecorder spawn) equals: 0
-    self assert: (Bt4003ResidualsActor spawn ensureRaiseBeforeWrite: ClosureCellRecorder spawn) equals: 0
+    self
+      assert: (Bt4003ResidualsActor spawn ensureRaiseBeforeWrite: ClosureCellRecorder spawn)
+      equals: 0
 
   testClosureOwnLocalReturn =>
     self assert: self vClosureOwnLocalReturn equals: 13

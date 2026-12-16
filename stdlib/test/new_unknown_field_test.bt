@@ -82,9 +82,7 @@ TestCase subclass: NewUnknownFieldTest
 
   testActorSpawnWithViaPerformRaises =>
     d := (Dictionary new at: #bogus put: 1) at: #value put: 1
-    self should: [
-      Counter perform: #spawnWith: withArguments: (#() add: d)
-    ] raise: #unknown_field
+    self should: [Counter perform: #spawnWith: withArguments: (#() add: d)] raise: #unknown_field
 
   testActorSubclassUnknownKeyRaises =>
     d := (Dictionary new at: #bogus put: 1) at: #value put: 1

@@ -33,9 +33,7 @@ TestCase subclass: RenameSelectorTest
       methods: #{#bump => [:_self | 1]};
       register
 
-    self should: [
-      self.cls renameSelector: #bump to: #boost
-    ] raise: #runtime_error
+    self should: [self.cls renameSelector: #bump to: #boost] raise: #runtime_error
 
   // BT-5803: a new selector that is not one selector is refused as
   // invalid_argument by the primitive itself, before the dynamic-class
@@ -46,12 +44,8 @@ TestCase subclass: RenameSelectorTest
       methods: #{#bump => [:_self | 1]};
       register
 
-    self should: [
-      self.cls renameSelector: #bump to: #'bump bar'
-    ] raise: #invalid_argument
-    self should: [
-      self.cls renameSelector: #bump to: #a:b
-    ] raise: #invalid_argument
+    self should: [self.cls renameSelector: #bump to: #'bump bar'] raise: #invalid_argument
+    self should: [self.cls renameSelector: #bump to: #a:b] raise: #invalid_argument
     self assert: (self.cls includesSelector: #bump)
 
   // ADR 0127 §11/§12 (BT-3656): `DateTime` composes `uses: Comparable`, so
@@ -60,9 +54,9 @@ TestCase subclass: RenameSelectorTest
   // single-class rename refuses it rather than rewriting only one user of a
   // selector whose site closure spans every user of the trait.
   testRenameRefusesProtocolProvidedSelector =>
-    self should: [
-      DateTime renameSelector: #between:and: to: #withinLow:high:
-    ] raise: #protocol_provided_selector
+    self
+      should: [DateTime renameSelector: #between:and: to: #withinLow:high:]
+      raise: #protocol_provided_selector
 
   // Collision refusal (ADR 0114 § Decision): `NewSelector` already locally
   // defined raises rather than silently overwriting.
@@ -72,9 +66,7 @@ TestCase subclass: RenameSelectorTest
       methods: #{#foo => [:_self | 1], #bar => [:_self | 2]};
       register
 
-    self should: [
-      self.cls renameSelector: #foo to: #bar
-    ] raise: #selector_already_exists
+    self should: [self.cls renameSelector: #foo to: #bar] raise: #selector_already_exists
 
   // Bare form raises selector_not_found (ADR 0112's kind, reused) when
   // OldSelector resolves nowhere locally.
@@ -84,9 +76,7 @@ TestCase subclass: RenameSelectorTest
       methods: #{#onlyThis => [:_self | 1]};
       register
 
-    self should: [
-      self.cls renameSelector: #missing to: #stillMissing
-    ] raise: #selector_not_found
+    self should: [self.cls renameSelector: #missing to: #stillMissing] raise: #selector_not_found
 
   // renameSelector:to:ifAbsent: runs the block instead of raising when
   // OldSelector is absent — the collision/dynamic-source refusals above are
@@ -97,8 +87,5 @@ TestCase subclass: RenameSelectorTest
       methods: #{#onlyThis => [:_self | 1]};
       register
 
-    result := self.cls
-      renameSelector: #missing
-      to: #stillMissing
-      ifAbsent: ["not found"]
+    result := self.cls renameSelector: #missing to: #stillMissing ifAbsent: ["not found"]
     self assert: result equals: "not found"

@@ -12,78 +12,233 @@
 TestCase subclass: Adr0131DoProducerTest
 
   testDoAsAssignedValue =>
-    self assert: #[Adr0131DoProducerClass doAsAssignedValue, (Adr0131DoProducerValue new) doAsAssignedValue, (Adr0131DoProducerActor spawn) doAsAssignedValue] equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doAsAssignedValue,
+        (Adr0131DoProducerValue new) doAsAssignedValue,
+        (Adr0131DoProducerActor spawn) doAsAssignedValue
+      ]
+      equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
 
   testDoInLiteral =>
-    self assert: #[Adr0131DoProducerClass doInLiteral, (Adr0131DoProducerValue new) doInLiteral, (Adr0131DoProducerActor spawn) doInLiteral] equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doInLiteral,
+        (Adr0131DoProducerValue new) doInLiteral,
+        (Adr0131DoProducerActor spawn) doInLiteral
+      ]
+      equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
 
   testDoReturnedInLiteral =>
-    self assert: #[Adr0131DoProducerClass doReturnedInLiteral, (Adr0131DoProducerValue new) doReturnedInLiteral, (Adr0131DoProducerActor spawn) doReturnedInLiteral] equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doReturnedInLiteral,
+        (Adr0131DoProducerValue new) doReturnedInLiteral,
+        (Adr0131DoProducerActor spawn) doReturnedInLiteral
+      ]
+      equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
 
   testDoAsReceiver =>
-    self assert: #[Adr0131DoProducerClass doAsReceiver, (Adr0131DoProducerValue new) doAsReceiver, (Adr0131DoProducerActor spawn) doAsReceiver] equals: #[#[true, 3], #[true, 3], #[true, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doAsReceiver,
+        (Adr0131DoProducerValue new) doAsReceiver,
+        (Adr0131DoProducerActor spawn) doAsReceiver
+      ]
+      equals: #[#[true, 3], #[true, 3], #[true, 3]]
 
   testDoTwoLocals =>
-    self assert: #[Adr0131DoProducerClass doTwoLocals, (Adr0131DoProducerValue new) doTwoLocals, (Adr0131DoProducerActor spawn) doTwoLocals] equals: #[#[3, 20], #[3, 20], #[3, 20]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doTwoLocals,
+        (Adr0131DoProducerValue new) doTwoLocals,
+        (Adr0131DoProducerActor spawn) doTwoLocals
+      ]
+      equals: #[#[3, 20], #[3, 20], #[3, 20]]
 
   testDoTwice =>
-    self assert: #[Adr0131DoProducerClass doTwice, (Adr0131DoProducerValue new) doTwice, (Adr0131DoProducerActor spawn) doTwice] equals: #[#[nil, nil, 6], #[nil, nil, 6], #[nil, nil, 6]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doTwice,
+        (Adr0131DoProducerValue new) doTwice,
+        (Adr0131DoProducerActor spawn) doTwice
+      ]
+      equals: #[#[nil, nil, 6], #[nil, nil, 6], #[nil, nil, 6]]
 
   testDoAfterLeftRead =>
-    self assert: #[Adr0131DoProducerClass doAfterLeftRead, (Adr0131DoProducerValue new) doAfterLeftRead, (Adr0131DoProducerActor spawn) doAfterLeftRead] equals: #[#[0, nil, 3], #[0, nil, 3], #[0, nil, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doAfterLeftRead,
+        (Adr0131DoProducerValue new) doAfterLeftRead,
+        (Adr0131DoProducerActor spawn) doAfterLeftRead
+      ]
+      equals: #[#[0, nil, 3], #[0, nil, 3], #[0, nil, 3]]
 
   testDoParenthesisedAssigned =>
-    self assert: #[Adr0131DoProducerClass doParenthesisedAssigned, (Adr0131DoProducerValue new) doParenthesisedAssigned, (Adr0131DoProducerActor spawn) doParenthesisedAssigned] equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doParenthesisedAssigned,
+        (Adr0131DoProducerValue new) doParenthesisedAssigned,
+        (Adr0131DoProducerActor spawn) doParenthesisedAssigned
+      ]
+      equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
 
   testDoStatementThenRead =>
-    self assert: #[Adr0131DoProducerClass doStatementThenRead, (Adr0131DoProducerValue new) doStatementThenRead, (Adr0131DoProducerActor spawn) doStatementThenRead] equals: #[3, 3, 3]
+    self
+      assert: #[
+        Adr0131DoProducerClass doStatementThenRead,
+        (Adr0131DoProducerValue new) doStatementThenRead,
+        (Adr0131DoProducerActor spawn) doStatementThenRead
+      ]
+      equals: #[3, 3, 3]
 
   testDoAsArgument =>
-    self assert: #[Adr0131DoProducerClass doAsArgument, (Adr0131DoProducerValue new) doAsArgument, (Adr0131DoProducerActor spawn) doAsArgument] equals: #[#[4, 3], #[4, 3], #[4, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doAsArgument,
+        (Adr0131DoProducerValue new) doAsArgument,
+        (Adr0131DoProducerActor spawn) doAsArgument
+      ]
+      equals: #[#[4, 3], #[4, 3], #[4, 3]]
 
   testDoWithSelfSend =>
-    self assert: #[Adr0131DoProducerClass doWithSelfSend, (Adr0131DoProducerValue new) doWithSelfSend, (Adr0131DoProducerActor spawn) doWithSelfSend] equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doWithSelfSend,
+        (Adr0131DoProducerValue new) doWithSelfSend,
+        (Adr0131DoProducerActor spawn) doWithSelfSend
+      ]
+      equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
 
   testDictLiteralDoAssigned =>
-    self assert: #[Adr0131DoProducerClass dictLiteralDoAssigned, (Adr0131DoProducerValue new) dictLiteralDoAssigned, (Adr0131DoProducerActor spawn) dictLiteralDoAssigned] equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
+    self
+      assert: #[
+        Adr0131DoProducerClass dictLiteralDoAssigned,
+        (Adr0131DoProducerValue new) dictLiteralDoAssigned,
+        (Adr0131DoProducerActor spawn) dictLiteralDoAssigned
+      ]
+      equals: #[#[nil, 3], #[nil, 3], #[nil, 3]]
 
   testDictLiteralDoInToDo =>
-    self assert: #[Adr0131DoProducerClass dictLiteralDoInToDo, (Adr0131DoProducerValue new) dictLiteralDoInToDo, (Adr0131DoProducerActor spawn) dictLiteralDoInToDo] equals: #[6, 6, 6]
+    self
+      assert: #[
+        Adr0131DoProducerClass dictLiteralDoInToDo,
+        (Adr0131DoProducerValue new) dictLiteralDoInToDo,
+        (Adr0131DoProducerActor spawn) dictLiteralDoInToDo
+      ]
+      equals: #[6, 6, 6]
 
   testDoReadsAndWrites =>
-    self assert: #[Adr0131DoProducerClass doReadsAndWrites, (Adr0131DoProducerValue new) doReadsAndWrites, (Adr0131DoProducerActor spawn) doReadsAndWrites] equals: #[#[nil, 10], #[nil, 10], #[nil, 10]]
+    self
+      assert: #[
+        Adr0131DoProducerClass doReadsAndWrites,
+        (Adr0131DoProducerValue new) doReadsAndWrites,
+        (Adr0131DoProducerActor spawn) doReadsAndWrites
+      ]
+      equals: #[#[nil, 10], #[nil, 10], #[nil, 10]]
 
   testKeyedDoReturnedInArm =>
-    self assert: #[Adr0131DoProducerClass keyedDoReturnedInArm: true, (Adr0131DoProducerValue new) keyedDoReturnedInArm: true] equals: #[nil, nil]
+    self
+      assert: #[
+        Adr0131DoProducerClass keyedDoReturnedInArm: true,
+        (Adr0131DoProducerValue new) keyedDoReturnedInArm: true
+      ]
+      equals: #[nil, nil]
 
   testKeyedDoNotReturnedInArm =>
-    self assert: #[Adr0131DoProducerClass keyedDoReturnedInArm: false, (Adr0131DoProducerValue new) keyedDoReturnedInArm: false] equals: #[0, 0]
+    self
+      assert: #[
+        Adr0131DoProducerClass keyedDoReturnedInArm: false,
+        (Adr0131DoProducerValue new) keyedDoReturnedInArm: false
+      ]
+      equals: #[0, 0]
 
   testCollectWithNestedLoopWrite =>
-    self assert: #[Adr0131DoProducerClass collectWithNestedLoopWrite, (Adr0131DoProducerValue new) collectWithNestedLoopWrite, (Adr0131DoProducerActor spawn) collectWithNestedLoopWrite] equals: #[#[#(1, 2), 6], #[#(1, 2), 6], #[#(1, 2), 6]]
+    self
+      assert: #[
+        Adr0131DoProducerClass collectWithNestedLoopWrite,
+        (Adr0131DoProducerValue new) collectWithNestedLoopWrite,
+        (Adr0131DoProducerActor spawn) collectWithNestedLoopWrite
+      ]
+      equals: #[#[#(1, 2), 6], #[#(1, 2), 6], #[#(1, 2), 6]]
 
   testSelectWithNestedLoopWrite =>
-    self assert: #[Adr0131DoProducerClass selectWithNestedLoopWrite, (Adr0131DoProducerValue new) selectWithNestedLoopWrite, (Adr0131DoProducerActor spawn) selectWithNestedLoopWrite] equals: #[#[#(2, 3), 9], #[#(2, 3), 9], #[#(2, 3), 9]]
+    self
+      assert: #[
+        Adr0131DoProducerClass selectWithNestedLoopWrite,
+        (Adr0131DoProducerValue new) selectWithNestedLoopWrite,
+        (Adr0131DoProducerActor spawn) selectWithNestedLoopWrite
+      ]
+      equals: #[#[#(2, 3), 9], #[#(2, 3), 9], #[#(2, 3), 9]]
 
   // BT-3813: `^xs do: [...]` inside a block in a class or value-type method
   // answers `nil` (the `^` fires) or falls through to `t` (it does not).
   testDoReturnedInArm =>
-    self assert: #[Adr0131DoProducerClass doReturnedInArm: true, (Adr0131DoProducerValue new) doReturnedInArm: true, Adr0131DoProducerClass doReturnedInArm: false, (Adr0131DoProducerValue new) doReturnedInArm: false] equals: #[nil, nil, 0, 0]
+    self
+      assert: #[
+        Adr0131DoProducerClass doReturnedInArm: true,
+        (Adr0131DoProducerValue new) doReturnedInArm: true,
+        Adr0131DoProducerClass doReturnedInArm: false,
+        (Adr0131DoProducerValue new) doReturnedInArm: false
+      ]
+      equals: #[nil, nil, 0, 0]
 
   testDictDoReturnedInArm =>
-    self assert: #[Adr0131DoProducerClass dictDoReturnedInArm: true, (Adr0131DoProducerValue new) dictDoReturnedInArm: true, Adr0131DoProducerClass dictDoReturnedInArm: false, (Adr0131DoProducerValue new) dictDoReturnedInArm: false] equals: #[nil, nil, 0, 0]
+    self
+      assert: #[
+        Adr0131DoProducerClass dictDoReturnedInArm: true,
+        (Adr0131DoProducerValue new) dictDoReturnedInArm: true,
+        Adr0131DoProducerClass dictDoReturnedInArm: false,
+        (Adr0131DoProducerValue new) dictDoReturnedInArm: false
+      ]
+      equals: #[nil, nil, 0, 0]
 
   testDoReturnedInHandler =>
-    self assert: #[Adr0131DoProducerClass doReturnedInHandler: true, (Adr0131DoProducerValue new) doReturnedInHandler: true, Adr0131DoProducerClass doReturnedInHandler: false, (Adr0131DoProducerValue new) doReturnedInHandler: false] equals: #[nil, nil, 10, 10]
+    self
+      assert: #[
+        Adr0131DoProducerClass doReturnedInHandler: true,
+        (Adr0131DoProducerValue new) doReturnedInHandler: true,
+        Adr0131DoProducerClass doReturnedInHandler: false,
+        (Adr0131DoProducerValue new) doReturnedInHandler: false
+      ]
+      equals: #[nil, nil, 10, 10]
 
   testDictDoReturnedInHandler =>
-    self assert: #[Adr0131DoProducerClass dictDoReturnedInHandler: true, (Adr0131DoProducerValue new) dictDoReturnedInHandler: true, Adr0131DoProducerClass dictDoReturnedInHandler: false, (Adr0131DoProducerValue new) dictDoReturnedInHandler: false] equals: #[nil, nil, 10, 10]
+    self
+      assert: #[
+        Adr0131DoProducerClass dictDoReturnedInHandler: true,
+        (Adr0131DoProducerValue new) dictDoReturnedInHandler: true,
+        Adr0131DoProducerClass dictDoReturnedInHandler: false,
+        (Adr0131DoProducerValue new) dictDoReturnedInHandler: false
+      ]
+      equals: #[nil, nil, 10, 10]
 
   testDoReturnedInClosure =>
-    self assert: #[Adr0131DoProducerClass doReturnedInClosure: 5, (Adr0131DoProducerValue new) doReturnedInClosure: 5, Adr0131DoProducerClass doReturnedInClosure: 0, (Adr0131DoProducerValue new) doReturnedInClosure: 0] equals: #[nil, nil, 0, 0]
+    self
+      assert: #[
+        Adr0131DoProducerClass doReturnedInClosure: 5,
+        (Adr0131DoProducerValue new) doReturnedInClosure: 5,
+        Adr0131DoProducerClass doReturnedInClosure: 0,
+        (Adr0131DoProducerValue new) doReturnedInClosure: 0
+      ]
+      equals: #[nil, nil, 0, 0]
 
   testDictDoReturnedInClosure =>
-    self assert: #[Adr0131DoProducerClass dictDoReturnedInClosure: 5, (Adr0131DoProducerValue new) dictDoReturnedInClosure: 5, Adr0131DoProducerClass dictDoReturnedInClosure: 0, (Adr0131DoProducerValue new) dictDoReturnedInClosure: 0] equals: #[nil, nil, 0, 0]
+    self
+      assert: #[
+        Adr0131DoProducerClass dictDoReturnedInClosure: 5,
+        (Adr0131DoProducerValue new) dictDoReturnedInClosure: 5,
+        Adr0131DoProducerClass dictDoReturnedInClosure: 0,
+        (Adr0131DoProducerValue new) dictDoReturnedInClosure: 0
+      ]
+      equals: #[nil, nil, 0, 0]
 
   testKeyedDoReturnedInClosure =>
-    self assert: #[Adr0131DoProducerClass keyedDoReturnedInClosure: 5, (Adr0131DoProducerValue new) keyedDoReturnedInClosure: 5, Adr0131DoProducerClass keyedDoReturnedInClosure: 0, (Adr0131DoProducerValue new) keyedDoReturnedInClosure: 0] equals: #[nil, nil, 0, 0]
+    self
+      assert: #[
+        Adr0131DoProducerClass keyedDoReturnedInClosure: 5,
+        (Adr0131DoProducerValue new) keyedDoReturnedInClosure: 5,
+        Adr0131DoProducerClass keyedDoReturnedInClosure: 0,
+        (Adr0131DoProducerValue new) keyedDoReturnedInClosure: 0
+      ]
+      equals: #[nil, nil, 0, 0]

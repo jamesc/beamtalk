@@ -19,14 +19,11 @@ TestCase subclass: TranscriptTest
 
   testShowCrSucceeds => self assert: (Transcript showCr: "hello") equals: nil
 
-  testCascadeSucceeds =>
-    self assert: (Transcript show: "a"; cr; show: "b") equals: nil
+  testCascadeSucceeds => self assert: (Transcript show: "a"; cr; show: "b") equals: nil
 
-  testRecentRaisesNoWorkspace =>
-    self should: [Transcript recent] raise: #no_workspace
+  testRecentRaisesNoWorkspace => self should: [Transcript recent] raise: #no_workspace
 
-  testClearRaisesNoWorkspace =>
-    self should: [Transcript clear] raise: #no_workspace
+  testClearRaisesNoWorkspace => self should: [Transcript clear] raise: #no_workspace
 
   testRespondsToFacadeSelectors =>
     self assert: (Transcript class includesSelector: #show:)

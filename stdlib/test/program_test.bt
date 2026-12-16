@@ -9,8 +9,7 @@
 
 TestCase subclass: ProgramTest
 
-  testCommandNameReturnsString =>
-    self assert: Program commandName class equals: String
+  testCommandNameReturnsString => self assert: Program commandName class equals: String
 
   testCommandNameDefaultsToBeamtalk =>
     // Under the test workspace the program_name env is unset, so commandName
@@ -45,8 +44,7 @@ TestCase subclass: ProgramTest
     // never nil.
     self should: [Program package] raise: #no_program_package
 
-  testExitZeroUnderTestRaisesProgramExit =>
-    self should: [Program exit] raise: #program_exit
+  testExitZeroUnderTestRaisesProgramExit => self should: [Program exit] raise: #program_exit
 
   // NOTE: connected-mode `Program exit: N` (non-node-owning) no longer raises an
   // error — it raises a tagged `script_exit` signal that the session evaluator

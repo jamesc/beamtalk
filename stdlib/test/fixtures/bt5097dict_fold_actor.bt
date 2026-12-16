@@ -11,26 +11,23 @@ Actor subclass: Bt5097DictFoldActor
 
   selectWriting =>
     t := 0
-    r := #{#a => 1, #b => 2, #c => 3}
-      select: [:v |
-        self.n := self.n + 1
-        t := t + v
-        v > 1
-      ]
+    r := #{#a => 1, #b => 2, #c => 3} select: [:v |
+      self.n := self.n + 1
+      t := t + v
+      v > 1
+    ]
     #[r, self.n, t]
 
   rejectWriting =>
-    r := #{#a => 1, #b => 2, #c => 3}
-      reject: [:v |
-        self.n := self.n + 1
-        v > 1
-      ]
+    r := #{#a => 1, #b => 2, #c => 3} reject: [:v |
+      self.n := self.n + 1
+      v > 1
+    ]
     #[r, self.n]
 
   collectWriting =>
-    r := #{#a => 1, #b => 2}
-      collect: [:v |
-        self.n := self.n + v
-        v * 10
-      ]
+    r := #{#a => 1, #b => 2} collect: [:v |
+      self.n := self.n + v
+      v * 10
+    ]
     #[r, self.n]

@@ -20,12 +20,11 @@ TestCase subclass: StringPrintStringEscapeTest
     // Tripwire: the loop below must actually run — a silently empty corpus
     // would pass every assertion by running none of them.
     self assert: (cases size > 0)
-    cases
-      do: [:case |
-        value := case at: "value"
-        display := case at: "display"
-        self assert: value printString equals: display
-      ]
+    cases do: [:case |
+      value := case at: "value"
+      display := case at: "display"
+      self assert: value printString equals: display
+    ]
 
   testPrintStringPlainAndEmpty =>
     self assert: "hello" printString equals: """hello"""

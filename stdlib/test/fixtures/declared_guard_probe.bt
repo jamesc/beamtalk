@@ -26,11 +26,10 @@ Value subclass: DeclaredGuardProbe
     #positive
 
   tagTwice: n :: Integer =>
-    n > 0
-      ifTrue: [
-        self tag: #first
-        ^self tag: #second
-      ]
+    n > 0 ifTrue: [
+      self tag: #first
+      ^self tag: #second
+    ]
     #other
 
   tagOutside: n :: Integer =>

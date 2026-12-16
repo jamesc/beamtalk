@@ -24,13 +24,11 @@ Actor subclass: SelfSendHomFoldPool
   state: groups = #(#(1, 2), #(3))
 
   // ── forwarding HOMs: opaque `block` straight to the primitive ─────────────
-  sealed fwdInject: initial into: block =>
-    self.items inject: initial into: block
+  sealed fwdInject: initial into: block => self.items inject: initial into: block
 
   sealed fwdDetect: block => self.items detect: block
 
-  sealed fwdDetect: block ifNone: noneBlock =>
-    self.items detect: block ifNone: noneBlock
+  sealed fwdDetect: block ifNone: noneBlock => self.items detect: block ifNone: noneBlock
 
   sealed fwdCount: block => self.items count: block
 
@@ -60,8 +58,7 @@ Actor subclass: SelfSendHomFoldPool
 
   nestedInjectPlusOne: block => (self.items inject: 0 into: block) + 1
 
-  nestedAnyAnswer: block =>
-    (self.items anySatisfy: block) ifTrue: ["yes"] ifFalse: ["no"]
+  nestedAnyAnswer: block => (self.items anySatisfy: block) ifTrue: ["yes"] ifFalse: ["no"]
 
   sealed doWhen: flag with: block =>
     flag ifTrue: [self.items do: block]
@@ -91,8 +88,7 @@ Actor subclass: SelfSendHomFoldPool
 
   sealed fwdSort: block => self.items sort: block
 
-  sealed fwdIfNone: noneBlock =>
-    self.items detect: [:x | x > 20] ifNone: noneBlock
+  sealed fwdIfNone: noneBlock => self.items detect: [:x | x > 20] ifNone: noneBlock
 
   // ── callers inside the actor (BT-3908) ──────────────────────────────────
   pureInject => self fwdInject: 0 into: [:a :x | a + x]
@@ -148,12 +144,11 @@ Actor subclass: SelfSendHomFoldPool
   sealed fwdGroupsCollect: block => self.groups collect: block
 
   groupWeights =>
-    self
-      fwdGroupsCollect: [:xs |
-        n := 0
-        xs do: [:y | n := n + (self weight: y)]
-        n
-      ]
+    self fwdGroupsCollect: [:xs |
+      n := 0
+      xs do: [:y | n := n + (self weight: y)]
+      n
+    ]
 
   // A Tier 1 block of one argument too many for its position (an `ifNone:`
   // handler takes none).

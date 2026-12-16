@@ -69,7 +69,9 @@ TestCase subclass: RegexTest
     // No match leaves string unchanged
     self assert: ("hello" replaceRegex: "[0-9]+" with: "X") equals: "hello"
     // Replace first match with compiled regex
-    self assert: ("abc123def456" replaceRegex: (Regex from: "[0-9]+") unwrap with: "NUM") equals: "abcNUMdef456"
+    self
+      assert: ("abc123def456" replaceRegex: (Regex from: "[0-9]+") unwrap with: "NUM")
+      equals: "abcNUMdef456"
 
   testStringReplaceallregexWith =>
     // Replace all matches
@@ -77,7 +79,9 @@ TestCase subclass: RegexTest
     // No match leaves string unchanged
     self assert: ("hello" replaceAllRegex: "[0-9]+" with: "X") equals: "hello"
     // Replace all with compiled regex
-    self assert: ("a1b2c3" replaceAllRegex: (Regex from: "[0-9]+") unwrap with: "N") equals: "aNbNcN"
+    self
+      assert: ("a1b2c3" replaceAllRegex: (Regex from: "[0-9]+") unwrap with: "N")
+      equals: "aNbNcN"
 
   testStringSplitregex =>
     // Split on one or more commas
@@ -104,18 +108,14 @@ TestCase subclass: RegexTest
     @expect type
     self assert: ((Regex from: "(" options: #(#caseless)) error reason at: 2) equals: 1
     @expect type
-    self assert: ([
-      "hello" matchesRegex: "("
-    ] on: Error do: [:e | e reason at: 2]) equals: 1
+    self assert: (["hello" matchesRegex: "("] on: Error do: [:e | e reason at: 2]) equals: 1
     // element 1 is OTP's charlist (a List), not a String
     @expect type
     self assert: (reason at: 1) class equals: List
     // invalid only under the caller's options: `#` starts a comment in extended mode
     @expect type
     self
-      assert: ([
-        "x" matchesRegex: "(#)" options: #(#extended)
-      ] on: Error do: [:e | e reason at: 2])
+      assert: (["x" matchesRegex: "(#)" options: #(#extended)] on: Error do: [:e | e reason at: 2])
       equals: 3
 
   // BT-3271: from:options: error path when pattern is invalid

@@ -19,9 +19,7 @@ TestCase subclass: ClassMethodInCallerTest
     me := Erlang erlang self
     self assert: (InCallerProbe call: [Erlang erlang self]) equals: me
     self assert: (self pidThrough: InCallerProbe) equals: me
-    self assert: (InCallerProbe perform: #call: withArguments: #([
-      Erlang erlang self
-    ])) equals: me
+    self assert: (InCallerProbe perform: #call: withArguments: #([Erlang erlang self])) equals: me
 
   // ADR 0142 §1 rule 3: a process-bound selector keeps the class process,
   // even on a stateless class.
@@ -34,9 +32,7 @@ TestCase subclass: ClassMethodInCallerTest
   // The block re-enters the class it was passed to (it used to raise
   // `dispatch_error`, from the class process calling itself).
   testReentrantBlockAnswers =>
-    self assert: (InCallerProbe each: #(1, 2) do: [:x |
-      InCallerProbe double: x
-    ]) equals: #(2, 4)
+    self assert: (InCallerProbe each: #(1, 2) do: [:x | InCallerProbe double: x]) equals: #(2, 4)
     cls := InCallerProbeSub
     self assert: (cls each: #(1, 2) do: [:x | cls double: x]) equals: #(3, 6)
 
@@ -76,6 +72,4 @@ TestCase subclass: ClassMethodInCallerTest
   testErrorsAreUnchanged =>
     cls := InCallerProbe
     self should: [cls boom] raise: #user_error
-    self assert: ([
-      cls boom
-    ] on: Error do: [:e | e message]) equals: "in-caller boom"
+    self assert: ([cls boom] on: Error do: [:e | e message]) equals: "in-caller boom"

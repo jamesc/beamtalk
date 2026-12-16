@@ -15,9 +15,9 @@ Actor subclass: ResultMatchActor
       Result ok: v -> v;
       Result error: _ -> -1
     ]
-    result isError ifTrue: [
-      self.errorCount := self.errorCount + 1
-    ] ifFalse: [self.lastValue := extracted]
+    result isError
+      ifTrue: [self.errorCount := self.errorCount + 1]
+      ifFalse: [self.lastValue := extracted]
     self.lastValue
 
   getLastValue => self.lastValue

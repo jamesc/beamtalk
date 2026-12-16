@@ -15,9 +15,7 @@ TestCase subclass: LoggerTest
 
   testInfoWithMetadata =>
     // info:metadata: returns nil
-    self assert: (Logger info: "test info" metadata: #{
-      "key" => "value"
-    }) equals: nil
+    self assert: (Logger info: "test info" metadata: #{"key" => "value"}) equals: nil
 
   testWarnReturnsNil =>
     // warn: returns nil
@@ -25,9 +23,7 @@ TestCase subclass: LoggerTest
 
   testWarnWithMetadata =>
     // warn:metadata: returns nil
-    self assert: (Logger warn: "test warn" metadata: #{
-      "attempt" => 2
-    }) equals: nil
+    self assert: (Logger warn: "test warn" metadata: #{"attempt" => 2}) equals: nil
 
   testErrorReturnsNil =>
     // error: returns nil
@@ -35,9 +31,7 @@ TestCase subclass: LoggerTest
 
   testErrorWithMetadata =>
     // error:metadata: returns nil
-    self assert: (Logger error: "test error" metadata: #{
-      "reason" => "timeout"
-    }) equals: nil
+    self assert: (Logger error: "test error" metadata: #{"reason" => "timeout"}) equals: nil
 
   testDebugReturnsNil =>
     // debug: returns nil
@@ -45,9 +39,7 @@ TestCase subclass: LoggerTest
 
   testDebugWithMetadata =>
     // debug:metadata: returns nil
-    self assert: (Logger debug: "test debug" metadata: #{
-      "count" => 42
-    }) equals: nil
+    self assert: (Logger debug: "test debug" metadata: #{"count" => 42}) equals: nil
 
   // === Logging configuration (BT-3653: moved from Beamtalk) ===
   testLogLevelReturnsSymbol => self assert: (Logger logLevel isKindOf: Symbol)
@@ -79,8 +71,7 @@ TestCase subclass: LoggerTest
 
   testDebugTargetsIsList => self assert: (Logger debugTargets isKindOf: List)
 
-  testActiveDebugTargetsIsList =>
-    self assert: (Logger activeDebugTargets isKindOf: List)
+  testActiveDebugTargetsIsList => self assert: (Logger activeDebugTargets isKindOf: List)
 
   testLoggerInfoIsString => self assert: (Logger loggerInfo isKindOf: String)
 
@@ -89,6 +80,4 @@ TestCase subclass: LoggerTest
     self assert: (Logger warning: "test warning message") equals: nil
 
   testWarningWithMetadata =>
-    self assert: (Logger warning: "test warning" metadata: #{
-      "attempt" => 2
-    }) equals: nil
+    self assert: (Logger warning: "test warning" metadata: #{"attempt" => 2}) equals: nil

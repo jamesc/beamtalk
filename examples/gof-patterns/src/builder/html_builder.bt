@@ -21,8 +21,7 @@ Value subclass: HtmlBuilder
   class buildTag: t => self new: #{#element => (HtmlElement tag: t)}
 
   /// Add an HTML attribute to the element under construction.
-  withAttr: key value: val =>
-    self withElement: (self.element attribute: key value: val)
+  withAttr: key value: val => self withElement: (self.element attribute: key value: val)
 
   /// Set the text content of the element under construction.
   withText: t => self withElement: (self.element text: t)

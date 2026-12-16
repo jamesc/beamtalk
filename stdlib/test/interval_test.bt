@@ -124,8 +124,7 @@ TestCase subclass: IntervalTest
 
   testPrintString => self assert: (1 to: 10) printString equals: "(1 to: 10)"
 
-  testPrintStringByStep =>
-    self assert: (1 to: 10 by: 2) printString equals: "(1 to: 10 by: 2)"
+  testPrintStringByStep => self assert: (1 to: 10 by: 2) printString equals: "(1 to: 10 by: 2)"
 
   testEmptyDoIsNoop =>
     count := 0
@@ -148,21 +147,17 @@ TestCase subclass: IntervalTest
   // rejected at compile time by `step :: Integer`.
   intervalBy: step => 1 to: 2 by: step
 
-  testFloatStepRaisesTypeError =>
-    self should: [self intervalBy: 0.5] raise: #type_error
+  testFloatStepRaisesTypeError => self should: [self intervalBy: 0.5] raise: #type_error
 
   testFloatStepIsCaughtAsTypeErrorWithMessage =>
     message := [self intervalBy: 0.5] on: TypeError do: [:e | e message]
     self assert: message equals: "Argument 2 of 'to:by:' on Integer expects Integer, got Float"
 
-  testWholeFloatStepRaisesTypeError =>
-    self should: [self intervalBy: 2.0] raise: #type_error
+  testWholeFloatStepRaisesTypeError => self should: [self intervalBy: 2.0] raise: #type_error
 
-  testFloatZeroStepRaisesTypeError =>
-    self should: [self intervalBy: 0.0] raise: #type_error
+  testFloatZeroStepRaisesTypeError => self should: [self intervalBy: 0.0] raise: #type_error
 
-  testNilStepRaisesTypeError =>
-    self should: [self intervalBy: nil] raise: #type_error
+  testNilStepRaisesTypeError => self should: [self intervalBy: nil] raise: #type_error
 
   // BT-5245: the limit follows the step rule — an Interval holds integers
   // only, so `to:` / `to:by:` reject a non-Integer limit with a TypeError.
@@ -171,11 +166,9 @@ TestCase subclass: IntervalTest
 
   intervalToBy: limit => 1 to: limit by: 1
 
-  testFloatLimitOnToRaisesTypeError =>
-    self should: [self intervalTo: 2.5] raise: #type_error
+  testFloatLimitOnToRaisesTypeError => self should: [self intervalTo: 2.5] raise: #type_error
 
-  testFloatLimitOnToByRaisesTypeError =>
-    self should: [self intervalToBy: 2.5] raise: #type_error
+  testFloatLimitOnToByRaisesTypeError => self should: [self intervalToBy: 2.5] raise: #type_error
 
   testWholeFloatLimitRaisesTypeError =>
     self should: [self intervalTo: 3.0] raise: #type_error
@@ -206,31 +199,24 @@ TestCase subclass: IntervalTest
     self should: [self intervalTo: "3"] raise: #type_error
     self should: [self intervalToBy: #three] raise: #type_error
 
-  testFloatLimitStillLoopsWithToDo =>
-    self assert: (self loopTo: 2.5) equals: #(1, 2)
+  testFloatLimitStillLoopsWithToDo => self assert: (self loopTo: 2.5) equals: #(1, 2)
 
   testFloatStepStillLoopsWithToByDo =>
     seen := #()
-    1
-      to: 2
-      by: 0.5
-      do: [:x | seen := seen add: x]
+    1 to: 2 by: 0.5 do: [:x | seen := seen add: x]
     self assert: seen equals: #(1, 1.5, 2.0)
 
   testAsListForward => self assert: (1 to: 5) asList equals: #(1, 2, 3, 4, 5)
 
   testAsListSingleElement => self assert: (3 to: 3) asList equals: #(3)
 
-  testAsListForwardByStep =>
-    self assert: (1 to: 10 by: 3) asList equals: #(1, 4, 7, 10)
+  testAsListForwardByStep => self assert: (1 to: 10 by: 3) asList equals: #(1, 4, 7, 10)
 
   testAsListEmptyInterval => self assert: (1 to: 0) asList equals: #()
 
-  testAsListNegativeStep =>
-    self assert: (5 to: 1 by: -1) asList equals: #(5, 4, 3, 2, 1)
+  testAsListNegativeStep => self assert: (5 to: 1 by: -1) asList equals: #(5, 4, 3, 2, 1)
 
-  testAsListNegativeStepBy2 =>
-    self assert: (10 to: 2 by: -2) asList equals: #(10, 8, 6, 4, 2)
+  testAsListNegativeStepBy2 => self assert: (10 to: 2 by: -2) asList equals: #(10, 8, 6, 4, 2)
 
   testAsListWrongDirectionPos =>
     // step > 0 but from > to — empty list (beamtalk_interval:from/3 line 31)

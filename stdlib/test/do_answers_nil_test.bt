@@ -21,14 +21,11 @@ TestCase subclass: DoAnswersNilTest
 
   testEmptyListDoAnswersNil => self assert: (#() do: [:x | x]) isNil
 
-  testArrayDoAnswersNil =>
-    self assert: ((Array withAll: #(1, 2)) do: [:x | x]) isNil
+  testArrayDoAnswersNil => self assert: ((Array withAll: #(1, 2)) do: [:x | x]) isNil
 
-  testDictionaryDoAnswersNil =>
-    self assert: (#{#a => 1, #b => 2} do: [:v | v]) isNil
+  testDictionaryDoAnswersNil => self assert: (#{#a => 1, #b => 2} do: [:v | v]) isNil
 
-  testBinaryDoAnswersNil =>
-    self assert: ((Binary fromBytes: #(1, 2)) do: [:b | b]) isNil
+  testBinaryDoAnswersNil => self assert: ((Binary fromBytes: #(1, 2)) do: [:b | b]) isNil
 
   testSetDoAnswersNil => self assert: ((Set new add: 1) do: [:x | x]) isNil
 

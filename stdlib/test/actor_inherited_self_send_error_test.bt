@@ -33,15 +33,13 @@ TestCase subclass: ActorInheritedSelfSendErrorTest
     self assert: result equals: #type_error
 
   testForwardedInheritedCallCarriesSelectorBreadcrumb =>
-    result := [
-      self.c triggerBadArithForwarded
-    ] on: TypeError do: [:e | e selector]
+    result := [self.c triggerBadArithForwarded] on: TypeError do: [:e | e selector]
     self assert: result equals: #triggerBadArithDirect
 
   testForwardedInheritedCallMessageNamesSubclass =>
     // The location prefix must name the runtime class (Child), not the
     // superclass where the methods are defined (BT-2833's breadcrumb fix).
-    result := [
-      self.c triggerBadArithForwarded
-    ] on: TypeError do: [:e | e message]
-    self assert: (result includesSubstring: "InheritedSelfSendErrorChild>>triggerBadArithDirect") equals: true
+    result := [self.c triggerBadArithForwarded] on: TypeError do: [:e | e message]
+    self
+      assert: (result includesSubstring: "InheritedSelfSendErrorChild>>triggerBadArithDirect")
+      equals: true

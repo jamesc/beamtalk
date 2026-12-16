@@ -29,9 +29,7 @@ Actor subclass: Bt5291MatchArmReturnActor
 
   // The conditional-arm form.
   armBump: x =>
-    x isNil ifTrue: [
-      nil
-    ] ifFalse: [self bump match: [k -> k > 0 ifTrue: [^k * 10]]]
+    x isNil ifTrue: [nil] ifFalse: [self bump match: [k -> k > 0 ifTrue: [^k * 10]]]
     self.f
 
   // The conditional-receiver form: the nested `^` reads the loop's `i`.

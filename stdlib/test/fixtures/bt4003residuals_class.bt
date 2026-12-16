@@ -24,11 +24,10 @@ Object subclass: Bt4003ResidualsClass
   class closureOwnLocalReturn =>
     b := [:z |
       w := z
-      #(1, 2)
-        do: [:k |
-          w := w + k
-          k == 2 ifTrue: [^w]
-        ]
+      #(1, 2) do: [:k |
+        w := w + k
+        k == 2 ifTrue: [^w]
+      ]
       -2
     ]
     b value: 10
@@ -42,9 +41,8 @@ Object subclass: Bt4003ResidualsClass
 
   class tupleAccDoReturn =>
     t := 0
-    #(1, 2, 3)
-      do: [:x |
-        t := t + x
-        x == 2 ifTrue: [^t]
-      ]
+    #(1, 2, 3) do: [:x |
+      t := t + x
+      x == 2 ifTrue: [^t]
+    ]
     -1

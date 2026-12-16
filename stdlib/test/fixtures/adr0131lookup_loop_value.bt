@@ -44,11 +44,10 @@ Value subclass: Adr0131LookupLoopValue
     i := 0
     d :: Dictionary := #{#a => 10}
     ks := #(#a, #b, #c)
-    3
-      timesRepeat: [
-        i := i + 1
-        d at: (ks at: i) ifAbsent: [t := t + i]
-      ]
+    3 timesRepeat: [
+      i := i + 1
+      d at: (ks at: i) ifAbsent: [t := t + i]
+    ]
     t
 
   whileStatement =>
@@ -56,26 +55,24 @@ Value subclass: Adr0131LookupLoopValue
     i := 0
     d :: Dictionary := #{#a => 10}
     ks := #(#a, #b, #c)
-    [i < 3]
-      whileTrue: [
-        i := i + 1
-        d at: (ks at: i) ifAbsent: [t := t + i]
-      ]
+    [i < 3] whileTrue: [
+      i := i + 1
+      d at: (ks at: i) ifAbsent: [t := t + i]
+    ]
     t
 
   // A `do:` body (TupleAcc), the issue's motivating shape.
   doStatement =>
     misses := 0
     d :: Dictionary := #{#a => 10}
-    #(#a, #b, #c)
-      do: [:k |
-        d
-          at: k
-          ifAbsent: [
-            misses := misses + 1
-            0
-          ]
-      ]
+    #(#a, #b, #c) do: [:k |
+      d
+        at: k
+        ifAbsent: [
+          misses := misses + 1
+          0
+        ]
+    ]
     misses
 
   // Every key is present: the handler never runs and `t` is unchanged.
@@ -89,15 +86,14 @@ Value subclass: Adr0131LookupLoopValue
   collectLast =>
     t := 0
     d :: Dictionary := #{#a => 10}
-    r := #(#a, #b, #c)
-      collect: [:k |
-        d
-          at: k
-          ifAbsent: [
-            t := t + 1
-            0
-          ]
-      ]
+    r := #(#a, #b, #c) collect: [:k |
+      d
+        at: k
+        ifAbsent: [
+          t := t + 1
+          0
+        ]
+    ]
     #[r first, r last, t]
 
   injectStatement =>
@@ -140,9 +136,7 @@ Value subclass: Adr0131LookupLoopValue
     t := 0
     d :: Dictionary := #{#a => 10}
     ks := #(#a, #b, #c)
-    #(1, 2) do: [:j |
-      1 to: 3 do: [:i | d at: (ks at: i) ifAbsent: [t := t + j]]
-    ]
+    #(1, 2) do: [:j | 1 to: 3 do: [:i | d at: (ks at: i) ifAbsent: [t := t + j]]]
     t
 
   // In an arm of a conditional in a loop body.
@@ -157,18 +151,16 @@ Value subclass: Adr0131LookupLoopValue
   doInArm =>
     t := 0
     d :: Dictionary := #{#a => 10}
-    t =:= 0
-      ifTrue: [
-        #(#a, #b, #c)
-          do: [:k |
-            d
-              at: k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
+    t =:= 0 ifTrue: [
+      #(#a, #b, #c) do: [:k |
+        d
+          at: k
+          ifAbsent: [
+            t := t + 1
+            0
           ]
       ]
+    ]
     t
 
   // `at:ifPresent:` and `at:ifPresent:ifAbsent:` in a `do:` body.
@@ -182,13 +174,7 @@ Value subclass: Adr0131LookupLoopValue
     t := 0
     u := 0
     d :: Dictionary := #{#a => 10}
-    #(#a, #b, #c)
-      do: [:k |
-        d
-          at: k
-          ifPresent: [:v | t := t + v]
-          ifAbsent: [u := u + 1]
-      ]
+    #(#a, #b, #c) do: [:k | d at: k ifPresent: [:v | t := t + v] ifAbsent: [u := u + 1]]
     #[t, u]
 
   // Two locals, and a handler holding a loop.
@@ -196,16 +182,15 @@ Value subclass: Adr0131LookupLoopValue
     t := 0
     u := 0
     d :: Dictionary := #{#a => 10}
-    #(#a, #b, #c)
-      do: [:k |
-        d
-          at: k
-          ifAbsent: [
-            t := t + 1
-            u := u + 2
-            0
-          ]
-      ]
+    #(#a, #b, #c) do: [:k |
+      d
+        at: k
+        ifAbsent: [
+          t := t + 1
+          u := u + 2
+          0
+        ]
+    ]
     #[t, u]
 
   handlerHoldsLoopInDo =>
@@ -218,13 +203,12 @@ Value subclass: Adr0131LookupLoopValue
   earlyReturnInDo =>
     t := 0
     d :: Dictionary := #{#a => 10}
-    #(#a, #b, #c)
-      do: [:k |
-        d
-          at: k
-          ifAbsent: [
-            t := t + 1
-            ^t
-          ]
-      ]
+    #(#a, #b, #c) do: [:k |
+      d
+        at: k
+        ifAbsent: [
+          t := t + 1
+          ^t
+        ]
+    ]
     0

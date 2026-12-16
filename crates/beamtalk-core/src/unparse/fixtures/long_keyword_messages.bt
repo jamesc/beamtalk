@@ -16,14 +16,11 @@ Object subclass: KeywordBreakExamples
   /// 2 keywords, short — stays inline.
   twoKeywordShort: dict => dict at: #key ifAbsent: [nil]
 
-  /// 3 keywords — always breaks.
+  /// 3 keywords that fit stay on one line.
   threeKeywords: candidates =>
-    CandidateFilter
-      filterEligible: candidates
-      config: self.config
-      running: self.running
+    CandidateFilter filterEligible: candidates config: self.config running: self.running
 
-  /// 4 keywords — always breaks (real symphony pattern).
+  /// 4 keywords that do not fit — one per line (real symphony pattern).
   fourKeywords: stateMap =>
     CandidateFilter
       terminatedEntries: self.running
@@ -34,12 +31,11 @@ Object subclass: KeywordBreakExamples
   /// Block whose body is a multiline keyword send — block uses break form,
   /// `]` on its own line, no `]]` stacking with outer block closers.
   andThenExample: resp =>
-    resp
-      andThen: [:r |
-        r ok
-          ifTrue: [
-            data := r bodyAsJson
-            Result ok: data
-          ]
-          ifFalse: [Result error: #http_error]
-      ]
+    resp andThen: [:r |
+      r ok
+        ifTrue: [
+          data := r bodyAsJson
+          Result ok: data
+        ]
+        ifFalse: [Result error: #http_error]
+    ]

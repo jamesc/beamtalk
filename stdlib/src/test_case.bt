@@ -196,9 +196,7 @@ Value subclass: TestCase
   /// self deny: true                 // fails
   /// ```
   deny: condition :: Boolean -> Nil =>
-    condition ifTrue: [
-      self fail: "Denial failed: expected false, got {condition}"
-    ]
+    condition ifTrue: [self fail: "Denial failed: expected false, got {condition}"]
     nil
 
   /// Assert that `actual` equals `expected`, failing the test if they differ.
@@ -279,9 +277,7 @@ Value subclass: TestCase
   /// self assertOk: (Result error: #nope) // fails: "Expected Result ok: but got Result error: #nope"
   /// ```
   assertOk: result :: Result(T, E) -> T =>
-    result ok ifFalse: [
-      self fail: "Expected Result ok: but got {result printString}"
-    ]
+    result ok ifFalse: [self fail: "Expected Result ok: but got {result printString}"]
     result value
 
   /// Assert that `result` is an error Result whose reason equals `expected`.
@@ -296,11 +292,9 @@ Value subclass: TestCase
   /// self assertError: (Result error: #wrong) equals: #not_found       // fails: "Expected Result error: #not_found, got Result error: #wrong"
   /// ```
   assertError: result :: Result(T, E) equals: expected :: E -> Nil =>
-    result isError ifFalse: [
-      self fail: "Expected Result error: but got {result printString}"
+    result isError ifFalse: [self fail: "Expected Result error: but got {result printString}"]
+    ((Erlang beamtalk_equality) eq: result error with: expected) ifFalse: [
+      self
+        fail: "Expected Result error: {expected printString}, got Result error: {result error printString}"
     ]
-    ((Erlang beamtalk_equality) eq: result error with: expected)
-      ifFalse: [
-        self fail: "Expected Result error: {expected printString}, got Result error: {result error printString}"
-      ]
     nil

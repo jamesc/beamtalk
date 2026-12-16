@@ -21,22 +21,19 @@ Actor subclass: Bt5999NestedListOpActor
   // The same with a `^` in the outer loop body.
   nestedDoReturn: xs =>
     sum := 0
-    xs
-      do: [:x |
-        #(1, 2, 3) do: [:y | sum := sum + (y * x)]
-        x > 5 ifTrue: [^sum]
-      ]
+    xs do: [:x |
+      #(1, 2, 3) do: [:y | sum := sum + (y * x)]
+      x > 5 ifTrue: [^sum]
+    ]
     sum
 
   // A nested `do:` writing an outer local and a field.
   nestedDoField: xs =>
     seen := 0
-    xs
-      do: [:x |
-        #(1, 2, 3)
-          do: [:y |
-            seen := seen + 1
-            self.total := self.total + y
-          ]
+    xs do: [:x |
+      #(1, 2, 3) do: [:y |
+        seen := seen + 1
+        self.total := self.total + y
       ]
+    ]
     #[seen, self.total]

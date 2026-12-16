@@ -16,8 +16,7 @@
 
 TestCase subclass: TypedClassInlineTest
 
-  widget -> SealedDirectDiffWidget =>
-    SealedDirectDiffWidget new: #{#x => 3, #y => 4}
+  widget -> SealedDirectDiffWidget => SealedDirectDiffWidget new: #{#x => 3, #y => 4}
 
   // The inline shape: the parameter is typed.
   typedClassOf: w :: SealedDirectDiffWidget => w class

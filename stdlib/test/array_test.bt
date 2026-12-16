@@ -92,21 +92,30 @@ TestCase subclass: ArrayTest
     statefulDoBlock := [:x :acc | nil]
     self
       should: [
-        #[1, 2, 3] perform: #do: withArguments: (Erlang erlang tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulDoBlock))
+        #[1, 2, 3]
+          perform: #do:
+          withArguments: (Erlang erlang
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulDoBlock))
       ]
       raise: #stateful_block_dispatch
 
     statefulBlock := [:x :acc | x * 2]
     self
       should: [
-        #[1, 2, 3] perform: #collect: withArguments: (Erlang erlang tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock))
+        #[1, 2, 3]
+          perform: #collect:
+          withArguments: (Erlang erlang
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock))
       ]
       raise: #stateful_block_dispatch
 
     statefulSelectBlock := [:x :acc | x > 1]
     self
       should: [
-        #[1, 2, 3] perform: #select: withArguments: (Erlang erlang tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulSelectBlock))
+        #[1, 2, 3]
+          perform: #select:
+          withArguments: (Erlang erlang
+            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulSelectBlock))
       ]
       raise: #stateful_block_dispatch
 
@@ -168,18 +177,10 @@ TestCase subclass: ArrayTest
 
   testTakeAndDropRejectBadCounts =>
     // `perform:withArguments:` so the argument is checked at run time, not compile time
-    self should: [
-      #[1, 2] perform: #take: withArguments: #(-1)
-    ] raise: #type_error
-    self should: [
-      #[1, 2] perform: #drop: withArguments: #(-1)
-    ] raise: #type_error
-    self should: [
-      #[1, 2] perform: #take: withArguments: #("x")
-    ] raise: #type_error
-    self should: [
-      #[1, 2] perform: #drop: withArguments: #("x")
-    ] raise: #type_error
+    self should: [#[1, 2] perform: #take: withArguments: #(-1)] raise: #type_error
+    self should: [#[1, 2] perform: #drop: withArguments: #(-1)] raise: #type_error
+    self should: [#[1, 2] perform: #take: withArguments: #("x")] raise: #type_error
+    self should: [#[1, 2] perform: #drop: withArguments: #("x")] raise: #type_error
 
   testSort =>
     self assert: #[3, 1, 2] sort equals: #[1, 2, 3]
@@ -187,9 +188,7 @@ TestCase subclass: ArrayTest
     self assert: (#[3, 1, 2] sort: [:a :b | a > b]) equals: #[3, 2, 1]
 
   testSortWithBadComparatorRaises =>
-    self should: [
-      #[3, 1, 2] perform: #sort: withArguments: #([:a | a])
-    ] raise: #type_error
+    self should: [#[3, 1, 2] perform: #sort: withArguments: #([:a | a])] raise: #type_error
 
   testNewSelectorsAgreeWithList =>
     xs := #(5, 3, 9, 1)
@@ -199,9 +198,7 @@ TestCase subclass: ArrayTest
     self assert: (arr take: 2) asList equals: (xs take: 2)
     self assert: (arr drop: 2) asList equals: (xs drop: 2)
     self assert: arr sort asList equals: xs sort
-    self assert: (arr sort: [:a :b |
-      a > b
-    ]) asList equals: (xs sort: [:a :b | a > b])
+    self assert: (arr sort: [:a :b | a > b]) asList equals: (xs sort: [:a :b | a > b])
 
   testArrayDoesNotGrow =>
     self deny: (#[1, 2] respondsTo: #add:)

@@ -33,4 +33,6 @@ TestCase subclass: ClassMethodBlockSelfIdentityTest
   // basicNew`). Before the fix, the constructed instance's class followed the
   // *executing process's* identity (the driver), not the block's lexical home.
   testSelfNewInsideForeignBlockCreatesLexicalHomeInstance =>
-    self assert: (BT3047Parent makeSelfThrough: BT3047DriverPlain over: #(1)) class equals: BT3047Parent
+    self
+      assert: (BT3047Parent makeSelfThrough: BT3047DriverPlain over: #(1)) class
+      equals: BT3047Parent

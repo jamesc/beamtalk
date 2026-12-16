@@ -38,11 +38,10 @@ Actor subclass: ControlFlowRhsActor
 
   // self.field := <collect: with mutations>
   assignFieldFromCollect: items =>
-    self.x := items
-      collect: [:item |
-        self.y := self.y + 1
-        item * 2
-      ]
+    self.x := items collect: [:item |
+      self.y := self.y + 1
+      item * 2
+    ]
     self.x
 
   getX => self.x

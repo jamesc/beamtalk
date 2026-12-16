@@ -16,23 +16,20 @@ Actor subclass: Adr0131CondMatrixActor
 
   armCvarWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        [t < 2]
-          whileTrue: [
-            t := t + 1
-            self.n := 1
-          ]
+    c ifTrue: [
+      [t < 2] whileTrue: [
+        t := t + 1
+        self.n := 1
       ]
+    ]
     t
 
   armCvarOuterWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        self.n := 1
-        [t < 2] whileTrue: [t := t + 1]
-      ]
+    c ifTrue: [
+      self.n := 1
+      [t < 2] whileTrue: [t := t + 1]
+    ]
     t
 
   armOuterWhile: c =>
@@ -42,100 +39,85 @@ Actor subclass: Adr0131CondMatrixActor
 
   armSelfsendWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        [t < 2]
-          whileTrue: [
-            t := t + 1
-            self plain
-          ]
+    c ifTrue: [
+      [t < 2] whileTrue: [
+        t := t + 1
+        self plain
       ]
+    ]
     t
 
   armNLOuterWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        [t < 2] whileTrue: [t := t + 1]
-        5
-      ]
+    c ifTrue: [
+      [t < 2] whileTrue: [t := t + 1]
+      5
+    ]
     t
 
   iterArmDirectCollect: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            #(1, 2) collect: [:x | t := t + x]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        #(1, 2) collect: [:x | t := t + x]
       ]
+    ]
     t
 
   iterArmDirectDo: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            #(1, 2) do: [:e | t := t + e]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        #(1, 2) do: [:e | t := t + e]
       ]
+    ]
     t
 
   iterArmDirectInject: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                a + x
-              ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        #(1, 2)
+          inject: 0
+          into: [:a :x |
+            t := t + x
+            a + x
           ]
       ]
+    ]
     t
 
   iterArmDirectTimes: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            2 timesRepeat: [t := t + 1]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        2 timesRepeat: [t := t + 1]
       ]
+    ]
     t
 
   iterArmDirectToDo: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            1 to: 2 do: [:i | t := t + i]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        1 to: 2 do: [:i | t := t + i]
       ]
+    ]
     t
 
   iterArmDirectWhile: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            t := t + 0
-            [t < 2] whileTrue: [t := t + 1]
-          ]
+    c ifTrue: [
+      #(1) do: [:z |
+        t := t + 0
+        [t < 2] whileTrue: [t := t + 1]
       ]
+    ]
     t
 
   iterArmOuterCollect: c =>
@@ -150,18 +132,16 @@ Actor subclass: Adr0131CondMatrixActor
 
   iterArmOuterInject: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1)
-          do: [:z |
-            #(1, 2)
-              inject: 0
-              into: [:a :x |
-                t := t + x
-                a + x
-              ]
+    c ifTrue: [
+      #(1) do: [:z |
+        #(1, 2)
+          inject: 0
+          into: [:a :x |
+            t := t + x
+            a + x
           ]
       ]
+    ]
     t
 
   iterArmOuterTimes: c =>

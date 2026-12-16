@@ -10,17 +10,13 @@
 
 TestCase subclass: Bt4367ArmLocalTest
 
-  testActorInject =>
-    self assert: (Bt4367ArmLocalActor spawn injectIn: true) equals: 6
+  testActorInject => self assert: (Bt4367ArmLocalActor spawn injectIn: true) equals: 6
 
-  testActorCollect =>
-    self assert: (Bt4367ArmLocalActor spawn collectIn: true) equals: 5
+  testActorCollect => self assert: (Bt4367ArmLocalActor spawn collectIn: true) equals: 5
 
-  testActorSelect =>
-    self assert: (Bt4367ArmLocalActor spawn selectIn: true) equals: 8
+  testActorSelect => self assert: (Bt4367ArmLocalActor spawn selectIn: true) equals: 8
 
-  testActorAnySatisfy =>
-    self assert: (Bt4367ArmLocalActor spawn anySatisfyIn: true) equals: 3
+  testActorAnySatisfy => self assert: (Bt4367ArmLocalActor spawn anySatisfyIn: true) equals: 3
 
   testActorUntaken =>
     a := Bt4367ArmLocalActor spawn
@@ -29,17 +25,13 @@ TestCase subclass: Bt4367ArmLocalTest
     self assert: (a selectIn: false) equals: 0
     self assert: (a anySatisfyIn: false) equals: 0
 
-  testValueInject =>
-    self assert: (Bt4367ArmLocalValue new injectIn: true) equals: 6
+  testValueInject => self assert: (Bt4367ArmLocalValue new injectIn: true) equals: 6
 
-  testValueCollect =>
-    self assert: (Bt4367ArmLocalValue new collectIn: true) equals: 5
+  testValueCollect => self assert: (Bt4367ArmLocalValue new collectIn: true) equals: 5
 
-  testValueSelect =>
-    self assert: (Bt4367ArmLocalValue new selectIn: true) equals: 8
+  testValueSelect => self assert: (Bt4367ArmLocalValue new selectIn: true) equals: 8
 
-  testValueAnySatisfy =>
-    self assert: (Bt4367ArmLocalValue new anySatisfyIn: true) equals: 3
+  testValueAnySatisfy => self assert: (Bt4367ArmLocalValue new anySatisfyIn: true) equals: 3
 
   testValueUntaken =>
     v := Bt4367ArmLocalValue new

@@ -16,7 +16,9 @@ TestCase subclass: ClassMethodConditionalSelfCallTest
 
   testTriggerWithReturnUsesDefault =>
     // ^ early return fires when default is non-nil.
-    self assert: (ClassMethodConditionalSelfCall triggerWithReturn: 5 default: "cached") equals: "cached"
+    self
+      assert: (ClassMethodConditionalSelfCall triggerWithReturn: 5 default: "cached")
+      equals: "cached"
 
   testTriggerWithReturnFallsThrough =>
     // No ^ when default is nil — returns x.

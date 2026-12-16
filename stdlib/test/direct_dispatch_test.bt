@@ -50,7 +50,8 @@ TestCase subclass: DirectDispatchTest
   // class process. Result has no class variables, so the guard of its static
   // direct calls (`direct_call_ok/2`, ADR 0142 §2) holds.
   testResultConstructorsAreDirectCallEligible =>
-    self assert: ((Erlang beamtalk_class_shadow_flags) direct_call_ok: #'Result class' with: #Result)
+    self
+      assert: ((Erlang beamtalk_class_shadow_flags) direct_call_ok: #'Result class' with: #Result)
     self assert: (Result ok: Erlang erlang self) value equals: Erlang erlang self
 
   testDynamicResultConstructorsMatchStatic =>

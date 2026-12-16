@@ -38,8 +38,7 @@ sealed typed Number subclass: Integer
   /// (Integer parse: "zz" radix: 16) isError   // => true
   /// (Integer parse: "" radix: 10) isError     // => true
   /// ```
-  class parse: text :: Binary radix: base :: Integer -> Result(Integer, Error) =>
-    @primitive
+  class parse: text :: Binary radix: base :: Integer -> Result(Integer, Error) => @primitive
 
   // === Arithmetic ===
 
@@ -50,7 +49,8 @@ sealed typed Number subclass: Integer
   /// 3 + 4         // => 7
   /// -1 + 1        // => 0
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 + aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 + aMoney`), so `Number` is not narrowed to a primitive number.
   + other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Subtract an integer from the receiver.
@@ -60,7 +60,8 @@ sealed typed Number subclass: Integer
   /// 10 - 3        // => 7
   /// 0 - 5         // => -5
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 - aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 - aMoney`), so `Number` is not narrowed to a primitive number.
   - other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Multiply the receiver by an integer.
@@ -70,7 +71,8 @@ sealed typed Number subclass: Integer
   /// 6 * 7         // => 42
   /// -3 * 4        // => -12
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 * aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 * aMoney`), so `Number` is not narrowed to a primitive number.
   * other :: Number -> Integer @unchecked(other) => @primitive
 
   /// Divide the receiver by a number (float division).
@@ -83,7 +85,8 @@ sealed typed Number subclass: Integer
   /// 10 / 3        // => 3.3333333333333335
   /// 42 / 7        // => 6.0
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 / aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 / aMoney`), so `Number` is not narrowed to a primitive number.
   / other :: Number -> Float @unchecked(other) => @primitive
 
   /// Integer (truncating) division of the receiver by another integer.
@@ -132,7 +135,8 @@ sealed typed Number subclass: Integer
   /// 42 =:= 42       // => true
   /// 1 =:= 2         // => false
   /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
+  /// is not an error.
   =:= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test strict inequality with another integer.
@@ -142,7 +146,8 @@ sealed typed Number subclass: Integer
   /// 1 =/= 2         // => true
   /// 42 =/= 42       // => false
   /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
+  /// is not an error.
   =/= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test inequality with another integer.
@@ -152,7 +157,8 @@ sealed typed Number subclass: Integer
   /// 1 /= 2        // => true
   /// 42 /= 42      // => false
   /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number is not an error.
+  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
+  /// is not an error.
   /= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than another integer.
@@ -162,7 +168,8 @@ sealed typed Number subclass: Integer
   /// 1 < 2         // => true
   /// 5 < 3         // => false
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 < aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 < aMoney`), so `Number` is not narrowed to a primitive number.
   < other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is greater than another integer.
@@ -172,7 +179,8 @@ sealed typed Number subclass: Integer
   /// 5 > 3         // => true
   /// 1 > 2         // => false
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 > aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 > aMoney`), so `Number` is not narrowed to a primitive number.
   > other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is less than or equal to another integer.
@@ -182,7 +190,8 @@ sealed typed Number subclass: Integer
   /// 1 <= 2        // => true
   /// 3 <= 3        // => true
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 <= aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 <= aMoney`), so `Number` is not narrowed to a primitive number.
   <= other :: Number -> Boolean @unchecked(other) => @primitive
 
   /// Test if the receiver is greater than or equal to another integer.
@@ -192,7 +201,8 @@ sealed typed Number subclass: Integer
   /// 5 >= 3        // => true
   /// 3 >= 3        // => true
   /// ```
-  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook (`5 >= aMoney`), so `Number` is not narrowed to a primitive number.
+  /// unchecked(other): a user numeric type is reached through the ADR 0116 reflected hook
+  /// (`5 >= aMoney`), so `Number` is not narrowed to a primitive number.
   >= other :: Number -> Boolean @unchecked(other) => @primitive
 
   // === Sign and magnitude ===
@@ -296,8 +306,7 @@ sealed typed Number subclass: Integer
   /// ```beamtalk
   /// 47 truncateTo: 10   // => 40
   /// ```
-  truncateTo: quantum :: Number -> Number =>
-    (self / quantum) truncated * quantum
+  truncateTo: quantum :: Number -> Number => (self / quantum) truncated * quantum
 
   // === Testing / predicates ===
 
@@ -348,18 +357,21 @@ sealed typed Number subclass: Integer
   /// The start (the receiver) must be an Integer: only `Integer` defines
   /// `to:do:`, so `1.5 to: 3 do: [...]` raises `does_not_understand` on both
   /// the pure and the inlined counted-loop path (BT-5235, BT-5215).
-  /// unchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and the limit check is `isKindOf: Number`, shared with the inlined counted loop (`counted_loops.rs`), which has no callee to guard; both raise one pinned message (`counted_loop_nil_limit_test.bt`).
+  /// unchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and
+  /// the limit check is `isKindOf: Number`, shared with the inlined counted loop
+  /// (`counted_loops.rs`), which has no callee to guard; both raise one pinned message
+  /// (`counted_loop_nil_limit_test.bt`).
   to: end :: Integer do: block :: Block(Integer, Object) -> Nil @unchecked(end) =>
-    (end isKindOf: Number) ifFalse: [
-      ^TypeError signal: "Interval limit must be a number"
-    ]
+    (end isKindOf: Number) ifFalse: [^TypeError signal: "Interval limit must be a number"]
     self runTo: end do: block
 
   /// The recursive loop of `to:do:`. The limit is validated once by `to:do:`
   /// (BT-5175).
   /// unchecked(end): `to:do:` already validated the limit at its own entry.
-  /// unchecked(block): `to:do:` already checked its block at entry, so a guard here would name `runTo:do:`, a selector the caller never sent (ADR 0160 decision 9).
-  internal runTo: end :: Number do: block :: Block(Integer, Object) -> Nil @unchecked(end) @unchecked(block) =>
+  /// unchecked(block): `to:do:` already checked its block at entry, so a guard here would name
+  /// `runTo:do:`, a selector the caller never sent (ADR 0160 decision 9).
+  internal runTo: end :: Number
+    do: block :: Block(Integer, Object) -> Nil @unchecked(end) @unchecked(block) =>
     self <= end
       ifTrue: [
         block value: self
@@ -387,35 +399,33 @@ sealed typed Number subclass: Integer
   /// The start (the receiver) must be an Integer: only `Integer` defines
   /// `to:by:do:`, so `1.5 to: 3 by: 0.5 do: [...]` raises `does_not_understand`
   /// on both the pure and the inlined counted-loop path (BT-5235, BT-5215).
-  /// unchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and the limit check is `isKindOf: Number`, shared with the inlined counted loop (`counted_loops.rs`), which has no callee to guard; both raise one pinned message (`counted_loop_nil_limit_test.bt`).
-  /// unchecked(step): the same shared `isKindOf: Number` check as the limit; the inlined counted loop emits its own copy and the two are pinned equal.
-  to: end :: Integer by: step :: Number do: block :: Block(Number, Object) -> Nil @unchecked(end) @unchecked(step) =>
-    (step isKindOf: Number) ifFalse: [
-      ^TypeError signal: "Interval step must be a number"
-    ]
-    (end isKindOf: Number) ifFalse: [
-      ^TypeError signal: "Interval limit must be a number"
-    ]
+  /// unchecked(end): the declared `Integer` is narrower than the contract (any Number, BT-5245) and
+  /// the limit check is `isKindOf: Number`, shared with the inlined counted loop
+  /// (`counted_loops.rs`), which has no callee to guard; both raise one pinned message
+  /// (`counted_loop_nil_limit_test.bt`).
+  /// unchecked(step): the same shared `isKindOf: Number` check as the limit; the inlined counted
+  /// loop emits its own copy and the two are pinned equal.
+  to: end :: Integer
+    by: step :: Number
+    do: block :: Block(Number, Object) -> Nil @unchecked(end) @unchecked(step) =>
+    (step isKindOf: Number) ifFalse: [^TypeError signal: "Interval step must be a number"]
+    (end isKindOf: Number) ifFalse: [^TypeError signal: "Interval limit must be a number"]
     step == 0 ifTrue: [self error: "Interval step cannot be zero"]
-    self
-      runToBy: end
-      step: step
-      do: block
+    self runToBy: end step: step do: block
 
   // === Interval construction ===
 
   /// Return an Interval from the receiver to `stop` with step 1.
   ///
-  /// An `Interval` holds integers only, so a `stop` that is not an Integer
-  /// (`1 to: 2.5`) raises a `TypeError` (`Argument 1 of 'to:' on Integer expects Integer, got Float`);
-  /// `to:do:` still accepts any Number limit (BT-5245).
+  /// An `Interval` holds integers only, so a `stop` that is not an Integer (`1 to: 2.5`) raises a
+  /// `TypeError` (`Argument 1 of 'to:' on Integer expects Integer, got Float`); `to:do:` still
+  /// accepts any Number limit (BT-5245).
   ///
   /// ## Examples
   /// ```beamtalk
   /// 1 to: 10   // => (1 to: 10)
   /// ```
-  to: stop :: Integer -> Interval =>
-    Interval new: #{#from => self, #to => stop, #step => 1}
+  to: stop :: Integer -> Interval => Interval new: #{#from => self, #to => stop, #step => 1}
 
   /// Return an Interval from the receiver to `stop` with the given step.
   ///

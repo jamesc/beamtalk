@@ -51,9 +51,7 @@ Actor subclass: NilTypeMatchSelfMutationRegistry
 
   bumpMatchIfTrue: flag -> Integer =>
     nil match: [
-      nil -> flag ifTrue: [
-        self.count := self.count + 1
-      ] ifFalse: [self.count := self.count - 1];
+      nil -> flag ifTrue: [self.count := self.count + 1] ifFalse: [self.count := self.count - 1];
       x :: Integer -> x
     ]
 
@@ -217,11 +215,10 @@ Actor subclass: NilTypeMatchSelfMutationRegistry
   // wrapped-field-write shape's local gets that same visibility, not just a
   // same-frame lexical binding that a nested closure wouldn't see.
   bumpWrappedIfTrueNestedLoopReadsCapturedLocal: flag -> Integer =>
-    flag
-      ifTrue: [
-        r := (self.count := self.count + 10)
-        1 to: 2 do: [:i | self.count := self.count + r]
-      ]
+    flag ifTrue: [
+      r := (self.count := self.count + 10)
+      1 to: 2 do: [:i | self.count := self.count + r]
+    ]
     self.count
 
   // A loop-local accumulator (`sum`) declared OUTSIDE the loop and mutated
@@ -248,11 +245,10 @@ Actor subclass: NilTypeMatchSelfMutationRegistry
   // (including wrapped) disqualifies `use_tuple_acc`, forcing the same
   // `StateAcc` fallback this pins here for `do:` specifically.
   bumpWrappedInDo: items -> Integer =>
-    items
-      do: [:x |
-        r := (self.count := self.count + x)
-        self.count := r
-      ]
+    items do: [:x |
+      r := (self.count := self.count + x)
+      self.count := r
+    ]
     self.count
 
   // ── BT-3495: a field write wrapped in a value-carrying parent OTHER
@@ -274,11 +270,10 @@ Actor subclass: NilTypeMatchSelfMutationRegistry
   // scalar-destructure the bug report's own repro used), so `a`/`b` are
   // genuinely usable afterward.
   bumpWrappedDestructureIfTrue: flag -> Integer =>
-    flag
-      ifTrue: [
-        {a, b} := (self.pair := {self.count + 10, self.count + 20})
-        self.count := a + b
-      ]
+    flag ifTrue: [
+      {a, b} := (self.pair := {self.count + 10, self.count + 20})
+      self.count := a + b
+    ]
     self.count
 
   // `r := (self.field := ...)` as a flat top-level (no `ifTrue:`/loop/

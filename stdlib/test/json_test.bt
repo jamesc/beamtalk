@@ -58,15 +58,12 @@ TestCase subclass: JsonTest
     self assert: (Json parse: (Json generate: #(1, 2, 3))) unwrap equals: #(1, 2, 3)
     // Round-trip a Dictionary
     @expect type
-    self assert: ((Json parse: (Json generate: #{
-      "name" => "Ada"
-    })) unwrap at: "name") equals: "Ada"
+    self assert: ((Json parse: (Json generate: #{"name" => "Ada"})) unwrap at: "name") equals: "Ada"
     // Round-trip nested structures
     @expect type
     self
-      assert: (((Json parse: (Json generate: #{
-        "user" => #{"age" => 36}
-      })) unwrap at: "user") at: "age")
+      assert: (((Json parse: (Json generate: #{"user" => #{"age" => 36}})) unwrap at: "user")
+        at: "age")
       equals: 36
 
   testDictionaryGenerateAndParse =>
@@ -74,44 +71,29 @@ TestCase subclass: JsonTest
     self assert: ((Json generate: #{"a" => 1}) size > 0)
     // Generate and re-parse a Dictionary
     @expect type
-    self assert: ((Json parse: (Json generate: #{
-      "x" => 10,
-      "y" => 20
-    })) unwrap at: "x") equals: 10
+    self assert: ((Json parse: (Json generate: #{"x" => 10, "y" => 20})) unwrap at: "x") equals: 10
     @expect type
-    self assert: ((Json parse: (Json generate: #{
-      "x" => 10,
-      "y" => 20
-    })) unwrap at: "y") equals: 20
+    self assert: ((Json parse: (Json generate: #{"x" => 10, "y" => 20})) unwrap at: "y") equals: 20
     @expect type
-    self assert: (Json parse: (Json generate: #{
-      "x" => 10,
-      "y" => 20
-    })) unwrap size equals: 2
+    self assert: (Json parse: (Json generate: #{"x" => 10, "y" => 20})) unwrap size equals: 2
     // Dictionary with nested List
     @expect type
-    self assert: ((Json parse: (Json generate: #{
-      "items" => #(1, 2, 3)
-    })) unwrap at: "items") equals: #(1, 2, 3)
+    self
+      assert: ((Json parse: (Json generate: #{"items" => #(1, 2, 3)})) unwrap at: "items")
+      equals: #(1, 2, 3)
     // Dictionary with boolean values
     @expect type
-    self assert: ((Json parse: (Json generate: #{
-      "active" => true
-    })) unwrap at: "active")
+    self assert: ((Json parse: (Json generate: #{"active" => true})) unwrap at: "active")
     // Dictionary with null value
     @expect type
-    self assert: ((Json parse: (Json generate: #{
-      "value" => nil
-    })) unwrap at: "value") equals: nil
+    self assert: ((Json parse: (Json generate: #{"value" => nil})) unwrap at: "value") equals: nil
 
   testPrettyPrinting =>
     // Pretty print produces a non-empty string
     self assert: ((Json prettyPrint: #{"a" => 1}) size > 0)
     // Pretty print produces same data as generate when re-parsed
     @expect type
-    self assert: ((Json parse: (Json prettyPrint: #{
-      "a" => 1
-    })) unwrap at: "a") equals: 1
+    self assert: ((Json parse: (Json prettyPrint: #{"a" => 1})) unwrap at: "a") equals: 1
 
   testParsedStringsAnswerString =>
     // BT-4171: the native text boundary constructs validated Strings —

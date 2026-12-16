@@ -40,18 +40,12 @@ Object subclass: MutationCorpusClassMethod
   // ── to:by:do: ───────────────────────────────────────────────────────────────
   class toByDoNonLastWriteOnly =>
     last := 0
-    1
-      to: 10
-      by: 2
-      do: [:i | last := i]
+    1 to: 10 by: 2 do: [:i | last := i]
     last
 
   class toByDoNonLastReadWrite =>
     sum := 0
-    1
-      to: 10
-      by: 2
-      do: [:i | sum := sum + i]
+    1 to: 10 by: 2 do: [:i | sum := sum + i]
     sum
 
   // ── timesRepeat: ────────────────────────────────────────────────────────────
@@ -103,21 +97,19 @@ Object subclass: MutationCorpusClassMethod
   class timesRepeatAccumulatorReadWrite =>
     sum := 0
     i := 1
-    5
-      timesRepeat: [
-        sum := sum + i
-        i := i + 1
-      ]
+    5 timesRepeat: [
+      sum := sum + i
+      i := i + 1
+    ]
     sum
 
   class whileTrueAccumulatorReadWrite =>
     sum := 0
     i := 1
-    [i <= 5]
-      whileTrue: [
-        sum := sum + i
-        i := i + 1
-      ]
+    [i <= 5] whileTrue: [
+      sum := sum + i
+      i := i + 1
+    ]
     sum
 
   // ── collect: ────────────────────────────────────────────────────────────────
@@ -125,43 +117,39 @@ Object subclass: MutationCorpusClassMethod
   class collectNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3)
-      collect: [:i |
-        n := n + 1
-        i * 2
-      ]
+    #(1, 2, 3) collect: [:i |
+      n := n + 1
+      i * 2
+    ]
     n
 
   // AssignRhs: collect result is bound to a local (different codegen path).
   class collectAssignRhsReadWrite =>
     n := 0
-    _r := #(1, 2, 3)
-      collect: [:i |
-        n := n + 1
-        i * 2
-      ]
+    _r := #(1, 2, 3) collect: [:i |
+      n := n + 1
+      i * 2
+    ]
     n
 
   // ── select: ─────────────────────────────────────────────────────────────────
   class selectNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3, 4)
-      select: [:i |
-        n := n + 1
-        i > 2
-      ]
+    #(1, 2, 3, 4) select: [:i |
+      n := n + 1
+      i > 2
+    ]
     n
 
   // ── reject: ─────────────────────────────────────────────────────────────────
   class rejectNonLastReadWrite =>
     n := 0
     @expect discarded_update
-    #(1, 2, 3, 4)
-      reject: [:i |
-        n := n + 1
-        i > 2
-      ]
+    #(1, 2, 3, 4) reject: [:i |
+      n := n + 1
+      i > 2
+    ]
     n
 
   // ── inject:into: ─────────────────────────────────────────────────────────────
@@ -216,11 +204,10 @@ Object subclass: MutationCorpusClassMethod
   // ── count: ──────────────────────────────────────────────────────────────────
   class countNonLastReadWrite =>
     n := 0
-    #(1, 2, 3)
-      count: [:i |
-        n := n + 1
-        i > 0
-      ]
+    #(1, 2, 3) count: [:i |
+      n := n + 1
+      i > 0
+    ]
     n
 
   // ── ifTrue: ─────────────────────────────────────────────────────────────────
@@ -299,13 +286,11 @@ Object subclass: MutationCorpusClassMethod
 
   class opaqueSelect: block => #(1, 2, 3) select: block
 
-  class opaqueInject: initial into: block =>
-    #(1, 2, 3) inject: initial into: block
+  class opaqueInject: initial into: block => #(1, 2, 3) inject: initial into: block
 
   class opaqueDetect: block => #(1, 2, 3) detect: block
 
-  class opaqueDetect: block ifNone: noneBlock =>
-    #(1, 2, 3) detect: block ifNone: noneBlock
+  class opaqueDetect: block ifNone: noneBlock => #(1, 2, 3) detect: block ifNone: noneBlock
 
   class opaqueCount: block => #(1, 2, 3) count: block
 

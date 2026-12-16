@@ -28,29 +28,26 @@ Actor subclass: Bt4000LoopBodyConditionalReceiverActor
   whileLocal =>
     k := 0
     n := 3
-    [n > 0]
-      whileTrue: [
-        n := n - 1
-        (self tick) ifTrue: [k := k + 1]
-      ]
+    [n > 0] whileTrue: [
+      n := n - 1
+      (self tick) ifTrue: [k := k + 1]
+    ]
     #[k, self.ticks]
 
   whileUnparenthesised =>
     n := 2
-    [n > 0]
-      whileTrue: [
-        n := n - 1
-        self tick ifTrue: [3]
-      ]
+    [n > 0] whileTrue: [
+      n := n - 1
+      self tick ifTrue: [3]
+    ]
     self.ticks
 
   whileFalseIfFalse =>
     n := 0
-    [n >= 2]
-      whileFalse: [
-        n := n + 1
-        (self tick) ifFalse: [self.hits := self.hits + 10]
-      ]
+    [n >= 2] whileFalse: [
+      n := n + 1
+      (self tick) ifFalse: [self.hits := self.hits + 10]
+    ]
     #[self.ticks, self.hits]
 
   toDoIfFalse =>
@@ -58,16 +55,11 @@ Actor subclass: Bt4000LoopBodyConditionalReceiverActor
     #[self.ticks, self.hits]
 
   toByDoIfTrueIfFalse =>
-    1
-      to: 5
-      by: 2
-      do: [:i | (self tick) ifTrue: [self.hits := self.hits + i] ifFalse: [nil]]
+    1 to: 5 by: 2 do: [:i | (self tick) ifTrue: [self.hits := self.hits + i] ifFalse: [nil]]
     #[self.ticks, self.hits]
 
   andOperand =>
-    3 timesRepeat: [
-      ((self tick) and: [self.ticks > 2]) ifTrue: [self.hits := self.hits + 1]
-    ]
+    3 timesRepeat: [((self tick) and: [self.ticks > 2]) ifTrue: [self.hits := self.hits + 1]]
     #[self.ticks, self.hits]
 
   foldBody =>
@@ -85,18 +77,15 @@ Actor subclass: Bt4000LoopBodyConditionalReceiverActor
   // The same conditional in the other frames a statement runs in.
   armLocal =>
     self.ticks := 1
-    (self.ticks > 0)
-      ifTrue: [
-        k := 0
-        (self tick) ifTrue: [k := 1]
-        self.hits := k
-      ]
+    (self.ticks > 0) ifTrue: [
+      k := 0
+      (self tick) ifTrue: [k := 1]
+      self.hits := k
+    ]
     #[self.ticks, self.hits]
 
   armFieldValue =>
-    (self.ticks >= 0) ifTrue: [
-      self.hits := (self tick) ifTrue: [5] ifFalse: [7]
-    ]
+    (self.ticks >= 0) ifTrue: [self.hits := (self tick) ifTrue: [5] ifFalse: [7]]
     #[self.ticks, self.hits]
 
   onDoDestructure =>
@@ -115,37 +104,34 @@ Actor subclass: Bt4000LoopBodyConditionalReceiverActor
 
   foldDestructure =>
     t := 0
-    #(1, 2)
-      do: [:e |
-        #(a, b) := (self tick) ifTrue: [#(1, 2)] ifFalse: [#(3, 4)]
-        t := t + a + (b - b)
-      ]
+    #(1, 2) do: [:e |
+      #(a, b) := (self tick) ifTrue: [#(1, 2)] ifFalse: [#(3, 4)]
+      t := t + a + (b - b)
+    ]
     #[self.ticks, t]
 
   rootLast => (self tick) ifTrue: [1] ifFalse: [self.ticks + 10]
 
   loopAssign =>
     t := 0
-    3
-      timesRepeat: [
-        x := (self tick) ifTrue: [1] ifFalse: [2]
-        t := t + x
-      ]
+    3 timesRepeat: [
+      x := (self tick) ifTrue: [1] ifFalse: [2]
+      t := t + x
+    ]
     #[self.ticks, t]
 
   // An assigned conditional whose arm writes a field, in an arm and in an
   // `ensure:` body (it was unwrapped twice, a `badarg` at run time).
   armAssignFieldArm =>
-    (self.ticks >= 0)
-      ifTrue: [
-        x := (self.ticks >= 0)
-          ifTrue: [
-            self.ticks := 5
-            1
-          ]
-          ifFalse: [2]
-        self.hits := x
-      ]
+    (self.ticks >= 0) ifTrue: [
+      x := (self.ticks >= 0)
+        ifTrue: [
+          self.ticks := 5
+          1
+        ]
+        ifFalse: [2]
+      self.hits := x
+    ]
     #[self.ticks, self.hits]
 
   ensureAssignFieldArm =>

@@ -18,9 +18,7 @@ TestCase subclass: ActorRootSuperErrorTest
     self assert: ([self.a rootSuper] on: Error do: [:e | e message]) equals: "x"
 
   testRootSuperErrorNotLastStatement =>
-    self assert: ([
-      self.a rootSuperNotLast
-    ] on: Error do: [:e | e message]) equals: "x"
+    self assert: ([self.a rootSuperNotLast] on: Error do: [:e | e message]) equals: "x"
 
   testRootSuperErrorFromCompiledActorSuperclass =>
     self assert: ([self.a boom] on: Error do: [:e | e message]) equals: "base"

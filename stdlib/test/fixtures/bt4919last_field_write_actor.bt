@@ -29,11 +29,10 @@ Actor subclass: Bt4919LastFieldWriteActor
   selfSendLast => self.last := self bump
 
   blockLast =>
-    self.last := self
-      apply: [
-        self.other := self.other + 1
-        7
-      ]
+    self.last := self apply: [
+      self.other := self.other + 1
+      7
+    ]
 
   bump =>
     self.other := self.other + 10

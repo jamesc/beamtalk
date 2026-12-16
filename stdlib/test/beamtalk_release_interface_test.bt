@@ -28,8 +28,6 @@ TestCase subclass: BeamtalkReleaseInterfaceTest
     info := Beamtalk releaseInfo
     self assert: (info at: #release) isNil
 
-  testReleaseInfoReturnsADictionary =>
-    self assert: (Beamtalk releaseInfo isKindOf: Dictionary)
+  testReleaseInfoReturnsADictionary => self assert: (Beamtalk releaseInfo isKindOf: Dictionary)
 
-  testShapeManifestReturnsADictionary =>
-    self assert: (Beamtalk shapeManifest isKindOf: Dictionary)
+  testShapeManifestReturnsADictionary => self assert: (Beamtalk shapeManifest isKindOf: Dictionary)

@@ -19,8 +19,7 @@ TestCase subclass: BT3377ActorValueSelectorTest
 
   tearDown => self.probe isNil ifFalse: [self.probe stop]
 
-  testExternalUnaryValueReturnsPlainResultNotOkTuple =>
-    self assert: self.probe value equals: 99
+  testExternalUnaryValueReturnsPlainResultNotOkTuple => self assert: self.probe value equals: 99
 
   testExternalValueColonReturnsPlainResultNotOkTuple =>
     self assert: (self.probe value: 1) equals: 100
@@ -29,12 +28,7 @@ TestCase subclass: BT3377ActorValueSelectorTest
     self assert: (self.probe value: 1 value: 2) equals: 102
 
   testExternalValueValueValueColonReturnsPlainResultNotOkTuple =>
-    self
-      assert: (self.probe
-        value: 1
-        value: 2
-        value: 3)
-      equals: 105
+    self assert: (self.probe value: 1 value: 2 value: 3) equals: 105
 
   testExternalValueWithArgumentsReturnsPlainResultNotOkTuple =>
     self assert: (self.probe valueWithArguments: #(1, 2, 3)) equals: 105

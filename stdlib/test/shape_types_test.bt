@@ -12,12 +12,7 @@
 type ShapeTestPoint = #{#x => Integer, #y => Integer}
 type ShapeTestOpts = #{#name => String, ?#retries => Integer}
 type ShapeTestTagged = #{#kind => Symbol, ...}
-type ShapeTestUri = #{
-  ?#scheme => Object,
-  ?#host => Object,
-  ?#port => Integer | Symbol,
-  ...
-}
+type ShapeTestUri = #{?#scheme => Object, ?#host => Object, ?#port => Integer | Symbol, ...}
 
 TestCase subclass: ShapeTypesTest
 

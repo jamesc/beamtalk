@@ -51,9 +51,7 @@ TestCase subclass: ActorConditionalMutationsTest
 
   testStatePersistedAcrossCalls =>
     // Verify state accumulates across multiple conditional calls
-    self.c conditionalIncrement: true;
-      conditionalIncrement: true;
-      conditionalIncrement: false
+    self.c conditionalIncrement: true; conditionalIncrement: true; conditionalIncrement: false
     self assert: self.c getCount equals: 2
 
   testSequentialConditionals =>
@@ -138,9 +136,7 @@ TestCase subclass: ActorConditionalMutationsTest
     // BT-3392 mechanism) would run bumpCount:'s mutation before `at:` gets
     // a chance to fail — an out-of-bounds index must raise WITHOUT ever
     // bumping the count.
-    self should: [
-      self.c orderSensitiveBinaryOp: 99 flag: true
-    ] raise: #index_out_of_bounds
+    self should: [self.c orderSensitiveBinaryOp: 99 flag: true] raise: #index_out_of_bounds
     self assert: self.c getCount equals: 0
 
   testSelfSendAsBinaryOpArgumentInBoundsThreadsMutation =>

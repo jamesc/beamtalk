@@ -14,9 +14,8 @@ Actor subclass: MetamorphicMutationActor
   state: seen = #()
 
   addAll: entries =>
-    entries
-      do: [:n |
-        self.total := self.total + n
-        self.seen := self.seen add: n
-      ]
+    entries do: [:n |
+      self.total := self.total + n
+      self.seen := self.seen add: n
+    ]
     #{#total => self.total, #seen => self.seen}

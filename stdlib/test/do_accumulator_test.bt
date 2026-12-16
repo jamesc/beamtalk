@@ -18,16 +18,13 @@ TestCase subclass: DoAccumulatorTest
   // =========================================================================
   testSumListBasic => self assert: (self.helper sumList: #(1, 2, 3)) equals: 6
 
-  testSumListSingleElement =>
-    self assert: (self.helper sumList: #(42)) equals: 42
+  testSumListSingleElement => self assert: (self.helper sumList: #(42)) equals: 42
 
   testSumListEmptyList => self assert: (self.helper sumList: #()) equals: 0
 
-  testSumListNegativeNumbers =>
-    self assert: (self.helper sumList: #(-1, -2, -3)) equals: -6
+  testSumListNegativeNumbers => self assert: (self.helper sumList: #(-1, -2, -3)) equals: -6
 
-  testSumListMixedNumbers =>
-    self assert: (self.helper sumList: #(10, -3, 7, -4)) equals: 10
+  testSumListMixedNumbers => self assert: (self.helper sumList: #(10, -3, 7, -4)) equals: 10
 
   testSumListLargerList =>
     self assert: (self.helper sumList: #(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)) equals: 55
@@ -36,80 +33,58 @@ TestCase subclass: DoAccumulatorTest
   // countMatching: — conditional accumulation (accumulator updated in branch)
   // =========================================================================
   testCountMatchingAllMatch =>
-    self assert: (self.helper countMatching: #(2, 4, 6) predicate: [:x |
-      x > 0
-    ]) equals: 3
+    self assert: (self.helper countMatching: #(2, 4, 6) predicate: [:x | x > 0]) equals: 3
 
   testCountMatchingNoneMatch =>
-    self assert: (self.helper countMatching: #(1, 2, 3) predicate: [:x |
-      x > 10
-    ]) equals: 0
+    self assert: (self.helper countMatching: #(1, 2, 3) predicate: [:x | x > 10]) equals: 0
 
   testCountMatchingSomeMatch =>
-    self assert: (self.helper countMatching: #(1, 2, 3, 4, 5) predicate: [:x |
-      x > 2
-    ]) equals: 3
+    self assert: (self.helper countMatching: #(1, 2, 3, 4, 5) predicate: [:x | x > 2]) equals: 3
 
   testCountMatchingEmptyList =>
-    self assert: (self.helper countMatching: #() predicate: [:x |
-      x > 0
-    ]) equals: 0
+    self assert: (self.helper countMatching: #() predicate: [:x | x > 0]) equals: 0
 
   // =========================================================================
   // findMax: — accumulator initialized from first element, updated via branch
   // =========================================================================
-  testFindMaxBasic =>
-    self assert: (self.helper findMax: #(3, 1, 4, 1, 5, 9, 2, 6)) equals: 9
+  testFindMaxBasic => self assert: (self.helper findMax: #(3, 1, 4, 1, 5, 9, 2, 6)) equals: 9
 
-  testFindMaxSingleElement =>
-    self assert: (self.helper findMax: #(42)) equals: 42
+  testFindMaxSingleElement => self assert: (self.helper findMax: #(42)) equals: 42
 
-  testFindMaxAlreadySorted =>
-    self assert: (self.helper findMax: #(1, 2, 3, 4, 5)) equals: 5
+  testFindMaxAlreadySorted => self assert: (self.helper findMax: #(1, 2, 3, 4, 5)) equals: 5
 
-  testFindMaxReverseSorted =>
-    self assert: (self.helper findMax: #(5, 4, 3, 2, 1)) equals: 5
+  testFindMaxReverseSorted => self assert: (self.helper findMax: #(5, 4, 3, 2, 1)) equals: 5
 
-  testFindMaxAllEqual =>
-    self assert: (self.helper findMax: #(7, 7, 7)) equals: 7
+  testFindMaxAllEqual => self assert: (self.helper findMax: #(7, 7, 7)) equals: 7
 
   // =========================================================================
   // findMin: — symmetric with findMax:
   // =========================================================================
-  testFindMinBasic =>
-    self assert: (self.helper findMin: #(3, 1, 4, 1, 5, 9, 2, 6)) equals: 1
+  testFindMinBasic => self assert: (self.helper findMin: #(3, 1, 4, 1, 5, 9, 2, 6)) equals: 1
 
   testFindMinSingleElement => self assert: (self.helper findMin: #(7)) equals: 7
 
-  testFindMinAlreadySorted =>
-    self assert: (self.helper findMin: #(1, 2, 3, 4, 5)) equals: 1
+  testFindMinAlreadySorted => self assert: (self.helper findMin: #(1, 2, 3, 4, 5)) equals: 1
 
   // =========================================================================
   // productList: — multiplicative accumulation
   // =========================================================================
-  testProductListBasic =>
-    self assert: (self.helper productList: #(1, 2, 3, 4)) equals: 24
+  testProductListBasic => self assert: (self.helper productList: #(1, 2, 3, 4)) equals: 24
 
-  testProductListSingleElement =>
-    self assert: (self.helper productList: #(7)) equals: 7
+  testProductListSingleElement => self assert: (self.helper productList: #(7)) equals: 7
 
-  testProductListEmptyList =>
-    self assert: (self.helper productList: #()) equals: 1
+  testProductListEmptyList => self assert: (self.helper productList: #()) equals: 1
 
-  testProductListWithOne =>
-    self assert: (self.helper productList: #(2, 1, 3, 1)) equals: 6
+  testProductListWithOne => self assert: (self.helper productList: #(2, 1, 3, 1)) equals: 6
 
   // =========================================================================
   // buildList: — list accumulation (non-numeric accumulator)
   // =========================================================================
-  testBuildListBasic =>
-    self assert: (self.helper buildList: #(1, 2, 3)) equals: #(1, 2, 3)
+  testBuildListBasic => self assert: (self.helper buildList: #(1, 2, 3)) equals: #(1, 2, 3)
 
-  testBuildListEmptyList =>
-    self assert: (self.helper buildList: #()) equals: #()
+  testBuildListEmptyList => self assert: (self.helper buildList: #()) equals: #()
 
-  testBuildListSingleElement =>
-    self assert: (self.helper buildList: #(42)) equals: #(42)
+  testBuildListSingleElement => self assert: (self.helper buildList: #(42)) equals: #(42)
 
   // =========================================================================
   // sumAndCount: — two local variables threaded through a single do: loop
@@ -135,61 +110,36 @@ TestCase subclass: DoAccumulatorTest
   // =========================================================================
   testInjectWithDoSum =>
     self
-      assert: (self.helper
-        injectWithDo: #(1, 2, 3)
-        initial: 0
-        into: [:acc :x | acc + x])
+      assert: (self.helper injectWithDo: #(1, 2, 3) initial: 0 into: [:acc :x | acc + x])
       equals: 6
 
   testInjectWithDoProduct =>
     self
-      assert: (self.helper
-        injectWithDo: #(1, 2, 3, 4)
-        initial: 1
-        into: [:acc :x | acc * x])
+      assert: (self.helper injectWithDo: #(1, 2, 3, 4) initial: 1 into: [:acc :x | acc * x])
       equals: 24
 
   testInjectWithDoStringConcat =>
     self
-      assert: (self.helper
-        injectWithDo: #("a", "b", "c")
-        initial: ""
-        into: [:acc :x | acc ++ x])
+      assert: (self.helper injectWithDo: #("a", "b", "c") initial: "" into: [:acc :x | acc ++ x])
       equals: "abc"
 
   testInjectWithDoEmptyList =>
-    self
-      assert: (self.helper
-        injectWithDo: #()
-        initial: 42
-        into: [:acc :x | acc + x])
-      equals: 42
+    self assert: (self.helper injectWithDo: #() initial: 42 into: [:acc :x | acc + x]) equals: 42
 
   testInjectWithDoSingleElement =>
-    self
-      assert: (self.helper
-        injectWithDo: #(10)
-        initial: 5
-        into: [:acc :x | acc + x])
-      equals: 15
+    self assert: (self.helper injectWithDo: #(10) initial: 5 into: [:acc :x | acc + x]) equals: 15
 
   // Non-commutative: verifies correct argument order is (accumulator, element)
   testInjectWithDoOrderMatters =>
     // Builds list in reverse via addFirst:
     self
-      assert: (self.helper
-        injectWithDo: #(1, 2, 3)
-        initial: #()
-        into: [:acc :x | acc addFirst: x])
+      assert: (self.helper injectWithDo: #(1, 2, 3) initial: #() into: [:acc :x | acc addFirst: x])
       equals: #(3, 2, 1)
 
   testInjectWithDoSubtraction =>
     // ((10 - 1) - 2) - 3 = 4  (left-fold, not right-fold)
     self
-      assert: (self.helper
-        injectWithDo: #(1, 2, 3)
-        initial: 10
-        into: [:acc :x | acc - x])
+      assert: (self.helper injectWithDo: #(1, 2, 3) initial: 10 into: [:acc :x | acc - x])
       equals: 4
 
   // =========================================================================
@@ -206,31 +156,25 @@ TestCase subclass: DoAccumulatorTest
   // propagate that write up so the outer list-op is still promoted to
   // Tier 2 (accumulator-threaded) instead of silently resetting per call.
   // =========================================================================
-  testSumListEnsureBasic =>
-    self assert: (self.helper sumListEnsure: #(1, 2, 3)) equals: 6
+  testSumListEnsureBasic => self assert: (self.helper sumListEnsure: #(1, 2, 3)) equals: 6
 
-  testSumListEnsureEmptyList =>
-    self assert: (self.helper sumListEnsure: #()) equals: 0
+  testSumListEnsureEmptyList => self assert: (self.helper sumListEnsure: #()) equals: 0
 
   testCollectAccumulateEnsureCrossIterationAccumulation =>
     // Live repro from BT-3173: t must accumulate across iterations
     // (#(1, 3, 6)), not reset to the same captured 0 on every call.
     self assert: (self.helper collectAccumulateEnsure: #(1, 2, 3)) equals: #(1, 3, 6)
 
-  testSumListOnDoBasic =>
-    self assert: (self.helper sumListOnDo: #(1, 2, 3)) equals: 6
+  testSumListOnDoBasic => self assert: (self.helper sumListOnDo: #(1, 2, 3)) equals: 6
 
-  testSumListIfNotNilBasic =>
-    self assert: (self.helper sumListIfNotNil: #(1, 2, 3)) equals: 6
+  testSumListIfNotNilBasic => self assert: (self.helper sumListIfNotNil: #(1, 2, 3)) equals: 6
 
   // BT-3173 bug variant 2: nested to:do: inside do: — previously crashed
   // with badarg (Tier1/Tier2 disagreement between the do: block's own
   // classification and the outer call site's expectation).
-  testSumWithNestedToDoBasic =>
-    self assert: (self.helper sumWithNestedToDo: #(1, 2, 3)) equals: 9
+  testSumWithNestedToDoBasic => self assert: (self.helper sumWithNestedToDo: #(1, 2, 3)) equals: 9
 
-  testSumWithNestedToDoEmptyList =>
-    self assert: (self.helper sumWithNestedToDo: #()) equals: 0
+  testSumWithNestedToDoEmptyList => self assert: (self.helper sumWithNestedToDo: #()) equals: 0
 
   // BT-3173 "combined-gap" variant: ensure: wrapping a nested to:do: inside
   // an outer do: — probes whether the cross-scope collector deciding the

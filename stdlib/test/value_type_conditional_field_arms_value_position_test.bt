@@ -134,9 +134,7 @@ TestCase subclass: ValueTypeConditionalFieldArmsValuePositionTest
 
   testOperandBeforeConditionalSeesEarlierState =>
     self.m := 1
-    r := self take: self.m with: (self.n >= 0 ifTrue: [
-      self.m := 5
-    ] ifFalse: [0])
+    r := self take: self.m with: (self.n >= 0 ifTrue: [self.m := 5] ifFalse: [0])
     self assert: r equals: 6
     self assert: self.m equals: 5
 
@@ -176,8 +174,7 @@ TestCase subclass: ValueTypeConditionalFieldArmsValuePositionTest
 
   testReturnedValueAndWrite => self assert: self returned equals: 1
 
-  testReturnedAfterEarlyExitBlock =>
-    self assert: self returnedAfterEarlyExit equals: 7
+  testReturnedAfterEarlyExitBlock => self assert: self returnedAfterEarlyExit equals: 7
 
   testEarlyExitInsideAnArm =>
     self.n := 9
@@ -198,11 +195,9 @@ TestCase subclass: ValueTypeConditionalFieldArmsValuePositionTest
     self assert: self.n equals: 5
 
   testTwoConditionalsInOneStatement =>
-    r := self take: (self.n >= 0 ifTrue: [
-      self.m := 1
-    ] ifFalse: [
-      0
-    ]) with: (self.m >= 1 ifTrue: [self.n := self.m + 10] ifFalse: [0])
+    r := self
+      take: (self.n >= 0 ifTrue: [self.m := 1] ifFalse: [0])
+      with: (self.m >= 1 ifTrue: [self.n := self.m + 10] ifFalse: [0])
     self assert: r equals: 12
     self assert: self.m equals: 1
     self assert: self.n equals: 11

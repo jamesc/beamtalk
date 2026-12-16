@@ -9,172 +9,151 @@ Object subclass: ResultTryDoTier2MatrixClass
 
   class doTryLookup =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        Result
-          tryDo: [
-            (Dictionary new at: #a put: 1)
-              at: #k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
-            7
+    #(1, 2) do: [:k |
+      Result tryDo: [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
           ]
+        7
       ]
+    ]
     t
 
   class doTryDirect =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        Result
-          tryDo: [
-            t := t + 1
-            7
-          ]
+    #(1, 2) do: [:k |
+      Result tryDo: [
+        t := t + 1
+        7
       ]
+    ]
     t
 
   class doTryNested =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        Result
-          tryDo: [
-            Result
-              tryDo: [
-                t := t + 1
-                1
-              ]
-            7
-          ]
+    #(1, 2) do: [:k |
+      Result tryDo: [
+        Result tryDo: [
+          t := t + 1
+          1
+        ]
+        7
       ]
+    ]
     t
 
   class doTryHeadRead =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        Result
-          tryDo: [
+    #(1, 2) do: [:k |
+      Result tryDo: [
+        t := t + 1
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
             t := t + 1
-            (Dictionary new at: #a put: 1)
-              at: #k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
-            7
+            0
           ]
+        7
       ]
+    ]
     t
 
   class doOnDoHeadRead =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        [
-          t := t + 1
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    #(1, 2) do: [:k |
+      [
+        t := t + 1
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class doTryPureWrite =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        Result
-          tryDo: [
-            (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
-            2
-          ]
+    #(1, 2) do: [:k |
+      Result tryDo: [
+        (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
+        2
       ]
+    ]
     t
 
   class doOnDoPureWrite =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        [
-          (t < 100) ifTrue: [t := 1]
-          1
-        ] on: Error do: [:e | 0]
-      ]
+    #(1, 2) do: [:k |
+      [
+        (t < 100) ifTrue: [t := 1]
+        1
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class doTryHeadWrite =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        Result
-          tryDo: [
-            t := 5
-            2
-          ]
+    #(1, 2) do: [:k |
+      Result tryDo: [
+        t := 5
+        2
       ]
+    ]
     t
 
   class doTryRaise =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        Result
-          tryDo: [
-            t := t + 1
-            Error signal: "boom"
-          ]
+    #(1, 2) do: [:k |
+      Result tryDo: [
+        t := t + 1
+        Error signal: "boom"
       ]
+    ]
     t
 
   class doOnDoLookup =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        [
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    #(1, 2) do: [:k |
+      [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class doEnsureLookup =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        [
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] ensure: [nil]
-      ]
+    #(1, 2) do: [:k |
+      [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] ensure: [nil]
+    ]
     t
 
   class doOnDoTry =>
     t := 0
-    #(1, 2)
-      do: [:k |
-        [
-          Result
-            tryDo: [
-              t := t + 1
-              1
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    #(1, 2) do: [:k |
+      [
+        Result tryDo: [
+          t := t + 1
+          1
+        ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class todoTryLookup =>
@@ -182,16 +161,15 @@ Object subclass: ResultTryDoTier2MatrixClass
     1
       to: 2
       do: [:k |
-        Result
-          tryDo: [
-            (Dictionary new at: #a put: 1)
-              at: #k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
-            7
-          ]
+        Result tryDo: [
+          (Dictionary new at: #a put: 1)
+            at: #k
+            ifAbsent: [
+              t := t + 1
+              0
+            ]
+          7
+        ]
       ]
     t
 
@@ -200,11 +178,10 @@ Object subclass: ResultTryDoTier2MatrixClass
     1
       to: 2
       do: [:k |
-        Result
-          tryDo: [
-            t := t + 1
-            7
-          ]
+        Result tryDo: [
+          t := t + 1
+          7
+        ]
       ]
     t
 
@@ -213,15 +190,13 @@ Object subclass: ResultTryDoTier2MatrixClass
     1
       to: 2
       do: [:k |
-        Result
-          tryDo: [
-            Result
-              tryDo: [
-                t := t + 1
-                1
-              ]
-            7
+        Result tryDo: [
+          Result tryDo: [
+            t := t + 1
+            1
           ]
+          7
+        ]
       ]
     t
 
@@ -230,17 +205,16 @@ Object subclass: ResultTryDoTier2MatrixClass
     1
       to: 2
       do: [:k |
-        Result
-          tryDo: [
-            t := t + 1
-            (Dictionary new at: #a put: 1)
-              at: #k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
-            7
-          ]
+        Result tryDo: [
+          t := t + 1
+          (Dictionary new at: #a put: 1)
+            at: #k
+            ifAbsent: [
+              t := t + 1
+              0
+            ]
+          7
+        ]
       ]
     t
 
@@ -266,11 +240,10 @@ Object subclass: ResultTryDoTier2MatrixClass
     1
       to: 2
       do: [:k |
-        Result
-          tryDo: [
-            (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
-            2
-          ]
+        Result tryDo: [
+          (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
+          2
+        ]
       ]
     t
 
@@ -291,11 +264,10 @@ Object subclass: ResultTryDoTier2MatrixClass
     1
       to: 2
       do: [:k |
-        Result
-          tryDo: [
-            t := 5
-            2
-          ]
+        Result tryDo: [
+          t := 5
+          2
+        ]
       ]
     t
 
@@ -304,11 +276,10 @@ Object subclass: ResultTryDoTier2MatrixClass
     1
       to: 2
       do: [:k |
-        Result
-          tryDo: [
-            t := t + 1
-            Error signal: "boom"
-          ]
+        Result tryDo: [
+          t := t + 1
+          Error signal: "boom"
+        ]
       ]
     t
 
@@ -350,428 +321,380 @@ Object subclass: ResultTryDoTier2MatrixClass
       to: 2
       do: [:k |
         [
-          Result
-            tryDo: [
-              t := t + 1
-              1
-            ]
+          Result tryDo: [
+            t := t + 1
+            1
+          ]
         ] on: Error do: [:e | 0]
       ]
     t
 
   class timesTryLookup =>
     t := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
-            (Dictionary new at: #a put: 1)
-              at: #k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
-            7
+    2 timesRepeat: [
+      Result tryDo: [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
           ]
+        7
       ]
+    ]
     t
 
   class timesTryDirect =>
     t := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
-            t := t + 1
-            7
-          ]
+    2 timesRepeat: [
+      Result tryDo: [
+        t := t + 1
+        7
       ]
+    ]
     t
 
   class timesTryNested =>
     t := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
-            Result
-              tryDo: [
-                t := t + 1
-                1
-              ]
-            7
-          ]
+    2 timesRepeat: [
+      Result tryDo: [
+        Result tryDo: [
+          t := t + 1
+          1
+        ]
+        7
       ]
+    ]
     t
 
   class timesTryHeadRead =>
     t := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
+    2 timesRepeat: [
+      Result tryDo: [
+        t := t + 1
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
             t := t + 1
-            (Dictionary new at: #a put: 1)
-              at: #k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
-            7
+            0
           ]
+        7
       ]
+    ]
     t
 
   class timesOnDoHeadRead =>
     t := 0
-    2
-      timesRepeat: [
-        [
-          t := t + 1
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    2 timesRepeat: [
+      [
+        t := t + 1
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class timesTryPureWrite =>
     t := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
-            (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
-            2
-          ]
+    2 timesRepeat: [
+      Result tryDo: [
+        (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
+        2
       ]
+    ]
     t
 
   class timesOnDoPureWrite =>
     t := 0
-    2
-      timesRepeat: [
-        [
-          (t < 100) ifTrue: [t := 1]
-          1
-        ] on: Error do: [:e | 0]
-      ]
+    2 timesRepeat: [
+      [
+        (t < 100) ifTrue: [t := 1]
+        1
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class timesTryHeadWrite =>
     t := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
-            t := 5
-            2
-          ]
+    2 timesRepeat: [
+      Result tryDo: [
+        t := 5
+        2
       ]
+    ]
     t
 
   class timesTryRaise =>
     t := 0
-    2
-      timesRepeat: [
-        Result
-          tryDo: [
-            t := t + 1
-            Error signal: "boom"
-          ]
+    2 timesRepeat: [
+      Result tryDo: [
+        t := t + 1
+        Error signal: "boom"
       ]
+    ]
     t
 
   class timesOnDoLookup =>
     t := 0
-    2
-      timesRepeat: [
-        [
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    2 timesRepeat: [
+      [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class timesEnsureLookup =>
     t := 0
-    2
-      timesRepeat: [
-        [
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] ensure: [nil]
-      ]
+    2 timesRepeat: [
+      [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] ensure: [nil]
+    ]
     t
 
   class timesOnDoTry =>
     t := 0
-    2
-      timesRepeat: [
-        [
-          Result
-            tryDo: [
-              t := t + 1
-              1
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    2 timesRepeat: [
+      [
+        Result tryDo: [
+          t := t + 1
+          1
+        ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class whileTryLookup =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        Result
-          tryDo: [
-            (Dictionary new at: #a put: 1)
-              at: #k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
-            7
+    [i < 2] whileTrue: [
+      i := i + 1
+      Result tryDo: [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
           ]
+        7
       ]
+    ]
     t
 
   class whileTryDirect =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        Result
-          tryDo: [
-            t := t + 1
-            7
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      Result tryDo: [
+        t := t + 1
+        7
       ]
+    ]
     t
 
   class whileTryNested =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        Result
-          tryDo: [
-            Result
-              tryDo: [
-                t := t + 1
-                1
-              ]
-            7
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      Result tryDo: [
+        Result tryDo: [
+          t := t + 1
+          1
+        ]
+        7
       ]
+    ]
     t
 
   class whileTryHeadRead =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        Result
-          tryDo: [
+    [i < 2] whileTrue: [
+      i := i + 1
+      Result tryDo: [
+        t := t + 1
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
             t := t + 1
-            (Dictionary new at: #a put: 1)
-              at: #k
-              ifAbsent: [
-                t := t + 1
-                0
-              ]
-            7
+            0
           ]
+        7
       ]
+    ]
     t
 
   class whileOnDoHeadRead =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        [
-          t := t + 1
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      [
+        t := t + 1
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class whileTryPureWrite =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        Result
-          tryDo: [
-            (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
-            2
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      Result tryDo: [
+        (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
+        2
       ]
+    ]
     t
 
   class whileOnDoPureWrite =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        [
-          (t < 100) ifTrue: [t := 1]
-          1
-        ] on: Error do: [:e | 0]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      [
+        (t < 100) ifTrue: [t := 1]
+        1
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class whileTryHeadWrite =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        Result
-          tryDo: [
-            t := 5
-            2
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      Result tryDo: [
+        t := 5
+        2
       ]
+    ]
     t
 
   class whileTryRaise =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        Result
-          tryDo: [
-            t := t + 1
-            Error signal: "boom"
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      Result tryDo: [
+        t := t + 1
+        Error signal: "boom"
       ]
+    ]
     t
 
   class whileOnDoLookup =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        [
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class whileEnsureLookup =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        [
-          (Dictionary new at: #a put: 1)
-            at: #k
-            ifAbsent: [
-              t := t + 1
-              0
-            ]
-        ] ensure: [nil]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      [
+        (Dictionary new at: #a put: 1)
+          at: #k
+          ifAbsent: [
+            t := t + 1
+            0
+          ]
+      ] ensure: [nil]
+    ]
     t
 
   class whileOnDoTry =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        [
-          Result
-            tryDo: [
-              t := t + 1
-              1
-            ]
-        ] on: Error do: [:e | 0]
-      ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      [
+        Result tryDo: [
+          t := t + 1
+          1
+        ]
+      ] on: Error do: [:e | 0]
+    ]
     t
 
   class onceTryLookup =>
     t := 0
-    Result
-      tryDo: [
-        (Dictionary new at: #a put: 1)
-          at: #k
-          ifAbsent: [
-            t := t + 1
-            0
-          ]
-        7
-      ]
+    Result tryDo: [
+      (Dictionary new at: #a put: 1)
+        at: #k
+        ifAbsent: [
+          t := t + 1
+          0
+        ]
+      7
+    ]
     t
 
   class onceTryDirect =>
     t := 0
-    Result
-      tryDo: [
-        t := t + 1
-        7
-      ]
+    Result tryDo: [
+      t := t + 1
+      7
+    ]
     t
 
   class onceTryNested =>
     t := 0
-    Result
-      tryDo: [
-        Result
-          tryDo: [
-            t := t + 1
-            1
-          ]
-        7
+    Result tryDo: [
+      Result tryDo: [
+        t := t + 1
+        1
       ]
+      7
+    ]
     t
 
   class onceTryHeadRead =>
     t := 0
-    Result
-      tryDo: [
-        t := t + 1
-        (Dictionary new at: #a put: 1)
-          at: #k
-          ifAbsent: [
-            t := t + 1
-            0
-          ]
-        7
-      ]
+    Result tryDo: [
+      t := t + 1
+      (Dictionary new at: #a put: 1)
+        at: #k
+        ifAbsent: [
+          t := t + 1
+          0
+        ]
+      7
+    ]
     t
 
   class onceOnDoHeadRead =>
@@ -789,11 +712,10 @@ Object subclass: ResultTryDoTier2MatrixClass
 
   class onceTryPureWrite =>
     t := 0
-    Result
-      tryDo: [
-        (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
-        2
-      ]
+    Result tryDo: [
+      (Dictionary new at: #a put: 1) at: #k ifAbsent: [t := 1]
+      2
+    ]
     t
 
   class onceOnDoPureWrite =>
@@ -806,20 +728,18 @@ Object subclass: ResultTryDoTier2MatrixClass
 
   class onceTryHeadWrite =>
     t := 0
-    Result
-      tryDo: [
-        t := 5
-        2
-      ]
+    Result tryDo: [
+      t := 5
+      2
+    ]
     t
 
   class onceTryRaise =>
     t := 0
-    Result
-      tryDo: [
-        t := t + 1
-        Error signal: "boom"
-      ]
+    Result tryDo: [
+      t := t + 1
+      Error signal: "boom"
+    ]
     t
 
   class onceOnDoLookup =>
@@ -849,90 +769,78 @@ Object subclass: ResultTryDoTier2MatrixClass
   class onceOnDoTry =>
     t := 0
     [
-      Result
-        tryDo: [
-          t := t + 1
-          1
-        ]
+      Result tryDo: [
+        t := t + 1
+        1
+      ]
     ] on: Error do: [:e | 0]
     t
 
   class armTryLookup =>
     t := 0
-    (t < 100)
-      ifTrue: [
-        a := 0
-        #(1, 2)
-          do: [:k |
-            Result
-              tryDo: [
-                (Dictionary new at: #a put: 1) at: #k ifAbsent: [a := 1]
-                2
-              ]
-          ]
-        t := a
+    (t < 100) ifTrue: [
+      a := 0
+      #(1, 2) do: [:k |
+        Result tryDo: [
+          (Dictionary new at: #a put: 1) at: #k ifAbsent: [a := 1]
+          2
+        ]
       ]
+      t := a
+    ]
     t
 
   class armOnDoCond =>
     t := 0
-    (t < 100)
-      ifTrue: [
-        a := 0
-        #(1, 2)
-          do: [:k |
-            [
-              (a < 100) ifTrue: [a := 1]
-              1
-            ] on: Error do: [:e | 0]
-          ]
-        t := a
+    (t < 100) ifTrue: [
+      a := 0
+      #(1, 2) do: [:k |
+        [
+          (a < 100) ifTrue: [a := 1]
+          1
+        ] on: Error do: [:e | 0]
       ]
+      t := a
+    ]
     t
 
   class armTryDirect =>
     t := 0
-    (t < 100)
-      ifTrue: [
-        a := 0
-        #(1, 2)
-          do: [:k |
-            Result
-              tryDo: [
-                a := a + 1
-                2
-              ]
-          ]
-        t := a
+    (t < 100) ifTrue: [
+      a := 0
+      #(1, 2) do: [:k |
+        Result tryDo: [
+          a := a + 1
+          2
+        ]
       ]
+      t := a
+    ]
     t
 
   class armPlainLoop =>
     t := 0
-    (t < 100)
-      ifTrue: [
-        a := 0
-        #(1, 2) do: [:k | a := a + 1]
-        t := a
-      ]
+    (t < 100) ifTrue: [
+      a := 0
+      #(1, 2) do: [:k | a := a + 1]
+      t := a
+    ]
     t
 
   class armTryHead =>
     t := 0
-    (t < 100)
-      ifTrue: [
-        a := 0
-        1
-          to: 2
-          do: [:k |
-            Result
-              tryDo: [
-                a := 5
-                2
-              ]
+    (t < 100) ifTrue: [
+      a := 0
+      1
+        to: 2
+        do: [:k |
+          Result tryDo: [
+            a := 5
+            2
           ]
-        t := a
-      ]
+        ]
+      t := a
+    ]
     t
 
   class armPlainLoopValue =>

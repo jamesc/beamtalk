@@ -14,11 +14,10 @@ TestCase subclass: SupervisorDefaultsTest
   class serial -> Boolean => true
 
   tearDown =>
-    #(Bt3963PlainSup, TestSupervisorCustom)
-      do: [:cls |
-        sup := cls current
-        sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
-      ]
+    #(Bt3963PlainSup, TestSupervisorCustom) do: [:cls |
+      sup := cls current
+      sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
+    ]
 
   // === Supervisor instance-side defaults ===
   testSupervisorDefaults =>

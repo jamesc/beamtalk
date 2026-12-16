@@ -25,21 +25,19 @@ Actor subclass: MutationMatrixActor
 
   // P0-1: collect: + ifTrue: + mutation (BT-1477)
   collectIfTrueMutation: items =>
-    result := items
-      collect: [:x |
-        x > 0 ifTrue: [self.counter := self.counter + 1]
-        x * 2
-      ]
+    result := items collect: [:x |
+      x > 0 ifTrue: [self.counter := self.counter + 1]
+      x * 2
+    ]
     self.log := result
     self.counter
 
   // P0-2: select: + ifTrue: + mutation (BT-1477)
   selectIfTrueMutation: items =>
-    result := items
-      select: [:x |
-        self.counter := self.counter + 1
-        x > 0
-      ]
+    result := items select: [:x |
+      self.counter := self.counter + 1
+      x > 0
+    ]
     self.log := result
     self.counter
 
@@ -53,35 +51,31 @@ Actor subclass: MutationMatrixActor
 
   // P0-4: Mutation inside nested conditional blocks
   nestedConditionalMutation: outer and: inner =>
-    outer
-      ifTrue: [
-        inner ifTrue: [self.counter := self.counter + 100]
-        self.counter := self.counter + 10
-      ]
+    outer ifTrue: [
+      inner ifTrue: [self.counter := self.counter + 100]
+      self.counter := self.counter + 10
+    ]
     self.counter
 
   // ── P1: High risk unexplored patterns ───────────────────────────────
 
   // P1-5: collect: inside collect: + mutation
   nestedCollectMutation: matrix =>
-    result := matrix
-      collect: [:row |
-        row
-          collect: [:x |
-            self.counter := self.counter + 1
-            x * 2
-          ]
+    result := matrix collect: [:row |
+      row collect: [:x |
+        self.counter := self.counter + 1
+        x * 2
       ]
+    ]
     self.log := result
     self.counter
 
   // P1-6: do: inside collect: + mutation
   doInsideCollectMutation: matrix =>
-    result := matrix
-      collect: [:row |
-        row do: [:x | self.counter := self.counter + x]
-        row size
-      ]
+    result := matrix collect: [:row |
+      row do: [:x | self.counter := self.counter + x]
+      row size
+    ]
     self.log := result
     self.counter
 
@@ -113,63 +107,54 @@ Actor subclass: MutationMatrixActor
 
   // P1-10: Non-local return from inside collect: after mutation
   nonLocalReturnFromCollect: items =>
-    items
-      collect: [:x |
-        self.counter := self.counter + 1
-        self.counter > 2 ifTrue: [^self.counter]
-        x * 2
-      ]
+    items collect: [:x |
+      self.counter := self.counter + 1
+      self.counter > 2 ifTrue: [^self.counter]
+      x * 2
+    ]
 
   // P1-11: Multiple field mutations in single collect: block
   multiFieldMutation: items =>
-    items
-      collect: [:x |
-        self.counter := self.counter + 1
-        self.log := self.log ++ #(x)
-        self.flag := x > 0
-        x * 2
-      ]
+    items collect: [:x |
+      self.counter := self.counter + 1
+      self.log := self.log ++ #(x)
+      self.flag := x > 0
+      x * 2
+    ]
 
   // P1-12: ifTrue:ifFalse: inside do: with mutation
   ifTrueIfFalseInsideDo: items =>
-    items
-      do: [:x |
-        x > 0 ifTrue: [
-          self.counter := self.counter + x
-        ] ifFalse: [self.counter := self.counter - x]
-      ]
+    items do: [:x |
+      x > 0 ifTrue: [self.counter := self.counter + x] ifFalse: [self.counter := self.counter - x]
+    ]
     self.counter
 
   // ── P2: Edge cases ──────────────────────────────────────────────────
 
   // P2-13: collect: + ifTrue: + mutation + non-local return
   collectIfTrueNlr: items =>
-    items
-      collect: [:x |
-        x > 0 ifTrue: [self.counter := self.counter + 1]
-        self.counter > 3 ifTrue: [^self.counter]
-        x * 2
-      ]
+    items collect: [:x |
+      x > 0 ifTrue: [self.counter := self.counter + 1]
+      self.counter > 3 ifTrue: [^self.counter]
+      x * 2
+    ]
 
   // P2-14: 3-deep nesting: do: > collect: > ifTrue: + mutation
   threeDeepNesting: matrix =>
-    matrix
-      do: [:row |
-        row
-          collect: [:x |
-            x > 0 ifTrue: [self.counter := self.counter + 1]
-            x * 2
-          ]
+    matrix do: [:row |
+      row collect: [:x |
+        x > 0 ifTrue: [self.counter := self.counter + 1]
+        x * 2
       ]
+    ]
     self.counter
 
   // P2-17: reject: + mutation in filter block
   rejectMutation: items =>
-    result := items
-      reject: [:x |
-        self.counter := self.counter + 1
-        x < 0
-      ]
+    result := items reject: [:x |
+      self.counter := self.counter + 1
+      x < 0
+    ]
     self.log := result
     self.counter
 
@@ -193,11 +178,10 @@ Actor subclass: MutationMatrixActor
 
   // P2-20: Field assign from collect: with mutation in RHS (BT-1479)
   fieldAssignFromCollectRhs: items =>
-    self.log := items
-      collect: [:x |
-        self.counter := self.counter + 1
-        x * 2
-      ]
+    self.log := items collect: [:x |
+      self.counter := self.counter + 1
+      x * 2
+    ]
     self.counter
 
   // P2-21: fieldAt:put: inside conditional branch (BT-1479)
@@ -209,21 +193,19 @@ Actor subclass: MutationMatrixActor
 
   // P2-16: anySatisfy: block with mutation
   anySatisfyMutation: items =>
-    result := items
-      anySatisfy: [:x |
-        self.counter := self.counter + 1
-        x > 10
-      ]
+    result := items anySatisfy: [:x |
+      self.counter := self.counter + 1
+      x > 10
+    ]
     self.flag := result
     self.counter
 
   // P2-16b: allSatisfy: block with mutation
   allSatisfyMutation: items =>
-    result := items
-      allSatisfy: [:x |
-        self.counter := self.counter + 1
-        x > 0
-      ]
+    result := items allSatisfy: [:x |
+      self.counter := self.counter + 1
+      x > 0
+    ]
     self.flag := result
     self.counter
 
@@ -244,11 +226,10 @@ Actor subclass: MutationMatrixActor
 
   // P3-1: detect: with field mutation in predicate block (BT-1486)
   detectMutation: items =>
-    result := items
-      detect: [:x |
-        self.counter := self.counter + 1
-        x > 10
-      ]
+    result := items detect: [:x |
+      self.counter := self.counter + 1
+      x > 10
+    ]
     self.log := #(result)
     self.counter
 
@@ -265,21 +246,19 @@ Actor subclass: MutationMatrixActor
 
   // P3-3: count: with field mutation in predicate block (BT-1486)
   countMutation: items =>
-    result := items
-      count: [:x |
-        self.counter := self.counter + 1
-        x > 0
-      ]
+    result := items count: [:x |
+      self.counter := self.counter + 1
+      x > 0
+    ]
     self.log := #(result)
     self.counter
 
   // P3-4: flatMap: with field mutation in mapping block (BT-1486)
   flatMapMutation: items =>
-    result := items
-      flatMap: [:x |
-        self.counter := self.counter + 1
-        #(x, x * 10)
-      ]
+    result := items flatMap: [:x |
+      self.counter := self.counter + 1
+      #(x, x * 10)
+    ]
     self.log := result
     self.counter
 
@@ -287,21 +266,19 @@ Actor subclass: MutationMatrixActor
 
   // P3-5: takeWhile: with field mutation in predicate block (BT-1487)
   takeWhileMutation: items =>
-    result := items
-      takeWhile: [:x |
-        self.counter := self.counter + 1
-        x < 10
-      ]
+    result := items takeWhile: [:x |
+      self.counter := self.counter + 1
+      x < 10
+    ]
     self.log := result
     self.counter
 
   // P3-6: dropWhile: with field mutation in predicate block (BT-1487)
   dropWhileMutation: items =>
-    result := items
-      dropWhile: [:x |
-        self.counter := self.counter + 1
-        x < 10
-      ]
+    result := items dropWhile: [:x |
+      self.counter := self.counter + 1
+      x < 10
+    ]
     self.log := result
     self.counter
 
@@ -311,68 +288,61 @@ Actor subclass: MutationMatrixActor
   // write together. The list op is a statement: its result is not used.
   takeWhileLocalMutation: items =>
     n := 0
-    items
-      takeWhile: [:x |
-        n := n + 1
-        x < 10
-      ]
+    items takeWhile: [:x |
+      n := n + 1
+      x < 10
+    ]
     n
 
   dropWhileLocalMutation: items =>
     n := 0
-    items
-      dropWhile: [:x |
-        n := n + 1
-        x < 10
-      ]
+    items dropWhile: [:x |
+      n := n + 1
+      x < 10
+    ]
     n
 
   partitionLocalMutation: items =>
     n := 0
-    items
-      partition: [:x |
-        n := n + 1
-        x > 0
-      ]
+    items partition: [:x |
+      n := n + 1
+      x > 0
+    ]
     n
 
   // P3-7: groupBy: with field mutation in key block (BT-1487)
   groupByMutation: items =>
-    _result := items
-      groupBy: [:x |
-        self.counter := self.counter + 1
-        x > 0
-      ]
+    _result := items groupBy: [:x |
+      self.counter := self.counter + 1
+      x > 0
+    ]
     self.counter
 
   // P3-8: partition: with field mutation in predicate block (BT-1487)
   partitionMutation: items =>
-    result := items
-      partition: [:x |
-        self.counter := self.counter + 1
-        x > 0
-      ]
+    result := items partition: [:x |
+      self.counter := self.counter + 1
+      x > 0
+    ]
     self.log := result
     self.counter
 
   // P3-9: sort: with field mutation in comparator block (BT-1487)
   sortMutation: items =>
-    result := items
-      sort: [:a :b |
-        self.counter := self.counter + 1
-        a < b
-      ]
+    result := items sort: [:a :b |
+      self.counter := self.counter + 1
+      a < b
+    ]
     self.log := result
     self.counter
 
   // BT-3771: a comparator whose last statement is an assignment answers the
   // assigned value as its predicate.
   sortMutationAssignLast: items =>
-    result := items
-      sort: [:a :b |
-        self.counter := self.counter + 1
-        _r := a < b
-      ]
+    result := items sort: [:a :b |
+      self.counter := self.counter + 1
+      _r := a < b
+    ]
     self.log := result
     self.counter
 
@@ -385,11 +355,10 @@ Actor subclass: MutationMatrixActor
 
   // P3-11: Dictionary doWithKey: with field mutation in iteration block (BT-1488)
   dictDoWithKeyMutation: dict =>
-    dict
-      doWithKey: [:k :v |
-        self.counter := self.counter + v
-        self.log := self.log ++ #(k)
-      ]
+    dict doWithKey: [:k :v |
+      self.counter := self.counter + v
+      self.log := self.log ++ #(k)
+    ]
     self.counter
 
   // ── String ────────────────────────────────────────────────────────────
@@ -401,31 +370,28 @@ Actor subclass: MutationMatrixActor
 
   // P3-13: String collect: with field mutation in mapping block
   stringCollectMutation: str =>
-    result := str
-      collect: [:ch |
-        self.counter := self.counter + 1
-        ch
-      ]
+    result := str collect: [:ch |
+      self.counter := self.counter + 1
+      ch
+    ]
     self.log := #(result)
     self.counter
 
   // P3-14: String select: with field mutation in predicate block
   stringSelectMutation: str =>
-    result := str
-      select: [:ch |
-        self.counter := self.counter + 1
-        ch /= "b"
-      ]
+    result := str select: [:ch |
+      self.counter := self.counter + 1
+      ch /= "b"
+    ]
     self.log := #(result)
     self.counter
 
   // P3-15: String reject: with field mutation in predicate block
   stringRejectMutation: str =>
-    result := str
-      reject: [:ch |
-        self.counter := self.counter + 1
-        ch == "b"
-      ]
+    result := str reject: [:ch |
+      self.counter := self.counter + 1
+      ch == "b"
+    ]
     self.log := #(result)
     self.counter
 
@@ -433,285 +399,242 @@ Actor subclass: MutationMatrixActor
   // ifTrue:ifFalse:, ifNil:, ifNotNil:). `<op>In<Arm>:flag:` answers the outer local's final value.
   takeWhileInIfTrue: items flag: f =>
     n := 0
-    f
-      ifTrue: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifTrue: [
+      items takeWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
     n
 
   takeWhileInIfFalse: items flag: f =>
     n := 0
-    f
-      ifFalse: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifFalse: [
+      items takeWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
     n
 
   takeWhileInIfElse: items flag: f =>
     n := 0
     f
       ifTrue: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+        items takeWhile: [:x |
+          n := n + 1
+          x < 10
+        ]
       ]
       ifFalse: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+        items takeWhile: [:x |
+          n := n + 1
+          x < 10
+        ]
       ]
     n
 
   takeWhileInIfNil: items flag: f =>
     n := 0
-    f
-      ifNil: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifNil: [
+      items takeWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
     n
 
   takeWhileInIfNotNil: items flag: f =>
     n := 0
-    f
-      ifNotNil: [:v |
-        items
-          takeWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifNotNil: [:v |
+      items takeWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
     n
 
   dropWhileInIfTrue: items flag: f =>
     n := 0
-    f
-      ifTrue: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifTrue: [
+      items dropWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
     n
 
   dropWhileInIfFalse: items flag: f =>
     n := 0
-    f
-      ifFalse: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifFalse: [
+      items dropWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
     n
 
   dropWhileInIfElse: items flag: f =>
     n := 0
     f
       ifTrue: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+        items dropWhile: [:x |
+          n := n + 1
+          x < 10
+        ]
       ]
       ifFalse: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+        items dropWhile: [:x |
+          n := n + 1
+          x < 10
+        ]
       ]
     n
 
   dropWhileInIfNil: items flag: f =>
     n := 0
-    f
-      ifNil: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifNil: [
+      items dropWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
     n
 
   dropWhileInIfNotNil: items flag: f =>
     n := 0
-    f
-      ifNotNil: [:v |
-        items
-          dropWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifNotNil: [:v |
+      items dropWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
     n
 
   partitionInIfTrue: items flag: f =>
     n := 0
-    f
-      ifTrue: [
-        items
-          partition: [:x |
-            n := n + 1
-            x > 0
-          ]
+    f ifTrue: [
+      items partition: [:x |
+        n := n + 1
+        x > 0
       ]
+    ]
     n
 
   partitionInIfFalse: items flag: f =>
     n := 0
-    f
-      ifFalse: [
-        items
-          partition: [:x |
-            n := n + 1
-            x > 0
-          ]
+    f ifFalse: [
+      items partition: [:x |
+        n := n + 1
+        x > 0
       ]
+    ]
     n
 
   partitionInIfElse: items flag: f =>
     n := 0
     f
       ifTrue: [
-        items
-          partition: [:x |
-            n := n + 1
-            x > 0
-          ]
+        items partition: [:x |
+          n := n + 1
+          x > 0
+        ]
       ]
       ifFalse: [
-        items
-          partition: [:x |
-            n := n + 1
-            x > 0
-          ]
+        items partition: [:x |
+          n := n + 1
+          x > 0
+        ]
       ]
     n
 
   partitionInIfNil: items flag: f =>
     n := 0
-    f
-      ifNil: [
-        items
-          partition: [:x |
-            n := n + 1
-            x > 0
-          ]
+    f ifNil: [
+      items partition: [:x |
+        n := n + 1
+        x > 0
       ]
+    ]
     n
 
   partitionInIfNotNil: items flag: f =>
     n := 0
-    f
-      ifNotNil: [:v |
-        items
-          partition: [:x |
-            n := n + 1
-            x > 0
-          ]
+    f ifNotNil: [:v |
+      items partition: [:x |
+        n := n + 1
+        x > 0
       ]
+    ]
     n
 
   flatMapInIfTrue: items flag: f =>
     n := 0
-    f
-      ifTrue: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            #(x, x)
-          ]
+    f ifTrue: [
+      items flatMap: [:x |
+        n := n + 1
+        #(x, x)
       ]
+    ]
     n
 
   flatMapInIfFalse: items flag: f =>
     n := 0
-    f
-      ifFalse: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            #(x, x)
-          ]
+    f ifFalse: [
+      items flatMap: [:x |
+        n := n + 1
+        #(x, x)
       ]
+    ]
     n
 
   flatMapInIfElse: items flag: f =>
     n := 0
     f
       ifTrue: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            #(x, x)
-          ]
+        items flatMap: [:x |
+          n := n + 1
+          #(x, x)
+        ]
       ]
       ifFalse: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            #(x, x)
-          ]
+        items flatMap: [:x |
+          n := n + 1
+          #(x, x)
+        ]
       ]
     n
 
   flatMapInIfNil: items flag: f =>
     n := 0
-    f
-      ifNil: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            #(x, x)
-          ]
+    f ifNil: [
+      items flatMap: [:x |
+        n := n + 1
+        #(x, x)
       ]
+    ]
     n
 
   flatMapInIfNotNil: items flag: f =>
     n := 0
-    f
-      ifNotNil: [:v |
-        items
-          flatMap: [:x |
-            n := n + 1
-            #(x, x)
-          ]
+    f ifNotNil: [:v |
+      items flatMap: [:x |
+        n := n + 1
+        #(x, x)
       ]
+    ]
     n
 
   takeWhileInNestedIfs: items flag: f inner: g =>
     n := 0
-    f
-      ifTrue: [
-        g
-          ifTrue: [
-            items
-              takeWhile: [:x |
-                n := n + 1
-                x < 10
-              ]
-          ]
+    f ifTrue: [
+      g ifTrue: [
+        items takeWhile: [:x |
+          n := n + 1
+          x < 10
+        ]
       ]
+    ]
     n
 
   // BT-6020: the list op is the arm's last statement and the conditional is the
@@ -719,44 +642,36 @@ Actor subclass: MutationMatrixActor
   // is not taken), never the fold's internal tuple.
   takeWhileResultInIfTrue: items flag: f =>
     n := 0
-    f
-      ifTrue: [
-        items
-          takeWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifTrue: [
+      items takeWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
 
   dropWhileResultInIfTrue: items flag: f =>
     n := 0
-    f
-      ifTrue: [
-        items
-          dropWhile: [:x |
-            n := n + 1
-            x < 10
-          ]
+    f ifTrue: [
+      items dropWhile: [:x |
+        n := n + 1
+        x < 10
       ]
+    ]
 
   flatMapResultInIfTrue: items flag: f =>
     n := 0
-    f
-      ifTrue: [
-        items
-          flatMap: [:x |
-            n := n + 1
-            #(x, x)
-          ]
+    f ifTrue: [
+      items flatMap: [:x |
+        n := n + 1
+        #(x, x)
       ]
+    ]
 
   partitionResultInIfTrue: items flag: f =>
     n := 0
-    f
-      ifTrue: [
-        items
-          partition: [:x |
-            n := n + 1
-            x > 0
-          ]
+    f ifTrue: [
+      items partition: [:x |
+        n := n + 1
+        x > 0
       ]
+    ]

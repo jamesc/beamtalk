@@ -145,8 +145,7 @@ sealed typed Class subclass: Metaclass
   /// Integer class classIncludesSelector: #parse:radix:   // => true
   /// Integer class classIncludesSelector: #new            // => false
   /// ```
-  classIncludesSelector: selector -> Boolean =>
-    @primitive "metaclassIncludesSelector"
+  classIncludesSelector: selector -> Boolean => @primitive "metaclassIncludesSelector"
 
   // === Package reflection (ADR 0070 Phase 5) ===
 
@@ -159,8 +158,7 @@ sealed typed Class subclass: Metaclass
   /// ```beamtalk
   /// Integer class packageName   // => "stdlib"
   /// ```
-  packageName -> String | Nil =>
-    (Erlang beamtalk_package) packageNameFor: self thisClass name
+  packageName -> String | Nil => (Erlang beamtalk_package) packageNameFor: self thisClass name
 
   /// Return the Package that owns the described class.
   ///

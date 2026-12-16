@@ -8,5 +8,4 @@
 Actor subclass: Bt4033NameTaker
   state: other = nil
 
-  initialize =>
-    self.other isNil ifFalse: [(Bt4033NameTaker spawnAs: self.other) unwrap]
+  initialize => self.other isNil ifFalse: [(Bt4033NameTaker spawnAs: self.other) unwrap]

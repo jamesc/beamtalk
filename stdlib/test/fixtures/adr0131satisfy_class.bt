@@ -12,23 +12,20 @@ Object subclass: Adr0131SatisfyClass
 
   class topAny =>
     t := 0
-    #(1, 2)
-      anySatisfy: [:v |
-        t := t + v
-        false
-      ]
+    #(1, 2) anySatisfy: [:v |
+      t := t + v
+      false
+    ]
     t
 
   class inArmAny: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            false
-          ]
+    c ifTrue: [
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class inArmElseAny: c =>
@@ -36,24 +33,21 @@ Object subclass: Adr0131SatisfyClass
     c
       ifTrue: [t := 100]
       ifFalse: [
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            false
-          ]
+        #(1, 2) anySatisfy: [:v |
+          t := t + v
+          false
+        ]
       ]
     t
 
   class inDoAny =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            false
-          ]
+    #(1, 2) do: [:z |
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class inToDoAny =>
@@ -61,59 +55,52 @@ Object subclass: Adr0131SatisfyClass
     1
       to: 2
       do: [:z |
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            false
-          ]
+        #(1, 2) anySatisfy: [:v |
+          t := t + v
+          false
+        ]
       ]
     t
 
   class inTimesAny =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            false
-          ]
+    2 timesRepeat: [
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class inWhileAny =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            false
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class inOnDoAny =>
     t := 0
     [
-      #(1, 2)
-        anySatisfy: [:v |
-          t := t + v
-          false
-        ]
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        false
+      ]
     ] on: Error do: [:e | 0]
     t
 
   class inEnsureAny =>
     t := 0
     [
-      #(1, 2)
-        anySatisfy: [:v |
-          t := t + v
-          false
-        ]
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        false
+      ]
     ] ensure: [nil]
     t
 
@@ -122,69 +109,59 @@ Object subclass: Adr0131SatisfyClass
     [Error signal: "x"]
       on: Error
       do: [:e |
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            false
-          ]
+        #(1, 2) anySatisfy: [:v |
+          t := t + v
+          false
+        ]
       ]
     t
 
   class inArmInDoAny: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              anySatisfy: [:v |
-                t := t + v
-                false
-              ]
-          ]
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2) anySatisfy: [:v |
+          t := t + v
+          false
+        ]
       ]
+    ]
     t
 
   class returnInArmAny: c =>
     t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            false
-          ]
+    c ifTrue: [
+      ^#(1, 2) anySatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class assignedAny =>
     t := 0
-    r := #(1, 2)
-      anySatisfy: [:v |
-        t := t + v
-        false
-      ]
+    r := #(1, 2) anySatisfy: [:v |
+      t := t + v
+      false
+    ]
     #[r, t]
 
   class topAll =>
     t := 0
-    #(1, 2)
-      allSatisfy: [:v |
-        t := t + v
-        true
-      ]
+    #(1, 2) allSatisfy: [:v |
+      t := t + v
+      true
+    ]
     t
 
   class inArmAll: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            true
-          ]
+    c ifTrue: [
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class inArmElseAll: c =>
@@ -192,24 +169,21 @@ Object subclass: Adr0131SatisfyClass
     c
       ifTrue: [t := 100]
       ifFalse: [
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) allSatisfy: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   class inDoAll =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            true
-          ]
+    #(1, 2) do: [:z |
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class inToDoAll =>
@@ -217,59 +191,52 @@ Object subclass: Adr0131SatisfyClass
     1
       to: 2
       do: [:z |
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) allSatisfy: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   class inTimesAll =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            true
-          ]
+    2 timesRepeat: [
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class inWhileAll =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            true
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class inOnDoAll =>
     t := 0
     [
-      #(1, 2)
-        allSatisfy: [:v |
-          t := t + v
-          true
-        ]
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        true
+      ]
     ] on: Error do: [:e | 0]
     t
 
   class inEnsureAll =>
     t := 0
     [
-      #(1, 2)
-        allSatisfy: [:v |
-          t := t + v
-          true
-        ]
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        true
+      ]
     ] ensure: [nil]
     t
 
@@ -278,69 +245,59 @@ Object subclass: Adr0131SatisfyClass
     [Error signal: "x"]
       on: Error
       do: [:e |
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) allSatisfy: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   class inArmInDoAll: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              allSatisfy: [:v |
-                t := t + v
-                true
-              ]
-          ]
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2) allSatisfy: [:v |
+          t := t + v
+          true
+        ]
       ]
+    ]
     t
 
   class returnInArmAll: c =>
     t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            true
-          ]
+    c ifTrue: [
+      ^#(1, 2) allSatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class assignedAll =>
     t := 0
-    r := #(1, 2)
-      allSatisfy: [:v |
-        t := t + v
-        true
-      ]
+    r := #(1, 2) allSatisfy: [:v |
+      t := t + v
+      true
+    ]
     #[r, t]
 
   class topAnyHit =>
     t := 0
-    #(1, 2)
-      anySatisfy: [:v |
-        t := t + v
-        true
-      ]
+    #(1, 2) anySatisfy: [:v |
+      t := t + v
+      true
+    ]
     t
 
   class inArmAnyHit: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            true
-          ]
+    c ifTrue: [
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class inArmElseAnyHit: c =>
@@ -348,24 +305,21 @@ Object subclass: Adr0131SatisfyClass
     c
       ifTrue: [t := 100]
       ifFalse: [
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) anySatisfy: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   class inDoAnyHit =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            true
-          ]
+    #(1, 2) do: [:z |
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class inToDoAnyHit =>
@@ -373,59 +327,52 @@ Object subclass: Adr0131SatisfyClass
     1
       to: 2
       do: [:z |
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) anySatisfy: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   class inTimesAnyHit =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            true
-          ]
+    2 timesRepeat: [
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class inWhileAnyHit =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            true
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class inOnDoAnyHit =>
     t := 0
     [
-      #(1, 2)
-        anySatisfy: [:v |
-          t := t + v
-          true
-        ]
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        true
+      ]
     ] on: Error do: [:e | 0]
     t
 
   class inEnsureAnyHit =>
     t := 0
     [
-      #(1, 2)
-        anySatisfy: [:v |
-          t := t + v
-          true
-        ]
+      #(1, 2) anySatisfy: [:v |
+        t := t + v
+        true
+      ]
     ] ensure: [nil]
     t
 
@@ -434,69 +381,59 @@ Object subclass: Adr0131SatisfyClass
     [Error signal: "x"]
       on: Error
       do: [:e |
-        #(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            true
-          ]
+        #(1, 2) anySatisfy: [:v |
+          t := t + v
+          true
+        ]
       ]
     t
 
   class inArmInDoAnyHit: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              anySatisfy: [:v |
-                t := t + v
-                true
-              ]
-          ]
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2) anySatisfy: [:v |
+          t := t + v
+          true
+        ]
       ]
+    ]
     t
 
   class returnInArmAnyHit: c =>
     t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
-          anySatisfy: [:v |
-            t := t + v
-            true
-          ]
+    c ifTrue: [
+      ^#(1, 2) anySatisfy: [:v |
+        t := t + v
+        true
       ]
+    ]
     t
 
   class assignedAnyHit =>
     t := 0
-    r := #(1, 2)
-      anySatisfy: [:v |
-        t := t + v
-        true
-      ]
+    r := #(1, 2) anySatisfy: [:v |
+      t := t + v
+      true
+    ]
     #[r, t]
 
   class topAllMiss =>
     t := 0
-    #(1, 2)
-      allSatisfy: [:v |
-        t := t + v
-        false
-      ]
+    #(1, 2) allSatisfy: [:v |
+      t := t + v
+      false
+    ]
     t
 
   class inArmAllMiss: c =>
     t := 0
-    c
-      ifTrue: [
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            false
-          ]
+    c ifTrue: [
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class inArmElseAllMiss: c =>
@@ -504,24 +441,21 @@ Object subclass: Adr0131SatisfyClass
     c
       ifTrue: [t := 100]
       ifFalse: [
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            false
-          ]
+        #(1, 2) allSatisfy: [:v |
+          t := t + v
+          false
+        ]
       ]
     t
 
   class inDoAllMiss =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            false
-          ]
+    #(1, 2) do: [:z |
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class inToDoAllMiss =>
@@ -529,59 +463,52 @@ Object subclass: Adr0131SatisfyClass
     1
       to: 2
       do: [:z |
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            false
-          ]
+        #(1, 2) allSatisfy: [:v |
+          t := t + v
+          false
+        ]
       ]
     t
 
   class inTimesAllMiss =>
     t := 0
-    2
-      timesRepeat: [
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            false
-          ]
+    2 timesRepeat: [
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class inWhileAllMiss =>
     t := 0
     i := 0
-    [i < 2]
-      whileTrue: [
-        i := i + 1
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            false
-          ]
+    [i < 2] whileTrue: [
+      i := i + 1
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class inOnDoAllMiss =>
     t := 0
     [
-      #(1, 2)
-        allSatisfy: [:v |
-          t := t + v
-          false
-        ]
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        false
+      ]
     ] on: Error do: [:e | 0]
     t
 
   class inEnsureAllMiss =>
     t := 0
     [
-      #(1, 2)
-        allSatisfy: [:v |
-          t := t + v
-          false
-        ]
+      #(1, 2) allSatisfy: [:v |
+        t := t + v
+        false
+      ]
     ] ensure: [nil]
     t
 
@@ -590,46 +517,39 @@ Object subclass: Adr0131SatisfyClass
     [Error signal: "x"]
       on: Error
       do: [:e |
-        #(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            false
-          ]
+        #(1, 2) allSatisfy: [:v |
+          t := t + v
+          false
+        ]
       ]
     t
 
   class inArmInDoAllMiss: c =>
     t := 0
-    #(1, 2)
-      do: [:z |
-        c
-          ifTrue: [
-            #(1, 2)
-              allSatisfy: [:v |
-                t := t + v
-                false
-              ]
-          ]
+    #(1, 2) do: [:z |
+      c ifTrue: [
+        #(1, 2) allSatisfy: [:v |
+          t := t + v
+          false
+        ]
       ]
+    ]
     t
 
   class returnInArmAllMiss: c =>
     t := 0
-    c
-      ifTrue: [
-        ^#(1, 2)
-          allSatisfy: [:v |
-            t := t + v
-            false
-          ]
+    c ifTrue: [
+      ^#(1, 2) allSatisfy: [:v |
+        t := t + v
+        false
       ]
+    ]
     t
 
   class assignedAllMiss =>
     t := 0
-    r := #(1, 2)
-      allSatisfy: [:v |
-        t := t + v
-        false
-      ]
+    r := #(1, 2) allSatisfy: [:v |
+      t := t + v
+      false
+    ]
     #[r, t]

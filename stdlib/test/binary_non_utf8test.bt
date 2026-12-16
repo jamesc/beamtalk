@@ -26,8 +26,7 @@ TestCase subclass: BinaryNonUtf8Test
   // ═══════════════════════════════════════════════════════════════════
   // class — construction type, never sniffed (BT-4173)
   // ═══════════════════════════════════════════════════════════════════
-  testNonUtf8BinaryAnswersBinary =>
-    self assert: self invalidUtf8 class name equals: #Binary
+  testNonUtf8BinaryAnswersBinary => self assert: self invalidUtf8 class name equals: #Binary
 
   testRandomBytesAnswerBinary =>
     // The original repro: cryptographically random bytes are almost never
@@ -72,11 +71,8 @@ TestCase subclass: BinaryNonUtf8Test
   // ═══════════════════════════════════════════════════════════════════
   // Byte-level operations keep working
   // ═══════════════════════════════════════════════════════════════════
-  testNonUtf8BinaryToBytes =>
-    self assert: self invalidUtf8 toBytes equals: #(255, 254, 253, 0, 200)
+  testNonUtf8BinaryToBytes => self assert: self invalidUtf8 toBytes equals: #(255, 254, 253, 0, 200)
 
-  testNonUtf8BinaryAsHex =>
-    self assert: self invalidUtf8 asHex equals: "fffefd00c8"
+  testNonUtf8BinaryAsHex => self assert: self invalidUtf8 asHex equals: "fffefd00c8"
 
-  testNonUtf8BinaryIsEmpty =>
-    self assert: self invalidUtf8 isEmpty equals: false
+  testNonUtf8BinaryIsEmpty => self assert: self invalidUtf8 isEmpty equals: false

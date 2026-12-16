@@ -6,21 +6,12 @@
 TestCase subclass: DateTimeTest
 
   testConstructionYearMonthDay =>
-    dt := DateTime
-      year: 2026
-      month: 2
-      day: 18
+    dt := DateTime year: 2026 month: 2 day: 18
     self assert: dt class equals: DateTime
 
   testConstructionYearMonthDayHourMinuteSecond =>
     // Construct a full DateTime
-    dt2 := DateTime
-      year: 2026
-      month: 2
-      day: 18
-      hour: 10
-      minute: 30
-      second: 0
+    dt2 := DateTime year: 2026 month: 2 day: 18 hour: 10 minute: 30 second: 0
     self assert: dt2 class equals: DateTime
 
   testConstructionFromtimestamp =>
@@ -63,13 +54,7 @@ TestCase subclass: DateTimeTest
     self should: [DateTime new: 5] raise: #user_error
 
   testAccessors =>
-    a := DateTime
-      year: 2026
-      month: 3
-      day: 15
-      hour: 14
-      minute: 45
-      second: 30
+    a := DateTime year: 2026 month: 3 day: 15 hour: 14 minute: 45 second: 30
     self assert: a year equals: 2026
     self assert: a month equals: 3
     self assert: a day equals: 15
@@ -81,92 +66,44 @@ TestCase subclass: DateTimeTest
     // Unix epoch round-trip
     self assert: (DateTime fromTimestamp: 0) asTimestamp equals: 0
     // Known timestamp round-trip
-    ts := (DateTime
-      year: 2026
-      month: 1
-      day: 1) asTimestamp
+    ts := (DateTime year: 2026 month: 1 day: 1) asTimestamp
     self assert: (DateTime fromTimestamp: ts) year equals: 2026
     self assert: (DateTime fromTimestamp: ts) month equals: 1
     self assert: (DateTime fromTimestamp: ts) day equals: 1
 
   testConversionAsstring =>
     // Date-only formats with zero time
-    self
-      assert: (DateTime
-        year: 2026
-        month: 2
-        day: 18) asString
-      equals: "2026-02-18T00:00:00Z"
+    self assert: (DateTime year: 2026 month: 2 day: 18) asString equals: "2026-02-18T00:00:00Z"
     // Full datetime format
     self
-      assert: (DateTime
-        year: 2026
-        month: 2
-        day: 18
-        hour: 10
-        minute: 30
-        second: 0) asString
+      assert: (DateTime year: 2026 month: 2 day: 18 hour: 10 minute: 30 second: 0) asString
       equals: "2026-02-18T10:30:00Z"
 
   testConversionPrintstring =>
     self
-      assert: ((DateTime
-        year: 2026
-        month: 2
-        day: 18) printString)
+      assert: ((DateTime year: 2026 month: 2 day: 18) printString)
       equals: "DateTime(2026-02-18T00:00:00Z)"
 
   testArithmeticAddseconds =>
     // Add one hour
-    self
-      assert: ((DateTime
-        year: 2026
-        month: 1
-        day: 1) addSeconds: 3600) hour
-      equals: 1
+    self assert: ((DateTime year: 2026 month: 1 day: 1) addSeconds: 3600) hour equals: 1
     // Add negative seconds (subtract)
     self
-      assert: ((DateTime
-        year: 2026
-        month: 1
-        day: 1
-        hour: 1
-        minute: 0
-        second: 0) addSeconds: -3600) hour
+      assert: ((DateTime year: 2026 month: 1 day: 1 hour: 1 minute: 0 second: 0)
+        addSeconds: -3600) hour
       equals: 0
 
   testArithmeticAdddays =>
     // Add 7 days
-    self
-      assert: ((DateTime
-        year: 2026
-        month: 1
-        day: 1) addDays: 7) day
-      equals: 8
+    self assert: ((DateTime year: 2026 month: 1 day: 1) addDays: 7) day equals: 8
     // Add days across month boundary
-    self
-      assert: ((DateTime
-        year: 2026
-        month: 1
-        day: 30) addDays: 3) month
-      equals: 2
-    self
-      assert: ((DateTime
-        year: 2026
-        month: 1
-        day: 30) addDays: 3) day
-      equals: 2
+    self assert: ((DateTime year: 2026 month: 1 day: 30) addDays: 3) month equals: 2
+    self assert: ((DateTime year: 2026 month: 1 day: 30) addDays: 3) day equals: 2
 
   testArithmeticDiffseconds =>
     // One day difference
-    b := DateTime
-      year: 2026
-      month: 1
-      day: 2
-    c := DateTime
-      year: 2026
-      month: 1
-      day: 1
+    b := DateTime year: 2026 month: 1 day: 2
+    c := DateTime year: 2026 month: 1 day: 1
     self assert: (b diffSeconds: c) equals: 86400
     // Negative difference (reverse)
     self assert: (c diffSeconds: b) equals: -86400
@@ -174,14 +111,8 @@ TestCase subclass: DateTimeTest
     self assert: (c diffSeconds: c) equals: 0
 
   testComparison =>
-    d := DateTime
-      year: 2026
-      month: 1
-      day: 1
-    e := DateTime
-      year: 2026
-      month: 1
-      day: 2
+    d := DateTime year: 2026 month: 1 day: 1
+    e := DateTime year: 2026 month: 1 day: 2
     self assert: (d < e)
     self deny: (e < d)
     self deny: (d > e)
@@ -200,18 +131,9 @@ TestCase subclass: DateTimeTest
   // (unchanged — asserted above by `testComparison`, since a class's own
   // method always wins over the trait's provision, ADR 0127 §3).
   testComparableProvisions =>
-    d := DateTime
-      year: 2026
-      month: 1
-      day: 1
-    e := DateTime
-      year: 2026
-      month: 1
-      day: 2
-    f := DateTime
-      year: 2026
-      month: 1
-      day: 3
+    d := DateTime year: 2026 month: 1 day: 1
+    e := DateTime year: 2026 month: 1 day: 2
+    f := DateTime year: 2026 month: 1 day: 3
     self assert: (e between: d and: f)
     self deny: (d between: e and: f)
     self assert: (d min: e) equals: d
@@ -223,25 +145,10 @@ TestCase subclass: DateTimeTest
 
   testErrorHandling =>
     // Invalid date raises error
-    self
-      should: [
-        DateTime
-          year: 2026
-          month: 13
-          day: 1
-      ]
-      raise: #type_error
+    self should: [DateTime year: 2026 month: 13 day: 1] raise: #type_error
     // Invalid time raises error
     self
-      should: [
-        DateTime
-          year: 2026
-          month: 1
-          day: 1
-          hour: 25
-          minute: 0
-          second: 0
-      ]
+      should: [DateTime year: 2026 month: 1 day: 1 hour: 25 minute: 0 second: 0]
       raise: #type_error
     // Invalid string format raises error
     self should: [DateTime fromString: "not-a-date"] raise: #type_error
@@ -250,47 +157,22 @@ TestCase subclass: DateTimeTest
     self should: [DateTime fromTimestamp: "hello"] raise: #type_error
     // diffSeconds: with non-DateTime raises error
     @expect type
-    self
-      should: [
-        (DateTime
-          year: 2026
-          month: 1
-          day: 1) diffSeconds: "hello"
-      ]
-      raise: #type_error
+    self should: [(DateTime year: 2026 month: 1 day: 1) diffSeconds: "hello"] raise: #type_error
 
   testFormatBasic =>
-    dt := DateTime
-      year: 2026
-      month: 7
-      day: 25
-      hour: 14
-      minute: 30
-      second: 5
+    dt := DateTime year: 2026 month: 7 day: 25 hour: 14 minute: 30 second: 5
     self assert: (dt format: "yyyy-MM-dd HH:mm:ss") equals: "2026-07-25 14:30:05"
 
   testFormatUnpaddedTokens =>
-    dt := DateTime
-      year: 2026
-      month: 7
-      day: 5
-      hour: 9
-      minute: 3
-      second: 7
+    dt := DateTime year: 2026 month: 7 day: 5 hour: 9 minute: 3 second: 7
     self assert: (dt format: "y/M/d H:m:s") equals: "2026/7/5 9:3:7"
 
   testFormatTwoDigitYear =>
-    dt := DateTime
-      year: 2026
-      month: 1
-      day: 1
+    dt := DateTime year: 2026 month: 1 day: 1
     self assert: (dt format: "yy-MM-dd") equals: "26-01-01"
 
   testFormatLiteralPassthrough =>
-    dt := DateTime
-      year: 2026
-      month: 7
-      day: 25
+    dt := DateTime year: 2026 month: 7 day: 25
     self assert: (dt format: "Date: yyyy.MM.dd!") equals: "Date: 2026.07.25!"
 
   testParseFormatRoundTrip =>
@@ -317,58 +199,26 @@ TestCase subclass: DateTimeTest
   testFormatParseSymmetry =>
     // format: then parse:format: with the same pattern round-trips to an
     // equal instant (both UTC, so also equal wall-clock fields)
-    dt := DateTime
-      year: 2026
-      month: 3
-      day: 9
-      hour: 8
-      minute: 5
-      second: 1
+    dt := DateTime year: 2026 month: 3 day: 9 hour: 8 minute: 5 second: 1
     formatted := dt format: "yyyy-MM-dd HH:mm:ss"
     parsed := (DateTime parse: formatted format: "yyyy-MM-dd HH:mm:ss") unwrap
     self assert: (parsed =:= dt)
 
   testOffsetMinutesDefaultsToZero =>
-    self
-      assert: (DateTime
-        year: 2026
-        month: 1
-        day: 1) offsetMinutes
-      equals: 0
+    self assert: (DateTime year: 2026 month: 1 day: 1) offsetMinutes equals: 0
     self assert: (DateTime fromTimestamp: 0) offsetMinutes equals: 0
     self assert: (DateTime now) offsetMinutes equals: 0
 
   testOffsetConstruction =>
-    dt := DateTime
-      year: 2026
-      month: 7
-      day: 25
-      hour: 14
-      minute: 30
-      second: 0
-      offsetMinutes: 120
+    dt := DateTime year: 2026 month: 7 day: 25 hour: 14 minute: 30 second: 0 offsetMinutes: 120
     self assert: dt offsetMinutes equals: 120
     // Wall-clock fields are stored as given, not normalized to UTC
     self assert: dt hour equals: 14
 
   testAsstringWithOffset =>
-    dt := DateTime
-      year: 2026
-      month: 7
-      day: 25
-      hour: 14
-      minute: 30
-      second: 0
-      offsetMinutes: 120
+    dt := DateTime year: 2026 month: 7 day: 25 hour: 14 minute: 30 second: 0 offsetMinutes: 120
     self assert: dt asString equals: "2026-07-25T14:30:00+02:00"
-    neg := DateTime
-      year: 2026
-      month: 7
-      day: 25
-      hour: 9
-      minute: 0
-      second: 0
-      offsetMinutes: -300
+    neg := DateTime year: 2026 month: 7 day: 25 hour: 9 minute: 0 second: 0 offsetMinutes: -300
     self assert: neg asString equals: "2026-07-25T09:00:00-05:00"
 
   testFromstringWithOffsetRoundtrip =>
@@ -435,16 +285,10 @@ TestCase subclass: DateTimeTest
     self assert: (later > utcNoon)
 
   testSameinstantAndDifferentinstant =>
-    dt := DateTime
-      year: 2026
-      month: 1
-      day: 1
+    dt := DateTime year: 2026 month: 1 day: 1
     self assert: (dt sameInstant: dt)
     self deny: (dt differentInstant: dt)
-    other := DateTime
-      year: 2026
-      month: 1
-      day: 2
+    other := DateTime year: 2026 month: 1 day: 2
     self deny: (dt sameInstant: other)
     self assert: (dt differentInstant: other)
     // Cross-offset: same instant, different offsetMinutes representation
@@ -454,14 +298,7 @@ TestCase subclass: DateTimeTest
     self deny: (utc differentInstant: offsetEquivalent)
 
   testAddsecondsPreservesOffset =>
-    dt := DateTime
-      year: 2026
-      month: 7
-      day: 25
-      hour: 23
-      minute: 30
-      second: 0
-      offsetMinutes: 120
+    dt := DateTime year: 2026 month: 7 day: 25 hour: 23 minute: 30 second: 0 offsetMinutes: 120
     added := dt addSeconds: 3600
     self assert: added offsetMinutes equals: 120
     self assert: added day equals: 26
@@ -484,129 +321,47 @@ TestCase subclass: DateTimeTest
     // offsetMinutes out of range (both a correct Integer type and an
     // invalid value) raises a type_error
     self
-      should: [
-        DateTime
-          year: 2026
-          month: 1
-          day: 1
-          hour: 0
-          minute: 0
-          second: 0
-          offsetMinutes: 5000
-      ]
+      should: [DateTime year: 2026 month: 1 day: 1 hour: 0 minute: 0 second: 0 offsetMinutes: 5000]
       raise: #type_error
     // toOffset: with a non-Integer argument raises
     @expect type
-    self
-      should: [
-        (DateTime
-          year: 2026
-          month: 1
-          day: 1) toOffset: "nope"
-      ]
-      raise: #type_error
+    self should: [(DateTime year: 2026 month: 1 day: 1) toOffset: "nope"] raise: #type_error
     // format: with a non-String pattern raises
     @expect type
-    self
-      should: [
-        (DateTime
-          year: 2026
-          month: 1
-          day: 1) format: 42
-      ]
-      raise: #type_error
+    self should: [(DateTime year: 2026 month: 1 day: 1) format: 42] raise: #type_error
     // fromString: with an out-of-range offset (hours > 23) raises
-    self should: [
-      DateTime fromString: "2026-07-25T14:30:00+99:99"
-    ] raise: #type_error
+    self should: [DateTime fromString: "2026-07-25T14:30:00+99:99"] raise: #type_error
     // fromString: with an ISO-valid but real-world-nonsensical offset
     // (+15:00, between the +14:00 real max and the ISO +23:59 ceiling)
     // also raises — validate_offset applies uniformly, not just to the
     // keyword constructor
-    self should: [
-      DateTime fromString: "2026-07-25T14:30:00+15:00"
-    ] raise: #type_error
+    self should: [DateTime fromString: "2026-07-25T14:30:00+15:00"] raise: #type_error
 
   testWeekdayMondayToSunday =>
     // 2026-10-26 is a Monday (ISO 1) ... 2026-11-01 is a Sunday (ISO 7)
-    self
-      assert: (DateTime
-        year: 2026
-        month: 10
-        day: 26) weekday
-      equals: 1
-    self
-      assert: (DateTime
-        year: 2026
-        month: 10
-        day: 27) weekday
-      equals: 2
-    self
-      assert: (DateTime
-        year: 2026
-        month: 10
-        day: 28) weekday
-      equals: 3
-    self
-      assert: (DateTime
-        year: 2026
-        month: 10
-        day: 29) weekday
-      equals: 4
-    self
-      assert: (DateTime
-        year: 2026
-        month: 10
-        day: 30) weekday
-      equals: 5
-    self
-      assert: (DateTime
-        year: 2026
-        month: 10
-        day: 31) weekday
-      equals: 6
-    self
-      assert: (DateTime
-        year: 2026
-        month: 11
-        day: 1) weekday
-      equals: 7
+    self assert: (DateTime year: 2026 month: 10 day: 26) weekday equals: 1
+    self assert: (DateTime year: 2026 month: 10 day: 27) weekday equals: 2
+    self assert: (DateTime year: 2026 month: 10 day: 28) weekday equals: 3
+    self assert: (DateTime year: 2026 month: 10 day: 29) weekday equals: 4
+    self assert: (DateTime year: 2026 month: 10 day: 30) weekday equals: 5
+    self assert: (DateTime year: 2026 month: 10 day: 31) weekday equals: 6
+    self assert: (DateTime year: 2026 month: 11 day: 1) weekday equals: 7
 
   testWeekdayKnownDates =>
     // Unix epoch was a Thursday
     self assert: (DateTime fromTimestamp: 0) weekday equals: 4
     // Leap day 2024-02-29 was a Thursday
-    self
-      assert: (DateTime
-        year: 2024
-        month: 2
-        day: 29) weekday
-      equals: 4
+    self assert: (DateTime year: 2024 month: 2 day: 29) weekday equals: 4
 
   testWeekdayNamesWithoutFfi =>
     names := #("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-    self
-      assert: (names
-        at: (DateTime
-          year: 2026
-          month: 10
-          day: 26) weekday)
-      equals: "Mon"
+    self assert: (names at: (DateTime year: 2026 month: 10 day: 26) weekday) equals: "Mon"
 
   testOffsetMinutesConstructorTypeError =>
     // year:month:day:hour:minute:second:offsetMinutes: must raise for non-Integer args
     @expect type
     self
-      should: [
-        DateTime
-          year: "bad"
-          month: 1
-          day: 1
-          hour: 0
-          minute: 0
-          second: 0
-          offsetMinutes: 0
-      ]
+      should: [DateTime year: "bad" month: 1 day: 1 hour: 0 minute: 0 second: 0 offsetMinutes: 0]
       raise: #type_error
 
   testParseTwoDigitYear =>
@@ -630,44 +385,23 @@ TestCase subclass: DateTimeTest
 
   // BT-5030: strict ISO 8601 — `$` must not accept a trailing newline.
   testFromStringRejectsTrailingNewline =>
-    self should: [
-      DateTime fromString: "2026-07-25T14:30:00Z\n"
-    ] raise: #type_error
-    self should: [
-      DateTime fromString: "2026-07-25T14:30:00\n"
-    ] raise: #type_error
+    self should: [DateTime fromString: "2026-07-25T14:30:00Z\n"] raise: #type_error
+    self should: [DateTime fromString: "2026-07-25T14:30:00\n"] raise: #type_error
     self deny: (DateTime parse: "2026-07-25\n" format: "yyyy-MM-dd") isOk
 
   // BT-5030: instants before year 0 raise a Beamtalk error, not function_clause.
   testOutOfRangeInstantsRaiseStructuredError =>
     self should: [DateTime fromTimestamp: -99999999999999] raise: #type_error
     self
-      should: [
-        (DateTime
-          year: 2026
-          month: 1
-          day: 1) addSeconds: -99999999999999
-      ]
+      should: [(DateTime year: 2026 month: 1 day: 1) addSeconds: -99999999999999]
       raise: #type_error
-    self
-      should: [
-        (DateTime
-          year: 2026
-          month: 1
-          day: 1) addDays: -99999999999
-      ]
-      raise: #type_error
+    self should: [(DateTime year: 2026 month: 1 day: 1) addDays: -99999999999] raise: #type_error
     // The first instant of year 0 is still representable.
     self assert: (DateTime fromTimestamp: -62167219200) year equals: 0
 
   // asTimestamp never raises for a valid DateTime, including year 0.
   testAsTimestampYearZero =>
-    self
-      assert: (DateTime
-        year: 0
-        month: 1
-        day: 1) asTimestamp
-      equals: -62167219200
+    self assert: (DateTime year: 0 month: 1 day: 1) asTimestamp equals: -62167219200
 
   // BT-5030: absent year defaults to 1970 (not leap year 0), so Feb 29 is out of range.
   testParseFormatDefaultYearIsNotLeap =>
@@ -678,22 +412,16 @@ TestCase subclass: DateTimeTest
   // BT-5030: an over-long run is a Beamtalk error, not a raw re badarg.
   testOverLongPatternRunRaises =>
     longRun := "d" repeat: 70000
-    dt := DateTime
-      year: 2026
-      month: 7
-      day: 25
+    dt := DateTime year: 2026 month: 7 day: 25
     self should: [dt format: longRun] raise: #type_error
     self should: [dt format: "yyyyyyyyyyyy"] raise: #type_error
     self should: [DateTime parse: "1" format: longRun] raise: #type_error
 
   // BT-5030: the out-of-range error names the selector the caller used.
   testAddDurationOutOfRangeNamesSelector =>
-    dt := DateTime
-      year: 2026
-      month: 1
-      day: 1
+    dt := DateTime year: 2026 month: 1 day: 1
     self
-      assert: ([
-        dt addDuration: (Duration seconds: -99999999999999)
-      ] on: Error do: [:e | e selector])
+      assert: ([dt addDuration: (Duration seconds: -99999999999999)]
+        on: Error
+        do: [:e | e selector])
       equals: #addDuration:

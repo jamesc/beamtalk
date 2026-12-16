@@ -13,11 +13,10 @@ Counter subclass: InheritingCounter
 
   // Self-send to inherited method inside collect: block
   collectWithInheritedSend: items =>
-    items
-      collect: [:item |
-        self increment
-        self getValue
-      ]
+    items collect: [:item |
+      self increment
+      self getValue
+    ]
 
   // Self-send to inherited method + own state mutation
   incrementAndLog =>

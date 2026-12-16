@@ -25,5 +25,4 @@ TestCase subclass: ActorHasMethodDispatchTest
     self assert: (self.child respondsTo: #greet)
     self assert: self.child greet equals: "hi"
 
-  testDoesNotRespondToUnknownSelector =>
-    self deny: (self.child respondsTo: #bt3467BogusSelector)
+  testDoesNotRespondToUnknownSelector => self deny: (self.child respondsTo: #bt3467BogusSelector)

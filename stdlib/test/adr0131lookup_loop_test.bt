@@ -15,7 +15,11 @@
 TestCase subclass: Adr0131LookupLoopTest
 
   answersOf: selector =>
-    #[Adr0131LookupLoopClass perform: selector, (Adr0131LookupLoopValue new) perform: selector, (Adr0131LookupLoopActor spawn) perform: selector]
+    #[
+      Adr0131LookupLoopClass perform: selector,
+      (Adr0131LookupLoopValue new) perform: selector,
+      (Adr0131LookupLoopActor spawn) perform: selector
+    ]
 
   assertAll: selector equal: expected =>
     self assert: (self answersOf: selector) equals: #[expected, expected, expected]
@@ -37,7 +41,9 @@ TestCase subclass: Adr0131LookupLoopTest
   testInjectStatement => self assertAll: #injectStatement equal: #[3, 2]
 
   testInjectOperand =>
-    self assert: #[Adr0131LookupLoopClass injectOperand, (Adr0131LookupLoopValue new) injectOperand] equals: #[#[12, 2], #[12, 2]]
+    self
+      assert: #[Adr0131LookupLoopClass injectOperand, (Adr0131LookupLoopValue new) injectOperand]
+      equals: #[#[12, 2], #[12, 2]]
 
   testToDoInDo => self assertAll: #toDoInDo equal: 6
 
@@ -47,8 +53,7 @@ TestCase subclass: Adr0131LookupLoopTest
 
   testIfPresentInDo => self assertAll: #ifPresentInDo equal: 40
 
-  testIfPresentIfAbsentInDo =>
-    self assertAll: #ifPresentIfAbsentInDo equal: #[10, 2]
+  testIfPresentIfAbsentInDo => self assertAll: #ifPresentIfAbsentInDo equal: #[10, 2]
 
   testTwoLocalsInDo => self assertAll: #twoLocalsInDo equal: #[2, 4]
 
@@ -57,7 +62,12 @@ TestCase subclass: Adr0131LookupLoopTest
   testEarlyReturnInDo => self assertAll: #earlyReturnInDo equal: 1
 
   testFieldReadInToDo =>
-    self assert: #[(Adr0131LookupLoopValue new) fieldReadInToDo, (Adr0131LookupLoopActor spawn) fieldReadInToDo] equals: #[8, 8]
+    self
+      assert: #[
+        (Adr0131LookupLoopValue new) fieldReadInToDo,
+        (Adr0131LookupLoopActor spawn) fieldReadInToDo
+      ]
+      equals: #[8, 8]
 
   testFieldWriteInToDo =>
     self assert: (Adr0131LookupLoopActor spawn) fieldWriteInToDo equals: #[5, 3]

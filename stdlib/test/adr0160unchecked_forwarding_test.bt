@@ -26,8 +26,7 @@ TestCase subclass: Adr0160UncheckedForwardingTest
     self assert: e selector equals: #and:
     self assert: e message equals: "Argument 1 of 'and:' on True expects Block, got Integer"
 
-  testAndNotEvaluatedStaysAccepted =>
-    self assert: (false and: (self id: 42)) equals: false
+  testAndNotEvaluatedStaysAccepted => self assert: (false and: (self id: 42)) equals: false
 
   testAndWithABlockStillWorks =>
     self assert: (true and: (self id: [false])) equals: false
@@ -39,8 +38,7 @@ TestCase subclass: Adr0160UncheckedForwardingTest
     self assert: e selector equals: #or:
     self assert: e message equals: "Argument 1 of 'or:' on False expects Block, got Integer"
 
-  testOrNotEvaluatedStaysAccepted =>
-    self assert: (true or: (self id: 42)) equals: true
+  testOrNotEvaluatedStaysAccepted => self assert: (true or: (self id: 42)) equals: true
 
   testXorRejectsANonBoolean =>
     e := self errorOf: [true xor: (self id: 42)]
@@ -92,32 +90,32 @@ TestCase subclass: Adr0160UncheckedForwardingTest
     e := self errorOf: [(Result error: 1) ifOk: [:v | v] ifError: (self id: 42)]
     self assert: e kind equals: #type_error
     self assert: e selector equals: #ifOk:ifError:
-    self assert: e message equals: "Argument 2 of 'ifOk:ifError:' on Result expects Block, got Integer"
+    self
+      assert: e message
+      equals: "Argument 2 of 'ifOk:ifError:' on Result expects Block, got Integer"
 
   testIfOkIfErrorNotEvaluatedErrorBlockStaysAccepted =>
-    self assert: ((Result ok: 1) ifOk: [:v |
-      v + 1
-    ] ifError: (self id: 42)) equals: 2
+    self assert: ((Result ok: 1) ifOk: [:v | v + 1] ifError: (self id: 42)) equals: 2
 
   /// `okBlock` is not one of the eight exemptions: it is checked at entry.
   testIfOkIfErrorOkBlockIsCheckedAtEntry =>
     e := self errorOf: [(Result error: 1) ifOk: (self id: 42) ifError: [:v | v]]
     self assert: e kind equals: #type_error
-    self assert: e message equals: "Argument 1 of 'ifOk:ifError:' on Result expects Block, got Integer"
+    self
+      assert: e message
+      equals: "Argument 1 of 'ifOk:ifError:' on Result expects Block, got Integer"
 
   // === detect:ifNone: ===
   testCollectionDetectIfNoneEvaluatedNamesDetectIfNone =>
-    e := self errorOf: [
-      (Array withAll: #(1, 2)) detect: [:x | x > 5] ifNone: (self id: 42)
-    ]
+    e := self errorOf: [(Array withAll: #(1, 2)) detect: [:x | x > 5] ifNone: (self id: 42)]
     self assert: e kind equals: #type_error
     self assert: e selector equals: #detect:ifNone:
-    self assert: e message equals: "Argument 2 of 'detect:ifNone:' on Array expects Block, got Integer"
+    self
+      assert: e message
+      equals: "Argument 2 of 'detect:ifNone:' on Array expects Block, got Integer"
 
   testCollectionDetectIfNoneNotEvaluatedStaysAccepted =>
-    self assert: ((Array withAll: #(1, 2)) detect: [:x |
-      x > 1
-    ] ifNone: (self id: 42)) equals: 2
+    self assert: ((Array withAll: #(1, 2)) detect: [:x | x > 1] ifNone: (self id: 42)) equals: 2
 
   /// ADR 0160 Rule 2: a List keeps answering, the match or the value.
   testListDetectIfNoneKeepsAnswering =>
@@ -132,31 +130,33 @@ TestCase subclass: Adr0160UncheckedForwardingTest
     d := self id: #{#a => 1}
     e := self errorOf: [d at: #a ifAbsent: (self id: 42)]
     self assert: e kind equals: #type_error
-    self assert: e message equals: "Argument 2 of 'at:ifAbsent:' on Dictionary expects Block, got Integer"
+    self
+      assert: e message
+      equals: "Argument 2 of 'at:ifAbsent:' on Dictionary expects Block, got Integer"
 
   testDictionaryAtIfPresentRejectsANonBlockEvenWhenAbsent =>
     d := self id: #{#a => 1}
     e := self errorOf: [d at: #b ifPresent: (self id: 42)]
     self assert: e kind equals: #type_error
-    self assert: e message equals: "Argument 2 of 'at:ifPresent:' on Dictionary expects Block, got Integer"
+    self
+      assert: e message
+      equals: "Argument 2 of 'at:ifPresent:' on Dictionary expects Block, got Integer"
 
   testDictionaryAtIfPresentIfAbsentRejectsANonBlockInTheUntakenBranch =>
     d := self id: #{#a => 1}
-    e := self
-      errorOf: [
-        d
-          at: #a
-          ifPresent: [:v | v]
-          ifAbsent: (self id: 42)
-      ]
+    e := self errorOf: [d at: #a ifPresent: [:v | v] ifAbsent: (self id: 42)]
     self assert: e kind equals: #type_error
-    self assert: e message equals: "Argument 3 of 'at:ifPresent:ifAbsent:' on Dictionary expects Block, got Integer"
+    self
+      assert: e message
+      equals: "Argument 3 of 'at:ifPresent:ifAbsent:' on Dictionary expects Block, got Integer"
 
   testTupleUnwrapOrElseRejectsANonBlockEvenWhenOk =>
     t := self id: (Tuple withAll: #(#ok, 1))
     e := self errorOf: [t unwrapOrElse: (self id: 42)]
     self assert: e kind equals: #type_error
-    self assert: e message equals: "Argument 1 of 'unwrapOrElse:' on Tuple expects Block, got Integer"
+    self
+      assert: e message
+      equals: "Argument 1 of 'unwrapOrElse:' on Tuple expects Block, got Integer"
 
   // === reflection predicates stay unchecked ===
   testRespondsToAndHasFieldAnswerFalseForAnything =>
@@ -169,13 +169,21 @@ TestCase subclass: Adr0160UncheckedForwardingTest
   // === factories and structural parameters ===
   testCollectionFactoriesRejectANonCollection =>
     e := self errorOf: [List withAll: (self id: 42)]
-    self assert: e message equals: "Argument 1 of 'withAll:' on List class expects Collection, got Integer"
+    self
+      assert: e message
+      equals: "Argument 1 of 'withAll:' on List class expects Collection, got Integer"
     e := self errorOf: [List new: (self id: 42)]
-    self assert: e message equals: "Argument 1 of 'new:' on List class expects Collection, got Integer"
+    self
+      assert: e message
+      equals: "Argument 1 of 'new:' on List class expects Collection, got Integer"
     e := self errorOf: [Collection withAll: (self id: 42)]
-    self assert: e message equals: "Argument 1 of 'withAll:' on Collection class expects Collection, got Integer"
+    self
+      assert: e message
+      equals: "Argument 1 of 'withAll:' on Collection class expects Collection, got Integer"
     e := self errorOf: [Bag withAll: (self id: 42)]
-    self assert: e message equals: "Argument 1 of 'withAll:' on Bag class expects Collection, got Integer"
+    self
+      assert: e message
+      equals: "Argument 1 of 'withAll:' on Bag class expects Collection, got Integer"
 
   testCollectionFactoriesStillAcceptACollection =>
     interval := self id: (1 to: 3)
@@ -188,7 +196,9 @@ TestCase subclass: Adr0160UncheckedForwardingTest
     d := self id: #{#a => 1}
     e := self errorOf: [d merge: (self id: 42)]
     self assert: e kind equals: #type_error
-    self assert: e message equals: "Argument 1 of 'merge:' on Dictionary expects Dictionary, got Integer"
+    self
+      assert: e message
+      equals: "Argument 1 of 'merge:' on Dictionary expects Dictionary, got Integer"
     self assert: (d merge: #{#b => 2}) equals: #{#a => 1, #b => 2}
 
   testSetAlgebraNamesTheSelectorTheUserCalled =>
@@ -208,4 +218,6 @@ TestCase subclass: Adr0160UncheckedForwardingTest
     e := self errorOf: [five fieldAt: name put: 1]
     self assert: e kind equals: #type_error
     self assert: e selector equals: #fieldAt:put:
-    self assert: e message equals: "Argument 1 of 'fieldAt:put:' on Integer expects Symbol, got Integer"
+    self
+      assert: e message
+      equals: "Argument 1 of 'fieldAt:put:' on Integer expects Symbol, got Integer"

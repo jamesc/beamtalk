@@ -41,9 +41,7 @@ TestCase subclass: ListLookupErrorKindsTest
   // not_found classifies as RuntimeError, so `on:do:` can discriminate it
   // from an unrelated failure raised by the same block.
   testNotFoundIsCatchableAsRuntimeError =>
-    caught := [
-      #(1, 2, 3) detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | "caught"]
+    caught := [#(1, 2, 3) detect: [:x | x > 10]] on: RuntimeError do: [:e | "caught"]
     self assert: caught equals: "caught"
 
   // The point of the fix: `e kind` now tells a no-match apart from a genuine
@@ -51,12 +49,8 @@ TestCase subclass: ListLookupErrorKindsTest
   // The typo goes via `perform:`, since a literal `detekt:` on a typed List is
   // rejected at compile time and never reaches the runtime.
   testDetectKindDiscriminatesFromATypo =>
-    noMatch := [
-      #(1, 2, 3) detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e kind]
-    typo := [
-      #(1, 2, 3) perform: #detekt: withArguments: #(1)
-    ] on: RuntimeError do: [:e | e kind]
+    noMatch := [#(1, 2, 3) detect: [:x | x > 10]] on: RuntimeError do: [:e | e kind]
+    typo := [#(1, 2, 3) perform: #detekt: withArguments: #(1)] on: RuntimeError do: [:e | e kind]
     self assert: noMatch equals: #not_found
     self assert: typo equals: #does_not_understand
     self deny: noMatch == typo
@@ -69,14 +63,11 @@ TestCase subclass: ListLookupErrorKindsTest
   // the hint with a "did you mean a class-side message?" suggestion. Off the
   // does_not_understand branch, the hint we actually set survives to the user.
   testDetectHintPointsAtDetectIfNone =>
-    hint := [
-      #(1, 2, 3) detect: [:x | x > 10]
-    ] on: RuntimeError do: [:e | e hint]
+    hint := [#(1, 2, 3) detect: [:x | x > 10]] on: RuntimeError do: [:e | e hint]
     self assert: (hint includesSubstring: "detect:ifNone:")
     self deny: (hint includesSubstring: "class-side message")
 
-  testDetectStillAnswersTheFirstMatch =>
-    self assert: (#(1, 2, 3) detect: [:x | x > 1]) equals: 2
+  testDetectStillAnswersTheFirstMatch => self assert: (#(1, 2, 3) detect: [:x | x > 1]) equals: 2
 
   // detect:ifNone: stays the non-raising alternative.
   testDetectIfNoneDoesNotRaise =>
@@ -91,9 +82,7 @@ TestCase subclass: ListLookupErrorKindsTest
   // has to stay neutral so it does not claim those have "elements" — the
   // receiver-specific detail lives in the hint.
   testNotFoundMessageReadsCorrectlyOnNonCollection =>
-    message := [
-      AtomicCounter named: #noSuchCounterXyz
-    ] on: Error do: [:e | e message]
+    message := [AtomicCounter named: #noSuchCounterXyz] on: Error do: [:e | e message]
     self assert: (message includesSubstring: "not found")
     self deny: (message includesSubstring: "element")
 
@@ -131,14 +120,11 @@ TestCase subclass: ListLookupErrorKindsTest
     self assert: (#(10, 20, 30, 40) from: 2 to: 3) equals: #(20, 30)
 
   // An end below the start is an empty range, not an error.
-  testFromToEndBelowStartAnswersEmptyList =>
-    self assert: (#(1, 2, 3) from: 3 to: 1) equals: #()
+  testFromToEndBelowStartAnswersEmptyList => self assert: (#(1, 2, 3) from: 3 to: 1) equals: #()
 
   // An end past the last index is clamped rather than raising.
-  testFromToEndPastSizeIsClamped =>
-    self assert: (#(1, 2, 3) from: 2 to: 99) equals: #(2, 3)
+  testFromToEndPastSizeIsClamped => self assert: (#(1, 2, 3) from: 2 to: 99) equals: #(2, 3)
 
   // A start past the last index answers empty — it is in range shape, just
   // beyond the data.
-  testFromToStartPastSizeAnswersEmptyList =>
-    self assert: (#(1, 2, 3) from: 9 to: 12) equals: #()
+  testFromToStartPastSizeAnswersEmptyList => self assert: (#(1, 2, 3) from: 9 to: 12) equals: #()

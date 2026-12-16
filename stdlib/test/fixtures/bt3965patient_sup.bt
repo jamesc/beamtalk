@@ -10,7 +10,6 @@ Supervisor subclass: Bt3965PatientSup
   strategy -> #oneForOne | #oneForAll | #restForOne => #oneForOne
 
   childSpecs -> List =>
-    spec := (Bt3965SlowStopper supervisionSpec withArgs: #{
-      #tableName => #bt3965Shutdown
-    }) withShutdown: 10000
+    spec := (Bt3965SlowStopper supervisionSpec withArgs: #{#tableName => #bt3965Shutdown})
+      withShutdown: 10000
     #(spec)

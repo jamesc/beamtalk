@@ -29,82 +29,63 @@ TestCase subclass: Adr0131BlockArityTest
   // way the REPL and `printString` do (`should:raise:` sees an unclassified
   // one as `error`, for `[1] value: 1` as well).
   testPlainBlock =>
-    self assert: ([
-      [1] value: 1
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
+    self assert: ([[1] value: 1] on: Error do: [:e | e kind]) equals: #arity_mismatch
 
   testDropArg =>
-    self assert: ([
-      Adr0131BlockArityClass dropArg
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      (Adr0131BlockArityValue new) dropArg
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      self.a dropArg
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
+    self
+      assert: ([Adr0131BlockArityClass dropArg] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self
+      assert: ([(Adr0131BlockArityValue new) dropArg] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self assert: ([self.a dropArg] on: Error do: [:e | e kind]) equals: #arity_mismatch
 
   testMissingArg =>
-    self assert: ([
-      Adr0131BlockArityClass missingArg
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      (Adr0131BlockArityValue new) missingArg
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      self.a missingArg
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
+    self
+      assert: ([Adr0131BlockArityClass missingArg] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self
+      assert: ([(Adr0131BlockArityValue new) missingArg] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self assert: ([self.a missingArg] on: Error do: [:e | e kind]) equals: #arity_mismatch
 
   testExtraArgs =>
-    self assert: ([
-      Adr0131BlockArityClass extraArgs
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      (Adr0131BlockArityValue new) extraArgs
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      self.a extraArgs
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
+    self
+      assert: ([Adr0131BlockArityClass extraArgs] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self
+      assert: ([(Adr0131BlockArityValue new) extraArgs] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self assert: ([self.a extraArgs] on: Error do: [:e | e kind]) equals: #arity_mismatch
 
   testLast =>
-    self assert: ([
-      Adr0131BlockArityClass last
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      (Adr0131BlockArityValue new) last
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      self.a last
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
+    self assert: ([Adr0131BlockArityClass last] on: Error do: [:e | e kind]) equals: #arity_mismatch
+    self
+      assert: ([(Adr0131BlockArityValue new) last] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self assert: ([self.a last] on: Error do: [:e | e kind]) equals: #arity_mismatch
 
-  testArm =>
-    self assert: ([
-      self.a arm
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
+  testArm => self assert: ([self.a arm] on: Error do: [:e | e kind]) equals: #arity_mismatch
 
   // BT-3884: the value of an assignment and an operand, in every method
   // kind.
   testDropArgValue =>
-    self assert: ([
-      Adr0131BlockArityClass dropArgValue
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      (Adr0131BlockArityValue new) dropArgValue
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      self.a dropArgValue
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
+    self
+      assert: ([Adr0131BlockArityClass dropArgValue] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self
+      assert: ([(Adr0131BlockArityValue new) dropArgValue] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self assert: ([self.a dropArgValue] on: Error do: [:e | e kind]) equals: #arity_mismatch
 
   testMissingArgOperand =>
-    self assert: ([
-      Adr0131BlockArityClass missingArgOperand
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      (Adr0131BlockArityValue new) missingArgOperand
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
-    self assert: ([
-      self.a missingArgOperand
-    ] on: Error do: [:e | e kind]) equals: #arity_mismatch
+    self
+      assert: ([Adr0131BlockArityClass missingArgOperand] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self
+      assert: ([(Adr0131BlockArityValue new) missingArgOperand] on: Error do: [:e | e kind])
+      equals: #arity_mismatch
+    self assert: ([self.a missingArgOperand] on: Error do: [:e | e kind]) equals: #arity_mismatch
 
   testMatchedArityStillInlines =>
     self assert: #[(Adr0131BlockArityValue new) matched, self.a matched] equals: #[5, 5]

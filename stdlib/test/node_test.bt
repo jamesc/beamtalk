@@ -13,8 +13,7 @@ TestCase subclass: NodeTest
   // ===== Node current =====
   testCurrentIsNode => self assert: Node current class equals: Node
 
-  testCurrentNameIsThisVmNode =>
-    self assert: Node current name equals: (Erlang erlang) node
+  testCurrentNameIsThisVmNode => self assert: Node current name equals: (Erlang erlang) node
 
   testCurrentIsCurrent => self assert: Node current isCurrent
 
@@ -27,8 +26,7 @@ TestCase subclass: NodeTest
     self assert: result unwrap class equals: Node
     self assert: result unwrap name equals: #'worker@localhost'
 
-  testNamedAcceptsDottedHost =>
-    self assert: (Node named: #'app_1-a@host.example.com') isOk
+  testNamedAcceptsDottedHost => self assert: (Node named: #'app_1-a@host.example.com') isOk
 
   testNamedWithoutHostIsError =>
     result := Node named: #nohost
@@ -74,8 +72,7 @@ TestCase subclass: NodeTest
     self assert: result unwrap =:= Node current
 
   // ===== Node connected =====
-  testConnectedExcludesCurrent =>
-    self deny: (Node connected includes: Node current)
+  testConnectedExcludesCurrent => self deny: (Node connected includes: Node current)
 
   // ===== printString =====
   testPrintString =>
@@ -85,10 +82,7 @@ TestCase subclass: NodeTest
   // ===== Pid>>node =====
   testPidNodeIsCurrent =>
     // A short-lived raw process: erlang:node/1 works on a dead pid too.
-    pid := Erlang erlang
-      spawn: #timer
-      module: #sleep
-      args: #(0)
+    pid := Erlang erlang spawn: #timer module: #sleep args: #(0)
     self assert: pid node =:= Node current
 
   // ===== Actor>>node / isRemote =====
@@ -132,14 +126,11 @@ TestCase subclass: NodeTest
         node: Node current
         className: #Counter
         localVersion: 1
-        remoteVersion: 2) isKindOf: Announcement)
+        remoteVersion: 2)
+        isKindOf: Announcement)
 
   testNodeShapeSkewCarriesFields =>
-    e := NodeShapeSkew
-      node: Node current
-      className: #Counter
-      localVersion: 1
-      remoteVersion: 2
+    e := NodeShapeSkew node: Node current className: #Counter localVersion: 1 remoteVersion: 2
     self assert: e node =:= Node current
     self assert: e className equals: #Counter
     self assert: e localVersion equals: 1
@@ -195,14 +186,11 @@ TestCase subclass: NodeTest
     c := Counter spawn
     all := Node current actors unwrap
     counters := (Node current actorsOf: Counter) unwrap
-    self assert: (counters allSatisfy: [:a |
-      a class includesBehaviour: Counter
-    ])
+    self assert: (counters allSatisfy: [:a | a class includesBehaviour: Counter])
     self assert: counters size <= all size
     c stop
 
-  testActorAtInvalidPidIsNil =>
-    self assert: (Node current actorAt: "invalid") unwrap isNil
+  testActorAtInvalidPidIsNil => self assert: (Node current actorAt: "invalid") unwrap isNil
 
   testStoppedActorLeavesActors =>
     c := Counter spawn
@@ -216,8 +204,7 @@ TestCase subclass: NodeTest
 
   testCurrentSupervisorsIsOkList => self assert: Node current supervisors isOk
 
-  testCurrentShapeSkewIsZero =>
-    self assert: Node current shapeSkew unwrap equals: 0
+  testCurrentShapeSkewIsZero => self assert: Node current shapeSkew unwrap equals: 0
 
   testDownPeerAnswersErrorNotRaise =>
     ghost := (Node named: #'ghost@localhost') unwrap

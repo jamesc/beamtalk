@@ -66,11 +66,10 @@ Actor subclass: BT3374CastNlrSender
   // codegen arm this exercises (`conditionals.rs`'s C0b) is distinct from
   // the one `childExited:reason:`/`reconfigureIfRequested:` above hit.
   reconfigureWithMarker: reason =>
-    reason notNil
-      ifTrue: [
-        self.debugLog := self.debugLog add: "marker"
-        ^self configureVictim
-      ]
+    reason notNil ifTrue: [
+      self.debugLog := self.debugLog add: "marker"
+      ^self configureVictim
+    ]
     self
 
   victim => self.victim

@@ -80,14 +80,12 @@ TestCase subclass: ActorCastErrorTest
     50 timesRepeat: [actor isAlive ifTrue: [Timer sleep: 10]]
     self deny: actor isAlive
     restarted := (sup which: FailingCastActor) unwrap
-    50
-      timesRepeat: [
-        (restarted isNil or: [restarted =:= actor])
-          ifTrue: [
-            Timer sleep: 10
-            restarted := (sup which: FailingCastActor) unwrap
-          ]
+    50 timesRepeat: [
+      (restarted isNil or: [restarted =:= actor]) ifTrue: [
+        Timer sleep: 10
+        restarted := (sup which: FailingCastActor) unwrap
       ]
+    ]
     fresh :: FailingCastActor := (sup which: FailingCastActor) unwrap
     self deny: fresh =:= actor
     self assert: fresh isAlive

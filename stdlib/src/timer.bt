@@ -55,8 +55,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// t class    // => Timer
   /// t cancel   // => true
   /// ```
-  class every: ms :: Integer | Duration do: block :: Block(R) -> Timer =>
-    self delegate
+  class every: ms :: Integer | Duration do: block :: Block(R) -> Timer => self delegate
 
   /// Send `msg` to `target` once after `ms` (Integer milliseconds or a
   /// Duration). Returns a cancellable Timer.
@@ -77,10 +76,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// t cancel   // => true if it had not fired yet
   /// ```
   class send: msg :: Object to: target :: Actor | Pid after: ms :: Integer | Duration -> Timer =>
-    (Erlang beamtalk_timer)
-      sendAfter: msg
-      to: target
-      delay: ms
+    (Erlang beamtalk_timer) sendAfter: msg to: target delay: ms
 
   /// Send `msg` to `target` every `ms` (Integer milliseconds or a Duration)
   /// until cancelled. Returns a cancellable Timer.
@@ -102,10 +98,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// t cancel     // => true
   /// ```
   class send: msg :: Object to: target :: Actor | Pid every: ms :: Integer | Duration -> Timer =>
-    (Erlang beamtalk_timer)
-      sendEvery: msg
-      to: target
-      interval: ms
+    (Erlang beamtalk_timer) sendEvery: msg to: target interval: ms
 
   /// Block the current process for `ms` (Integer milliseconds or a Duration).
   ///
