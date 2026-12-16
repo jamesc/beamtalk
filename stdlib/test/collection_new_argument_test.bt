@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6377: `new:` on List, Array, Set and Tuple declares a `Dynamic` parameter, as wide as
+// `Value class>>new:`'s `Object` (an override may widen a parameter, not narrow it). A list still
+// builds the collection; an argument that is not a list still raises.
+
+TestCase subclass: CollectionNewArgumentTest
+
+  testNewWithAListBuildsTheCollection =>
+    self assert: (List new: #(1, 2, 3)) equals: #(1, 2, 3)
+    self assert: (Array new: #(1, 2, 3)) equals: #[1, 2, 3]
+    self assert: (Set new: #(1, 2, 2, 3)) size equals: 3
+    self assert: (Tuple new: #(1, 2)) equals: {1, 2}
+
+  testNewWithANonListRaises =>
+    // The argument comes through a block parameter, so the call is not type-checked statically.
+    kindOf := [:build | [build value: 5] on: Error do: [:e | e kind]]
+    self assert: (kindOf value: [:x | List new: x]) equals: #type_error
+    self assert: (kindOf value: [:x | Array new: x]) equals: #type_error
+    self assert: (kindOf value: [:x | Set new: x]) equals: #type_error
+    self assert: (kindOf value: [:x | Tuple new: x]) equals: #type_error
