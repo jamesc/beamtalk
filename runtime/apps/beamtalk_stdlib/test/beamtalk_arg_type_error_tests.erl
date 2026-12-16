@@ -368,7 +368,7 @@ interface_test() ->
             'allSendsIn:',
             <<"allSendsIn: expects a binary source">>
         ),
-        raised(fun() -> beamtalk_interface:allSendsIn(1) end)
+        raised(fun() -> beamtalk_method_source_scan:allSendsIn(1) end)
     ),
     ?assertEqual(
         type_error(
@@ -376,7 +376,7 @@ interface_test() ->
             'announceSitesIn:',
             <<"announceSitesIn: expects a binary source">>
         ),
-        raised(fun() -> beamtalk_interface:announceSitesIn(1) end)
+        raised(fun() -> beamtalk_method_source_scan:announceSitesIn(1) end)
     ),
     ?assertEqual(
         type_error(
@@ -387,7 +387,7 @@ interface_test() ->
                 "binary selector"
             >>
         ),
-        raised(fun() -> beamtalk_interface:findSendersIn(<<"x">>, 1) end)
+        raised(fun() -> beamtalk_method_source_scan:findSendersIn(<<"x">>, 1) end)
     ),
     ?assertEqual(
         type_error(
@@ -398,7 +398,7 @@ interface_test() ->
                 "binary class name"
             >>
         ),
-        raised(fun() -> beamtalk_interface:findReferencesToIn(1, 'Foo') end)
+        raised(fun() -> beamtalk_method_source_scan:findReferencesToIn(1, 'Foo') end)
     ),
     ?assertEqual(
         type_error(

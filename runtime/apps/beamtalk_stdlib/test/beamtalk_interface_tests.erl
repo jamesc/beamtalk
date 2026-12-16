@@ -8,156 +8,14 @@
 -moduledoc """
 EUnit tests for beamtalk_interface module.
 
-Tests log_compiler_diagnostics/2: verifies that an OTP logger call
-fires at the appropriate level when the compiler port returns {error, Diagnostics}
-in findSendersIn/2 and findReferencesToIn/2, while [] is still returned
-(per-method fault-tolerance contract unchanged).
+The source scanners and `log_compiler_diagnostics/2` moved to
+`beamtalk_method_source_scan` (BT-6300); their tests are in
+`beamtalk_method_source_scan_tests`.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
--include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
-
-%%% ============================================================================
-%%% Helpers
-%%% ============================================================================
-
-%% Wait for one captured log event of the given level.
-%% Returns {ok, LogEvent} | not_found.
-collect_log(Level, Timeout) ->
-    case beamtalk_test_log:await(fun(#{level := L}) -> L =:= Level end, Timeout) of
-        {ok, E} -> {ok, E};
-        timeout -> not_found
-    end.
-
-%%% ============================================================================
-%%% log_compiler_diagnostics/2 — warning for parse failure
-%%% ============================================================================
-
-log_compiler_diagnostics_warning_test() ->
-    %% Diagnostics that do NOT indicate port unavailability should trigger
-    %% a LOG_WARNING.
-    Handle = beamtalk_test_log:start_capture(all),
-    try
-        Diagnostics = [#{message => <<"Parse error: unexpected token">>}],
-        beamtalk_interface:log_compiler_diagnostics(Diagnostics, 'findSendersIn:selector:'),
-        Result = collect_log(warning, 500),
-        ?assertMatch({ok, _}, Result),
-        {ok, Event} = Result,
-        %% Verify the log metadata carries domain, selector, and diagnostics payload
-        #{meta := Meta} = Event,
-        ?assertEqual([beamtalk, stdlib], maps:get(domain, Meta)),
-        ?assertEqual('findSendersIn:selector:', maps:get(selector, Meta)),
-        ?assertEqual(Diagnostics, maps:get(diagnostics, Meta))
-    after
-        beamtalk_test_log:stop_capture(Handle)
-    end.
-
-%%% ============================================================================
-%%% log_compiler_diagnostics/2 — error for port unavailability
-%%% ============================================================================
-
-log_compiler_diagnostics_error_on_port_unavailable_test() ->
-    %% Diagnostics that indicate the compiler server is not available should
-    %% trigger a LOG_ERROR (not just a warning).
-    Handle = beamtalk_test_log:start_capture(all),
-    try
-        Diagnostics = [#{message => <<"Compiler server is not available">>}],
-        beamtalk_interface:log_compiler_diagnostics(Diagnostics, 'findReferencesToIn:class:'),
-        Result = collect_log(error, 500),
-        ?assertMatch({ok, _}, Result),
-        {ok, Event} = Result,
-        #{meta := Meta} = Event,
-        ?assertEqual([beamtalk, stdlib], maps:get(domain, Meta)),
-        ?assertEqual('findReferencesToIn:class:', maps:get(selector, Meta)),
-        ?assertEqual(Diagnostics, maps:get(diagnostics, Meta))
-    after
-        beamtalk_test_log:stop_capture(Handle)
-    end.
-
-%%% ============================================================================
-%%% log_compiler_diagnostics/2 — error for port timeout
-%%% ============================================================================
-
-log_compiler_diagnostics_error_on_timeout_test() ->
-    %% "timed out" diagnostics also escalate to LOG_ERROR.
-    Handle = beamtalk_test_log:start_capture(all),
-    try
-        Diagnostics = [#{message => <<"Compiler server timed out">>}],
-        beamtalk_interface:log_compiler_diagnostics(Diagnostics, 'findSendersIn:selector:'),
-        Result = collect_log(error, 500),
-        ?assertMatch({ok, _}, Result),
-        {ok, Event} = Result,
-        #{meta := Meta} = Event,
-        ?assertEqual([beamtalk, stdlib], maps:get(domain, Meta)),
-        ?assertEqual('findSendersIn:selector:', maps:get(selector, Meta)),
-        ?assertEqual(Diagnostics, maps:get(diagnostics, Meta))
-    after
-        beamtalk_test_log:stop_capture(Handle)
-    end.
-
-%%% ============================================================================
-%%% findSendersIn/2 — still returns a list (happy path)
-%%% ============================================================================
-
-find_senders_in_returns_list_test() ->
-    %% Even when the compiler returns an error (here we rely on whatever the
-    %% compiler does with invalid source that cannot be parsed), findSendersIn/2
-    %% must return []. The per-method fault-tolerance contract is unchanged.
-    %%
-    %% With a running compiler server, calling with empty binary produces {ok, []}
-    %% (compiler returns empty senders for empty source), not an error. We test
-    %% the error path via log_compiler_diagnostics/2 directly (above).
-    %% This test confirms the happy-path return is still a list.
-    Result = beamtalk_interface:findSendersIn(<<"x + 1">>, <<"ifTrue:">>),
-    %% `x + 1` has no `ifTrue:` send, so [] is exact with the compiler up or down.
-    ?assertEqual([], Result).
-
-%%% ============================================================================
-%%% findReferencesToIn/2 — still returns a list (happy path)
-%%% ============================================================================
-
-find_references_to_in_returns_list_test() ->
-    %% As above: the happy path returns a list. The error-path is tested via
-    %% log_compiler_diagnostics/2 directly.
-    Result = beamtalk_interface:findReferencesToIn(<<"x + 1">>, 'Integer'),
-    %% No `Integer` reference in the source: [] with the compiler up or down.
-    ?assertEqual([], Result).
-
-%%% ============================================================================
-%%% Navigation FFI type-error and degrade-to-[] paths
-%%%
-%%% These exercise the navigation FFI exports without a running class registry:
-%%% the input-validation error clauses and (where the compiler port is not
-%%% running under EUnit) the {error, Diagnostics} -> [] degrade branch.
-%%% ============================================================================
-
-find_senders_in_rejects_bad_args_test() ->
-    ?assertBtError(type_error, 'Beamtalk', beamtalk_interface:findSendersIn(not_a_binary, ifTrue)).
-
-all_sends_in_returns_list_test() ->
-    Result = beamtalk_interface:allSendsIn(<<"x foo: 1">>),
-    %% BT-4908: left as a type check on purpose. The exact value depends on whether
-    %% the compiler port is up ([] when down, one `foo:` send when up).
-    ?assert(is_list(Result)).
-
-all_sends_in_rejects_bad_args_test() ->
-    ?assertBtError(type_error, _, 'allSendsIn:', beamtalk_interface:allSendsIn(not_a_binary)).
-
-find_references_to_in_rejects_bad_args_test() ->
-    ?assertBtError(type_error, 'Beamtalk', beamtalk_interface:findReferencesToIn(123, 'Integer')).
-
-find_field_readers_in_returns_list_test() ->
-    Result = beamtalk_interface:findFieldReadersIn(<<"x + 1">>, count),
-    ?assertEqual([], Result).
-
-find_field_writers_in_returns_list_test() ->
-    Result = beamtalk_interface:findFieldWritersIn(<<"x + 1">>, count),
-    ?assertEqual([], Result).
-
-find_field_access_rejects_bad_args_test() ->
-    ?assertBtError(type_error, beamtalk_interface:findFieldReadersIn(not_a_binary, count)).
 
 %%% ============================================================================
 %%% version/0 fallback
@@ -416,7 +274,9 @@ live_registry_test_() ->
                 ?assertBtError(type_error, beamtalk_interface:erlangHelp(123, <<"reverse">>))
             end},
             {"findSendersIn on real source returns a list", fun() ->
-                R = beamtalk_interface:findSendersIn(<<"self foo: 1. self foo: 2">>, 'foo:'),
+                R = beamtalk_method_source_scan:findSendersIn(
+                    <<"self foo: 1. self foo: 2">>, 'foo:'
+                ),
                 ?assert(is_list(R))
             end},
             {"dispatch allClasses routes to allClasses/0", fun() ->

@@ -1,0 +1,80 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6300: coverage for the `XrefIndex` wrapper over `beamtalk_xref`. The
+// wrapper hands back the index rows unchanged, so each test reads a row set the
+// stdlib is known to produce and checks its shape. The navigation behaviour
+// built on the rows (ordering, owner resolution) is covered by the
+// `system_navigation_*` and `selector_audit_*` tests and the REPL protocol suite.
+
+TestCase subclass: XrefIndexTest
+
+  // --- selectors: the wrapper binds exactly the readers the audits use ---
+  testBindsTheSevenReaders =>
+    self assert: (XrefIndex class includesSelector: #implementorsOf:)
+    self assert: (XrefIndex class includesSelector: #sendersOf:)
+    self assert: (XrefIndex class includesSelector: #referencesTo:)
+    self assert: (XrefIndex class includesSelector: #ffiSites:function:arity:)
+    self assert: (XrefIndex class includesSelector: #definedSelectors)
+    self assert: (XrefIndex class includesSelector: #allSends)
+    self assert: (XrefIndex class includesSelector: #allSentSelectors)
+
+  // --- round trips against the live index ---
+  testImplementorsOfRowShape =>
+    rows := XrefIndex implementorsOf: #printString
+    self assert: rows isEmpty not
+    row := rows first
+    self assert: (row includesKey: #owner)
+    self assert: (row includesKey: #class_side)
+
+  testImplementorsOfUnknownSelectorIsEmpty =>
+    self assert: (XrefIndex implementorsOf: #xrefIndexTestNoSuchSelectorXyzzy) isEmpty
+
+  testSendersOfUnknownSelectorIsEmpty =>
+    self assert: (XrefIndex sendersOf: #xrefIndexTestNoSuchSelectorXyzzy) isEmpty
+
+  testSendersOfRowShape =>
+    // `implementorsOf:` is sent by `SystemNavigation implementorsOf:`.
+    rows := XrefIndex sendersOf: #implementorsOf:
+    self assert: rows isEmpty not
+    row := rows first
+    self assert: (row includesKey: #owner)
+    self assert: (row includesKey: #class_side)
+    self assert: (row includesKey: #method)
+    self assert: (row includesKey: #line)
+
+  testReferencesToRowShape =>
+    rows := XrefIndex referencesTo: #XrefIndex
+    self assert: rows isEmpty not
+    self assert: ((rows first) includesKey: #owner)
+
+  testReferencesToUnknownClassIsEmpty =>
+    self assert: (XrefIndex referencesTo: #XrefIndexTestNoSuchClassXyzzy) isEmpty
+
+  testDefinedSelectorsRowShape =>
+    rows := XrefIndex definedSelectors
+    self assert: rows isEmpty not
+    row := rows first
+    self assert: (row includesKey: #owner)
+    self assert: (row includesKey: #class_side)
+    self assert: (row includesKey: #selector)
+
+  testAllSendsRowShape =>
+    rows := XrefIndex allSends
+    self assert: rows isEmpty not
+    self assert: ((rows first) includesKey: #sent)
+
+  testAllSentSelectorsAreSymbols =>
+    sels := XrefIndex allSentSelectors
+    self assert: sels isEmpty not
+    self assert: (sels allSatisfy: [:s | s isKindOf: Symbol])
+
+  testFfiSitesOfUnusedFunctionIsEmpty =>
+    self
+      assert: (XrefIndex ffiSites: "xref_index_test_no_module" function: "nope" arity: #any) isEmpty
+
+  // `(Erlang lists) reverse:` appears in stdlib methods, so the index holds
+  // `erlang_ffi` rows for it; the wrapper answers them for arity `#any`.
+  testFfiSitesFindsAKnownCall =>
+    rows := XrefIndex ffiSites: "lists" function: "reverse" arity: #any
+    self assert: rows isEmpty not

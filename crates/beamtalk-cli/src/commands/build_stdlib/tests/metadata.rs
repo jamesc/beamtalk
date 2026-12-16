@@ -783,3 +783,55 @@ fn test_alias_source_texts_sorted_by_name_sorts_by_alias_name_not_raw_text() {
     assert_eq!(sorted_texts[0], "type Alpha = String");
     assert_eq!(sorted_texts[1], "internal type Zebra = Integer");
 }
+
+/// A line that holds an `(Erlang …)` code expression: `(Erlang ` with no `/`
+/// before it, so a `///` doc comment or a `//` line comment never matches (the
+/// code-only form of `grep -E '^[^/]*\(Erlang '`).
+fn has_erlang_code_expression(line: &str) -> bool {
+    line.find("(Erlang ")
+        .is_some_and(|at| !line[..at].contains('/'))
+}
+
+#[test]
+fn test_erlang_code_expression_pattern_skips_comments() {
+    // Code: the shapes the seams used.
+    assert!(has_erlang_code_expression(
+        "    (Erlang beamtalk_xref) sendersOf: aSelector"
+    ));
+    assert!(has_erlang_code_expression(
+        "  class internal x -> List(Dictionary) => (Erlang beamtalk_xref) allSends"
+    ));
+    // Doc and line comments that mention the syntax are not code.
+    assert!(!has_erlang_code_expression(
+        "  /// `(Erlang lists) reverse: xs` or `Erlang lists reverse: xs`."
+    ));
+    assert!(!has_erlang_code_expression(
+        "    // `Erlang foo` chain, or `(Erlang foo) bar:`"
+    ));
+    assert!(!has_erlang_code_expression("  /// Erlang FFI receivers"));
+}
+
+/// ADR 0101 Part 4, step 4 of the SystemNavigation design (BT-6300): every
+/// backing-module call goes through `XrefIndex` or `MethodSourceScan`, so
+/// `SystemNavigation` and `SelectorAudit` hold no `(Erlang …)` code expression.
+#[test]
+fn test_system_navigation_and_selector_audit_have_no_erlang_code_expression() {
+    let root = project_root();
+    for file in [
+        "stdlib/src/system_navigation.bt",
+        "stdlib/src/selector_audit.bt",
+    ] {
+        let source = std::fs::read_to_string(root.join(file)).unwrap();
+        let hits: Vec<(usize, &str)> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| has_erlang_code_expression(line))
+            .map(|(n, line)| (n + 1, line))
+            .collect();
+        assert!(
+            hits.is_empty(),
+            "{file} holds (Erlang …) code expressions; route them through XrefIndex or \
+             MethodSourceScan: {hits:?}"
+        );
+    }
+}
