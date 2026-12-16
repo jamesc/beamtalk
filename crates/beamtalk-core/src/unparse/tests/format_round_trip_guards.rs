@@ -457,3 +457,36 @@ fn doc_comments_stay_tied_to_their_declaration() {
         docs(source)
     );
 }
+
+#[test]
+fn doc_comments_by_declaration_reads_tabs_and_backslashes_as_the_formatter_does() {
+    use super::super::round_trip::doc_comments_by_declaration;
+    use crate::source_analysis::{lex_with_eof, parse};
+    let docs = |src: &str| doc_comments_by_declaration(&parse(lex_with_eof(src)).0);
+    // A tab is whitespace, like a space.
+    assert_eq!(
+        docs("/// a\tb\nObject subclass: A\n  b => 1\n"),
+        docs("/// a b\nObject subclass: A\n  b => 1\n")
+    );
+    // A literal backslash-n is text, not a line break.
+    assert_eq!(
+        docs("/// joined by \\n\n/// next\nObject subclass: A\n  b => 1\n"),
+        docs("/// joined by \\n next\nObject subclass: A\n  b => 1\n")
+    );
+    assert_ne!(
+        docs("/// joined by \\n\nObject subclass: A\n  b => 1\n"),
+        docs("/// joined by n\nObject subclass: A\n  b => 1\n")
+    );
+}
+
+#[test]
+fn a_tab_in_an_over_wide_doc_paragraph_formats() {
+    let long = "word ".repeat(30);
+    let source = format!("/// {long}\tend\nObject subclass: A\n  b => 1\n");
+    assert!(
+        format_source(&source).is_ok(),
+        "the reflow turns the tab into a space; the round-trip check must agree"
+    );
+    let source = format!("/// {long}joined by \\n\n/// next\nObject subclass: A\n  b => 1\n");
+    assert!(format_source(&source).is_ok());
+}

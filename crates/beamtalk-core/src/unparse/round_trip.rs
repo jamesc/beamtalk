@@ -575,20 +575,34 @@ pub(crate) fn doc_comments_by_declaration(module: &Module) -> Vec<String> {
         let mut breaks = 0usize;
         let mut pending_space = false;
         let mut chars = body.chars().peekable();
+        let push = |c: char, normalised: &mut String, breaks: &mut usize, pending: &mut bool| {
+            if *pending && !normalised.is_empty() {
+                normalised.push(if *breaks >= 2 { '\u{b6}' } else { ' ' });
+            }
+            *pending = false;
+            *breaks = 0;
+            normalised.push(c);
+        };
         while let Some(c) = chars.next() {
-            if c == '\\' && chars.peek() == Some(&'n') {
-                chars.next();
-                breaks += 1;
-                pending_space = true;
+            if c == '\\' {
+                // A Debug escape is a pair: `\n` a line break, `\t` and `\r`
+                // whitespace, anything else (`\\`, `\"`, `\u{..}`) text.
+                match chars.next() {
+                    Some('n') => {
+                        breaks += 1;
+                        pending_space = true;
+                    }
+                    Some('t' | 'r') => pending_space = true,
+                    Some(other) => {
+                        push('\\', &mut normalised, &mut breaks, &mut pending_space);
+                        push(other, &mut normalised, &mut breaks, &mut pending_space);
+                    }
+                    None => push('\\', &mut normalised, &mut breaks, &mut pending_space),
+                }
             } else if c.is_whitespace() {
                 pending_space = true;
             } else {
-                if pending_space && !normalised.is_empty() {
-                    normalised.push(if breaks >= 2 { '\u{b6}' } else { ' ' });
-                }
-                pending_space = false;
-                breaks = 0;
-                normalised.push(c);
+                push(c, &mut normalised, &mut breaks, &mut pending_space);
             }
         }
         out.push(normalised);
