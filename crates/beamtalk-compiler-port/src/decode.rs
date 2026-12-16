@@ -456,10 +456,7 @@ pub(crate) fn parse_class_info_from_meta_term(
     // as non-generic, as before.
     let type_params: Vec<ecow::EcoString> = map_get(m, "type_params")
         .map(term_to_atom_list)
-        .unwrap_or_default()
-        .into_iter()
-        .map(ecow::EcoString::from)
-        .collect();
+        .unwrap_or_default();
     let superclass_type_args = map_get(m, "superclass_type_args")
         .map(|t| term_to_superclass_type_args(t, &type_params))
         .unwrap_or_default();
