@@ -522,3 +522,48 @@ fn with_verifier_warnings_drops_opt_in_codegen_hints() {
         vec![Warning::message_only("existing")]
     );
 }
+
+// --- [format] line-length (BT-6344) ---
+
+/// A request naming a `source_path` in a project with `[format] line-length`
+/// lays its body out to that width; one with no project uses the default.
+#[test]
+fn reindent_method_source_uses_the_projects_line_length() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(
+        dir.path().join("beamtalk.toml"),
+        "[package]\nname = \"w\"\nversion = \"0.1.0\"\n\n[format]\nline-length = 40\n",
+    )
+    .expect("manifest");
+    std::fs::create_dir(dir.path().join("src")).expect("src");
+    let file = dir.path().join("src/w.bt");
+    std::fs::write(&file, "").expect("file");
+
+    let body = "greet => self say: \"hello\" to: \"world\" times: 3\n";
+    let reindent = |source_path: Option<&str>| {
+        let mut entries = vec![
+            (atom("command"), atom("reindent_method_source")),
+            (atom("source"), binary(body)),
+            (atom("base_indent"), binary("")),
+        ];
+        if let Some(path) = source_path {
+            entries.push((atom("source_path"), binary(path)));
+        }
+        let response = handle_request(&Term::from(Map::from(
+            entries
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>(),
+        )));
+        let Term::Map(ref m) = response else {
+            panic!("Expected map response, got: {response:?}");
+        };
+        map_get(m, "source")
+            .and_then(term_to_string)
+            .expect("source")
+    };
+
+    assert_eq!(reindent(None), body, "default width keeps one line");
+    let narrow = reindent(Some(file.to_str().expect("utf8")));
+    assert_ne!(narrow, body, "40 columns must break the line: {narrow}");
+    assert!(narrow.lines().all(|l| l.chars().count() <= 40), "{narrow}");
+}

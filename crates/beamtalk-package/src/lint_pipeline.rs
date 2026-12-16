@@ -386,6 +386,13 @@ pub fn analyse_file_with_types(
         module,
         &analysis.class_hierarchy,
     ));
+    // BT-6344: the `long-line` lint reads the text, not the tree, and the
+    // package's `[format] line-length`; `[diagnostics] long-line = "off"`
+    // drops it in the finalizer like any other category.
+    diags.extend(beamtalk_lint::long_line_diagnostics(
+        source,
+        ctx.line_length,
+    ));
     diags.extend(
         std::mem::take(&mut analysis.diagnostics)
             .into_iter()
@@ -513,6 +520,16 @@ pub fn analyse_package(
             diagnostics_policy::load_diagnostics_table_for_root(root.as_std_path())
         });
 
+    // BT-6344: `[format] line-length`, the width `beamtalk fmt` uses, so the
+    // `long-line` lint and the formatter agree.
+    let line_length = package_root
+        .as_deref()
+        .map_or_else(Default::default, |root| {
+            beamtalk_core::compilation::format_settings::load_line_length_for_root(
+                root.as_std_path(),
+            )
+        });
+
     let mut provision_diags = Vec::new();
 
     // Built once, shared by every target below.
@@ -558,6 +575,7 @@ pub fn analyse_package(
                 exclude_own_classes: true,
                 native_type_registry: native_type_registry.cloned(),
                 diagnostics_overrides: diagnostics_overrides.clone(),
+                line_length,
                 is_stub_file,
                 source_file_stem: target.path.file_stem().map(str::to_string),
                 ..Default::default()
@@ -664,6 +682,7 @@ impl LintGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamtalk_core::source_analysis::DiagnosticCategory;
 
     /// BT-5905: the effect-free-statement lint has one owner (`analyse_full`),
     /// so the full lint pipeline (analysis + lint passes) reports it once.
@@ -903,6 +922,103 @@ mod tests {
                 ("probe_test.bt".to_string(), false)
             ],
             "src/ must still flag the helper; test/ must not"
+        );
+    }
+
+    // --- the `long-line` lint (BT-6344) ---
+
+    /// A class whose one method has a comment of `columns` columns.
+    fn class_with_comment(columns: usize) -> String {
+        let comment = format!(
+            "// {}",
+            "word "
+                .repeat(columns)
+                .chars()
+                .take(columns - 3)
+                .collect::<String>()
+        );
+        format!("Object subclass: Probe\n  {comment}\n  run => 1\n")
+    }
+
+    /// The `long-line` diagnostics `beamtalk lint` reports for `source` in a
+    /// package whose manifest is `manifest`.
+    fn long_lines(manifest: &str, source: &str) -> Vec<Diagnostic> {
+        let (_temp, root) = package_with(&[("probe.bt", source)]);
+        std::fs::write(root.join("beamtalk.toml"), manifest).unwrap();
+        let targets = vec![root.join("src").join("probe.bt")];
+        let sources = parse_package_sources(&root, &targets, |f, _, e| panic!("{f}: {e}"));
+        let mut found = Vec::new();
+        analyse_package(sources, DependencyMetadata::default(), None, |lint| {
+            found.extend(
+                lint.diagnostics
+                    .into_iter()
+                    .filter(|d| d.category == Some(DiagnosticCategory::LongLine)),
+            );
+        });
+        found
+    }
+
+    const PKG: &str = "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n";
+
+    #[test]
+    fn long_line_warns_at_the_default_and_follows_the_manifests_line_length() {
+        // 110 columns, indent included: over the default 100.
+        let source = class_with_comment(108);
+        let found = long_lines(PKG, &source);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert!(
+            found[0].message.contains("over the 100-column limit"),
+            "{}",
+            found[0].message
+        );
+
+        let wide = format!("{PKG}\n[format]\nline-length = 120\n");
+        assert!(
+            long_lines(&wide, &source).is_empty(),
+            "120 columns holds the line"
+        );
+
+        let narrow = format!("{PKG}\n[format]\nline-length = 80\n");
+        let found = long_lines(&narrow, &class_with_comment(90));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].message.contains("over the 80-column limit"),
+            "{}",
+            found[0].message
+        );
+        assert!(
+            found[0].message.contains("column 81"),
+            "{}",
+            found[0].message
+        );
+    }
+
+    #[test]
+    fn long_line_can_be_switched_off_or_escalated_in_diagnostics() {
+        let source = class_with_comment(108);
+        let off = format!("{PKG}\n[diagnostics]\nlong-line = \"off\"\n");
+        assert!(long_lines(&off, &source).is_empty());
+        let error = format!("{PKG}\n[diagnostics]\nlong-line = \"error\"\n");
+        let found = long_lines(&error, &source);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].severity, Severity::Error);
+    }
+
+    #[test]
+    fn long_line_does_not_fail_the_lint_gate() {
+        let (_temp, root) = package_with(&[("probe.bt", &class_with_comment(108))]);
+        let targets = vec![root.join("src").join("probe.bt")];
+        let sources = parse_package_sources(&root, &targets, |f, _, e| panic!("{f}: {e}"));
+        let mut gate = LintGate::default();
+        analyse_package(sources, DependencyMetadata::default(), None, |lint| {
+            for d in &lint.diagnostics {
+                gate.count(d);
+            }
+        });
+        assert!(
+            !gate.fails(false),
+            "a warning is shown, not a failure: {gate:?}"
         );
     }
 }

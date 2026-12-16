@@ -48,6 +48,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
+    reindent_method_source/3,
     complete_method_source/2,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
@@ -702,6 +703,16 @@ Returns `{ok, Source}' or `{error, Reason, Message}'.
     {ok, binary()} | {error, atom(), binary()}.
 reindent_method_source(Source, BaseIndent) ->
     beamtalk_compiler_server:reindent_method_source(Source, BaseIndent).
+
+-doc """
+[reindent_method_source/2] for the file `SourceFile' (BT-6344): the body is laid
+out to the `[format] line-length' of that file's project, the width `beamtalk
+fmt' wrote the file at, so `source_ref == disk[span]' holds at any width.
+""".
+-spec reindent_method_source(binary(), binary(), binary()) ->
+    {ok, binary()} | {error, atom(), binary()}.
+reindent_method_source(Source, BaseIndent, SourceFile) ->
+    beamtalk_compiler_server:reindent_method_source(Source, BaseIndent, SourceFile).
 
 -doc """
 The complete method definition for `Source' patching `Selector' (BT-4911).
