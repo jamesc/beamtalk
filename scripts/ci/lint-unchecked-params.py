@@ -96,6 +96,15 @@ def self_test():
         ("marker only in a comment", commented, 0),
     ]
     failed = False
+    # The spellings shared with the formatter's doc reflow (see the fixture's header).
+    fixture = Path(__file__).with_name("unchecked-reason-spellings.txt")
+    for row in fixture.read_text(encoding="utf-8").splitlines():
+        if not row or row.startswith("#"):
+            continue
+        verdict, text = row.split("\t", 1)
+        if bool(REASON.match("/// " + text)) != (verdict == "accept"):
+            print(f"self-test FAILED: fixture row disagrees with REASON: {row!r}")
+            failed = True
     for label, text, expected in cases:
         got = len(check_text(text, "fixture"))
         if got != expected:

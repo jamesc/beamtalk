@@ -137,7 +137,7 @@ fn class_prefix(method: &MethodDefinition) -> Document<'static> {
 /// same method on disk at that indentation (ADR 0082).
 ///
 /// [`unparse_method`] renders a method at **column 0**, where the pretty-printer
-/// makes line-break decisions against the full 80-column budget. On disk the same
+/// makes line-break decisions against the full 100-column budget. On disk the same
 /// method is indented under its class body, so it has `base_indent` fewer columns
 /// available and a line that fit inline at column 0 must break. A pure
 /// whitespace shift cannot *re-break* such a

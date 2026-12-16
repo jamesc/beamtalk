@@ -36,17 +36,30 @@ fn is_never_touched(line: &str, in_fence: bool) -> bool {
         || trimmed.starts_with('#')
 }
 
-/// Whether `text` starts with `unchecked(<param>):`, the line that gives the
-/// reason for an `@unchecked(param)` opt-out (ADR 0160 section 9).
+/// Whether `text` is the reason line of an `@unchecked(param)` opt-out
+/// (ADR 0160 section 9): `unchecked(<param>): <reason>`, spaces allowed inside
+/// the parentheses and around the colon. The one fixture
+/// `scripts/ci/unchecked-reason-spellings.txt` pins this against the lint's
+/// `REASON` regex (`lint-unchecked-params.py`).
 fn starts_unchecked_reason(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("unchecked(") else {
+    let Some(rest) = text.trim_start().strip_prefix("unchecked(") else {
         return false;
     };
+    let rest = rest.trim_start();
     let name_len = rest
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
         .count();
-    name_len > 0 && rest[name_len..].starts_with("):")
+    if name_len == 0 || rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return false;
+    }
+    let Some(rest) = rest[name_len..].trim_start().strip_prefix(')') else {
+        return false;
+    };
+    let Some(reason) = rest.trim_start().strip_prefix(':') else {
+        return false;
+    };
+    !reason.trim().is_empty()
 }
 
 fn is_fence(trimmed: &str) -> bool {
@@ -113,7 +126,7 @@ fn would_start_syntax(word: &str) -> bool {
         || (word.len() > 1
             && word.ends_with('.')
             && word[..word.len() - 1].chars().all(|c| c.is_ascii_digit()));
-    list_marker || starts_unchecked_reason(word) || is_never_touched(word, false)
+    list_marker || word.starts_with("unchecked(") || is_never_touched(word, false)
 }
 
 /// Fills `words` greedily into lines of at most `width` columns, the first
@@ -232,6 +245,26 @@ mod tests {
     fn run(text: &str, width: usize) -> String {
         let lines: Vec<&str> = text.lines().collect();
         reflow(&lines, width).join("\n")
+    }
+
+    /// The fixture shared with `lint-unchecked-params.py` (its `--self-test`).
+    #[test]
+    fn starts_unchecked_reason_agrees_with_the_shared_fixture() {
+        let fixture = include_str!("../../../../scripts/ci/unchecked-reason-spellings.txt");
+        let mut rows = 0;
+        for row in fixture
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+        {
+            let (verdict, text) = row.split_once('\t').expect("a TAB-separated row");
+            assert_eq!(
+                starts_unchecked_reason(text),
+                verdict == "accept",
+                "row `{row}`"
+            );
+            rows += 1;
+        }
+        assert!(rows >= 10);
     }
 
     #[test]

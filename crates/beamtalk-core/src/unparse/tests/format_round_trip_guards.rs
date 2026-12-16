@@ -403,3 +403,22 @@ fn the_doc_reflow_never_touches_fences_examples_expects_tables_headings_or_marke
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+fn the_doc_word_sequence_keeps_word_order_and_blank_lines() {
+    use super::super::round_trip::doc_word_sequence;
+    let source = "/// one two\n///\n/// three\nx := 1\n";
+    assert_eq!(
+        doc_word_sequence(source),
+        ["///one", "///two", "///", "///three"]
+    );
+    // Re-filled paragraphs are equal; reordered words are not.
+    assert_eq!(
+        doc_word_sequence("/// one\n/// two\n///\n/// three\nx := 1\n"),
+        doc_word_sequence(source)
+    );
+    assert_ne!(
+        doc_word_sequence("/// two one\n///\n/// three\nx := 1\n"),
+        doc_word_sequence(source)
+    );
+}

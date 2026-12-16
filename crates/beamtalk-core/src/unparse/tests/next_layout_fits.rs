@@ -166,7 +166,7 @@ fn a_send_with_a_multi_statement_block_still_breaks_its_keywords() {
 
 #[test]
 fn next_output_is_stable_and_keeps_the_program() {
-    // `format_source_with_layout` re-parses and compares the AST and the
+    // `format_source` re-parses and compares the AST and the
     // comments itself; the second pass must also be a no-op.
     let wide_chain_in_send = format!(
         "Object subclass: Foo\n\n  run: a and: b =>\n    self log: {CHAIN} level: #info\n    self log: a\n"

@@ -234,7 +234,13 @@ def whole_literal(expr):
     return False
 
 
-LINE_WIDTH = 100  # `unparse::layout::LINE_WIDTH`
+# The formatter's width, read from its one definition.
+LINE_WIDTH = int(
+    re.search(
+        r"LINE_WIDTH: isize = (\d+)",
+        (ROOT / "crates/beamtalk-core/src/unparse/layout.rs").read_text(encoding="utf-8"),
+    ).group(1)
+)
 
 
 def paren(expr):

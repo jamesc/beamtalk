@@ -149,6 +149,24 @@ pub(super) fn verify_round_trip(
         });
     }
 
+    // Re-filling only moves line breaks, so the doc-comment words must also
+    // keep their order: a reflow that reordered words, or moved one into
+    // another comment, would pass the multiset check above.
+    let before = doc_word_sequence(source);
+    let after = doc_word_sequence(formatted);
+    if before != after {
+        let at = before
+            .iter()
+            .zip(&after)
+            .position(|(b, a)| b != a)
+            .unwrap_or_else(|| before.len().min(after.len()));
+        return Err(FormatError::CommentsChanged {
+            missing: before.get(at).cloned().into_iter().collect(),
+            lines: Vec::new(),
+            added: after.get(at).cloned().into_iter().collect(),
+        });
+    }
+
     let before = number_spellings(source);
     let after = number_spellings(formatted);
     if before != after {
@@ -232,6 +250,26 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
         }
     }
     out.sort();
+    out
+}
+
+/// Every `///` comment of `source` in source order, as its words (`///word`)
+/// with one `///` entry for each blank doc line. A reflow keeps this exactly.
+pub(crate) fn doc_word_sequence(source: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for token in lex_with_eof(source) {
+        for trivia in token.leading_trivia().iter().chain(token.trailing_trivia()) {
+            let Some(("///", text)) = comment_trivia(trivia) else {
+                continue;
+            };
+            let body = text.strip_prefix("///").unwrap_or(text);
+            if body.trim().is_empty() {
+                out.push("///".to_string());
+            } else {
+                out.extend(body.split_whitespace().map(|word| format!("///{word}")));
+            }
+        }
+    }
     out
 }
 
