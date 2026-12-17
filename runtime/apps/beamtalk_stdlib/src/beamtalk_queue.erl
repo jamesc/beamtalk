@@ -133,7 +133,7 @@ size(_Self) ->
 Return `Queue(a, b, c)` with the elements in queue order (front first), the
 same style as List, Set and Bag.
 """.
--spec printString(t()) -> binary().
+-spec printString(t()) -> {beamtalk_string, binary()}.
 printString(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
     Parts = [beamtalk_primitive:print_string(E) || E <- queue:to_list(Q)],
     beamtalk_primitive:string_from_binary(
