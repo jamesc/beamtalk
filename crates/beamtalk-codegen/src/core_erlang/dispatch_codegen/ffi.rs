@@ -570,11 +570,13 @@ impl CoreErlangGenerator {
             ),
             Layout::Flat,
         );
-        let remote_call = form::call_atoms(
+        // BT-6410: the raising call carries the send's line too: the raw
+        // stacktrace names the method's frame by this call's location.
+        let remote_call = self.annotate_current_send_call(form::call_atoms(
             module_atom.clone(),
             function_atom.clone(),
             [Document::Vec(arg_vars.to_vec())],
-        );
+        ));
         // BT-4762: the `Result` is built inside the `try`, as the proxy's
         // `apply_with_coercion/6` coerces inside its own.
         let call_expr = if inline_result {
