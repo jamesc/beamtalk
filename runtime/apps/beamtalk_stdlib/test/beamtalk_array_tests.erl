@@ -511,22 +511,16 @@ destructure_fits_is_bounded_test() ->
 %%% first/1, last/1 raise exactly what `beamtalk_collection:raiseEmpty/2` raises
 %%% (BT-6394): same record, so the shared helper can replace the hand-built one.
 
-caught_error(Fun) ->
-    try
-        Fun(),
-        no_error
-    catch
-        error:#{error := Error} -> Error
-    end.
-
 first_empty_error_matches_raise_empty_test() ->
     ?assertEqual(
-        caught_error(fun() -> beamtalk_collection:raiseEmpty('Array', first) end),
-        caught_error(fun() -> beamtalk_array:first(make_array([])) end)
+        beamtalk_test_assert:raised_error(fun() ->
+            beamtalk_collection:raiseEmpty('Array', first)
+        end),
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_array:first(make_array([])) end)
     ).
 
 last_empty_error_matches_raise_empty_test() ->
     ?assertEqual(
-        caught_error(fun() -> beamtalk_collection:raiseEmpty('Array', last) end),
-        caught_error(fun() -> beamtalk_array:last(make_array([])) end)
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_collection:raiseEmpty('Array', last) end),
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_array:last(make_array([])) end)
     ).
