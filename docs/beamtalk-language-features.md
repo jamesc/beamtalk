@@ -1209,7 +1209,7 @@ Value subclass: Money
   greaterOrEqualFromNumber: n :: Number -> Boolean => n >= self.cents
 ```
 
-- **Write the body against the type's own state, never by flipping the operator on `self`.** `lessThanFromNumber: n => self > n` looks equivalent and is a trap: when the class takes `>` from `uses: Comparable`, that `>` is `other < self`, which is `n < self`, which sends `lessThanFromNumber:` again and never terminates.
+- **Write the body against the type's own state, never by flipping the operator on `self`.** `lessThanFromNumber: n => self > n` looks equivalent and is a trap: when the class takes `>` from `uses: Comparable`, that `>` starts with `self < n` and then sends `n < self`, which sends `lessThanFromNumber:` again. It never terminates if the class's `<` accepts a number; if `<` takes only its own kind, `self < n` fails first with a `does_not_understand` from `n cents`.
 - **Implement all four or none.** `max:` needs `greaterThanFromNumber:`, `min:` needs `lessThanFromNumber:`, and `between:and:` needs the two inclusive ones. A type for which ordering against a number has no meaning implements none, and the hinted `does_not_understand` is the right error. (Unlike the arithmetic hooks, which are independent, the four orderings stand or fall together.)
 - **`n` arrives unconverted**: an `Integer` or a `Float` (a `Character` on the left arrives as its codepoint). The BEAM has no NaN or infinite float, so the number side never brings an unordered value; a type that has one answers `false` from each hook.
 
@@ -2996,8 +2996,8 @@ Protocol define: Comparable
   < other :: Self -> Boolean
 
   // Provided — derived from `<`, flattened into every user.
-  > other :: Self -> Boolean => other < self
-  <= other :: Self -> Boolean => (other < self) not
+  > other :: Self -> Boolean => (self < other) not and: [other < self]
+  <= other :: Self -> Boolean => (self < other) or: [(other < self) not]
   >= other :: Self -> Boolean => (self < other) not
   between: min :: Self and: max :: Self -> Boolean =>
     atLeastMin := self >= min
@@ -3017,9 +3017,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   uses: Comparable
 
   < other :: DateTime -> Boolean => self delegate
-  // `>`, `<=`, `>=` stay hand-written (each its own FFI call) — DateTime's
-  // own methods win over Comparable's provisions (see Precedence below).
-  // Gained from Comparable: `between:and:`, `min:`, `max:`.
+  // Gained from Comparable: `>`, `<=`, `>=`, `between:and:`, `min:`, `max:`.
 ```
 
 `Self` in a trait's signature is substituted with the using class at

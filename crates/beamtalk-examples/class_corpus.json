@@ -2433,7 +2433,7 @@
   {
     "name": "DateTime",
     "superclass": "Value",
-    "doc": "DateTime — UTC or fixed-offset date and time via Erlang calendar/os modules.\n\nProvides class-side constructors for creating datetime values and\ninstance methods for access, arithmetic, comparison, pattern-based\nformatting/parsing, and fixed UTC-offset conversion.\n\n`year`..`second` are wall-clock fields; `offsetMinutes` is the UTC offset\nthey are expressed in (0 for UTC). Ordering (`<`, `>`, `<=`, `>=`,\n`between:and:`, `min:`, `max:` — the last three via `uses: Comparable`,\nADR 0127 §9), `asTimestamp`, and arithmetic all operate on the underlying instant, not\nthe raw wall-clock fields. Equality is different: `=:=`/`/=` cannot be\noverridden (they always compare the raw representation structurally, so\na `+02:00` DateTime and its UTC equivalent are NOT `=:=`) — use\n`sameInstant:` for instant-based equality.\n\n**Timezone scope:** only fixed UTC offsets are supported. OTP ships no\nIANA tzdata, so named timezones (e.g. `\"America/New_York\"`, with DST\nrules) are out of scope here — pass the offset explicitly (from a client\nor a tzdata lookup elsewhere) to `toOffset:`.\n\n## Examples\n```beamtalk\nnow := DateTime now                              // current UTC time\ndt := DateTime year: 2026 month: 2 day: 18\ndt year                                          // => 2026\ndt asString                                      // => \"2026-02-18T00:00:00Z\"\ndt addDays: 7                                    // => DateTime(2026-02-25T00:00:00Z)\noffset := DateTime fromString: \"2026-07-25T14:30:00+02:00\"\noffset offsetMinutes                             // => 120\noffset toUtc asString                            // => \"2026-07-25T12:30:00Z\"\noffset sameInstant: offset toUtc                 // => true\ndt format: \"yyyy/MM/dd\"                          // => \"2026/02/18\"\n```",
+    "doc": "DateTime — UTC or fixed-offset date and time via Erlang calendar/os modules.\n\nProvides class-side constructors for creating datetime values and\ninstance methods for access, arithmetic, comparison, pattern-based\nformatting/parsing, and fixed UTC-offset conversion.\n\n`year`..`second` are wall-clock fields; `offsetMinutes` is the UTC offset\nthey are expressed in (0 for UTC). Ordering (`<` is DateTime's own;\n`>`, `<=`, `>=`, `between:and:`, `min:`, `max:` come from `uses: Comparable`,\nADR 0127 §9), `asTimestamp`, and arithmetic all operate on the underlying instant, not\nthe raw wall-clock fields. Equality is different: `=:=`/`/=` cannot be\noverridden (they always compare the raw representation structurally, so\na `+02:00` DateTime and its UTC equivalent are NOT `=:=`) — use\n`sameInstant:` for instant-based equality.\n\n**Timezone scope:** only fixed UTC offsets are supported. OTP ships no\nIANA tzdata, so named timezones (e.g. `\"America/New_York\"`, with DST\nrules) are out of scope here — pass the offset explicitly (from a client\nor a tzdata lookup elsewhere) to `toOffset:`.\n\n## Examples\n```beamtalk\nnow := DateTime now                              // current UTC time\ndt := DateTime year: 2026 month: 2 day: 18\ndt year                                          // => 2026\ndt asString                                      // => \"2026-02-18T00:00:00Z\"\ndt addDays: 7                                    // => DateTime(2026-02-25T00:00:00Z)\noffset := DateTime fromString: \"2026-07-25T14:30:00+02:00\"\noffset offsetMinutes                             // => 120\noffset toUtc asString                            // => \"2026-07-25T12:30:00Z\"\noffset sameInstant: offset toUtc                 // => true\ndt format: \"yyyy/MM/dd\"                          // => \"2026/02/18\"\n```",
     "methods": [
       "year",
       "month",
@@ -2455,9 +2455,6 @@
       "diffSeconds:",
       "-",
       "<",
-      ">",
-      "<=",
-      ">=",
       "sameInstant:",
       "differentInstant:",
       "new:",
@@ -2570,21 +2567,6 @@
         "selector": "<",
         "signature": "< other",
         "doc": "True if this DateTime is earlier than `other`.\n\n## Examples\n```beamtalk\n(DateTime year: 2025 month: 1 day: 1) < (DateTime year: 2026 month: 1 day: 1)  // => true\n```"
-      },
-      {
-        "selector": ">",
-        "signature": "> other",
-        "doc": "True if this DateTime is later than `other`.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) > (DateTime year: 2025 month: 1 day: 1)  // => true\n```"
-      },
-      {
-        "selector": "<=",
-        "signature": "<= other",
-        "doc": "True if this DateTime is earlier than or equal to `other`.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) <= (DateTime year: 2026 month: 1 day: 1)  // => true\n```"
-      },
-      {
-        "selector": ">=",
-        "signature": ">= other",
-        "doc": "True if this DateTime is later than or equal to `other`.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) >= (DateTime year: 2026 month: 1 day: 1)  // => true\n```"
       },
       {
         "selector": "sameInstant:",
@@ -2822,7 +2804,7 @@
   {
     "name": "Duration",
     "superclass": "Value",
-    "doc": "Duration — a span of time stored as total milliseconds (Integer).\n\nProvides class-side constructors from milliseconds/seconds/minutes/hours/\ndays, integer conversions, arithmetic, comparison, and formatting.\nTimeout-taking APIs (`Timer sleep:`, `Timer after:do:`, `Timer every:do:`,\n`Actor withTimeout:`) accept a Duration anywhere they\naccept Integer milliseconds.\n\nConstructors accept an Integer or a Float; Float inputs are scaled to\nmilliseconds and rounded to the nearest integer, so `Duration seconds: 1.5`\nis exactly 1500 ms. Unit conversions (`asSeconds`, `asMinutes`, `asHours`,\n`asDays`) return Integers truncated toward zero — exact Integer\narithmetic for deadlines was chosen over Float results.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Duration's own primitive `<`/`>`/`<=`/`>=`.\n\n## Examples\n```beamtalk\ntimeout := Duration seconds: 30\ntimeout asMilliseconds                           // => 30000\n(Duration hours: 1) + (Duration minutes: 30)     // => 1h 30m\n(Duration minutes: 90) asString                  // => \"PT1H30M\"\nTimer sleep: (Duration milliseconds: 10)         // => nil\n```",
+    "doc": "Duration — a span of time stored as total milliseconds (Integer).\n\nProvides class-side constructors from milliseconds/seconds/minutes/hours/\ndays, integer conversions, arithmetic, comparison, and formatting.\nTimeout-taking APIs (`Timer sleep:`, `Timer after:do:`, `Timer every:do:`,\n`Actor withTimeout:`) accept a Duration anywhere they\naccept Integer milliseconds.\n\nConstructors accept an Integer or a Float; Float inputs are scaled to\nmilliseconds and rounded to the nearest integer, so `Duration seconds: 1.5`\nis exactly 1500 ms. Unit conversions (`asSeconds`, `asMinutes`, `asHours`,\n`asDays`) return Integers truncated toward zero — exact Integer\narithmetic for deadlines was chosen over Float results.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Duration's own `<` (`>`, `<=`, `>=` derive from it).\n\n## Examples\n```beamtalk\ntimeout := Duration seconds: 30\ntimeout asMilliseconds                           // => 30000\n(Duration hours: 1) + (Duration minutes: 30)     // => 1h 30m\n(Duration minutes: 90) asString                  // => \"PT1H30M\"\nTimer sleep: (Duration milliseconds: 10)         // => nil\n```",
     "methods": [
       "asMilliseconds",
       "asSeconds",
@@ -2838,9 +2820,6 @@
       "-",
       "*",
       "<",
-      ">",
-      "<=",
-      ">=",
       "new:",
       "milliseconds:",
       "seconds:",
@@ -2919,21 +2898,6 @@
         "selector": "<",
         "signature": "< other",
         "doc": "True if this Duration is shorter than `other`.\n\n## Examples\n```beamtalk\n(Duration seconds: 1) < (Duration seconds: 2)  // => true\n```"
-      },
-      {
-        "selector": ">",
-        "signature": "> other",
-        "doc": "True if this Duration is longer than `other`.\n\n## Examples\n```beamtalk\n(Duration seconds: 2) > (Duration seconds: 1)  // => true\n```"
-      },
-      {
-        "selector": "<=",
-        "signature": "<= other",
-        "doc": "True if this Duration is shorter than or equal to `other`.\n\n## Examples\n```beamtalk\n(Duration seconds: 1) <= (Duration seconds: 1)  // => true\n```"
-      },
-      {
-        "selector": ">=",
-        "signature": ">= other",
-        "doc": "True if this Duration is longer than or equal to `other`.\n\n## Examples\n```beamtalk\n(Duration seconds: 2) >= (Duration seconds: 1)  // => true\n```"
       },
       {
         "selector": "new:",
@@ -9717,16 +9681,13 @@
   {
     "name": "Uuid",
     "superclass": "Value",
-    "doc": "Uuid — RFC 9562 universally unique identifiers (v4 random, v7 time-ordered).\n\nUUID v7 embeds a 48-bit millisecond Unix timestamp in its high bits, so\nvalues from different milliseconds sort chronologically by creation time\n— the right default for event-sourced identifiers (event/activity/session\nIDs). There is no sub-millisecond counter, so ordering within the same\nmillisecond is unspecified. UUID v4 is fully random and has no ordering\nguarantee at all.\n\nA Uuid's 16-byte binary representation is its entire identity: equal\nUuids are always structurally equal maps, so `=:=` and the inherited\n`hash` from Value already do the right thing — no per-class override needed.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Uuid's own primitive `<`/`>`/`<=`/`>=`.\n\n## Examples\n```beamtalk\nid := Uuid v7\nid version                                  // => 7\nid asString                                 // => \"018f...-....-7...-....-............\"\n\nparsed := (Uuid fromString: id asString) unwrap\nparsed =:= id                                // => true\n\nUuid isValid: \"not-a-uuid\"                  // => false\n```",
+    "doc": "Uuid — RFC 9562 universally unique identifiers (v4 random, v7 time-ordered).\n\nUUID v7 embeds a 48-bit millisecond Unix timestamp in its high bits, so\nvalues from different milliseconds sort chronologically by creation time\n— the right default for event-sourced identifiers (event/activity/session\nIDs). There is no sub-millisecond counter, so ordering within the same\nmillisecond is unspecified. UUID v4 is fully random and has no ordering\nguarantee at all.\n\nA Uuid's 16-byte binary representation is its entire identity: equal\nUuids are always structurally equal maps, so `=:=` and the inherited\n`hash` from Value already do the right thing — no per-class override needed.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Uuid's own `<` (`>`, `<=`, `>=` derive from it).\n\n## Examples\n```beamtalk\nid := Uuid v7\nid version                                  // => 7\nid asString                                 // => \"018f...-....-7...-....-............\"\n\nparsed := (Uuid fromString: id asString) unwrap\nparsed =:= id                                // => true\n\nUuid isValid: \"not-a-uuid\"                  // => false\n```",
     "methods": [
       "asString",
       "asBinary",
       "version",
       "printString",
       "<",
-      ">",
-      "<=",
-      ">=",
       "new:",
       "v4",
       "v7",
@@ -9758,21 +9719,6 @@
         "selector": "<",
         "signature": "< other",
         "doc": "True if this Uuid sorts before `other` (byte-wise on the raw 16 bytes).\n\n## Examples\n```beamtalk\n(Uuid fromString: \"00000000-0000-7000-8000-000000000000\")\n  unwrap < (Uuid fromString: \"ffffffff-ffff-7fff-bfff-ffffffffffff\") unwrap\n// => true\n```"
-      },
-      {
-        "selector": ">",
-        "signature": "> other",
-        "doc": "True if this Uuid sorts after `other` (byte-wise on the raw 16 bytes)."
-      },
-      {
-        "selector": "<=",
-        "signature": "<= other",
-        "doc": "True if this Uuid sorts before or the same as `other`."
-      },
-      {
-        "selector": ">=",
-        "signature": ">= other",
-        "doc": "True if this Uuid sorts after or the same as `other`."
       },
       {
         "selector": "new:",

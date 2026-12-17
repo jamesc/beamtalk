@@ -15,7 +15,7 @@
 /// `hash` from Value already do the right thing — no per-class override needed.
 ///
 /// `uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on
-/// top of Uuid's own primitive `<`/`>`/`<=`/`>=`.
+/// top of Uuid's own `<` (`>`, `<=`, `>=` derive from it).
 ///
 /// ## Examples
 /// <!-- btskip: nondeterministic: the result is a fresh id -->
@@ -144,12 +144,3 @@ sealed typed Value subclass: Uuid native: beamtalk_uuid
   /// // => true
   /// ```
   < other :: Uuid -> Boolean => self delegate
-
-  /// True if this Uuid sorts after `other` (byte-wise on the raw 16 bytes).
-  > other :: Uuid -> Boolean => self delegate
-
-  /// True if this Uuid sorts before or the same as `other`.
-  <= other :: Uuid -> Boolean => self delegate
-
-  /// True if this Uuid sorts after or the same as `other`.
-  >= other :: Uuid -> Boolean => self delegate

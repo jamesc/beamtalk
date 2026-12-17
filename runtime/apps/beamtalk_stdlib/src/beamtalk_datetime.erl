@@ -57,10 +57,7 @@ adopted.
 -export([addSeconds/2, addDays/2, addDuration/2, diffSeconds/2]).
 -export([
     '<'/2,
-    '>'/2,
-    '>='/2,
     '-'/2,
-    '<='/2,
     'sameInstant'/2,
     'differentInstant'/2
 ]).
@@ -407,24 +404,6 @@ diffSeconds(_, Other) ->
     'asTimestamp'(Self) < 'asTimestamp'(Other);
 '<'(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', '<', 1, other, 'DateTime', Other).
-
--spec '>'(t(), t()) -> boolean().
-'>'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) > 'asTimestamp'(Other);
-'>'(_, Other) ->
-    beamtalk_error:raise_arg_type('DateTime', '>', 1, other, 'DateTime', Other).
-
--spec '>='(t(), t()) -> boolean().
-'>='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) >= 'asTimestamp'(Other);
-'>='(_, Other) ->
-    beamtalk_error:raise_arg_type('DateTime', '>=', 1, other, 'DateTime', Other).
-
--spec '<='(t(), t()) -> boolean().
-'<='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) =< 'asTimestamp'(Other);
-'<='(_, Other) ->
-    beamtalk_error:raise_arg_type('DateTime', '<=', 1, other, 'DateTime', Other).
 
 %%% ============================================================================
 %%% Instance Methods — Instant comparison

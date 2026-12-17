@@ -37,7 +37,7 @@ would be dead code).
 
 %% Instance methods
 -export(['asString'/1, 'asBinary'/1, version/1, 'printString'/1]).
--export(['<'/2, '>'/2, '>='/2, '<='/2]).
+-export(['<'/2]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := <<_:128>>}.
 -export_type([t/0]).
@@ -164,24 +164,6 @@ version(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := <<_:48, Version:4, _:76>>}) ->
     A < B;
 '<'(_, Other) ->
     beamtalk_error:raise_arg_type('Uuid', '<', 1, other, 'Uuid', Other).
-
--spec '>'(t(), t()) -> boolean().
-'>'(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
-    A > B;
-'>'(_, Other) ->
-    beamtalk_error:raise_arg_type('Uuid', '>', 1, other, 'Uuid', Other).
-
--spec '>='(t(), t()) -> boolean().
-'>='(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
-    A >= B;
-'>='(_, Other) ->
-    beamtalk_error:raise_arg_type('Uuid', '>=', 1, other, 'Uuid', Other).
-
--spec '<='(t(), t()) -> boolean().
-'<='(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
-    A =< B;
-'<='(_, Other) ->
-    beamtalk_error:raise_arg_type('Uuid', '<=', 1, other, 'Uuid', Other).
 
 %%% ============================================================================
 %%% Internal Functions

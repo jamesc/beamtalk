@@ -5,6 +5,7 @@
 - **`String ,` removed.** `String` declared a `,` method that no expression could call (`,` is not a binary operator; use `++`). The declaration is gone (BT-6401).
 - **`Queue printString` shows the elements in queue order,** `Queue(1, 2, 3)`, like List, Set and Bag, instead of the Erlang representation (BT-6401).
 - **`Exception message` is always a `String`.** No path produces a nil message, so the declared type stays `-> String`; `JsonMapping` no longer nil-checks it behind a `Dynamic` cast (BT-6401).
+- `Uuid`, `DateTime` and `Duration` take `>`, `<=` and `>=` from `Comparable` instead of their own copies. For a wrong-typed argument all three still raise `type_error`, but the message now names `<` ("Argument 1 of '<' on Duration expects Duration, got Integer") (BT-6404). `Comparable`'s derived `>` and `<=` now send `self < other` first, for every `uses: Comparable` class, at the cost of two `<` sends instead of one. A class with the ADR 0116 reflected hooks whose `<` takes only its own kind now raises from its own `<` for `aMoney > 5` and `aMoney <= 5`, where it answered through `lessThanFromNumber:`.
 
 ## 0.9.0 — 2026-12-17
 
