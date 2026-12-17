@@ -59,14 +59,17 @@ abstract typed Value subclass: Number
       ]
       ifFalse: [nil]
 
-  /// Test if the receiver is zero.
+  /// Test if the receiver is zero. Uses numeric (not exact-term) comparison, so
+  /// `0.0 isZero` and `-0.0 isZero` are true.
   ///
   /// ## Examples
   /// ```beamtalk
   /// 0 isZero          // => true
   /// 5 isZero          // => false
+  /// 0.0 isZero        // => true
+  /// -0.0 isZero       // => true
   /// ```
-  isZero -> Boolean => self =:= 0
+  isZero -> Boolean => self == 0
 
   /// Test if the receiver is positive (greater than zero).
   ///

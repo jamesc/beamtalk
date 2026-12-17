@@ -26,15 +26,6 @@ ProtoObject subclass: Object
   class sealed delegate -> Never =>
     self error: "delegate called on a non-native Object"
 
-  /// Return the class of the receiver.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 42 class              // => Integer
-  /// "hello" class         // => String
-  /// ```
-  class -> Self class => @intrinsic "class"
-
   // === Nil testing ===
 
   /// Test if the receiver is nil. Returns false for all objects except nil.

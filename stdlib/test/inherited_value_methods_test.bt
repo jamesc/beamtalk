@@ -1,0 +1,113 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6402: the value classes no longer redeclare methods an ancestor already
+// provides (equality, `hash`, Character comparison and predicates, `Symbol hash`,
+// `Float isZero`, `Object class`, `Dictionary reject:`). A dynamic send
+// (`perform:`) and `respondsTo:` must still answer for every such selector on
+// every class that used to declare it.
+
+TestCase subclass: InheritedValueMethodsTest
+
+  testEqualityPerformOnInteger =>
+    three := 3
+    self assert: (three perform: #'=:=' withArguments: #(3))
+    self deny: (three perform: #'=:=' withArguments: #(3.0))
+    self deny: (three perform: #'/=' withArguments: #(3))
+    // `/=` is numeric inequality, so 3 /= 3.0 is false.
+    self deny: (three perform: #'/=' withArguments: #(3.0))
+    self assert: (three perform: #'=/=' withArguments: #(3.0))
+    self deny: (three perform: #'=/=' withArguments: #(3))
+    self deny: (three perform: #'=:=' withArguments: #("3"))
+
+  testEqualityPerformOnFloat =>
+    x := 2.5
+    self assert: (x perform: #'=:=' withArguments: #(2.5))
+    self deny: (x perform: #'=:=' withArguments: #(2))
+    self assert: (x perform: #'=/=' withArguments: #(2))
+    self deny: (x perform: #'/=' withArguments: #(2.5))
+
+  testEqualityPerformOnSymbolAndString =>
+    s := #abc
+    self assert: (s perform: #'=:=' withArguments: #(#abc))
+    self assert: (s perform: #'/=' withArguments: #(#abd))
+    self assert: (s perform: #'=/=' withArguments: #("abc"))
+    t := "abc"
+    self assert: (t perform: #'=:=' withArguments: #("abc"))
+    self assert: (t perform: #'/=' withArguments: #("abd"))
+    self assert: (t perform: #'=/=' withArguments: #(#abc))
+
+  testEqualityPerformOnCharacter =>
+    c := $a
+    self assert: (c perform: #'=:=' withArguments: #($a))
+    self assert: (c perform: #'=:=' withArguments: #(97))
+    self assert: (c perform: #'/=' withArguments: #($b))
+    self assert: (c perform: #'=/=' withArguments: #(98))
+
+  testOpaqueEqualityAndHashPerform =>
+    pid := Erlang erlang self
+    ref := Erlang erlang make_ref
+    port := (Erlang gen_udp open: 0) value
+    #(pid, ref, port) do: [:each |
+      self assert: (each perform: #'=:=' withArguments: #(each))
+      self deny: (each perform: #'/=' withArguments: #(each))
+      self deny: (each perform: #'=/=' withArguments: #(each))
+      self assert: (each perform: #hash withArguments: #()) equals: each hash
+      self assert: (each respondsTo: #hash)
+      self assert: (each respondsTo: #'=:=')
+      self assert: (each respondsTo: #'=/=')
+      self assert: (each respondsTo: #'/=')]
+    Erlang gen_udp close: port
+
+  testRespondsToEquality =>
+    #(3, 2.5, #a, "s", $c) do: [:each |
+      self assert: (each respondsTo: #'=:=')
+      self assert: (each respondsTo: #'=/=')
+      self assert: (each respondsTo: #'/=')
+      self assert: (each respondsTo: #hash)]
+
+  testCharacterInheritedFromInteger =>
+    c := $a
+    self assert: (c perform: #'<' withArguments: #(98))
+    self assert: (c perform: #'>' withArguments: #($A))
+    self assert: (c perform: #'<=' withArguments: #($a))
+    self assert: (c perform: #'>=' withArguments: #(97))
+    self assert: c hash equals: 97 hash
+    self assert: (c perform: #hash withArguments: #()) equals: 97 hash
+    self assert: (c perform: #isLetter withArguments: #())
+    self deny: (c perform: #isDigit withArguments: #())
+    self deny: (c perform: #isUppercase withArguments: #())
+    self assert: (c perform: #isLowercase withArguments: #())
+    self deny: (c perform: #isWhitespace withArguments: #())
+    self assert: $  isWhitespace
+    self assert: $1 isDigit
+    self assert: $A isUppercase
+    #(#'<', #'>', #'<=', #'>=', #hash, #isLetter, #isDigit, #isUppercase, #isLowercase, #isWhitespace)
+      do: [:sel | self assert: (c respondsTo: sel)]
+
+  testSymbolHash =>
+    s := #hello
+    self assert: (s perform: #hash withArguments: #()) equals: s hash
+    self assert: s hash equals: #hello hash
+    self assert: (s respondsTo: #hash)
+
+  testFloatIsZeroInherited =>
+    z := 0.0
+    self assert: (z perform: #isZero withArguments: #())
+    self assert: -0.0 isZero
+    self deny: 1.0 isZero
+    self assert: 0 isZero
+    self assert: (z respondsTo: #isZero)
+
+  testObjectClassInherited =>
+    v := 42
+    self assert: v class equals: Integer
+    self deny: (v perform: #class withArguments: #()) isNil
+    self assert: (v respondsTo: #class)
+    self assert: (Object respondsTo: #class)
+
+  testDictionaryRejectInherited =>
+    d := #{#a => 1, #b => 2}
+    blk := [:v | v > 1]
+    self assert: (d perform: #reject: withArguments: #(blk)) equals: #{#a => 1}
+    self assert: (d respondsTo: #reject:)

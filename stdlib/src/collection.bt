@@ -283,6 +283,7 @@ abstract typed Value subclass: Collection(E)
   /// ## Examples
   /// ```beamtalk
   /// #(1, 2, 3, 4) reject: [:x | x > 2]  // => #(1, 2)
+  /// #{#a => 1, #b => 2} reject: [:v | v > 1]   // => #{#a => 1}
   /// ```
   reject: block :: Block(E, Boolean) -> Self =>
     self select: [:each | (block value: each) not]
