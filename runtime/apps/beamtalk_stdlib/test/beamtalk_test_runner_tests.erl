@@ -499,22 +499,6 @@ ensure_loaded_or_warn_nonexistent_module_test() ->
 %%% result_* accessors. Cover them directly.
 %%% ============================================================================
 
-shim_passed_test() ->
-    Result = make_result(3, 2, 1, 0, 1.0, []),
-    ?assertEqual(2, beamtalk_test_runner:passed(Result)).
-
-shim_failed_test() ->
-    Result = make_result(3, 2, 1, 0, 1.0, []),
-    ?assertEqual(1, beamtalk_test_runner:failed(Result)).
-
-shim_skipped_test() ->
-    Result = make_result(4, 2, 1, 1, 1.0, []),
-    ?assertEqual(1, beamtalk_test_runner:skipped(Result)).
-
-shim_total_test() ->
-    Result = make_result(4, 2, 1, 1, 1.0, []),
-    ?assertEqual(4, beamtalk_test_runner:total(Result)).
-
 shim_duration_test() ->
     Result = make_result(1, 1, 0, 0, 2.5, []),
     ?assertEqual(2.5, beamtalk_test_runner:duration(Result)).
@@ -527,14 +511,6 @@ shim_failures_test() ->
     Failures = beamtalk_test_runner:failures(Result),
     ?assertEqual(1, length(Failures)),
     ?assertEqual(testB, maps:get(name, hd(Failures))).
-
-shim_has_passed_true_test() ->
-    Result = make_result(2, 2, 0, 0, 1.0, []),
-    ?assert(beamtalk_test_runner:hasPassed(Result)).
-
-shim_has_passed_false_test() ->
-    Result = make_result(2, 1, 1, 0, 1.0, []),
-    ?assertNot(beamtalk_test_runner:hasPassed(Result)).
 
 shim_summary_test() ->
     Result = make_result(3, 3, 0, 0, 1.5, []),

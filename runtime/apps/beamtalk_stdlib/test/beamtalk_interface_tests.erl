@@ -37,20 +37,6 @@ version_matches_app_vsn_when_loaded_test() ->
         _ -> ?assertEqual({beamtalk_string, <<"unknown">>}, Result)
     end.
 
-dispatch_version_matches_app_vsn_when_loaded_test() ->
-    _ = application:load(beamtalk_runtime),
-    Result = beamtalk_interface:version(),
-    case application:get_key(beamtalk_runtime, vsn) of
-        {ok, Vsn} -> ?assertEqual({beamtalk_string, list_to_binary(Vsn)}, Result);
-        _ -> ?assertEqual({beamtalk_string, <<"unknown">>}, Result)
-    end.
-
-dispatch_version_returns_string_test() ->
-    ?assertMatch(
-        {beamtalk_string, _},
-        beamtalk_interface:version()
-    ).
-
 %%% ============================================================================
 %%% Live registry tests
 %%%

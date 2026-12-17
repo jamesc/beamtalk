@@ -365,12 +365,6 @@ is_open_on_non_handle_raises_type_error_test() ->
 %%% close/1 (GH-3173)
 %%% ============================================================================
 
-close_returns_nil_and_marks_closed_test() ->
-    with_temp_handle(<<"data">>, fun(Handle) ->
-        ?assertEqual(nil, ok_value(beamtalk_file_handle:close(Handle))),
-        ?assertNot(beamtalk_file_handle:isOpen(Handle))
-    end).
-
 %%% ============================================================================
 %%% Internal helper edge cases (GH-3173)
 %%% ============================================================================

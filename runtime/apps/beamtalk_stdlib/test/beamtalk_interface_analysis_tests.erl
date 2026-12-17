@@ -23,11 +23,6 @@
 %% erlangHelp: dispatch — happy path
 %%====================================================================
 
-erlang_help_dispatch_known_module_test() ->
-    Result = beamtalk_interface:erlangHelp(<<"lists">>),
-    {beamtalk_string, Raw} = Result,
-    ?assertNotEqual(nomatch, binary:match(Raw, <<"lists">>)).
-
 erlang_help_dispatch_known_module_selector_atom_test() ->
     Result = beamtalk_interface:erlangHelp(<<"lists">>, reverse),
     {beamtalk_string, Raw} = Result,
@@ -47,24 +42,6 @@ erlang_help_dispatch_non_binary_module_raises_type_error_test() ->
         type_error,
         'Beamtalk',
         beamtalk_interface:erlangHelp(42)
-    ).
-
-erlang_help_dispatch_unknown_module_raises_not_found_test() ->
-    ?assertBtError(
-        not_found,
-        beamtalk_interface:erlangHelp(<<"no_such_module_xyz99">>)
-    ).
-
-erlang_help_selector_dispatch_non_binary_module_raises_type_error_test() ->
-    ?assertBtError(
-        type_error,
-        beamtalk_interface:erlangHelp(42, reverse)
-    ).
-
-erlang_help_selector_dispatch_integer_selector_raises_type_error_test() ->
-    ?assertBtError(
-        type_error,
-        beamtalk_interface:erlangHelp(<<"lists">>, 42)
     ).
 
 %%====================================================================

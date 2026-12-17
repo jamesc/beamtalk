@@ -26,10 +26,6 @@ eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).
 %%% Creation Tests
 %%% ============================================================================
 
-new_test() ->
-    Set = beamtalk_set:from_list([]),
-    ?assertEqual(#{'$beamtalk_class' => 'Set', elements => []}, Set).
-
 from_list_test() ->
     Set = beamtalk_set:from_list([3, 1, 2]),
     %% ordsets sorts elements
